@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-timers -- Shelf placement timers run in web and native clients, outside an Effect runtime.
-import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
+import { hasReadyPlan, threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import {
   activeOrderKeyAt,
   sortActiveThreadsByOrderKey,
@@ -13,28 +13,24 @@ type WorkingThreadInput = Pick<
   | "hasActionableProposedPlan"
   | "hasPendingApprovals"
   | "hasPendingUserInput"
+  | "pendingGuestMessageCount"
   | "pendingSubagentRequest"
   | "interactionMode"
   | "latestRun"
   | "runtime"
-  | "remoteWorking"
+  | "childWorking"
 >;
 
 export function isThreadWorking(thread: WorkingThreadInput): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
-  if (thread.pendingSubagentRequest != null) return false;
-  if (thread.remoteWorking) return true;
-  if (!threadRuntimeIsActive(thread.runtime) && thread.runtime?.status !== "idle") return false;
-  const run = thread.latestRun;
-  const runSettled =
-    run !== null &&
-    run.status !== "preparing" &&
-    run.status !== "queued" &&
-    run.status !== "starting" &&
-    run.status !== "running" &&
-    run.status !== "waiting" &&
-    thread.runtime?.activeRunId !== run.runId;
-  return !(thread.interactionMode === "plan" && thread.hasActionableProposedPlan && runSettled);
+  if (thread.pendingSubagentRequest != null || (thread.pendingGuestMessageCount ?? 0) > 0)
+    return false;
+  if (hasReadyPlan(thread)) return false;
+  return (
+    thread.childWorking === true ||
+    threadRuntimeIsActive(thread.runtime) ||
+    thread.runtime?.status === "idle"
+  );
 }
 
 /**
@@ -185,7 +181,6 @@ type TrackedInboxThread = WorkingThreadInput &
       | "settledAt"
       | "snoozedAt"
       | "snoozedUntil"
-      | "pendingGuestMessageCount"
     >
   >;
 

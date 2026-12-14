@@ -74,9 +74,11 @@ function latestMillis(values: ReadonlyArray<number | null>): number | null {
   return latest;
 }
 
+// Reopening counts as activity: a side chat message reopens its parent without a message of its own.
 function threadActivityAtMs(thread: ProjectionStore.ProjectionSettlementCandidate): number {
   return (
     latestMillis([
+      toMillis(thread.unsettledAt),
       toMillis(thread.latestUserMessageAt),
       toMillis(thread.latestRunRequestedAt),
       toMillis(thread.latestRunStartedAt),
@@ -164,7 +166,7 @@ export function threadHasQueuedTurnStart(
 function pullRequestSettles(
   thread: Pick<
     ProjectionStore.ProjectionSettlementCandidate,
-    "createdAt" | "latestResumingMessageAt"
+    "createdAt" | "latestResumingMessageAt" | "unsettledAt"
   >,
   pullRequest: SettlementPullRequest,
   autoSettleOnMerge: boolean,
@@ -177,6 +179,7 @@ function pullRequestSettles(
   const userAnchorMs = latestMillis([
     toMillis(thread.createdAt),
     toMillis(thread.latestResumingMessageAt),
+    toMillis(thread.unsettledAt),
   ]);
   if (userAnchorMs === null) return false;
   const pullRequestAtMs = Date.parse(terminalAt);

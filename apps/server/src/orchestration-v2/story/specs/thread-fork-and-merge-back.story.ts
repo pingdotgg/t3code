@@ -101,7 +101,10 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
 
         Story.when(Thread.fork(parent, unused, { sideChat: true })),
         Story.when(Thread.fork(parent, used, { sideChat: true })),
+        Story.when(Thread.settle(parent)),
+        Story.projection(parent, (p) => assert.equal(p.thread.settledOverride, "settled")),
         Story.when(Thread.send(used, "quick side question")),
+        Story.projection(parent, (p) => assert.isNull(p.thread.settledOverride)),
         Story.call(Provider.forkThread, { threadId: used }),
         Story.succeed(Provider.forkThread),
         Story.turnStarts(used, /quick side question/),

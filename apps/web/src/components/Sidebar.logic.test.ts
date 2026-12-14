@@ -173,20 +173,23 @@ describe("resolveThreadStatusPill", () => {
   });
 
   it("shows plan ready when a settled plan turn has a proposed plan ready for follow-up", () => {
-    expect(
-      resolveThreadStatusPill({
-        thread: {
-          ...baseThread,
-          hasActionableProposedPlan: true,
-          latestRun: makeLatestRun(),
-          runtime: {
-            ...baseThread.runtime,
-            status: "completed",
-            activeRunId: null,
-          },
-        },
-      }),
-    ).toMatchObject({ label: "Plan Ready", pulse: false });
+    const plan = {
+      ...baseThread,
+      hasActionableProposedPlan: true,
+      latestRun: makeLatestRun(),
+      runtime: { ...baseThread.runtime, status: "completed" as const, activeRunId: null },
+    };
+    for (const thread of [plan, { ...plan, childWorking: true }]) {
+      expect(resolveThreadStatusPill({ thread })).toMatchObject({
+        label: "Plan Ready",
+        pulse: false,
+      });
+      expect(isSidebarThreadWorking(thread)).toBe(false);
+    }
+
+    const running = { ...plan, runtime: baseThread.runtime };
+    expect(resolveThreadStatusPill({ thread: running })?.label).toBe("Working");
+    expect(isSidebarThreadWorking(running)).toBe(true);
   });
 
   it("shows completed when there is an unseen completion and no active blocker", () => {
@@ -533,6 +536,9 @@ describe("Working shelf (beta)", () => {
     expect(isSidebarThreadWorking(idle)).toBe(false);
     expect(isSidebarThreadWorking({ ...idle, runtime, hasPendingApprovals: true })).toBe(false);
     expect(isSidebarThreadWorking({ ...idle, runtime, hasPendingUserInput: true })).toBe(false);
+    expect(
+      isSidebarThreadWorking({ ...idle, childWorking: true, pendingGuestMessageCount: 1 }),
+    ).toBe(false);
     expect(
       isSidebarThreadWorking({
         ...waiting,
