@@ -56,6 +56,7 @@ import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subag
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import { readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
@@ -814,11 +815,14 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
+    // A stalled read (an unresponsive mount) must not hold the run's event stream.
     const readMediaSizes = (markdown: string, workspaceRoot: string) =>
       readMessageMediaSizes(markdown, workspaceRoot).pipe(
         Effect.provideService(Path.Path, path),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.timeoutOption("2 seconds"),
+        Effect.map(Option.getOrUndefined),
       );
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
