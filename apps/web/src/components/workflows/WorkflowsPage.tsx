@@ -1,6 +1,6 @@
 import { PageSidebar, PageSidebarChoices } from "../../moorage/sidebar/PageSidebar";
 import { ScopeCrumbs } from "../../moorage/products/ScopeCrumbs";
-import { useLastProjectSlug } from "../../moorage/products/store";
+import { useLastScopeSlug } from "../../moorage/products/store";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
@@ -62,7 +62,7 @@ export function WorkflowsPage() {
   const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
-  const projectScope = useLastProjectSlug();
+  const projectScope = useLastScopeSlug();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const connectedIds = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();

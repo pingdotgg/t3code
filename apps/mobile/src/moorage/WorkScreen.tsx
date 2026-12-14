@@ -2,7 +2,9 @@
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
 import {
+  findWorkScope,
   isOpenWork,
+  PRODUCTS,
   type Milestone,
   type ProjectEntry,
   type WorkRow,
@@ -27,7 +29,7 @@ import { useHardwareBack } from "../lib/backHandler";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import { MilestoneRowView, WorkRowView } from "./WorkRows";
 import { WorkTitle } from "./WorkTitle";
-import { ALL_SCOPE, useWorkScope, workInScope } from "./work";
+import { useWorkScope, workInScope } from "./work";
 
 const STATES = [
   { key: "all", label: "All open" },
@@ -69,8 +71,8 @@ export function WorkScreen({ sidebar = false }: { readonly sidebar?: boolean }) 
   const [scope, setScope] = useWorkScope();
   const openItem = useNavigationState(openItemKey);
   const [state, setState] = useState<(typeof STATES)[number]["key"]>("all");
-  const everything = scope.slug === ALL_SCOPE;
   const work = workInScope(scope.slug);
+  const showProject = findWorkScope(PRODUCTS, scope.slug)?.project == null;
   const open = work.rows.filter((entry) => isOpenWork(entry.row));
   const searching = tab.searchMode !== "resting";
   const query = searching ? tab.query.trim().toLowerCase() : "";
@@ -150,7 +152,7 @@ export function WorkScreen({ sidebar = false }: { readonly sidebar?: boolean }) 
         <View className="px-8 pt-16">
           <EmptyState
             title={scope.view === "milestones" ? "No open Milestones" : "Nothing here"}
-            detail={query ? "Nothing matches your search." : "This Project has none yet."}
+            detail={query ? "Nothing matches your search." : "There is none yet."}
             variant="plain"
           />
         </View>
@@ -159,7 +161,7 @@ export function WorkScreen({ sidebar = false }: { readonly sidebar?: boolean }) 
         "row" in item ? (
           <WorkRowView
             row={item.row}
-            projectName={everything ? item.project.name : undefined}
+            projectName={showProject ? item.project.name : undefined}
             sidebar={sidebar}
             selected={sidebar && openItem === item.key}
             onPress={() => {
@@ -173,7 +175,7 @@ export function WorkScreen({ sidebar = false }: { readonly sidebar?: boolean }) 
         ) : (
           <MilestoneRowView
             milestone={item.milestone}
-            projectName={everything ? item.project.name : undefined}
+            projectName={showProject ? item.project.name : undefined}
             members={item.members}
             onPress={() =>
               selectDetail({

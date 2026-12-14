@@ -1,8 +1,7 @@
 import type { IssuesSearch } from "~/components/issue/IssuesPage";
 import type { PullRequestsSearch } from "~/components/pullRequest/usePullRequestListView";
 import type { WorkflowsSearch } from "~/components/workflows/WorkflowsPage";
-import { isInRepository } from "./repository";
-import { issueInScope, type ProjectScope } from "./scope";
+import { issueInScope, repositoryInScope, type ProjectScope } from "./scope";
 
 /** The page's address without an open pull request that is not the chosen Project's. */
 export function pullRequestSearchInScope(
@@ -13,7 +12,7 @@ export function pullRequestSearchInScope(
   if (
     scope === null ||
     repository === undefined ||
-    isInRepository(scope.key, { host: search.selectedHost ?? search.host, repository })
+    repositoryInScope(scope, { host: search.selectedHost ?? search.host, repository })
   )
     return search;
   return {

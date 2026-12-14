@@ -31,14 +31,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import {
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+} from "~/components/WorkspaceBreadcrumb";
 import { cn } from "~/lib/utils";
-import type { ProjectEntry } from "./data";
+import { ALL_SCOPE, productScope } from "./data";
+import type { ProductEntry, ProjectEntry, WorkScope } from "./data";
 import { repositoryKey } from "./repository";
 import { useCheckouts } from "./scope";
-import { addProject, ALL_SCOPE, monogramOf, useProducts } from "./store";
+import { addProject, monogramOf, useProducts } from "./store";
 
-/** The Product segment of a project that belongs to no Product. */
-export const ALL = "All";
+/** The Product segment while every Product is shown. */
+const ALL = "All";
+/** The Project segment while the whole Product is shown. */
+const ALL_PROJECTS = "All projects";
 
 /** A Product's or Project's square letter icon; it says which one even when the name is cut short. */
 export function CrumbIcon({
@@ -61,18 +68,10 @@ export function CrumbIcon({
   );
 }
 
-function Trigger({
-  icon,
-  name,
-  current,
-}: {
-  readonly icon: ReactNode;
-  readonly name: string;
-  readonly current?: boolean;
-}) {
+function Trigger({ icon, name }: { readonly icon: ReactNode; readonly name: string }) {
   return (
     <MenuTrigger
-      render={<Button size="sm" variant={current ? "ghost" : "ghost-muted"} />}
+      render={<Button size="sm" variant="ghost-muted" />}
       className="-mx-1.5 min-w-0"
       aria-label={name}
     >
@@ -83,17 +82,16 @@ function Trigger({
   );
 }
 
-export function ProductCrumb({
+function ProductCrumb({
   productName,
   onPick,
 }: {
   readonly productName: string;
-  /** Chosen Project; the page decides where that goes (see useScopeNavigation). */
+  /** The chosen scope's slug; the page decides where that goes (see useScopeNavigation). */
   readonly onPick: (slug: string) => void;
 }) {
   const products = useProducts();
   const navigate = useNavigate();
-  const goTo = onPick;
   const [query, setQuery] = useState("");
   const shown = products.filter((product) =>
     product.name.toLowerCase().includes(query.trim().toLowerCase()),
@@ -113,7 +111,7 @@ export function ProductCrumb({
           onChange={(event) => setQuery(event.target.value)}
         />
         {query.trim() === "" ? (
-          <MenuItem onClick={() => goTo(ALL_SCOPE)}>
+          <MenuItem onClick={() => onPick(ALL_SCOPE)}>
             <CrumbIcon text="∗" tone="product" />
             <MenuItemLabel>{ALL}</MenuItemLabel>
             <MenuItemDetail>Every Product</MenuItemDetail>
@@ -123,10 +121,7 @@ export function ProductCrumb({
           <MenuItem
             key={product.name}
             disabled={product.projects.length === 0}
-            onClick={() => {
-              const first = product.projects[0];
-              if (first) goTo(first.slug);
-            }}
+            onClick={() => onPick(productScope(product))}
           >
             <CrumbIcon text={monogramOf(product.name)} tone="product" />
             <MenuItemLabel>{product.name}</MenuItemLabel>
@@ -171,40 +166,44 @@ function ProjectMenuItem({
   );
 }
 
-export function ProjectCrumb({
+function ProjectCrumb({
+  product,
   project,
-  current = true,
   onPick,
 }: {
-  readonly project: ProjectEntry;
-  readonly current?: boolean;
+  readonly product: ProductEntry;
+  /** Null while the whole Product is shown. */
+  readonly project: ProjectEntry | null;
   readonly onPick: (slug: string) => void;
 }) {
-  const products = useProducts();
   const navigate = useNavigate();
-  const goTo = onPick;
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
-  const siblings = products.find((product) => product.name === project.product)?.projects ?? [];
-  const shown = siblings.filter((entry) =>
+  const shown = product.projects.filter((entry) =>
     entry.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
     <>
       <Menu onOpenChange={(open) => (open ? undefined : setQuery(""))}>
         <Trigger
-          icon={<CrumbIcon text={project.monogram} />}
-          name={project.name}
-          current={current}
+          icon={<CrumbIcon text={project?.monogram ?? "∗"} />}
+          name={project?.name ?? ALL_PROJECTS}
         />
         <MenuPopup align="start" className="min-w-72">
           <MenuSearchInput
-            placeholder={`Find a Project in ${project.product}`}
+            placeholder={`Find a Project in ${product.name}`}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
+          {query.trim() === "" ? (
+            <MenuItem onClick={() => onPick(productScope(product))}>
+              <CrumbIcon text="∗" />
+              <MenuItemLabel>{ALL_PROJECTS}</MenuItemLabel>
+              <MenuItemDetail>{product.name}</MenuItemDetail>
+            </MenuItem>
+          ) : null}
           {shown.map((entry) => (
-            <ProjectMenuItem key={entry.slug} project={entry} onPick={() => goTo(entry.slug)} />
+            <ProjectMenuItem key={entry.slug} project={entry} onPick={() => onPick(entry.slug)} />
           ))}
           <MenuSeparator />
           <MenuItem onClick={() => setAdding(true)}>
@@ -215,24 +214,48 @@ export function ProjectCrumb({
             onClick={() =>
               void navigate({
                 to: "/settings/products",
-                search: {
-                  product: products.find((product) => product.name === project.product)?.slug,
-                  productProject: project.slug,
-                },
+                search: { product: product.slug, productProject: project?.slug },
               })
             }
           >
             <SettingsIcon />
-            <MenuItemLabel>{project.name} settings</MenuItemLabel>
+            <MenuItemLabel>{project?.name ?? product.name} settings</MenuItemLabel>
           </MenuItem>
         </MenuPopup>
       </Menu>
       <AddProjectDialog
         open={adding}
-        defaultProduct={project.product}
+        defaultProduct={product.name}
         onOpenChange={setAdding}
-        onAdded={(slug) => goTo(slug)}
+        onAdded={onPick}
       />
+    </>
+  );
+}
+
+/** `Product / Project /` at the start of every page's breadcrumb, or `All /`. */
+export function ScopeItems({
+  scope,
+  onPick,
+}: {
+  readonly scope: WorkScope | undefined;
+  readonly onPick: (slug: string) => void;
+}) {
+  const product = scope?.product ?? null;
+  return (
+    <>
+      <WorkspaceBreadcrumbItem className="shrink">
+        <ProductCrumb productName={product?.name ?? ALL} onPick={onPick} />
+      </WorkspaceBreadcrumbItem>
+      <WorkspaceBreadcrumbSeparator />
+      {product ? (
+        <>
+          <WorkspaceBreadcrumbItem className="shrink">
+            <ProjectCrumb product={product} project={scope?.project ?? null} onPick={onPick} />
+          </WorkspaceBreadcrumbItem>
+          <WorkspaceBreadcrumbSeparator />
+        </>
+      ) : null}
     </>
   );
 }

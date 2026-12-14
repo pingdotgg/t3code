@@ -1,50 +1,65 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
-import { PRODUCTS } from "@t3tools/client-runtime/moorage-sample-work";
+import {
+  ALL_SCOPE,
+  findWorkScope,
+  productScope,
+  PRODUCTS,
+} from "@t3tools/client-runtime/moorage-sample-work";
 import { Platform, Pressable, View } from "react-native";
 
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText as Text } from "../components/ui/AppText";
 import { Menu } from "../components/ui/Menu";
 import { useAndroidControlSizing } from "../components/ui/useAndroidControlSizing";
-import { ALL_SCOPE, findProject, useWorkScope } from "./work";
+import { useWorkScope } from "./work";
 
-/** The Work tab's title is the Project it shows, and switches it, as the web's breadcrumb does. */
+/** The Work tab's title is the Product or Project it shows, and switches it, as the web's breadcrumb does. */
 export function WorkTitle() {
   const [scope, setScope] = useWorkScope();
   const { scale } = useAndroidControlSizing();
-  const project = scope.slug === ALL_SCOPE ? null : findProject(scope.slug);
+  const shown = findWorkScope(PRODUCTS, scope.slug);
+  const name = shown?.project?.name ?? shown?.product?.name ?? "All";
+  const state = (slug: string) => (slug === scope.slug ? ("on" as const) : ("off" as const));
   return (
     <Menu
-      title="Project"
+      title="Product or Project"
       actions={[
         {
           id: ALL_SCOPE,
           title: "All",
           subtitle: "Every Product",
-          state: project === null ? ("on" as const) : ("off" as const),
+          state: state(ALL_SCOPE),
         },
-        ...PRODUCTS.flatMap((product) =>
-          product.projects.map((entry) => ({
+        ...PRODUCTS.flatMap((product) => [
+          {
+            id: productScope(product),
+            title: product.name,
+            subtitle: "All its Projects",
+            state: state(productScope(product)),
+          },
+          ...product.projects.map((entry) => ({
             id: entry.slug,
             title: entry.name,
-            subtitle: product.name,
-            state: entry.slug === project?.slug ? ("on" as const) : ("off" as const),
+            subtitle: `Project in ${product.name}`,
+            state: state(entry.slug),
           })),
-        ),
+        ]),
       ]}
       onPressAction={({ nativeEvent }) => setScope({ ...scope, slug: nativeEvent.event })}
     >
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={
-          project ? `${project.product}, ${project.name}, switch Project` : "All, switch Project"
+          shown?.project
+            ? `${shown.project.product}, ${name}, switch Project`
+            : `${name}, switch Project`
         }
         hitSlop={8}
         className="flex-row items-center gap-2"
       >
         <View className="h-7 w-7 items-center justify-center rounded-lg bg-primary">
           <Text className="text-2xs font-t3-bold text-primary-foreground">
-            {project?.monogram ?? "∗"}
+            {shown?.project?.monogram ?? shown?.product?.name.slice(0, 2).toUpperCase() ?? "∗"}
           </Text>
         </View>
         <Text
@@ -54,7 +69,7 @@ export function WorkTitle() {
           className="shrink font-t3-bold text-foreground"
           style={{ fontSize: 20 * scale, letterSpacing: -0.4 * scale }}
         >
-          {project?.name ?? "All"}
+          {name}
         </Text>
         <SymbolView
           name="chevron.down"

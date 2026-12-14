@@ -32,7 +32,7 @@ import {
   readProjectScope,
   type ProjectScope,
 } from "./scope";
-import { ALL_SCOPE, findProject } from "./store";
+import { findScope } from "./store";
 
 export type MooragePage =
   | "threads"
@@ -120,7 +120,7 @@ export function useScopeNavigation(page: MooragePage, openIn: EnvironmentProject
   };
 
   const go = (target: MooragePage, slug: string) => {
-    if (slug !== ALL_SCOPE && !findProject(slug)) return;
+    if (!findScope(slug)) return;
     if (target === page && leaveOpenItem(readProjectScope(slug), () => chooseScope(slug))) return;
     chooseScope(slug);
     switch (target) {

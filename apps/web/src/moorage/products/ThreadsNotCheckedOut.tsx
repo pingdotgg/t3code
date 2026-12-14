@@ -7,7 +7,7 @@ import { NotCheckedOut } from "./NotCheckedOut";
 import type { ProjectScope } from "./scope";
 import { ScopeCrumbs } from "./ScopeCrumbs";
 
-/** The Threads page of a Project that has no checkout, and so no thread to open. */
+/** The Threads page of a Project, or a Product, that has no checkout, and so no thread to open. */
 export function ThreadsNotCheckedOut({ scope }: { readonly scope: ProjectScope }) {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -17,7 +17,7 @@ export function ThreadsNotCheckedOut({ scope }: { readonly scope: ProjectScope }
         </WorkspaceBreadcrumb>
       </WorkspacePageHeader>
       <div className="flex min-h-0 flex-1 flex-col justify-center p-6">
-        <NotCheckedOut project={scope.project} page="threads" />
+        <NotCheckedOut scope={scope} page="threads" />
       </div>
     </SidebarInset>
   );

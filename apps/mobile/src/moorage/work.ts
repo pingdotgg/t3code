@@ -1,22 +1,21 @@
 import { useAtom } from "@effect/atom-react";
 import {
+  ALL_SCOPE,
+  findWorkScope,
   PRODUCTS,
   type ProjectEntry,
   type WorkRow,
 } from "@t3tools/client-runtime/moorage-sample-work";
 import { Atom } from "effect/reactivity";
 
-/** The scope over every Project, in the place a Project's slug takes. */
-export const ALL_SCOPE = "all";
-
 const projects = PRODUCTS.flatMap((product) => product.projects);
 
 export const findProject = (slug: string): ProjectEntry =>
   projects.find((project) => project.slug === slug) ?? projects[0]!;
 
-/** Work with the Project each row and Milestone belongs to: one Project's, or everyone's. */
+/** Work with the Project each row and Milestone belongs to: one Project's, a Product's, or all of it. */
 export function workInScope(slug: string) {
-  const scoped = slug === ALL_SCOPE ? projects : [findProject(slug)];
+  const scoped = findWorkScope(PRODUCTS, slug)?.projects ?? projects;
   return {
     rows: scoped
       .flatMap((project) => project.items.map((row) => ({ project, row })))
@@ -46,7 +45,7 @@ const scopeAtom = Atom.make<{ readonly slug: string; readonly view: WorkView }>(
   view: "items",
 }).pipe(Atom.keepAlive);
 
-/** The Project and view the Work tab shows, kept while other tabs are open. */
+/** The scope and view the Work tab shows, kept while other tabs are open. */
 export function useWorkScope() {
   return useAtom(scopeAtom);
 }

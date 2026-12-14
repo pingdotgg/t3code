@@ -12,6 +12,13 @@ import {
   DialogPopup,
   DialogTitle,
 } from "~/components/ui/dialog";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
 import { cn } from "~/lib/utils";
 import type { ProjectEntry } from "./data";
 
@@ -23,15 +30,18 @@ const SETUP_STEPS = (project: ProjectEntry) => [
 ];
 
 export function FirstStartDialog({
-  project,
+  projects,
   open,
   onOpenChange,
 }: {
-  readonly project: ProjectEntry;
+  /** More than one for a whole Product, to choose from. */
+  readonly projects: ReadonlyArray<ProjectEntry>;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) {
   const [done, setDone] = useState(0);
+  const [picked, setPicked] = useState(projects[0]!.slug);
+  const project = projects.find((entry) => entry.slug === picked) ?? projects[0]!;
   const steps = SETUP_STEPS(project);
   const run = () => {
     setDone(0);
@@ -54,6 +64,27 @@ export function FirstStartDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          {projects.length > 1 ? (
+            <div className="mb-4 flex flex-col gap-1 text-sm">
+              <span className="text-muted-foreground">Project</span>
+              <Select
+                value={project.slug}
+                disabled={done > 0}
+                onValueChange={(next) => (next === null ? undefined : setPicked(next))}
+              >
+                <SelectTrigger aria-label="Project">
+                  <SelectValue>{project.name}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="start" alignItemWithTrigger={false}>
+                  {projects.map((entry) => (
+                    <SelectItem key={entry.slug} hideIndicator value={entry.slug}>
+                      {entry.name}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          ) : null}
           <ul className="flex flex-col gap-2 text-sm">
             {steps.map((step, index) => (
               <li key={step} className="flex items-center gap-2">

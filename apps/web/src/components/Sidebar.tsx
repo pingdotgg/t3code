@@ -3673,7 +3673,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </button>
                 </>
               ) : moorageScope !== null && moorageScope.checkouts.length === 0 ? (
-                <span>{notCheckedOutTitle(moorageScope.project)}</span>
+                <span>{notCheckedOutTitle(moorageScope)}</span>
               ) : scopedProjectGroups.length > 0 ? (
                 <>
                   <span>

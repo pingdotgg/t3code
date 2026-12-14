@@ -5,13 +5,18 @@ import { repositoryLabel } from "./repository";
 import type { ProjectScope } from "./scope";
 
 export function NoRunsInProject({ scope }: { readonly scope: ProjectScope }) {
-  const { project, checkouts } = scope;
+  const where =
+    scope.projects.length === 1
+      ? repositoryLabel(scope.projects[0]!.repository)
+      : `one of ${scope.name}'s repositories`;
   return (
     <WorkflowsEmpty
       title={
-        checkouts.length === 0 ? notCheckedOutTitle(project) : `No workflow runs in ${project.name}`
+        scope.checkouts.length === 0
+          ? notCheckedOutTitle(scope)
+          : `No workflow runs in ${scope.name}`
       }
-      description={`A run shows here when its pull request, issue or thread is in ${repositoryLabel(project.repository)}. Choose All to see every run.`}
+      description={`A run shows here when its pull request, issue or thread is in ${where}. Choose All to see every run.`}
     />
   );
 }

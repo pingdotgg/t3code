@@ -7,8 +7,7 @@ import {
 import type { EnvironmentId, WorkflowRun, WorkflowRunsSnapshot } from "@t3tools/contracts";
 
 import { useThreadShells } from "~/state/entities";
-import { isInRepository } from "./repository";
-import { inScope, issueInScope, useProjectScope } from "./scope";
+import { inScope, issueInScope, repositoryInScope, useProjectScope } from "./scope";
 
 /**
  * The runs and questions that belong to the Project. A run names no project: it belongs where the
@@ -42,15 +41,15 @@ export function useRunsInScope(
     const threadId = workflowReferenceThreadId(subject);
     if (threadId !== null) return ofThread(threadId, environmentId);
     const pullRequest = workflowReferencePullRequest(subject);
-    if (pullRequest !== null) return isInRepository(scope.key, pullRequest);
+    if (pullRequest !== null) return repositoryInScope(scope, pullRequest);
     const issue = workflowReferenceIssue(subject);
     if (issue !== null) return issueInScope(scope, { ...issue, environmentId });
     if (subject.url === null) return false;
     const pull = sourceControlClients.parseChangeRequestUrl(subject.url)?.link;
-    if (pull) return isInRepository(scope.key, pull);
+    if (pull) return repositoryInScope(scope, pull);
     const linked = sourceControlClients.parseIssueUrl(subject.url)?.link;
     return (
-      linked !== undefined && isInRepository(scope.key, { ...linked, repository: linked.scope })
+      linked !== undefined && repositoryInScope(scope, { ...linked, repository: linked.scope })
     );
   };
   const byId = new Map(snapshot.runs.map((run) => [run.runId, run]));

@@ -312,3 +312,42 @@ export const PRODUCTS: ReadonlyArray<ProductEntry> = [
     ],
   },
 ];
+
+/** The scope over every Project. */
+export const ALL_SCOPE = "all";
+
+/** A whole Product as a scope, where a Project's slug also goes: no repository name starts with `~`. */
+export const productScope = (product: Pick<ProductEntry, "slug">) => `~${product.slug}`;
+
+/** What the breadcrumb (or the phone's title) shows: everything, a Product, or one Project of it. */
+export interface WorkScope {
+  readonly slug: string;
+  /** Null under All. */
+  readonly product: ProductEntry | null;
+  /** Null under All and for a whole Product. */
+  readonly project: ProjectEntry | null;
+  readonly projects: ReadonlyArray<ProjectEntry>;
+}
+
+/** Undefined for a Project or Product that is gone, and for a Product with no Projects to show. */
+export function findWorkScope(
+  products: ReadonlyArray<ProductEntry>,
+  slug: string,
+): WorkScope | undefined {
+  if (slug === ALL_SCOPE)
+    return {
+      slug,
+      product: null,
+      project: null,
+      projects: products.flatMap((product) => product.projects),
+    };
+  for (const product of products) {
+    if (slug === productScope(product))
+      return product.projects.length === 0
+        ? undefined
+        : { slug, product, project: null, projects: product.projects };
+    const project = product.projects.find((entry) => entry.slug === slug);
+    if (project) return { slug, product, project, projects: [project] };
+  }
+  return undefined;
+}

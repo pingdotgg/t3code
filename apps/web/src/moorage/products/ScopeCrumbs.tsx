@@ -5,10 +5,11 @@ import {
   WorkspaceBreadcrumbItem,
   WorkspaceBreadcrumbSeparator,
 } from "~/components/WorkspaceBreadcrumb";
-import { ALL, ProductCrumb, ProjectCrumb } from "./Crumbs";
+import { ScopeItems } from "./Crumbs";
+import { ALL_SCOPE } from "./data";
 import { PageCrumb, useScopeNavigation, type MooragePage } from "./PageCrumb";
 import { inScope, useProjectScope } from "./scope";
-import { ALL_SCOPE, useLastProjectSlug, useProject } from "./store";
+import { useLastScopeSlug, useScope } from "./store";
 
 /**
  * `Product / Project / Page` at the start of a page's breadcrumb (Pull requests, Issues,
@@ -25,27 +26,16 @@ export function ScopeCrumbs({
   readonly showPage?: boolean;
 }) {
   const nav = useScopeNavigation(page);
-  const project = useProject(useLastProjectSlug());
+  const scope = useScope(useLastScopeSlug());
   return (
     <>
-      <WorkspaceBreadcrumbItem className="shrink">
-        <ProductCrumb productName={project?.product ?? ALL} onPick={nav.switchProject} />
-      </WorkspaceBreadcrumbItem>
-      <WorkspaceBreadcrumbSeparator />
-      {project ? (
-        <>
-          <WorkspaceBreadcrumbItem className="shrink">
-            <ProjectCrumb project={project} current={false} onPick={nav.switchProject} />
-          </WorkspaceBreadcrumbItem>
-          <WorkspaceBreadcrumbSeparator />
-        </>
-      ) : null}
+      <ScopeItems scope={scope} onPick={nav.switchProject} />
       {showPage ? (
         <WorkspaceBreadcrumbItem current {...(pageClassName ? { className: pageClassName } : {})}>
           <h1 className="min-w-0">
             <PageCrumb
               page={page}
-              onPick={(target) => nav.goToPage(target, project?.slug ?? ALL_SCOPE)}
+              onPick={(target) => nav.goToPage(target, scope?.slug ?? ALL_SCOPE)}
             />
           </h1>
         </WorkspaceBreadcrumbItem>
@@ -67,6 +57,7 @@ export function ThreadScopeCrumbs({
   readonly children: ReactNode;
 }) {
   const nav = useScopeNavigation("threads", project);
+  const found = useScope(useLastScopeSlug());
   const scope = useProjectScope();
   const inside =
     scope !== null &&
@@ -74,25 +65,12 @@ export function ThreadScopeCrumbs({
     inScope(scope, { environmentId: project.environmentId, projectId: project.id });
   return (
     <>
-      <WorkspaceBreadcrumbItem className="shrink">
-        <ProductCrumb productName={scope?.project.product ?? ALL} onPick={nav.switchProject} />
-      </WorkspaceBreadcrumbItem>
-      <WorkspaceBreadcrumbSeparator />
-      {scope ? (
-        <>
-          <WorkspaceBreadcrumbItem className="shrink">
-            <ProjectCrumb project={scope.project} current={false} onPick={nav.switchProject} />
-          </WorkspaceBreadcrumbItem>
-          <WorkspaceBreadcrumbSeparator />
-        </>
-      ) : (
-        children
-      )}
+      <ScopeItems scope={found} onPick={nav.switchProject} />
       <WorkspaceBreadcrumbItem className="shrink-0">
         <PageCrumb
           page="threads"
           current={false}
-          onPick={(target) => nav.goToPage(target, scope?.project.slug ?? ALL_SCOPE)}
+          onPick={(target) => nav.goToPage(target, scope?.slug ?? ALL_SCOPE)}
         />
       </WorkspaceBreadcrumbItem>
       <WorkspaceBreadcrumbSeparator />

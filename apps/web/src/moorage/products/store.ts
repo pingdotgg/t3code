@@ -2,7 +2,14 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useSyncExternalStore } from "react";
 
 import { useRightPanelStore } from "~/rightPanelStore";
-import { PRODUCTS, type ProductEntry, type ProjectEntry } from "./data";
+import {
+  ALL_SCOPE,
+  findWorkScope,
+  PRODUCTS,
+  type ProductEntry,
+  type ProjectEntry,
+  type WorkScope,
+} from "./data";
 import { repositoryLabel } from "./repository";
 
 /**
@@ -11,8 +18,6 @@ import { repositoryLabel } from "./repository";
  */
 const KEY = "moorage:products:v3";
 const LAST_PROJECT = "moorage:last-project";
-/** The scope over every Project, in the place a Project's slug takes. */
-export const ALL_SCOPE = "all";
 const listeners = new Set<() => void>();
 
 function load(): ReadonlyArray<ProductEntry> {
@@ -48,7 +53,7 @@ function allProjects(): ReadonlyArray<ProjectEntry> {
   return products.flatMap((product) => product.projects);
 }
 
-export function findProject(slug: string): ProjectEntry | undefined {
+function findProject(slug: string): ProjectEntry | undefined {
   return allProjects().find((project) => project.slug === slug);
 }
 
@@ -62,6 +67,15 @@ export function useProject(slug: string): ProjectEntry | undefined {
     () => findProject(slug),
     () => findProject(slug),
   );
+}
+
+/** All, a Product or a Project, as its slug names it now. */
+export function findScope(slug: string): WorkScope | undefined {
+  return findWorkScope(products, slug);
+}
+
+export function useScope(slug: string): WorkScope | undefined {
+  return findWorkScope(useProducts(), slug);
 }
 
 export function monogramOf(name: string): string {
@@ -152,9 +166,9 @@ function closeTabsOf(slugs: ReadonlySet<string>) {
 
 function forget(removed: ReadonlyArray<ProjectEntry>, next: ReadonlyArray<ProductEntry>) {
   const slugs = new Set(removed.map((project) => project.slug));
-  // Adding the same repository again must not bring its scope back by itself.
-  if (slugs.has(lastProjectSlug())) rememberProject(ALL_SCOPE);
   commit(next);
+  // Adding the same repository again must not bring its scope back by itself.
+  rememberScope(lastScopeSlug());
   closeTabsOf(slugs);
 }
 
@@ -191,14 +205,14 @@ export function addProduct(name: string): ProductEntry {
   return product;
 }
 
-export function lastProjectSlug(): string {
+export function lastScopeSlug(): string {
   const saved = globalThis.localStorage?.getItem(LAST_PROJECT);
-  return saved && findProject(saved) ? saved : ALL_SCOPE;
+  return saved && findScope(saved) ? saved : ALL_SCOPE;
 }
 
 const lastListeners = new Set<() => void>();
 
-/** Runs `listener` when another Project becomes the scope or the Projects change. */
+/** Runs `listener` when the scope or the Projects change. */
 export function subscribeScope(listener: () => void): () => void {
   lastListeners.add(listener);
   listeners.add(listener);
@@ -208,19 +222,19 @@ export function subscribeScope(listener: () => void): () => void {
   };
 }
 
-/** The app's current Project, for pages whose address doesn't name one (threads, Pull requests…). */
-export function useLastProjectSlug(): string {
+/** The app's current scope, for pages whose address doesn't name one (threads, Pull requests…). */
+export function useLastScopeSlug(): string {
   return useSyncExternalStore(
     (listener) => {
       lastListeners.add(listener);
       return () => lastListeners.delete(listener);
     },
-    lastProjectSlug,
-    lastProjectSlug,
+    lastScopeSlug,
+    lastScopeSlug,
   );
 }
 
-export function rememberProject(slug: string) {
+export function rememberScope(slug: string) {
   if (globalThis.localStorage?.getItem(LAST_PROJECT) === slug) return;
   globalThis.localStorage?.setItem(LAST_PROJECT, slug);
   for (const listener of lastListeners) listener();

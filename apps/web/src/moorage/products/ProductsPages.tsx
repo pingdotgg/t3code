@@ -20,25 +20,22 @@ import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { SidebarInset, useSidebarMobile } from "~/components/ui/sidebar";
 import { toastManager } from "~/components/ui/toast";
-import {
-  WorkspaceBreadcrumb,
-  WorkspaceBreadcrumbItem,
-  WorkspaceBreadcrumbSeparator,
-} from "~/components/WorkspaceBreadcrumb";
+import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { isElectron } from "~/env";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
+import { useProjects } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { cn } from "~/lib/utils";
 import { openWorkItemBeside } from "../panel/MoorageSurfaceContent";
 import { ProductsRightPanel, projectPanelRef, useProductsPanel } from "../panel/ProjectPanel";
-import type { ProjectEntry } from "./data";
+import { ALL_SCOPE, type WorkScope } from "./data";
 import { openCommandPalette } from "~/commandPaletteBus";
-import { ALL, ProductCrumb, ProjectCrumb } from "./Crumbs";
+import { ScopeItems } from "./Crumbs";
 import { setFirstStart } from "./firstStart";
 import { PageCrumb, useScopeNavigation } from "./PageCrumb";
-import { ALL_SCOPE, lastProjectSlug, useProducts, useProject } from "./store";
-import { chooseScope, defaultCheckout, useCheckouts } from "./scope";
+import { lastScopeSlug, useScope } from "./store";
+import { checkoutsOf, chooseScope, defaultCheckout } from "./scope";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { MilestoneView } from "../panel/MilestoneView";
 import { PageSidebar, PageSidebarChoices, PageSidebarSection } from "../sidebar/PageSidebar";
@@ -66,9 +63,9 @@ function NoProjects() {
   );
 }
 
-/** No list page of its own: Work opens the Project used last. */
+/** No list page of its own: Work opens on the scope used last. */
 export function ProductsPage() {
-  const slug = lastProjectSlug();
+  const slug = lastScopeSlug();
   return <Navigate to="/products/$projectSlug" params={{ projectSlug: slug }} replace />;
 }
 
@@ -426,34 +423,31 @@ export function ProjectPage({
   readonly view: View;
   readonly milestoneKey: string | null;
 }) {
-  const project = useProject(projectSlug) ?? null;
+  const scope = useScope(projectSlug);
   // The address of a Project that was removed, such as one in the browser's history.
-  if (!project && projectSlug !== ALL_SCOPE)
+  if (!scope)
     return <Navigate to="/products/$projectSlug" params={{ projectSlug: ALL_SCOPE }} replace />;
-  return (
-    <ProjectPageFor key={projectSlug} project={project} view={view} milestoneKey={milestoneKey} />
-  );
+  return <ProjectPageFor key={projectSlug} scope={scope} view={view} milestoneKey={milestoneKey} />;
 }
 
 function ProjectPageFor({
-  project,
+  scope,
   view,
   milestoneKey,
 }: {
-  /** Null shows every Project together. */
-  readonly project: ProjectEntry | null;
+  readonly scope: WorkScope;
   readonly view: View;
   readonly milestoneKey: string | null;
 }) {
-  const products = useProducts();
-  const projects = project ? [project] : products.flatMap((product) => product.projects);
-  const slug = project?.slug ?? ALL_SCOPE;
+  const { project, projects, slug } = scope;
   const navigate = useNavigate();
   const nav = useScopeNavigation(view);
   const [filter, setFilter] = useState<Filter>("all");
   const [pending, setPending] = useState<Pending | null>(null);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const local = defaultCheckout(useCheckouts(project), primaryEnvironmentId);
+  const folders = useProjects();
+  const checkouts = checkoutsOf(projects, folders);
+  const local = defaultCheckout(checkouts, primaryEnvironmentId);
   const { rows, milestones } = workOf(projects);
   const { handleNewThread } = useHandleNewThread();
   const panelRef = projectPanelRef(slug);
@@ -481,8 +475,8 @@ function ProjectPageFor({
   };
 
   const newThread = () => {
-    if (local) void handleNewThread(scopeProjectRef(local.environmentId, local.id));
-    else if (project) setFirstStart(project);
+    if (scope.product && checkouts.length === 0) setFirstStart(projects);
+    else if (project && local) void handleNewThread(scopeProjectRef(local.environmentId, local.id));
     else openCommandPalette({ open: "new-thread-in" });
   };
 
@@ -548,18 +542,7 @@ function ProjectPageFor({
       </PageSidebar>
       <WorkspacePageHeader electron={isElectron} className="gap-2 border-b">
         <WorkspaceBreadcrumb ariaLabel="Project" className="min-w-0">
-          <WorkspaceBreadcrumbItem className="shrink">
-            <ProductCrumb productName={project?.product ?? ALL} onPick={nav.switchProject} />
-          </WorkspaceBreadcrumbItem>
-          <WorkspaceBreadcrumbSeparator />
-          {project ? (
-            <>
-              <WorkspaceBreadcrumbItem className="shrink">
-                <ProjectCrumb project={project} current={false} onPick={nav.switchProject} />
-              </WorkspaceBreadcrumbItem>
-              <WorkspaceBreadcrumbSeparator />
-            </>
-          ) : null}
+          <ScopeItems scope={scope} onPick={nav.switchProject} />
           <WorkspaceBreadcrumbItem current>
             <h1 className="min-w-0">
               <PageCrumb

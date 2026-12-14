@@ -99,7 +99,7 @@ export function WorkItemView({
   const newThread = () =>
     checkout
       ? void handleNewThread(scopeProjectRef(checkout.environmentId, checkout.id))
-      : setFirstStart(project);
+      : setFirstStart([project]);
   const pretend = (title: string) =>
     toastManager.add({ type: "success", title, description: "Prototype: nothing is saved yet." });
   const index = rows.findIndex((row) => row.number === number);

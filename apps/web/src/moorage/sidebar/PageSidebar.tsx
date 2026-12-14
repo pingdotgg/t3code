@@ -49,7 +49,7 @@ export function PageSidebarSwitch({ children }: { readonly children: ReactNode }
       ) : null}
       {starting ? (
         <FirstStartDialog
-          project={starting}
+          projects={starting}
           open
           onOpenChange={(open) => (open ? undefined : setFirstStart(null))}
         />
