@@ -163,12 +163,12 @@ const decodeClaudeAutoMemorySettings = Schema.decodeUnknownEffect(
 );
 
 /**
- * The `autoMemoryDirectory` Claude Code writes notes to for `cwd`, as configured and as its real
- * path; empty when unset. Claude Code ignores the key in project `.claude/settings.json`, so a
- * repository cannot point rollback deletes elsewhere; this reads only managed, user and local.
+ * The managed or user `autoMemoryDirectory`, as configured and as its real path; empty when unset.
+ * Checkout settings files are skipped: Claude Code ignores the key in project settings and may
+ * ignore a root `settings.local.json`, so a repository cannot point rollback deletes elsewhere.
  */
 export const resolveClaudeAutoMemoryDirectory = Effect.fn("resolveClaudeAutoMemoryDirectory")(
-  function* (input: { readonly configDir: string; readonly cwd: string; readonly home: string }) {
+  function* (input: { readonly configDir: string; readonly home: string }) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const readSettings = (filePath: string) =>
@@ -176,11 +176,9 @@ export const resolveClaudeAutoMemoryDirectory = Effect.fn("resolveClaudeAutoMemo
         Effect.flatMap(decodeClaudeAutoMemorySettings),
         Effect.orElseSucceed(() => undefined),
       );
-    const readSetting = (filePath: string) =>
-      readSettings(filePath).pipe(Effect.map((settings) => settings?.autoMemoryDirectory));
     // resolveSettings reads the remote cache from this process's config dir, so pass the
     // instance's in whole: a remote tier without this key still shadows lower managed sources.
-    // Its user and local sources ignore configDir and the repository root, so read those here.
+    // Its user source ignores configDir, so read that here.
     const remote = yield* readSettings(path.join(input.configDir, "remote-settings.json"));
     const managed = yield* Effect.tryPromise({
       try: () =>
@@ -193,16 +191,9 @@ export const resolveClaudeAutoMemoryDirectory = Effect.fn("resolveClaudeAutoMemo
       Effect.map((resolved) => resolved.effective.autoMemoryDirectory),
       Effect.orElseSucceed(() => undefined),
     );
-    const localDirectory = yield* claudeLocalSettingsDirectory(input.cwd);
-    const candidates = [
-      path.join(localDirectory, ".claude", "settings.local.json"),
-      ...(localDirectory === input.cwd
-        ? []
-        : [path.join(input.cwd, ".claude", "settings.local.json")]),
-      path.join(input.configDir, "settings.json"),
-    ];
-    let configured = managed;
-    for (const candidate of candidates) configured ??= yield* readSetting(candidate);
+    const configured =
+      managed ??
+      (yield* readSettings(path.join(input.configDir, "settings.json")))?.autoMemoryDirectory;
     const expanded = expandHomePath(configured?.trim() ?? "", input.home);
     if (!path.isAbsolute(expanded)) return [];
     const directory = path.resolve(expanded);

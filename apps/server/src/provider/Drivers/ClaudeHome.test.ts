@@ -51,49 +51,34 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
     );
   });
 
-  it.effect(
-    "resolves autoMemoryDirectory from managed, local and user settings but never project settings",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-memory-" });
-        const home = path.join(root, "home");
-        const configDir = path.join(root, "config");
-        const repo = path.join(root, "repo");
-        const cwd = path.join(repo, "sub");
-        for (const directory of [
-          home,
-          configDir,
-          path.join(repo, ".git"),
-          path.join(cwd, ".claude"),
-        ]) {
-          yield* fileSystem.makeDirectory(directory, { recursive: true });
-        }
-        yield* fileSystem.makeDirectory(path.join(repo, ".claude"));
-        const write = (filePath: string, autoMemoryDirectory: string) =>
-          fileSystem.writeFileString(filePath, JSON.stringify({ autoMemoryDirectory }));
-        const resolve = resolveClaudeAutoMemoryDirectory({ configDir, cwd, home });
+  it.effect("resolves autoMemoryDirectory from managed settings over user settings", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-memory-" });
+      const home = path.join(root, "home");
+      const configDir = path.join(root, "config");
+      for (const directory of [home, configDir]) {
+        yield* fileSystem.makeDirectory(directory, { recursive: true });
+      }
+      const write = (filePath: string, autoMemoryDirectory: string) =>
+        fileSystem.writeFileString(filePath, JSON.stringify({ autoMemoryDirectory }));
+      const resolve = resolveClaudeAutoMemoryDirectory({ configDir, home });
 
-        yield* write(path.join(cwd, ".claude", "settings.json"), path.join(root, "project"));
-        expect(yield* resolve).toEqual([]);
-        yield* write(path.join(configDir, "settings.json"), "~/user");
-        expect(yield* resolve).toEqual([path.join(home, "user")]);
-        yield* write(path.join(cwd, ".claude", "settings.local.json"), "~/cwd-local");
-        expect(yield* resolve).toEqual([path.join(home, "cwd-local")]);
-        yield* write(path.join(repo, ".claude", "settings.local.json"), "~/root-local");
-        expect(yield* resolve).toEqual([path.join(home, "root-local")]);
-        yield* write(path.join(configDir, "remote-settings.json"), "~/managed");
-        expect(yield* resolve).toEqual([path.join(home, "managed")]);
+      expect(yield* resolve).toEqual([]);
+      yield* write(path.join(configDir, "settings.json"), "~/user");
+      expect(yield* resolve).toEqual([path.join(home, "user")]);
+      yield* write(path.join(configDir, "remote-settings.json"), "~/managed");
+      expect(yield* resolve).toEqual([path.join(home, "managed")]);
 
-        const target = path.join(root, "shared-memory");
-        yield* fileSystem.makeDirectory(target);
-        yield* fileSystem.symlink(target, path.join(home, "managed"));
-        expect(yield* resolve).toEqual([
-          path.join(home, "managed"),
-          yield* fileSystem.realPath(target),
-        ]);
-      }).pipe(Effect.scoped),
+      const target = path.join(root, "shared-memory");
+      yield* fileSystem.makeDirectory(target);
+      yield* fileSystem.symlink(target, path.join(home, "managed"));
+      expect(yield* resolve).toEqual([
+        path.join(home, "managed"),
+        yield* fileSystem.realPath(target),
+      ]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect(
