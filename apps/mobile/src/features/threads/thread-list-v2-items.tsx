@@ -197,13 +197,13 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     label: msg({
       context: "thread status, the agent waits until the user does something outside the thread",
     })`Needs you`,
-    icon: "user.exclamation",
+    icon: "person.crop.circle.badge.exclamationmark.fill",
     className: "text-adaptive-indigo-600-300",
     iconTintClassName: "accent-adaptive-indigo-600-300",
   },
   request: {
     label: msg({ context: "thread status, a guest request is waiting" })`Request`,
-    icon: "person.crop.circle.badge.exclamationmark.fill",
+    icon: "person.fill",
     className: "text-adaptive-fuchsia-600-300",
     iconTintClassName: "accent-adaptive-fuchsia-600-300",
   },

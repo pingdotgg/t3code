@@ -63,6 +63,7 @@ import sym_alert_circle_filled from "./android/alert-circle-filled.svg";
 import sym_help_circle_filled from "./android/help-circle-filled.svg";
 import sym_shield_exclamation from "./android/shield-exclamation.svg";
 import sym_user_exclamation from "./android/user-exclamation.svg";
+import sym_user_filled from "./android/user-filled.svg";
 import sym_shield_question from "./android/shield-question.svg";
 import sym_alert_triangle from "./android/alert-triangle.svg";
 import sym_alert_triangle_filled from "./android/alert-triangle-filled.svg";
@@ -272,6 +273,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "person.crop.circle": sym_user_circle,
   "person.crop.circle.badge.exclamationmark.fill": sym_user_exclamation,
   "person.crop.circle.fill": sym_user_circle,
+  "person.fill": sym_user_filled,
   "person.fill.checkmark": sym_user_check,
   "person.fill.xmark": sym_user_x,
   photo: sym_photo,

@@ -8,7 +8,7 @@ import IconAlertCircle from "@tabler/icons-react-native/IconAlertCircle";
 import IconAlertCircleFilled from "@tabler/icons-react-native/IconAlertCircleFilled";
 import IconHelpCircleFilled from "@tabler/icons-react-native/IconHelpCircleFilled";
 import IconShieldExclamation from "@tabler/icons-react-native/IconShieldExclamation";
-import IconUserExclamation from "@tabler/icons-react-native/IconUserExclamation";
+import IconUserFilled from "@tabler/icons-react-native/IconUserFilled";
 import IconAlertTriangle from "@tabler/icons-react-native/IconAlertTriangle";
 import IconApps from "@tabler/icons-react-native/IconApps";
 import IconArchive from "@tabler/icons-react-native/IconArchive";
@@ -267,6 +267,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "pencil.circle": IconPencil,
   "person.crop.circle": IconUserCircle,
   "person.crop.circle.badge.exclamationmark.fill": IconUserExclamation,
+  "person.fill": IconUserFilled,
   "person.2": IconUsers,
   "person.fill.checkmark": IconUserCheck,
   "person.fill.xmark": IconUserX,
