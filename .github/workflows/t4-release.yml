@@ -77,9 +77,9 @@ jobs:
             " "$base_version" "$RUN_NUMBER")"
           fi
           if [[ "${SKIP_MACOS:-false}" == "true" ]]; then
-            matrix='[{"label":"Windows x64","runner":"ubuntu-24.04","platform":"win","target":"nsis","arch":"x64","rust_target":"x86_64-pc-windows-msvc"},{"label":"Linux x64","runner":"ubuntu-24.04","platform":"linux","target":"AppImage","arch":"x64","rust_target":"x86_64-unknown-linux-gnu"}]'
+            matrix='[{"label":"Windows x64","runner":"ubuntu-24.04","platform":"win","target":"nsis","arch":"x64","rust_target":"x86_64-pc-windows-msvc","resource_key":"win32-x64"},{"label":"Linux x64","runner":"ubuntu-24.04","platform":"linux","target":"AppImage","arch":"x64","rust_target":"x86_64-unknown-linux-gnu","resource_key":"linux-x64"}]'
           else
-            matrix='[{"label":"macOS arm64","runner":"macos-15","platform":"mac","target":"dmg","arch":"arm64","rust_target":"aarch64-apple-darwin"},{"label":"Windows x64","runner":"ubuntu-24.04","platform":"win","target":"nsis","arch":"x64","rust_target":"x86_64-pc-windows-msvc"},{"label":"Linux x64","runner":"ubuntu-24.04","platform":"linux","target":"AppImage","arch":"x64","rust_target":"x86_64-unknown-linux-gnu"}]'
+            matrix='[{"label":"macOS arm64","runner":"macos-15","platform":"mac","target":"dmg","arch":"arm64","rust_target":"aarch64-apple-darwin","resource_key":"darwin-arm64"},{"label":"Windows x64","runner":"ubuntu-24.04","platform":"win","target":"nsis","arch":"x64","rust_target":"x86_64-pc-windows-msvc","resource_key":"win32-x64"},{"label":"Linux x64","runner":"ubuntu-24.04","platform":"linux","target":"AppImage","arch":"x64","rust_target":"x86_64-unknown-linux-gnu","resource_key":"linux-x64"}]'
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
@@ -231,13 +231,101 @@ jobs:
             mv "$client/vite-manifest.release.json" "$client/.vite/manifest.json"
           fi
 
-      - name: Install Linux desktop build libraries
+      - name: Apply web client branding
+        shell: bash
+        run: node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+
+      - name: Install Linux desktop and CLI build libraries
         if: matrix.platform == 'linux'
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick
+          sudo apt-get install -y libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick patchelf
+
+      - name: Resolve target Node.js for Windows CLI executable
+        id: target_node
+        if: matrix.platform == 'win'
+        shell: bash
+        run: echo "version=$(node -p 'require("./package.json").engines.node')" >> "$GITHUB_OUTPUT"
+
+      - name: Restore target Node.js for Windows CLI executable
+        id: target_node_cache
+        if: matrix.platform == 'win'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/node-download
+          key: node-download-v${{ steps.target_node.outputs.version }}-win-${{ matrix.arch }}
+
+      - name: Download target Node.js for Windows CLI executable
+        if: matrix.platform == 'win' && steps.target_node_cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.target_node.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="node-v$VERSION-win-${{ matrix.arch }}"
+          dir="$RUNNER_TEMP/node-download"
+          mkdir -p "$dir"
+          fetch=(curl -fsSL --retry 5 --retry-all-errors --connect-timeout 10 --speed-limit 102400 --speed-time 30)
+          "${fetch[@]}" -o "$dir/$name.zip" "https://nodejs.org/dist/v$VERSION/$name.zip"
+          "${fetch[@]}" -o "$dir/SHASUMS256.txt" "https://nodejs.org/dist/v$VERSION/SHASUMS256.txt"
+          (cd "$dir" && grep " $name.zip\$" SHASUMS256.txt | sha256sum -c -)
+
+      - name: Save target Node.js for Windows CLI executable
+        if: matrix.platform == 'win' && steps.target_node_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/node-download
+          key: ${{ steps.target_node_cache.outputs.cache-primary-key }}
+
+      - name: Install target Node.js for Windows CLI executable
+        if: matrix.platform == 'win'
+        shell: bash
+        env:
+          VERSION: ${{ steps.target_node.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="node-v$VERSION-win-${{ matrix.arch }}"
+          dir="$RUNNER_TEMP/node-download"
+          dest="${XDG_CACHE_HOME:-$HOME/.cache}/tsdown/node/v$VERSION/win-${{ matrix.arch }}"
+          mkdir -p "$dest"
+          (cd "$dir" && grep " $name.zip\$" SHASUMS256.txt | sha256sum -c -)
+          unzip -p "$dir/$name.zip" "$name/node.exe" > "$dest/node.exe"
+
+      - name: Build CLI single-executable
+        shell: bash
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: node apps/server/scripts/cli.ts build-exe --verbose ${{ matrix.platform == 'win' && format('--target win-{0}', matrix.arch) || '' }}
+
+      - name: Stage resource monitor for the CLI archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary_name="t3-resource-monitor"
+          if [[ "${{ matrix.platform }}" == "win" ]]; then
+            binary_name="${binary_name}.exe"
+          fi
+          target_dir="$RUNNER_TEMP/cli-resource-monitor/${{ matrix.resource_key }}"
+          mkdir -p "$target_dir"
+          cp "native/resource-monitor/target/${{ matrix.rust_target }}/release/${binary_name}" "$target_dir/$binary_name"
+
+      - name: Build CLI archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/build-cli-archive.ts \
+            --platform "${{ matrix.platform }}" \
+            --arch "${{ matrix.arch }}" \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
+            --output-dir release-cli
+
+      - name: Smoke-test CLI archive
+        if: matrix.platform != 'win'
+        shell: bash
+        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "${{ needs.prepare.outputs.version }}"
 
       - name: Build desktop artifact
         shell: bash
@@ -267,7 +355,9 @@ jobs:
             "release/*.deb" \
             "release/*.exe" \
             "release/*.blockmap" \
-            "release/latest*.yml"; do
+            "release/latest*.yml" \
+            "release-cli/*.tar.gz" \
+            "release-cli/*.zip"; do
             for file in $pattern; do
               cp "$file" release-publish/
             done
@@ -312,6 +402,20 @@ jobs:
           if [[ ! -f "release-assets/latest-mac.yml" ]]; then
             echo "::warning::Publishing without macOS assets (latest-mac.yml absent)."
           fi
+
+      - name: Generate CLI checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          shopt -s nullglob
+          archives=(t3-*.tar.gz t3-*.zip)
+          if [[ ${#archives[@]} -eq 0 ]]; then
+            echo "::error::No CLI archives were produced."
+            exit 1
+          fi
+          sha256sum "${archives[@]}" > SHA256SUMS
+          cat SHA256SUMS
 
       - name: Publish release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
