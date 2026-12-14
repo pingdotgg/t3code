@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
   handoffArgs,
+  handoffKey,
   handoffTaken,
   buildRepairPrompt,
   buildResolverPrompt,
@@ -177,6 +178,35 @@ describe("buildResolverPrompt", () => {
 });
 
 describe("resolverFailure", () => {
+  it("names an hcn failure by its class, whatever its message says", () => {
+    const failure = (message: string) =>
+      resolverFailure(JSON.stringify({ kind: "failure", class: "budget", message }))?.cause;
+    expect(failure("usage limit; resets 9:15 am")).toBe("hcn-budget");
+    expect(failure("usage limit; resets 9:42 am")).toBe("hcn-budget");
+  });
+
+  it("takes hcn's final verdict over an earlier failure event", () => {
+    const output = [
+      JSON.stringify({ kind: "failure", class: "task", message: "cancelled" }),
+      JSON.stringify({
+        kind: "done",
+        cause: "timeout",
+        failure: { class: "timeout", message: "run exceeded its wall-clock budget" },
+      }),
+    ].join("\n");
+    expect(resolverFailure(output)?.cause).toBe("hcn-timeout");
+    const declinedThenTimeout = [
+      JSON.stringify({ kind: "failure", class: "task", message: "cancelled" }),
+      JSON.stringify({ kind: "message", role: "assistant", text: "RESOLVER-DECLINED: no" }),
+      JSON.stringify({
+        kind: "done",
+        cause: "timeout",
+        failure: { class: "timeout", message: "x" },
+      }),
+    ].join("\n");
+    expect(resolverFailure(declinedThenTimeout)?.cause).toBe("hcn-timeout");
+  });
+
   const output = (text: string, cause = "clean") =>
     [
       JSON.stringify({ kind: "message", role: "assistant", text }),
@@ -190,6 +220,9 @@ describe("resolverFailure", () => {
     expect(resolverFailure(output("RESOLVER-RESOLVED: done", "awaiting-input"))).toBeDefined();
     expect(resolverFailure(output("RESOLVER-RESOLVED: done", "killed"))).toBeDefined();
     expect(resolverFailure("not JSON")).toBeDefined();
+    expect(resolverFailure(output("RESOLVER-DECLINED: must drop shortcut hints"))?.cause).toBe(
+      "declined",
+    );
     expect(
       resolverFailure(
         JSON.stringify({ kind: "message", role: "assistant", text: "RESOLVER-RESOLVED: done" }),
@@ -502,6 +535,19 @@ describe("buildRepairPrompt", () => {
     expect(prompt).toContain("RESOLVER-DECLINED:");
     expect(prompt).toContain("RESOLVER-RESOLVED:");
     expect(prompt).toContain(`more than ${MAX_REPAIR_FILES} files`);
+  });
+});
+
+describe("handoffKey", () => {
+  it("keeps a failure without a resolver cause on its step and commit", () => {
+    expect(handoffKey("merge", "abc", undefined)).toBe("merge:abc");
+  });
+
+  it("tells a different kind of resolver failure at the same commit apart", () => {
+    expect(handoffKey("merge", "abc", "hcn-auth")).toBe("merge:abc:hcn-auth");
+    expect(handoffKey("merge", "abc", "hcn-timeout")).not.toBe(
+      handoffKey("merge", "abc", "hcn-auth"),
+    );
   });
 });
 

@@ -81,6 +81,19 @@ export function decideRehandoff(input: {
   };
 }
 
+/**
+ * Keys a handoff by step and commit, plus the resolver's failure class when
+ * the resolver failed, so a different kind of failure at the same commit is
+ * handed off again.
+ */
+export function handoffKey(
+  step: string,
+  commit: string,
+  resolverCause: string | undefined,
+): string {
+  return resolverCause === undefined ? `${step}:${commit}` : `${step}:${commit}:${resolverCause}`;
+}
+
 export function parseRenotifyDays(raw: string | undefined): number {
   const parsed = raw === undefined ? Number.NaN : Number(raw);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_RENOTIFY_DAYS;
@@ -401,10 +414,13 @@ class StepFailed extends Error {
   readonly step: string;
   /** What the failed command printed, when a command failed. */
   readonly output: string | undefined;
-  constructor(step: string, message: string, output?: string) {
+  /** The resolver's failure cause, the same every night it recurs. */
+  readonly resolverCause: string | undefined;
+  constructor(step: string, message: string, output?: string, resolverCause?: string) {
     super(message);
     this.step = step;
     this.output = output;
+    this.resolverCause = resolverCause;
   }
 }
 
@@ -557,24 +573,47 @@ function mergeUpstream(): boolean {
   return true;
 }
 
-export function resolverFailure(output: string): string | undefined {
+/**
+ * Why the resolver's run is not a clean resolution, if it is not: the message
+ * for the log and a cause that stays the same while the failure recurs, such
+ * as hcn's failure class rather than its message.
+ */
+export function resolverFailure(
+  output: string,
+): { readonly message: string; readonly cause: string } | undefined {
   let clean = false;
   let accepted = false;
+  let failed: { readonly message: string; readonly cause: string } | undefined;
+  let stopped: { readonly message: string; readonly cause: string } | undefined;
   for (const line of output.split("\n").filter(Boolean)) {
     let event: unknown;
     try {
       event = JSON.parse(line);
     } catch {
-      return "invalid hcn JSON output";
+      return { message: "invalid hcn JSON output", cause: "invalid-output" };
     }
     if (typeof event !== "object" || event === null || !("kind" in event))
-      return "invalid hcn event";
-    if (event.kind === "failure") {
+      return { message: "invalid hcn event", cause: "invalid-output" };
+    // hcn's final verdict on done outranks an earlier failure event: a
+    // watchdog timeout can follow a cancellation error.
+    const verdict =
+      event.kind === "failure"
+        ? event
+        : event.kind === "done" && "failure" in event
+          ? event.failure
+          : undefined;
+    if (typeof verdict === "object" && verdict !== null) {
       const detail =
-        "message" in event && typeof event.message === "string" ? event.message : "see hcn log";
-      return `resolver failed: ${detail}`;
+        "message" in verdict && typeof verdict.message === "string"
+          ? verdict.message
+          : "see hcn log";
+      const failureClass =
+        "class" in verdict && typeof verdict.class === "string" ? verdict.class : "unclassified";
+      if (failed === undefined || event.kind === "done")
+        failed = { message: `resolver failed: ${detail}`, cause: `hcn-${failureClass}` };
     }
-    if (event.kind === "question") return "resolver requested input";
+    if (event.kind === "question")
+      stopped ??= { message: "resolver requested input", cause: "question" };
     if (
       event.kind === "message" &&
       "role" in event &&
@@ -582,16 +621,22 @@ export function resolverFailure(output: string): string | undefined {
       "text" in event &&
       typeof event.text === "string"
     ) {
-      if (/^RESOLVER-DECLINED:/m.test(event.text)) return event.text;
+      if (/^RESOLVER-DECLINED:/m.test(event.text))
+        stopped ??= { message: event.text, cause: "declined" };
       if (/^RESOLVER-RESOLVED:/m.test(event.text)) accepted = true;
     }
     if (event.kind === "done")
       clean =
         "cause" in event && event.cause === "clean" && "exitCode" in event && event.exitCode === 0;
   }
+  if (failed) return failed;
+  if (stopped) return stopped;
   return clean && accepted
     ? undefined
-    : "resolver did not attest a clean resolution preserving fork behavior";
+    : {
+        message: "resolver did not attest a clean resolution preserving fork behavior",
+        cause: "unattested",
+      };
 }
 
 /** Runs the unattended resolver on a prompt and throws unless it attests a clean result. */
@@ -607,10 +652,15 @@ function runResolver(step: string, prompt: string, timeoutSeconds: number) {
     },
   });
   const failure = resolverFailure(result.stdout);
-  if (result.status !== 0 || failure)
+  // A nonzero exit that left no hcn verdict is named by its exit status.
+  if (failure && (result.status === 0 || failure.cause !== "unattested"))
+    throw new StepFailed(step, failure.message, undefined, failure.cause);
+  if (result.status !== 0)
     throw new StepFailed(
       step,
-      failure ?? `hcn exited ${result.status}; see log for timeout or failure`,
+      `hcn exited ${result.status}; see log for timeout or failure`,
+      undefined,
+      `hcn-exit-${result.status}`,
     );
 }
 
@@ -683,6 +733,8 @@ function resolveConflicts(conflicts: string[]) {
     throw new StepFailed(
       "merge",
       `${attempt}\nNot enough to continue: ${String(error)}\nConflict files:\n${conflicts.join("\n")}`,
+      undefined,
+      error instanceof StepFailed ? error.resolverCause : undefined,
     );
   }
 }
@@ -752,6 +804,8 @@ function repairCheck(step: string, failure: string, refs: Refs) {
     throw new StepFailed(
       step,
       `${attempt}\nNot enough to continue: ${String(error)}\n\nWhat the ${step} step printed:\n${failure}`,
+      undefined,
+      error instanceof StepFailed ? error.resolverCause : undefined,
     );
   }
 }
@@ -1251,7 +1305,16 @@ async function main(): Promise<Outcome> {
         }
       }
     }
-    handoff(step, reason, `${step}:${refs.originMain}`, refs);
+    handoff(
+      step,
+      reason,
+      handoffKey(
+        step,
+        refs.originMain,
+        error instanceof StepFailed ? error.resolverCause : undefined,
+      ),
+      refs,
+    );
     return { kind: "handoff", reason: step };
   }
 }
