@@ -392,10 +392,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           ...(auth ? { auth } : {}),
         };
       }
-      const usageLimits = yield* recordClaudeUsageResponse(scopedLimitNames, {
-        response: capabilities.usage,
-        checkedAt: capabilities.usageCheckedAt ?? checkedAt,
-      });
+      const usageLimits = yield* recordClaudeUsageResponse(
+        scopedLimitNames,
+        { response: capabilities.usage, checkedAt: capabilities.usageCheckedAt ?? checkedAt },
+        { email: capabilities.email, workspaceId },
+      );
       // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
       const resetCredits =
         usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)

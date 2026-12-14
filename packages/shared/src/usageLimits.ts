@@ -25,20 +25,21 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 const MINUTE = 60_000;
 
 const CLAUDE_SCOPED_WINDOW_PREFIX = "seven_day_";
+const CLAUDE_OVERAGE_INCLUDED_WINDOW_ID = "seven_day_overage_included";
+const scopeToken = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
 
 /** A Claude model-scoped weekly allowance blocks only its own model; an unknown model is not blocked. */
 export function windowLimitsModel(
-  window: Pick<ServerProviderUsageWindow, "id">,
+  window: Pick<ServerProviderUsageWindow, "id" | "label">,
   model: string | null,
 ): boolean {
   if (!window.id.startsWith(CLAUDE_SCOPED_WINDOW_PREFIX)) return true;
-  return (
-    model !== null &&
-    model
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "_")
-      .includes(window.id.slice(CLAUDE_SCOPED_WINDOW_PREFIX.length))
-  );
+  // The overage-included bucket keeps one ID and names its model only in the label.
+  const scope =
+    window.id === CLAUDE_OVERAGE_INCLUDED_WINDOW_ID
+      ? scopeToken(window.label)
+      : window.id.slice(CLAUDE_SCOPED_WINDOW_PREFIX.length);
+  return model !== null && scopeToken(model).includes(scope);
 }
 
 export function exhaustedUsageWindow(

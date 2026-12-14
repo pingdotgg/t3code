@@ -18,6 +18,7 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  windowLimitsModel,
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
@@ -182,6 +183,15 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+});
+
+describe("windowLimitsModel", () => {
+  it("reads the overage-included bucket's model from its label", () => {
+    const bucket = { id: "seven_day_overage_included", label: "Fable" };
+    expect(windowLimitsModel(bucket, "claude-fable-5-2")).toBe(true);
+    expect(windowLimitsModel(bucket, "claude-opus-5-5")).toBe(false);
+    expect(windowLimitsModel({ ...bucket, label: "Model-scoped" }, "claude-fable-5-2")).toBe(false);
+  });
 });
 
 describe("pace", () => {

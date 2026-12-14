@@ -62,7 +62,7 @@ describe("claudeUsageResponseToLimits", () => {
             resetsAt: "2026-07-24T08:59:00.000Z",
           },
           {
-            id: "seven_day_fable",
+            id: "seven_day_overage_included",
             kind: "weekly",
             label: "Fable",
             usedPercent: 73,
@@ -230,10 +230,14 @@ describe("claudeRateLimitEventToUpdate", () => {
         ) =>
           claimClaudeScopedLimitNames(ref, { email, workspaceId: workspaceId ?? undefined }).pipe(
             Effect.andThen(
-              recordClaudeUsageResponse(ref, {
-                checkedAt,
-                response: { rate_limits_available: true, rate_limits: rate_limits as never },
-              }),
+              recordClaudeUsageResponse(
+                ref,
+                {
+                  checkedAt,
+                  response: { rate_limits_available: true, rate_limits: rate_limits as never },
+                },
+                { email, workspaceId: workspaceId ?? undefined },
+              ),
             ),
             Effect.andThen(Ref.get(ref)),
             Effect.map((names) => names.overageIncluded),
@@ -251,6 +255,16 @@ describe("claudeRateLimitEventToUpdate", () => {
         expect(yield* probe("a@example.com", null, "org-2")).toBeUndefined();
         expect(yield* probe("a@example.com", named)).toBe("Fable");
         expect(yield* probe("b@example.com", null)).toBeUndefined();
+
+        // An overlapping probe for another account claimed the names before this one recorded.
+        yield* claimClaudeScopedLimitNames(ref, { email: "a@example.com" });
+        yield* claimClaudeScopedLimitNames(ref, { email: "b@example.com" });
+        yield* recordClaudeUsageResponse(
+          ref,
+          { checkedAt, response: { rate_limits_available: true, rate_limits: named as never } },
+          { email: "a@example.com" },
+        );
+        expect((yield* Ref.get(ref)).overageIncluded).toBeUndefined();
       }),
   );
 
@@ -280,7 +294,7 @@ describe("claudeRateLimitEventToUpdate", () => {
           windowDurationMins: 10080,
         },
         {
-          id: "seven_day_fable",
+          id: "seven_day_overage_included",
           kind: "weekly",
           label: "Fable",
           usedPercent: 40,
