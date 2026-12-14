@@ -1,4 +1,8 @@
 import { assert, it } from "@effect/vitest";
+// oxlint-disable effecttsgo/node-builtin-import -- creates real temporary Pi session files for recovery tests
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import {
   CommandId,
   ContextTransferId,
@@ -77,6 +81,14 @@ const layerRecoveryTestWithRestart = ProviderRuntimeRecovery.layer.pipe(
 const providerInstanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId: providerInstanceId, model: "gpt-5.4" };
 const driver = ProviderDriverKind.make("codex");
+
+const piRecoveryEntry = (
+  id: string,
+  parentId: string | null,
+  type: string,
+  timestamp: string,
+  fields: object = {},
+) => ({ type, id, parentId, timestamp, ...fields });
 
 const createThread = Effect.fn(function* (
   name: string,
@@ -351,6 +363,205 @@ it.effect.each([
     }
   }).pipe(Effect.provide(layerRecoveryTestWithRestart)),
 );
+
+it.effect.each([
+  { name: "no matching prompt", outcome: "resend", source: "mcp" },
+  { name: "no matching human prompt", outcome: "resend", source: "server" },
+  { name: "completed matching prompt", outcome: "completed", source: "mcp" },
+  { name: "unanswered tool call", outcome: "held", source: "mcp" },
+  { name: "malformed session", outcome: "held", source: "mcp" },
+  { name: "unterminated session", outcome: "held", source: "mcp" },
+  { name: "unreadable session", outcome: "held", source: "mcp" },
+  { name: "old matching prompt", outcome: "resend", source: "mcp" },
+] as const)("reconciles Pi JSONL after a crash: $name", ({ name, outcome, source }) => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pi-recovery-"));
+  const file = NodePath.join(directory, "session.jsonl");
+  return Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const now = yield* DateTime.now;
+    const prompt = "Continue the unattended task";
+    const instanceId = ProviderInstanceId.make(`pi-recovery-${name.replaceAll(" ", "-")}`);
+    const providerDriver = ProviderDriverKind.make("pi");
+    const threadId = yield* createThread(`pi-jsonl:${name}`, {
+      providerInstanceId: instanceId,
+      modelSelection: { instanceId, model: "default" },
+    });
+    const timestamp = DateTime.formatIso(now);
+    const header = JSON.stringify({ type: "session", version: 3, id: `session:${name}` });
+    const base = piRecoveryEntry("base", null, "model_change", timestamp);
+    const entries = [header, JSON.stringify(base)];
+    if (outcome === "completed") {
+      entries.push(
+        JSON.stringify(
+          piRecoveryEntry("user", "base", "message", timestamp, {
+            message: { role: "user", content: prompt },
+          }),
+        ),
+      );
+      entries.push(
+        JSON.stringify(
+          piRecoveryEntry("assistant", "user", "message", timestamp, {
+            message: {
+              role: "assistant",
+              content: [{ type: "text", text: "Finished" }],
+              stopReason: "stop",
+            },
+          }),
+        ),
+      );
+    } else if (outcome === "held" && name === "unanswered tool call") {
+      entries.push(
+        JSON.stringify(
+          piRecoveryEntry("user", "base", "message", timestamp, {
+            message: { role: "user", content: prompt },
+          }),
+        ),
+      );
+      entries.push(
+        JSON.stringify(
+          piRecoveryEntry("assistant", "user", "message", timestamp, {
+            message: {
+              role: "assistant",
+              content: [{ type: "toolCall", id: "call-42", name: "read_file" }],
+            },
+          }),
+        ),
+      );
+    } else if (outcome === "resend" && name === "old matching prompt") {
+      entries.push(
+        JSON.stringify(
+          piRecoveryEntry(
+            "old-user",
+            "base",
+            "message",
+            DateTime.formatIso(DateTime.subtractDuration(now, "60 seconds")),
+            { message: { role: "user", content: prompt } },
+          ),
+        ),
+      );
+    }
+    if (name !== "unreadable session") {
+      NodeFS.writeFileSync(
+        file,
+        name === "malformed session"
+          ? `${header}\n{"broken":\n`
+          : `${entries.join("\n")}${name === "unterminated session" ? "" : "\n"}`,
+        "utf8",
+      );
+    }
+    const providerThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
+    yield* projections.apply({
+      id: EventId.make(`event:${threadId}:provider-thread`),
+      type: "provider-thread.updated",
+      threadId,
+      driver: providerDriver,
+      providerInstanceId: instanceId,
+      occurredAt: now,
+      payload: {
+        id: providerThreadId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        driver: providerDriver,
+        providerInstanceId: instanceId,
+        providerSessionId: null,
+        nativeThreadRef: { driver: providerDriver, nativeId: file, strength: "strong" },
+        nativeConversationHeadRef: {
+          driver: providerDriver,
+          nativeId: "base",
+          strength: "strong",
+        },
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    const runId = yield* createRun(threadId, "running", {
+      activeAttemptId: RunAttemptId.make(`attempt:${threadId}`),
+      providerThreadId,
+      providerInstanceId: instanceId,
+      modelSelection: { instanceId, model: "default" },
+      startedAt: now,
+    });
+    const messageId = MessageId.make(`message:${runId}`);
+    yield* projections.apply({
+      id: EventId.make(`event:${messageId}:created`),
+      type: "message.updated",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: {
+        id: messageId,
+        threadId,
+        runId,
+        nodeId: null,
+        role: "user",
+        text: prompt,
+        attachments: [],
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: source === "mcp" ? "agent" : "user",
+        creationSource: source,
+      },
+    });
+    const originalCommandId = CommandId.make(`command:${runId}:start`);
+    yield* outbox.enqueue([
+      {
+        id: `effect:${runId}:start`,
+        commandId: originalCommandId,
+        threadId,
+        request: { type: "provider-turn.start", runId },
+      },
+    ]);
+
+    yield* recovery.reconcile("startup");
+    yield* recovery.reconcile("startup");
+
+    const resendCommandId = CommandId.make(`command:restart-resend:${runId}`);
+    const resends = yield* outbox.listByCommandId(resendCommandId);
+    assert.equal(
+      resends.filter((effect) => effect.request.type === "provider-turn.start").length,
+      outcome === "resend" ? 1 : 0,
+    );
+    assert.equal((yield* outbox.listByCommandId(originalCommandId))[0]?.status, "cancelled");
+    const projection = yield* projections.getThreadProjection(threadId);
+    const run = projection.runs.find((candidate) => candidate.id === runId);
+    if (outcome === "resend") {
+      assert.equal(run?.status, "starting");
+    } else if (outcome === "completed") {
+      assert.equal(run?.status, "failed");
+      assert.isTrue(
+        projection.turnItems.some(
+          (item) => item.type === "system_notice" && item.message.includes(file),
+        ),
+      );
+    } else {
+      assert.deepInclude(run, { status: "queued", queueHeld: true });
+      const notice = projection.turnItems.find(
+        (item) => item.type === "system_notice" && item.message.includes("could repeat work"),
+      );
+      if (notice?.type !== "system_notice") return assert.fail("Missing recovery warning");
+      if (name === "unanswered tool call") {
+        assert.include(notice.message, "read_file");
+        assert.include(notice.message, "call-42");
+      }
+    }
+  }).pipe(
+    Effect.provide(layerRecoveryTestWithRestart),
+    Effect.ensuring(
+      Effect.sync(() => {
+        NodeFS.rmSync(file, { force: true });
+        NodeFS.rmdirSync(directory);
+      }),
+    ),
+  );
+});
 
 it.effect.each(["startup", "shutdown"] as const)(
   "stops a detached session and its orphaned active provider thread on %s",
