@@ -493,7 +493,7 @@ function toProtocolError(
 }
 
 const CODEX_THREAD_IN_USE_MESSAGE =
-  "This conversation is open in another Codex client, such as the Codex app, the Codex CLI, or an IDE extension. Codex lets one client write to a conversation at a time. Quit that client, then send your message again.";
+  "This conversation is open in another Codex client. Your message hasn’t been sent. Quit the other client, then choose Resume to send it here.";
 
 const isCodexAppServerRequestError = Schema.is(CodexErrors.CodexAppServerRequestError);
 

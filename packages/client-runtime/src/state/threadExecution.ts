@@ -458,11 +458,12 @@ export function deriveResumableRunId(
   runtime: Pick<ThreadStructureRuntime, "lastErrorClass"> | null,
 ): RunId | null {
   const run = latestExecutedRun(projection.runs);
+  const failure = latestRootProviderFailure(run, projection.turnItems);
   const resumable =
     run?.status === "interrupted" ||
     (run?.status === "failed" &&
-      runtime?.lastErrorClass === "usage_limit" &&
-      latestRootProviderFailure(run, projection.turnItems)?.class === "usage_limit");
+      (failure?.code === "provider_thread_in_use" ||
+        (runtime?.lastErrorClass === "usage_limit" && failure?.class === "usage_limit")));
   if (!resumable) return null;
   // Without native resume the server can only resend a message the provider never received.
   if (

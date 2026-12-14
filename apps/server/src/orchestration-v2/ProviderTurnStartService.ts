@@ -281,6 +281,7 @@ function unsettledStoppedProviderTurn(
 }
 
 export const isProviderTurnStartError = Schema.is(ProviderTurnStartError);
+export const isThreadInUseError = Schema.is(ProviderAdapter.ProviderAdapterThreadInUseError);
 const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 const isProviderAdapterTurnStartError = Schema.is(ProviderAdapter.ProviderAdapterTurnStartError);
 const isProviderAdapterOpenSessionError = Schema.is(
@@ -649,6 +650,10 @@ export const layer: Layer.Layer<
         readonly itemProviderThreadId: OrchestrationV2ProviderThread["id"] | null;
         readonly item:
           | Pick<Extract<OrchestrationV2TurnItem, { type: "error" }>, "type" | "title" | "failure">
+          | Pick<
+              Extract<OrchestrationV2TurnItem, { type: "system_notice" }>,
+              "type" | "title" | "message"
+            >
           | Pick<
               Extract<OrchestrationV2TurnItem, { type: "compaction" }>,
               "type" | "title" | "driver" | "summary"
@@ -1729,12 +1734,37 @@ export const layer: Layer.Layer<
       ) {
         const loaded = yield* Effect.result(load);
         if (loaded._tag === "Success") return loaded.success;
+        const inUse = loaded.failure._tag === "ProviderAdapterThreadInUseError";
         if (input.willRetry === true && !outcomeUnknown(loaded.failure)) {
+          if (inUse) {
+            const signal = "provider-thread-in-use";
+            const id = idAllocator.derive.runSignalTurnItem({ runId, signal });
+            if (!projection.turnItems.some((item) => item.id === id)) {
+              yield* writeBeforeStart({
+                run,
+                rootNode,
+                attempt,
+                turnItems: projection.turnItems,
+                signal,
+                status: "starting",
+                now: yield* DateTime.now,
+                providerInstanceId: run.providerInstanceId,
+                itemProviderThreadId: providerThread.id,
+                item: {
+                  type: "system_notice",
+                  title: "Waiting for the other client",
+                  message:
+                    "Close this conversation in the other app. T3 Code will retry automatically for about a minute. Choose Stop to cancel.",
+                },
+              });
+            }
+          }
           return yield* loaded.failure;
         }
         yield* settleStartFailure({
           signal: "provider-thread-load-failure",
-          title: "Provider turn failed to start",
+          title: inUse ? "Conversation still in use" : "Provider turn failed to start",
+          ...(inUse ? { code: "provider_thread_in_use" } : {}),
           error: loaded.failure,
         });
         return undefined;
@@ -1974,12 +2004,20 @@ export const layer: Layer.Layer<
       const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
         function* (context: ReturnType<typeof handoffContextForThread>) {
           const { missedRunIds, coveredItemIds, missedRuns, acceptedAttempts } = context;
-          const missedHistory =
+          const history =
             missedRunIds.size === 0
               ? []
               : (yield* projectionStore.getTurnStartHistory(input.threadId, [
                   ...missedRunIds,
                 ])).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
+          const blocked = new Set(
+            history.flatMap((item) =>
+              item.type === "error" && item.failure.code === "provider_thread_in_use"
+                ? [item.runId]
+                : [],
+            ),
+          );
+          const missedHistory = history.filter((item) => !blocked.has(item.runId));
           const missedItems = missedHistory.filter(
             (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
           );
