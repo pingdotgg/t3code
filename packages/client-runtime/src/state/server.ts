@@ -95,6 +95,7 @@ import {
 import { mFallback, msg, select, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
+import { syncEnvironmentSourceControlPlugins } from "../sourceControlClients.ts";
 
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
 
@@ -773,6 +774,9 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
         ),
       ),
     );
+    if (Option.isSome(cachedConfig)) {
+      syncEnvironmentSourceControlPlugins(environmentId, cachedConfig.value.sourceControlPlugins);
+    }
     const state = yield* SubscriptionRef.make<Option.Option<ServerConfigProjection>>(
       Option.map(cachedConfig, (cached) => ({
         config: withoutEnvironmentThemes(cached),
@@ -916,6 +920,10 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
           if (Option.isNone(next) || next.value === Option.getOrUndefined(current)) {
             return;
           }
+          syncEnvironmentSourceControlPlugins(
+            environmentId,
+            next.value.config.sourceControlPlugins,
+          );
           yield* Ref.set(pendingPersistence, Option.some(next.value.config));
           yield* SubscriptionRef.set(state, next);
           yield* Queue.offer(persistence, next.value.config);

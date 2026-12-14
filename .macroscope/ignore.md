@@ -261,7 +261,7 @@ ENV/**
 **/*.generated.ts
 **/*.graphql.ts
 apps/server/schema/expo.graphql
-packages/source-control-github/schema/github.graphql
+source-control-plugins/github/schema/github.graphql
 apps/mobile/generated-uniwind-*
 apps/mobile/clerk-theme.json
 apps/server/src/testUtils/shardWeights.json

@@ -248,7 +248,14 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
                     entries: pages.entries.map((entry) => {
                       const stat = readPullRequestStat(stats.stats, entry);
                       return stat
-                        ? { ...entry, additions: stat.additions, deletions: stat.deletions }
+                        ? {
+                            ...entry,
+                            additions: stat.additions,
+                            deletions: stat.deletions,
+                            ...(entry.checksState === undefined && stat.checksState !== undefined
+                              ? { checksState: stat.checksState }
+                              : {}),
+                          }
                         : entry;
                     }),
                   },

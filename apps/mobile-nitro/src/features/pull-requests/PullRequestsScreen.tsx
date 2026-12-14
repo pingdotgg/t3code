@@ -346,13 +346,23 @@ export function PullRequestsScreen() {
                   title: m(msg("Couldn't load pull requests")),
                   detail: list.failures.join("\n"),
                 }
-              : {
-                  icon: "arrow.triangle.pull",
-                  title: query ? m(msg("No results")) : m(msg("No matching pull requests")),
-                  detail: m(
-                    msg("Pull requests from the selected environments' projects appear here."),
-                  ),
-                },
+              : !query && listing?.allProvidersUnsupported
+                ? {
+                    icon: "arrow.triangle.pull",
+                    title: m(msg("Pull request listing isn’t available here")),
+                    detail: m(
+                      msg(
+                        "The host integrations for your selected projects don’t list pull requests yet. Pull requests linked to branches or threads still work.",
+                      ),
+                    ),
+                  }
+                : {
+                    icon: "arrow.triangle.pull",
+                    title: query ? m(msg("No results")) : m(msg("No matching pull requests")),
+                    detail: m(
+                      msg("Pull requests from the selected environments' projects appear here."),
+                    ),
+                  },
     [
       connectedIds.size,
       environments.length,

@@ -27,7 +27,7 @@ import {
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type ElementType, useState } from "react";
 
-import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useDebouncedValue } from "~/state/queries";
 import { type EnvironmentQueryTarget, usePullRequestFilterOptions } from "~/state/pullRequests";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
@@ -97,9 +97,10 @@ export function pullRequestHostLabel(
   entry: { readonly host: string; readonly kind: SourceControlProviderKind },
 ): string {
   const sharing = entries.filter((candidate) => candidate.kind === entry.kind);
-  return sharing.length > 1
-    ? entry.host
-    : getSourceControlPresentationForKind(entry.kind).providerName;
+  if (sharing.length > 1) return entry.host;
+  const definition =
+    sourceControlClients.find(entry.kind) ?? sourceControlClients.findByPublicHost(entry.host);
+  return definition?.label ?? entry.host;
 }
 
 export function PullRequestSearchInput({

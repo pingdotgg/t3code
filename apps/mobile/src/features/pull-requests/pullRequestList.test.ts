@@ -17,6 +17,7 @@ import {
   pullRequestListHead,
   pullRequestListInput,
   scopedPullRequestListKey,
+  withShownPullRequestStats,
 } from "./pullRequestList";
 
 function entry(number: number, patch: Partial<PullRequestListEntry> = {}): PullRequestListEntry {
@@ -151,6 +152,26 @@ describe("all-environment PR list", () => {
     expect(nextPullRequestListInput(second, { state: "open" })?.cursors).toEqual({
       repo: "mbp-next",
     });
+  });
+
+  it("hydrates checksState from deferred stats even when additions and deletions are zero", () => {
+    const rows = [{ ...entry(7, { additions: 0, deletions: 0 }), environmentId: cups }];
+    const hydrated = withShownPullRequestStats(rows, [
+      {
+        environmentId: cups,
+        stats: [
+          {
+            projectId: "project" as PullRequestListEntry["projectId"],
+            repository: "org/repo",
+            number: 7,
+            additions: 0,
+            deletions: 0,
+            checksState: "passing",
+          },
+        ],
+      },
+    ]);
+    expect(hydrated[0]?.checksState).toBe("passing");
   });
 });
 

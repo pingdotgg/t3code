@@ -1,11 +1,70 @@
-import { builtInSourceControlDefinitions } from "@t3tools/source-control-definitions/registry";
-export const sourceControlDefinitions = builtInSourceControlDefinitions;
+import { SourceControlClientDefinition } from "@t3tools/contracts";
+import {
+  makeSourceControlDefinitionRegistry,
+  toClientSourceControlDefinition,
+  type SourceControlDefinition,
+  type SourceControlDefinitionRegistry,
+} from "@t3tools/source-control-core/shared/definition";
+import {
+  builtInSourceControlDefinitions,
+  builtInSourceControlOrder,
+} from "@t3tools/source-control-definitions/registry";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+let registry = builtInSourceControlDefinitions;
+let installedClientDefinitions: ReadonlyArray<SourceControlClientDefinition> = [];
+const decodeClientDefinition = Schema.decodeUnknownOption(SourceControlClientDefinition);
+
+/**
+ * The bundled hosts plus the plugins installed on this server, which join at startup. Read it on
+ * use rather than capturing what it holds at import time, which predates the installed plugins.
+ */
+export const sourceControlDefinitions: SourceControlDefinitionRegistry = new Proxy(registry, {
+  get: (_, key) => Reflect.get(registry, key),
+});
+
+/** Installed hosts are asked first: several bundled ones accept their routes on any hostname. */
+export function useInstalledSourceControlDefinitions(
+  definitions: ReadonlyArray<SourceControlDefinition>,
+) {
+  const kinds = definitions.map(({ kind }) => kind);
+  installedClientDefinitions = definitions.flatMap((definition) => {
+    try {
+      const decoded = decodeClientDefinition(toClientSourceControlDefinition(definition));
+      return Option.isSome(decoded) ? [decoded.value] : [];
+    } catch {
+      return [];
+    }
+  });
+  registry = makeSourceControlDefinitionRegistry(
+    [...builtInSourceControlDefinitions.definitions, ...definitions],
+    {
+      claimChangeRequestUrlsFirst: [
+        ...kinds,
+        ...builtInSourceControlOrder.claimChangeRequestUrlsFirst,
+      ],
+      recognizeRemotesIn: [...kinds, ...builtInSourceControlOrder.recognizeRemotesIn],
+    },
+  );
+}
+
+/** Pure-data definitions for installed plugins, sent to connected clients in `ServerConfig`. */
+export function installedSourceControlClientDefinitions(): ReadonlyArray<SourceControlClientDefinition> {
+  return installedClientDefinitions;
+}
 
 /** A host CLI command that merges or closes a change request, such as `gh pr merge`. */
 export const isChangeRequestCloseCommand = (command: string) =>
-  sourceControlDefinitions.definitions.some(
-    (definition) => definition.changeRequestCloseCommand?.test(command) === true,
-  );
+  sourceControlDefinitions.definitions.some((definition) => {
+    const close = definition.changeRequestCloseCommand;
+    if (close === undefined) return false;
+    const stateless =
+      close.global || close.sticky
+        ? new RegExp(close.source, close.flags.replace(/[gy]/gu, ""))
+        : close;
+    return stateless.test(command);
+  });
 
 // A quoted or bare shell word. An unclosed quote, as `cd x && /bin/zsh -lc "gh pr merge 19"`
 // leaves after the match, runs to the end. A closed one right after `=` stays in that word and is
@@ -37,7 +96,8 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
   const named = new Set<number>();
   for (const { changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
     if (close === undefined) continue;
-    for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
+    const globalFlags = `${close.flags.replace(/[gy]/gu, "")}g`;
+    for (const match of command.matchAll(new RegExp(close.source, globalFlags))) {
       // From the match's start, since Azure's match runs through `--id` to `--status`.
       const args = command.slice(match.index).split(/[;&|\n]/u, 1)[0] ?? "";
       // Every host's merge and close takes one change request, so any later one is option text.

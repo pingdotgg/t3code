@@ -9,6 +9,77 @@ export const SourceControlProviderKind = TrimmedNonEmptyString.check(
 ).pipe(Schema.brand("SourceControlProviderKind"));
 export type SourceControlProviderKind = typeof SourceControlProviderKind.Type;
 
+export const SourceControlIconGradient = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  x1: Schema.Finite,
+  y1: Schema.Finite,
+  x2: Schema.Finite,
+  y2: Schema.Finite,
+  transform: Schema.optionalKey(TrimmedNonEmptyString),
+  stops: Schema.Array(
+    Schema.Struct({
+      offset: Schema.Finite,
+      color: TrimmedNonEmptyString,
+      opacity: Schema.optionalKey(Schema.Finite),
+    }),
+  ),
+});
+export type SourceControlIconGradient = typeof SourceControlIconGradient.Type;
+
+export const SourceControlIconPaint = Schema.Union([
+  TrimmedNonEmptyString,
+  Schema.Struct({ gradient: TrimmedNonEmptyString }),
+]);
+export type SourceControlIconPaint = typeof SourceControlIconPaint.Type;
+
+export const SourceControlIconPath = Schema.Struct({
+  d: TrimmedNonEmptyString,
+  fill: Schema.optionalKey(SourceControlIconPaint),
+  fillRule: Schema.optionalKey(Schema.Literals(["evenodd", "nonzero"])),
+  fillOpacity: Schema.optionalKey(Schema.Finite),
+  stroke: Schema.optionalKey(TrimmedNonEmptyString),
+  strokeWidth: Schema.optionalKey(Schema.Finite),
+});
+export type SourceControlIconPath = typeof SourceControlIconPath.Type;
+
+export const SourceControlIcon = Schema.Struct({
+  viewBox: TrimmedNonEmptyString,
+  gradients: Schema.optionalKey(Schema.Array(SourceControlIconGradient)),
+  paths: Schema.Array(SourceControlIconPath),
+});
+export type SourceControlIcon = typeof SourceControlIcon.Type;
+
+export const SourceControlCliSignIn = Schema.Struct({
+  command: TrimmedNonEmptyString,
+  tokenUrl: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type SourceControlCliSignIn = typeof SourceControlCliSignIn.Type;
+
+export const SourceControlChangeRequestUrlPattern = Schema.Struct({
+  /** Lowercase hostname (or host:port) serving this review URL. */
+  host: TrimmedNonEmptyString,
+  /**
+   * Path template with `{repository}` and `{number}`, such as `/c/{repository}/+/{number}` or
+   * `/{repository}/reviews/{number}`. Trailing path segments are ignored.
+   */
+  path: TrimmedNonEmptyString,
+  /**
+   * Git host to normalize matched links to when the web UI lives on another hostname.
+   * Defaults to the host's `publicHost` or the matched URL's hostname.
+   */
+  repositoryHost: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type SourceControlChangeRequestUrlPattern = typeof SourceControlChangeRequestUrlPattern.Type;
+
+export const SourceControlChangeRequestTerminology = Schema.Struct({
+  shortLabel: TrimmedNonEmptyString,
+  shortLabelWithArticle: TrimmedNonEmptyString,
+  singular: TrimmedNonEmptyString,
+  plural: TrimmedNonEmptyString,
+});
+export type SourceControlChangeRequestTerminology =
+  typeof SourceControlChangeRequestTerminology.Type;
+
 export const SourceControlProviderInfo = Schema.Struct({
   kind: SourceControlProviderKind,
   name: TrimmedNonEmptyString,

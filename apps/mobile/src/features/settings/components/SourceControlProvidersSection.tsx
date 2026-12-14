@@ -2,11 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  getSourceControlClientsRevision,
+  isSafeHttpUrl,
   readHostCredentialSettings,
   sourceControlClients,
   sourceControlHostSettingsFields,
   sourceControlProviderReady,
   sourceControlProviderSummary,
+  subscribeSourceControlClients,
   type SourceControlDefinition,
   type SourceControlHostCredentials,
   type SourceControlHostSettings,
@@ -15,7 +18,7 @@ import type { EnvironmentId, SettingsSecretValue } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Platform, View } from "react-native";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 
@@ -73,6 +76,7 @@ function EnvironmentProviders(props: {
   readonly title: string;
   readonly disabled: boolean;
 }) {
+  useSyncExternalStore(subscribeSourceControlClients, getSourceControlClientsRevision);
   const gt = useGT();
   const messages = useMessages();
   const { environment } = props;
@@ -124,7 +128,13 @@ function EnvironmentProviders(props: {
                       kind: item.kind,
                     }),
                 }
-              : {})}
+              : item.auth.status === "unauthenticated" &&
+                  definition?.cliSignIn?.tokenUrl &&
+                  isSafeHttpUrl(definition.cliSignIn.tokenUrl)
+                ? {
+                    onPress: () => void tryOpenExternalUrl(definition.cliSignIn!.tokenUrl!),
+                  }
+                : {})}
             toggle={{
               accessibilityLabel: gt`Offer ${{ provider: item.label }} when adding or publishing a project`,
               value: isSourceControlProviderOffered(offered, item.kind),

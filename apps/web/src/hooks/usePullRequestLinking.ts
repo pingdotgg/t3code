@@ -1,4 +1,9 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadPullRequestLink } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ScopedThreadRef,
+  ThreadPullRequestKey,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -11,13 +16,20 @@ import {
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  getSourceControlClientsRevision,
+  sourceControlClients,
+  sourceControlClientsForEnvironment,
+  subscribeSourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
+import { useSyncExternalStore } from "react";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readThreadShell } from "~/state/entities";
 import { environmentServerConfigsAtom } from "~/state/server";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -33,29 +45,60 @@ const linkModeAtom = Atom.family((environmentId: EnvironmentId | null) =>
   ).pipe(Atom.withLabel("pull-request-link-mode")),
 );
 
+function findSavedPullRequestLink(
+  thread: { readonly pullRequests?: readonly ThreadPullRequestLink[] } | null,
+  url: string,
+  parsed: ThreadPullRequestKey | undefined,
+): ThreadPullRequestLink | undefined {
+  if (thread === null) return undefined;
+  const visible = visibleThreadPullRequests(thread.pullRequests ?? []);
+  if (parsed !== undefined) {
+    return visible.find((entry) => threadPullRequestKeysEqual(entry, parsed));
+  }
+  const fallback = sourceControlClients.parseChangeRequestUrl(url)?.link;
+  return visible.find(
+    (entry) =>
+      entry.url === url || (fallback !== undefined && threadPullRequestKeysEqual(entry, fallback)),
+  );
+}
+
 export function usePullRequestLinking(environmentId: EnvironmentId | null | undefined) {
+  useSyncExternalStore(subscribeSourceControlClients, getSourceControlClientsRevision);
   const mode = useAtomValue(linkModeAtom(environmentId ?? null));
   const link = useAtomCommand(threadEnvironment.linkPullRequest, { reportFailure: false });
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: false });
+  const clients = sourceControlClientsForEnvironment(environmentId);
   const canLink = (url: string) =>
-    mode !== "unsupported" && sourceControlClients.parseChangeRequestUrl(url) !== null;
+    mode !== "unsupported" && clients.parseChangeRequestUrl(url) !== null;
   const isLinked = (
     thread: { readonly pullRequests?: readonly ThreadPullRequestLink[] } | null,
     url: string,
   ) => {
     if (thread === null || mode === "unsupported") return false;
-    const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
-    return (
-      parsed !== undefined &&
-      visibleThreadPullRequests(thread.pullRequests ?? []).some((entry) =>
-        threadPullRequestKeysEqual(entry, parsed),
-      )
-    );
+    const parsed = clients.parseChangeRequestUrl(url)?.link;
+    return findSavedPullRequestLink(thread, url, parsed) !== undefined;
   };
   const changeLink = async (threadRef: ScopedThreadRef, url: string, linked: boolean) => {
-    const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
+    const parsed = sourceControlClientsForEnvironment(
+      threadRef.environmentId,
+    ).parseChangeRequestUrl(url)?.link;
+    const saved =
+      parsed === undefined && !linked
+        ? findSavedPullRequestLink(readThreadShell(threadRef), url, undefined)
+        : undefined;
+    const reference =
+      parsed !== undefined
+        ? { ...parsed, url }
+        : saved !== undefined
+          ? {
+              host: saved.host,
+              repository: saved.repository,
+              number: saved.number,
+              url: saved.url,
+            }
+          : undefined;
     if (
-      parsed === undefined ||
+      reference === undefined ||
       threadRef.environmentId !== environmentId ||
       (linked && !canLink(url))
     )
@@ -64,7 +107,7 @@ export function usePullRequestLinking(environmentId: EnvironmentId | null | unde
       capabilities: appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId)
         ?.environment.capabilities,
       threadId: threadRef.threadId,
-      reference: { ...parsed, url },
+      reference,
       linked,
     });
     if (mutation === null)

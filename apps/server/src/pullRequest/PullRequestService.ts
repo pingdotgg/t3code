@@ -1703,6 +1703,7 @@ export const make = Effect.gen(function* () {
         projectCount,
         projectIds: refinedProjectIdsByHost.get(host),
         configured: false,
+        listsPullRequests: false,
         detail: "This host cannot be browsed here yet.",
       })),
     ];
@@ -3269,6 +3270,7 @@ export const make = Effect.gen(function* () {
                 number: stat.number,
                 additions: stat.additions,
                 deletions: stat.deletions,
+                ...(stat.checksState ? { checksState: stat.checksState } : {}),
               })),
             ),
           ),

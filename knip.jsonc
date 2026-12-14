@@ -171,7 +171,7 @@
       // Alchemy loads src/worker.ts as the Worker entry and reads its default export.
       "entry": ["alchemy.run.ts!", "src/persistence/schema.ts!", "src/worker.ts!"],
     },
-    "packages/*": {
+    "{packages,source-control-plugins}/*": {
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
     },
@@ -191,7 +191,7 @@
       "entry": ["graphql.config.ts"],
       "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
     },
-    "packages/source-control-github": {
+    "source-control-plugins/github": {
       // graphqlgen reads its config; the generated operations export every selection's class.
       "entry": ["graphql.config.ts", "scripts/measure-pr-preview.ts"],
       "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },

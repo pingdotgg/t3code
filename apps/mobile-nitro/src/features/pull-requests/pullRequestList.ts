@@ -130,10 +130,17 @@ export function withShownPullRequestStats(
   let changed = false;
   const next = entries.map((entry) => {
     const stat = readPullRequestStat(shown, entry, `${entry.environmentId}:`);
-    if (!stat || entry.additions + entry.deletions !== 0) return entry;
-    if (stat.additions + stat.deletions === 0) return entry;
+    if (!stat) return entry;
+    const applyCounts =
+      entry.additions + entry.deletions === 0 && stat.additions + stat.deletions !== 0;
+    const applyChecks = entry.checksState === undefined && stat.checksState !== undefined;
+    if (!applyCounts && !applyChecks) return entry;
     changed = true;
-    return { ...entry, additions: stat.additions, deletions: stat.deletions };
+    return {
+      ...entry,
+      ...(applyCounts ? { additions: stat.additions, deletions: stat.deletions } : {}),
+      ...(applyChecks ? { checksState: stat.checksState } : {}),
+    };
   });
   return changed ? next : entries;
 }
@@ -261,6 +268,8 @@ export function mergeEnvironmentPullRequestPages(
   const errors: Array<{ readonly environmentId: EnvironmentId; readonly message: string }> = [];
   const viewers: Record<string, string> = {};
   const localSearchHosts = new Set<string>();
+  let providerCount = 0;
+  let supportsListing = false;
   for (const { environmentId, pages } of sources) {
     for (const entry of pages.entries) {
       entries.push({ ...entry, environmentId });
@@ -269,6 +278,8 @@ export function mergeEnvironmentPullRequestPages(
       viewers[`${environmentId} ${host}`] = viewer;
     }
     for (const provider of pages.head.providers) {
+      providerCount += 1;
+      if (provider.listsPullRequests !== false) supportsListing = true;
       if (!provider.searchesOnHost) localSearchHosts.add(`${environmentId} ${provider.host}`);
     }
     for (const error of pages.head.errors) {
@@ -280,6 +291,7 @@ export function mergeEnvironmentPullRequestPages(
     viewers,
     localSearchHosts,
     errors,
+    allProvidersUnsupported: providerCount > 0 && !supportsListing,
     continued: sources.some(({ pages }) => pages.continued),
   };
 }

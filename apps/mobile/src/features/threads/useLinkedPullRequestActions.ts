@@ -134,7 +134,8 @@ export function useLinkedPullRequestActions(input: {
         const resolved = resolveLinkPullRequestInput(
           {
             reference,
-            project: pullRequestLinkProject(project?.repositoryIdentity),
+            environmentId: thread?.environmentId,
+            project: pullRequestLinkProject(project?.repositoryIdentity, thread?.environmentId),
             hasProject: () => true,
           },
           m,

@@ -64,6 +64,7 @@ export function PullRequestListEmptyState({
   filtered,
   searching,
   hasProjects,
+  listingUnsupportedHosts = [],
   canLoadMore,
   loadingMore,
   refreshing,
@@ -75,6 +76,7 @@ export function PullRequestListEmptyState({
   filtered: boolean;
   searching: boolean;
   hasProjects: boolean;
+  listingUnsupportedHosts?: ReadonlyArray<string>;
   canLoadMore: boolean;
   loadingMore: boolean;
   refreshing: boolean;
@@ -137,6 +139,31 @@ export function PullRequestListEmptyState({
             <SearchIcon className="size-3.5" />
             <T>Clear search</T>
           </Button>
+          <Button size="sm" variant="outline" disabled={refreshing} onClick={onRefresh}>
+            <RefreshIcon size="sm" refreshing={refreshing} />
+            {refreshing ? gt`Checking...` : gt`Check again`}
+          </Button>
+        </div>
+      </Empty>
+    );
+  }
+
+  if (listingUnsupportedHosts.length > 0) {
+    return (
+      <Empty>
+        <BranchMark joined={false} />
+        <EmptyHeader>
+          <EmptyTitle>
+            <T>Pull request listing isn’t available here</T>
+          </EmptyTitle>
+          <EmptyDescription>
+            <T>
+              The host integration for <Var>{listingUnsupportedHosts.join(", ")}</Var> doesn’t list
+              pull requests yet. Pull requests linked to branches or threads still work.
+            </T>
+          </EmptyDescription>
+        </EmptyHeader>
+        <div className="flex flex-wrap justify-center gap-2">
           <Button size="sm" variant="outline" disabled={refreshing} onClick={onRefresh}>
             <RefreshIcon size="sm" refreshing={refreshing} />
             {refreshing ? gt`Checking...` : gt`Check again`}

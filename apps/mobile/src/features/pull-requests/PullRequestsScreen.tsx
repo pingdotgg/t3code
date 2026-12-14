@@ -440,7 +440,9 @@ export function PullRequestsScreen(
                       : targets.length
                         ? query
                           ? gt`No results`
-                          : gt`No matching pull requests`
+                          : result.data?.allProvidersUnsupported
+                            ? gt`Pull request listing isn’t available here`
+                            : gt`No matching pull requests`
                         : gt`Connect an environment`
                 }
                 detail={
@@ -448,7 +450,9 @@ export function PullRequestsScreen(
                   (targets.length && connectedTargets.length === 0
                     ? gt`Reconnect to load pull requests that aren't saved on this device.`
                     : targets.length
-                      ? gt`Pull requests from the selected environments' projects appear here.`
+                      ? !query && result.data?.allProvidersUnsupported
+                        ? gt`The host integrations for your selected projects don’t list pull requests yet. Pull requests linked to branches or threads still work.`
+                        : gt`Pull requests from the selected environments' projects appear here.`
                       : gt`Add an environment in Settings to browse its pull requests.`)
                 }
                 variant="plain"

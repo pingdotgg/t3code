@@ -8,9 +8,9 @@ const serverDir = NodePath.resolve(import.meta.dirname, "..");
 const entry = "src/bin.ts";
 const packageDirs = [
   serverDir,
-  ...NodeFS.globSync("../../packages/*/package.json", { cwd: serverDir }).map((file) =>
-    NodePath.resolve(serverDir, NodePath.dirname(file)),
-  ),
+  ...NodeFS.globSync("../../{packages,source-control-plugins}/*/package.json", {
+    cwd: serverDir,
+  }).map((file) => NodePath.resolve(serverDir, NodePath.dirname(file))),
 ];
 
 let child: NodeChildProcess.ChildProcess | undefined;

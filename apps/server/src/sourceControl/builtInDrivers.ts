@@ -1,9 +1,15 @@
 import type { SourceControlProviderKind } from "@t3tools/contracts";
-import type {
-  SourceControlDriver,
-  SourceControlDriverInstance,
-} from "@t3tools/source-control-core/server/driver";
+import * as AzureDevOps from "@t3tools/source-control-azure-devops/server/plugin";
+import * as Bitbucket from "@t3tools/source-control-bitbucket/server/plugin";
+import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
+import type { SourceControlPlugin } from "@t3tools/source-control-core/server/plugin";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as CursorOrigin from "@t3tools/source-control-cursor-origin/server/plugin";
+import * as Forgejo from "@t3tools/source-control-forgejo/server/plugin";
+import * as GitCafe from "@t3tools/source-control-gitcafe/server/plugin";
+import * as GitHub from "@t3tools/source-control-github/server/plugin";
+import * as GitLab from "@t3tools/source-control-gitlab/server/plugin";
+import * as TanStackSource from "@t3tools/source-control-tanstack-source/server/plugin";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -13,8 +19,10 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 
+import { ServerConfig } from "../config.ts";
+import { readInstalledPlugins } from "./installedPlugins.ts";
 import * as ServerSourceControlHost from "./ServerSourceControlHost.ts";
-import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
+import { useInstalledSourceControlDefinitions } from "./sourceControlDefinitions.ts";
 
 /** Every host's driver, built on first use. Everything that reads a host reads it here. */
 export class SourceControlDrivers extends Context.Service<
@@ -43,36 +51,41 @@ export function fromInstances(
   };
 }
 
-type DriverImport = () => Promise<{ readonly driver: SourceControlDriver }>;
+/** In the shared registry's order. */
+const BUILT_IN_PLUGINS: ReadonlyArray<SourceControlPlugin> = [
+  GitHub.plugin,
+  CursorOrigin.plugin,
+  GitLab.plugin,
+  GitCafe.plugin,
+  TanStackSource.plugin,
+  Forgejo.plugin,
+  Bitbucket.plugin,
+  AzureDevOps.plugin,
+];
 
-// Each driver is a large module graph, and most servers only ever talk to one host.
-const DRIVERS: Readonly<Record<string, DriverImport>> = {
-  github: () => import("@t3tools/source-control-github/server/driver"),
-  "cursor-origin": () => import("@t3tools/source-control-cursor-origin/server/driver"),
-  gitlab: () => import("@t3tools/source-control-gitlab/server/driver"),
-  gitcafe: () => import("@t3tools/source-control-gitcafe/server/driver"),
-  "tanstack-source": () => import("@t3tools/source-control-tanstack-source/server/driver"),
-  forgejo: () => import("@t3tools/source-control-forgejo/server/driver"),
-  bitbucket: () => import("@t3tools/source-control-bitbucket/server/driver"),
-  "azure-devops": () => import("@t3tools/source-control-azure-devops/server/driver"),
-};
-
-/** Drivers offered only while their feature flag is on. */
-const FLAGGED_DRIVERS: Readonly<Record<string, "tanstackSource">> = {
+/** Hosts offered only while their feature flag is on. */
+const FLAGGED_PLUGINS: Readonly<Record<string, "tanstackSource">> = {
   "tanstack-source": "tanstackSource",
 };
 
-/** @public */
-export const make = Effect.gen(function* () {
-  const flags = yield* FeatureFlags.FeatureFlags;
+export const makeFromPlugins = Effect.fnUntraced(function* (
+  plugins: ReadonlyArray<SourceControlPlugin>,
+) {
+  const drivers = new Map(plugins.map((plugin) => [plugin.definition.kind, plugin]));
+  if (drivers.size !== plugins.length) {
+    return yield* Effect.die(new Error("Duplicate source control driver kind."));
+  }
   const serverScope = yield* Effect.scope;
   const loaded = new Map<SourceControlProviderKind, SourceControlDriverInstance>();
 
-  const build = Effect.fn("SourceControlDrivers.build")(function* (
-    kind: SourceControlProviderKind,
-    load: DriverImport,
-  ) {
-    const { driver } = yield* Effect.promise(load);
+  const build = Effect.fn("SourceControlDrivers.build")(function* (plugin: SourceControlPlugin) {
+    const kind = plugin.definition.kind;
+    const driver = yield* Effect.promise(() => plugin.loadDriver());
+    if (driver.kind !== kind) {
+      return yield* Effect.die(
+        new Error(`Expected source control driver ${kind}, got ${driver.kind}.`),
+      );
+    }
     // A driver's state lives as long as the server, but an abandoned build leaves nothing behind.
     const scope = yield* Scope.fork(serverScope);
     const instance = yield* driver.make.pipe(
@@ -82,25 +95,12 @@ export const make = Effect.gen(function* () {
     loaded.set(kind, instance);
     return instance;
   });
-  const builds = yield* Cache.makeWith(
-    (driver: { readonly kind: SourceControlProviderKind; readonly load: DriverImport }) =>
-      build(driver.kind, driver.load),
-    {
-      capacity: Number.POSITIVE_INFINITY,
-      // A failed import or build is retried by the next request instead of lasting until restart.
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-    },
-  );
+  const builds = yield* Cache.makeWith(build, {
+    capacity: Number.POSITIVE_INFINITY,
+    // A failed import or build is retried by the next request instead of lasting until restart.
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+  });
 
-  const drivers = new Map(
-    sourceControlDefinitions.definitions.flatMap(({ kind }) => {
-      const load = DRIVERS[kind];
-      const flag = FLAGGED_DRIVERS[kind];
-      return load === undefined || (flag !== undefined && !flags[flag])
-        ? []
-        : [[kind, { kind, load }] as const];
-    }),
-  );
   const kinds = [...drivers.keys()];
 
   return SourceControlDrivers.of({
@@ -111,6 +111,19 @@ export const make = Effect.gen(function* () {
     }),
     loaded: () => kinds.flatMap((kind) => loaded.get(kind) ?? []),
   });
+});
+
+/** @public */
+export const make = Effect.gen(function* () {
+  const flags = yield* FeatureFlags.FeatureFlags;
+  const builtIns = BUILT_IN_PLUGINS.filter(({ definition: { kind } }) => {
+    const flag = FLAGGED_PLUGINS[kind];
+    return flag === undefined || flags[flag];
+  });
+  const { baseDir } = yield* ServerConfig;
+  const installed = yield* readInstalledPlugins(baseDir);
+  useInstalledSourceControlDefinitions(installed.map(({ definition }) => definition));
+  return yield* makeFromPlugins([...builtIns, ...installed]);
 });
 
 export const layer = Layer.effect(SourceControlDrivers, make).pipe(
