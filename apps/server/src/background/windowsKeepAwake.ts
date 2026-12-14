@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 const KERNEL32 = "t3-keep-awake-kernel32";
 
 export const ES_CONTINUOUS = 0x80000000;
-export const ES_SYSTEM_REQUIRED = 0x00000001;
+const ES_SYSTEM_REQUIRED = 0x00000001;
 export const ES_CONTINUOUS_SYSTEM_REQUIRED = (ES_CONTINUOUS | ES_SYSTEM_REQUIRED) >>> 0;
 
 // A single-executable server resolves packages on disk only through `require`.
