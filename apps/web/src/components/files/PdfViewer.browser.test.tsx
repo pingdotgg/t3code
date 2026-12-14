@@ -23,6 +23,7 @@ function setup(page: number) {
   findGate.page = page;
   findGate.opened = new Promise((resolve) => (findGate.open = resolve));
 }
+const textReads = vi.hoisted(() => ({ count: 0 }));
 vi.mock(import("./pdfDocument"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -33,8 +34,11 @@ vi.mock(import("./pdfDocument"), async (importOriginal) => {
         const getPage = document.getPage.bind(document);
         document.getPage = async (number) => {
           const page = await getPage(number);
+          // pdf.js returns the same page object on every call, so wrap it once.
+          if (Object.hasOwn(page, "getTextContent")) return page;
           const getTextContent = page.getTextContent.bind(page);
           page.getTextContent = async (params) => {
+            textReads.count++;
             if (number === findGate.page) await findGate.opened;
             return getTextContent(params);
           };
@@ -86,6 +90,7 @@ function testPdf(
 }
 
 it("fits the width, then finds split and rotated text and jumps to its page", async () => {
+  textReads.count = 0;
   const url = URL.createObjectURL(testPdf());
   try {
     const container = document.createElement("div");
@@ -111,10 +116,13 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
         Array.from(region.querySelectorAll(".pdf-find-match"), (span) => span.textContent),
       ).toEqual(["Quarter", "ly outlook"]),
     );
+    await vi.waitFor(() => expect(textReads.count).toBe(2));
 
     await find.fill("budget");
     await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
     await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
+    // Refining the query reuses each page's text from the first search.
+    expect(textReads.count).toBe(2);
     const rotated = await vi.waitFor(() => {
       const span = Array.from(region.querySelectorAll("[data-pdf-text-layer] span")).find(
         (node) => node.textContent === "Budget and risks",
