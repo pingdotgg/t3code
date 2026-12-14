@@ -1788,31 +1788,45 @@ function useProjectImport({
           stopForDeniedAccess();
           return false;
         }
-        const threadImportResult = await importThreads({
-          environmentId,
-          input: { projectId, expectedWorkspaceRoot: candidate.path },
-        });
-        if (importGeneration !== importGenerationRef.current) return false;
-        if (threadImportResult._tag === "Success") {
+        // Each call imports a bounded batch and reports the rest as skipped, so repeat
+        // while a call makes progress; the last call's skips are the ones that failed.
+        let projectSkippedCount = 0;
+        while (true) {
+          const threadImportResult = await importThreads({
+            environmentId,
+            input: { projectId, expectedWorkspaceRoot: candidate.path },
+          });
+          if (importGeneration !== importGenerationRef.current) return false;
+          if (threadImportResult._tag !== "Success") {
+            if (!isAtomCommandInterrupted(threadImportResult)) {
+              projectAttempts.delete(candidate.key);
+              refreshEnvironments.add(environmentId);
+            }
+            break;
+          }
+          const { importedCount, skippedCount } = threadImportResult.value;
           importedThreads.set(
             candidate.key,
-            (importedThreads.get(candidate.key) ?? 0) + threadImportResult.value.importedCount,
+            (importedThreads.get(candidate.key) ?? 0) + importedCount,
           );
-          skippedThreadCount += threadImportResult.value.skippedCount;
-          if (threadImportResult.value.importedCount > 0) {
+          projectSkippedCount = skippedCount;
+          if (importedCount > 0) {
             projectsWithImportedHistoryRef.current.set(
               candidate.key,
               scopeProjectRef(environmentId, projectId),
             );
           }
-          if (threadImportResult.value.skippedCount === 0) {
+          if (skippedCount === 0) {
             importedProjectsCount += 1;
             importedProjects.set(candidate.key, scopeProjectRef(environmentId, projectId));
           }
-        } else if (!isAtomCommandInterrupted(threadImportResult)) {
-          projectAttempts.delete(candidate.key);
-          refreshEnvironments.add(environmentId);
+          if (importedCount === 0 || skippedCount === 0) break;
+          if (!hasAccess()) {
+            stopForDeniedAccess();
+            return false;
+          }
         }
+        skippedThreadCount += projectSkippedCount;
       }
       return true;
     };
