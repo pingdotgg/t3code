@@ -25109,18 +25109,6 @@
   "1d0c0c1419decff5": "Przypnij",
   "aefb74928bd5de6a": "Dokończ",
   "4412f47232ce48f8": "Przekaż",
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["shown"], " wątki z pull requestem"],
-        "many": [["shown"], " wątków z pull requestem"],
-        "one": [["shown"], " wątek z pull requestem"],
-        "other": [["shown"], " wątku z pull requestem"]
-      }
-    ]
-  ],
   "41c31c6ea26aba37": "Organizuj",
   "cdba86ce40c29852": "Przekaż",
   "1957ad8996a70911": [

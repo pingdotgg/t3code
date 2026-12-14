@@ -23128,16 +23128,6 @@
   "1d0c0c1419decff5": "Pin",
   "aefb74928bd5de6a": "Settle",
   "4412f47232ce48f8": "Hand off",
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " thread with a pull request"],
-        "other": [["shown"], " threads with a pull request"]
-      }
-    ]
-  ],
   "41c31c6ea26aba37": "Organize",
   "cdba86ce40c29852": "Hand off",
   "1957ad8996a70911": [

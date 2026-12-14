@@ -23503,16 +23503,6 @@
   "1d0c0c1419decff5": "Anheften",
   "aefb74928bd5de6a": "Erledigen",
   "4412f47232ce48f8": "Übergeben",
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " Thread mit Pull Request"],
-        "other": [["shown"], " Threads mit Pull Request"]
-      }
-    ]
-  ],
   "41c31c6ea26aba37": "Organisieren",
   "cdba86ce40c29852": "Übergeben",
   "1957ad8996a70911": [
