@@ -62,21 +62,22 @@ export function filterComposerPullRequestMatches<
   );
   const uniqueEntries = new Map<string, Entry | Linked>();
   for (const entry of [...matchingEntries, ...linked]) {
-    if (!uniqueEntries.has(keyOf(entry))) {
-      uniqueEntries.set(keyOf(entry), entry);
-    }
+    const key = keyOf(entry);
+    if (!uniqueEntries.has(key)) uniqueEntries.set(key, entry);
   }
-  const isLinked = (entry: Entry | Linked) => linkedKeys.has(keyOf(entry));
-  const updatedAtMs = (entry: ComposerPullRequestMatch) => Date.parse(entry.updatedAt) || 0;
-  // Hermes has no ES2023 array methods, so sort a fresh array.
-  return [...uniqueEntries.values()]
+  return [...uniqueEntries]
+    .map(([key, entry]) => ({
+      entry,
+      exact: Number(isExactMatch(entry)),
+      linked: Number(linkedKeys.has(key)),
+      updated: Date.parse(entry.updatedAt) || 0,
+    }))
     .sort(
       (left, right) =>
-        Number(isExactMatch(right)) - Number(isExactMatch(left)) ||
-        Number(isLinked(right)) - Number(isLinked(left)) ||
-        updatedAtMs(right) - updatedAtMs(left),
+        right.exact - left.exact || right.linked - left.linked || right.updated - left.updated,
     )
-    .slice(0, input.limit);
+    .slice(0, input.limit)
+    .map(({ entry }) => entry);
 }
 
 /** Puts the thread's linked pull requests that match a text query ahead of the searched ones. */
