@@ -3444,6 +3444,7 @@ it.layer(
         assert.strictEqual(status.status, "ready");
         assert.strictEqual(status.auth.type, "customEndpoint");
         assert.strictEqual(status.auth.label, "Custom API endpoint");
+        assert.strictEqual(status.auth.endpoint, "https://hub.example.ts.net:8317");
       }).pipe(
         Effect.provide(
           layerMockSpawner((args) => {
