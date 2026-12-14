@@ -106,18 +106,17 @@ function normalizeElicitationPayload(payload: unknown): unknown {
   const schema = payload.requestedSchema;
   if (isRecord(schema.properties)) {
     let changed = false;
-    const normalizedProperties: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(schema.properties)) {
+    const entries = Object.entries(schema.properties).map(([key, value]) => {
       const normalized = normalizeElicitationPropertySchema(value);
       if (normalized !== value) changed = true;
-      normalizedProperties[key] = normalized;
-    }
+      return [key, normalized] as const;
+    });
     if (changed) {
       next = {
         ...next,
         requestedSchema: {
           ...schema,
-          properties: normalizedProperties,
+          properties: Object.fromEntries(entries),
         },
       };
     }
