@@ -1,7 +1,7 @@
 import { textDirection } from "@t3tools/shared/textDirection";
 import { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ProjectIconOverride } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -9,7 +9,12 @@ import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import { Archive, ArchiveX, CheckCheck, Trash2 } from "lucide";
+import { Archive, ArchiveX, CheckCheck, Search, Trash2, X } from "lucide";
+import {
+  foldSearchQuery,
+  projectSearchPathTerm,
+  scoreThreadSearch,
+} from "@t3tools/shared/paletteSearch";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { sameThreadRef, threadRefOf } from "../../model.ts";
@@ -22,6 +27,7 @@ import {
   Alert,
   Button,
   ConfirmDialog,
+  InputGroup,
   LucideIcon,
   Menu,
   PageEmptyState,
@@ -88,6 +94,7 @@ export const ArchivedSettingsModel = Schema.Struct({
   rowMenu: Schema.NullOr(
     Schema.Struct({ thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number }),
   ),
+  search: Schema.String,
   /**
    * The thread whose delete is waiting on the confirm dialog: first the delete itself, then, with
    * `worktree`, whether its worktree goes too.
@@ -119,6 +126,8 @@ export const ArchivedSettingsMessage = UiSchema.TaggedEnum({
   },
   PressedConfirmDelete: {},
   CancelledDelete: {},
+  UpdatedSearch: { value: Schema.String },
+  ClearedSearch: {},
 });
 export type ArchivedSettingsMessage = typeof ArchivedSettingsMessage.Type;
 
@@ -237,6 +246,8 @@ interface ArchivedGroup {
   readonly key: string;
   readonly title: string;
   readonly projectIcon: ProjectIconOverride | null;
+  /** The project's folder, as the palette searches it. */
+  readonly searchPath: string;
   readonly threads: ReadonlyArray<SettingsDataApi.ArchivedThreadRow>;
 }
 
@@ -263,6 +274,7 @@ export function groupArchive(
         key: project.id,
         title: project.title,
         projectIcon: project.projectIcon,
+        searchPath: projectSearchPathTerm(project.workspaceRoot),
         threads: threads.toSorted(
           (left, right) =>
             right.archivedAt.localeCompare(left.archivedAt) || right.id.localeCompare(left.id),
@@ -271,6 +283,44 @@ export function groupArchive(
     ];
   });
 }
+
+/**
+ * apps/web's archived thread search: a group whose project matches keeps every thread; otherwise
+ * threads match as the thread search ranks them, trying typos only without a strong match, in
+ * archive order. One environment's archive never matches its hidden environment name.
+ */
+export function searchArchive(
+  groups: ReadonlyArray<ArchivedGroup>,
+  search: string,
+): ReadonlyArray<ArchivedGroup> {
+  const query = search.trim().toLocaleLowerCase();
+  if (query.length === 0) return groups;
+  const folded = foldSearchQuery(search);
+  const matches = (text: string) => text.toLocaleLowerCase().includes(query);
+  return groups.flatMap((group) => {
+    if (matches(group.title) || matches(group.searchPath)) return [group];
+    let threads: Array<SettingsDataApi.ArchivedThreadRow> = [];
+    for (const typos of [false, true]) {
+      let strong = false;
+      threads = [];
+      for (const thread of group.threads) {
+        if (!folded) continue;
+        const match = scoreThreadSearch(
+          folded,
+          { id: thread.id, title: thread.title, projectTitle: group.title, activityAt: null },
+          0,
+          { typos, picks: false },
+        );
+        if (match?.strong) strong = true;
+        if (match) threads.push(thread);
+      }
+      if (strong || !folded) break;
+    }
+    return threads.length === 0 ? [] : [{ ...group, threads }];
+  });
+}
+
+const SearchInput = Html.ref("ArchivedThreadsSearch", "input");
 
 const ESTIMATED_ROW_PX = 67;
 
@@ -345,6 +395,7 @@ export const ArchivedSettings = Html.component({
         confirmDelete: true,
         favicons: {},
         rowMenu: null,
+        search: "",
         confirming: null,
       }).run(FetchArchive.make(archiveSnapshotArgs($.props, false))),
     update: {
@@ -451,6 +502,9 @@ export const ArchivedSettings = Html.component({
           }),
         );
       },
+      UpdatedSearch: ($, { value }) => $.evolve({ search: value }),
+      ClearedSearch: ($) =>
+        $.evolve({ search: "" }).run(HtmlCommand.focus(SearchInput, () => Component.noop)),
       PressedConfirmDelete: ($) => {
         const confirming = $.model.confirming;
         if (confirming === null || !confirming.open) return $.model;
@@ -510,7 +564,8 @@ export const ArchivedSettings = Html.component({
             : [],
         ),
       );
-      const groups = archive ? groupArchive(archive, live) : [];
+      const allGroups = archive ? groupArchive(archive, live) : [];
+      const groups = searchArchive(allGroups, model.search);
       const relative = (iso: string) => formatRelativeTimeLabel(iso, now, m);
 
       const row = (thread: SettingsDataApi.ArchivedThreadRow) => {
@@ -565,7 +620,50 @@ export const ArchivedSettings = Html.component({
               ),
         });
 
-      const empty = groups.length === 0 && archive !== null && model.error === null;
+      const empty = allGroups.length === 0 && archive !== null && model.error === null;
+      const searchBox = InputGroup.Root(h)
+        .attr("id", "archive")
+        .children(
+          InputGroup.Addon(h).children(LucideIcon(h, Search, { size: 16 })),
+          // Native search inputs clear on Escape even during IME composition.
+          InputGroup.Input(h, {
+            value: model.search,
+            onUpdate: (value) => ArchivedSettingsMessage.UpdatedSearch({ value }),
+          })
+            .ref(SearchInput)
+            .attr("type", "text")
+            .attr("role", "searchbox")
+            .attr("enterkeyhint", "search")
+            .attr("spellcheck", "false")
+            .attr("autocomplete", "off")
+            .attr("aria-label", m(msg("Search archived threads")))
+            .attr("placeholder", m(msg("Search archived threads")))
+            .on(
+              "keydown",
+              ({ key, composing, alt, ctrl, meta, shift }) =>
+                key === "Escape" &&
+                !composing &&
+                !alt &&
+                !ctrl &&
+                !meta &&
+                !shift &&
+                model.search.length > 0
+                  ? ArchivedSettingsMessage.ClearedSearch()
+                  : undefined,
+              { preventDefault: true },
+            ),
+          model.search.length > 0
+            ? InputGroup.Addon(h, { align: "end" }).children(
+                Button(h, {
+                  variant: "ghost-muted",
+                  size: "icon-micro",
+                  onPress: ArchivedSettingsMessage.ClearedSearch(),
+                })
+                  .attr("aria-label", m(msg("Clear search")))
+                  .children(LucideIcon(h, X, { size: 12 })),
+              )
+            : null,
+        );
       return Settings.Page(h)
         .class(empty ? "min-h-full" : "")
         .children(
@@ -602,7 +700,7 @@ export const ArchivedSettings = Html.component({
                   }),
                 ],
               }).class("flex flex-1 flex-col justify-center pt-20")
-            : groups.length === 0
+            : allGroups.length === 0
               ? Settings.Section(h, {
                   title: m(msg("Archived threads")),
                   ...(archive === null && model.error === null ? {} : { id: "archive" }),
@@ -625,21 +723,33 @@ export const ArchivedSettings = Html.component({
                     }),
                   ],
                 })
-              : groups.map((group, index) =>
-                  h.div.key(group.key).children(
-                    Settings.Section(h, {
-                      title: group.title,
-                      icon: projectFavicon(
-                        h,
-                        { id: group.key, title: group.title, projectIcon: group.projectIcon },
-                        model.favicons,
-                        16,
-                      ),
-                      ...(index === 0 ? { id: "archive" } : {}),
-                      children: [rows(group)],
-                    }),
-                  ),
-                ),
+              : [
+                  searchBox,
+                  ...(groups.length === 0
+                    ? [
+                        h.div.attr("role", "status").children(
+                          PageEmptyState(h, {
+                            icon: LucideIcon(h, Search, { size: 18 }),
+                            title: m(msg("No matching archived threads")),
+                            description: m(msg("Try another title, project, or environment.")),
+                          }).class("py-12"),
+                        ),
+                      ]
+                    : groups.map((group) =>
+                        h.div.key(group.key).children(
+                          Settings.Section(h, {
+                            title: group.title,
+                            icon: projectFavicon(
+                              h,
+                              { id: group.key, title: group.title, projectIcon: group.projectIcon },
+                              model.favicons,
+                              16,
+                            ),
+                            children: [rows(group)],
+                          }),
+                        ),
+                      )),
+                ],
           model.rowMenu !== null && !isElectron
             ? Menu.Root(h, {
                 key: `row-menu:${threadKey(model.rowMenu.thread)}`,

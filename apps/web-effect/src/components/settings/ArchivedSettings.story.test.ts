@@ -13,6 +13,7 @@ import {
   FetchArchive,
   groupArchive,
   RunArchivedThreadAction,
+  searchArchive,
 } from "./ArchivedSettings.ts";
 
 const props = { serverSummary: null, projects: [], environmentId: null };
@@ -85,6 +86,48 @@ describe("ArchivedSettings", () => {
       groupArchive(archive, live).flatMap((group) => group.threads.map((t) => t.title));
     assert.deepStrictEqual(titles(new Set()), ["Refactor auth", "Old spike"]);
     assert.deepStrictEqual(titles(new Set([threadKey(thread)])), ["Refactor auth"]);
+  });
+
+  it("searching the archive keeps matching threads, or a matching project whole, as apps/web (#55246, #55463)", () => {
+    const projectId = ProjectId.make("proj-1");
+    const row = (id: string, title: string) => ({
+      id: ThreadId.make(id),
+      environmentId: thread.environmentId,
+      projectId,
+      title,
+      archivedAt: "2026-11-20T10:00:00.000Z",
+      createdAt: "2026-11-01T10:00:00.000Z",
+    });
+    const groups = groupArchive(
+      {
+        projects: [
+          {
+            id: projectId,
+            environmentId: thread.environmentId,
+            title: "t3code",
+            workspaceRoot: "/home/me/code/t3code",
+            repositoryName: null,
+            faviconPath: null,
+            projectIcon: null,
+            pinned: false,
+            archived: false,
+            autoPull: false,
+            defaultThreadEnvMode: null,
+            defaultModelSelection: null,
+            scripts: [],
+            trackedFolders: [],
+          },
+        ],
+        threads: [row("thread-1", "Old spike"), row("thread-2", "Refactor auth")],
+      },
+      new Set(),
+    );
+    const titles = (query: string) =>
+      searchArchive(groups, query).flatMap((group) => group.threads.map((t) => t.title));
+    assert.deepStrictEqual(titles("refactor"), ["Refactor auth"]);
+    assert.deepStrictEqual(titles("refactr"), ["Refactor auth"]);
+    assert.deepStrictEqual(titles("T3CODE"), ["Refactor auth", "Old spike"]);
+    assert.deepStrictEqual(titles("env-1"), []);
   });
 
   it.effect(
