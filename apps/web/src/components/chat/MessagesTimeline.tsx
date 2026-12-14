@@ -1352,6 +1352,30 @@ const ConversationTimeline = memo(function ConversationTimeline({
           !insetSettling
         ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
         : TIMELINE_MAINTAIN_SCROLL_AT_END;
+  const finishLongScroll = useEffectEvent(() => {
+    const list = listRef.current;
+    if (!list || restoringThreadPosition || findActive) return;
+    const state = list.getState();
+    if (state.data !== rows || !state.isFollowingEnd || state.scrollLength <= 0) return;
+    // A reader may have scrolled up before Legend processes the scroll event.
+    const viewport = list.getScrollableNode();
+    if (!viewport || !viewport.clientHeight || viewport.scrollTop < state.scroll - 1) return;
+    // Leave short glides alone. A large last chunk can put the answer several screens away.
+    if (state.distanceFromEnd > state.scrollLength) void list.scrollToEnd({ animated: false });
+  });
+  const smoothThreadRef = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Legend queues the final pin behind a smooth scroll even after animation is turned off.
+  useLayoutEffect(() => {
+    const wasSmooth = smoothThreadRef.current === listIdentityKey;
+    const smooth = maintainScrollAtEnd === TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH;
+    smoothThreadRef.current =
+      isWorking && maintainScrollAtEnd && (wasSmooth || smooth) ? listIdentityKey : null;
+    if (!isWorking && wasSmooth && maintainScrollAtEnd) {
+      // The final chunk may arrive with completion. Let Legend measure it first.
+      const frame = requestAnimationFrame(finishLongScroll);
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [isWorking, listIdentityKey, maintainScrollAtEnd]);
   // Legend animates every end pin of an animated list and queues resize pins behind a running
   // smooth scroll, so narrowing the timeline or shrinking its height pushes the live end away.
   // The scroll observer fires before Legend's item ResizeObserver, so also pin after rewrapped
