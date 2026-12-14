@@ -123,6 +123,7 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
   readonly credentialType?: typeof AuthEnvironmentBootstrapTokenType | typeof AuthAccessTokenType;
   readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   readonly clientMetadata?: AuthClientPresentationMetadata;
+  readonly includeWebSocketTicket?: AuthWebSocketTicketUse;
   readonly dpopProof: string;
   readonly timeoutMs?: number;
 }) {
@@ -139,6 +140,9 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
         requested_token_type: AuthAccessTokenType,
         ...(input.scopes ? { scope: encodeOAuthScope(input.scopes) } : {}),
         ...clientMetadataTokenExchangeFields(input.clientMetadata),
+        ...(input.includeWebSocketTicket
+          ? { include_websocket_ticket: input.includeWebSocketTicket }
+          : {}),
       },
     }),
   );
@@ -348,27 +352,31 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
   }) => Effect.Effect<string, E>;
   readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly connectionMethod?: ClientConnectionMethod;
+  readonly websocketTicket?: AuthWebSocketTicketResult;
   readonly timeoutMs?: number;
 }) {
-  const ticketProof = yield* input.createProof({
-    method: "POST",
-    url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath("rpc")),
-    accessToken: input.accessToken,
-  });
-  const issued = yield* issueRemoteDpopWebSocketTicket({
-    httpBaseUrl: input.httpBaseUrl,
-    accessToken: input.accessToken,
-    dpopProof: ticketProof,
-    use: "rpc",
-    fallbackProof: Effect.suspend(() =>
-      input.createProof({
-        method: "POST",
-        url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(undefined)),
-        accessToken: input.accessToken,
-      }),
-    ),
-    ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
-  });
+  let issued = input.websocketTicket;
+  if (issued === undefined) {
+    const ticketProof = yield* input.createProof({
+      method: "POST",
+      url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath("rpc")),
+      accessToken: input.accessToken,
+    });
+    issued = yield* issueRemoteDpopWebSocketTicket({
+      httpBaseUrl: input.httpBaseUrl,
+      accessToken: input.accessToken,
+      dpopProof: ticketProof,
+      use: "rpc",
+      fallbackProof: Effect.suspend(() =>
+        input.createProof({
+          method: "POST",
+          url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(undefined)),
+          accessToken: input.accessToken,
+        }),
+      ),
+      ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+    });
+  }
   const url = rpcSocketUrl(input.wsBaseUrl);
   const upgradeProof = yield* input.createProof({
     method: "GET",

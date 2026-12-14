@@ -537,6 +537,7 @@ export class EnvironmentAuth extends Context.Service<
           void,
           ServerAuthInvalidCredentialError | ServerAuthInternalError
         >;
+        readonly includeWebSocketTicket?: AuthWebSocketTicketUse;
       },
     ) => Effect.Effect<
       AuthAccessTokenResult,
@@ -549,6 +550,9 @@ export class EnvironmentAuth extends Context.Service<
       accessToken: string,
       proofKeyThumbprint: string,
       consumeProof: Effect.Effect<void, ServerAuthInvalidCredentialError | ServerAuthInternalError>,
+      input?: {
+        readonly includeWebSocketTicket?: AuthWebSocketTicketUse;
+      },
     ) => Effect.Effect<
       AuthAccessTokenResult,
       ServerAuthInvalidCredentialError | ServerAuthInternalError
@@ -1136,26 +1140,39 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  const toAccessTokenResult = (session: SessionStore.IssuedSession) =>
-    DateTime.now.pipe(
-      Effect.map(
-        (now) =>
-          ({
-            access_token: session.token,
-            issued_token_type: AuthAccessTokenType,
-            token_type: session.proofKeyThumbprint ? "DPoP" : "Bearer",
-            expires_in: Math.max(
-              0,
-              Math.floor((session.expiresAt.epochMilliseconds - now.epochMilliseconds) / 1000),
-            ),
-            scope: encodeOAuthScope(session.scopes),
-          }) satisfies AuthAccessTokenResult,
+  const toAccessTokenResult = Effect.fnUntraced(function* (
+    session: SessionStore.IssuedSession,
+    includeWebSocketTicket?: AuthWebSocketTicketUse,
+  ) {
+    const now = yield* DateTime.now;
+    const websocketTicket =
+      includeWebSocketTicket === undefined
+        ? undefined
+        : yield* issueWebSocketTicket(
+            {
+              sessionId: session.sessionId,
+              ...(session.proofKeyThumbprint
+                ? { proofKeyThumbprint: session.proofKeyThumbprint }
+                : {}),
+            },
+            { use: includeWebSocketTicket },
+          );
+    return {
+      access_token: session.token,
+      issued_token_type: AuthAccessTokenType,
+      token_type: session.proofKeyThumbprint ? "DPoP" : "Bearer",
+      expires_in: Math.max(
+        0,
+        Math.floor((session.expiresAt.epochMilliseconds - now.epochMilliseconds) / 1000),
       ),
-    );
+      scope: encodeOAuthScope(session.scopes),
+      ...(websocketTicket ? { websocket_ticket: websocketTicket } : {}),
+    } satisfies AuthAccessTokenResult;
+  });
 
   const renewAccessToken: EnvironmentAuth["Service"]["renewAccessToken"] = Effect.fn(
     "EnvironmentAuth.renewAccessToken",
-  )(function* (accessToken, proofKeyThumbprint, consumeProof) {
+  )(function* (accessToken, proofKeyThumbprint, consumeProof, input) {
     const session = yield* sessions
       .renew(accessToken, {
         proofKeyThumbprint,
@@ -1170,7 +1187,7 @@ export const make = Effect.gen(function* () {
             : toSessionVerificationError(cause),
         ),
       );
-    return yield* toAccessTokenResult(session);
+    return yield* toAccessTokenResult(session, input?.includeWebSocketTicket);
   });
 
   const exchangeBootstrapCredentialForAccessToken: EnvironmentAuth["Service"]["exchangeBootstrapCredentialForAccessToken"] =
@@ -1237,7 +1254,7 @@ export const make = Effect.gen(function* () {
                 : issueUnlessOthersRevokedSince(revocationsAtStart, issue);
             }),
           ),
-          Effect.flatMap(toAccessTokenResult),
+          Effect.flatMap((session) => toAccessTokenResult(session, input?.includeWebSocketTicket)),
           (exchange) =>
             input?.proofKeyThumbprint ? connectTrustLock.withPermits(1)(exchange) : exchange,
         );

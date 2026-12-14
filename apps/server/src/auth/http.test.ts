@@ -303,3 +303,100 @@ it.effect("reports expired and revoked sessions on 401 without revealing unverif
     expect(forgedReply.body).not.toHaveProperty("credentialFailureReason");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.live(
+  "piggybacks an audience- and DPoP-bound websocket_ticket on /oauth/token when requested",
+  () =>
+    Effect.gen(function* () {
+      const services = yield* Layer.build(
+        Layer.mergeAll(
+          layerEnvironmentAuth,
+          ServerSecretStore.layer.pipe(Layer.provide(layerConfig)),
+        ),
+      );
+      const serverAuth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+      const url = "http://127.0.0.1/oauth/token";
+      const key = makeDpopKey();
+      const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1000);
+
+      const tokenRequest = (includeTicket?: "rpc") =>
+        new Request(url, {
+          method: "POST",
+          headers: {
+            host: "127.0.0.1",
+            dpop: key.sign({ method: "POST", url, token: "", iat }),
+          },
+          body: new URLSearchParams({
+            grant_type: AuthTokenExchangeGrantType,
+            subject_token: DEV_TOKEN,
+            subject_token_type: AuthEnvironmentBootstrapTokenType,
+            requested_token_type: AuthAccessTokenType,
+            ...(includeTicket ? { include_websocket_ticket: includeTicket } : {}),
+          }),
+        });
+
+      const sharedRoutes = HttpApiBuilder.layer(AuthTestApi).pipe(
+        Layer.provide(AuthHttp.layer),
+        Layer.provide(AuthHttp.layerAuthenticatedAuth),
+        Layer.provide(Layer.succeedContext(services)),
+        Layer.provide(layerConfig),
+        Layer.provideMerge(
+          HttpPlatform.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            Layer.provideMerge(Etag.layerWeak),
+          ),
+        ),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+      const { withoutTicket, withTicket } = yield* Effect.acquireUseRelease(
+        Effect.sync(() => HttpRouter.toWebHandler(sharedRoutes, { disableLogger: true })),
+        (environment) =>
+          Effect.promise(async () => {
+            const r1 = await environment.handler(tokenRequest(), services);
+            const r2 = await environment.handler(tokenRequest("rpc"), services);
+            return {
+              withoutTicket: { status: r1.status, body: (await r1.json()) as unknown },
+              withTicket: { status: r2.status, body: (await r2.json()) as unknown },
+            };
+          }),
+        (environment) => Effect.promise(() => environment.dispose()),
+      );
+
+      expect(withoutTicket.status).toBe(200);
+      expect(withoutTicket.body).not.toHaveProperty("websocket_ticket");
+
+      expect(withTicket.status).toBe(200);
+      const body = withTicket.body as {
+        access_token: string;
+        websocket_ticket?: { ticket: string; expiresAt: string };
+      };
+      expect(body.websocket_ticket?.ticket).toBeTruthy();
+
+      const wsTicket = body.websocket_ticket!.ticket;
+      const makeUpgradeRequest = (proof: string) =>
+        ({
+          method: "GET",
+          url: `/ws?wsTicket=${encodeURIComponent(wsTicket)}&dpop=${encodeURIComponent(proof)}`,
+          headers: { host: "127.0.0.1" },
+          cookies: {},
+        }) as never;
+
+      const mediaRejected = yield* serverAuth
+        .authenticateWebSocketUpgrade(
+          makeUpgradeRequest(
+            key.sign({ method: "GET", url: "http://127.0.0.1/ws", token: wsTicket, iat }),
+          ),
+          "media",
+        )
+        .pipe(Effect.flip);
+      expect(mediaRejected._tag).toBe("ServerAuthInvalidCredentialError");
+
+      const rpcAccepted = yield* serverAuth.authenticateWebSocketUpgrade(
+        makeUpgradeRequest(
+          key.sign({ method: "GET", url: "http://127.0.0.1/ws", token: wsTicket, iat }),
+        ),
+        "rpc",
+      );
+      expect(rpcAccepted.proofKeyThumbprint).toBe(key.thumbprint);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

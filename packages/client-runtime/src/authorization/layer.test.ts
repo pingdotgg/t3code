@@ -1339,4 +1339,56 @@ describe("RemoteEnvironmentAuthorization", () => {
       expect(yield* Ref.get(harness.bootstrapCalls)).toBe(1);
     }),
   );
+
+  it.effect(
+    "consumes a piggybacked websocket_ticket from /oauth/token once and skips /api/auth/websocket-ticket/rpc",
+    () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          beforeBootstrap: Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+          ),
+          responses: [
+            Response.json(DESCRIPTOR),
+            Response.json({
+              access_token: "piggybacked-access-token",
+              issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+              token_type: "DPoP",
+              expires_in: 3600,
+              scope: AuthStandardClientScopes.join(" "),
+              websocket_ticket: {
+                ticket: "piggybacked-ws-ticket",
+                expiresAt: "2026-04-04T00:01:00.000Z",
+              },
+            }),
+            Response.json({
+              ticket: "fallback-ws-ticket",
+              expiresAt: "2026-04-04T00:01:00.000Z",
+            }),
+          ],
+        });
+
+        const [first, second] = yield* Effect.gen(function* () {
+          const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+          const f1 = yield* remote
+            .authorizeDpop({ expectedEnvironmentId: ENVIRONMENT_ID })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(started);
+          const f2 = yield* remote
+            .authorizeDpop({ expectedEnvironmentId: ENVIRONMENT_ID })
+            .pipe(Effect.forkChild);
+          yield* Queue.takeN(harness.tokenReads, 2);
+          yield* Deferred.succeed(release, undefined);
+          return [yield* Fiber.join(f1), yield* Fiber.join(f2)] as const;
+        }).pipe(Effect.provide(harness.layer));
+
+        const tickets = [first.socketUrl, second.socketUrl].map((url) =>
+          new URL(url).searchParams.get("wsTicket"),
+        );
+        expect(tickets.sort()).toEqual(["fallback-ws-ticket", "piggybacked-ws-ticket"]);
+        expect(requestsTo(harness, "/api/auth/websocket-ticket/rpc")).toBe(1);
+      }),
+  );
 });
