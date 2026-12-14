@@ -170,6 +170,13 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       chunks.push({ start: size, blob: new Blob([value]) });
       await checkEncoding(value);
       for (let i = 0; i < value.length; i++) {
+        // Plain text past the BOM: skip a run of ordinary bytes, checking its length once.
+        if (!delimiter && !cr && size + i >= 3 && value[i]! > 13) {
+          const limit = at(entries - 1) + MAX_RECORD_BYTES - size;
+          while (i < value.length && value[i]! > 13) i++;
+          if (i - 1 > limit) throw new PreviewError({ code: "text-line-too-long" });
+          if (i === value.length) break;
+        }
         const byte = value[i]!;
         const pos = size + i;
         if (pos === bom && byte === [239, 187, 191][pos]) {
