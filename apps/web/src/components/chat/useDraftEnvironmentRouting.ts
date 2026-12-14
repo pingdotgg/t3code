@@ -43,7 +43,10 @@ import {
   readsEveryThread,
   strandedThreadWarning,
 } from "./composerSend.logic";
-import { useLinkedEnvironmentsByEnvironment } from "../../state/peerLinks";
+import {
+  readLinkedEnvironmentIds,
+  useLinkedEnvironmentsByEnvironment,
+} from "../../state/peerLinks";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -246,20 +249,26 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     if (composerHasAttachments) {
       // Attachments pin the draft to its machine, which must still read every attached thread.
       const pinnedId = draftThread.loadBalancedEnvironmentId;
-      const strandedThread = referencedThreadContexts.find(
-        (record) => !readsEveryThread(pinnedId, [record], linkedEnvironments),
-      );
-      if (!strandedThread) return null;
-      toastManager.add(
-        stackedThreadToast({
-          type: "warning",
-          ...strandedThreadWarning(
-            strandedThread,
-            environmentById.get(strandedThread.environmentId)?.entry.target.label ?? null,
-          ),
-        }),
-      );
-      return Promise.resolve(false);
+      if (referencedThreadContexts.every((record) => record.environmentId === pinnedId)) {
+        return null;
+      }
+      return readLinkedEnvironmentIds(pinnedId).then((links) => {
+        const readable = links ?? linkedEnvironments.get(pinnedId);
+        const strandedThread = referencedThreadContexts.find(
+          (record) => record.environmentId !== pinnedId && !readable?.has(record.environmentId),
+        );
+        if (!strandedThread) return true;
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            ...strandedThreadWarning(
+              strandedThread,
+              environmentById.get(strandedThread.environmentId)?.entry.target.label ?? null,
+            ),
+          }),
+        );
+        return false;
+      });
     }
     const originalDraft = getDraftSession(draftId);
     const scope = mountedRoutingScope.current;

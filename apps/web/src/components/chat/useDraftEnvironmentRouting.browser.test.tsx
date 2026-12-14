@@ -45,6 +45,13 @@ const resources = vi.hoisted(() => ({
       ) => Atom.Atom<AsyncResult.AsyncResult<ProjectReadFileResult, never>>
     >(),
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
+  cachedLinks: new Map<EnvironmentId, ReadonlySet<EnvironmentId>>(),
+  readLinks: vi.fn<(environmentId: EnvironmentId) => Promise<ReadonlySet<EnvironmentId> | null>>(),
+}));
+vi.mock(import("../../state/peerLinks"), async (original) => ({
+  ...(await original()),
+  useLinkedEnvironmentsByEnvironment: () => resources.cachedLinks,
+  readLinkedEnvironmentIds: resources.readLinks,
 }));
 vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
   useLoadBalancedEnvironment: (
@@ -160,6 +167,8 @@ function holdProjectFile() {
 
 function setup() {
   resources.refreshSelection.mockReset();
+  resources.cachedLinks = new Map();
+  resources.readLinks.mockReset().mockResolvedValue(new Set());
   resources.getProjectFileQueryAtom.mockReset().mockReturnValue(projectFileAtom("{}"));
   resources.refs = [];
   resources.refsEnvironment = "machine-b";
@@ -402,6 +411,32 @@ it("blocks an attachment-pinned send when its machine cannot read an attached th
   );
   addToast.mockRestore();
 });
+
+it.each([
+  { linked: false, ready: false },
+  { linked: true, ready: true },
+])(
+  "rereads the pinned machine's links before an attachment-pinned send (linked: $linked)",
+  async ({ linked, ready }) => {
+    const { a, b, input } = setup();
+    // The cached names still list B; the reread is what the send trusts.
+    resources.cachedLinks = new Map([[a, new Set([b])]]);
+    resources.readLinks.mockResolvedValue(new Set(linked ? [b] : []));
+    const onPrepared = vi.fn<(ready: boolean | null) => void>();
+    const pinned = {
+      ...input,
+      composerHasAttachments: true,
+      referencedThreadContexts: [
+        threadContextRecord(scopeThreadRef(b, ThreadId.make("thread-on-b")), "On B"),
+      ],
+    };
+    await using screen = await render(<Harness input={pinned} onPrepared={onPrepared} />);
+    await screen.getByRole("button", { name: "Send" }).click();
+    await vi.waitFor(() => expect(onPrepared).toHaveBeenCalled());
+    expect(resources.readLinks).toHaveBeenCalledWith(a);
+    expect(onPrepared).toHaveBeenCalledWith(ready);
+  },
+);
 
 function fanoutSetup() {
   const routing = setup();

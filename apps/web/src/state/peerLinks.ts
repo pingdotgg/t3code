@@ -11,11 +11,13 @@ import {
 } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthAccessReadScope, AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent } from "react";
 
 import { useNowMinute } from "../hooks/useNowMinute";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
 import { useEnvironmentIdentities, useEnvironments } from "./environments";
 import { environmentPresentations } from "./presentation";
@@ -94,6 +96,29 @@ export function useLinkedEnvironmentsByEnvironment(
   const lists = useAtomValue(linkedEnvironmentIdListsAtom(environmentIdsKey(environmentIds)));
   return new Map(
     environmentIds.map((environmentId, index) => [environmentId, lists[index] ?? NO_LINKS]),
+  );
+}
+
+/**
+ * Rereads the machines `environmentId` links to, for a send that relies on them: a link removed
+ * elsewhere is not pushed. Resolves null when the read fails.
+ */
+export function readLinkedEnvironmentIds(
+  environmentId: EnvironmentId,
+): Promise<ReadonlySet<EnvironmentId> | null> {
+  if (!appAtomRegistry.get(offersLinkedEnvironmentsAtom(environmentId))) {
+    return Promise.resolve(NO_LINKS);
+  }
+  const atom = peerLinkEnvironment.names({ environmentId, input: {} });
+  appAtomRegistry.refresh(atom);
+  return Effect.runPromise(
+    AtomRegistry.getResult(appAtomRegistry, atom, { suspendOnWaiting: true }).pipe(
+      Effect.map(
+        ({ links }): ReadonlySet<EnvironmentId> => new Set(links.map((link) => link.environmentId)),
+      ),
+      Effect.timeout("5 seconds"),
+      Effect.orElseSucceed(() => null),
+    ),
   );
 }
 
