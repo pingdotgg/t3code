@@ -284,6 +284,22 @@ describe("OrchestrationV2 checkpoint safety, guest share, command policy & secre
                         archivedThreads: [],
                       }),
                     getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+                    getLiveSessionCwds: () =>
+                      Effect.succeed(
+                        new Map([
+                          [
+                            otherShell.id,
+                            providerSessions
+                              .filter(
+                                (session) =>
+                                  session.status !== "stopped" &&
+                                  !session.capabilities.sessions
+                                    .supportsMultipleProviderThreadsPerSession,
+                              )
+                              .map((session) => ({ cwd: session.cwd })),
+                          ],
+                        ]),
+                      ),
                     getThreadRecords: () =>
                       Effect.succeed({
                         turnItems: sideChatBusy
