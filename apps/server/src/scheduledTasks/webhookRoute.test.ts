@@ -5,6 +5,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -206,7 +207,7 @@ describe("webhook route", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const receivedAt = "2026-10-04T10:00:00.000Z";
-        yield* TestClock.setTime(Date.parse(receivedAt));
+        yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(receivedAt)));
         const received: Array<WebhookTriggerRequest> = [];
         const { handler, environmentId } = yield* makeWebhookRouteHarness((request) => {
           received.push(request);
