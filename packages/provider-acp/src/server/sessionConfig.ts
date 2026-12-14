@@ -40,6 +40,16 @@ export function flattenSelectChoices(
   return options.flatMap((candidate) => ("value" in candidate ? [candidate] : candidate.options));
 }
 
+// Compare advertised IDs before the display cap makes the list depend on the active choice.
+function advertisedIds<T>(values: ReadonlyArray<T>, valueOf: (item: T) => string) {
+  const ids = new Set<string>();
+  for (const value of values) {
+    const id = acpChoiceId(valueOf(value));
+    if (id !== undefined) ids.add(id);
+  }
+  return ids;
+}
+
 function selectChoices(
   candidates: ReadonlyArray<{
     readonly value: string;
@@ -109,15 +119,16 @@ export function acpProviderOptionDescriptors(input: {
       continue;
     }
     const currentValue = acpChoiceId(option.currentValue);
-    const choices = selectChoices(flattenSelectChoices(option.options), currentValue);
+    const candidates = flattenSelectChoices(option.options);
+    const choices = selectChoices(candidates, currentValue);
     if (choices.length === 0) {
       seen.delete(id);
       continue;
     }
     if (option.category === "mode") hasModeCategory = true;
     const isThoughtLevel = isAcpThoughtLevelOption(option);
-    if (isThoughtLevel) {
-      mirroredModeChoiceSets.push(new Set(choices.map((choice) => choice.id)));
+    if (isThoughtLevel && input.modeState !== undefined) {
+      mirroredModeChoiceSets.push(advertisedIds(candidates, (choice) => choice.value));
     }
     descriptors.push({
       ...base,
@@ -147,10 +158,15 @@ export function acpProviderOptionDescriptors(input: {
       currentValue,
     );
     // Some agents duplicate modes in config options; show each control once.
-    const duplicatesKnownModeDescriptor = mirroredModeChoiceSets.some(
-      (choiceIds) =>
-        choiceIds.size === choices.length && choices.every((choice) => choiceIds.has(choice.id)),
-    );
+    const modeIds =
+      mirroredModeChoiceSets.length > 0
+        ? advertisedIds(modeState.availableModes, (mode) => mode.id)
+        : undefined;
+    const duplicatesKnownModeDescriptor =
+      modeIds !== undefined &&
+      mirroredModeChoiceSets.some(
+        (choiceIds) => choiceIds.size === modeIds.size && choiceIds.isSubsetOf(modeIds),
+      );
     if (
       choices.length > 1 &&
       !duplicatesKnownModeDescriptor &&
