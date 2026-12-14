@@ -408,9 +408,9 @@ function DictionaryEditor(props: {
   };
   return (
     <>
-      <div className="flex items-start gap-2">
+      <div className="flex flex-col items-start gap-2 sm:flex-row">
         {/* One line while empty, so a wrapped placeholder never makes the field taller than Add. */}
-        <div className="min-w-0 flex-1 [&_textarea]:placeholder-shown:whitespace-nowrap">
+        <div className="w-full min-w-0 sm:flex-1 [&_textarea]:placeholder-shown:truncate">
           <Textarea
             dir="auto"
             value={termDraft}
