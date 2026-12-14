@@ -43,6 +43,7 @@ export type Dictation = {
  * the floating edge pill).
  */
 export function useDictation(draft: {
+  readonly disabled: boolean;
   readonly ownerKey: string;
   readonly label: string;
   readonly recordingHandler: VoiceInputTarget["recordingHandler"];
@@ -64,8 +65,7 @@ export function useDictation(draft: {
 
   const isOwner = global.ownerKey === draft.ownerKey;
   const state = isOwner ? global.state : IDLE_STATE;
-  const isAvailable =
-    (global.isAvailable || !!draft.recordingHandler) && (!global.isBusy || isOwner);
+  const isAvailable = global.isBusy ? isOwner : global.isAvailable || !!draft.recordingHandler;
   const micVisible = global.isAvailable && isFocused && !draft.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
   useEffect(() => {
@@ -81,7 +81,14 @@ export function useDictation(draft: {
     draftHadText: isOwner && global.draftHadText,
     start: () => {
       const captured = draftRef.current;
-      if (voiceInputBlocksSubmission(globalVoiceSession.getSnapshot().state)) return;
+      const snapshot = globalVoiceSession.getSnapshot();
+      if (
+        captured.disabled ||
+        captured.ownerKey !== draft.ownerKey ||
+        !snapshot.focusedOwners.has(captured.ownerKey) ||
+        voiceInputBlocksSubmission(snapshot.state)
+      )
+        return;
       const startSnapshot = captured.read();
       void globalVoiceSession.start({
         ownerKey: captured.ownerKey,

@@ -3102,14 +3102,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const configOptions = yield* targetRuntime.getConfigOptions;
               const modeState = yield* targetRuntime.getModeState;
               const setup = yield* Ref.get(activeSessionSetup);
+              if (setup === null) return;
               const nextKey = yield* onSessionConfigurationUpdate(
                 configOptions,
                 modeState,
-                setup?.sessionSetupResult.models,
+                setup.sessionSetupResult.models,
                 {
                   lastCatalogKey: key,
                   supportsAudioInput:
-                    setup?.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
+                    setup.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
                 },
               );
               if (nextKey === null || typeof nextKey === "string") {

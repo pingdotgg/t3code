@@ -8,7 +8,7 @@ import { AsyncResult } from "effect/reactivity";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
@@ -119,6 +119,7 @@ import {
   ComposerDictationLevelPill,
   VoiceWaveform,
 } from "../voice-input/ComposerDictationControl";
+import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
 import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
@@ -458,11 +459,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     offersSideChat: props.offersSideChat === true,
   });
-  const rawAudioEnabled = useAtomValue(mobilePreferencesAtom, (preferences) =>
-    AsyncResult.isSuccess(preferences) && preferences.value.dictationEnabled !== false
-      ? preferences.value.rawAudioEnabled
-      : false,
-  );
+  const rawAudioEnabled = useAtomValue(rawAudioChoiceAtom);
+  const showingAudioHint = useRef(false);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const maxAudioBytes =
     props.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes;
@@ -492,16 +490,34 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onChangeSelection: composerMenu.onSelectionChange,
   });
   const startVoiceInput = () => {
+    if (showingAudioHint.current) return;
     if (!acceptsAudio || rawAudioEnabled !== undefined) return voiceInput.start();
+    showingAudioHint.current = true;
+    const dismiss = () => {
+      showingAudioHint.current = false;
+    };
     void savePreferences({ rawAudioEnabled: false });
     Dialog.alert(
       gt`Raw audio`,
       gt`This model accepts audio. You can turn on raw audio in Voice settings.`,
       [
-        { text: gt`Cancel`, style: "cancel" },
-        { text: gt`Voice settings`, onPress: () => navigation.navigate("SettingsVoice") },
-        { text: gt`Start dictation`, onPress: voiceInput.start },
+        { text: gt`Cancel`, style: "cancel", onPress: dismiss },
+        {
+          text: gt`Voice settings`,
+          onPress: () => {
+            dismiss();
+            navigation.navigate("SettingsVoice");
+          },
+        },
+        {
+          text: gt`Start dictation`,
+          onPress: () => {
+            dismiss();
+            voiceInput.start();
+          },
+        },
       ],
+      { onDismiss: dismiss },
     );
   };
   const isSubmissionLocked =

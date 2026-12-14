@@ -2261,16 +2261,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       (model) => model.slug === selectedModel && model.supportsAudioInput === true,
     );
   const speechInput = useEnvironmentSpeechInput({
-    attachAudio: acceptsAudio
-      ? async (wav) => {
-          const names = new Set(composerFiles.map((file) => file.name));
-          let name = "Voice.wav";
-          for (let n = 2; names.has(name); n++) name = `Voice ${n}.wav`;
-          const file = new File([wav], name, { type: "audio/wav" });
-          const { staged } = await stageComposerAttachments([file]);
-          if (!staged) throw new Error(gt`Could not finish voice recording.`);
-        }
-      : undefined,
+    acceptsAudio,
+    attachAudio: async (wav) => {
+      const names = new Set(composerFilesRef.current.map((file) => file.name));
+      for (const { attachment } of activeEditingQueuedAttachments ?? []) names.add(attachment.name);
+      let name = "Voice.wav";
+      for (let n = 2; names.has(name); n++) name = `Voice ${n}.wav`;
+      const file = new File([wav], name, { type: "audio/wav" });
+      const { staged } = await stageComposerAttachments([file]);
+      if (!staged) throw new Error(gt`Could not finish voice recording.`);
+    },
     environmentId,
     projectId: activeProjectId,
     projectName,
@@ -2279,7 +2279,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     readsActivity: false,
-    offerSetup: acceptsAudio,
+    offerSetup: false,
     inlineSetup: true,
     persistentDraft: questionAttachmentTarget
       ? questionVoicePersistentDraft

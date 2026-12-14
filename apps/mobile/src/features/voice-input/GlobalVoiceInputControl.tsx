@@ -112,7 +112,7 @@ function EdgeDictationPill() {
                 {presentation.statusLabel}
               </Text>
             </Pressable>
-            {voice.isAvailable || voice.rawAudio || openSettings ? (
+            {voice.canRetry || openSettings ? (
               <Pressable
                 accessibilityLabel={
                   openSettings

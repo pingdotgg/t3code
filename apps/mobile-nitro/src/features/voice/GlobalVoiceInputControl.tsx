@@ -29,7 +29,7 @@ export function GlobalVoiceInputControl() {
       ? m(msg("Saving…"))
       : (presentation.statusLabel ?? "");
   const elapsedText = formatVoiceElapsed(voice.elapsedSeconds);
-  const retryable = phase === "error" && (openSettings || voice.rawAudio || voice.isAvailable);
+  const retryable = phase === "error" && (openSettings || voice.canRetry);
 
   useEffect(() => {
     if (!visible) {

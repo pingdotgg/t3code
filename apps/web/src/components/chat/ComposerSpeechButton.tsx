@@ -110,7 +110,8 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   // With its notice floating, a failed dictation leaves the mic ready to record again.
   const idle = (phase === "idle" || phase === "error") && download === null;
   // A failed transcription keeps its audio, so the next press retries it instead of recording.
-  const retries = phase === "error" && props.state.errorCode === "transcription-failed";
+  const retries =
+    !props.rawAudio && phase === "error" && props.state.errorCode === "transcription-failed";
   const label = idle
     ? retries
       ? gt`Retry transcription`
@@ -119,11 +120,13 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
         : gt`Start voice input`
     : recording
       ? gt`Stop voice input`
-      : (resolveSpeechPresentation(
-          download ? { ...props.state, phase: "preparing" } : props.state,
-          download,
-          m,
-        ).status ?? "");
+      : phase === "transcribing" && props.rawAudio
+        ? gt`Saving…`
+        : (resolveSpeechPresentation(
+            download ? { ...props.state, phase: "preparing" } : props.state,
+            download,
+            m,
+          ).status ?? "");
   const showsShortcut = (idle || recording) && props.shortcutLabel;
   const onClick = () => {
     if (recording) props.onStop();

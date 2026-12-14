@@ -47,9 +47,9 @@ export type VoiceRecordingSample = {
 
 export type VoiceInputSessionDependencies = Omit<
   VoiceInputControllerDependencies,
-  "readDraft" | "commitDraft" | "onStateChange" | "getRecordingHandler"
+  "readDraft" | "commitDraft" | "onStateChange" | "getRecordingHandler" | "canStart"
 > & {
-  readonly canStart: () => boolean;
+  readonly canStart: (rawAudio: boolean) => boolean;
   /** Reads the live recorder, or null when it is not capturing. */
   readonly sampleRecording: () => VoiceRecordingSample | null;
   /** Levels change every metering tick, so they bypass React state. */
@@ -109,7 +109,7 @@ export class VoiceInputSession {
     this.controller = new VoiceInputController({
       resolve: m,
       ...dependencies,
-      canStart: () => this.snapshot.rawAudio || dependencies.canStart(),
+      canStart: () => dependencies.canStart(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       onStateChange: (state) => this.handleStateChange(state),
       // The target's selection is fixed at start, so a draft changed since refuses the transcript.
@@ -196,7 +196,7 @@ export class VoiceInputSession {
 
   start(target: VoiceInputTarget): Promise<void> {
     const rawAudio = Boolean(target.recordingHandler);
-    if (!rawAudio && !this.dependencies.canStart()) return Promise.resolve();
+    if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
     if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
     this.pendingSend = null;
     this.target = target;
@@ -222,6 +222,7 @@ export class VoiceInputSession {
       clearTimeout(this.silenceTimer);
       this.silenceTimer = undefined;
     }
+    if (state.phase === "idle" && this.target?.recordingHandler) this.target = null;
     const previousPhase = this.snapshot.state.phase;
     let elapsedSeconds = this.snapshot.elapsedSeconds;
     if (state.phase !== previousPhase) {
@@ -243,6 +244,7 @@ export class VoiceInputSession {
     this.publish({
       ...this.snapshot,
       state,
+      rawAudio: Boolean(this.target?.recordingHandler),
       ownerKey: this.ownerKey,
       label: this.label,
       elapsedSeconds,

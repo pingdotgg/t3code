@@ -1,4 +1,7 @@
-import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
+import {
+  clampFileAttachmentUploadBytes,
+  fileAttachmentTooLargeMessage,
+} from "@t3tools/client-runtime/state/attachments";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
@@ -32,11 +35,19 @@ export async function attachVoiceRecording(input: {
       });
     }
     const contents = encodeSpeechWav({ s16le: pcm });
+    const name = `recording-${Date.now()}.wav`;
+    const maxBytes = clampFileAttachmentUploadBytes(input.maxBytes);
+    if (contents.byteLength > maxBytes) {
+      throw new VoiceTranscriptionError({
+        code: "unavailable",
+        message: fileAttachmentTooLargeMessage(name, maxBytes, m),
+      });
+    }
     const attachment = await createGeneratedComposerAttachment({
       contents,
-      name: `recording-${Date.now()}.wav`,
+      name,
       mimeType: "audio/wav",
-      maxBytes: clampFileAttachmentUploadBytes(input.maxBytes),
+      maxBytes,
     });
     if (cancelled()) {
       await removePersistedComposerAttachmentFile(attachment.fileUri);

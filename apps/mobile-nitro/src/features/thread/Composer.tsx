@@ -761,6 +761,7 @@ export function Composer(props: {
   const acceptsAudio =
     dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
   const dictation = useDictation({
+    disabled: handingOff,
     ownerKey: composerKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled

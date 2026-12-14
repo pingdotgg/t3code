@@ -6,6 +6,7 @@ import {
   getSpeechModelDownloadOutcome,
   prewarmEnvironmentSpeech,
   selectEnvironmentSpeechModel,
+  VoiceTranscriptionError,
   voiceInputBlocksSubmission,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
@@ -96,7 +97,8 @@ export type VoiceInputPersistentDraft = {
 };
 
 type HookInput = {
-  /** Only set for a chat draft whose selected model accepts audio. */
+  /** Model support gates starting a recording. The same draft can still finish it after a switch. */
+  readonly acceptsAudio?: boolean;
   readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
@@ -189,7 +191,6 @@ export function useVoiceTranscriptionDestination() {
 export function useEnvironmentSpeechInput(input: HookInput) {
   const navigate = useNavigate();
   const [rawAudioChoice, setRawAudioChoice] = useRawAudioChoice();
-  const rawAudio = rawAudioChoice === true && input.attachAudio !== undefined;
   const destination = useVoiceTranscriptionDestination();
   const prepared = destination.prepared;
   const onDevice = destination.onDevice === true;
@@ -244,6 +245,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     input.ownerKey,
   );
   const state = owns ? snapshot.state : IDLE_VOICE_STATE;
+  const rawAudio = voiceInputBlocksSubmission(state)
+    ? Boolean(snapshot.target?.attachRecording)
+    : rawAudioChoice === true && input.acceptsAudio === true;
   // One microphone: another draft's recording leaves this editor without voice input until it ends.
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
 
@@ -376,7 +380,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             signal.throwIfAborted();
             const current = latestRef.current.input;
             if (!live() || current.disabled || !current.attachAudio) {
-              throw new Error(m(msg("This draft is no longer available.")));
+              throw new VoiceTranscriptionError({
+                code: "unavailable",
+                message: m(msg("This draft is no longer available.")),
+              });
             }
             await current.attachAudio(encodeSpeechWav(samples));
           }
@@ -540,18 +547,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         await session.start(createTarget());
       return;
     }
-    if (rawAudioChoice === null && input.attachAudio) {
-      setRawAudioChoice(false);
-      toastManager.add({
-        type: "info",
-        title: m(msg("This model accepts audio. You can turn on raw audio in Voice settings.")),
-        timeout: 8000,
-        actionProps: {
-          children: m(msg("Voice settings")),
-          onClick: () => void navigate({ to: "/settings/voice", hash: "voice-raw-audio" }),
-        },
-      });
-    }
     if (setup.downloading) {
       // An inline download already reports beside the mic.
       if (!setup.inline) setSetup((current) => ({ ...current, open: true }));
@@ -579,6 +574,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       return;
     }
     if (!session || voiceInputBlocksSubmission(session.state)) return;
+    if (rawAudioChoice === null && input.acceptsAudio) {
+      setRawAudioChoice(false);
+      toastManager.add({
+        type: "info",
+        title: m(msg("This model accepts audio. You can turn on raw audio in Voice settings.")),
+        timeout: 8000,
+        actionProps: {
+          children: m(msg("Voice settings")),
+          onClick: () => void navigate({ to: "/settings/voice", hash: "voice-raw-audio" }),
+        },
+      });
+    }
     const request = ++startRequestRef.current;
     const owner = latestRef.current.input.ownerKey;
     if (onDevice) {
