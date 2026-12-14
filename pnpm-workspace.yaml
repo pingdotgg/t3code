@@ -416,22 +416,22 @@ minimumReleaseAgeExclude:
   - "@clerk/expo@4.18.8"
   - "@clerk/react@6.22.1"
   - "@clerk/shared@4.53.3"
-  - "@generaltranslation/api@12.0.0-samsara.20"
-  - "@generaltranslation/auth@12.0.0-samsara.20"
-  - "@generaltranslation/compiler@12.0.0-samsara.20"
-  - "@generaltranslation/format@12.0.0-samsara.20"
-  - "@generaltranslation/icu@12.0.0-samsara.20"
-  - "@generaltranslation/python-extractor@12.0.0-samsara.20"
-  - "@generaltranslation/react-core@12.0.0-samsara.20"
-  - "@generaltranslation/supported-locales@12.0.0-samsara.20"
-  - "@generaltranslation/svelte-extractor@12.0.0-samsara.20"
-  - "@generaltranslation/vue-extractor@12.0.0-samsara.20"
-  - generaltranslation@12.0.0-samsara.20
-  - gt-i18n@12.0.0-samsara.20
-  - gt-react-native@12.0.0-samsara.20
-  - gt-react@12.0.0-samsara.20
-  - gt-remark@12.0.0-samsara.20
-  - gt@12.0.0-samsara.20
+  - "@generaltranslation/api@12.0.0-samsara.21"
+  - "@generaltranslation/auth@12.0.0-samsara.21"
+  - "@generaltranslation/compiler@12.0.0-samsara.21"
+  - "@generaltranslation/format@12.0.0-samsara.21"
+  - "@generaltranslation/icu@12.0.0-samsara.21"
+  - "@generaltranslation/python-extractor@12.0.0-samsara.21"
+  - "@generaltranslation/react-core@12.0.0-samsara.21"
+  - "@generaltranslation/supported-locales@12.0.0-samsara.21"
+  - "@generaltranslation/svelte-extractor@12.0.0-samsara.21"
+  - "@generaltranslation/vue-extractor@12.0.0-samsara.21"
+  - generaltranslation@12.0.0-samsara.21
+  - gt-i18n@12.0.0-samsara.21
+  - gt-react-native@12.0.0-samsara.21
+  - gt-react@12.0.0-samsara.21
+  - gt-remark@12.0.0-samsara.21
+  - gt@12.0.0-samsara.21
   - nitro-hermes@0.4.0
   - nitro-hermes-darwin-arm64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.b3bb940fc2ef06cd7
   - nitro-hermes-linux-x64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.b3bb940fc2ef06cd7
