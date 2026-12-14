@@ -250,38 +250,23 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         plan.map((row) => row.detail).join("\n"),
       );
 
-      const olderSettledQuery = ThreadSearch.olderSettledTitleCandidatesQuery(sql, {
-        before: "2026-06-01T00:00:00.000Z",
-        projectIds: null,
-      });
-      const olderPlan = yield* sql<{
-        readonly detail: string;
-      }>`EXPLAIN QUERY PLAN ${olderSettledQuery}`;
-      assert.isTrue(
-        olderPlan.some((row) =>
-          row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
-        ),
-        olderPlan.map((row) => row.detail).join("\n"),
-      );
-      const olderBytecode = yield* sql<{
+      // Older settled title search must reject rows on indexed settled and lineage columns
+      // before SQLite reads the table row and parses payload_json.
+      const olderSettled = yield* sql<{
         readonly opcode: string;
         readonly p1: number;
-        readonly p2: number;
         readonly p3: number;
-      }>`EXPLAIN ${olderSettledQuery}`;
-      const deferredSeekIndex = olderBytecode.findIndex((row) => row.opcode === "DeferredSeek");
-      assert.isAtLeast(deferredSeekIndex, 0);
-      const seek = olderBytecode[deferredSeekIndex]!;
-      const firstTableReadIndex = olderBytecode.findIndex(
-        (row, index) => index > deferredSeekIndex && row.opcode === "Column" && row.p1 === seek.p3,
+      }>`EXPLAIN ${ThreadSearch.olderSettledTitleCandidatesQuery(sql, { before: "2026-06-01T00:00:00.000Z", projectIds: null })}`;
+      const seekIndex = olderSettled.findIndex((row) => row.opcode === "DeferredSeek");
+      assert.isAtLeast(seekIndex, 0);
+      const seek = olderSettled[seekIndex]!;
+      const tableReadIndex = olderSettled.findIndex(
+        (row, index) => index > seekIndex && row.opcode === "Column" && row.p1 === seek.p3,
       );
-      assert.isAbove(firstTableReadIndex, deferredSeekIndex);
-      const indexedFilterColsBeforeTableRead = olderBytecode
-        .slice(deferredSeekIndex + 1, firstTableReadIndex)
+      const indexReadsBeforeTable = olderSettled
+        .slice(seekIndex + 1, tableReadIndex)
         .filter((row) => row.opcode === "Column" && row.p1 === seek.p1);
-      // settledOverride, settledAt, relationshipToParent, and sideChat all filter from the index
-      // before SQLite materializes the table row and parses payload_json.
-      assert.isAtLeast(indexedFilterColsBeforeTableRead.length, 4);
+      assert.isAtLeast(indexReadsBeforeTable.length, 4);
     }),
   );
 

@@ -366,8 +366,8 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
 }
 
-// Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
-// Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
+// Settled predicates repeat the active shell index expressions so SQLite filters on the index
+// before it reads and parses payload_json.
 export const olderSettledTitleCandidatesQuery = (
   sql: SqlClient.SqlClient,
   { before, projectIds }: { readonly before: string; readonly projectIds: string | null },
@@ -395,6 +395,8 @@ export const olderSettledTitleCandidatesQuery = (
     ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
 `;
 
+// Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
+// Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
 // Without FTS5 trigrams, or for two-character CJK words, scan the same eligible messages;
 // accented queries and non-Latin case can still miss: "fermée"/"fermee", "ОШИБКА"/"ошибка".
 export const messageHitsQuery = (
