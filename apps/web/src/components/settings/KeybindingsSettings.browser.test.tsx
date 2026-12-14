@@ -4,7 +4,7 @@ import { RegistryProvider } from "@effect/atom-react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import * as atomCommands from "../../state/use-atom-command";
 
@@ -109,3 +109,41 @@ it("re-enables Save when a When editor closes on an expression it could not pars
   await expect.element(expression).toHaveValue("terminalFocus");
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
+
+it.each(["existing", "new"])(
+  "recaptures Right Option in a focused %s shortcut editor",
+  async (kind) => {
+    await using screen = await render(<KeybindingsSettingsPanel />);
+    await screen
+      .getByRole("button", {
+        name:
+          kind === "existing"
+            ? "Edit shortcut for Composer: Start in Background: Unassigned"
+            : "Add keybinding",
+      })
+      .click();
+    const input = screen.getByRole("textbox", {
+      name:
+        kind === "existing"
+          ? "Keybinding for Composer: Start in Background"
+          : "Keybinding for new keybinding",
+    });
+    await input.click();
+    await userEvent.keyboard("[AltRight>]j[/AltRight]");
+    await expect.element(input).toHaveValue("alt+j");
+    for (const type of ["keydown", "keyup"]) {
+      await act(() => {
+        input.element().dispatchEvent(
+          new KeyboardEvent(type, {
+            key: "Alt",
+            code: "AltRight",
+            altKey: type === "keydown",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    }
+    await expect.element(input).toHaveValue("altright");
+  },
+);

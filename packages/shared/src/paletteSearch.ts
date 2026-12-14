@@ -1060,6 +1060,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
         const foldedFound = findMessageToken(
           text,
           (folded ??= foldInPlace(text)),
+          // oxlint-disable-next-line eslint/no-cond-assign -- memoizes the decomposed-accent test per text, the first time a token needs it, like the folded text on the line above
           (decomposed ??= DROPPED_ACCENT.test(text)) ? accented : foldedToken,
           tokens.length === 1,
         );
@@ -1399,6 +1400,12 @@ const canonicalLink = (link: string) => {
   return THROUGH_LAST_ITEM_ROUTE.exec(bare)?.[0] ?? bare;
 };
 
+/** Whether references name the same item as a link, so a Files-tab URL matches the item's URL. */
+export const referencesNameLink = (references: ReadonlyArray<string>, link: string) => {
+  const canonical = canonicalLink(link);
+  return references.some((reference) => canonicalLink(reference) === canonical);
+};
+
 type LinkedItemQuery =
   | { readonly kind?: "pr" | "issue"; readonly key: string }
   | { readonly scoped: string }
@@ -1432,20 +1439,35 @@ function parseLinkedItemQuery(normalizedQuery: string): LinkedItemQuery | null {
   return parsed;
 }
 
+const linkedItemQueryNames = (
+  query: LinkedItemQuery,
+  key: string,
+  kind: "pr" | "issue",
+  references: ReadonlyArray<string>,
+) =>
+  "key" in query
+    ? query.key === key && (query.kind ?? kind) === kind
+    : "scoped" in query
+      ? references.some((reference) => reference.toLowerCase() === query.scoped)
+      : references.some((reference) => canonicalLink(reference) === query.link);
+
+/** The pull request named by the whole search query, using the same matching as search ranking. */
+export function findNamedThreadPullRequest<
+  T extends NonNullable<ThreadSearchSubject["pullRequests"]>[number],
+>(normalizedQuery: string, pullRequests: ReadonlyArray<T> | undefined): T | undefined {
+  if (!pullRequests?.length) return undefined;
+  const query = parseLinkedItemQuery(normalizedQuery);
+  if (query === null) return undefined;
+  return pullRequests.find((pullRequest) =>
+    linkedItemQueryNames(query, String(pullRequest.number), "pr", pullRequest.references ?? []),
+  );
+}
+
 /** The linked pull request or issue the whole query names, as a hint for the result row. */
 function linkedItemHint(
   normalizedQuery: string,
   thread: ThreadSearchSubject,
 ): SearchMatchHint | undefined {
-  if (!thread.pullRequests?.length && !thread.issues?.length) return undefined;
-  const query = parseLinkedItemQuery(normalizedQuery);
-  if (query === null) return undefined;
-  const names = (key: string, kind: "pr" | "issue", references: ReadonlyArray<string>) =>
-    "key" in query
-      ? query.key === key && (query.kind ?? kind) === kind
-      : "scoped" in query
-        ? references.some((reference) => reference.toLowerCase() === query.scoped)
-        : references.some((reference) => canonicalLink(reference) === query.link);
   const hint = (
     field: "pull-request" | "issue",
     label: string,
@@ -1457,15 +1479,17 @@ function linkedItemHint(
     text: title ? `${name} ${title}` : name,
     ranges: [{ start: 0, end: name.length }],
   });
-  for (const pullRequest of thread.pullRequests ?? []) {
-    if (names(String(pullRequest.number), "pr", pullRequest.references ?? [])) {
-      return hint("pull-request", "PR", `#${pullRequest.number}`, pullRequest.title);
-    }
+  const pullRequest = findNamedThreadPullRequest(normalizedQuery, thread.pullRequests);
+  if (pullRequest !== undefined) {
+    return hint("pull-request", "PR", `#${pullRequest.number}`, pullRequest.title);
   }
-  for (const issue of thread.issues ?? []) {
+  if (!thread.issues?.length) return undefined;
+  const query = parseLinkedItemQuery(normalizedQuery);
+  if (query === null) return undefined;
+  for (const issue of thread.issues) {
     const key = issue.displayKey.toLowerCase().replace(/^#/, "");
     const scoped = issue.displayKey.startsWith("#") ? [issue.scope + issue.displayKey] : [];
-    if (names(key, "issue", [issue.url, ...scoped])) {
+    if (linkedItemQueryNames(query, key, "issue", [issue.url, ...scoped])) {
       return hint("issue", "Issue", issue.displayKey, issue.title);
     }
   }
@@ -1523,6 +1547,8 @@ export interface ThreadSearchMatch {
   readonly groupQuality: number;
   /** Linked to the pull request or issue the query names; see `rankSearchGroups`. */
   readonly linked?: boolean;
+  /** Settled threads yield equal-score ties to active ones; see `rankSearchGroups`. */
+  readonly settled?: boolean;
   /** Use past the cap; breaks ties between equal scores. */
   readonly use: number;
 }
@@ -1727,6 +1753,7 @@ export function scoreThreadSearch(
     ...(pick ? { pickedAt: pick.at } : {}),
     ...(pick?.query === pickedQuery(normalizedQuery) ? { pickedExactly: true } : {}),
     ...(linkedHint ? { linked: true } : {}),
+    ...(thread.settled ? { settled: true } : {}),
   };
 }
 
@@ -1831,6 +1858,7 @@ export function rankSearchGroups<
     readonly pickedExactly?: boolean;
     readonly groupQuality?: number;
     readonly wholeWords?: boolean;
+    readonly settled?: boolean;
     readonly use?: number;
     readonly linked?: boolean;
   },
@@ -1872,6 +1900,7 @@ export function rankSearchGroups<
           (right.match.pickedAt ?? 0) - (left.match.pickedAt ?? 0) ||
           wholeWord(right.match) - wholeWord(left.match) ||
           right.match.score - left.match.score ||
+          Number(left.match.settled ?? false) - Number(right.match.settled ?? false) ||
           (right.match.use ?? 0) - (left.match.use ?? 0),
       );
       const best = Math.max(
