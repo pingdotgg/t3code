@@ -104,7 +104,9 @@ const MAX_GIT_FILE_BYTES = 1024 * 1024;
 // Reads run concurrently, so each phase waits one deadline per batch of this
 // many blocked files rather than one per blocked file.
 const GIT_FILE_READ_CONCURRENCY = 16;
-const DISCOVERY_STAT_CONCURRENCY = 16;
+// A stat on a hung mount pins one of libuv's four pool threads, which also compress every
+// WebSocket frame, so discovery keeps at most two in flight (as NonBlockingSpawner does).
+const DISCOVERY_STAT_CONCURRENCY = 2;
 // A blocked path is skipped for a while, then read again in case it was fixed.
 const BLOCKED_GIT_FILE_RETRY_MS = 5 * 60 * 1000;
 const MAX_BLOCKED_GIT_FILE_PATHS = 1024;
@@ -1662,11 +1664,9 @@ export const make = Effect.gen(function* () {
       };
       // Folder names carry no date, so read the newest folders first: a budget that runs out
       // then drops the oldest sessions. Dating has its own allowance, apart from the reads.
-      let datesRemaining = operationBudget;
       const projectNames = yield* readDirectory(projectsDir);
-      const namesToDate = projectNames.slice(0, datesRemaining);
+      const namesToDate = projectNames.slice(0, operationBudget);
       const undated = projectNames.slice(namesToDate.length);
-      datesRemaining -= namesToDate.length;
       const projectDirStats = yield* Effect.forEach(
         namesToDate,
         (name) => statOption(path.join(projectsDir, name)),
