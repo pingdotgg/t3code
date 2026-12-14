@@ -60,7 +60,7 @@ import {
   makeCheckpointScope,
   makeRootTurnNode,
   workspaceFoldersTestLayer,
-} from "./testkit/checkpointFixtures.ts";
+} from "./testkit/CheckpointFixtures.ts";
 
 // `git -C <cwd> -c <config> log ...` reads as `log`.
 const gitSubcommand = (args: ReadonlyArray<string>) => {
