@@ -462,7 +462,7 @@ export function makeManagedSettings(
       current.promptSuggestionPreference === undefined
     ) {
       const preference = resolvePromptSuggestionPreference(
-        applyLocks(current),
+        { ...applyLocks(current), promptSuggestionPreference: undefined },
         suggestionPatch.legacyModelEnabled === true,
       );
       updated = {

@@ -70,11 +70,15 @@ const settings = (): ServerSettings => ({
 });
 
 it("restores the legacy suggestion state over a saved combined preference", () => {
-  const backup = createApplicationSettingsFile({
+  const backupFile = createApplicationSettingsFile({
     clientSettings: { showPredictedMessages: false },
     server: { ...DEFAULT_SERVER_SETTINGS, promptSuggestionsEnabled: false },
     keybindings: [],
   });
+  const backup = {
+    ...backupFile,
+    server: Struct.omit(backupFile.server, ["promptSuggestionPreference"]),
+  };
   const target = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
     promptSuggestionPreference: { enabled: true, source: "text-generation" },
   });
@@ -399,7 +403,6 @@ describe("settings transfer", () => {
     delete legacy.providerModels;
     expect(applicationSettingsImportPatch(legacy, target)).toEqual({
       ...Struct.omit(restored.server, ["requireConnectDeviceApproval"]),
-      promptSuggestionPreference: null,
     });
     const custom = ProviderInstanceId.make("custom-codex");
     const customFile = createApplicationSettingsFile({
@@ -601,14 +604,15 @@ describe("settings transfer", () => {
     expect(file.clientSettings.diffCustomColors?.conflict).toBe("#a16207");
     expect(file.keybindings).toEqual([{ key: "mod+j", command: "terminal.toggle" }]);
     expect(applicationSettingsImportPatch(file, source)).toEqual({
-      ...file.server,
-      promptSuggestionPreference: null,
+      ...Struct.omit(file.server, ["requireConnectDeviceApproval"]),
     });
-    expect(applicationSettingsImportPatch(file, source).requireConnectDeviceApproval).toBe(true);
+    expect(
+      applicationSettingsImportPatch(file, { ...source, requireConnectDeviceApproval: false })
+        .requireConnectDeviceApproval,
+    ).toBe(true);
     const sameApprovalTarget = { ...source, requireConnectDeviceApproval: true };
     expect(applicationSettingsImportPatch(file, sameApprovalTarget)).toEqual({
       ...Struct.omit(file.server, ["requireConnectDeviceApproval"]),
-      promptSuggestionPreference: null,
     });
     expect(applicationSettingsImportPatch(file, sameApprovalTarget)).not.toHaveProperty(
       "requireConnectDeviceApproval",
@@ -707,7 +711,6 @@ describe("settings transfer", () => {
     });
     expect(applicationSettingsImportPatch(implicitProviderFile, implicitProviderSettings)).toEqual({
       ...Struct.omit(implicitProviderFile.server, ["requireConnectDeviceApproval"]),
-      promptSuggestionPreference: null,
     });
     const orderedFile = createApplicationSettingsFile({
       clientSettings: {},

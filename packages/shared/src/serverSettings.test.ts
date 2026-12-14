@@ -69,7 +69,11 @@ describe("fallbackTextGenerationModelSelection", () => {
   });
 
   it("uses the current legacy native switch on the first source change", () => {
-    const legacy = { ...DEFAULT_SERVER_SETTINGS, promptSuggestionsEnabled: true };
+    const { promptSuggestionPreference: _omit, ...legacyBase } = DEFAULT_SERVER_SETTINGS;
+    const legacy = {
+      ...legacyBase,
+      promptSuggestionsEnabled: true,
+    } as unknown as typeof DEFAULT_SERVER_SETTINGS;
     const nativeDisabled = applyServerSettingsPatch(legacy, { promptSuggestionsEnabled: false });
     expect(nativeDisabled.promptSuggestionPreference).toBeUndefined();
     expect(
@@ -193,7 +197,7 @@ describe("serverSettings helpers", () => {
       worktreeOnMerge: true,
       worktreeOnDelete: false,
       worktreeUnchanged: false,
-      worktreeKeepWhen: "uncommitted-changes",
+      worktreeKeepWhen: "tracked-changes",
       browserArtifactsAfterDays: null,
       logsAfterDays: 30,
     });
@@ -243,9 +247,12 @@ describe("serverSettings helpers", () => {
       runOnWorktreeCreate: false,
     };
     const existing = { ...project, scripts: [{ ...action, command: "npm run lint" }] };
-    const unfolded = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      defaultProjectScripts: [action],
-    });
+    const unfolded = applyServerSettingsPatch(
+      { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: false },
+      {
+        defaultProjectScripts: [action],
+      },
+    );
     expect(resolveProjectScripts(unfolded, existing)).toEqual(existing.scripts);
     const defaults = applyServerSettingsPatch(FOLDED_SERVER_SETTINGS, {
       defaultProjectScripts: [action],
@@ -725,6 +732,8 @@ describe("serverSettings helpers", () => {
       baseProfile: "balanced",
       overrides: {
         automaticGitFetchInterval: Duration.seconds(15),
+        providerHealthRefreshInterval: Duration.minutes(3),
+        hostPowerMonitorActiveInterval: Duration.seconds(50),
       },
     });
     expect(resolveServerBackgroundActivitySettings(next).profile).toBe("balanced");

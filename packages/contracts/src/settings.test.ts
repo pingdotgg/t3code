@@ -116,16 +116,16 @@ describe("built-in preferences", () => {
       uiLanguage: "zh-CN",
       inAppNotificationsEnabled: true,
       showRepositoryTerminalButton: true,
-      showTerminalDrawerButton: true,
+      showTerminalDrawerButton: false,
       capitalizeProjectNames: false,
       effortDisplay: "bars",
       appearanceContrast: 130,
       panelAnimationDurationMs: 25,
       browserLinkTarget: "app",
       browserSearchEngine: "google",
-      environmentIdentificationMode: "dev-artwork",
+      environmentIdentificationMode: "artwork",
       glassOpacity: 50,
-      fontSizeInterface: 15,
+      fontSizeInterface: 16,
       fontFamilyCode: "JetBrains Mono",
       fontFamilyTerminal: "JetBrains Mono",
       persistComposerContextStrip: true,
@@ -135,6 +135,7 @@ describe("built-in preferences", () => {
       proactivePanelsEnabled: true,
       boringSidebarEnabled: true,
       boringSidebarMultilineRows: true,
+      threadPopoutWindowsEnabled: true,
       branchIssuesPlacement: "separate",
       timestampFormat: "24-hour",
       wordWrap: true,
@@ -147,13 +148,14 @@ describe("built-in preferences", () => {
       contextWindowMeterEnabled: false,
       appearanceContrast: 100,
       followUpBehavior: "steer",
-      showTerminalDrawerButton: false,
+      showTerminalDrawerButton: true,
       capitalizeProjectNames: true,
       panelAnimationDurationMs: 0,
       environmentIdentificationMode: "none",
       fontFamilyCode: "",
       fontFamilyTerminal: "",
       composerRichTextEnabled: true,
+      threadPopoutWindowsEnabled: false,
       branchIssuesPlacement: "inline",
       wordWrap: false,
     };
@@ -189,15 +191,15 @@ describe("built-in preferences", () => {
       fastWorktreeCheckout: true,
       guestSharingEnabled: true,
       promptSuggestionsEnabled: true,
-      offeredSourceControlProviders: { meituan: true },
-      enableAgentDeviceAccess: false,
-      enableDeviceSupport: false,
+      offeredSourceControlProviders: { gitlab: false },
+      enableAgentDeviceAccess: true,
+      enableDeviceSupport: true,
       deviceOnboardingCompleted: false,
       deviceHosts: [],
       easDeviceHosts: [],
       simlockDeviceHosts: [],
       simlockDeviceHostsEnabled: false,
-      projectSettingsFolded: false,
+      projectSettingsFolded: true,
       providerInstances: {},
       sourceControlHosts: {},
       daxiang: { clientId: "", clientSecret: "" },
@@ -245,14 +247,14 @@ describe("storage cleanup settings", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();
     expect(decodeServerSettings({}).storageCleanup).toEqual({
       worktreeAfterDays: null,
-      worktreeSettledAfterDays: 7,
+      worktreeSettledAfterDays: 1,
       worktreeSubagentSettledAfterDays: 1,
       worktreeOnMerge: true,
       worktreeOnDelete: true,
       worktreeUnchanged: true,
-      worktreeKeepWhen: "uncommitted-changes",
-      browserArtifactsAfterDays: 21,
-      logsAfterDays: 21,
+      worktreeKeepWhen: "tracked-changes",
+      browserArtifactsAfterDays: 10,
+      logsAfterDays: 10,
     });
     const overrides = {
       autoDeleteMergedBranches: false,
@@ -851,10 +853,14 @@ describe("native subagent defaults and profile routing", () => {
 
   it("decodes Bot entry placement, activity window, and WeChat toggle defaults", () => {
     const defaults = decodeServerSettings({});
+    expect(defaults.botEnabled).toBe(true);
+    expect(defaults.botIcon).toBe("paw");
     expect(defaults.botEntryPlacement).toBe(DEFAULT_BOT_ENTRY_PLACEMENT);
     expect(defaults.botActivityWindow).toBe(DEFAULT_BOT_ACTIVITY_WINDOW);
     expect(defaults.botWechatEnabled).toBe(false);
-    expect(defaults.botAutoTriageNewIssues).toBe(false);
+    expect(defaults.botGlobalSupervision).toBe(false);
+    expect(defaults.botWatchdogSemanticInspection).toBe(true);
+    expect(defaults.botAutoTriageNewIssues).toBe(true);
     expect(BOT_ENTRY_PLACEMENTS).toEqual(["sidebar_footer", "composer_top"]);
     expect(BOT_ACTIVITY_WINDOWS).toEqual(["1h", "6h", "24h", "7d", "all"]);
     expect(botActivityWindowDurationMs("24h")).toBe(86_400_000);

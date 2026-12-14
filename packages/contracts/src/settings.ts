@@ -188,7 +188,7 @@ export const InterfaceFontSize = Schema.Int.check(
   Schema.isBetween({ minimum: MIN_INTERFACE_FONT_SIZE, maximum: MAX_INTERFACE_FONT_SIZE }),
 );
 export type InterfaceFontSize = typeof InterfaceFontSize.Type;
-export const DEFAULT_INTERFACE_FONT_SIZE: InterfaceFontSize = 15;
+export const DEFAULT_INTERFACE_FONT_SIZE: InterfaceFontSize = 16;
 
 export const MIN_PROMPT_FONT_SIZE = 12;
 export const MAX_PROMPT_FONT_SIZE = 20;
@@ -224,7 +224,7 @@ export const EnvironmentIdentificationMode = Schema.Literals([
   "none",
 ]);
 export type EnvironmentIdentificationMode = typeof EnvironmentIdentificationMode.Type;
-export const DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE: EnvironmentIdentificationMode = "dev-artwork";
+export const DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE: EnvironmentIdentificationMode = "artwork";
 
 export const NotificationMode = Schema.Literals([
   "off",
@@ -415,7 +415,7 @@ export const ClientSettingsSchema = Schema.Struct({
   showRepositoryTerminalButton: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
-  showTerminalDrawerButton: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  showTerminalDrawerButton: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   usageLimitsShowUsed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("bars" as const))),
   loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -543,9 +543,7 @@ export const ClientSettingsSchema = Schema.Struct({
   showSkillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   boringSidebarMultilineRows: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  threadPopoutWindowsEnabled: Schema.Boolean.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
-  ),
+  threadPopoutWindowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   toolCallVisibility: ToolCallVisibility.pipe(
     Schema.withDecodingDefault(Effect.succeed("showAll" as const)),
   ),
@@ -1183,6 +1181,10 @@ export interface BranchNamingOptions {
 export const DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL = Duration.seconds(30);
 export const DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL = Duration.minutes(5);
 
+export const DEFAULT_SERVER_AUTOMATIC_GIT_FETCH_INTERVAL = Duration.seconds(60);
+export const DEFAULT_SERVER_PROVIDER_HEALTH_REFRESH_INTERVAL = Duration.minutes(3);
+export const DEFAULT_SERVER_HOST_POWER_MONITOR_ACTIVE_INTERVAL = Duration.seconds(50);
+
 export const BackgroundActivityProfile = Schema.Literals([
   "balanced",
   "performance",
@@ -1443,11 +1445,11 @@ export type StorageCleanupReport = typeof StorageCleanupReport.Type;
 
 export const StorageCleanupSettings = Schema.Struct({
   worktreeKeepWhen: WorktreeKeepWhen.pipe(
-    Schema.withDecodingDefault(Effect.succeed("uncommitted-changes")),
+    Schema.withDecodingDefault(Effect.succeed("tracked-changes")),
   ),
   worktreeAfterDays: StorageRetentionDays.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   worktreeSettledAfterDays: SettledWorktreeRetentionDays.pipe(
-    Schema.withDecodingDefault(Effect.succeed(7)),
+    Schema.withDecodingDefault(Effect.succeed(1)),
   ),
   worktreeSubagentSettledAfterDays: SettledWorktreeRetentionDays.pipe(
     Schema.withDecodingDefault(Effect.succeed(1)),
@@ -1456,9 +1458,9 @@ export const StorageCleanupSettings = Schema.Struct({
   worktreeOnDelete: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   worktreeUnchanged: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   browserArtifactsAfterDays: StorageRetentionDays.pipe(
-    Schema.withDecodingDefault(Effect.succeed(21)),
+    Schema.withDecodingDefault(Effect.succeed(10)),
   ),
-  logsAfterDays: StorageRetentionDays.pipe(Schema.withDecodingDefault(Effect.succeed(21))),
+  logsAfterDays: StorageRetentionDays.pipe(Schema.withDecodingDefault(Effect.succeed(10))),
 });
 export type StorageCleanupSettings = typeof StorageCleanupSettings.Type;
 
@@ -1631,17 +1633,17 @@ export const BOT_ICON_IDS = [
 ] as const;
 export const BotIconId = Schema.Literals(BOT_ICON_IDS);
 export type BotIconId = typeof BotIconId.Type;
-export const DEFAULT_BOT_ICON: BotIconId = "cat";
+export const DEFAULT_BOT_ICON: BotIconId = "paw";
 
 export const BOT_ENTRY_PLACEMENTS = ["sidebar_footer", "composer_top"] as const;
 export const BotEntryPlacement = Schema.Literals(BOT_ENTRY_PLACEMENTS);
 export type BotEntryPlacement = typeof BotEntryPlacement.Type;
-export const DEFAULT_BOT_ENTRY_PLACEMENT: BotEntryPlacement = "sidebar_footer";
+export const DEFAULT_BOT_ENTRY_PLACEMENT: BotEntryPlacement = "composer_top";
 
 export const BOT_ACTIVITY_WINDOWS = ["1h", "6h", "24h", "7d", "all"] as const;
 export const BotActivityWindow = Schema.Literals(BOT_ACTIVITY_WINDOWS);
 export type BotActivityWindow = typeof BotActivityWindow.Type;
-export const DEFAULT_BOT_ACTIVITY_WINDOW: BotActivityWindow = "24h";
+export const DEFAULT_BOT_ACTIVITY_WINDOW: BotActivityWindow = "7d";
 
 export function botActivityWindowDurationMs(window: BotActivityWindow): number | null {
   switch (window) {
@@ -1716,7 +1718,7 @@ export const ServerSettings = Schema.Struct({
   keepAwakeWhileAgentsWork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** New T3 Connect device keys wait for approval from someone already trusted here. */
   requireConnectDeviceApproval: Schema.Boolean.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
+    Schema.withDecodingDefault(Effect.succeed(true)),
   ),
 
   enableAgentBrowserAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -1741,7 +1743,7 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed({ openai: "", xai: "", openrouter: "" })),
   ),
   speechModelId: Schema.String.pipe(
-    Schema.withDecodingDefault(Effect.succeed("handy-computer/parakeet-unified-en-0.6b-gguf")),
+    Schema.withDecodingDefault(Effect.succeed("handy-computer/SenseVoiceSmall-gguf")),
   ),
   speechAcceleration: SpeechAcceleration.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
   speechModelUnloadTimeout: SpeechModelUnloadTimeout.pipe(
@@ -1799,21 +1801,21 @@ export const ServerSettings = Schema.Struct({
     keepUnknownOverrideKeys(ProjectSettingsOverrides),
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Fold once so restarts cannot undo later UI resets. */
-  projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Rename old default provider names once so users can choose them again. */
   providerDisplayNamesMigrated: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
 
   localDeviceIdleMinutes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
-    Schema.withDecodingDefault(Effect.succeed(10)),
+    Schema.withDecodingDefault(Effect.succeed(5)),
   ),
   maxLocalDeviceInstances: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
-    Schema.withDecodingDefault(Effect.succeed(0)),
+    Schema.withDecodingDefault(Effect.succeed(1)),
   ),
-  enableAgentDeviceAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  enableAgentDeviceAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Enabling the Device panel must not grant providers device control. */
-  enableDeviceSupport: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  enableDeviceSupport: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   deviceOnboardingCompleted: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   deviceHosts: SshDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   easDeviceHosts: EasDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
@@ -1824,11 +1826,13 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   compactIdleThreads: LegacyCompactIdleThreads.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
+    Schema.withDecodingDefault(Effect.succeed(true)),
   ),
-  idleCompaction: Schema.optionalKey(IdleCompactionMode),
+  idleCompaction: IdleCompactionMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("beforeCacheExpires" as const)),
+  ),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -1852,20 +1856,22 @@ export const ServerSettings = Schema.Struct({
    */
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: durable workflows from the workflows folder of the T3 home. Off runs none of them. */
-  workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT)),
   ),
   /** Claude and Codex predict the next prompt after completed turns. On unless stored false; see `ServerSettingsFullWire`. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  promptSuggestionPreference: Schema.optionalKey(PromptSuggestionPreference),
+  promptSuggestionPreference: PromptSuggestionPreference.pipe(
+    Schema.withDecodingDefault(Effect.succeed({ enabled: true, source: "native" as const })),
+  ),
   /** Beta: harnesses compact a thread's context beside the turn. Codex threads follow a change at their next turn. */
   backgroundCompactionEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   /** Beta: agents reach HTTP MCP servers T3 signed in to through T3, which adds the sign-in. */
-  mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** MCP servers whose sign-in notice the user turned off; new threads no longer show it. */
   dismissedMcpSignIns: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -1878,16 +1884,33 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   sidebarAutoSettleOnMerge: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  backgroundActivity: BackgroundActivitySettings,
+  backgroundActivity: BackgroundActivitySettings.pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed({
+        schemaVersion: 1 as const,
+        profile: "custom" as const,
+        baseProfile: DEFAULT_BACKGROUND_ACTIVITY_PROFILE,
+        overrides: {
+          automaticGitFetchInterval: Duration.toMillis(DEFAULT_SERVER_AUTOMATIC_GIT_FETCH_INTERVAL),
+          providerHealthRefreshInterval: Duration.toMillis(
+            DEFAULT_SERVER_PROVIDER_HEALTH_REFRESH_INTERVAL,
+          ),
+          hostPowerMonitorActiveInterval: Duration.toMillis(
+            DEFAULT_SERVER_HOST_POWER_MONITOR_ACTIVE_INTERVAL,
+          ),
+        },
+      }),
+    ),
+  ),
 
   automaticGitFetchInterval: Schema.DurationFromMillis.pipe(
     Schema.withDecodingDefault(
-      Effect.succeed(Duration.toMillis(DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL)),
+      Effect.succeed(Duration.toMillis(DEFAULT_SERVER_AUTOMATIC_GIT_FETCH_INTERVAL)),
     ),
   ),
   providerHealthRefreshInterval: Schema.DurationFromMillis.pipe(
     Schema.withDecodingDefault(
-      Effect.succeed(Duration.toMillis(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL)),
+      Effect.succeed(Duration.toMillis(DEFAULT_SERVER_PROVIDER_HEALTH_REFRESH_INTERVAL)),
     ),
   ),
   backgroundActivityProfile: BackgroundActivityProfile.pipe(
@@ -2021,7 +2044,7 @@ export const ServerSettings = Schema.Struct({
   issueProjectSources: IssueProjectSources.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Hosts the add and publish project pickers offer, by kind. An unset host is off, except the default one. */
   offeredSourceControlProviders: Schema.Record(Schema.String, Schema.Boolean).pipe(
-    Schema.withDecodingDefault(Effect.succeed({ meituan: true })),
+    Schema.withDecodingDefault(Effect.succeed({ gitlab: false })),
   ),
   // User-chosen ids preserve rows across edits; undecodable entries round-trip untouched.
   usageLimitSources: Schema.Record(UsageLimitSourceId, UsageLimitSourceConfig).pipe(
@@ -2052,7 +2075,7 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-  botEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  botEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   botThreadId: Schema.NullOr(ThreadId).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   botName: TrimmedString.check(Schema.isMaxLength(80)).pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BOT_NAME)),
@@ -2068,14 +2091,14 @@ export const ServerSettings = Schema.Struct({
   botModelSelection: Schema.NullOr(PhysicalModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
-  botGlobalSupervision: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  botGlobalSupervision: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   botAutoRemediate: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Tier-2 semantic stagnation inspection; off by default so it never spends a model call. */
   botWatchdogSemanticInspection: Schema.Boolean.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
+    Schema.withDecodingDefault(Effect.succeed(true)),
   ),
   /** Read-only pre-triage of newly assigned issues; off by default so it never watches a tracker. */
-  botAutoTriageNewIssues: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  botAutoTriageNewIssues: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   botCustomInstructions: Schema.String.check(Schema.isMaxLength(16000)).pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
   ),
@@ -2085,7 +2108,9 @@ export const ServerSettings = Schema.Struct({
 export type ServerSettings = typeof ServerSettings.Type;
 
 export function resolvePromptSuggestionPreference(
-  settings: Pick<ServerSettings, "promptSuggestionsEnabled" | "promptSuggestionPreference">,
+  settings: Pick<ServerSettings, "promptSuggestionsEnabled"> & {
+    readonly promptSuggestionPreference?: PromptSuggestionPreference | undefined;
+  },
   legacyModelEnabled: boolean,
 ): PromptSuggestionPreference {
   return (
@@ -2472,7 +2497,8 @@ export const resolveTextGenerationSelectionEnabled = (
 
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 
-type IdleCompactionSettings = Pick<ServerSettings, "compactIdleThreads" | "idleCompaction">;
+type IdleCompactionSettings = Pick<ServerSettings, "compactIdleThreads"> &
+  Partial<Pick<ServerSettings, "idleCompaction">>;
 
 /** The environment-wide idle compaction mode, from whichever field the settings carry. */
 export const globalIdleCompaction = (settings: IdleCompactionSettings): IdleCompactionMode =>

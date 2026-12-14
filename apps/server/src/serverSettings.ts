@@ -941,10 +941,31 @@ function decodeSettingsFile(
     offered.meituan === true;
   const migrateMeituan =
     parsedObject !== null && !Object.hasOwn(parsedObject, "meituanIntegrationEnabled");
+  const withLegacyIdleCompaction = Exit.isFailure(parsed)
+    ? undefined
+    : parsedObject !== null &&
+        !Array.isArray(parsedObject) &&
+        !Object.hasOwn(parsedObject, "idleCompaction") &&
+        Object.hasOwn(parsedObject, "compactIdleThreads")
+      ? (() => {
+          const legacyCompact = (parsedObject as Record<string, unknown>).compactIdleThreads;
+          return {
+            ...parsedObject,
+            idleCompaction:
+              typeof legacyCompact === "string"
+                ? legacyCompact
+                : legacyCompact === true
+                  ? "beforeCacheExpires"
+                  : "onReturn",
+          };
+        })()
+      : parsed.value;
   const decoded = Exit.isFailure(parsed)
     ? parsed
     : decodePersistedServerSettingsExit(
-        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
+        managed.withDefaults(
+          readInstanceBinaryPaths(readMcpServerSnippets(withLegacyIdleCompaction)),
+        ),
       );
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
@@ -958,6 +979,7 @@ function decodeSettingsFile(
       : // The file may hold choices we can no longer read, so opt-in behaviour stays off.
         {
           ...managed.defaults,
+          projectSettingsFolded: false,
           continueThreadsAfterServerUpdate: false,
           usageHistoryRetentionDays: "unlimited",
           storageCleanup: {
@@ -1167,6 +1189,7 @@ const ATOMIC_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "zenCookieAutoSync",
   "automaticGitFetchInterval",
   "providerHealthRefreshInterval",
+  "promptSuggestionPreference",
   "defaultModelSelection",
   "sourceControlWriterModelSelection",
   "reviewGuideModelSelection",

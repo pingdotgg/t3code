@@ -49,7 +49,10 @@ const makeShell = () =>
 function layer(
   readShell: () => OrchestrationV2ThreadShell,
   generate: TextGeneration.TextGeneration["Service"]["generatePredictedMessage"],
-  promptSuggestionPreference?: (typeof DEFAULT_SERVER_SETTINGS)["promptSuggestionPreference"],
+  promptSuggestionPreference: (typeof DEFAULT_SERVER_SETTINGS)["promptSuggestionPreference"] = {
+    enabled: true,
+    source: "text-generation",
+  },
   subscribePromptSuggestion: ProviderSessions.ProviderSessionManagerV2["Service"]["subscribePromptSuggestion"] = () =>
     Stream.empty,
 ) {
@@ -86,11 +89,7 @@ function layer(
         get: () => Effect.succeedSome({ workspaceRoot: "/home/user/app" }),
       } as unknown as ProjectStore.ProjectStoreV2["Service"]),
     ),
-    Layer.provide(
-      ServerSettings.ServerSettingsService.layerTest(
-        promptSuggestionPreference === undefined ? {} : { promptSuggestionPreference },
-      ),
-    ),
+    Layer.provide(ServerSettings.ServerSettingsService.layerTest({ promptSuggestionPreference })),
     Layer.provide(
       Layer.succeed(TextGeneration.TextGeneration, {
         generatePredictedMessage: generate,
