@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { ProjectId, ThreadId } from "@t3tools/contracts";
 
 import { resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
 import type { RateTable } from "./usagePricing.ts";
@@ -71,6 +72,35 @@ function aggregate(
 }
 
 describe("UsageAggregator", () => {
+  it("keeps task buckets separate without counting a copied request twice", () => {
+    const tasks = ["a", "b"].map((id) => ({
+      threadId: ThreadId.make(id),
+      title: id,
+      projectId: ProjectId.make("project"),
+      projectTitle: "Project",
+    }));
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+      rates,
+      taskForRecord: (entry) => tasks.find((task) => task.threadId === entry.sessionId),
+    });
+    aggregator.add(record({ sessionId: "a", dedupeKey: "shared" }), "/claude");
+    aggregator.add(record({ sessionId: "b", dedupeKey: "shared" }), "/claude");
+    aggregator.add(record({ sessionId: "b" }), "/claude");
+    aggregator.add(record({ sessionId: "outside" }), "/claude");
+    const result = aggregator.finish();
+    expect(result.duplicatesDropped).toBe(1);
+    expect(
+      result.buckets.map((bucket) => [bucket.sourcePath, bucket.task?.threadId, bucket.records]),
+    ).toEqual([
+      ["/claude", "a", 1],
+      ["/claude", "b", 1],
+      ["/claude", undefined, 1],
+    ]);
+  });
+
   it("splits a bucket's cost by category and speed", () => {
     const [bucket] = aggregate([record(), record({ speed: "fast" })]).buckets;
 

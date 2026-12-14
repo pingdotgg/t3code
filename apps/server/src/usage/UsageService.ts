@@ -12,6 +12,7 @@ import {
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,
+  type UsageTask,
   UsageSummary,
   type UsageSummaryInput,
   UsageReadError,
@@ -32,6 +33,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -318,6 +320,7 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* ServerSettings.ServerSettingsService;
+  const sql = yield* SqlClient.SqlClient;
   const httpClient = yield* HttpClient.HttpClient;
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
@@ -340,6 +343,60 @@ export const make = Effect.gen(function* () {
     });
   const hostname = yield* HostProcess.Hostname;
   const readerContext = yield* Effect.context<BuiltInUsageReadersEnv>();
+
+  const readTaskBindings = Effect.fn("UsageService.readTaskBindings")(function* () {
+    const rows = yield* sql<UsageTask & { readonly driver: string; readonly sessionId: string }>`
+      WITH native_sessions AS (
+        SELECT driver, thread_id, json_extract(payload_json, '$.nativeThreadRef.nativeId') AS session_id
+        FROM orchestration_v2_projection_provider_threads
+        UNION
+        SELECT json_extract(payload_json, '$.nativeThreadRef.driver'), thread_id,
+          json_extract(payload_json, '$.nativeThreadRef.nativeId')
+        FROM orchestration_v2_projection_provider_turns
+        UNION
+        SELECT provider_thread.driver, attempt.thread_id,
+          json_extract(attempt.payload_json, '$.nativeThreadId')
+        FROM orchestration_v2_projection_run_attempts AS attempt
+        JOIN orchestration_v2_projection_provider_threads AS provider_thread
+          ON provider_thread.provider_thread_id = attempt.provider_thread_id
+      )
+      SELECT native.driver, native.session_id AS "sessionId", thread.thread_id AS "threadId",
+        thread.title, thread.project_id AS "projectId", project.title AS "projectTitle",
+        (SELECT run.completed_at FROM orchestration_v2_projection_runs AS run
+          WHERE run.thread_id = thread.thread_id AND run.completed_at IS NOT NULL
+          ORDER BY (run.completed_at IS NULL) DESC, run.completed_at DESC,
+            run.ordinal DESC, run.run_id DESC LIMIT 1) AS "lastTurnCompletedAt"
+      FROM native_sessions AS native
+      JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = native.thread_id
+      JOIN projection_projects AS project ON project.project_id = thread.project_id
+      WHERE native.session_id IS NOT NULL AND native.session_id <> ''
+        AND thread.deleted_at IS NULL AND project.deleted_at IS NULL
+    `.pipe(
+      Effect.mapError(
+        (cause) =>
+          new UsageReadError({
+            reason: "scanFailed",
+            detail: "Could not read task usage bindings.",
+            cause,
+          }),
+      ),
+    );
+    const bindings = new Map<string, UsageTask | null>();
+    for (const { driver, sessionId, ...task } of rows) {
+      const provider = BUILT_IN_USAGE_DRIVERS.find((entry) => entry.driverKind === driver)?.usage
+        ?.provider;
+      if (provider === undefined) continue;
+      const key = `${provider}\u0000${sessionId}`;
+      const previous = bindings.get(key);
+      bindings.set(
+        key,
+        previous === null || (previous !== undefined && previous.threadId !== task.threadId)
+          ? null
+          : task,
+      );
+    }
+    return bindings;
+  });
 
   const fileCache: ScanCache = new Map();
   let fileCacheVersion = 0;
@@ -1749,7 +1806,12 @@ export const make = Effect.gen(function* () {
     // On a restarted server before the large scan cache is parsed, answer a provisional daily
     // read straight from the persisted summary snapshot (validated against scan/rates cache stat)
     // and warm the raw caches in the background for the follow-up exact scan.
-    if (provisional && input.resolution !== "hour" && !scanCacheLoaded) {
+    if (
+      provisional &&
+      input.includeTasks !== true &&
+      input.resolution !== "hour" &&
+      !scanCacheLoaded
+    ) {
       yield* ensurePersistedSummariesLoaded;
       const saved = persistedSummaries.get(persistedSummaryKey(input, settings))?.summary;
       if (saved !== undefined && persistedSummaryMeta !== null) {
@@ -1801,7 +1863,7 @@ export const make = Effect.gen(function* () {
     }
 
     yield* ensureScanCacheLoaded;
-    const maxStaleMs = provisional ? undefined : input.maxStaleMs;
+    const maxStaleMs = provisional || input.includeTasks === true ? undefined : input.maxStaleMs;
     if (maxStaleMs !== undefined && maxStaleMs > 0) {
       yield* loadSavedRates;
       const cachedSummary = summaryCache.get(
@@ -2045,6 +2107,7 @@ export const make = Effect.gen(function* () {
     const rateModelResolver = (provider: UsageProviderKind, model: string) =>
       providerRateModels.get(provider)?.(model);
 
+    const taskBindings = input.includeTasks === true ? yield* readTaskBindings() : undefined;
     const aggregator = new UsageAggregator({
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
@@ -2056,6 +2119,12 @@ export const make = Effect.gen(function* () {
       modelAliases,
       rateModel: rateModelResolver,
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
+      ...(taskBindings === undefined
+        ? {}
+        : {
+            taskForRecord: (record: UsageRecord) =>
+              taskBindings.get(`${record.provider}\u0000${record.sessionId}`) ?? undefined,
+          }),
     });
 
     let resolvedAny = false;
@@ -2212,6 +2281,7 @@ export const make = Effect.gen(function* () {
         const cached = activeCachedFiles.get(file);
         const canUseRollup =
           isDaily &&
+          input.includeTasks !== true &&
           cached !== undefined &&
           isIsolatedCachedFile(cached) &&
           !duplicateCachedFiles.has(cached) &&
@@ -2388,6 +2458,7 @@ export const make = Effect.gen(function* () {
       sources,
       pricing: summaryPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
+      ...(input.includeTasks === true ? { includesTasks: true } : {}),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
       accessRequests: pendingAccessRequests,
       revision,
@@ -2402,7 +2473,7 @@ export const make = Effect.gen(function* () {
         (source) =>
           source.refreshing === true || source.status === "partial" || source.status === "failed",
       );
-    if (isSettledSummary) {
+    if (isSettledSummary && input.includeTasks !== true) {
       rememberSummary(
         summaryCacheKey(input, settings, scanRatesVersion, scanFileCacheVersion),
         summary,
@@ -2452,6 +2523,7 @@ export const make = Effect.gen(function* () {
       provisional,
       input.modelFilter ?? null,
       !provisional ? (input.maxStaleMs ?? 0) : 0,
+      input.includeTasks === true,
     ]);
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (

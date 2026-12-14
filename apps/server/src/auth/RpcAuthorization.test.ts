@@ -25,6 +25,7 @@ import {
   RunId,
   WS_METHODS,
   WsRpcGroup,
+  UsageDay,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -193,6 +194,42 @@ it.effect("allows issue reads but requires a source-control grant before comment
     );
     yield* writer[WS_METHODS.issuesComment](comment);
     expect(comments).toEqual(["Repro attached."]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("requires thread read access before returning task titles in usage", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<
+          keyof typeof RPC_REQUIRED_SCOPES,
+          typeof WS_METHODS.serverGetUsageSummary
+        > => tag !== WS_METHODS.serverGetUsageSummary,
+      ),
+    );
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          group.toLayerHandler(WS_METHODS.serverGetUsageSummary, () =>
+            Effect.die("Unauthorized handler ran"),
+          ),
+          RpcAuthorization.layer([AuthDiagnosticsReadScope]),
+        ),
+      ),
+    );
+    expect(
+      yield* client[WS_METHODS.serverGetUsageSummary]({
+        sinceDay: UsageDay.make("2026-08-01"),
+        untilDay: UsageDay.make("2026-08-02"),
+        timeZone: "UTC",
+        includeTasks: true,
+      }).pipe(Effect.flip),
+    ).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationReadScope,
+    });
   }).pipe(Effect.scoped),
 );
 

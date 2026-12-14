@@ -15,6 +15,10 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 - **Custom data directories**: Honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`, `OPENCODE_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`, and `XDG_DATA_HOME` (Muse). Use absolute or `~/` paths. Set `T3CODE_HOST_ID` to pin a container's host identity.
 - **Exclusions**: Codex and Claude Code 2.0.63+ text-generation runs (titles, commits, PR text, review guides) are not included.
 
+## Compare task costs
+
+On web and desktop, choose **Task** under **Breakdown** to see usage grouped by project, with the same project icons as the sidebar. Expand a project to compare its indented chats, or open a chat by its title. Projects are ranked by the selected Cost or Tokens metric; chats within each project show the most recently completed turn first, with chats without a completed turn last. Usage totals use the current period, environments, providers, and model filters; chat ordering uses the latest completed turn overall. These are API-equivalent estimates, not a measurement of subscription allowance consumed. Separate delegated chats are counted in their own rows, not added again to a parent. Sessions that cannot be uniquely matched to a T3 chat, including external CLI history, stay under **Unattributed**; older servers need an update to provide task attribution.
+
 ## Custom model prices and filtering
 
 - **Custom prices & model mapping**: Open the environment dropdown on **Usage → Model prices** (or click **Set price** on an unpriced model) to set USD per million input/output/cache tokens, or set **Map to** to merge a preview/alias model ID into a target model's totals.

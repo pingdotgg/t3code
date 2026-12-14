@@ -5,6 +5,8 @@ import {
   type UsageBucket,
   type UsageDay,
   type UsageProviderKind,
+  ProjectId,
+  ThreadId,
   UsageSummary,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -82,6 +84,51 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("merges task usage across models and days, counts shared sources once, and retains legacy usage", () => {
+    const task = {
+      threadId: ThreadId.make("task"),
+      title: "Task",
+      projectId: ProjectId.make("project"),
+      projectTitle: "Project",
+    };
+    const source = { provider: "claude" as const, hostId: "host", homePath: "/claude" };
+    const detailed = {
+      ...summary(
+        [
+          bucket({ task, costUsd: 3 }),
+          bucket({ task, day: "2026-08-08" as UsageDay, costUsd: 4 }),
+          bucket({ costUsd: 2, model: "unknown-model", unpricedRecords: 5 }),
+        ],
+        [source],
+      ),
+      includesTasks: true,
+    };
+    const legacy = summary([bucket({ costUsd: 5 })], [{ ...source, hostId: "other-host" }]);
+    const merged = mergeUsage(
+      [
+        environment("a", detailed),
+        environment("b", structuredClone(detailed)),
+        environment("c", legacy),
+      ],
+      USAGE_CONTRACT_VERSION,
+    );
+    expect(merged.costUsd).toBe(14);
+    expect(merged.tasks).toHaveLength(3);
+    expect(merged.tasks.find((row) => row.task?.threadId === task.threadId)).toMatchObject({
+      costUsd: 7,
+      records: 10,
+      environmentId: "a",
+    });
+    expect(
+      merged.tasks
+        .filter((row) => row.task === null)
+        .map((row) => row.costUsd)
+        .sort(),
+    ).toEqual([2, 5]);
+    expect(merged.tasks.reduce((sum, row) => sum + row.totalTokens, 0)).toBe(merged.totalTokens);
+    expect(merged.tasks.reduce((sum, row) => sum + row.costUsd, 0)).toBe(merged.costUsd);
+  });
+
   it("counts a shared transcript directory once", () => {
     const shared = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
     const merged = mergeUsage(
