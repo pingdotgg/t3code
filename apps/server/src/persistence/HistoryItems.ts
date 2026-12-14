@@ -10,6 +10,7 @@ import {
   type HistoryBlockHandler,
   MAX_HISTORY_BLOCK_BYTES,
   MAX_HISTORY_BLOCK_ROWS,
+  type makeHistoryBlockReader,
   readHistoryBlock,
   prepareHistoryBlock,
   publishHistoryBlock,
@@ -63,6 +64,7 @@ function itemAt(block: HistoryBlock, index: number) {
 export const readItemPayloads = Effect.fn("HistoryItems.read")(function* <A extends ItemPayloadRow>(
   sql: SqlClient.SqlClient,
   rows: readonly A[],
+  readBlock?: ReturnType<typeof makeHistoryBlockReader>,
 ) {
   const groups = new Map<number, number[]>();
   for (const [index, row] of rows.entries()) {
@@ -74,7 +76,7 @@ export const readItemPayloads = Effect.fn("HistoryItems.read")(function* <A exte
   if (groups.size === 0) return rows;
   const result = rows.slice();
   for (const [id, indexes] of groups) {
-    const block = yield* readHistoryBlock(sql, "items", id);
+    const block = yield* readBlock ? readBlock("items", id) : readHistoryBlock(sql, "items", id);
     for (const index of indexes) {
       const row = rows[index]!;
       const item = row.row_index === null ? undefined : itemAt(block, row.row_index);
@@ -210,6 +212,11 @@ function eligibleWork(sql: SqlClient.SqlClient, cutoff: string) {
     AND status IN ${sql.in([...settledStatuses])}
     AND inline_work_output = 0
     AND julianday(updated_at) <= julianday(${cutoff})
+    AND NOT EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn
+      WHERE turn.provider_turn_id = item.provider_turn_id
+        AND turn.status IN ('pending','starting','running','waiting')
+    )
     AND CASE WHEN json_valid(payload_json) THEN
       json_extract(payload_json, '$.streaming') IS NOT 1
       AND json_extract(payload_json, '$.type') = type
@@ -217,6 +224,8 @@ function eligibleWork(sql: SqlClient.SqlClient, cutoff: string) {
       AND json_extract(payload_json, '$.threadId') = thread_id
       AND json_extract(payload_json, '$.runId') = run_id
       AND json_extract(payload_json, '$.status') = status
+      AND json_extract(payload_json, '$.providerThreadId') IS provider_thread_id
+      AND json_extract(payload_json, '$.providerTurnId') IS provider_turn_id
       AND (type <> 'dynamic_tool' OR (
         payload_json NOT LIKE '%htmlRender%' AND payload_json NOT LIKE '%t3McpApp%'
         AND payload_json NOT LIKE '%preview_recording_stop%' AND payload_json NOT LIKE '%viewedImagePath%'
@@ -255,15 +264,16 @@ export const packItemsStep = Effect.fn("HistoryItems.pack")(function* (
   // Charge all text bytes plus the maximum framing before fetching a payload.
   // A page of ineligible or oversized rows must still advance the cursor.
   const pageSize = Math.min(128, MAX_HISTORY_BLOCK_ROWS);
+  const size = sql`74 + octet_length(turn_item_id) + octet_length(thread_id) + octet_length(run_id)
+        + coalesce(octet_length(node_id),0) + coalesce(octet_length(provider_thread_id),0)
+        + coalesce(octet_length(provider_turn_id),0) + coalesce(octet_length(parent_item_id),0)
+        + octet_length(type) + octet_length(status) + octet_length(updated_at) + octet_length(payload_json)`;
   const page = yield* sql<{ turn_item_id: string; ordinal: number; bytes: number }>`
     SELECT turn_item_id, ordinal, CASE WHEN
       type IN ${sql.in([...workTypes])}
       AND status IN ${sql.in([...settledStatuses])} AND inline_work_output = 0
       AND julianday(updated_at) <= julianday(${cutoff})
-      THEN 74 + octet_length(turn_item_id) + octet_length(thread_id) + octet_length(run_id)
-        + coalesce(octet_length(node_id),0) + coalesce(octet_length(provider_thread_id),0)
-        + coalesce(octet_length(provider_turn_id),0) + coalesce(octet_length(parent_item_id),0)
-        + octet_length(type) + octet_length(status) + octet_length(updated_at) + octet_length(payload_json)
+      THEN ${size}
       ELSE 0 END AS bytes
     FROM orchestration_v2_projection_turn_items
       INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
@@ -275,13 +285,13 @@ export const packItemsStep = Effect.fn("HistoryItems.pack")(function* (
     ORDER BY ordinal, turn_item_id LIMIT ${pageSize}
   `.pipe(NodeSqliteClient.readOnly);
   let bytes = 0;
-  const keys: string[] = [];
+  const keys = [];
   let last;
   for (const row of page) {
     if (row.bytes > 0 && row.bytes <= MAX_HISTORY_BLOCK_BYTES) {
       if (bytes + row.bytes > MAX_HISTORY_BLOCK_BYTES) break;
       bytes += row.bytes;
-      keys.push(row.turn_item_id);
+      keys.push(sql`(${row.turn_item_id}, ${row.bytes})`);
     }
     last = row;
   }
@@ -295,10 +305,11 @@ export const packItemsStep = Effect.fn("HistoryItems.pack")(function* (
   if (keys.length === 0) return yield* skip(next);
 
   const selected = sql`
-    SELECT ${sql.literal(itemColumns)} FROM orchestration_v2_projection_turn_items
-    WHERE turn_item_id IN ${sql.in(keys)} AND run_id = ${runId}
+    WITH wanted(id, bytes) AS (VALUES ${sql.join(", ", false)(keys)})
+    SELECT ${sql.literal(itemColumns)} FROM wanted
+    CROSS JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = wanted.id
+    WHERE run_id = ${runId} AND ${size} = wanted.bytes
       AND thread_id = (${eligibleRun(sql, cutoff, runId)})
-      AND octet_length(payload_json) <= ${MAX_HISTORY_BLOCK_BYTES}
       AND ${eligibleWork(sql, cutoff)}
     ORDER BY ordinal, turn_item_id
   `;
@@ -363,6 +374,7 @@ export const readItemById = Effect.fn("HistoryItems.byId")(function* (
 export const readItemSources = Effect.fn("HistoryItems.sources")(function* (
   sql: SqlClient.SqlClient,
   sources: string,
+  readBlock?: ReturnType<typeof makeHistoryBlockReader>,
 ) {
   const rows = yield* sql<ItemPayloadRow>`
     SELECT item.thread_id, item.turn_item_id, item.payload_json, item.run_id, item.block_id, item.row_index
@@ -370,5 +382,5 @@ export const readItemSources = Effect.fn("HistoryItems.sources")(function* (
       ON item.turn_item_id = json_extract(wanted.value, '$.id')
       AND +item.thread_id = json_extract(wanted.value, '$.threadId')
   `;
-  return yield* readItemPayloads(sql, rows);
+  return yield* readItemPayloads(sql, rows, readBlock);
 });

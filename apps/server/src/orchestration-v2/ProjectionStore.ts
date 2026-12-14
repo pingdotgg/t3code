@@ -120,7 +120,7 @@ import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
-import { HistoryBlockError, readHistoryBlock } from "../persistence/HistoryBlocks.ts";
+import { HistoryBlockError, makeHistoryBlockReader, readHistoryBlock } from "../persistence/HistoryBlocks.ts";
 import * as HistoryNodes from "../persistence/HistoryNodes.ts";
 import * as HistoryItems from "../persistence/HistoryItems.ts";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
@@ -8718,23 +8718,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               if (prefix === undefined) return Effect.succeed(item);
               // The legacy notice has no command ID. A unique prefix within the same run is enough.
               return Effect.gen(function* () {
-                const commands = new Set<string>();
+                const ordinary = yield* sql<{ command: string }>`
+                  SELECT DISTINCT trim(json_extract(payload_json, '$.input'), ${JAVASCRIPT_TRIM_WHITESPACE}) AS command
+                  FROM orchestration_v2_projection_turn_items
+                  WHERE thread_id = ${threadId} AND run_id = ${item.runId}
+                    AND ordinal < ${item.ordinal} AND type = 'command_execution'
+                    AND provider_thread_id IS ${item.providerThreadId}
+                    AND substr(ltrim(json_extract(payload_json, '$.input'), ${JAVASCRIPT_TRIM_WHITESPACE}), 1, length(${prefix})) = ${prefix}
+                  LIMIT 2
+                `;
+                if (ordinary.length > 1) return item;
+                const commands = new Set(ordinary.map((row) => row.command));
                 const sources = yield* sql<HistoryItems.ItemPayloadRow>`
-              SELECT turn_item_id, thread_id, run_id, block_id, row_index, payload_json
-              FROM timeline_items
-              WHERE thread_id = ${threadId} AND run_id = ${item.runId}
-                AND ordinal < ${item.ordinal} AND type = 'command_execution'
-            `;
-                for (const row of yield* HistoryItems.readItemPayloads(sql, sources)) {
-                  const command = parseEncodedPayload(row.payload_json);
-                  if (
-                    command.providerThreadId !== item.providerThreadId ||
-                    typeof command.input !== "string"
-                  )
-                    continue;
-                  const input = command.input.trimStart();
-                  if (input.startsWith(prefix)) commands.add(input.trimEnd());
-                  if (commands.size > 1) break;
+                  SELECT turn_item_id, thread_id, run_id, block_id, row_index, payload_json
+                  FROM history_items
+                  WHERE thread_id = ${threadId} AND run_id = ${item.runId}
+                    AND ordinal < ${item.ordinal} AND type = 'command_execution'
+                `;
+                for (const group of Map.groupBy(sources, (row) => row.block_id).values()) {
+                  for (const row of yield* HistoryItems.readItemPayloads(sql, group)) {
+                    const command = parseEncodedPayload(row.payload_json);
+                    if (
+                      command.providerThreadId !== item.providerThreadId ||
+                      typeof command.input !== "string"
+                    )
+                      continue;
+                    const input = command.input.trimStart();
+                    if (input.startsWith(prefix)) commands.add(input.trimEnd());
+                    if (commands.size > 1) return item;
+                  }
                 }
                 return commands.size === 1 ? { ...item, detail: [...commands][0]! } : item;
               });
@@ -10198,12 +10210,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   row.synthetic ? [] : [{ threadId: row.sourceThreadId, id: row.sourceItemId }],
                 ),
               );
+            const readBlock = makeHistoryBlockReader(sql);
             const materialize = Effect.fn("ProjectionStore.materializeHistoryRows")(function* (
               rows: ReadonlyArray<IndexedTimelineRow>,
             ) {
               if (rows.length === 0) return [];
               const sources = yield* encodeSources(rows);
-              const payloads = yield* HistoryItems.readItemSources(sql, sources);
+              const payloads = yield* HistoryItems.readItemSources(sql, sources, readBlock);
               const byIdentity = new Map(
                 payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
               );
