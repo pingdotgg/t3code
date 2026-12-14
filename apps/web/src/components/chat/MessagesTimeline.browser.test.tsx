@@ -316,7 +316,7 @@ it("opens Edit on the first destination prompt and only offers a conversation re
       },
     ],
   };
-  await using screen = await renderElement(
+  const timeline = (current: typeof projection) => (
     <RegistryContext value={appAtomRegistry}>
       <MessagesTimeline
         {...props}
@@ -324,25 +324,43 @@ it("opens Edit on the first destination prompt and only offers a conversation re
         supportsConversationRollback
         availableRevertTurnCounts={new Map(runs.map((id, index) => [id, index + 1]))}
         onRevertToTurnCount={(turnCount, messageId) =>
-          openRevertConfirm(props.routeThreadKey, { turnCount, messageId })
+          openRevertConfirm(props.routeThreadKey, { turnCount, messageId }, current)
         }
       />
       <RevertConfirmHost
         threadKey={props.routeThreadKey}
         environmentId={ENVIRONMENT_ID}
-        projection={projection}
+        projection={current}
         worktreePath="/worktree"
         taskFolderPath={null}
         onConfirm={onConfirm}
       />
-    </RegistryContext>,
+    </RegistryContext>
   );
+  await using screen = await renderElement(timeline(projection));
   const edits = screen.getByRole("button", { name: "Edit from here" });
   await expect.element(edits.nth(1)).toBeEnabled();
   await edits.first().click();
   await expect.element(page.getByRole("button", { name: "Revert files too" })).toBeDisabled();
   await page.getByRole("button", { name: "Revert and keep changes" }).click();
   expect(onConfirm).toHaveBeenCalledWith(1, MessageId.make("destination"), false);
+
+  // The dialog is still open when another client replaces the checkpoint at this ordinal.
+  await edits.first().click();
+  const confirm = page.getByRole("button", { name: "Revert and keep changes" });
+  await expect.element(confirm).toBeEnabled();
+  await screen.rerender(
+    timeline({
+      ...projection,
+      checkpoints: projection.checkpoints.map((checkpoint) => ({
+        ...checkpoint,
+        id: CheckpointId.make("another-destination"),
+      })),
+    }),
+  );
+  await expect.element(confirm).toBeDisabled();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  expect(onConfirm).toHaveBeenCalledTimes(1);
 });
 
 describe("MessagesTimeline work rows", () => {

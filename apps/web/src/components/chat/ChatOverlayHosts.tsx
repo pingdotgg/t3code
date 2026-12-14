@@ -1,4 +1,6 @@
 import type {
+  CheckpointId,
+  CheckpointScopeId,
   EnvironmentId,
   MessageId,
   OrchestrationV2ThreadProjection,
@@ -7,7 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { useAtomValue } from "@effect/atom-react";
-import { T, Var } from "gt-react";
+import { msg, T, useMessages, Var } from "gt-react";
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -207,10 +209,29 @@ interface PendingRevert {
   readonly messageId: MessageId;
 }
 
-const revertConfirmAtom = makeThreadOverlayAtom<PendingRevert>("revert-confirm");
+type RevertProjection = Pick<
+  OrchestrationV2ThreadProjection,
+  "checkpoints" | "checkpointScopes"
+> | null;
 
-export function openRevertConfirm(threadKey: string, pending: PendingRevert): void {
-  appAtomRegistry.set(revertConfirmAtom, { threadKey, value: pending });
+const revertConfirmAtom = makeThreadOverlayAtom<
+  PendingRevert & {
+    readonly checkpointId: CheckpointId | undefined;
+    readonly scopeId: CheckpointScopeId | undefined;
+  }
+>("revert-confirm");
+
+export function openRevertConfirm(
+  threadKey: string,
+  pending: PendingRevert,
+  projection: RevertProjection,
+): void {
+  // A later snapshot can reuse the same turn number for a different checkpoint.
+  const checkpoint = findRevertCheckpoint(projection, pending.turnCount);
+  appAtomRegistry.set(revertConfirmAtom, {
+    threadKey,
+    value: { ...pending, checkpointId: checkpoint?.id, scopeId: checkpoint?.scopeId },
+  });
 }
 
 export function RevertConfirmHost(props: {
@@ -218,16 +239,17 @@ export function RevertConfirmHost(props: {
   readonly environmentId: EnvironmentId;
   /** The thread's worktree, which may be a task folder. */
   readonly taskFolderPath: string | null;
-  readonly projection: Pick<
-    OrchestrationV2ThreadProjection,
-    "checkpoints" | "checkpointScopes"
-  > | null;
+  readonly projection: RevertProjection;
   readonly worktreePath: string | null;
   readonly onConfirm: (turnCount: number, messageId: MessageId, restoreFiles: boolean) => void;
 }) {
+  const m = useMessages();
   const pending = useThreadOverlay(revertConfirmAtom, props.threadKey);
   const checkpoint =
     pending === null ? undefined : findRevertCheckpoint(props.projection, pending.turnCount);
+  const changed =
+    pending !== null &&
+    (pending.checkpointId !== checkpoint?.id || pending.scopeId !== checkpoint?.scopeId);
   // Only a missing snapshot depends on the task folder: its repositories may still restore.
   const taskFolderQuery = useEnvironmentQuery(
     checkpoint?.status === "missing" && props.taskFolderPath !== null
@@ -247,7 +269,7 @@ export function RevertConfirmHost(props: {
           taskFolder: taskFolderQuery.data?.taskFolder,
         });
   const confirm = (restoreFiles: boolean) => {
-    if (pending === null || (restoreFiles && fileRestore === null)) return;
+    if (pending === null || changed || (restoreFiles && fileRestore === null)) return;
     closeThreadOverlay(revertConfirmAtom);
     props.onConfirm(pending.turnCount, pending.messageId, restoreFiles);
   };
@@ -264,7 +286,9 @@ export function RevertConfirmHost(props: {
             <T>Edit from here?</T>
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {fileRestore === "repositories" ? (
+            {changed ? (
+              m(msg("The thread has changed. Select a message to rewind again."))
+            ) : fileRestore === "repositories" ? (
               <T>
                 Rewind chat to before this message. Your prompt and attachments return to the
                 composer. “Revert repositories too” also undoes your own edits in this thread’s
@@ -284,7 +308,7 @@ export function RevertConfirmHost(props: {
           </AlertDialogClose>
           <Button
             variant="destructive-outline"
-            disabled={fileRestore === null}
+            disabled={changed || fileRestore === null}
             onClick={() => confirm(true)}
           >
             {fileRestore === "repositories" ? (
@@ -293,7 +317,7 @@ export function RevertConfirmHost(props: {
               <T>Revert files too</T>
             )}
           </Button>
-          <Button onClick={() => confirm(false)}>
+          <Button disabled={changed} onClick={() => confirm(false)}>
             <T>Revert and keep changes</T>
           </Button>
         </AlertDialogFooter>
