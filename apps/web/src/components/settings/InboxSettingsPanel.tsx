@@ -33,6 +33,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { cn, randomUUID } from "~/lib/utils";
 import { hasDesktopNotifications } from "~/threadNotifications";
 import type { InboxGroup, InboxRule } from "../inbox/inbox";
+import { canSaveInboxPreviews } from "../inbox/inboxPreviewStorage";
 import { useInboxSettings } from "../inbox/useInbox";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
@@ -276,6 +277,8 @@ export function InboxSettingsPanel() {
   const { groups, rules, fallbackGroupId } = settings;
   const mode = useClientSettings((current) => current.notificationMode);
   const notificationsEnabled = hasDesktopNotifications(mode);
+  const previewStorageAvailable = canSaveInboxPreviews();
+  const canSavePreviews = settings.backgroundSync && previewStorageAvailable;
   const unavailable = !available || (error !== null && !partial);
   const countNotice = unavailable
     ? gt`Group counts are unavailable.`
@@ -582,11 +585,15 @@ export function InboxSettingsPanel() {
         />
         <SettingsRow
           {...searchable("inbox-save-previews")}
-          description={gt`Keep encrypted copies of discussions and diffs on this device for offline reading after restart.`}
+          description={
+            previewStorageAvailable
+              ? gt`Keep encrypted copies of discussions and diffs on this device for offline reading after restart.`
+              : gt`To save previews, use HTTPS or localhost and allow site storage.`
+          }
           control={
             <Switch
-              checked={settings.backgroundSync && settings.savePreviews === true}
-              disabled={!settings.backgroundSync}
+              checked={canSavePreviews && settings.savePreviews === true}
+              disabled={!canSavePreviews}
               aria-label={searchable("inbox-save-previews").title}
               onCheckedChange={(savePreviews) =>
                 updateSettings((current) => ({ ...current, savePreviews }))

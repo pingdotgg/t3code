@@ -62,7 +62,11 @@ const deviceAction = Schema.Struct({
 });
 const deviceQueue = Schema.Array(deviceAction);
 const queueTime = () => Date.now();
-function actionKey(environmentId: EnvironmentId, accountId: string, entry: InboxOutboxEntry) {
+export function actionKey(
+  environmentId: EnvironmentId,
+  accountId: string,
+  entry: InboxOutboxEntry,
+) {
   return JSON.stringify([environmentId, accountId, entry.threadId, entry.updatedAt]);
 }
 const queuedKey = (action: typeof deviceAction.Type) =>
@@ -78,7 +82,7 @@ function usePreferences() {
       rules: [],
       ownPullRequests: false,
       ownIssues: false,
-      backgroundSync: true,
+      backgroundSync: false,
       savePreviews: false,
     },
     InboxSettingsSchema,
@@ -161,23 +165,29 @@ function useInboxData(active: boolean, inSettings: boolean) {
     );
   const query = useInboxLists(targets);
   const failed = new Set(query.failed.map((target) => target.environmentId));
-  // A later page may still belong to the previous account while its refresh is pending.
-  const accounts = new Map<EnvironmentId, string>();
-  const exhausted = new Set<EnvironmentId>();
-  const live = query.values.filter(([id, result]) => {
-    if (failed.has(id) || exhausted.has(id)) return false;
-    if (!accounts.has(id)) accounts.set(id, result.accountId);
-    if (accounts.get(id) !== result.accountId) return false;
-    if (!result.hasMore) exhausted.add(id);
-    return true;
-  });
   const accessLost = new Set<EnvironmentId>();
-  for (const [id, cause] of query.failures ?? []) {
+  for (const [target, cause] of query.failures) {
     if (
       accessError(cause) ||
       (isInboxError(cause) && ["unavailable", "denied", "account-changed"].includes(cause.reason))
     )
-      accessLost.add(id);
+      accessLost.add(target.environmentId);
+  }
+  // A gap or a still-refreshing page from another account ends the usable prefix.
+  const accounts = new Map<EnvironmentId, string>();
+  const exhausted = new Set<EnvironmentId>();
+  const received = new Map<EnvironmentId, number>();
+  const live: Array<readonly [EnvironmentId, InboxListResult]> = [];
+  for (const [target, result] of query.answers) {
+    const { environmentId: id, input } = target;
+    if (accessLost.has(id) || exhausted.has(id)) continue;
+    const page = input.page ?? 1;
+    if (page !== (received.get(id) ?? 0) + 1) continue;
+    if (page === 1) accounts.set(id, result.accountId);
+    if (accounts.get(id) !== result.accountId) continue;
+    received.set(id, page);
+    if (!result.hasMore) exhausted.add(id);
+    live.push([id, result]);
   }
   const saved = useSavedInboxPages(live, {
     enabled: backgroundSync,
@@ -188,7 +198,9 @@ function useInboxData(active: boolean, inSettings: boolean) {
     savePreviews: settings.savePreviews === true,
   });
   const cached = saved.filter(
-    ([id]) => !connected.includes(id) || (allowed.has(id) && failed.has(id) && !accessLost.has(id)),
+    ([id]) =>
+      !connected.includes(id) ||
+      (allowed.has(id) && failed.has(id) && !accounts.has(id) && !accessLost.has(id)),
   );
   const cachedIds = new Set(cached.map(([id]) => id));
   const offline = !live.length && (cached.length > 0 || networkStatus === "offline");
@@ -222,7 +234,7 @@ function useInboxData(active: boolean, inSettings: boolean) {
   const missingNotifications = new Set<string>();
   const incompleteAccounts = new Set<string>();
   for (const [id, result] of results) {
-    if (result.partial || result.stale || cachedIds.has(id))
+    if (result.partial || result.stale || cachedIds.has(id) || failed.has(id))
       incompleteAccounts.add(result.accountId);
     if (result.partial?.notifications) missingNotifications.add(result.accountId);
   }
@@ -442,14 +454,16 @@ function useInboxData(active: boolean, inSettings: boolean) {
   function refresh() {
     if (query.isPending) return false;
     setFailure(null);
-    query.refresh();
+    if (query.failed.length) query.retry();
+    else query.refresh();
     return true;
   }
 
   // Older servers only expose the one-shot list RPC. Live servers own their polling schedule.
-  const legacy = targets.filter(
-    ({ environmentId, input }) => !input.watch || failed.has(environmentId),
-  );
+  const legacy = [
+    ...targets.filter(({ input }) => !input.watch),
+    ...query.failed.filter(({ input }) => input.watch),
+  ];
   const refreshLegacy = useEffectEvent(() => {
     if (!query.isPending && legacy.length) query.refresh(legacy);
   });
@@ -473,7 +487,11 @@ function useInboxData(active: boolean, inSettings: boolean) {
     ? []
     : [...lastPages].filter(
         ([id, page]) =>
-          !cachedIds.has(id) && !page.stale && page.hasMore && (pages.get(id) ?? 1) < 1000,
+          !cachedIds.has(id) &&
+          !failed.has(id) &&
+          !page.stale &&
+          page.hasMore &&
+          (pages.get(id) ?? 1) < 1000,
       );
   function loadMore() {
     if (query.isPending) return;
@@ -488,7 +506,7 @@ function useInboxData(active: boolean, inSettings: boolean) {
     (active || backgroundSync) &&
     more.length > 0 &&
     !query.isPending &&
-    query.values.length + query.failed.length >= targets.length &&
+    query.answers.length + query.failed.length === targets.length &&
     query.values.every(
       ([id, page]) => failed.has(id) || exhausted.has(id) || accounts.get(id) === page.accountId,
     )

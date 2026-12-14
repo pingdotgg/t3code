@@ -65,11 +65,19 @@ async function deviceKey() {
   }
 }
 
+export function canSaveInboxPreviews() {
+  try {
+    return Boolean(globalThis.crypto?.subtle && globalThis.indexedDB);
+  } catch {
+    return false;
+  }
+}
+
 export async function sealPreviews(
   scope: string,
   previews: readonly PreviewEntry[],
 ): Promise<SealedPreviews | null> {
-  if (!previews.length || !globalThis.crypto?.subtle || !globalThis.indexedDB) return null;
+  if (!previews.length || !canSaveInboxPreviews()) return null;
   const payload = encoder.encode(JSON.stringify(previews));
   if (payload.byteLength > PREVIEW_BYTES) return null;
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -85,6 +93,7 @@ export async function unsealPreviews(
   scope: string,
   sealed: SealedPreviews,
 ): Promise<readonly PreviewEntry[]> {
+  if (!canSaveInboxPreviews()) return [];
   const bytes = await crypto.subtle.decrypt(
     {
       name: "AES-GCM",

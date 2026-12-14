@@ -836,7 +836,8 @@ interface MergedEnvironmentQueryView<Input, A> {
   readonly error: EnvironmentQueryError | null;
   /** Targets whose latest read failed, even when an earlier answer is still shown. */
   readonly failed: ReadonlyArray<EnvironmentQueryTarget<Input>>;
-  readonly failures: ReadonlyMap<EnvironmentId, unknown>;
+  readonly failures: ReadonlyMap<EnvironmentQueryTarget<Input>, unknown>;
+  readonly answers: ReadonlyArray<readonly [EnvironmentQueryTarget<Input>, A]>;
   readonly isPending: boolean;
 }
 
@@ -877,7 +878,8 @@ function createMergedEnvironmentQuery<Input, A>(
       const observations: Array<readonly [EnvironmentId, A, number]> = [];
       const pendingEnvironments = new Set<EnvironmentId>();
       const failed: Array<EnvironmentQueryTarget<Input>> = [];
-      const failures = new Map<EnvironmentId, unknown>();
+      const failures = new Map<EnvironmentQueryTarget<Input>, unknown>();
+      const answers: Array<readonly [EnvironmentQueryTarget<Input>, A]> = [];
       let error: EnvironmentQueryError | null = null;
       let isPending = false;
       for (const target of targets) {
@@ -894,9 +896,10 @@ function createMergedEnvironmentQuery<Input, A>(
         if (value !== null) values.push([target.environmentId, value]);
         if (result._tag === "Failure") {
           failed.push(target);
-          failures.set(target.environmentId, Cause.squash(result.cause));
+          failures.set(target, Cause.squash(result.cause));
         }
         if (result._tag === "Success") {
+          answers.push([target, result.value]);
           observations.push([target.environmentId, result.value, result.timestamp]);
         } else if (result._tag === "Failure") {
           const observation = observeFailure?.(result);
@@ -910,6 +913,7 @@ function createMergedEnvironmentQuery<Input, A>(
         error,
         failed,
         failures,
+        answers,
         isPending,
         // Another batch can still find a readable checkout on this environment.
         observations: observations.filter(
@@ -924,6 +928,7 @@ function createMergedEnvironmentQuery<Input, A>(
     error: null,
     failed: [],
     failures: new Map(),
+    answers: [],
     isPending: false,
   }).pipe(Atom.withLabel(`${label}:empty`));
   return function useMergedQuery(targets: ReadonlyArray<EnvironmentQueryTarget<Input>>) {

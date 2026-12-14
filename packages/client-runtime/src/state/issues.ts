@@ -277,7 +277,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     );
   });
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
-  const detail = createEnvironmentQueryAtomFamily(runtime, {
+  const detailQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (
@@ -290,7 +290,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       const {
         target: { environmentId },
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-      return yield* readOwing(detail({ environmentId, input }), (refresh) =>
+      return yield* readOwing(detailQuery({ environmentId, input }), (refresh) =>
         request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input),
       );
     }),
@@ -310,10 +310,12 @@ export function createIssueEnvironmentAtoms<R, E>(
     scope,
     key,
   });
+  const detail: typeof detailQuery = ({ environmentId, input }, mountScope) =>
+    detailQuery({ environmentId, input: detailRef(input) }, mountScope);
   const refreshDetail = (
-    { environmentId, input }: { readonly environmentId: EnvironmentId; readonly input: IssueRef },
+    target: Parameters<typeof detail>[0],
     registry: AtomRegistry.AtomRegistry,
-  ) => Effect.sync(() => registry.refresh(detail({ environmentId, input: detailRef(input) })));
+  ) => Effect.sync(() => registry.refresh(detail(target)));
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {

@@ -4,7 +4,7 @@ import { CloudCheckIcon, CloudOffIcon, CloudSyncIcon, CloudAlertIcon } from "luc
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
-import { useInbox } from "./useInbox";
+import { actionKey, useInbox } from "./useInbox";
 
 export function InboxSyncStatus() {
   const gt = useGT();
@@ -93,7 +93,7 @@ export function InboxSyncStatus() {
             source.outbox.map((entry) => (
               <div
                 className="space-y-1.5 rounded-md border p-2"
-                key={source.environmentId + "/" + entry.threadId}
+                key={actionKey(source.environmentId, source.accountId, entry)}
               >
                 <p className="truncate font-medium">
                   <T>Mark as done</T> · {entry.repository ?? source.viewer} #

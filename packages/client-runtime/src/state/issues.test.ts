@@ -7,10 +7,14 @@ import {
   type IssueListEntry,
   type IssueListResult,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createIssueCommentPager,
+  createIssueEnvironmentAtoms,
   createMergedIssueListAtoms,
   mergeIssueListPage,
   type IssueListTarget,
@@ -66,6 +70,28 @@ const comment = (id: string): IssueComment => ({
   body: id,
   createdAt: "2026-10-01T00:00:00.000Z",
   url: null,
+});
+
+it("shares issue detail across inbox reads and mutation refreshes only for the same account", () => {
+  const runtime = Atom.runtime(
+    Layer.effect(EnvironmentRegistry, Effect.die("Unexpected connection")),
+  );
+  const issues = createIssueEnvironmentAtoms(runtime);
+  const environmentId = EnvironmentId.make("host");
+  const reference = {
+    projectId: ProjectId.make("project-1"),
+    tracker: IssueTrackerKind.make("github"),
+    host: "github.com",
+    scope: "acme/app",
+    key: "42",
+  };
+  const panel = issues.detail({ environmentId, input: { ...reference, expectedAccountId: "1" } });
+  const update = { expectedAccountId: "1", ...reference };
+  expect(issues.detail({ environmentId, input: update })).toBe(panel);
+  expect(issues.detail({ environmentId, input: reference })).not.toBe(panel);
+  expect(
+    issues.detail({ environmentId, input: { ...reference, expectedAccountId: "2" } }),
+  ).not.toBe(panel);
 });
 
 describe("createIssueCommentPager", () => {
