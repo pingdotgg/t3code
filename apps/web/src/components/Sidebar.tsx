@@ -72,6 +72,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   type ContextMenuSource,
   type ScopedThreadRef,
   type ThreadGroup,
@@ -158,6 +159,7 @@ import {
 } from "../state/environments";
 import {
   readThreadShell,
+  readThreadShells,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
   useProjects,
@@ -260,9 +262,12 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import {
+  groupRuleMachines,
   joinableGroups,
   openThreadGroupDialog,
+  relatedThreadMachines,
   ungrouped,
+  useAddRelatedThreads,
   useSetThreadGroups,
 } from "./ThreadGroupDialog";
 import {
@@ -1438,6 +1443,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
 
   const setThreadGroups = useSetThreadGroups();
+  const addRelatedThreads = useAddRelatedThreads();
   const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
     useSidebarOutlines({
       sections: [
@@ -3964,6 +3970,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
+                    const canWriteGroupRules = (environmentIds: readonly EnvironmentId[]) =>
+                      environmentIds.every(
+                        (environmentId) =>
+                          readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) &&
+                          readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+                      );
                     for (const item of sidebarListItems) {
                       if (item.kind === "group") {
                         const outline = groupOutlines.get(item.key);
@@ -3975,6 +3987,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             outline={outline}
                             tint={groupTintEnabled ? groupIconColor(outline.group.icon) : undefined}
                             canEdit={canOperateThreads(outline.members)}
+                            canSetRule={() => {
+                              // The machines the save writes to, from the shells the dialog reads.
+                              const { ruleSource, memberEnvironmentIds } = groupRuleMachines(
+                                outline.group.id,
+                                readThreadShells(),
+                              );
+                              return canWriteGroupRules(
+                                ruleSource ? [ruleSource.environmentId] : memberEnvironmentIds,
+                              );
+                            }}
+                            canAddRelated={() => {
+                              // Hidden members count: their copy's rule is the one the server files by.
+                              const environmentIds = relatedThreadMachines(outline.group.id);
+                              return environmentIds.length === 0
+                                ? null
+                                : canWriteGroupRules(environmentIds);
+                            }}
                             canSettle={canOperateThreads(outline.members, true)}
                             canPin={
                               pinTargets.length > 0 &&
@@ -4039,13 +4068,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               const members = threads.filter(
                                 (t) => t.group?.id === outline.group.id && t.archivedAt === null,
                               );
-                              if (checkThreadOperations(members))
+                              // A rule edit writes only where canSetRule checked, not to every member.
+                              if (kind === "rule" || checkThreadOperations(members))
                                 openThreadGroupDialog({
                                   kind,
-                                  group: outline.group,
+                                  group: members.find((t) => t.group?.rule)?.group ?? outline.group,
                                   threads: members,
                                 });
                             }}
+                            onAddRelated={() =>
+                              void addRelatedThreads(
+                                outline.group.id,
+                                relatedThreadMachines(outline.group.id),
+                              )
+                            }
                           />,
                         );
                         continue;

@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as ThreadGroupRules from "./ThreadGroupRules.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
@@ -85,6 +86,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
+  const groupRules = yield* ThreadGroupRules.ThreadGroupRules;
   const fileSystem = yield* FileSystem.FileSystem;
 
   const complete = (input: {
@@ -158,6 +160,7 @@ const make = Effect.gen(function* () {
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
+    let topic: ThreadGroupRules.TopicChoice | undefined;
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
@@ -224,6 +227,8 @@ const make = Effect.gen(function* () {
       const worktreeExists =
         worktreePath !== null &&
         (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
+      const topicGroups =
+        input.kind.type === "initial" ? yield* groupRules.topicCandidates(projection.thread) : [];
       const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,
@@ -232,9 +237,17 @@ const make = Effect.gen(function* () {
         ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
         ...(inherited === undefined ? {} : { forkSource: inherited }),
         instructions: settings.threadTitleInstructions,
+        ...(topicGroups.length > 0 ? { topicGroups } : {}),
         modelSelection: settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,
       });
+      if (topicGroups.length > 0) {
+        topic = {
+          threadId: input.threadId,
+          requestId: input.requestId,
+          groupId: result.topicGroupId ?? null,
+        };
+      }
       const generatedTitle = result.title.trim();
       return generatedTitle === "New thread" ||
         (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
@@ -260,6 +273,7 @@ const make = Effect.gen(function* () {
     if (outcome.status === "stale") {
       return;
     }
+    if (topic !== undefined) yield* groupRules.fileByTopic(topic);
     yield* complete({ ...input, outcome });
   });
 

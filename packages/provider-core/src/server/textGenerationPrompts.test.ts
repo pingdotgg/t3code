@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPrContentPrompt } from "./textGenerationPrompts.ts";
+import { buildPrContentPrompt, buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
 import { normalizeCliError } from "./textGenerationUtils.ts";
 
 describe("normalizeCliError", () => {
@@ -40,5 +40,33 @@ describe("buildPrContentPrompt", () => {
     });
     expect(prompt).toContain("Always leave the PR/MR description completely empty.");
     expect(prompt).not.toContain(requiredHeadings);
+  });
+});
+
+describe("buildThreadTitlePrompt", () => {
+  it("asks for a topic group only when there are candidates, with every key required", () => {
+    const plain = buildThreadTitlePrompt({ message: "Fix the Android keyboard" });
+    expect(plain.prompt).not.toContain("groupId");
+    const topic = buildThreadTitlePrompt({
+      message: "Fix the Android keyboard",
+      topicGroups: [{ id: "mobile", name: "Mobile app", examples: ["iOS share sheet"] }],
+    });
+    expect(topic.prompt).toContain('Candidates: [{"id":"mobile","name":"Mobile app"');
+    expect(Object.keys(topic.outputSchema.fields)).toEqual(["title", "groupId", "needsRefinement"]);
+  });
+
+  it("drops example titles before whole candidates, and never cuts a record", () => {
+    const topicGroups = Array.from({ length: 20 }, (_, index) => ({
+      id: `group-${index}`,
+      name: `Group ${index}`,
+      examples: Array.from({ length: index === 0 ? 1 : 5 }, () => "x".repeat(100)),
+    }));
+    const { prompt } = buildThreadTitlePrompt({ message: "Fix it", topicGroups });
+    const candidates = JSON.parse(prompt.split("Candidates: ")[1]!);
+    expect(candidates.map((group: { id: string }) => group.id)).toEqual(
+      topicGroups.map((group) => group.id),
+    );
+    expect(candidates[0].examples).toHaveLength(1);
+    expect(JSON.stringify(candidates).length).toBeLessThanOrEqual(4_000);
   });
 });

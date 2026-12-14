@@ -144,7 +144,8 @@ const make = Effect.gen(function* () {
             id: threadId,
             projectId: input.projectId,
             title: input.title,
-            ...(input.group ? { group: input.group } : {}),
+            // A rule and its filed marks belong to the source machine's threads.
+            ...(input.group ? { group: { id: input.group.id, name: input.group.name } } : {}),
             providerInstanceId: input.modelSelection.instanceId,
             modelSelection: input.modelSelection,
             runtimeMode: input.runtimeMode,

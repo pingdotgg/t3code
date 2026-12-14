@@ -25,6 +25,7 @@ import { isMuseUsageLimitFailure } from "./usageLimits.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import {
   generatedThreadTitle,
+  topicGroupId,
   investigationUnsupported,
   timeoutResponse,
   TranscriptionPostProcessingOutput,
@@ -384,7 +385,10 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       ...buildThreadTitlePrompt(input),
       modelSelection: input.modelSelection,
     });
-    return { title: yield* generatedThreadTitle(generated.title) };
+    return {
+      title: yield* generatedThreadTitle(generated.title),
+      ...("groupId" in generated ? { topicGroupId: topicGroupId(generated.groupId) } : {}),
+    };
   });
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =
     Effect.fn("MuseTextGeneration.generateTranscriptionPostProcessing")(function* (input) {

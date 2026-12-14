@@ -105,6 +105,7 @@ await Effect.runPromise(
           message,
           ...("projectTitle" in fixture ? { projectTitle: fixture.projectTitle } : {}),
           ...("instructions" in fixture ? { instructions: fixture.instructions } : {}),
+          ...("topicGroups" in fixture ? { topicGroups: fixture.topicGroups } : {}),
           previousTitle: values.initial ? undefined : fixture.previousTitle,
           attachments,
           linkedContext,
@@ -120,6 +121,12 @@ await Effect.runPromise(
         latencyMs: Duration.toMillis(elapsed),
         needsRefinement: generated.needsRefinement ?? false,
         linkedContextDigest,
+        ...("expectedGroupId" in fixture
+          ? {
+              topicGroupId: generated.topicGroupId ?? null,
+              topicGroupCorrect: (generated.topicGroupId ?? null) === fixture.expectedGroupId,
+            }
+          : {}),
       });
       review.push({
         id: fixture.id,

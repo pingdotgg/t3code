@@ -64,6 +64,13 @@ export interface BranchNameGenerationResult {
   branch: string;
 }
 
+export interface ThreadTitleTopicGroup {
+  readonly id: string;
+  readonly name: string;
+  /** Titles of threads already in the group, so the model learns what it means. */
+  readonly examples: ReadonlyArray<string>;
+}
+
 export interface ThreadTitleGenerationInput {
   linkedContext?: string | undefined;
   cwd: string;
@@ -73,6 +80,8 @@ export interface ThreadTitleGenerationInput {
   forkSource?: ThreadTitleForkSource | undefined;
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
   instructions?: string | undefined;
+  /** Groups the thread may join by topic; the model picks one or none. */
+  topicGroups?: ReadonlyArray<ThreadTitleTopicGroup> | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
 }
@@ -80,6 +89,7 @@ export interface ThreadTitleGenerationInput {
 export interface ThreadTitleGenerationResult {
   title: string;
   needsRefinement?: boolean | undefined;
+  topicGroupId?: string | null | undefined;
 }
 
 export interface ReviewGuideStackLayer {

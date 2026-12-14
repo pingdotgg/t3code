@@ -572,11 +572,29 @@ export function missingWorkspacePath(message: string | null | undefined): string
     : cwd;
 }
 
+const ThreadGroupRulePatterns = Schema.Array(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+).check(Schema.isMaxLength(16));
+/** Globs (`*`, case-insensitive) that file new ungrouped threads into the group. */
+export const ThreadGroupRule = Schema.Struct({
+  branches: Schema.optional(ThreadGroupRulePatterns),
+  /** Matched against the worktree's full path or its last folder name. */
+  worktrees: Schema.optional(ThreadGroupRulePatterns),
+  /** The title model files a new ungrouped thread here when its subject fits the group's name. */
+  topic: Schema.optional(Schema.Boolean),
+});
+export type ThreadGroupRule = typeof ThreadGroupRule.Type;
+
 // A group is joined across environments by id. A name alone can collide on unrelated machines.
 export const ThreadGroup = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
   icon: Schema.optional(ProjectIconOverride),
+  rule: Schema.optional(ThreadGroupRule),
+  /** Set on a thread that a group's rule filed, so only those move when it stops matching. */
+  filedBy: Schema.optional(Schema.Literal("rule")),
+  /** Set with `filedBy` when the title model filed it by topic, so its branch never moves it out. */
+  filedByTopic: Schema.optional(Schema.Literal(true)),
 });
 export type ThreadGroup = typeof ThreadGroup.Type;
 
@@ -3654,6 +3672,12 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     group: Schema.NullOr(ThreadGroup),
     expectedGroup: Schema.optional(Schema.NullOr(ThreadGroup)),
+    /** The group's rule files the thread. Otherwise the server clears `group.filedBy`. */
+    byRule: Schema.optional(Schema.Literal(true)),
+    /** With `byRule`: the title model filed it by topic. */
+    byTopic: Schema.optional(Schema.Literal(true)),
+    /** Sets (null clears) the stored rule. Absent: the thread's own group keeps its rule. */
+    rule: Schema.optional(Schema.NullOr(ThreadGroupRule)),
   }),
   Schema.Struct({
     /** Replaces the thread's tool switches; the next turn starts a session with them. */
@@ -4397,6 +4421,8 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
+  setGroupRule: "orchestration.setGroupRule",
+  addRelatedThreads: "orchestration.addRelatedThreads",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
   subscribeShell: "orchestration.subscribeShell",
@@ -4978,6 +5004,27 @@ export const OrchestrationV2ForceStopThreadResult = Schema.Struct({
 });
 export type OrchestrationV2ForceStopThreadResult = typeof OrchestrationV2ForceStopThreadResult.Type;
 
+/** Sets (null clears) the rule on every copy of a group on this machine, archived ones included. */
+export const OrchestrationV2SetGroupRuleInput = Schema.Struct({
+  groupId: ThreadGroup.fields.id,
+  rule: Schema.NullOr(ThreadGroupRule),
+});
+export type OrchestrationV2SetGroupRuleInput = typeof OrchestrationV2SetGroupRuleInput.Type;
+
+/** Files this machine's ungrouped threads that match the group's branch or worktree rule. */
+export const OrchestrationV2AddRelatedThreadsInput = Schema.Struct({
+  groupId: ThreadGroup.fields.id,
+});
+export type OrchestrationV2AddRelatedThreadsInput =
+  typeof OrchestrationV2AddRelatedThreadsInput.Type;
+
+export const OrchestrationV2AddRelatedThreadsResult = Schema.Struct({
+  sequence: NonNegativeInt,
+  filed: NonNegativeInt,
+});
+export type OrchestrationV2AddRelatedThreadsResult =
+  typeof OrchestrationV2AddRelatedThreadsResult.Type;
+
 export class OrchestrationV2ForceStopThreadError extends Schema.TaggedError<OrchestrationV2ForceStopThreadError>()(
   "OrchestrationV2ForceStopThreadError",
   {
@@ -5255,6 +5302,14 @@ export const OrchestrationV2RpcSchemas = {
   forceStopThread: {
     input: OrchestrationV2ForceStopThreadInput,
     output: OrchestrationV2ForceStopThreadResult,
+  },
+  setGroupRule: {
+    input: OrchestrationV2SetGroupRuleInput,
+    output: OrchestrationV2DispatchCommandResult,
+  },
+  addRelatedThreads: {
+    input: OrchestrationV2AddRelatedThreadsInput,
+    output: OrchestrationV2AddRelatedThreadsResult,
   },
   getWorkflowScript: {
     input: OrchestrationV2GetWorkflowScriptInput,

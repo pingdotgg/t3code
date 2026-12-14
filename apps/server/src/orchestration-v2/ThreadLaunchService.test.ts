@@ -53,6 +53,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as ThreadGroupRules from "./ThreadGroupRules.ts";
 
 const projectId = ProjectId.make("project:launch-test");
 const modelSelection = {
@@ -219,6 +220,10 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
         layerReceipts,
         layerProjections,
         IdAllocator.layer,
+        ThreadGroupRules.layer.pipe(
+          Layer.provide(layerOrchestrator),
+          Layer.provide(layerServerSettings),
+        ),
       ).pipe(Layer.provideMerge(layerNode)),
     ),
   );

@@ -11,7 +11,7 @@ import {
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { Atom, AsyncResult } from "effect/reactivity";
 
 import { orchestrationEnvironment } from "../state/orchestration";
 import { serverEnvironment } from "../state/server";
@@ -33,6 +33,23 @@ const archivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
   anyEnvironmentHidingAtom: environmentThreadShells.anyEnvironmentHidingAtom,
   labelPrefix: "web:archived-thread-snapshots",
 });
+
+const noHiddenTagsAtom = Atom.make(null);
+// Tag filters hide threads from lists, not from reads that must see every member.
+const unfilteredArchivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
+  getSnapshotAtom: archivedSnapshotAtom,
+  hiddenThreadTagsAtom: () => noHiddenTagsAtom,
+  hiddenThreadKeysAtom: Atom.make(new Set<string>()),
+  liveThreadRefsAtom: Atom.make([]),
+  anyEnvironmentHidingAtom: Atom.make(false),
+  labelPrefix: "web:unfiltered-archived-thread-snapshots",
+});
+
+export function useUnfilteredArchivedThreadSnapshots(environmentIds: ReadonlyArray<EnvironmentId>) {
+  return useAtomValue(
+    unfilteredArchivedSnapshotsAtom(makeArchivedThreadsEnvironmentKey(environmentIds)),
+  );
+}
 
 export function refreshArchivedThreadsForEnvironment(environmentId: EnvironmentId): void {
   appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
