@@ -67,13 +67,19 @@ function BackgroundWorkRow(props: {
         paddingBottom: 14,
       }}
     >
-      <Icon name={KIND_ICONS[item.kind]} size={15} color={theme.muted} />
+      <Icon
+        name={item.needsUserAction ? "person.crop.circle" : KIND_ICONS[item.kind]}
+        size={15}
+        color={item.needsUserAction ? theme.foreground : theme.muted}
+      />
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
           {item.label}
         </Text>
         <Text fontSize={12} color={theme.muted}>
-          {m(KIND_LABELS[item.kind])}
+          {item.needsUserAction
+            ? m(msg`Waiting on you · ${{ kind: m(KIND_LABELS[item.kind]) }}`)
+            : m(KIND_LABELS[item.kind])}
         </Text>
       </View>
       {item.childThreadId === undefined ? null : (

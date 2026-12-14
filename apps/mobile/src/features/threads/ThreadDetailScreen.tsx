@@ -816,9 +816,13 @@ function ThreadDetailBody(
       key,
       icon: key === "user-action" ? "person.crop.circle" : work.waiting ? "person.2" : "terminal",
       label: work.title,
-      accessibilityLabel: `${work.title}: ${compactBackgroundWorkLabels(work.items, messages)
-        .map((item) => item.label)
-        .join(", ")}`,
+      // The user's title already names its tasks.
+      accessibilityLabel:
+        key === "user-action"
+          ? work.title
+          : `${work.title}: ${compactBackgroundWorkLabels(work.items, messages)
+              .map((item) => item.label)
+              .join(", ")}`,
       onOpen: () => {
         Keyboard.dismiss();
         props.onCloseBackground?.();

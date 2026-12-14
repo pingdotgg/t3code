@@ -8110,6 +8110,8 @@
   "d6e16bc660376879": ["Ejecutando · ", ["label"]],
   "82aeb2358dc16045": ["Esperando a ", ["groups"]],
   "1bd9dfcadea4c554": ["Ejecutando ", ["groups"]],
+  "5caab9cd43475707": ["Esperándote · ", ["kind"]],
+  "ece450a743ee54dc": ["Esperándote · ", { "i": 1, "v": "v" }],
   "94d9357656f20c22": ["Esperándote · ", ["tasks"]],
   "d0a56145cb89b208": "Esperando a un subagente",
   "b20c254fc4f4c948": "Ejecutando un subagente",
