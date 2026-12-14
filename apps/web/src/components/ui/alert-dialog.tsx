@@ -1,7 +1,10 @@
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 import { useRender } from "@base-ui/react/use-render";
+import { useGT } from "gt-react";
+import { XIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { Button } from "~/components/ui/button";
 import {
   DIALOG_BACKDROP_CLASS,
   DIALOG_MOBILE_SHEET_CLASS,
@@ -51,13 +54,17 @@ function AlertDialogViewport({ className, ...props }: AlertDialogPrimitive.Viewp
 
 function AlertDialogPopup({
   className,
+  children,
+  showCloseButton = false,
   bottomStickOnMobile = true,
   portalContainer,
   ...props
 }: AlertDialogPrimitive.Popup.Props & {
+  showCloseButton?: boolean;
   bottomStickOnMobile?: boolean;
   portalContainer?: AlertDialogPrimitive.Portal.Props["container"];
 }) {
+  const gt = useGT();
   const inheritedContainer = usePortalContainer();
   const { popupRef, initialFocus } = useDialogActionInitialFocus();
   const popup = useRender({
@@ -74,7 +81,19 @@ function AlertDialogPopup({
         initialFocus={initialFocus}
         render={renderRetainedPopup}
         {...props}
-      />
+      >
+        {children}
+        {showCloseButton && (
+          <AlertDialogPrimitive.Close
+            aria-label={gt({ context: "button, closes the dialog" })`Close`}
+            className="absolute end-2 top-2"
+            data-slot="alert-dialog-close"
+            render={<Button size="icon" variant="ghost" />}
+          >
+            <XIcon />
+          </AlertDialogPrimitive.Close>
+        )}
+      </AlertDialogPrimitive.Popup>
     ),
   });
   return (
@@ -93,7 +112,7 @@ function AlertDialogHeader({ className, ...props }: React.ComponentProps<"div">)
   return (
     <div
       className={cn(
-        "flex min-h-0 flex-col gap-2 p-6 text-center max-sm:pb-4 sm:text-left",
+        "flex min-h-0 flex-col gap-2 p-6 text-center in-[[data-slot=alert-dialog-popup]:has([data-slot=alert-dialog-close])]:pe-12 max-sm:pb-4 sm:text-left",
         className,
       )}
       data-slot="alert-dialog-header"
