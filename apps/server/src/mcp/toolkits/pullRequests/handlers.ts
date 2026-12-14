@@ -765,27 +765,19 @@ const make = Effect.gen(function* () {
               (targetRepository === undefined ||
                 link.repository.toLowerCase() === targetRepository.toLowerCase()),
           );
-    const linkedMatch = matchedLinks.length === 1 ? matchedLinks[0] : undefined;
+    // A known PR's own URL names its host, which a project without a recognised remote cannot.
+    const known =
+      input.number === undefined
+        ? branchPullRequest
+        : matchedLinks.length === 1
+          ? matchedLinks[0]
+          : undefined;
     const named =
-      input.number !== undefined
-        ? linkedMatch !== undefined
-          ? {
-              number: linkedMatch.number,
-              repository: linkedMatch.repository,
-              host: linkedMatch.host,
-              url: linkedMatch.url,
-            }
-          : { number: input.number, repository: targetRepository }
-        : branchPullRequest === null
-          ? null
-          : {
-              number: branchPullRequest.number,
-              repository: branchPullRequest.repository,
-              ...(branchPullRequest.url ? { url: branchPullRequest.url } : {}),
-              ...("host" in branchPullRequest && branchPullRequest.host !== undefined
-                ? { host: branchPullRequest.host }
-                : {}),
-            };
+      known != null
+        ? { url: known.url, repository: known.repository, number: known.number }
+        : input.number !== undefined
+          ? { number: input.number, repository: targetRepository }
+          : null;
     if (named === null) return yield* new PullRequestBranchHasNoneError();
     const target = yield* resolveTarget(named, project);
     const ref: PullRequestRef = {
