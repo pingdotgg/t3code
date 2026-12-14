@@ -534,16 +534,11 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     }
   }
   // agy unpacks its bundled skills into GEMINI_HOME. Scanned last so a user's skill of the same name
-  // wins, and a budget the other roots spent skips them rather than failing the whole inventory.
+  // wins, and optional: one it cannot read, or a budget already spent, keeps the skills found so far.
   yield* scanDirectory(
     path.join(input.profileDirectory, "antigravity-acp", "builtin", "skills"),
     "system",
     "directory",
-  ).pipe(
-    Effect.catchIf(
-      (error) => error.reason === "scan-budget-exhausted",
-      () => Effect.void,
-    ),
-  );
+  ).pipe(Effect.catchTags({ AntigravitySkillsProbeError: () => Effect.void }));
   return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
 });
