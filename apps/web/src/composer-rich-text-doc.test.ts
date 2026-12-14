@@ -512,6 +512,7 @@ describe("composer rich text document model", () => {
     "para\n- item\n\npara",
     "\t- tab indented\n\t- again",
     "  - leading indent only",
+    "para\n\n\n2. after an extra blank",
     "- item\n\n- after a blank",
     "- item one\n```ts\ncode\n```\n- item two",
     "-no space stays literal",
