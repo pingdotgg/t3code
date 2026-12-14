@@ -1619,6 +1619,7 @@ it.effect.each(["complete", "stop-before-end"] as const)(
 
 const declinedSteerTimings = [
   "complete",
+  "targeted",
   "stop-before-decline",
   "stop-after-decline",
   "queued-model",
@@ -1725,7 +1726,11 @@ it.effect.each(declinedSteerTimings)(
           text: "follow up",
           attachments: [],
           ...(timing === "queued-model" ? { modelSelection: steerSelection } : {}),
-          dispatchMode: { type: "steer_active", targetRunId: first.runId },
+          dispatchMode: {
+            type: "steer_active",
+            targetRunId: first.runId,
+            ...(timing === "targeted" ? { onlyIfActive: true } : {}),
+          },
           createdBy: "user",
           creationSource: "web",
         });
@@ -1742,6 +1747,25 @@ it.effect.each(declinedSteerTimings)(
           [["provider-turn.steer", "succeeded"]],
         );
         assert.equal(started.length, 1);
+        if (timing === "targeted") {
+          assert.isUndefined(queued);
+          assert.isTrue(
+            pending.turnItems.some(
+              (item) =>
+                item.type === "user_message" &&
+                item.messageId === messageId &&
+                item.status === "cancelled" &&
+                item.text === "follow up",
+            ),
+          );
+          assert.isTrue(
+            pending.turnItems.some(
+              (item) =>
+                item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+            ),
+          );
+          return;
+        }
         if (timing === "stop-before-decline") {
           assert.isUndefined(queued);
           return;

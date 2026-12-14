@@ -426,12 +426,15 @@ export const layerExecutor: Layer.Layer<
                   const message = projection.messages.find((item) => item.id === messageId);
                   const run = projection.runs.find((item) => item.id === message?.runId);
                   if (message === undefined || run === undefined) return yield* error;
-                  const keepQueued =
-                    error.steerDeclined === true || request.expectedCheckout !== undefined;
+                  // Let dispatch resolve a late correction under the thread lock, even without a checkout.
+                  const followUp =
+                    message.steerOnly ||
+                    error.steerDeclined === true ||
+                    request.expectedCheckout !== undefined;
                   const queued =
                     message.delegatedCompletion !== undefined ||
                     message.notification !== undefined ||
-                    keepQueued;
+                    followUp;
                   // Reuse message ids and receipts so retries cannot duplicate messages or follow-ups.
                   yield* threads
                     .dispatch({
@@ -439,7 +442,7 @@ export const layerExecutor: Layer.Layer<
                       commandId: CommandId.make(`command:steer-follow-up:${effect.id}`),
                       threadId: effect.threadId,
                       messageId: message.id,
-                      ...(keepQueued ? { steerFollowUpOfRunId: run.id } : {}),
+                      ...(followUp ? { steerFollowUpOfRunId: run.id } : {}),
                       ...(request.expectedCheckout && { queueCheckout: request.expectedCheckout }),
                       ...(request.steerFollowUpAfterRunOrdinal !== undefined
                         ? {
@@ -449,7 +452,7 @@ export const layerExecutor: Layer.Layer<
                       text: message.text,
                       ...(message.context ? { context: message.context } : {}),
                       attachments: message.attachments,
-                      ...(keepQueued && request.modelSelection !== undefined
+                      ...(followUp && request.modelSelection !== undefined
                         ? { modelSelection: request.modelSelection }
                         : message.delegatedCompletion === undefined
                           ? {}

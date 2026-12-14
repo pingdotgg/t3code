@@ -3893,6 +3893,56 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     (effect) => Effect.ignore(effect),
   );
 
+  const undeliveredSteer = (
+    run: OrchestrationV2Run,
+    item: OrchestrationV2TurnItem,
+    message: OrchestrationV2ConversationMessage,
+    now: DateTime.Utc,
+    explanation: string,
+  ) => {
+    const threadId = run.threadId;
+    return [
+      {
+        type: "turn-item.updated",
+        threadId,
+        runId: run.id,
+        ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
+      },
+      {
+        type: "turn-item.updated",
+        threadId,
+        runId: run.id,
+        ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: idAllocator.derive.runSignalTurnItem({
+            runId: run.id,
+            signal: `unread-steer:${message.id}`,
+          }),
+          threadId,
+          runId: run.id,
+          nodeId: item.nodeId,
+          providerThreadId: item.providerThreadId ?? null,
+          providerTurnId: item.providerTurnId ?? null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: item.ordinal,
+          type: "system_notice" as const,
+          status: "completed" as const,
+          title: "Steer delivery not confirmed",
+          message: explanation,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      },
+    ] as const;
+  };
+
   const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
@@ -3931,46 +3981,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Stop drops a steer it reached; say so, as the adapter does for steers it still held.
       if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) {
         const now = yield* DateTime.now;
-        yield* writeSystemEvents([
-          {
-            type: "turn-item.updated",
-            threadId,
-            runId: run.id,
-            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
-          },
-          {
-            type: "turn-item.updated",
-            threadId,
-            runId: run.id,
-            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: {
-              id: idAllocator.derive.runSignalTurnItem({
-                runId: run.id,
-                signal: `unread-steer:${message.id}`,
-              }),
-              threadId,
-              runId: run.id,
-              nodeId: item.nodeId,
-              providerThreadId: item.providerThreadId ?? null,
-              providerTurnId: item.providerTurnId ?? null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: item.ordinal,
-              type: "system_notice" as const,
-              status: "completed" as const,
-              title: "Steer delivery not confirmed",
-              message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-            },
-          },
-        ]);
+        yield* writeSystemEvents(
+          undeliveredSteer(
+            run,
+            item,
+            message,
+            now,
+            `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
+          ),
+        );
         continue;
       }
       // The message's first steer effect recorded which runs were queued before it was sent; a
@@ -7290,6 +7309,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const message: OrchestrationV2ConversationMessage = {
           createdBy: input.createdBy,
           creationSource: input.creationSource,
+          ...(input.command.type === "message.dispatch" &&
+            input.command.dispatchMode.type === "steer_active" &&
+            input.command.dispatchMode.onlyIfActive && { steerOnly: true }),
           ...(input.delegatedCompletion === undefined
             ? {}
             : { delegatedCompletion: input.delegatedCompletion }),
@@ -8027,7 +8049,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         command.deliveryIntent !== undefined ||
         active?.id !== mode.targetRunId ||
-        (turn !== undefined && turn.status !== "pending" && turn.status !== "running")
+        active.status !== "running" ||
+        turn?.status !== "running"
       ) {
         return yield* new OrchestratorCommandRejectedError({
           commandId: command.commandId,
@@ -8038,7 +8061,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const expected = command.expectedThread;
     const checkout = command[verifiedCheckout];
-    // A declined steer is already accepted. It must stay queued at its original destination.
+    // A steer follow-up was already accepted at its original destination.
     if (
       command.queueCheckout &&
       command.steerFollowUpOfRunId === undefined &&
@@ -8091,12 +8114,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
+      const message = projection.messages.find((row) => row.id === command.messageId);
       if (
         source === undefined ||
         command.dispatchMode.type !== "queue_after_active" ||
-        !projection.messages.some(
-          (message) => message.id === command.messageId && message.runId === source.id,
-        ) ||
+        message?.runId !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         (yield* stopReachedRun(command, command.threadId, source.id))
@@ -8110,6 +8132,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: yield* DateTime.now,
           payload: projection.thread,
         });
+        return;
+      }
+      // Provider refusal and recovery of an unread steer both return here.
+      // Keep the user's original message in place. A later turn is a different target.
+      if (message.steerOnly) {
+        const item = projection.turnItems.find(
+          (row) =>
+            row.type === "user_message" &&
+            row.messageId === command.messageId &&
+            row.runId === source.id,
+        );
+        if (!item || item.status === "cancelled") return;
+        for (const event of undeliveredSteer(
+          source,
+          item,
+          message,
+          yield* DateTime.now,
+          "The agent did not confirm reading your correction. Check the reply before sending it again.",
+        )) {
+          yield* emit(events, command)(event);
+        }
         return;
       }
     }
@@ -8922,6 +8965,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         forceRestart: dispatchMode.type === "restart_active",
       });
       return;
+    }
+
+    if (mode.type === "steer_active" && mode.onlyIfActive) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This correction needs a separate turn. Check your message and choose Queue.",
+      });
     }
 
     const activeProviderThread = dispatchProviderThread(
