@@ -1,4 +1,5 @@
 import { Command, Component } from "effect/ui";
+import { bidiTitle } from "../../lib/bidi.ts";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { PAGE_SHORTCUT_CONTEXT } from "../threadShortcutContext.ts";
 import type { View } from "effect/ui";
@@ -503,7 +504,7 @@ export function SavedViewsMenu<M>(
       h.div.class("contents").children(
         Button(h, { variant: "outline", element: menu.trigger({ element: h.button }) })
           .attr("aria-label", savedViewsLabel)
-          .attr("title", active?.name ?? savedViewsLabel)
+          .attr("title", active ? bidiTitle(active.name) : savedViewsLabel)
           .children(
             LucideIcon(h, Bookmark, { size: 16 }),
             h.span
@@ -523,12 +524,15 @@ export function SavedViewsMenu<M>(
               Menu.Item(h, menu, { value: view.id })
                 .key(view.id)
                 .attr("aria-label", view.name)
-                .attr("title", view.name)
+                .attr("title", bidiTitle(view.name))
                 .children(
                   LucideIcon(h, view.id === active?.id && !input.modified ? Check : Bookmark, {
                     size: 16,
                   }),
-                  h.span.class("min-w-0 flex-1 truncate").children(view.name),
+                  h.span
+                    .class("min-w-0 flex-1 truncate")
+                    .attr("dir", textDirection(view.name))
+                    .children(view.name),
                 ),
             ),
             input.views.length > 0 ? Menu.Separator(h, menu) : null,
