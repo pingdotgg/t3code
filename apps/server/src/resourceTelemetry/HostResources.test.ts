@@ -445,87 +445,85 @@ describe("HostResources.layer", () => {
       }),
   );
 
-  it.effect(
-    "discovers Windows fixed drives via native FFI worker without spawning PowerShell",
-    () =>
-      Effect.gen(function* () {
-        setup();
-        const config = yield* Config.ServerConfig;
-        const fs = yield* FileSystem.FileSystem;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "win-fixed-drives-" });
-        const fakeFfiPath = `${dir}/fake-ffi.cjs`;
-        yield* fs.writeFileString(
-          fakeFfiPath,
-          `
+  it.effect("discovers Windows fixed drives via native worker without spawning PowerShell", () =>
+    Effect.gen(function* () {
+      setup();
+      const config = yield* Config.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "win-fixed-drives-" });
+      const fakeKoffiPath = `${dir}/fake-koffi.cjs`;
+      yield* fs.writeFileString(
+        fakeKoffiPath,
+        `
 module.exports = {
-  DataType: { U32: 1, I32: 2, U8Array: 3, BigInt: 4 },
-  open() {},
-  load({ funcName, paramsValue }) {
-    if (funcName === "GetLogicalDrives") {
-      return (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5);
-    }
-    if (funcName === "GetDriveTypeW") {
-      const root = paramsValue[0].toString("utf16le").replace(/\\0+$/, "");
-      return root === "E:\\\\" ? 2 : 3;
-    }
-    if (funcName === "GetVolumeInformationW") {
-      const root = paramsValue[0].toString("utf16le").replace(/\\0+$/, "");
-      if (root === "F:\\\\") return 0;
-      const label = root === "C:\\\\" ? "System" : "";
-      paramsValue[1].write(label + "\\0", 0, "utf16le");
-      return 1;
-    }
-    throw new Error("Unexpected FFI call: " + funcName);
+  out: (type) => type,
+  pointer: (type) => type,
+  load() {
+    return {
+      func(_cc, name) {
+        if (name === "GetLogicalDrives") return () => (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5);
+        if (name === "GetDriveTypeW") return (root) => (root === "E:\\\\" ? 2 : 3);
+        if (name === "GetVolumeInformationW") {
+          return (root, buf) => {
+            if (root === "F:\\\\") return 0;
+            const label = root === "C:\\\\" ? "System" : "";
+            buf.write(label + "\\0", 0, "utf16le");
+            return 1;
+          };
+        }
+        throw new Error("Unexpected Win32 call: " + name);
+      },
+    };
   },
 };
 `,
-        );
-        host.realPaths = {
-          [config.baseDir]: "C:\\t3-state",
-          [config.worktreesDir]: "C:\\t3-state\\worktrees",
-        };
-        host.disksByPath["C:\\"] = { bavail: 100, blocks: 500, bsize: 1024 };
-        host.disksByPath["D:\\"] = { bavail: 200, blocks: 1000, bsize: 1024 };
-        const commands: Array<string> = [];
-        const winLayer = HostResources.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              FileSystem.layerNoop({}),
-              Layer.succeed(HostProcess.Platform, "win32"),
-              Layer.succeed(HostProcess.Architecture, "x64"),
-              Layer.succeed(HostProcess.Environment, { SystemRoot: "C:\\Windows" }),
-              Layer.succeed(WindowsFixedDrives.NativeModulePath, fakeFfiPath),
-              NativeTelemetryClient.layerTest(),
-              Layer.succeed(Config.ServerConfig, config),
-              Layer.succeed(
-                ChildProcessSpawner.ChildProcessSpawner,
-                ChildProcessSpawner.make((command) => {
-                  if (command._tag === "StandardCommand") commands.push(command.command);
-                  return Effect.fail(
-                    PlatformError.systemError({
-                      _tag: "NotFound",
-                      module: "ChildProcess",
-                      method: "spawn",
-                    }),
-                  );
-                }),
-              ),
+      );
+      host.realPaths = {
+        [config.baseDir]: "C:\\t3-state",
+        [config.worktreesDir]: "C:\\t3-state\\worktrees",
+      };
+      host.disksByPath["C:\\"] = { bavail: 100, blocks: 500, bsize: 1024 };
+      host.disksByPath["D:\\"] = { bavail: 200, blocks: 1000, bsize: 1024 };
+      const commands: Array<string> = [];
+      const winLayer = HostResources.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            FileSystem.layerNoop({}),
+            Layer.succeed(HostProcess.Platform, "win32"),
+            Layer.succeed(HostProcess.Environment, { SystemRoot: "C:\\Windows" }),
+            Layer.succeed(WindowsFixedDrives.NativeModulePath, fakeKoffiPath),
+            Layer.succeed(WindowsFixedDrives.NativeWorkerGate, { inFlight: false }),
+            NativeTelemetryClient.layerTest(),
+            Layer.succeed(Config.ServerConfig, config),
+            Layer.succeed(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make((command) => {
+                if (command._tag === "StandardCommand") commands.push(command.command);
+                return Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "ChildProcess",
+                    method: "spawn",
+                  }),
+                );
+              }),
             ),
           ),
-        );
-        const snapshot = yield* read.pipe(Effect.provide(winLayer));
-        expect(commands).toEqual([]);
-        expect(snapshot.disks).toEqual([
-          {
-            mount: "C:\\",
-            label: "System",
-            freeBytes: 100 * 1024,
-            totalBytes: 500 * 1024,
-            isT3Storage: true,
-          },
-          { mount: "D:\\", freeBytes: 200 * 1024, totalBytes: 1000 * 1024 },
-        ]);
-      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(layerConfig, NodeServices.layer))),
+        ),
+      );
+      const snapshot = yield* read.pipe(Effect.provide(winLayer));
+      expect(commands).toEqual([]);
+      expect(snapshot.disks).toEqual([
+        {
+          mount: "C:\\",
+          label: "System",
+          freeBytes: 100 * 1024,
+          totalBytes: 500 * 1024,
+          isT3Storage: true,
+        },
+        { mount: "D:\\", freeBytes: 200 * 1024, totalBytes: 1000 * 1024 },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(layerConfig, NodeServices.layer))),
   );
 });
 
