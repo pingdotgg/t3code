@@ -247,7 +247,7 @@ describe("CodexAdapterV2 runtime policy", () => {
         granular: {
           mcp_elicitations: true,
           request_permissions: false,
-          rules: false,
+          rules: true,
           sandbox_approval: false,
           skill_approval: false,
         },
@@ -780,6 +780,17 @@ describe("CodexAdapterV2 session lifecycle & initialize", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("declares managed human command approval support on initialize", () =>
+    Effect.gen(function* () {
+      const { controller } = yield* openCodexHarness({ scenario: "human-command-capability" });
+      const initialize = controller.requests().find((request) => request.method === "initialize");
+      assert.deepInclude(
+        (initialize?.params as { readonly capabilities?: object } | undefined)?.capabilities,
+        { experimentalApi: true, requiredHumanApproval: true },
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("refuses to open a session on a Codex version marked broken", () =>
     Effect.gen(function* () {
       const failure = yield* openCodexHarness({
@@ -1076,16 +1087,23 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
   );
 
   it.effect.each([
-    { name: "dangerous command", networkApprovalContext: undefined, asks: false },
+    { name: "dangerous command", networkApprovalContext: undefined, kind: undefined, asks: false },
     {
       name: "managed-network command",
       networkApprovalContext: { host: "example.com", protocol: "https" },
+      kind: undefined,
       asks: true,
     },
-  ] as const)("full access asks about a $name: $asks", ({ networkApprovalContext, asks }) =>
+    {
+      name: "managed human command",
+      networkApprovalContext: undefined,
+      kind: "humanCommand",
+      asks: true,
+    },
+  ] as const)("full access asks about a $name: $asks", ({ networkApprovalContext, kind, asks }) =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({
-        scenario: `full-access-command-${asks}`,
+        scenario: `full-access-command-${kind ?? "command"}-${asks}`,
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
             Effect.gen(function* () {
@@ -1096,6 +1114,7 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
                 command: "/bin/bash -lc 'rm -rf ./node_modules'",
                 startedAtMs: 0,
                 ...(networkApprovalContext === undefined ? {} : { networkApprovalContext }),
+                ...(kind === undefined ? {} : { kind }),
               });
               yield* controller.completeTurn({ threadId, turnId, status: "completed" });
             }),
@@ -6491,5 +6510,55 @@ describe("CodexAdapterV2 file-change approval paths", () => {
         assert.equal(seen[0]?.kind, "file-change");
         assert.equal(seen[4]?.kind, "file-read");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("asks fresh for every managed human command, offering only one-time decisions", () =>
+    Effect.gen(function* () {
+      const decisions: Array<[string, unknown]> = [];
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-human-command-approvals",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const ask = (itemId: string, kind?: "humanCommand") =>
+                controller
+                  .sendServerRequest("item/commandExecution/requestApproval", {
+                    threadId,
+                    turnId,
+                    itemId,
+                    startedAtMs: 1,
+                    command: "gog gmail send",
+                    ...(kind === undefined ? {} : { kind }),
+                  })
+                  .pipe(Effect.tap((res) => Effect.sync(() => decisions.push([itemId, res]))));
+              yield* ask("command");
+              yield* ask("human-1", "humanCommand");
+              yield* ask("human-2", "humanCommand");
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Send the mail.", {
+        runtimePolicy: { runtimeMode: "approval-required" },
+      });
+      const command = yield* turn.awaitRequest();
+      assert.isUndefined(approvalItem(harness, command)?.options);
+      yield* turn.respond({ requestId: command.id, decision: "acceptForSession" });
+      const human = yield* turn.awaitRequest((r) => r.id !== command.id);
+      assert.deepEqual(
+        approvalItem(harness, human)?.options?.map((option) => option.decision),
+        ["cancel", "decline", "accept"],
+      );
+      yield* turn.respond({ requestId: human.id, decision: "acceptForSession" });
+      const again = yield* turn.awaitRequest((r) => r.id !== command.id && r.id !== human.id);
+      yield* turn.respond({ requestId: again.id, decision: "decline" });
+      yield* turn.awaitTerminal();
+
+      assert.deepEqual(decisions, [
+        ["command", { decision: "acceptForSession" }],
+        ["human-1", { decision: "accept" }],
+        ["human-2", { decision: "decline" }],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
