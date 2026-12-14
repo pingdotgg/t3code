@@ -70,6 +70,25 @@ describe("review comment context parsing", () => {
       expect(comment.diff).toBe("const b = 2;\nconst c = 3;");
     }
   });
+
+  it("keeps a decoded tab in the filename of a chat diff excerpt", () => {
+    const filePath = "review\tnotes.ts";
+    const patch = buildReviewCommentRenderablePatch({
+      id: "comment-tab",
+      sectionId: "turn:1",
+      sectionTitle: "Turn 1",
+      filePath,
+      startIndex: 0,
+      endIndex: 1,
+      rangeLabel: "L1",
+      text: "Review this change",
+      diff: "@@ -1 +1 @@\n-before\n+after",
+    });
+
+    const [parsed] = parsePatchFiles(patch, { throwOnError: true });
+    expect(parsed?.files[0]?.name).toBe(filePath);
+  });
+
   it("formats mixed diff-side selections with the mobile review-comment contract", () => {
     const [fileDiff] = parsePatchFiles(
       [
