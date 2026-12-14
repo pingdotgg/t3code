@@ -91,7 +91,7 @@ const resolveTargets = (input: {
   readonly tailscale: { readonly status: CommandResult; readonly prefs: CommandResult };
   readonly hostname: string;
   readonly username?: string | null;
-  readonly extraAddresses?: ReadonlyArray<string>;
+  readonly tunnelAddresses?: ReadonlyArray<string>;
 }) => {
   const resolve = Effect.flatMap(RemoteOpenTargets.RemoteOpenTargets, (service) =>
     service.resolveTargets(),
@@ -106,9 +106,13 @@ const resolveTargets = (input: {
           "::1",
           LAN_ADDRESS,
           LINK_LOCAL_ADDRESS,
-          ...(input.extraAddresses ?? []),
+          ...(input.tunnelAddresses ?? []),
         ]),
       ),
+    ),
+    Effect.provideService(
+      HostProcess.TunnelAddresses,
+      Effect.succeed(new Set(input.tunnelAddresses ?? [])),
     ),
     Effect.provide(
       RemoteOpenTargets.layer.pipe(
@@ -212,7 +216,7 @@ describe("RemoteOpenTargets", () => {
         tailscale: { status: noTailscale, prefs: noTailscale },
         hostname: "bb-1",
         username: "t3-user",
-        extraAddresses: [VPN_TUNNEL_ADDRESS],
+        tunnelAddresses: [VPN_TUNNEL_ADDRESS],
       });
       expect(targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "t3-user" }]);
     }),
