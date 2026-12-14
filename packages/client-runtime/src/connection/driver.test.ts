@@ -154,11 +154,11 @@ describe("ConnectionDriver", () => {
             if (route.target === relay)
               return Effect.succeed<ConnectionDriver.RouteCheck>("unchecked");
             if (route.target === firstLate)
-              return Effect.sleep("600 millis").pipe(
+              return Effect.sleep("250 millis").pipe(
                 Effect.as<ConnectionDriver.RouteCheck>("answered"),
               );
             if (route.target === secondLate)
-              return Effect.sleep("550 millis").pipe(
+              return Effect.sleep("200 millis").pipe(
                 Effect.as<ConnectionDriver.RouteCheck>("answered"),
               );
             return Effect.sleep("2500 millis").pipe(

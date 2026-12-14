@@ -330,6 +330,40 @@ export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   return url.toString();
 });
 
+export const resolveDirectDpopWebSocketConnection = Effect.fn(
+  "clientRuntime.authorization.resolveDirectDpopWebSocketConnection",
+)(function* <E>(input: {
+  readonly wsBaseUrl: string;
+  readonly accessToken: string;
+  readonly createProof: (input: {
+    readonly method: "GET" | "POST";
+    readonly url: string;
+    readonly accessToken: string;
+  }) => Effect.Effect<string, E>;
+  readonly clientMetadata?: AuthClientPresentationMetadata;
+  readonly connectionMethod?: ClientConnectionMethod;
+}) {
+  const url = rpcSocketUrl(input.wsBaseUrl);
+  const upgradeProof = yield* input.createProof({
+    method: "GET",
+    url: `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}${url.pathname}`,
+    accessToken: input.accessToken,
+  });
+  appendClientConnectionParams(
+    url,
+    input.clientMetadata,
+    input.connectionMethod,
+    yield* readClientOwnerParams,
+  );
+  return {
+    socketUrl: url.toString(),
+    socketHeaders: {
+      authorization: `DPoP ${input.accessToken}`,
+      dpop: upgradeProof,
+    },
+  };
+});
+
 /**
  * A DPoP client's RPC ticket is bound to its key, so the upgrade carries a
  * proof too. A WebSocket cannot set headers, so it rides in the `dpop` query

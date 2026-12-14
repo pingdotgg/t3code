@@ -27,7 +27,7 @@ import {
   DpopConnectionCredential,
 } from "../connection/catalog.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
-import { BearerConnectionTarget } from "../connection/model.ts";
+import { BearerConnectionTarget, ConnectionTransientError } from "../connection/model.ts";
 import * as ConnectionProfileStore from "../connection/profileStore.ts";
 import * as ConnectionResolver from "../connection/resolver.ts";
 
@@ -1338,5 +1338,78 @@ describe("RemoteEnvironmentAuthorization", () => {
       }).pipe(Effect.provide(harness.layer));
       expect(yield* Ref.get(harness.bootstrapCalls)).toBe(1);
     }),
+  );
+
+  it.effect(
+    "runs descriptor fetch and DPoP bootstrap exchange concurrently and skips ws-ticket when directWebSocketHeaders is enabled",
+    () =>
+      Effect.gen(function* () {
+        let arrived = 0;
+        let releaseBoth!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          releaseBoth = resolve;
+        });
+        const harness = yield* makeHarness({
+          directWebSocketHeaders: true,
+          responses: [
+            async () => {
+              arrived += 1;
+              if (arrived === 2) releaseBoth();
+              await gate;
+              return Response.json(DESCRIPTOR);
+            },
+            async () => {
+              arrived += 1;
+              if (arrived === 2) releaseBoth();
+              await gate;
+              return accessToken("direct-dpop-token");
+            },
+          ],
+        });
+
+        const authorized = yield* Effect.gen(function* () {
+          const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+          return yield* remote.authorizeDpop({ expectedEnvironmentId: ENVIRONMENT_ID });
+        }).pipe(Effect.provide(harness.layer));
+
+        expect(arrived).toBe(2);
+        expect(authorized.socketUrl).not.toContain("wsTicket=");
+        expect(authorized.socketHeaders).toMatchObject({
+          authorization: "DPoP direct-dpop-token",
+        });
+        expect(authorized.socketHeaders?.dpop).toBeTruthy();
+        expect(harness.fetch.calls).toHaveLength(2);
+      }),
+  );
+
+  it.effect(
+    "evicts a stale cached DPoP token when direct-header WebSocket handshake probe gets 401",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          directWebSocketHeaders: true,
+          initialToken: persistedToken({ accessToken: "stale-dpop-token" }),
+          responses: [authInvalid()],
+        });
+
+        const transportError = new ConnectionTransientError({
+          reason: "transport",
+          detail: "WebSocket upgrade failed",
+        });
+        const failure = yield* Effect.gen(function* () {
+          const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+          return yield* remote.probeDirectDpopHandshakeFailure!({
+            expectedEnvironmentId: ENVIRONMENT_ID,
+            httpBaseUrl: ENDPOINT.httpBaseUrl,
+            accessToken: "stale-dpop-token",
+            connectionMethod: "relay",
+            timeoutMs: 2_500,
+            transportError,
+          });
+        }).pipe(Effect.provide(harness.layer), Effect.flip);
+
+        expect(failure).toBe(transportError);
+        expect((yield* Ref.get(harness.tokens)).get(ENVIRONMENT_ID)).toBeUndefined();
+      }),
   );
 });

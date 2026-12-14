@@ -75,7 +75,7 @@ const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // Preferred direct routes share one head start, so a relay connection does not
 // wait the full probe timeout for a LAN the device has already left. A route
 // that misses it connects over relay, then upgrades with a second reconnect.
-const ROUTE_CHECK_HEAD_START_MS = 500;
+const ROUTE_CHECK_HEAD_START_MS = 150;
 
 export class ConnectionDriver extends Context.Service<
   ConnectionDriver,
@@ -324,6 +324,10 @@ export const make = Effect.gen(function* () {
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token
             : undefined;
+        const directDpopAuth =
+          prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Dpop"
+            ? prepared.httpAuthorization
+            : undefined;
         const session = yield* Effect.gen(function* () {
           yield* reportProgress({ stage: "opening", prepared });
           const opened = yield* sessions.connect(prepared);
@@ -333,11 +337,36 @@ export const make = Effect.gen(function* () {
         }).pipe(
           Effect.catchIf(
             (error) =>
-              directBearerToken !== undefined &&
+              (directBearerToken !== undefined || directDpopAuth !== undefined) &&
               error._tag === "ConnectionTransientError" &&
               error.reason === "transport",
-            (transportError) =>
-              probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
+            (transportError) => {
+              if (directBearerToken !== undefined) {
+                return probeDirectBearerHandshakeFailure(
+                  prepared,
+                  directBearerToken,
+                  transportError,
+                );
+              }
+              if (
+                directDpopAuth !== undefined &&
+                remote.probeDirectDpopHandshakeFailure !== undefined
+              ) {
+                return remote.probeDirectDpopHandshakeFailure({
+                  expectedEnvironmentId: prepared.environmentId,
+                  httpBaseUrl: prepared.httpBaseUrl,
+                  accessToken: directDpopAuth.accessToken,
+                  connectionMethod:
+                    prepared.target._tag === "RelayConnectionTarget" ? "relay" : "direct",
+                  ...(directDpopAuth.directConnection
+                    ? { directConnection: directDpopAuth.directConnection }
+                    : {}),
+                  timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
+                  transportError,
+                });
+              }
+              return Effect.fail(transportError);
+            },
           ),
         );
         // The server closes a socket when its session expires, unless the same key renewed it.
