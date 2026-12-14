@@ -52,6 +52,10 @@ const OPENCODE_DRIVER = ProviderDriverKind.make("opencode");
 const CODEX_INSTANCE_ID = ProviderInstanceId.make("codex");
 const NATIVE_CLI_INSTANCE_ID = ProviderInstanceId.make("nativeCli");
 const OPENCODE_INSTANCE_ID = ProviderInstanceId.make("opencode");
+// No marker: these updates must not hold back provider tests running in other processes.
+const layerInstallationGate = Layer.sync(ProviderInstallationGate.ProviderInstallationGate, () =>
+  ProviderInstallationGate.make(null),
+);
 const encoder = new TextEncoder();
 
 // Pin Linux so raw command/args assertions bypass Windows shim resolution.
@@ -278,7 +282,7 @@ const makeTestRunner = (
           latestVersions,
           NodeFileSystem.layer,
           // Layers memoize by reference, so a test that provides the gate shares it.
-          ProviderInstallationGate.layer,
+          layerInstallationGate,
         ),
       ),
     ),
@@ -472,7 +476,7 @@ describe("providerMaintenanceRunner", () => {
       });
       // Open sessions keep the runtime they started on, so a managed update must not wait for them.
       const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
-      yield* gate.execute(CODEX_INSTANCE_ID, Effect.never).pipe(Effect.forkScoped);
+      yield* gate.execute(CODEX_INSTANCE_ID, CODEX_DRIVER, Effect.never).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
 
       const result = yield* updater.updateProvider(CODEX_DRIVER);
@@ -487,7 +491,7 @@ describe("providerMaintenanceRunner", () => {
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          ProviderInstallationGate.layer,
+          layerInstallationGate,
           layerNonWindowsPlatform,
           layerLatestVersionHttpClient("9.9.9"),
           layerMockSpawner((command) => {
@@ -739,12 +743,14 @@ describe("providerMaintenanceRunner", () => {
       const shared = yield* gate
         .execute(
           CODEX_WORK_INSTANCE_ID,
+          CODEX_DRIVER,
           Effect.sync(() => log.push("shared installation ran")),
         )
         .pipe(Effect.forkScoped);
       const other = yield* gate
         .execute(
           OPENCODE_INSTANCE_ID,
+          OPENCODE_DRIVER,
           Effect.sync(() => log.push("other driver ran")),
         )
         .pipe(Effect.forkScoped);
@@ -762,7 +768,7 @@ describe("providerMaintenanceRunner", () => {
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          ProviderInstallationGate.layer,
+          layerInstallationGate,
           layerNonWindowsPlatform,
           layerLatestVersionHttpClient("1.0.0"),
           layerMockSpawner(() => ({
@@ -1309,6 +1315,7 @@ it.effect(
           const activeWork = yield* gate
             .execute(
               CODEX_INSTANCE_ID,
+              CODEX_DRIVER,
               Deferred.succeed(workStarted, undefined).pipe(
                 Effect.andThen(Deferred.await(releaseWork)),
               ),
@@ -1349,7 +1356,7 @@ it.effect(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          ProviderInstallationGate.layer,
+          layerInstallationGate,
           layerNonWindowsPlatform,
           layerLatestVersionHttpClient("1.5.22"),
           layerMockSpawner((_command, args) => {

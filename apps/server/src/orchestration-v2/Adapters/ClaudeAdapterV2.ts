@@ -15688,7 +15688,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const { program, querySession } = yield* (
             adapterOptions.installationGate === undefined
               ? openQueryRuntime
-              : adapterOptions.installationGate.execute(adapterOptions.instanceId, openQueryRuntime)
+              : adapterOptions.installationGate.execute(
+                  adapterOptions.instanceId,
+                  CLAUDE_PROVIDER,
+                  openQueryRuntime,
+                )
           ).pipe(
             Effect.onError(() =>
               closedExistingNativeThreadId === nativeThreadId

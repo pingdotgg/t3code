@@ -1,10 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Update leases coordinate Node server processes.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { lock } from "proper-lockfile";
+import type { ProviderDriverKind } from "@t3tools/contracts";
+import { checkSync, lock } from "proper-lockfile";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -26,11 +28,10 @@ class MachineLockError extends Schema.TaggedError<MachineLockError>()("MachineLo
 
 const lockDirectory = () => NodePath.join(NodeOS.tmpdir(), "t3code-provider-updates");
 
-const machineLockFile = (lockKey: string) =>
-  NodePath.join(
-    lockDirectory(),
-    NodeCrypto.createHash("sha256").update(lockKey).digest("hex").slice(0, 32),
-  );
+const hash = (value: string) =>
+  NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 32);
+
+const machineLockFile = (lockKey: string) => NodePath.join(lockDirectory(), hash(lockKey));
 
 // Other T3 servers on this machine can run the same installation's updater; one replacing its own
 // files makes the other's spawn or capability check fail. Without a usable lock directory, run anyway.
@@ -119,3 +120,68 @@ export const makeProviderMaintenanceCommandCoordinator = Effect.fn(
     withCommandLock,
   } satisfies ProviderMaintenanceCommandCoordinatorShape<E>;
 });
+
+// A killed server stops refreshing its marker, so launches elsewhere wait this long at most for it.
+const INSTALLING_STALE_MS = 20_000;
+
+/**
+ * Tells the other T3 servers sharing `directory` that a driver's CLI is being replaced. A marker
+ * names the driver alone: a server that cannot prove which installer owns the CLI it launches
+ * cannot name the installation the way the updating server does.
+ */
+export const makeInstallingMarker = (directory = lockDirectory()) => {
+  // This server's own installs are gated per installation, which is narrower than the driver.
+  const own = new Set<string>();
+  const prefix = (driver: ProviderDriverKind) => `installing-${hash(driver).slice(0, 16)}-`;
+
+  /** `lockKey` keeps two installs of one driver apart. Without a usable directory, run unmarked. */
+  const hold = (driver: ProviderDriverKind, lockKey: string) => {
+    const name = `${prefix(driver)}${hash(lockKey).slice(0, 16)}`;
+    return Effect.acquireRelease(
+      Effect.promise(async () => {
+        own.add(name);
+        try {
+          await NodeFSP.mkdir(directory, { recursive: true });
+          return await lock(NodePath.join(directory, name), {
+            realpath: false,
+            stale: INSTALLING_STALE_MS,
+            update: INSTALLING_STALE_MS / 4,
+            onCompromised: () => {},
+          });
+        } catch {
+          return null;
+        }
+      }),
+      (release) =>
+        Effect.promise(async () => {
+          await release?.().catch(() => undefined);
+          own.delete(name);
+        }),
+    ).pipe(Effect.asVoid);
+  };
+
+  /**
+   * Whether another server is installing the driver's CLI. Synchronous so a launch with nothing
+   * to wait for proceeds as before; an unreadable marker is not waited for.
+   */
+  const isInstalling = (driver: ProviderDriverKind): boolean => {
+    try {
+      return NodeFS.readdirSync(directory).some((entry) => {
+        const name = entry.endsWith(".lock") ? entry.slice(0, -".lock".length) : null;
+        return (
+          name !== null &&
+          name.startsWith(prefix(driver)) &&
+          !own.has(name) &&
+          checkSync(NodePath.join(directory, name), {
+            realpath: false,
+            stale: INSTALLING_STALE_MS,
+          })
+        );
+      });
+    } catch {
+      return false;
+    }
+  };
+
+  return { hold, isInstalling };
+};

@@ -166,12 +166,16 @@ export const make = Effect.gen(function* () {
           "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
-    return yield* installationGate.execute(
-      selection.instanceId,
-      resolveInstance(registry, operation, selection.instanceId).pipe(
-        Effect.flatMap((service) => invoke(service, selection)),
-      ),
+    const run = resolveInstance(registry, operation, selection.instanceId).pipe(
+      Effect.flatMap((service) => invoke(service, selection)),
     );
+    const driver = instances.find(
+      (instance) => instance.instanceId === selection.instanceId,
+    )?.driverKind;
+    // An unregistered instance has no CLI to wait for; `run` reports it.
+    return yield* driver === undefined
+      ? run
+      : installationGate.execute(selection.instanceId, driver, run);
   });
   return TextGeneration.of({
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {

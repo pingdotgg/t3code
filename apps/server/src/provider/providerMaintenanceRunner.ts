@@ -683,6 +683,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   Effect.andThen(instancesSharingInstallation(instanceId, provider, lockKey)),
                   Effect.flatMap((sharingInstances) =>
                     installationGate.update(
+                      { driver: provider, lockKey },
                       sharingInstances,
                       Effect.gen(function* () {
                         // The drain can take minutes; recheck ownership before running the command.

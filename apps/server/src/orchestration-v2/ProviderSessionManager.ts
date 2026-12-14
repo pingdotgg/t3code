@@ -3648,6 +3648,7 @@ export const layerWithOptions = (
               const runtime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
+                  adapter.driver,
                   adapter.openSession({
                     threadId: input.threadId,
                     providerSessionId: input.providerSessionId,
