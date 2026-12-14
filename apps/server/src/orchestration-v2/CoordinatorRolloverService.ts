@@ -549,22 +549,44 @@ const make = Effect.gen(function* () {
       }
 
       const recentTurns = extractCompletedTurnPairs(records.runs, records.turnItems);
-      const effectiveSummary =
-        summary ??
-        (recentTurns.length > 0
-          ? {
+      const latestTurnOrdinal = recentTurns.at(-1)?.runOrdinal ?? 0;
+      const summarizedThrough = summary?.lastSummarizedRunOrdinal ?? 0;
+      let latestSummary = summary;
+      if (latestTurnOrdinal > summarizedThrough) {
+        const refreshed = yield* refreshSummaryForRecords(records).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (
+          refreshed?.summary !== null &&
+          refreshed?.summary !== undefined &&
+          refreshed.summary.lastSummarizedRunOrdinal >= latestTurnOrdinal
+        ) {
+          latestSummary = refreshed.summary;
+        } else {
+          const baseSummary = refreshed?.summary ?? summary;
+          const missingTurns = recentTurns.filter(
+            (turn) => turn.runOrdinal > (baseSummary?.lastSummarizedRunOrdinal ?? 0),
+          );
+          if (missingTurns.length > 0) {
+            latestSummary = {
               threadId: records.thread.id,
               projectId: records.thread.projectId,
               ...normalizeGeneratedSummary(
-                deterministicCoordinatorSummary({ previousSummary: null, newTurns: recentTurns }),
+                deterministicCoordinatorSummary({
+                  previousSummary: baseSummary,
+                  newTurns: missingTurns,
+                }),
               ),
-              lastSummarizedRunOrdinal: NonNegativeInt.make(recentTurns.at(-1)!.runOrdinal),
+              lastSummarizedRunOrdinal: NonNegativeInt.make(latestTurnOrdinal),
               pendingManualRollover: false,
               source: "deterministic" as const,
-              summaryModelSelection: null,
+              summaryModelSelection: baseSummary?.summaryModelSelection ?? null,
               updatedAt: IsoDateTime.make(DateTime.formatIso(yield* DateTime.now)),
-            }
-          : null);
+            };
+          }
+        }
+      }
+      const effectiveSummary = latestSummary;
 
       const seedText = buildCoordinatorRolloverSeed({
         threadId: records.thread.id,
@@ -639,12 +661,39 @@ const make = Effect.gen(function* () {
   const refreshSummaryIfDue = Effect.fn("CoordinatorRolloverService.refreshSummaryIfDue")(
     function* (threadId: ThreadId) {
       const records = yield* loadRecords(threadId);
+      const currentSettings = yield* settings.getSettings.pipe(
+        Effect.mapError(
+          (cause) =>
+            new CoordinatorRolloverError({
+              operation: "read-settings",
+              threadId,
+              message: "Failed to read server settings.",
+              cause,
+            }),
+        ),
+      );
+      const providerDisplayName =
+        currentSettings.providerInstances[records.thread.modelSelection.instanceId]?.displayName;
+      if (!isCoordinatorThread(records.thread, providerDisplayName)) return;
+      const effectiveSettings = resolveCoordinatorRolloverSettings(
+        currentSettings,
+        records.thread.projectId,
+      );
+      if (!effectiveSettings.enabled) return;
+
       const existing = yield* getRollingSummary(threadId);
       const newTurns = extractCompletedTurnPairs(records.runs, records.turnItems, {
         afterRunOrdinal: existing?.lastSummarizedRunOrdinal ?? 0,
       });
       if (newTurns.length === 0) return;
-      const status = yield* computeStatusForRecords(records, existing);
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const status = evaluateCoordinatorContextStatus({
+        records,
+        settings: currentSettings,
+        rollingSummary: existing,
+        nowMs,
+        estimatedSeedTokens: null,
+      });
       if (
         !shouldAutoRefreshRollingSummary({
           status,

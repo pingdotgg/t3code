@@ -389,6 +389,7 @@ interface IdleThreadUnload {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly generation: number;
   readonly fiber: Fiber.Fiber<void, never> | null;
+  readonly pinnedSinceMs?: number | undefined;
 }
 
 type ProviderSessionEventSignal =
@@ -2552,6 +2553,32 @@ export const layerWithOptions = (
                   (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
               ) {
                 return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+              }
+              const hasPendingDelegatedWake =
+                input.archiveOnly === true
+                  ? false
+                  : yield* projectionStore
+                      .getThreadRecords(input.threadId, ["runs", "subagents"])
+                      .pipe(
+                        Effect.map(delegatedTaskWillWake),
+                        Effect.orElseSucceed(() => false),
+                      );
+              if (hasPendingDelegatedWake) {
+                const now = yield* Clock.currentTimeMillis;
+                const pinnedSinceMs = pending.pinnedSinceMs ?? now;
+                if (now - pinnedSinceMs < maxIdlePinMs) {
+                  if (pending.pinnedSinceMs === undefined) {
+                    yield* updateIdleThreadUnload(
+                      input.providerSessionId,
+                      input.providerThreadId,
+                      (current) =>
+                        current?.generation === input.generation
+                          ? { ...current, pinnedSinceMs }
+                          : current,
+                    );
+                  }
+                  return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+                }
               }
               const child = yield* delegatedChildArchive(input.threadId);
               // Unloading now would miss the archive once the parent takes the result.

@@ -1367,6 +1367,7 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
       hasDeviceTools: Schema.Boolean,
       hasBrowserTools: Schema.Boolean,
       toolExposure: Schema.optional(Schema.Literals(["deferred", "deferred-proxy"])),
+      templateDigest: Schema.optional(TrimmedNonEmptyString),
     }),
   ),
   /** SHA-256 base64url digest of `<runtime_info>` already delivered to this ACP session. */

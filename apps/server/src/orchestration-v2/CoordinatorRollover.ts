@@ -743,6 +743,7 @@ const CHEAP_MODEL_PREFERENCE_PATTERNS: ReadonlyArray<RegExp> = [
 function pickCheapestModelFromProvider(
   provider: ServerProvider,
   hiddenModels?: ReadonlyArray<string>,
+  options?: { readonly allowHiddenFallback?: boolean },
 ): string | null {
   const hidden =
     hiddenModels === undefined || hiddenModels.length === 0 ? null : new Set(hiddenModels);
@@ -753,6 +754,9 @@ function pickCheapestModelFromProvider(
     hidden === null
       ? allTextGenModels
       : allTextGenModels.filter((model) => !hidden.has(model.slug));
+  if (visibleModels.length === 0 && options?.allowHiddenFallback !== true) {
+    return null;
+  }
   const candidates = visibleModels.length > 0 ? visibleModels : allTextGenModels;
   for (const pattern of CHEAP_MODEL_PREFERENCE_PATTERNS) {
     const match = candidates.find((model) => pattern.test(model.slug) || pattern.test(model.name));
@@ -761,16 +765,18 @@ function pickCheapestModelFromProvider(
   const providerDefault = DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[provider.driver];
   if (
     providerDefault !== undefined &&
-    (hidden === null || !hidden.has(providerDefault)) &&
+    (options?.allowHiddenFallback === true || hidden === null || !hidden.has(providerDefault)) &&
     candidates.some((model) => model.slug === providerDefault)
   ) {
     return providerDefault;
   }
   return (
     candidates[0]?.slug ??
-    providerDefault ??
-    DEFAULT_MODEL_BY_PROVIDER[provider.driver] ??
-    DEFAULT_TEXT_GENERATION_MODEL
+    (options?.allowHiddenFallback === true
+      ? (providerDefault ??
+        DEFAULT_MODEL_BY_PROVIDER[provider.driver] ??
+        DEFAULT_TEXT_GENERATION_MODEL)
+      : null)
   );
 }
 
@@ -824,13 +830,43 @@ export function selectCheapestSummaryModel(input: {
     ProviderDriverKind.make("muse"),
   ];
   for (const driver of driverPriority) {
-    const candidate = usableProviders.find((provider) => provider.driver === driver);
-    if (candidate === undefined) continue;
-    const hiddenModels =
-      input.settings.providerModelPreferences?.[candidate.instanceId]?.hiddenModels;
-    const model = pickCheapestModelFromProvider(candidate, hiddenModels);
-    if (model !== null) {
-      return { instanceId: candidate.instanceId, model };
+    const candidates = usableProviders.filter((provider) => provider.driver === driver);
+    for (const candidate of candidates) {
+      const hiddenModels =
+        input.settings.providerModelPreferences?.[candidate.instanceId]?.hiddenModels;
+      const model = pickCheapestModelFromProvider(candidate, hiddenModels);
+      if (model !== null) {
+        return { instanceId: candidate.instanceId, model };
+      }
+    }
+  }
+
+  const visibleFallback = fallbackTextGenerationModelSelection(
+    input.settings.providerInstances,
+    (instanceId, _driver, model) => {
+      const provider = usableProviders.find((candidate) => candidate.instanceId === instanceId);
+      if (provider === undefined) return false;
+      const hidden = input.settings.providerModelPreferences?.[instanceId]?.hiddenModels;
+      if (hidden?.includes(model)) return false;
+      return (
+        provider.models.find((entry) => entry.slug === model)?.supportsTextGeneration !== false
+      );
+    },
+    { defaultModelSelection: input.settings.defaultModelSelection },
+  );
+  if (visibleFallback !== null) return visibleFallback;
+
+  for (const driver of driverPriority) {
+    const candidates = usableProviders.filter((provider) => provider.driver === driver);
+    for (const candidate of candidates) {
+      const hiddenModels =
+        input.settings.providerModelPreferences?.[candidate.instanceId]?.hiddenModels;
+      const model = pickCheapestModelFromProvider(candidate, hiddenModels, {
+        allowHiddenFallback: true,
+      });
+      if (model !== null) {
+        return { instanceId: candidate.instanceId, model };
+      }
     }
   }
 

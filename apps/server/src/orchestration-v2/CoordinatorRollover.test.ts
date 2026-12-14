@@ -544,6 +544,46 @@ describe("CoordinatorRollover", () => {
       instanceId: ProviderInstanceId.make("antigravity"),
       model: "gemini-2.5-pro",
     });
+
+    const codexProvider = {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      status: "ready",
+      auth: { status: "authenticated" },
+      models: [{ slug: "gpt-6-luna", name: "GPT-6 Luna", supportsTextGeneration: true }],
+    } as unknown as ServerProvider;
+    const pickedNextProviderWhenAllHidden = selectCheapestSummaryModel({
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            config: {},
+          },
+          [ProviderInstanceId.make("antigravity")]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            enabled: true,
+            config: {},
+          },
+        },
+        providerModelPreferences: {
+          [ProviderInstanceId.make("codex")]: {
+            hiddenModels: ["gpt-6-luna"],
+            modelOrder: [],
+          },
+        },
+      },
+      providers: [codexProvider, ...providers],
+      projectId,
+      effectiveSettings: DEFAULT_SERVER_SETTINGS.coordinatorRollover,
+    });
+    expect(pickedNextProviderWhenAllHidden).toEqual({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-2.5-flash-lite",
+    });
   });
 
   it("persists rolling summaries, writes Option A memories, and arms/prepares/disarms rollover in SQLite", async () => {

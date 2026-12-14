@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -87,15 +88,25 @@ function logDecision(eventName, toolName, decision) {
   }
 }
 
-function resolveBridgeStatePath(payload) {
+function hashDigest(value) {
+  return crypto
+    .createHash("sha256")
+    .update(String(value || ""))
+    .digest("hex")
+    .slice(0, 16);
+}
+
+function resolveBridgeStatePath(payload, conversationId) {
+  const convHash = hashDigest(conversationId || "default");
+  const fileName = `.coordinator_bridge_${convHash}.json`;
   const artifactDir =
     payload && typeof payload.artifactDirectoryPath === "string"
       ? payload.artifactDirectoryPath.trim()
       : "";
   if (artifactDir) {
-    return path.join(artifactDir, "scratch", ".coordinator_bridge_state.json");
+    return path.join(artifactDir, "scratch", fileName);
   }
-  return path.join(os.tmpdir(), "t3-coordinator-bridge-state.json");
+  return path.join(os.tmpdir(), `t3-coordinator-bridge-${convHash}.json`);
 }
 
 function readBridgeState(statePath) {
@@ -108,15 +119,25 @@ function readBridgeState(statePath) {
   }
 }
 
-function writeBridgeState(statePath, state) {
+function writeBridgeState(statePath, convState) {
+  const dir = path.dirname(statePath);
+  const content = `${JSON.stringify(convState)}\n`;
+  const tmpPath = `${statePath}.${process.pid}.${Date.now()}.tmp`;
   try {
-    const entries = Object.entries(state);
-    const trimmed =
-      entries.length > 32 ? Object.fromEntries(entries.slice(entries.length - 32)) : state;
-    fs.mkdirSync(path.dirname(statePath), { recursive: true });
-    fs.writeFileSync(statePath, `${JSON.stringify(trimmed)}\n`, "utf8");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(tmpPath, content, "utf8");
+    fs.renameSync(tmpPath, statePath);
   } catch {
-    // State persistence is best-effort and must never break hook execution.
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup failures.
+    }
+    try {
+      fs.writeFileSync(statePath, content, "utf8");
+    } catch {
+      // State persistence is best-effort and must never break hook execution.
+    }
   }
 }
 
@@ -192,17 +213,12 @@ function handlePayload(payload) {
       };
     }
     if (isWorkerReadToolCall(toolCall)) {
-      const statePath = resolveBridgeStatePath(payload);
-      const state = readBridgeState(statePath);
-      const prev =
-        state[conversationId] && typeof state[conversationId] === "object"
-          ? state[conversationId]
-          : {};
+      const statePath = resolveBridgeStatePath(payload, conversationId);
+      const prev = readBridgeState(statePath);
       if (prev.anchoredThisTurn === true) {
         logDecision(eventName, toolName, "allow+already_anchored");
       } else {
-        state[conversationId] = { ...prev, pendingThreadDigest: true };
-        writeBridgeState(statePath, state);
+        writeBridgeState(statePath, { ...prev, pendingThreadDigest: true });
         logDecision(eventName, toolName, "allow+arm_digest");
       }
     } else {
@@ -216,25 +232,26 @@ function handlePayload(payload) {
       payload && typeof payload.invocationNum === "number" ? payload.invocationNum : -1;
     const initialNumSteps =
       payload && typeof payload.initialNumSteps === "number" ? payload.initialNumSteps : -1;
-    const statePath = resolveBridgeStatePath(payload);
-    const state = readBridgeState(statePath);
-    const conv =
-      state[conversationId] && typeof state[conversationId] === "object"
-        ? state[conversationId]
-        : {};
+    const inputHash = hashDigest(
+      typeof payload?.lastUserInput === "string" ? payload.lastUserInput.trim() : "",
+    );
+    const statePath = resolveBridgeStatePath(payload, conversationId);
+    const conv = readBridgeState(statePath);
 
     const alreadyAnchoredThisStep =
-      initialNumSteps >= 0 && conv.lastAnchoredStepIdx === initialNumSteps;
+      initialNumSteps >= 0 &&
+      conv.lastAnchoredStepIdx === initialNumSteps &&
+      conv.lastUserInputHash === inputHash;
 
     if (invocationNum === 0) {
       const workerWakeup = isWorkerWakeupInput(payload?.lastUserInput);
       if (workerWakeup && !alreadyAnchoredThisStep) {
-        state[conversationId] = {
+        writeBridgeState(statePath, {
           pendingThreadDigest: false,
           anchoredThisTurn: true,
           lastAnchoredStepIdx: initialNumSteps,
-        };
-        writeBridgeState(statePath, state);
+          lastUserInputHash: inputHash,
+        });
         logDecision(eventName, "worker_wakeup", "inject_bridge_anchor");
         return {
           injectSteps: [
@@ -248,12 +265,11 @@ function handlePayload(payload) {
         };
       }
       if (conv.pendingThreadDigest === true || conv.anchoredThisTurn !== alreadyAnchoredThisStep) {
-        state[conversationId] = {
+        writeBridgeState(statePath, {
           ...conv,
           pendingThreadDigest: false,
           anchoredThisTurn: alreadyAnchoredThisStep,
-        };
-        writeBridgeState(statePath, state);
+        });
       }
       logDecision(eventName, `inv=${invocationNum}`, "pass");
       return {};
@@ -263,12 +279,12 @@ function handlePayload(payload) {
       invocationNum > 0 && conv.pendingThreadDigest === true && conv.anchoredThisTurn !== true;
 
     if (shouldAnchorFromRead) {
-      state[conversationId] = {
+      writeBridgeState(statePath, {
         pendingThreadDigest: false,
         anchoredThisTurn: true,
         lastAnchoredStepIdx: initialNumSteps,
-      };
-      writeBridgeState(statePath, state);
+        lastUserInputHash: inputHash,
+      });
       logDecision(eventName, "worker_read", "inject_bridge_anchor");
       return {
         injectSteps: [
@@ -283,8 +299,7 @@ function handlePayload(payload) {
     }
 
     if (conv.pendingThreadDigest === true) {
-      state[conversationId] = { ...conv, pendingThreadDigest: false };
-      writeBridgeState(statePath, state);
+      writeBridgeState(statePath, { ...conv, pendingThreadDigest: false });
     }
 
     logDecision(eventName, `inv=${invocationNum}`, "pass");
