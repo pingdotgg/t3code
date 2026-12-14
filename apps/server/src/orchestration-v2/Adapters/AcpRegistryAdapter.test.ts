@@ -949,7 +949,7 @@ describe("AcpRegistryAdapter", () => {
   );
 
   // Current agents honor promptRequired. Simulate a legacy agent ignoring it at the turn boundary.
-  it.effect.each(["completion", "process exit", "question"] as const)(
+  it.effect.each(["completion", "process exit", "question", "permission"] as const)(
     "settles a late v1 steering continuation without another prompt: %s",
     (end) =>
       Effect.gen(function* () {
@@ -972,37 +972,63 @@ describe("AcpRegistryAdapter", () => {
         yield* turn.awaitTerminal();
         yield* Deferred.succeed(reply, undefined);
         yield* Fiber.join(steer);
+        if (end === "question" || end === "permission") {
+          // The request itself is the first sign of the new turn, before any text or tool.
+          const pending =
+            end === "permission"
+              ? reg.controller().requestPermission({
+                  sessionId: ROOT,
+                  toolCall: {
+                    toolCallId: "late-tool",
+                    title: "Run tests",
+                    kind: "execute",
+                    status: "pending",
+                  },
+                  options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+                })
+              : reg.controller().requestElicitation({
+                  sessionId: ROOT,
+                  mode: "form",
+                  message: "Which file?",
+                  requestedSchema: {
+                    type: "object",
+                    properties: { file: { type: "string", title: "File", enum: ["a.ts", "b.ts"] } },
+                    required: ["file"],
+                  },
+                });
+          const answer = yield* pending.pipe(Effect.forkScoped);
+          yield* Queue.take(reg.offered);
+          yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
+          const cont = yield* reg.thread.startTurn("continue", reg.continuation);
+          const request = yield* cont.awaitRequest();
+          yield* TestClock.adjust("4 seconds");
+          assert.lengthOf(reg.harness.terminals(), 1, "the agent is waiting for an answer");
+          yield* cont.respond({
+            requestId: request.id,
+            ...(end === "permission"
+              ? { decision: "accept" as const }
+              : { answers: { file: "a.ts" } }),
+          });
+          assert.deepEqual(
+            yield* Fiber.join(answer),
+            end === "permission"
+              ? { outcome: { outcome: "selected", optionId: "allow" } }
+              : {
+                  action: "accept",
+                  content: { file: "a.ts" },
+                },
+          );
+          yield* TestClock.adjust("3 seconds");
+          assert.equal((yield* cont.awaitTerminal()).status, "completed");
+          assert.lengthOf(reg.offers, 1);
+          assert.lengthOf(reg.controller().prompts(), 1);
+          return;
+        }
         yield* emit(reg.controller(), u.chunk("Only the tests."));
         yield* reg.awaitMarker("reply received");
         assert.lengthOf(reg.offers, 1);
         yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
         const cont = yield* reg.thread.startTurn("continue", reg.continuation);
-        if (end === "question") {
-          const answer = yield* reg
-            .controller()
-            .requestElicitation({
-              sessionId: ROOT,
-              mode: "form",
-              message: "Which file?",
-              requestedSchema: {
-                type: "object",
-                properties: { file: { type: "string", title: "File", enum: ["a.ts", "b.ts"] } },
-                required: ["file"],
-              },
-            })
-            .pipe(Effect.forkScoped);
-          const request = yield* cont.awaitRequest();
-          yield* TestClock.adjust("4 seconds");
-          assert.lengthOf(reg.harness.terminals(), 1, "the agent is waiting for an answer");
-          yield* cont.respond({ requestId: request.id, answers: { file: "a.ts" } });
-          assert.deepEqual(yield* Fiber.join(answer), {
-            action: "accept",
-            content: { file: "a.ts" },
-          });
-          yield* TestClock.adjust("3 seconds");
-          assert.equal((yield* cont.awaitTerminal()).status, "completed");
-          return;
-        }
         yield* emit(reg.controller(), u.bash("late-tool", "sleep 5"));
         yield* reg.awaitMarker("late tool running");
         yield* TestClock.adjust("4 seconds");

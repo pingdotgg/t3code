@@ -3068,8 +3068,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           activeSteering !== undefined &&
           !followsAgentWorkState &&
           acpIsProviderContinuationMessage(context.input.message);
-        const holdsAgentRequests = (context: ActiveAcpTurn | null) =>
-          flavor.wakeOnDetachedRequest || (context !== null && isSteeringContinuation(context));
         let refreshSteeringCapability: Effect.Effect<void> = Effect.void;
         const supportsActiveSteering = () =>
           flavor.capabilities.turns.supportsActiveSteering ||
@@ -3500,6 +3498,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           readonly threadId: ThreadId;
           readonly providerThreadId: ProviderThreadId;
         } | null>(null);
+        // A v1 agent can ask a question before sending any output. Only wait for
+        // attachment if a previous turn supplied a route for the continuation.
+        const holdsAgentRequests = (context: ActiveAcpTurn | null) =>
+          flavor.wakeOnDetachedRequest ||
+          (context === null
+            ? activeSteering !== undefined &&
+              !followsAgentWorkState &&
+              Ref.getUnsafe(lastTurnRoute) !== null
+            : isSteeringContinuation(context));
+        const wakeOnDetachedRequest = () =>
+          postSettleContinuationEnabled && holdsAgentRequests(Ref.getUnsafe(activeTurn));
         const wakeBuffer = yield* Ref.make<Array<EffectAcpSchema.SessionNotification>>([]);
         const noWakeReports = {
           reports: new Map<string, BackgroundWorkReport>(),
@@ -8168,11 +8177,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
 
         const awaitRequestTurn = Effect.fnUntraced(function* (generation: number) {
-          if (
-            !followsAgentWorkState &&
-            !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
-          )
-            return true;
+          if (!followsAgentWorkState && !wakeOnDetachedRequest()) return true;
           while (true) {
             const waiting = yield* runRuntimeCallbackAtGeneration(
               generation,
@@ -8195,8 +8200,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           (generation: number) =>
           <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Effect.suspend(() =>
-              !followsAgentWorkState &&
-              !(postSettleContinuationEnabled && holdsAgentRequests(Ref.getUnsafe(activeTurn)))
+              !followsAgentWorkState && !wakeOnDetachedRequest()
                 ? effect
                 : Effect.acquireUseRelease(
                     runRuntimeCallbackAtGeneration(
@@ -9950,8 +9954,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* targetRuntime.handleRequestPermission((nativeParams, requestContext) =>
             Effect.gen(function* () {
               if (
-                postSettleContinuationEnabled &&
-                flavor.wakeOnDetachedRequest &&
+                wakeOnDetachedRequest() &&
                 nativeParams.sessionId !== (yield* Ref.get(activeSessionId))
               ) {
                 return { outcome: { outcome: "cancelled" } } as const;
@@ -10018,7 +10021,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (
                 (followsAgentWorkState &&
                   dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask") ||
-                (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
+                wakeOnDetachedRequest()
               ) {
                 if (!(yield* awaitRequestTurn(handlerGeneration)))
                   return { outcome: { outcome: "cancelled" } } as const;
@@ -10159,12 +10162,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
           yield* targetRuntime.handleElicitation((params, requestContext) =>
             Effect.gen(function* () {
+              if (
+                "sessionId" in params &&
+                wakeOnDetachedRequest() &&
+                params.sessionId !== (yield* Ref.get(activeSessionId))
+              ) {
+                return { action: "decline" } as const;
+              }
               const transportRequestId = requestContext.requestId;
               if (
                 params.mode === "form" &&
                 (unknownRecord(params._meta)?.codex_approval_kind === "mcp_tool_call" ||
                   transportRequestId.startsWith("mcp_tool_call_approval_"))
               ) {
+                if (wakeOnDetachedRequest() && !(yield* awaitRequestTurn(handlerGeneration))) {
+                  return { action: "cancel" } as const;
+                }
                 const mcpApprovalDisposition = yield* runRuntimeCallbackAtGeneration(
                   handlerGeneration,
                   Effect.gen(function* () {
