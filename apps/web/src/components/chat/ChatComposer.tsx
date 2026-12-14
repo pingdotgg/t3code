@@ -291,7 +291,7 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { ArrowRightIcon, BuildingIcon, Clock3Icon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { openAssistantCitation } from "../../lib/assistantCitationNavigation";
@@ -2264,13 +2264,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const acceptsAudio =
     !activePendingProgress &&
     fileStagingLimit !== null &&
+    fileStagingLimit >= 46 &&
     multipleModelSelections === null &&
     selectedProviderStatus !== null &&
     selectedProviderStatus.models.some(
       (model) => model.slug === selectedModel && model.supportsAudioInput === true,
     );
   const speechInput = useEnvironmentSpeechInput({
-    acceptsAudio,
+    audioAttachmentLimit: acceptsAudio ? fileStagingLimit : null,
     attachAudio: async (wav) => {
       const { staged } = await stageComposerAttachments([recordingFile(wav)]);
       if (!staged) throw new Error(gt`Could not finish voice recording.`);
@@ -4921,6 +4922,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             </div>
 
+            {speechInput.nearRecordingLimit && (
+              <div role="status" className="flex items-center gap-1.5 px-3 pb-2 text-xs sm:px-4">
+                <Clock3Icon aria-hidden className="size-3.5 shrink-0 text-warning" />
+                {gt`Less than a minute left. Recording stops at the attachment limit.`}
+              </div>
+            )}
             <ComposerPromptLengthValidation
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />

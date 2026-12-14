@@ -281,7 +281,7 @@ function Probe(props: {
     projectName: props.projectName,
     cleanup: props.cleanup,
     ownerKey: props.ownerKey ?? "draft",
-    acceptsAudio: props.acceptsAudio === true,
+    audioAttachmentLimit: props.acceptsAudio ? 10_000_000 : null,
     attachAudio: mocks.committed,
     persistentDraft: props.persistent
       ? {

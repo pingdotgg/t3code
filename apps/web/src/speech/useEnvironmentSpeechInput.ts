@@ -98,7 +98,7 @@ export type VoiceInputPersistentDraft = {
 
 type HookInput = {
   /** Model support gates starting a recording. The same draft can still finish it after a switch. */
-  readonly acceptsAudio?: boolean;
+  readonly audioAttachmentLimit?: number | null;
   readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
@@ -251,7 +251,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     !snapshot.target?.attachRecording;
   const rawAudio = voiceInputBlocksSubmission(state)
     ? Boolean(snapshot.target?.attachRecording)
-    : !retryingDictation && rawAudioChoice === true && input.acceptsAudio === true;
+    : !retryingDictation && rawAudioChoice === true && input.audioAttachmentLimit != null;
   // One microphone: another draft's recording leaves this editor without voice input until it ends.
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
 
@@ -390,6 +390,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     const live = () => mountedRef.current && latestRef.current.input.ownerKey === owner;
     return {
       ownerKey: owner,
+      audioAttachmentLimit: rawAudio ? latestRef.current.input.audioAttachmentLimit : null,
       attachRecording: rawAudio
         ? async (uri, { signal }) => {
             const response = await fetch(uri, { signal });
@@ -592,7 +593,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       return;
     }
     if (!destinationSession) return;
-    if (rawAudioChoice === null && input.acceptsAudio) {
+    if (rawAudioChoice === null && input.audioAttachmentLimit != null) {
       setRawAudioChoice(false);
       toastManager.add({
         type: "info",
@@ -738,6 +739,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     preview:
       state.phase === "recording" || state.phase === "transcribing" ? activity.preview : null,
     level: activity.level,
+    nearRecordingLimit: owns && state.phase === "recording" && snapshot.nearRecordingLimit,
     recordingStartedAt: owns ? snapshot.recordingStartedAt : null,
     draftHadText: owns && snapshot.draftHadText,
     preparing: state.phase === "preparing",

@@ -20,6 +20,11 @@ type PreparedBrowserTranscription = PreparedVoiceTranscription & {
 
 export function createBrowserPcmCapture(
   input: {
+    readonly getRecordingLimit?: () => {
+      readonly maxBytes: number;
+      readonly warn: () => void;
+      readonly stop: () => void;
+    } | null;
     readonly getMicrophoneId: () => string | Promise<string>;
     readonly onLevel: (level: number) => void;
     readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
@@ -69,6 +74,10 @@ export function createBrowserPcmCapture(
       if (recordingUri) URL.revokeObjectURL(recordingUri);
       recordingUri = null;
       chunks = [];
+      const limit = input.getRecordingLimit?.();
+      // The attachment is a 44-byte WAV header followed by 16 kHz mono PCM16.
+      let remaining = limit ? Math.floor((limit.maxBytes - 44) / 2) : Infinity;
+      let warned = false;
       const microphoneId = await input.getMicrophoneId();
       captureSignal.throwIfAborted();
       const captured = await new Promise<MediaStream>((resolve, reject) => {
@@ -112,7 +121,17 @@ export function createBrowserPcmCapture(
             return;
           }
           if (feed) feed(data);
-          else chunks.push(data);
+          else if (!limit) chunks.push(data);
+          else if (remaining > 0) {
+            const chunk = data.length > remaining ? data.subarray(0, remaining) : data;
+            chunks.push(chunk);
+            remaining -= chunk.length;
+            if (remaining === 0) limit.stop();
+            else if (!warned && remaining < 60 * 16_000) {
+              warned = true;
+              limit.warn();
+            }
+          }
         };
         node.onprocessorerror = () => {
           stopped?.reject(new Error(m(msg("Microphone processing failed."))));
