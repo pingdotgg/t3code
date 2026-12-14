@@ -1624,26 +1624,33 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     private func updateDeliveryMenu(_ followUp: ComposerFollowUp?) {
-        let offersChoice = followUp != nil && canSteerMessage && !offline
+        let live = followUp != nil && !offline
+        let offersChoice = live && canSteerMessage
+        let offersStop = live && canStop && !stopping
         editor.alternateTitle = offersChoice ? followUp?.alternate.title : nil
         send.accessibilityValue = destination
-        guard offersChoice != (send.menu != nil) else { return }
-        send.accessibilityHint = offersChoice ? String(localized: "Touch and hold for other delivery options.") : nil
-        send.menu = offersChoice ? UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
-            guard let self, let choice = self.followUp, self.canSteerMessage, !self.offline else { done([]); return }
+        send.accessibilityHint = offersStop ? String(localized: "Touch and hold for delivery options or Stop.")
+            : offersChoice ? String(localized: "Touch and hold for other delivery options.") : nil
+        let hasMenu = offersChoice || offersStop
+        guard hasMenu != (send.menu != nil) else { return }
+        send.menu = hasMenu ? UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            guard let self, let choice = self.followUp, !self.offline else { done([]); return }
             let run = (self.parent as? ChatController)?.thread?.activeRunId
-            done(ComposerFollowUp.allCases.map { action in
+            let actions = self.canSteerMessage ? ComposerFollowUp.allCases : [choice]
+            var items: [UIMenuElement] = actions.map { action in
                 UIAction(title: action.title, image: UIImage(systemName: action.symbol),
                          state: action == choice ? .on : .off) { [weak self, identity = self.draftIdentity] _ in
                     guard let self, draftIdentity == identity else { return }
-                    guard self.followUp != nil, canSteerMessage, !offline,
+                    guard self.followUp != nil, action == .queue || canSteerMessage, !offline,
                           (parent as? ChatController)?.thread?.activeRunId == run else {
                         error(String(localized: "The turn changed. Check your follow-up before sending."))
                         return
                     }
                     submit(action)
                 }
-            })
+            }
+            if let stop = self.stopAction { items.append(UIMenu(options: .displayInline, children: [stop])) }
+            done(items)
         }]) : nil
     }
 
