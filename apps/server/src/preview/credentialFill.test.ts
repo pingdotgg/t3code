@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a plain HTTP fixture site for a real browser.
+// oxlint-disable effecttsgo/node-builtin-import -- a plain HTTP fixture site for a real browser.
 
 import * as NodeHttp from "node:http";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";

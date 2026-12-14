@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the token file is read per request from Playwright code.
+// oxlint-disable effecttsgo/node-builtin-import -- the token file is read per request from Playwright code.
 
 /**
  * Fork: client for the user's keychain service. The keychain checks `url` against the
@@ -79,6 +79,7 @@ const resolveEffect = (config: { readonly url: string; readonly tokenFile: strin
       HttpClientRequest.bodyJsonUnsafe(request),
       client.execute,
       Effect.timeout(REQUEST_TIMEOUT),
+      Effect.tapError((error) => Effect.logWarning("Keychain request failed", { tag: error._tag })),
       Effect.mapError(
         () =>
           new KeychainError({
@@ -101,6 +102,10 @@ const resolveEffect = (config: { readonly url: string; readonly tokenFile: strin
     if (response.status < 200 || response.status >= 300)
       return yield* fail(statusMessage(response.status));
     return yield* decodeCredential(body).pipe(
+      // Only the tag: the decode error can quote the secret.
+      Effect.tapError((error) =>
+        Effect.logWarning("Keychain answer did not decode", { tag: error._tag }),
+      ),
       Effect.mapError(
         () => new KeychainError({ message: "The keychain returned an unreadable answer." }),
       ),

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalTimers:off - Playwright callbacks run outside the Effect runtime.
+// oxlint-disable effecttsgo/global-date -- Playwright callbacks run outside the Effect runtime.
 
 /**
  * Fork: fills a saved login into a preview tab without the agent seeing it. Fill, submit,
