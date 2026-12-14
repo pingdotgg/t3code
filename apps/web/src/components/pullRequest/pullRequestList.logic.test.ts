@@ -174,6 +174,16 @@ describe("ranking what a search found", () => {
     expect(matchesPullRequestQuery(pr, "commit   octo")).toBe(true);
     expect(matchesPullRequestQuery(pr, "bitbucket missing")).toBe(false);
   });
+
+  it("finds and ranks pull requests by their target branch like their source branch", () => {
+    const target = row({ number: 1, baseBranch: "release/2.0", updatedAt: "2026-07-01T00:00:00Z" });
+    const other = row({ number: 2, updatedAt: "2026-08-01T00:00:00Z" });
+    expect(matchesPullRequestQuery(target, "release/2.0")).toBe(true);
+    expect(matchesPullRequestQuery(other, "release/2.0")).toBe(false);
+    expect(rankPullRequestMatches([other, target], "release").map((pr) => pr.number)).toEqual([
+      1, 2,
+    ]);
+  });
 });
 
 describe("default merge-readiness ranking", () => {
