@@ -13355,7 +13355,14 @@
   "9f93cd2411723c4a": "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
   "3842b7c563d94e76": "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "079c938b15263152": [
     [
@@ -13882,5 +13889,19 @@
   "2e7e31ce49484ffa": ["Opens the thread. Swipe left for ", ["actions"], "."],
   "21b356f469c39669": "Unread",
   "32f0cde520fa2f89": "Open automation",
-  "280f5129804c69ed": [["label"], " (optional)"]
+  "280f5129804c69ed": [["label"], " (optional)"],
+  "500f1a4e69bb3c98": "Last used",
+  "0bf62ec4a057e34d": "Could not sign in",
+  "857c613f1c7bb186": ["Continue with ", ["provider"]],
+  "5cc8a72654d365e9": "Continue with email",
+  "daa1b999ef958e7c": [
+    "Sign in",
+    " ",
+    {
+      "t": "Text",
+      "i": 1,
+      "c": "with the account on your computer."
+    }
+  ],
+  "4bc83d5eb5fc22c3": "Try again, or connect locally instead."
 }

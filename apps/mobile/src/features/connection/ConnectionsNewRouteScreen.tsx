@@ -231,7 +231,7 @@ function PairingForm({
     <View className="gap-2">
       <Button
         fullWidth
-        tone="primary"
+        tone="contrast"
         label={gt`Sign in to ${{ product: "T3 Connect" }}`}
         disabled={account === "loading"}
         onPress={openAccount}

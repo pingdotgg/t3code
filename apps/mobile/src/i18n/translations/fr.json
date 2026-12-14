@@ -13621,7 +13621,14 @@
   "9f93cd2411723c4a": "Appuyez longuement sur un fil. Choisissez « Plus » → « Ajouter au groupe » ou, s’il est déjà groupé, « Plus » → « Groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "3842b7c563d94e76": "Appuyez longuement sur un fil. Dans « Plus » puis « Organiser » si présent, choisissez « Ajouter au groupe » ou « Déplacer vers le groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " fil"], "other": [["shown"], " fils"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " fil"],
+        "other": [["shown"], " fils"]
+      }
+    ]
   ],
   "079c938b15263152": [
     [
@@ -14160,5 +14167,19 @@
   ],
   "21b356f469c39669": "Non lu",
   "32f0cde520fa2f89": "Ouvrir l’automatisation",
-  "280f5129804c69ed": [["label"], " (facultatif)"]
+  "280f5129804c69ed": [["label"], " (facultatif)"],
+  "500f1a4e69bb3c98": "Utilisé récemment",
+  "0bf62ec4a057e34d": "Connexion impossible",
+  "857c613f1c7bb186": ["Continuer avec ", ["provider"]],
+  "5cc8a72654d365e9": "Continuer avec une adresse e-mail",
+  "daa1b999ef958e7c": [
+    "Connectez-vous",
+    " ",
+    {
+      "t": "Text",
+      "i": 1,
+      "c": "avec le compte de votre ordinateur."
+    }
+  ],
+  "4bc83d5eb5fc22c3": "Réessayez ou connectez-vous localement."
 }

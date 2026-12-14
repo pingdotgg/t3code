@@ -13568,7 +13568,14 @@
   "9f93cd2411723c4a": "Mantén pulsado un hilo. Elige «Más» → «Añadir al grupo» o, si ya está agrupado, «Más» → «Grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "3842b7c563d94e76": "Mantén pulsado un hilo. En «Más» y luego «Organizar» si aparece, elige «Añadir al grupo» o «Mover al grupo». Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " hilo"], "other": [["shown"], " hilos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo"],
+        "other": [["shown"], " hilos"]
+      }
+    ]
   ],
   "079c938b15263152": [
     [
@@ -14107,5 +14114,19 @@
   "2e7e31ce49484ffa": ["Abre el hilo. Desliza a la izquierda para ver ", ["actions"], "."],
   "21b356f469c39669": "No leído",
   "32f0cde520fa2f89": "Abrir automatización",
-  "280f5129804c69ed": [["label"], " (opcional)"]
+  "280f5129804c69ed": [["label"], " (opcional)"],
+  "500f1a4e69bb3c98": "Usado por última vez",
+  "0bf62ec4a057e34d": "No se pudo iniciar sesión",
+  "857c613f1c7bb186": ["Continuar con ", ["provider"]],
+  "5cc8a72654d365e9": "Continuar con correo electrónico",
+  "daa1b999ef958e7c": [
+    "Inicia sesión",
+    " ",
+    {
+      "t": "Text",
+      "i": 1,
+      "c": "con la cuenta de tu ordenador."
+    }
+  ],
+  "4bc83d5eb5fc22c3": "Inténtalo de nuevo o conéctate localmente."
 }
