@@ -45,8 +45,8 @@ export class AgentDeviceStartError extends Schema.TaggedError<AgentDeviceStartEr
       "state_dir_unsafe",
       "command_failed",
     ]),
-    /** agent-device's own explanation, which names the folder it refused. */
-    refusal: Schema.optional(Schema.String),
+    /** The folder above the state directory that agent-device refused. */
+    refusedFolder: Schema.optional(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
@@ -60,7 +60,7 @@ export class AgentDeviceStartError extends Schema.TaggedError<AgentDeviceStartEr
           : this.reason === "daemon_retirement_unconfirmed"
             ? "Daemon replacement could not be confirmed."
             : this.reason === "state_dir_unsafe"
-              ? (this.refusal ?? "AgentDevice refused its state directory.")
+              ? `AgentDevice will not keep its state under ${this.refusedFolder ?? this.stateDir}: every folder above ${this.stateDir} must be a real directory you own that only you can write.`
               : "The AgentDevice startup command failed.";
     const recovery =
       this.reason === "command_failed"

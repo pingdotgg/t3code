@@ -244,8 +244,6 @@ describe("AgentDevice startup", () => {
 
   it.effect("names the folder agent-device refused in its start error", () =>
     Effect.gen(function* () {
-      const refusal =
-        "Refusing to use the daemon state directory /srv/team/userdata/device/agent-device: /srv/team is writable by group or others, so another account can steer the path.";
       const { host } = yield* agentFixture(() =>
         Effect.succeed(
           processOutput(
@@ -253,7 +251,7 @@ describe("AgentDevice startup", () => {
             JSON.stringify({
               success: false,
               error: {
-                message: refusal,
+                message: "raw command output",
                 details: { reason: "daemon_state_root_unsafe", component: "/srv/team" },
               },
             }),
@@ -262,7 +260,9 @@ describe("AgentDevice startup", () => {
       );
       const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
       expect(error).toMatchObject({ _tag: "AgentDeviceStartError", reason: "state_dir_unsafe" });
-      expect(error.message).toContain(refusal);
+      expect(error.message).toContain("under /srv/team:");
+      expect(error.message).toContain("chmod go-w");
+      expect(error.message).not.toContain("raw command output");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -289,12 +289,12 @@ describe("AgentDevice startup", () => {
 
   // agent-device 0.22 exits 1 when a folder above its state directory is group-writable
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "closes the device folder, and the base only when it is the default ~/.t3",
+    "closes the device folder, and the base only when it is the real default ~/.t3",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const writableAtStart = (baseIsDefault: boolean) =>
+        const writableAtStart = (base: "default" | "custom" | "linked") =>
           Effect.gen(function* () {
             const modes: Array<number> = [];
             let folders: ReadonlyArray<string> = [];
@@ -308,6 +308,11 @@ describe("AgentDevice startup", () => {
                 return processOutput(0);
               }).pipe(Effect.orDie),
             );
+            if (base === "linked") {
+              const shared = path.join(path.dirname(baseDir), "shared");
+              yield* fs.rename(baseDir, shared);
+              yield* fs.symlink(shared, baseDir);
+            }
             folders = [baseDir, path.dirname(stateDir)];
             yield* Effect.forEach(folders, (dir) => fs.chmod(dir, 0o775));
             yield* host
@@ -315,13 +320,14 @@ describe("AgentDevice startup", () => {
               .pipe(
                 Effect.provideService(
                   HostProcess.HomeDirectory,
-                  baseIsDefault ? path.dirname(baseDir) : "/elsewhere",
+                  base === "custom" ? "/elsewhere" : path.dirname(baseDir),
                 ),
               );
             return modes;
           });
-        expect(yield* writableAtStart(true)).toEqual([0, 0]);
-        expect(yield* writableAtStart(false)).toEqual([0o020, 0]);
+        expect(yield* writableAtStart("default")).toEqual([0, 0]);
+        expect(yield* writableAtStart("custom")).toEqual([0o020, 0]);
+        expect(yield* writableAtStart("linked")).toEqual([0o020, 0]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
