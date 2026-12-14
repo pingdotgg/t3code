@@ -385,7 +385,6 @@ function ProjectDetail({
       // Deletion is forced, so recount: threads added while the dialog was open re-ask.
       return removeMembers(members, confirmationMessage);
     }
-    if (checkProjectAccess(members, gt`Failed to remove project`)) return;
 
     const draftStore = useComposerDraftStore.getState();
     const remainingMember = allMembers.find(
