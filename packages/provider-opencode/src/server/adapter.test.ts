@@ -28,7 +28,6 @@ import {
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as Digest from "effect/crypto/Digest";
@@ -357,7 +356,6 @@ const openHarness = Effect.fn("openHarness")(function* (
     cwd?: string | null;
     exitCode?: Effect.Effect<number>;
     bgCompaction?: boolean | Effect.Effect<boolean>;
-    promptSuggestions?: Effect.Effect<boolean>;
     skipEnsure?: boolean;
     host?: Partial<ProviderHost.ProviderHost["Service"]>;
     session?: Record<string, unknown>;
@@ -438,7 +436,6 @@ const openHarness = Effect.fn("openHarness")(function* (
     backgroundCompaction: Effect.isEffect(opts.bgCompaction)
       ? opts.bgCompaction
       : Effect.succeed(opts.bgCompaction ?? false),
-    ...(opts.promptSuggestions === undefined ? {} : { promptSuggestions: opts.promptSuggestions }),
   });
   const thread = opts.skipEnsure
     ? undefined
@@ -1860,63 +1857,6 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
           restarted ? [2] : [1, 2],
         );
       }),
-  );
-
-  it.effect("predicts the next prompt in a fork that asks for every tool and is deleted", () =>
-    Effect.gen(function* () {
-      const calls = {
-        fork: [] as Array<unknown>,
-        prompt: [] as Array<Record<string, unknown>>,
-        update: [] as Array<Record<string, unknown>>,
-        delete: [] as Array<unknown>,
-      };
-      let markDeleted!: () => void;
-      const deleted = new Promise<void>((resolve) => (markDeleted = resolve));
-      const h = yield* openHarness({
-        suffix: "suggest",
-        promptSuggestions: Effect.succeed(true),
-        session: {
-          fork: async (i: unknown) => (calls.fork.push(i), ok(sess("suggest-fork"))),
-          update: async (i: Record<string, unknown>) => (
-            calls.update.push(i),
-            ok(sess(String(i["sessionID"])))
-          ),
-          prompt: async (i: Record<string, unknown>) => (
-            calls.prompt.push(i),
-            ok({
-              info: { id: "suggest-asst", role: "assistant" },
-              parts: [
-                { type: "text", text: "<system-reminder>", synthetic: true },
-                { type: "text", text: "  add tests for subtract\n" },
-              ],
-            })
-          ),
-          delete: async (i: unknown) => (calls.delete.push(i), markDeleted(), ok(true)),
-        },
-      });
-      const turn = yield* h.thread.startTurn("Add a subtract function.");
-      yield* h.push(ev.user(h.promptIds[0]!), ev.status("busy"), ev.status("idle"));
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.deepEqual(yield* h.harness.awaitEventOf("prompt_suggestion.updated"), {
-        type: "prompt_suggestion.updated",
-        driver: OPENCODE_PROVIDER,
-        threadId: h.threadId,
-        runId: turn.runId,
-        text: "add tests for subtract",
-      });
-      yield* Effect.promise(() => deleted);
-      assert.deepEqual(calls.fork, [{ sessionID: "root" }]);
-      assert.deepInclude(
-        calls.update.find((u) => u["sessionID"] === "suggest-fork"),
-        { permission: [{ permission: "*", pattern: "*", action: "ask" }] },
-      );
-      assert.deepInclude(calls.prompt[0], {
-        sessionID: "suggest-fork",
-        parts: [{ type: "text", text: PROMPT_SUGGESTION_INSTRUCTION }],
-      });
-      assert.notProperty(calls.prompt[0], "tools");
-      assert.deepEqual(calls.delete, [{ sessionID: "suggest-fork" }]);
-    }),
   );
 
   it.effect("projects OpenCode read output, search titles, and MCP calls accurately", () =>
