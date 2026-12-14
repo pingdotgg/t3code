@@ -1225,8 +1225,16 @@ const make = Effect.gen(function* () {
           message: "Issue triage is unavailable in this environment.",
         } satisfies BotRouterActOnTriageResult;
       }
-      const result = yield* triage.value.actOnProposal(input.itemId, input.action);
-      if (!result.ok || result.action !== "start_lane" || result.threadId === null) return result;
+      const result = yield* triage.value.actOnProposal(input.itemId, input.action, {
+        ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+      });
+      if (
+        !result.ok ||
+        (result.action !== "start_lane" && result.action !== "continue_thread") ||
+        result.threadId === null
+      )
+        return result;
       const ensured = yield* ensureLane({ targetThreadId: result.threadId }).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Bot triage lane ensure failed", {

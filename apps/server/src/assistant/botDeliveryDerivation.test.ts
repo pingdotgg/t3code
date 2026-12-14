@@ -199,6 +199,65 @@ describe("deriveDeliveryAttention", () => {
     expect(awaitingMerge).toBeNull();
   });
 
+  it("drops an empty confirmation card and keeps an unconfirmable ONES one", () => {
+    const emptyGithub = deriveDeliveryAttention(
+      workItem(
+        delivery({
+          scope: {
+            revision: 1,
+            confirmedRevision: null,
+            requiredPullRequests: [],
+            changedServices: [],
+          },
+        }),
+      ),
+    );
+    expect(emptyGithub).toBeNull();
+
+    const emptyMeituan = deriveDeliveryAttention(
+      workItem(
+        delivery({
+          issue: {
+            provider: "meituan",
+            id: "123",
+            url: "https://mep.example/123",
+            repository: "123",
+          },
+          scope: {
+            revision: 1,
+            confirmedRevision: null,
+            requiredPullRequests: [],
+            changedServices: [],
+          },
+        }),
+      ),
+    );
+    expect(emptyMeituan).toBeNull();
+
+    const missingServices = deriveDeliveryAttention(
+      workItem(
+        delivery({
+          issue: {
+            provider: "meituan",
+            id: "123",
+            url: "https://mep.example/123",
+            repository: "123",
+          },
+          scope: {
+            revision: 1,
+            confirmedRevision: null,
+            requiredPullRequests: [PR],
+            changedServices: [],
+          },
+        }),
+      ),
+    );
+    expect(missingServices?.reason).toBe("needs_confirmation");
+    expect(missingServices?.canConfirmScope).toBe(false);
+    expect(missingServices?.requiredPullRequests).toBe(1);
+    expect(missingServices?.changedServices).toBe(0);
+  });
+
   it("closes a fully synced delivery and ignores untracked tasks", () => {
     const closed = deriveDeliveryAttention(
       workItem({

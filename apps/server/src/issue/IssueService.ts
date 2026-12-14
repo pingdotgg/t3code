@@ -60,6 +60,7 @@ import {
   asIssueTrackerAccount,
   IssueTrackerAccount,
 } from "@t3tools/source-control-core/server/IssueTrackerHost";
+import { isSameOrInsideProjectPath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { parseUrl } from "@t3tools/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -192,6 +193,56 @@ function viewerKey(project: ProjectTrackerBinding): string {
   return project.accountId === null ? project.host : `${project.host} ${project.accountId}`;
 }
 
+/** Project paths used to decide whether one project's workspace covers a peer's checkout. */
+function projectComparisonPaths(project: OrchestrationProjectShell): ReadonlyArray<string> {
+  return [
+    project.workspaceRoot,
+    ...(project.trackedFolders?.map((folder) => folder.path) ?? []),
+    ...(project.workspaceConfig?.roots.map((root) => root.sourcePath) ?? []),
+  ].map(normalizeProjectPathForComparison);
+}
+
+/**
+ * Orders projects that share a tracker scope deterministically: multi-repo projects that cover
+ * another project's checkout first, then multi-repo, pinned, more folders, and input order.
+ */
+export function rankScopeProjects<T extends { readonly project: OrchestrationProjectShell }>(
+  projects: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  const ranked = projects.map((entry, index) => {
+    const project = entry.project;
+    const paths = projectComparisonPaths(project);
+    const coveredPeerIds = new Set<string>();
+    for (const peer of projects) {
+      if (peer.project.id === project.id) continue;
+      const peerKey = String(peer.project.id);
+      if (coveredPeerIds.has(peerKey)) continue;
+      const peerRoot = normalizeProjectPathForComparison(peer.project.workspaceRoot);
+      if (paths.some((path) => isSameOrInsideProjectPath(path, peerRoot))) {
+        coveredPeerIds.add(peerKey);
+      }
+    }
+    const coveredPeerCount = coveredPeerIds.size;
+    const isMultiRepo =
+      (project.workspaceConfig?.roots.length ?? 0) > 1 || (project.trackedFolders?.length ?? 0) > 0;
+    const isPinned = project.pinnedAt != null;
+    const folderCount = project.workspaceConfig
+      ? project.workspaceConfig.roots.length
+      : 1 + (project.trackedFolders?.length ?? 0);
+    return { entry, index, coveredPeerCount, isMultiRepo, isPinned, folderCount };
+  });
+  return ranked
+    .toSorted(
+      (left, right) =>
+        right.coveredPeerCount - left.coveredPeerCount ||
+        Number(right.isMultiRepo) - Number(left.isMultiRepo) ||
+        Number(right.isPinned) - Number(left.isPinned) ||
+        right.folderCount - left.folderCount ||
+        left.index - right.index,
+    )
+    .map((item) => item.entry);
+}
+
 function isTrackerUnusable(error: IssueTrackerError): boolean {
   return error.reason === "missing-tool" || error.reason === "unauthenticated";
 }
@@ -277,6 +328,13 @@ export class IssueService extends Context.Service<
       },
       IssueError
     >;
+    /** Every active project bound to one tracker scope, best target first. */
+    readonly projectsForScope: (input: {
+      readonly tracker: IssueTrackerKind;
+      readonly host: string;
+      readonly scope: string;
+      readonly excludeProjectIds?: ReadonlyArray<ProjectId>;
+    }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, IssueError>;
   }
 >()("t3/issue/IssueService") {}
 
@@ -568,7 +626,8 @@ const make = Effect.gen(function* () {
       const onAuthority = onHost.filter((project) => project.host === authority);
       const onTracker = onAuthority.length > 0 ? onAuthority : onHost;
       const preferFirst = (projects: ReadonlyArray<SupportedProject>) =>
-        projects.find((project) => project.project.id === ref.projectId) ?? projects[0];
+        projects.find((project) => project.project.id === ref.projectId) ??
+        rankScopeProjects(projects)[0];
       const scope = ref.scope.trim();
       const scopeLower = scope.toLowerCase();
       const serve = (candidates: ReadonlyArray<SupportedProject>) => {
@@ -692,13 +751,20 @@ const make = Effect.gen(function* () {
     const host = input.host?.trim().toLowerCase();
     const githubHost = host === undefined ? undefined : (normalizeGithubIssueHost(host) ?? host);
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;
-    const scopes = new Map<string, SupportedProject>();
+    const grouped = new Map<string, SupportedProject[]>();
     for (const project of supported) {
       if (input.tracker !== undefined && project.tracker !== input.tracker) continue;
       if (host !== undefined && project.host !== (project.tracker === "github" ? githubHost : host))
         continue;
       const key = listCursorKey(project);
-      if (!scopes.has(key)) scopes.set(key, project);
+      const group = grouped.get(key);
+      if (group === undefined) grouped.set(key, [project]);
+      else group.push(project);
+    }
+    const scopes = new Map<string, SupportedProject>();
+    for (const [key, group] of grouped) {
+      const [best] = rankScopeProjects(group);
+      if (best !== undefined) scopes.set(key, best);
     }
     const continuing = input.cursors;
     const viewers = new Map<string, string>();
@@ -1213,7 +1279,8 @@ const make = Effect.gen(function* () {
       const onAuthority = onHost.filter((project) => project.host === authority);
       const onTracker = tracker === "github" || onAuthority.length > 0 ? onAuthority : onHost;
       const preferFirst = (projects: ReadonlyArray<SupportedProject>) =>
-        projects.find((project) => project.project.id === preferredProjectId) ?? projects[0];
+        projects.find((project) => project.project.id === preferredProjectId) ??
+        rankScopeProjects(projects)[0];
       const scope = link.scope.toLowerCase();
       const serve = (candidates: ReadonlyArray<SupportedProject>) => {
         const own =
@@ -1318,6 +1385,39 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const projectsForScope: IssueService["Service"]["projectsForScope"] = Effect.fn(
+    "IssueService.projectsForScope",
+  )(function* (input) {
+    const host = input.host.trim().toLowerCase();
+    const expectedHost =
+      input.tracker === "github" ? (normalizeGithubIssueHost(host) ?? host) : host;
+    const { supported } = yield* listProjects({
+      activeOnly: true,
+      excludeProjectIds: input.excludeProjectIds,
+      host: expectedHost,
+    });
+    const scope = input.scope.trim().toLowerCase();
+    const sameHost = (candidateHost: string) => {
+      const normalized = candidateHost.trim().toLowerCase();
+      if (input.tracker !== "github") return normalized === expectedHost;
+      return (normalizeGithubIssueHost(normalized) ?? normalized) === expectedHost;
+    };
+    const matching = supported.filter(
+      (project) =>
+        project.tracker === input.tracker &&
+        project.scope.toLowerCase() === scope &&
+        sameHost(project.host),
+    );
+    const seen = new Set<ProjectId>();
+    const ordered: OrchestrationProjectShell[] = [];
+    for (const entry of rankScopeProjects(matching)) {
+      if (seen.has(entry.project.id)) continue;
+      seen.add(entry.project.id);
+      ordered.push(entry.project);
+    }
+    return ordered;
+  });
+
   return IssueService.of({
     list,
     summaries,
@@ -1333,6 +1433,7 @@ const make = Effect.gen(function* () {
     react: interactive(traced("react", react)),
     projectScope,
     resolveUrl,
+    projectsForScope,
   });
 });
 
