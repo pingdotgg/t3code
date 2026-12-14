@@ -15,6 +15,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -74,6 +75,10 @@ interface LaunchFixtureOptions {
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  /** Wraps the launch service's dispatches, to hold one launch at a chosen point. */
+  readonly launchDispatch?: (
+    dispatch: ThreadManagement.ThreadManagementService["Service"]["dispatch"],
+  ) => ThreadManagement.ThreadManagementService["Service"]["dispatch"];
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -147,6 +152,20 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   const layerThreadManagement = Layer.fresh(ThreadManagement.layer).pipe(
     Layer.provide(Layer.mergeAll(layerOrchestrator, layerServerSettings, layerReceipts)),
   );
+  const launchDispatch = options.launchDispatch;
+  const layerLaunchThreads =
+    launchDispatch === undefined
+      ? layerThreadManagement
+      : Layer.effect(
+          ThreadManagement.ThreadManagementService,
+          Effect.gen(function* () {
+            const threads = yield* ThreadManagement.ThreadManagementService;
+            return ThreadManagement.ThreadManagementService.of({
+              ...threads,
+              dispatch: launchDispatch(threads.dispatch),
+            });
+          }),
+        ).pipe(Layer.provide(layerThreadManagement));
   const layerWorktreeSetup = WorktreeSetupTracker.layer;
   const layerExternal = Layer.mergeAll(
     layerWorktreeSetup,
@@ -215,7 +234,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
       Layer.mergeAll(
         layerOrchestrator,
         layerExternal,
-        layerThreadManagement,
+        layerLaunchThreads,
         layerReceipts,
         layerProjections,
         IdAllocator.layer,
@@ -384,6 +403,73 @@ it.live("bounds concurrent first launches to one thread per command and replays 
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
+);
+
+it.live.each([
+  ["worktree", "root"],
+  ["root", "worktree"],
+] as const)(
+  "a same-key retry that read no receipt prepares the accepted %s launch, not its own %s",
+  ([acceptedType, retryType]) =>
+    withGitRepo("launch-overlap-", ({ repo, git }) =>
+      Effect.gen(function* () {
+        const commandId = CommandId.make("command:launch:overlap");
+        const retryClaiming = yield* Deferred.make<void>();
+        const firstClaimed = yield* Deferred.make<void>();
+        const retryReturned = yield* Deferred.make<void>();
+        // The retry reads no receipt and claims after the first launch commits. The first
+        // launch then waits, so the retry reserves the accepted run's preparation.
+        const fixture = makeLaunchFixture({
+          workspaceRoot: repo,
+          launchDispatch: (dispatch) => (command) =>
+            command.type !== "thread.create" || command.commandId !== commandId
+              ? dispatch(command)
+              : command.title === "Retry"
+                ? Deferred.succeed(retryClaiming, undefined).pipe(
+                    Effect.andThen(Deferred.await(firstClaimed)),
+                    Effect.andThen(dispatch(command)),
+                  )
+                : dispatch(command).pipe(
+                    Effect.tap(() => Deferred.succeed(firstClaimed, undefined)),
+                    Effect.tap(() => Deferred.await(retryReturned)),
+                  ),
+        });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const request = (type: "root" | "worktree") =>
+            launchInput({
+              command: commandId,
+              thread: "thread:overlap",
+              message: "One task",
+              workspace: type === "root" ? { type } : { type, baseRef: "main" },
+            });
+          const retry = yield* launches
+            .launch({ ...request(retryType), title: "Retry" })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(retryClaiming);
+          const first = yield* launches.launch(request(acceptedType)).pipe(Effect.forkChild);
+          const retried = yield* Fiber.join(retry).pipe(
+            Effect.ensuring(Deferred.succeed(retryReturned, undefined)),
+          );
+          const launched = yield* Fiber.join(first);
+          assert.equal(retried.threadId, launched.threadId);
+          assert.isTrue(retried.resumed);
+          const settled = yield* preparationSettled(launched.threadId);
+          assert.equal(settled.runs.length, 1);
+          assert.equal(settled.runs[0]?.status, "starting");
+          assert.equal(settled.thread.worktreePath !== null, acceptedType === "worktree");
+          const worktrees = yield* git.execute({
+            operation: "launch-test",
+            cwd: repo,
+            args: ["worktree", "list", "--porcelain"],
+          });
+          assert.equal(
+            worktrees.stdout.split("\n").filter((line) => line.startsWith("worktree ")).length,
+            acceptedType === "worktree" ? 2 : 1,
+          );
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
 );
 
 it.live(

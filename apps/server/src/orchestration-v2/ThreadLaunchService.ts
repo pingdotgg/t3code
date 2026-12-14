@@ -1790,19 +1790,15 @@ const make = Effect.gen(function* () {
           }
           const boundWorktreePath = current?.thread.worktreePath ?? null;
           // A retry prepares the workspace the accepted launch asked for, not the
-          // retry's own strategy, whose defaults may resolve differently.
+          // retry's own strategy, whose defaults may resolve differently. A concurrent
+          // retry can miss the receipt and still replay that launch's message.
+          const isRetry = Option.isSome(launchReceipt) || messageWasAlreadyAccepted;
           const accepted = current?.runs.find((run) => run.id === runId)?.workspacePreparation;
-          const retryStrategy =
-            Option.isSome(launchReceipt) && accepted?.type === "root"
-              ? accepted
-              : workspaceStrategy;
+          const retryStrategy = isRetry && accepted?.type === "root" ? accepted : workspaceStrategy;
           const preparationStrategy: ThreadLaunchWorkspaceStrategy =
-            Option.isSome(launchReceipt) &&
-            (accepted?.type === "worktree" || accepted?.type === "existing_worktree")
+            isRetry && (accepted?.type === "worktree" || accepted?.type === "existing_worktree")
               ? accepted
-              : Option.isSome(launchReceipt) &&
-                  retryStrategy.type === "root" &&
-                  boundWorktreePath !== null
+              : isRetry && retryStrategy.type === "root" && boundWorktreePath !== null
                 ? {
                     type: "existing_worktree",
                     worktreePath: boundWorktreePath,
