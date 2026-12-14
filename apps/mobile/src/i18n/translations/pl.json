@@ -14655,7 +14655,6 @@
   "5de57696f3ecc2e5": "Ukrywa wątki grupy.",
   "1055bdbfa8f7525f": "Wątki z grupy są wyświetlane razem, także z różnych projektów i komputerów.",
   "1d712cbfb1c36bc6": "Nazwa grupy",
-  "45fa5f7cada5d246": "W przeglądarce lub aplikacji komputerowej na pasku bocznym wybierz „Dodaj do grupy…” lub „Przenieś do grupy…” (w „Uporządkuj”, jeśli jest widoczne). Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
   "2f50aa20dc2b1bf0": "Grupy wątków",
   "d8869422c5aa73ba": "nieciekawy panel boczny",
   "389e6062b31e2e28": "grupowanie po projekcie",
@@ -15197,5 +15196,6 @@
   "a244ed9424fae977": "Przywróć domyślne akcje przesunięcia",
   "2e7e31ce49484ffa": ["Otwiera wątek. Przesuń w lewo, aby zobaczyć akcje ", ["actions"], "."],
   "21b356f469c39669": "Nieczytane",
-  "32f0cde520fa2f89": "Otwórz automatyzację"
+  "32f0cde520fa2f89": "Otwórz automatyzację",
+  "280f5129804c69ed": [["label"], " (opcjonalnie)"]
 }
