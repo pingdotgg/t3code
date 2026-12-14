@@ -29,18 +29,19 @@ All fork patches are in the mobile app and `packages/client-runtime`. Keep each 
 - **Composer state and feed props** (`use-thread-composer-state.ts`, `ThreadFeed.tsx`, `ThreadComposer.tsx`): conflicts are usually both sides adding props next to each other. Keep both.
 - **New upstream lint rules** can fail on fork code that predates them. Fix the code when the rule asks for a small change, for example a suppression comment with a reason. Add an older fork test to the matching legacy allowlist, as upstream does for its own older tests.
 
-## Building the desktop app for the user's Macs
+## Releasing the desktop app for the user's Macs
 
-- Build from a clean commit: `node scripts/build-desktop-artifact.ts --platform mac --arch arm64 --build-version <base>-nightly.<YYYYMMDD>.9001 --output-dir <a folder outside the worktree>`.
-- Keep a nightly-format version. It keeps the app name `T3 Code (Nightly)` and the bundle ID `com.t3tools.t3code`, so the build replaces the official nightly in place and keeps using `~/.t3/userdata`. Only digits are allowed after the date. The build number `9001` marks fork builds.
-- Leave `GITHUB_REPOSITORY` and `T3CODE_DESKTOP_UPDATE_REPOSITORY` unset. The app then has no `app-update.yml` and never updates itself to the official nightly.
+- Installed fork builds update themselves from this repository's GitHub prereleases, never from the official feed. Release with `scripts/fork-release-desktop.sh <version> "<identity>"` from a clean, pushed commit. It builds with `T3CODE_DESKTOP_UPDATE_REPOSITORY=kargnas/t3code`, signs the app, rebuilds the zip and `nightly-mac.yml`, and publishes `v<version>` with those two files.
+- Sign every release with the user's personal Apple Development identity (`security find-identity -v -p codesigning`), never the company's. macOS installs an update only when it is signed like the running app, so changing the identity, or an ad-hoc build, breaks auto-update and needs a manual install.
+- Keep a nightly-format version above the last fork release: `<base>-nightly.<YYYYMMDD>.<9000 + n>`. It keeps the app name `T3 Code (Nightly)` and the bundle ID `com.t3tools.t3code`, so the build replaces the official nightly in place and keeps using `~/.t3/userdata`. Only digits are allowed after the date, and the release workflow ignores nightly tags.
 - The resource monitor needs a recent Rust. If the default `rustc` is older than its dependencies require, set `RUSTUP_TOOLCHAIN` to an installed newer toolchain for the build only.
-- The build is ad-hoc signed. macOS privacy grants from the official app do not carry over, and the official app's Keychain item may ask for access once.
+- macOS privacy grants and the official app's Keychain item belong to the official signature, so the first fork build on a Mac may ask for them again once.
 
-## Installing it on another Mac over SSH
+## Installing it by hand on another Mac over SSH
 
+- Only a Mac without a signed fork build needs this; the others update themselves.
 - Stop the running app by the PID from `launchctl list | grep application.com.t3tools.t3code`. Never kill by name or path.
-- Before the new build migrates the database, copy `~/.t3/userdata/statev2.sqlite` (with `-wal` and `-shm` if they exist) with `cp -c`. Move the old `.app` aside instead of deleting it. Copy the new app out of the DMG with `ditto`.
+- Before the new build migrates the database, copy `~/.t3/userdata/statev2.sqlite` (with `-wal` and `-shm` if they exist) with `cp -c`. Move the old `.app` aside instead of deleting it. Unpack the release zip with `ditto -x -k`.
 - Never start the app with `open` from an SSH session. That process cannot use the login Keychain: saved connections disappear and adding a machine fails with "Desktop secure storage is unavailable in this system context". Start it in the GUI session instead, for example by loading a one-shot LaunchAgent that runs `open -a` with `launchctl bootstrap gui/$(id -u) <plist>`, or ask the user to open it.
 - On a Mac that never ran T3 Code, write `{"serverExposureMode":"network-accessible"}` to `~/.t3/userdata/desktop-settings.json` before the first launch, so other machines can reach port 3773.
 - Check the result: `security find-generic-password -s "t3code Safe Storage"` finds the item, `ElectronSafeStorage` spans in `~/.t3/userdata/logs/desktop.trace.ndjson` succeed, and `t3 environment list` on the other machines shows it as reachable.
