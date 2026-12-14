@@ -667,4 +667,6 @@ export {
   forkSignInInput,
   forkInboxSelection,
   forkInboxLabel,
+  resolveQuestionCursor,
+  type QuestionCursor,
 } from "./forkInbox.ts"; // fork: inbox

@@ -1,4 +1,4 @@
-import { useSleepingQuestions } from "./ForkQuestionSnooze.tsx"; // fork: inbox
+import { useForkQuestionReview } from "./ForkInboxBar.tsx"; // fork: inbox
 import { ForkTaskBar } from "./ForkTaskBar.tsx"; // fork: inbox
 import { forkInboxSelection } from "@t3tools/client-runtime/state/thread-requests"; // fork: inbox
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -423,11 +423,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
   // fork: inbox
-  const [selectedRequest, selectRequest] = useState<string | null>(null);
-  const { active, choices } = forkInboxSelection(requests?.userInputs ?? [], selectedRequest);
-  const sleeping = useSleepingQuestions(choices);
-  const userInput =
-    approval === null ? (active.find((r) => !sleeping.has(r.requestId)) ?? null) : null;
+  const { active, choices } = forkInboxSelection(requests?.userInputs ?? [], null);
+  const inbox = useForkQuestionReview(choices);
+  const userInput = approval === null ? (active[0] ?? inbox.request ?? null) : null;
   const runControls = useThreadRunControls(threadRef);
   const [feedCache] = useState(createThreadFeedCache);
   const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
@@ -1663,11 +1661,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               workspaceMissing={missingWorkspace !== null}
               run={{
                 controls: runControls,
-                inbox: {
-                  sleeping,
-                  choices: approval === null ? choices : [],
-                  select: selectRequest,
-                }, // fork: inbox
+                ...(approval === null && choices.length ? { inbox } : {}), // fork: inbox
                 userInput,
                 approvals: userInput === null ? (requests?.approvals ?? []) : [],
                 promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,

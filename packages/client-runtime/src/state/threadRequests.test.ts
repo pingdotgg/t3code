@@ -23,6 +23,7 @@ import {
   type PendingThreadRequests,
   derivePendingThreadRequests,
   forkInboxSelection, // fork: inbox
+  resolveQuestionCursor, // fork: inbox
   approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
@@ -273,6 +274,25 @@ describe("pending v2 questions", () => {
     expect(forkInboxSelection([live, second], second.requestId)).toEqual({
       choices: [],
       active: [live],
+    });
+  });
+  it("keeps the preview on the same question and continues review when it closes", () => {
+    const a = { requestId: RuntimeRequestId.make("a") };
+    const b = { requestId: RuntimeRequestId.make("b") };
+    const c = { requestId: RuntimeRequestId.make("c") };
+    const cursor = { id: b.requestId, index: 1, reviewing: true };
+    expect(resolveQuestionCursor([b, c], cursor)).toEqual({ ...cursor, index: 0 });
+    expect(resolveQuestionCursor([a, c], cursor)).toEqual({ ...cursor, id: c.requestId });
+    expect(resolveQuestionCursor([a], cursor)).toEqual({
+      id: a.requestId,
+      index: 0,
+      reviewing: true,
+    });
+    const closed = resolveQuestionCursor([], cursor);
+    expect(resolveQuestionCursor([c], closed)).toEqual({
+      id: c.requestId,
+      index: 0,
+      reviewing: false,
     });
   });
   it("keeps message responses available after the originating runtime exits", () => {

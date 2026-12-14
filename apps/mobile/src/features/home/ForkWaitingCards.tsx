@@ -85,13 +85,10 @@ function WaitingThread({ thread }: { thread: EnvironmentThreadShell }) {
   if (!request) return <ForkInboxBar {...inboxBar} />;
   return (
     <>
-      {(inboxBar.choices.length > 1 || inboxBar.snoozed.length > 0) && (
-        <ForkInboxBar {...inboxBar} />
-      )}
       <View className="px-4">
         <PendingUserInputCard
           inline
-          onLater={inboxBar.onLater}
+          inboxBar={inboxBar}
           key={request.requestId}
           environmentId={environmentId}
           threadId={threadId}

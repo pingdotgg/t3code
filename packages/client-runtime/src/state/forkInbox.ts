@@ -40,3 +40,24 @@ export function forkSignInInput(target?: ForkSignInTarget) {
       }
     : {};
 }
+
+export type QuestionCursor = {
+  readonly id: ThreadPendingUserInput["requestId"] | null;
+  readonly index: number;
+  readonly reviewing: boolean;
+};
+
+// Keep the same question through inserts and removals. If it closes, take the next
+// question in its old slot, wrapping to the start when the last one closes.
+export function resolveQuestionCursor(
+  choices: readonly Pick<ThreadPendingUserInput, "requestId">[],
+  cursor: QuestionCursor,
+): QuestionCursor {
+  const current = choices.findIndex((q) => q.requestId === cursor.id);
+  const index = current >= 0 ? current : cursor.index < choices.length ? cursor.index : 0;
+  const id = choices[index]?.requestId ?? null;
+  const reviewing = cursor.reviewing && id !== null;
+  return id === cursor.id && index === cursor.index && reviewing === cursor.reviewing
+    ? cursor
+    : { id, index, reviewing };
+}

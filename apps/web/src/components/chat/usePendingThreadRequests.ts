@@ -1,5 +1,5 @@
 import { useNowMinute } from "../../hooks/useNowMinute"; // fork: inbox
-import { snoozedQuestionUntil } from "./ForkInboxSnooze.logic"; // fork: inbox
+import { useForkInboxCursor } from "./forkInboxCursor"; // fork: inbox
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -347,22 +347,14 @@ export function usePendingThreadRequests(input: {
       ? NO_PENDING_USER_INPUTS
       : derivePendingUserInputs(pendingRequests.userInputs);
   // fork: inbox. Async requests take over the answer controls only when selected.
-  const [selectedRequest, selectRequest] = useState<RuntimeRequestId | null>(null);
   const now = useNowMinute() + "Z";
-  const { choices, active: pendingUserInputs } = forkInboxSelection(allUserInputs, selectedRequest);
-  if (
-    selectedRequest &&
-    snoozedQuestionUntil(pendingUserInputs[0]?.questions[0], Date.parse(now))
-  ) {
-    selectRequest(null);
-  }
+  const { choices, active: forms } = forkInboxSelection(allUserInputs, null);
+  const cursor = useForkInboxCursor(displacedDraftKey, choices, now);
+  const pendingUserInputs = cursor.selected
+    ? choices.filter((request) => request.requestId === cursor.selected)
+    : forms;
   const activePendingUserInput = pendingUserInputs[0] ?? null;
-  const inboxBar = {
-    now,
-    requests: choices,
-    selected: activePendingUserInput?.requestId ?? null,
-    select: selectRequest,
-  };
+  const inboxBar = { now, requests: choices, ...cursor };
   const activePendingRequestKey = userInputDraftKey(
     environmentId,
     activeThreadId,

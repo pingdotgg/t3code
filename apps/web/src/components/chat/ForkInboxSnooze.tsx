@@ -5,8 +5,8 @@ import {
   type ForkBotQuestion,
   type ThreadId,
 } from "@t3tools/contracts";
-import { T, useMessages } from "gt-react";
-import { AlarmClockOffIcon, ClockIcon } from "lucide-react";
+import { T, useGT, useMessages } from "gt-react";
+import { AlarmClockOffIcon, ClockIcon, EllipsisIcon } from "lucide-react";
 import { useState } from "react";
 import { useClientSettings } from "../../hooks/useSettings";
 import { refreshForkBotQuestions } from "../../state/forkBots";
@@ -23,10 +23,14 @@ export function ForkQuestionSnooze({
   threadId,
   request,
   wake,
+  compact,
+  dismiss,
 }: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
   request: Pick<ForkBotQuestion, "requestId" | "questions">;
+  compact?: boolean;
+  dismiss?: (() => void) | undefined;
   wake?: { now: string; until: string; label?: string | undefined };
 }) {
   const messages = useMessages();
@@ -46,35 +50,52 @@ export function ForkQuestionSnooze({
   };
   const disabled = pending || !canOperate;
   if (!wake)
-    return <SnoozeMenu environmentId={environmentId} disabled={disabled} snooze={snooze} />;
+    return (
+      <SnoozeMenu
+        compact={!!compact}
+        dismiss={dismiss}
+        environmentId={environmentId}
+        disabled={disabled}
+        snooze={snooze}
+      />
+    );
   const when = snoozeWakeLabel(wake.until, { now: wake.now }, messages);
+  if (wake.label)
+    return (
+      <MenuItem disabled={disabled} onClick={() => void snooze(null)}>
+        <AlarmClockOffIcon />
+        <T>Wake</T>
+        <span className="max-w-40 truncate">{wake.label}</span>
+        <MenuItemDetail>{when}</MenuItemDetail>
+      </MenuItem>
+    );
   return (
     <>
-      {!wake.label && (
-        <span className="flex shrink-0 items-center gap-1 tabular-nums">
-          <ClockIcon className="size-3" />
-          {when}
-        </span>
-      )}
+      <span className="flex shrink-0 items-center gap-1 tabular-nums">
+        <ClockIcon className="size-3" />
+        {when}
+      </span>
       <Button
         size="xs"
-        variant={wake.label ? "ghost" : "outline"}
+        variant="outline"
         title={question.question + " · " + when}
         disabled={disabled}
         onClick={() => void snooze(null)}
       >
         <AlarmClockOffIcon />
         <T>Wake</T>
-        {wake.label && <span className="max-w-40 truncate">{wake.label}</span>}
       </Button>
     </>
   );
 }
 export function SnoozeMenu(props: {
+  compact?: boolean;
+  dismiss?: (() => void) | undefined;
   environmentId: EnvironmentId;
   disabled: boolean;
   snooze: (until: string | null) => void;
 }) {
+  const gt = useGT();
   const { environmentId, snooze } = props;
   const [open, setOpen] = useState(false);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
@@ -87,11 +108,23 @@ export function SnoozeMenu(props: {
     : [];
   return (
     <Menu open={open} onOpenChange={setOpen}>
-      <MenuTrigger render={<Button size="sm" variant="outline" disabled={props.disabled} />}>
-        <ClockIcon />
-        <T context="verb">Snooze</T>
+      <MenuTrigger
+        render={
+          <Button
+            size={props.compact ? "icon-xs" : "sm"}
+            variant={props.compact ? "ghost" : "outline"}
+            aria-label={props.dismiss ? gt`More actions` : gt`Snooze`}
+            disabled={props.disabled}
+          />
+        }
+      >
+        {props.dismiss ? <EllipsisIcon /> : <ClockIcon />}
+        {!props.compact && <T context="verb">Snooze</T>}
       </MenuTrigger>
       <MenuPopup side="top" align="end">
+        {props.dismiss && (
+          <div className="px-2 py-1 text-xs text-muted-foreground">{gt`Snooze`}</div>
+        )}
         {presets.map((preset) => (
           <MenuItem
             key={preset.id}
@@ -113,6 +146,12 @@ export function SnoozeMenu(props: {
         >
           <T>Custom…</T>
         </MenuItem>
+        {props.dismiss && (
+          <>
+            <MenuSeparator />
+            <MenuItem onClick={props.dismiss}>{gt`Dismiss question without answering`}</MenuItem>
+          </>
+        )}
       </MenuPopup>
     </Menu>
   );

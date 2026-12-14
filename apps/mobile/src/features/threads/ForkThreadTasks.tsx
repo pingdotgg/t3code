@@ -20,19 +20,16 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
-import { ScrollView, View, useWindowDimensions } from "react-native";
+import { useForkReviewCursor } from "../../state/use-fork-review-cursor";
+import { View, useWindowDimensions } from "react-native";
 import { useDerivedValue, useSharedValue } from "react-native-reanimated";
-import { Chip } from "../../components/ui/Chip";
-import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { forkInbox, useForkReply } from "../../state/fork-inbox";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadEnvironment } from "../../state/threads";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
-import { ForkInboxBar } from "./ForkInboxBar";
+import { ForkInboxBar, type ForkInboxBarProps } from "./ForkInboxBar";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { useThreadListNow } from "./use-thread-list-now";
 
@@ -93,9 +90,12 @@ export function ForkThreadTasks({
   const entries = tasks.filter(own);
   const asleep = snoozed.filter(own);
   const requests = entries.map((entry) => taskRequest(entry, thread, gt`Done`));
-  const [selected, select] = useState<RuntimeRequestId | null>(null);
-  const index = requests.findIndex((request) => request.requestId === selected);
-  const active = inline && index < 0 ? 0 : index;
+  const cursor = useForkReviewCursor(
+    JSON.stringify([thread.environmentId, thread.id]),
+    requests,
+    inline,
+  );
+  const active = cursor.selected === null ? -1 : cursor.index;
   const request = requests[active];
   const entry = entries[active];
   const canOperate = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
@@ -108,16 +108,17 @@ export function ForkThreadTasks({
     if (result._tag === "Failure") Dialog.alert(gt`An error occurred.`, gt`Try again.`);
     else appAtomRegistry.refresh(queue({ environmentId: thread.environmentId, input: {} }));
   };
-  if (!requests.length && !asleep.length) return null;
+  const wakeActions = canOperate
+    ? asleep.map(({ item }) => ({
+        id: item.id,
+        title: item.summary,
+        wake: () => void changeSnooze(item.id, null),
+      }))
+    : [];
+  if (!requests.length && !wakeActions.length) return null;
   return (
     <View className="shrink-0">
-      {(!inline || requests.length > 1) && (
-        <ForkInboxBar
-          choices={requests}
-          selected={request?.requestId ?? null}
-          select={(id) => select(selected === id ? null : id)}
-        />
-      )}
+      {!request && <ForkInboxBar {...cursor} wakeActions={wakeActions} />}
       {entry && request && (
         <TaskCard
           key={forkBotItemKey(entry)}
@@ -125,25 +126,13 @@ export function ForkThreadTasks({
           thread={thread}
           request={request}
           canOperate={canOperate}
-          snooze={(until) => void changeSnooze(entry.item.id, until)}
+          inboxBar={{
+            ...cursor,
+            wakeActions,
+            onLater: (until) => void changeSnooze(entry.item.id, until),
+            backToChat: inline ? undefined : () => cursor.select(null),
+          }}
         />
-      )}
-      {asleep.length > 0 && (
-        <ScrollView
-          horizontal
-          keyboardShouldPersistTaps="handled"
-          showsHorizontalScrollIndicator={false}
-          contentContainerClassName="items-center gap-2 px-4 py-1.5"
-        >
-          {asleep.map(({ item }) => (
-            <Chip
-              key={item.id}
-              label={gt`Unsnooze` + " " + item.summary}
-              disabled={!canOperate}
-              onPress={() => void changeSnooze(item.id, null)}
-            />
-          ))}
-        </ScrollView>
       )}
     </View>
   );
@@ -154,19 +143,17 @@ function TaskCard({
   thread,
   request,
   canOperate,
-  snooze,
+  inboxBar,
 }: {
   readonly entry: Task;
   readonly thread: EnvironmentThreadShell;
   readonly request: ThreadPendingUserInput;
   readonly canOperate: boolean;
-  readonly snooze: (until: string) => void;
+  readonly inboxBar: ForkInboxBarProps;
 }) {
-  const gt = useGT();
   const key = forkBotItemKey(entry);
   const busy = busyAtom(key);
   const sending = useAtomValue(busy);
-  const [showSnooze, setShowSnooze] = useState(false);
   const { height } = useWindowDimensions();
   const maxHeight = useDerivedValue(() => height * 0.48);
   const progress = useSharedValue(1);
@@ -195,6 +182,7 @@ function TaskCard({
       <PendingUserInputCard
         inline
         textOnly
+        inboxBar={inboxBar}
         environmentId={thread.environmentId}
         threadId={thread.id}
         workspaceRoot={thread.worktreePath}
@@ -220,13 +208,6 @@ function TaskCard({
         }}
         onDismiss={() => reply(forkBotItemDismiss(question.id))}
       />
-      <Button
-        label={gt`Snooze`}
-        tone="text"
-        disabled={!canOperate || sending}
-        onPress={() => setShowSnooze(true)}
-      />
-      {showSnooze && <CustomSnoozeSheet onClose={() => setShowSnooze(false)} onSnooze={snooze} />}
     </View>
   );
 }

@@ -1,4 +1,5 @@
 import { ForkQuestionLater } from "./ForkQuestionLater"; // fork: inbox
+import { ForkReviewHeader, type ForkInboxBarProps } from "./ForkInboxBar"; // fork: inbox
 import { ForkInboxSignIn } from "./ForkInboxSignIn"; // fork: inbox
 import { Button } from "../../components/ui/Button";
 import { QuestionAttachments } from "./QuestionAttachments";
@@ -44,7 +45,7 @@ import {
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
 
 export interface PendingUserInputCardProps {
-  readonly onLater?: ((until: string) => void) | undefined; // fork: inbox
+  readonly inboxBar?: ForkInboxBarProps | undefined; // fork: inbox
   readonly inline?: boolean; // fork: inbox
   readonly textOnly?: boolean; // fork: inbox
   readonly environmentId: EnvironmentId;
@@ -228,6 +229,12 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       {stopButton(true)}
     </View>
   );
+  // fork: inbox
+  const compactActions =
+    props.inline &&
+    !props.inboxBar?.backToChat &&
+    props.inboxBar?.choices.length === 1 &&
+    !props.inboxBar.wakeActions.length;
   const card = (
     <Animated.View
       onLayout={handleCardLayout}
@@ -237,7 +244,20 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       className="overflow-hidden gap-2.5 rounded-[20px] border border-border bg-card-alt p-4"
       style={cardAnimatedStyle}
     >
+      {props.inboxBar?.choices.length && !compactActions ? (
+        <ForkReviewHeader
+          key={
+            props.pendingUserInput.requestId +
+            ":" +
+            props.pendingUserInput.questions[0]?.forkRevision
+          }
+          bar={props.inboxBar}
+          disabled={!props.canOperateThread || responseDisabled}
+          onDismiss={props.onDismiss}
+        />
+      ) : null}
       <ScrollView
+        key={props.pendingUserInput.requestId}
         bounces={false}
         className="min-h-0"
         contentContainerClassName="gap-2.5 pb-1"
@@ -392,7 +412,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         })}
       </ScrollView>
       <View className="flex-row items-center gap-3">
-        {!props.inline && (
+        {!props.inline && !props.inboxBar?.backToChat && (
           <ControlPill
             accessibilityLabel={
               props.pendingUserInput.responseMode === "message" && count === 1
@@ -412,30 +432,23 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             onPress={() => void props.onSubmit()}
           />
         </View>
+        {compactActions && props.inboxBar?.onLater && (
+          <ForkQuestionLater
+            key={props.pendingUserInput.questions[0]?.forkRevision}
+            onLater={props.inboxBar.onLater}
+            onDismiss={props.onDismiss}
+            disabled={!props.canOperateThread || responseDisabled}
+          />
+        )}
         {stopButton(false)}
       </View>
-      {props.pendingUserInput.dismissible ? (
-        <View className="flex-row items-center gap-2">
-          <View className="min-w-0 flex-1">
-            <Button
-              label={gt`Dismiss without answering`}
-              tone="text"
-              disabled={!props.canOperateThread || isResponding}
-              onPress={() => void props.onDismiss()}
-            />
-          </View>
-          {props.onLater && (
-            <ForkQuestionLater
-              key={
-                props.pendingUserInput.requestId +
-                ":" +
-                props.pendingUserInput.questions[0]?.forkRevision
-              }
-              onLater={props.onLater}
-              disabled={!props.canOperateThread || responseDisabled}
-            />
-          )}
-        </View>
+      {props.pendingUserInput.dismissible && !props.inboxBar?.onLater ? (
+        <Button
+          label={gt`Dismiss without answering`}
+          tone="text"
+          disabled={!props.canOperateThread || isResponding}
+          onPress={() => void props.onDismiss()}
+        />
       ) : null}
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-tertiary">

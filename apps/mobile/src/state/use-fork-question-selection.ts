@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useForkReviewCursor } from "./use-fork-review-cursor";
 import * as Dialog from "../components/ui/Dialog";
 import { useThreadListNow } from "../features/threads/use-thread-list-now";
 import { appAtomRegistry } from "./atom-registry";
@@ -46,8 +46,8 @@ export function useForkQuestionSelection(
   first: boolean,
 ) {
   const gt = useGT();
-  const [selected, select] = useState<RuntimeRequestId | null>(null);
-  const busy = updating(JSON.stringify([thread?.environmentId, thread?.id]));
+  const scope = JSON.stringify([thread?.environmentId, thread?.id]);
+  const busy = updating(scope);
   const updatingId = useAtomValue(busy);
   const canOperate = useEnvironmentScope(
     thread?.environmentId ?? null,
@@ -66,12 +66,8 @@ export function useForkQuestionSelection(
       snoozed.push(pending);
     else available.push(pending);
   }
-  const { choices, active } = forkInboxSelection(
-    available,
-    first && !available.some((r) => r.requestId === selected)
-      ? (available[0]?.requestId ?? null)
-      : selected,
-  );
+  const cursor = useForkReviewCursor(scope, available, first);
+  const { choices, active } = forkInboxSelection(available, cursor.selected);
   const request = active[0] ?? null;
   const change = async (target: ThreadPendingUserInput, until: string | null) => {
     const revision = target.questions[0]?.forkRevision;
@@ -94,8 +90,7 @@ export function useForkQuestionSelection(
       return;
     }
     refreshForkWaiting(environmentId);
-    if (until === null) select(target.requestId);
-    else select((current) => (current === target.requestId ? null : current));
+    if (until === null) cursor.select(target.requestId);
   };
   return {
     request,
@@ -106,14 +101,16 @@ export function useForkQuestionSelection(
       appAtomRegistry.get(busy) !== request.requestId &&
       isCurrent(thread, request),
     inboxBar: {
+      ...cursor,
       choices,
-      selected: request?.requestId ?? null,
-      select,
-      snoozed,
-      updatingId,
-      ...(canOperate
-        ? { onWake: (target: ThreadPendingUserInput) => void change(target, null) }
-        : {}),
+      wakeActions: canOperate
+        ? snoozed.map((target) => ({
+            id: target.requestId,
+            title: target.questions[0]?.question ?? "",
+            disabled: updatingId !== null,
+            wake: () => void change(target, null),
+          }))
+        : [],
       onLater: request?.questions[0]?.forkRevision
         ? (until: string) => void change(request, until)
         : undefined,

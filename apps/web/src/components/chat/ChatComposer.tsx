@@ -457,6 +457,7 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  forkInboxBar?: React.ReactNode; // fork: inbox
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -759,6 +760,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onInterrupt,
     onSelectActivePendingUserInputOption,
     onAdvanceActivePendingUserInput,
+    forkInboxBar, // fork: inbox
     onDismissActivePendingUserInput,
     onPreviousActivePendingUserInputQuestion,
     onChangeActivePendingUserInputCustomAnswer,
@@ -4588,6 +4590,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               composerProviderState.composerSurfaceClassName,
             )}
           >
+            {forkInboxBar /* fork: inbox */}
             {showCollapsedMobilePromptRow ? (
               <div className="flex items-center justify-between gap-2 px-3 py-2">
                 <button
@@ -4824,7 +4827,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                               ? gt`Choose an option above`
                               : activePendingProgress.activeQuestion?.options.length === 0
                                 ? gt`Type your answer`
-                                : gt`Type your own answer, or leave this blank to use the selected option`
+                                : activePendingProgress.activeQuestion?.forkRevision
+                                  ? gt`Or type a different answer`
+                                  : gt`Type your own answer, or leave this blank to use the selected option`
                             : projectSelectionRequired
                               ? gt`Choose a project above to start a thread`
                               : showProviderUnavailable

@@ -550,6 +550,14 @@ export function PendingUserInputCard(props: {
             />
           </View>
         )}
+        {/* fork: inbox */}
+        {request.questions[0]?.forkRevision !== undefined && (
+          <ForkQuestionLater
+            threadRef={props.threadRef}
+            request={request}
+            disabled={!props.canOperate || disabled}
+          />
+        )}
         <View layout={{ flex: 1 }}>
           <Button
             label={m(msg("Submit answers"))}
@@ -566,32 +574,16 @@ export function PendingUserInputCard(props: {
         {stop}
       </View>
       {/* fork: inbox */}
-      {(request.dismissible || request.questions[0]?.forkRevision !== undefined) && (
-        <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          {request.questions[0]?.forkRevision !== undefined && (
-            <ForkQuestionLater
-              threadRef={props.threadRef}
-              request={request}
-              disabled={!props.canOperate || disabled}
-              onBack={props.onBackToChat}
-            />
-          )}
-          {request.dismissible ? (
-            <View layout={{ flex: 1 }}>
-              <Button
-                label={m(msg("Dismiss without answering"))}
-                tone="text"
-                fullWidth
-                disabled={!props.canOperate || responding}
-                onPress={() =>
-                  props.task
-                    ? props.task.dismiss()
-                    : void dismissUserInput(props.threadRef, request)
-                }
-              />
-            </View>
-          ) : null}
-        </View>
+      {request.dismissible && request.questions[0]?.forkRevision === undefined && (
+        <Button
+          label={m(msg("Dismiss without answering"))}
+          tone="text"
+          fullWidth
+          disabled={!props.canOperate || responding}
+          onPress={() =>
+            props.task ? props.task.dismiss() : void dismissUserInput(props.threadRef, request)
+          }
+        />
       )}
       {props.task?.footer}
       {props.canOperate ? null : (

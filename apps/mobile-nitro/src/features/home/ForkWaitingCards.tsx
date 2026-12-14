@@ -1,6 +1,5 @@
-import { useSleepingQuestions } from "../thread/ForkQuestionSnooze.tsx";
 import { truncateEnd } from "@t3tools/client-runtime/thread-pull-requests";
-import { ForkInboxBar } from "../thread/ForkInboxBar.tsx";
+import { ForkInboxBar, useForkQuestionReview } from "../thread/ForkInboxBar.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
@@ -42,11 +41,9 @@ function WaitingThread({ thread }: { thread: EnvironmentThreadShell }) {
   const threadRef = { environmentId: thread.environmentId, threadId: thread.id };
   const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const canOperate = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
-  const [selected, setSelected] = useState("");
   const choices = pending?.userInputs ?? [];
-  const sleeping = useSleepingQuestions(choices);
-  const awake = choices.filter((r) => !sleeping.has(r.requestId));
-  const request = awake.find((r) => r.requestId === selected) ?? awake[0];
+  const review = useForkQuestionReview(choices, true);
+  const { request } = review;
   const { drafts } = useAtomValue(forkInbox.inboxAtom);
   const visible = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
   const actionable = visible.filter(
@@ -85,14 +82,8 @@ function WaitingThread({ thread }: { thread: EnvironmentThreadShell }) {
       })}
       <View layout={{ gap: 8, paddingHorizontal: 16 }}>
         {thread.botId && <ForkTaskBar thread={thread} inline />}
-        {(choices.length > 1 || sleeping.size > 0) && (
-          <ForkInboxBar
-            choices={choices}
-            threadRef={threadRef}
-            sleeping={sleeping}
-            selected={request?.requestId ?? ""}
-            select={setSelected}
-          />
+        {(choices.length > 1 || review.sleeping.length > 0) && (
+          <ForkInboxBar review={review} threadRef={threadRef} />
         )}
         {request && (
           <PendingUserInputCard

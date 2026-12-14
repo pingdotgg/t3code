@@ -1,4 +1,4 @@
-import { ForkInboxBar } from "./ForkInboxBar.tsx"; // fork: inbox
+import { ForkInboxBar, type ForkReview } from "./ForkInboxBar.tsx"; // fork: inbox
 import { useAtomValue } from "@effect/atom-react";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import {
@@ -569,11 +569,7 @@ export function Composer(props: {
   /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
   readonly run?: {
     readonly controls: ThreadRunControls;
-    readonly inbox?: {
-      sleeping: ReadonlySet<string>;
-      choices: readonly ThreadPendingUserInput[];
-      select: (id: string | null) => void;
-    }; // fork: inbox
+    readonly inbox?: ForkReview; // fork: inbox
     readonly userInput: ThreadPendingUserInput | null;
     /** Approvals a send declines first (none while a question is open). */
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
@@ -1315,25 +1311,44 @@ export function Composer(props: {
       )}
     </>
   );
+  const root = {
+    ref: (view: unknown) => {
+      if (view === null) return;
+      draftLoaders.set(composerKey, (text) => latestReplaceDraft.current(text));
+      citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
+      return () => {
+        draftLoaders.delete(composerKey);
+        citationInserters.delete(composerKey);
+      };
+    },
+    layout: {
+      position: "absolute" as const,
+      left: sides.left + 12,
+      right: sides.right + 12,
+      bottom: composerBottom,
+      gap: 6,
+    },
+  };
+  // fork: inbox. The editor restores its document and caret from this mounted composer on return.
+  const review = props.run?.inbox;
+  if (review?.request && !dictating) {
+    return (
+      <View {...root}>
+        <ForkInboxBar threadRef={props.threadRef} review={review} />
+        <PendingUserInputCard
+          inline
+          key={review.request.requestId}
+          threadRef={props.threadRef}
+          request={review.request}
+          canOperate={canOperate}
+          onStop={onStop}
+          composerShowsStop={false}
+        />
+      </View>
+    );
+  }
   return (
-    <View
-      ref={(view) => {
-        if (view === null) return;
-        draftLoaders.set(composerKey, (text) => latestReplaceDraft.current(text));
-        citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
-        return () => {
-          draftLoaders.delete(composerKey);
-          citationInserters.delete(composerKey);
-        };
-      }}
-      layout={{
-        position: "absolute",
-        left: sides.left + 12,
-        right: sides.right + 12,
-        bottom: composerBottom,
-        gap: 6,
-      }}
-    >
+    <View {...root}>
       <ComposerCommandMenu
         threadRef={props.threadRef}
         draftKey={composerKey}
@@ -1345,17 +1360,12 @@ export function Composer(props: {
       {levelFloats ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
       {/* fork: inbox */}
-      {props.run?.inbox && !props.run.userInput && (
-        <ForkInboxBar threadRef={props.threadRef} {...props.run.inbox} />
-      )}
-      {props.run?.userInput ? (
+      {review && !dictating && <ForkInboxBar threadRef={props.threadRef} review={review} />}
+      {props.run?.userInput && !review ? (
         <PendingUserInputCard
           key={props.run.userInput.requestId}
           threadRef={props.threadRef}
           request={props.run.userInput}
-          onBackToChat={
-            props.run.inbox?.choices.length ? () => props.run?.inbox?.select(null) : undefined
-          }
           canOperate={canOperate}
           onStop={onStop}
           composerShowsStop={showStop}

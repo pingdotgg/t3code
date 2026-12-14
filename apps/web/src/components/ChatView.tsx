@@ -4316,24 +4316,26 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
-                            {/* fork: inbox */}
-                            {composerMounted &&
-                              !activePendingApproval &&
-                              (!activePendingUserInput ||
-                                activePendingUserInput.responseMode === "message") && (
-                                <ForkInboxBar
-                                  key={activeThread.id}
-                                  environmentId={activeThread.environmentId}
-                                  threadId={activeThread.id}
-                                  botAsks={
-                                    (activeThread.botReport?.asks ?? 0) +
-                                    (activeThread.botReport?.owed ?? 0)
-                                  }
-                                  {...inboxBar}
-                                />
-                              )}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                // fork: keep navigation in the same place while the question drawer changes height.
+                                forkInboxBar={
+                                  !activePendingApproval &&
+                                  (!activePendingUserInput ||
+                                    activePendingUserInput.responseMode === "message") && (
+                                    <ForkInboxBar
+                                      key={activeThread.id}
+                                      environmentId={activeThread.environmentId}
+                                      threadId={activeThread.id}
+                                      botAsks={
+                                        (activeThread.botReport?.asks ?? 0) +
+                                        (activeThread.botReport?.owed ?? 0)
+                                      }
+                                      dismiss={onDismissUserInputStable}
+                                      {...inboxBar}
+                                    />
+                                  )
+                                }
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}

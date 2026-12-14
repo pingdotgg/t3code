@@ -3,7 +3,6 @@
   "d7fd5405856262ab": "Caixa de entrada",
   "bc66a3f1a134e901": "Carregando perguntas…",
   "da28c78028efbbf7": "Nenhuma pergunta pendente.",
-  "f685b6f885e3b148": "Voltar ao chat",
   "7b0aa21dde485b57": "Pendente",
   "0626108ab74fb9ea": "Retirada",
   "58d2f89f470f1f63": "Dispensada",
@@ -23707,5 +23706,7 @@
   "719cc0da6f01ee59": "Chief of staff",
   "9ca7bbf581992aac": ["Message to ", ["name"]],
   "751493ddb261d70e": "To-dos",
-  "89dcafaae296be07": "Showing all bots. Click to hide quiet ones"
+  "89dcafaae296be07": "Showing all bots. Click to hide quiet ones",
+  "a273501ee40134aa": "Or type a different answer",
+  "3d7bbc303ccd2dd1": "More actions"
 }
