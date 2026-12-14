@@ -2194,7 +2194,6 @@ export function createServerEnvironmentAtoms<R, E>(
     mutateMeituanOidc: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:meituan-oidc:mutate",
       tag: WS_METHODS.meituanOidcMutate,
-      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
     residualWorktrees: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:managed-worktrees:list-residuals",

@@ -263,3 +263,57 @@ it("uses bounded offline chunks for a native streaming model without opening a s
     await model.dispose();
   }
 });
+
+it("replays full withheld audio on early VAD failure", async () => {
+  for (const streaming of [false, true]) {
+    const model = await loadNativeSpeechModel(
+      "asr.gguf",
+      new AbortController().signal,
+      vadFixture({ streaming, failVad: true }),
+      "cpu",
+    );
+    try {
+      await model.begin({ timestamps: "none" }, true, "vad.gguf");
+      await model.feed(new Float32Array(2048).fill(0.1));
+      await model.feed(new Float32Array(512).fill(-0.2));
+      expect(await model.finish()).toBe("2560:0.10:-0.20");
+    } finally {
+      await model.dispose();
+    }
+  }
+});
+
+it("continues without losing committed transcript on late VAD failure after pruning", async () => {
+  const chunkSamples = 16_384;
+  const chunks = Math.ceil((16_000 * 5 * 60) / chunkSamples) + 5;
+  const totalSpeech = chunks * chunkSamples;
+
+  for (const streaming of [false, true]) {
+    const model = await loadNativeSpeechModel(
+      "asr.gguf",
+      new AbortController().signal,
+      vadFixture({ streaming, failVad: true, maxAudioMs: 4000 }),
+      "cpu",
+    );
+    try {
+      await model.begin({ timestamps: "none" }, true, "vad.gguf");
+      for (let i = 0; i < chunks; i++) {
+        await model.feed(new Float32Array(chunkSamples).fill(0.8));
+      }
+      await model.feed(new Float32Array(512).fill(-0.2));
+      await model.feed(new Float32Array(512).fill(0.1));
+      const text = await model.finish();
+      if (streaming) {
+        expect(text).toBe(`${totalSpeech + 1024}:0.80:0.10`);
+      } else {
+        const parts = text.split(" ");
+        expect(parts.length).toBeGreaterThan(10);
+        const decodedSamples = parts.reduce((sum, part) => sum + Number(part.split(":")[0]), 0);
+        expect(decodedSamples).toBe(totalSpeech + 1024);
+        expect(text.endsWith(":0.10")).toBe(true);
+      }
+    } finally {
+      await model.dispose();
+    }
+  }
+});

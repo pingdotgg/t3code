@@ -157,6 +157,7 @@ function CompactDecisionCard({
     item.kind === "watchdog_circuit_open"
       ? "bg-destructive"
       : item.kind === "watchdog_confirmation" ||
+          item.kind === "lane_attention" ||
           item.kind === "approval" ||
           item.kind === "user_input"
         ? "bg-warning"

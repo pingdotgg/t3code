@@ -60,7 +60,6 @@ const COALESCE_WINDOW = "2 seconds";
 const MAX_CONSECUTIVE_FAILURE_WAKES = 3;
 const ESCALATION_FAILURE_WAKE = MAX_CONSECUTIVE_FAILURE_WAKES + 1;
 const MAX_CONSECUTIVE_LANE_COMPLETION_WAKES = 4;
-const ESCALATION_LANE_COMPLETION_WAKE = MAX_CONSECUTIVE_LANE_COMPLETION_WAKES + 1;
 const MAX_TRACKED_MENTION_IDS = 500;
 const MAX_TRACKED_COMPLETED_WAKE_RECEIVERS = 500;
 const MAX_HELD_COMPLETED_RUN_MILESTONES = 500;
@@ -79,6 +78,7 @@ const SUPERVISION_THREAD_INBOX_KINDS: ReadonlyArray<BotRouterInboxItemKind> = [
   "user_input",
   "watchdog_circuit_open",
   "watchdog_confirmation",
+  "lane_attention",
   "mention",
 ];
 
@@ -389,9 +389,11 @@ const make = Effect.gen(function* () {
 
   const failureWakeCounts = new Map<ThreadId, number>();
   const laneCompletionWakeCounts = new Map<ThreadId, number>();
+  const laneCycleLimitEscalated = new Set<ThreadId>();
   const activeLaneCompletionTokens = new Map<ThreadId, Set<object>>();
   const resetLaneCompletionWakeCount = (threadId: ThreadId) => {
     laneCompletionWakeCounts.delete(threadId);
+    laneCycleLimitEscalated.delete(threadId);
     activeLaneCompletionTokens.delete(threadId);
   };
   const trackedCompletedWakeReceivers = new Map<ThreadId, Set<ThreadId>>();
@@ -403,7 +405,7 @@ const make = Effect.gen(function* () {
   let flushScheduled = false;
   // Lane dispatches coalesce per supervised thread, so two threads never share a message.
   const pendingLaneWakes = new Map<ThreadId, Array<PendingLaneItem>>();
-  const laneFlushScheduled = new Set<ThreadId>();
+  const laneFlushTokens = new Map<ThreadId, object>();
   const heldCompletedRunMilestones = new Map<ThreadId, CompletedRunSettledMilestoneEvent>();
 
   const rememberHeldCompletedRunMilestone = (
@@ -708,13 +710,10 @@ const make = Effect.gen(function* () {
     yield* dispatchRouterWake(filteredBatch, settings, settings.botThreadId);
   });
 
-  const flushLaneWakes = Effect.fn("BotWatchReactor.flushLaneWakes")(function* (
+  const processLaneWakeBatch = Effect.fnUntraced(function* (
     targetThreadId: ThreadId,
+    batch: ReadonlyArray<PendingLaneItem>,
   ) {
-    yield* Effect.sleep(COALESCE_WINDOW);
-    const batch = pendingLaneWakes.get(targetThreadId) ?? [];
-    pendingLaneWakes.delete(targetThreadId);
-    laneFlushScheduled.delete(targetThreadId);
     if (batch.length === 0) return;
     if (Option.isNone(laneService)) return;
 
@@ -772,15 +771,15 @@ const make = Effect.gen(function* () {
       const completedItem = filteredBatch[completedIndex]!;
       const completedEvent = completedItem.event as CompletedRunSettledMilestoneEvent;
       const currentCount = laneCompletionWakeCounts.get(targetThreadId) ?? 0;
-      if (currentCount >= ESCALATION_LANE_COMPLETION_WAKE) {
+      if (laneCycleLimitEscalated.has(targetThreadId)) {
         filteredBatch.splice(completedIndex, 1);
         if (filteredBatch.length === 0) return;
-      } else if (currentCount === MAX_CONSECUTIVE_LANE_COMPLETION_WAKES) {
-        laneCompletionWakeCounts.set(targetThreadId, ESCALATION_LANE_COMPLETION_WAKE);
+      } else if (currentCount >= MAX_CONSECUTIVE_LANE_COMPLETION_WAKES) {
+        laneCycleLimitEscalated.add(targetThreadId);
         filteredBatch.splice(completedIndex, 1);
         yield* laneService.value
           .recordEscalation({
-            kind: "watchdog_confirmation",
+            kind: "lane_attention",
             targetThreadId,
             targetTitle: completedItem.thread.title,
             summary: `Supervision lane cycle limit reached on "${completedItem.thread.title}"`,
@@ -876,6 +875,13 @@ const make = Effect.gen(function* () {
       return delivered;
     }).pipe(Effect.ensuring(Effect.sync(releaseCompletionToken)));
     if (delivered) {
+      yield* laneService.value
+        .resolveInboxItems({
+          targetThreadId,
+          kinds: ["lane_attention"],
+          dedupeKeyPrefixes: [`${String(targetThreadId)}\0lane_dispatch_failed\0`],
+        })
+        .pipe(Effect.ignore);
       if (completedRun !== undefined) {
         rememberCompletedWakeReceiver(completedRun.threadId, botLaneThreadIdFor(targetThreadId));
       }
@@ -886,7 +892,7 @@ const make = Effect.gen(function* () {
     // degraded delivery and forward the same events to the global router.
     yield* laneService.value
       .recordEscalation({
-        kind: "watchdog_confirmation",
+        kind: "lane_attention",
         targetThreadId,
         targetTitle: latest.thread.title,
         summary: `Supervision lane unavailable for "${latest.thread.title}"`,
@@ -924,24 +930,63 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // Serialize lane flushes per targetThreadId so concurrent completion wakes cannot race on wake counts.
+  const flushLaneWakes = Effect.fn("BotWatchReactor.flushLaneWakes")(function* (
+    targetThreadId: ThreadId,
+    flushToken: object,
+  ) {
+    yield* Effect.gen(function* () {
+      while (true) {
+        yield* Effect.sleep(COALESCE_WINDOW);
+        const batch = yield* Effect.sync(() => {
+          const queued = pendingLaneWakes.get(targetThreadId) ?? [];
+          pendingLaneWakes.delete(targetThreadId);
+          return queued;
+        });
+        if (batch.length > 0) {
+          yield* processLaneWakeBatch(targetThreadId, batch).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("Bot supervision lane flush failed", {
+                    targetThreadId,
+                    cause,
+                  }),
+            ),
+          );
+        }
+        const hasMore = yield* Effect.sync(() => {
+          const queued = pendingLaneWakes.get(targetThreadId);
+          if (queued !== undefined && queued.length > 0) {
+            return true;
+          }
+          if (laneFlushTokens.get(targetThreadId) === flushToken) {
+            laneFlushTokens.delete(targetThreadId);
+          }
+          return false;
+        });
+        if (!hasMore) break;
+      }
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (laneFlushTokens.get(targetThreadId) === flushToken) {
+            laneFlushTokens.delete(targetThreadId);
+          }
+        }),
+      ),
+    );
+  });
+
   const scheduleLaneWake = Effect.fnUntraced(function* (item: PendingLaneItem, scope: Scope.Scope) {
     const targetThreadId = item.thread.id;
     const queued = pendingLaneWakes.get(targetThreadId) ?? [];
     queued.push(item);
     pendingLaneWakes.set(targetThreadId, queued);
-    if (laneFlushScheduled.has(targetThreadId)) return;
-    laneFlushScheduled.add(targetThreadId);
-    yield* flushLaneWakes(targetThreadId).pipe(
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.interrupt
-          : Effect.logWarning("Bot supervision lane flush failed", {
-              targetThreadId,
-              cause,
-            }),
-      ),
-      Effect.forkIn(scope),
-    );
+    if (laneFlushTokens.has(targetThreadId)) return;
+    const flushToken = {};
+    laneFlushTokens.set(targetThreadId, flushToken);
+    yield* flushLaneWakes(targetThreadId, flushToken).pipe(Effect.forkIn(scope));
   });
 
   const queueRouterWake = Effect.fnUntraced(function* (item: PendingWakeItem, scope: Scope.Scope) {
@@ -1000,12 +1045,15 @@ const make = Effect.gen(function* () {
       return;
     }
     if (event.type === "thread.input_resolved") {
-      failureWakeCounts.delete(event.threadId);
-      resetLaneCompletionWakeCount(event.threadId);
+      const targetThreadId = isBotLaneThreadId(event.threadId)
+        ? (botLaneTargetThreadId(event.threadId) ?? event.threadId)
+        : event.threadId;
+      failureWakeCounts.delete(targetThreadId);
+      resetLaneCompletionWakeCount(targetThreadId);
       if (Option.isSome(laneService)) {
         yield* laneService.value
           .resolveInboxItems({
-            targetThreadId: event.threadId,
+            targetThreadId,
             requestId: event.requestId,
             kinds: ["approval", "user_input"],
           })
@@ -1416,11 +1464,7 @@ const make = Effect.gen(function* () {
           yield* laneService.value
             .resolveInboxItems({
               targetThreadId,
-              kinds: ["watchdog_confirmation"],
-              dedupeKeyPrefixes: [
-                `${String(targetThreadId)}\0lane_blocker\0`,
-                `${String(targetThreadId)}\0lane_cycle_limit\0`,
-              ],
+              kinds: ["lane_attention"],
             })
             .pipe(Effect.ignore);
         }
@@ -1436,12 +1480,20 @@ const make = Effect.gen(function* () {
       return;
     }
 
-    failureWakeCounts.delete(event.threadId);
+    const targetThreadId = isBotLaneThreadId(event.threadId)
+      ? (botLaneTargetThreadId(event.threadId) ?? event.threadId)
+      : event.threadId;
+    failureWakeCounts.delete(targetThreadId);
     if (!event.payload.streaming && event.payload.notification === undefined) {
-      const targetThreadId = isBotLaneThreadId(event.threadId)
-        ? (botLaneTargetThreadId(event.threadId) ?? event.threadId)
-        : event.threadId;
       resetLaneCompletionWakeCount(targetThreadId);
+      if (Option.isSome(laneService)) {
+        yield* laneService.value
+          .resolveInboxItems({
+            targetThreadId,
+            kinds: ["lane_attention"],
+          })
+          .pipe(Effect.ignore);
+      }
     }
 
     // A human message in a supervision lane stays in that lane; the router is not woken.

@@ -978,7 +978,10 @@ const make = Effect.gen(function* () {
         service: "requirements",
         kind: "mep_tracker_issue",
         canonicalKey: meituanCacheKey,
-        ttlMs: MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_NON_TERMINAL_TTL_MS,
+        ttlMs: (entry) =>
+          entry.state === "closed" || entry.state === "done"
+            ? MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_DONE_TTL_MS
+            : MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_NON_TERMINAL_TTL_MS,
       });
       if (Option.isSome(cached)) {
         const decoded = yield* decodeIssueDetail(cached.value.payloadJson).pipe(Effect.option);
@@ -1022,20 +1025,19 @@ const make = Effect.gen(function* () {
             ),
           );
     if (isMeituan && Option.isSome(meituanCache)) {
-      const isTerminal =
-        detail.state.boardCategory === "done" || detail.state.category === "closed";
+      const isClosed = detail.state.boardCategory === "done" || detail.state.category === "closed";
       const encoded = yield* encodeIssueDetail(detail).pipe(Effect.option);
       if (Option.isSome(encoded)) {
         yield* meituanCache.value.put({
           service: "requirements",
           kind: "mep_tracker_issue",
           canonicalKey: meituanCacheKey,
-          state: detail.state.category,
-          isTerminal,
+          state: isClosed ? "closed" : detail.state.category,
+          isTerminal: false,
           payloadJson: encoded.value,
         });
       }
-      if (input.refresh === true || !isTerminal) {
+      if (input.refresh === true || !isClosed) {
         yield* meituanCache.value.invalidate([
           {
             kind: "mep_issue",

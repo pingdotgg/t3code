@@ -1698,21 +1698,52 @@ describe("IssueService Meituan tracker cache", () => {
     return { layer, calls };
   };
 
-  it.effect("short-circuits terminal Meituan tracker issues from SQLite across days", () => {
-    const detail: TrackerIssueDetail = {
-      ...issue("1"),
-      state: { category: "closed", name: "closed" },
-    };
-    const test = makeCachedService({ detail: () => detail });
-    return Effect.gen(function* () {
-      const service = yield* IssueService.IssueService;
-      expect((yield* service.detail(reference)).key).toBe("1");
-      expect(test.calls.reads).toBe(1);
-      yield* TestClock.adjust("10 days");
-      expect((yield* service.detail(reference)).key).toBe("1");
-      expect(test.calls.reads).toBe(1);
-    }).pipe(Effect.provide(test.layer), Effect.scoped);
-  });
+  it.effect(
+    "caches closed Meituan tracker issues for 10 minutes, ignores legacy is_terminal=1, and detects reopens",
+    () => {
+      let detail: TrackerIssueDetail = {
+        ...issue("1"),
+        state: { category: "closed", name: "closed", boardCategory: "done" },
+      };
+      const test = makeCachedService({ detail: () => detail });
+      return Effect.gen(function* () {
+        const service = yield* IssueService.IssueService;
+        const cache = yield* MeituanExternalStatusCache.MeituanExternalStatusCache;
+        expect((yield* service.detail(reference)).state.category).toBe("closed");
+        expect(test.calls.reads).toBe(1);
+
+        yield* TestClock.adjust(MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_DONE_TTL_MS - 1);
+        expect((yield* service.detail(reference)).state.category).toBe("closed");
+        expect(test.calls.reads).toBe(1);
+
+        detail = issue("1");
+        yield* TestClock.adjust(1);
+        expect((yield* service.detail(reference)).state.category).toBe("open");
+        expect(test.calls.reads).toBe(2);
+
+        const canonicalKey = MeituanExternalStatusCache.meituanMepTrackerIssueCacheKey({
+          scope: "123",
+          id: "1",
+        });
+        yield* cache.put({
+          service: "requirements",
+          kind: "mep_tracker_issue",
+          canonicalKey,
+          state: "closed",
+          isTerminal: true,
+          payloadJson: JSON.stringify({
+            ...(yield* service.detail(reference)),
+            state: { category: "closed", name: "closed", boardCategory: "done" },
+          }),
+        });
+        expect((yield* service.detail(reference)).state.category).toBe("closed");
+        expect(test.calls.reads).toBe(2);
+        yield* TestClock.adjust(MeituanExternalStatusCache.MEITUAN_MEP_ISSUE_DONE_TTL_MS);
+        expect((yield* service.detail(reference)).state.category).toBe("open");
+        expect(test.calls.reads).toBe(3);
+      }).pipe(Effect.provide(test.layer), Effect.scoped);
+    },
+  );
 
   it.effect("expires non-terminal Meituan tracker issues after 45 seconds", () => {
     const detail = issue("1");

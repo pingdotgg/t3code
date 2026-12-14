@@ -76,6 +76,7 @@ const make = Effect.gen(function* () {
         readonly threadId: string;
         readonly tabId: string;
         readonly done: Deferred.Deferred<void>;
+        readonly cleanedUp: Deferred.Deferred<void>;
       }
     | undefined;
 
@@ -108,12 +109,14 @@ const make = Effect.gen(function* () {
   const mutate = Effect.fn("MeituanOidcLoginService.mutate")(
     function* (input: MeituanOidcMutation, sessionId: string) {
       if (input.action === "cancel") {
+        const session = activeSession;
         if (
-          activeSession &&
-          activeSession.threadId === input.threadId &&
-          activeSession.sessionId === sessionId
+          session &&
+          (input.threadId === undefined ||
+            (session.threadId === input.threadId && session.sessionId === sessionId))
         ) {
-          yield* Deferred.succeed(activeSession.done, undefined);
+          yield* Deferred.succeed(session.done, undefined);
+          yield* Deferred.await(session.cleanedUp);
         }
         return null;
       }
@@ -155,11 +158,13 @@ const make = Effect.gen(function* () {
           Effect.onError(() => Scope.close(child, Exit.void)),
         );
       const done = yield* Deferred.make<void>();
+      const cleanedUp = yield* Deferred.make<void>();
       const session = {
         sessionId,
         threadId: tab.threadId,
         tabId: tab.tabId,
         done,
+        cleanedUp,
       };
       activeSession = session;
       const before = yield* readDiskStatus();
@@ -188,7 +193,7 @@ const make = Effect.gen(function* () {
             if (activeSession === session) activeSession = undefined;
             yield* Scope.close(child, Exit.void);
             yield* syncStatusFromDisk();
-          }),
+          }).pipe(Effect.ensuring(Deferred.succeed(cleanedUp, undefined))),
         ),
         Effect.ignoreCause({ log: true }),
         Effect.forkIn(scope),

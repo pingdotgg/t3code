@@ -6779,6 +6779,7 @@ const zhCN: Readonly<Record<string, string>> = {
     "未授权 · 一次登录后自动续期，用于 MCM 与本地 CatPaw / FRIDAY 额度查询",
   "Not authenticated · Sign in from Web or Desktop": "未授权 · 请在 Web 或桌面端完成 OIDC 授权登录",
   "Could not start Meituan OIDC sign-in.": "无法启动美团 OIDC 授权登录。",
+  "Could not cancel Meituan OIDC sign-in.": "无法取消美团 OIDC 授权登录。",
   "Verifying...": "校验中…",
 };
 

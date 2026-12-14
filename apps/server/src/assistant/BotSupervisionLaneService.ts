@@ -1371,14 +1371,10 @@ const make = Effect.gen(function* () {
       }
       rememberLaneEscalation(dedupeBase, token);
       if (input.kind === "milestone_ready") {
-        // A verified milestone supersedes stale blocker/cycle-limit cards for this target.
+        // A verified milestone supersedes stale lane-attention cards for this target.
         yield* resolveInboxItems({
           targetThreadId,
-          kinds: ["watchdog_confirmation"],
-          dedupeKeyPrefixes: [
-            `${String(targetThreadId)}\0lane_blocker\0`,
-            `${String(targetThreadId)}\0lane_cycle_limit\0`,
-          ],
+          kinds: ["lane_attention"],
         });
         yield* recordEscalation({
           kind: "milestone_ready",
@@ -1395,7 +1391,7 @@ const make = Effect.gen(function* () {
         });
       } else {
         yield* recordEscalation({
-          kind: "watchdog_confirmation",
+          kind: "lane_attention",
           targetThreadId,
           targetTitle: targetShell.title,
           summary: summaryText,

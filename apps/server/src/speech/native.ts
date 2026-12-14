@@ -33,6 +33,7 @@ const resetAsr = () => {
 const newAudio = (filterSilence) => createSpeechAudio({
   frameSamples: 512, filterSilence, nativeStreaming,
   longForm: model.supports("long_form"), maxAudioMs: model.capabilities.maxAudioMs,
+  maxReplaySamples: filterSilence ? 16_000 * 5 * 60 : 0,
 });
 const openAsr = async () => {
   if (nativeStreaming) {
@@ -127,22 +128,34 @@ const feed = async (pcm, final = false) => {
       }
     } else {
       const count = final ? Math.ceil(audio.samples() / 512) : Math.floor(audio.samples() / 512);
-      audio.score(scored, new Array(count - scored).fill(1));
-      scored = count;
+      if (count > scored) {
+        audio.score(scored, new Array(count - scored).fill(1));
+        scored = count;
+      }
     }
   } catch {
-    // Replay on optional VAD failure, including audio it had withheld; ASR errors stay separate.
-    const raw = audio.audio();
+    // Replay on optional VAD failure while full audio is retained; after pruning, continue without losing transcript.
     useVad = false;
     warnVad();
-    resetAsr();
-    texts = [];
-    heardAudio = false;
-    audio = newAudio(false);
-    audio.append(raw);
-    scored = final ? Math.ceil(raw.length / 512) : Math.floor(raw.length / 512);
-    audio.score(0, new Array(scored).fill(1));
-    await openAsr();
+    if (audio.canReplayAll()) {
+      const raw = audio.audio();
+      resetAsr();
+      texts = [];
+      heardAudio = false;
+      audio = newAudio(false);
+      audio.append(raw);
+      scored = final ? Math.ceil(raw.length / 512) : Math.floor(raw.length / 512);
+      if (scored > 0) audio.score(0, new Array(scored).fill(1));
+      await openAsr();
+    } else {
+      audio.disableSilenceFilter();
+      scored = audio.scoredFrames();
+      const count = final ? Math.ceil(audio.samples() / 512) : Math.floor(audio.samples() / 512);
+      if (count > scored) {
+        audio.score(scored, new Array(count - scored).fill(1));
+        scored = count;
+      }
+    }
   }
   return await decode(final);
 };

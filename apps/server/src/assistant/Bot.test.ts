@@ -6522,6 +6522,7 @@ function makeLaneMock(input: {
   readonly botThreadId: ThreadId;
   /** Set to false to simulate a lane that cannot accept a dispatch. Defaults to delivering. */
   readonly dispatchSucceedsRef?: Ref.Ref<boolean> | undefined;
+  readonly dispatchDiesRef?: Ref.Ref<boolean> | undefined;
   readonly dispatchGate?:
     | {
         readonly enabled: Ref.Ref<boolean>;
@@ -6542,6 +6543,9 @@ function makeLaneMock(input: {
         if (input.dispatchGate !== undefined && (yield* Ref.get(input.dispatchGate.enabled))) {
           yield* Deferred.succeed(input.dispatchGate.started, undefined);
           yield* Deferred.await(input.dispatchGate.release);
+        }
+        if (input.dispatchDiesRef !== undefined && (yield* Ref.get(input.dispatchDiesRef))) {
+          return yield* Effect.die(new Error("simulated lane dispatch failure"));
         }
         yield* Ref.update(input.bypassRef, (count) => count + 1);
         yield* Ref.update(input.dispatchesRef, (items) => [...items, dispatch]);
@@ -7481,6 +7485,14 @@ describe("BotSupervisionLaneService", () => {
 
         yield* Effect.gen(function* () {
           const lane = yield* BotSupervisionLaneService.BotSupervisionLaneService;
+          yield* lane.recordEscalation({
+            kind: "lane_attention",
+            targetThreadId: target,
+            targetTitle: "Fix CI",
+            summary: "Supervision lane unavailable",
+            detail: "The lane dispatch failed; events were forwarded to the global Bot router.",
+            dedupeKey: `${String(target)}\0lane_dispatch_failed\0m1`,
+          });
           const milestone = yield* lane.escalateFromLane({
             laneThreadId,
             kind: "milestone_ready",
@@ -7513,6 +7525,10 @@ describe("BotSupervisionLaneService", () => {
           assert.equal(milestones[0]?.targetThreadId, target);
           assert.equal(milestones[0]?.targetTitle, "Fix CI");
           assert.equal(milestones[0]?.detail, "run:escalate-1");
+          assert.lengthOf(
+            overview.inboxItems.filter((item) => item.kind === "lane_attention"),
+            0,
+          );
 
           const duplicate = yield* lane.escalateFromLane({
             laneThreadId,
@@ -7575,9 +7591,7 @@ describe("BotSupervisionLaneService", () => {
             assert.equal(blockerWake.notification?.outcome, "failed");
           }
           overview = yield* lane.getRouterOverview();
-          const blockers = overview.inboxItems.filter(
-            (item) => item.kind === "watchdog_confirmation",
-          );
+          const blockers = overview.inboxItems.filter((item) => item.kind === "lane_attention");
           assert.lengthOf(blockers, 1);
           assert.equal(blockers[0]?.targetThreadId, target);
           assert.equal(blockers[0]?.detail, "Pushing to main requires confirmation");
@@ -7802,7 +7816,7 @@ describe("BotSupervisionLaneService", () => {
       yield* Effect.gen(function* () {
         const lane = yield* BotSupervisionLaneService.BotSupervisionLaneService;
         yield* lane.recordEscalation({
-          kind: "watchdog_confirmation",
+          kind: "lane_attention",
           targetThreadId: target,
           targetTitle: "Fix",
           summary: "Cycle limit card",
@@ -7864,7 +7878,7 @@ describe("BotSupervisionLaneService", () => {
         yield* Effect.gen(function* () {
           const lane = yield* BotSupervisionLaneService.BotSupervisionLaneService;
           yield* lane.recordEscalation({
-            kind: "watchdog_confirmation",
+            kind: "lane_attention",
             targetThreadId: target,
             targetTitle: "Fix",
             summary: "Blocker card",
@@ -7872,7 +7886,7 @@ describe("BotSupervisionLaneService", () => {
             dedupeKey: `${String(target)}\0lane_blocker\0run:b`,
           });
           yield* lane.recordEscalation({
-            kind: "watchdog_confirmation",
+            kind: "lane_attention",
             targetThreadId: target,
             targetTitle: "Fix",
             summary: "Cycle card",
@@ -7897,17 +7911,32 @@ describe("BotSupervisionLaneService", () => {
             excludeDedupeKeyPrefixes: exclude,
           });
           let overview = yield* lane.getRouterOverview();
-          let cards = overview.inboxItems.filter((item) => item.kind === "watchdog_confirmation");
+          assert.equal(
+            overview.inboxItems.filter((item) => item.kind === "watchdog_confirmation").length,
+            0,
+          );
+          let cards = overview.inboxItems.filter((item) => item.kind === "lane_attention");
           assert.deepEqual(cards.map((item) => item.summary).toSorted(), [
             "Blocker card",
             "Cycle card",
           ]);
           yield* lane.resolveInboxItems({
             targetThreadId: target,
-            kinds: ["watchdog_circuit_open", "watchdog_confirmation"],
+            kinds: ["watchdog_circuit_open", "watchdog_confirmation", "lane_attention"],
+            excludeDedupeKeyPrefixes: exclude,
           });
           overview = yield* lane.getRouterOverview();
-          cards = overview.inboxItems.filter((item) => item.kind === "watchdog_confirmation");
+          cards = overview.inboxItems.filter((item) => item.kind === "lane_attention");
+          assert.deepEqual(cards.map((item) => item.summary).toSorted(), [
+            "Blocker card",
+            "Cycle card",
+          ]);
+          yield* lane.resolveInboxItems({
+            targetThreadId: target,
+            kinds: ["lane_attention"],
+          });
+          overview = yield* lane.getRouterOverview();
+          cards = overview.inboxItems.filter((item) => item.kind === "lane_attention");
           assert.equal(cards.length, 0);
         }).pipe(Effect.provide(fixture.layer));
       }).pipe(Effect.provide(NodeServices.layer)),
@@ -8211,11 +8240,32 @@ describe("BotWatchReactor supervision routing", () => {
             kind: "approval",
             resolution: "resolved",
           });
+          const laneApprovalRequestId = RuntimeRequestId.make("req:lane-approval");
+          yield* hub.publish({
+            id: nextId(),
+            type: "thread.input_resolved",
+            occurredAt: NOW_ISO,
+            projectId,
+            threadId: botLaneThreadIdFor(workerThreadId),
+            parentThreadId: null,
+            actor: { type: "user" },
+            isSubagentChild: false,
+            requestId: laneApprovalRequestId,
+            kind: "approval",
+            resolution: "resolved",
+          });
           yield* TestClock.adjust(0);
           const resolutions = yield* Ref.get(resolvedRef);
-          assert.equal(resolutions.length, 1);
-          assert.equal(resolutions[0]?.requestId, approvalRequestId);
-          assert.deepEqual(resolutions[0]?.kinds, ["approval", "user_input"]);
+          const approvalResolution = resolutions.find(
+            (entry) => entry.requestId === approvalRequestId,
+          );
+          assert.equal(approvalResolution?.targetThreadId, workerThreadId);
+          assert.deepEqual(approvalResolution?.kinds, ["approval", "user_input"]);
+          const laneApprovalResolution = resolutions.find(
+            (entry) => entry.requestId === laneApprovalRequestId,
+          );
+          assert.equal(laneApprovalResolution?.targetThreadId, workerThreadId);
+          assert.deepEqual(laneApprovalResolution?.kinds, ["approval", "user_input"]);
 
           const lane = yield* BotSupervisionLaneService.BotSupervisionLaneService;
           const overview = yield* lane.getRouterOverview();
@@ -9703,8 +9753,7 @@ describe("BotWatchReactor supervision lane policy", () => {
           const escalations = yield* Ref.get(escalationsRef);
           assert.isTrue(
             escalations.some(
-              (entry) =>
-                entry.kind === "watchdog_confirmation" && entry.targetThreadId === workerThreadId,
+              (entry) => entry.kind === "lane_attention" && entry.targetThreadId === workerThreadId,
             ),
           );
         }).pipe(Effect.provide(harness.layer));
@@ -9725,13 +9774,14 @@ describe("BotWatchReactor supervision lane policy", () => {
         const escalationsRef = yield* Ref.make<
           ReadonlyArray<BotSupervisionLaneService.BotSupervisionRecordEscalationInput>
         >([]);
+        const resolvedRef = yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionResolveInboxInput>
+        >([]);
         const laneServiceLayer = makeLaneMock({
           bypassRef: yield* Ref.make(0),
           dispatchesRef,
           escalationsRef,
-          resolvedRef: yield* Ref.make<
-            ReadonlyArray<BotSupervisionLaneService.BotSupervisionResolveInboxInput>
-          >([]),
+          resolvedRef,
           botThreadId,
         });
         const watchdogLayer = Layer.succeed(
@@ -9841,17 +9891,19 @@ describe("BotWatchReactor supervision lane policy", () => {
         const escalationsRef = yield* Ref.make<
           ReadonlyArray<BotSupervisionLaneService.BotSupervisionRecordEscalationInput>
         >([]);
+        const resolvedRef = yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionResolveInboxInput>
+        >([]);
+        const dispatchSucceedsRef = yield* Ref.make(false);
         const laneServiceLayer = makeLaneMock({
           bypassRef: yield* Ref.make(0),
           dispatchesRef: yield* Ref.make<
             ReadonlyArray<BotSupervisionLaneService.BotSupervisionLaneDispatchInput>
           >([]),
           escalationsRef,
-          resolvedRef: yield* Ref.make<
-            ReadonlyArray<BotSupervisionLaneService.BotSupervisionResolveInboxInput>
-          >([]),
+          resolvedRef,
           botThreadId,
-          dispatchSucceedsRef: yield* Ref.make(false),
+          dispatchSucceedsRef,
         });
         const harness = yield* makeReactorRoutingHarness({
           settings: {
@@ -9893,7 +9945,7 @@ describe("BotWatchReactor supervision lane policy", () => {
           assert.isTrue(
             escalations.some(
               (entry) =>
-                entry.kind === "watchdog_confirmation" &&
+                entry.kind === "lane_attention" &&
                 entry.targetThreadId === workerThreadId &&
                 entry.detail ===
                   "The lane dispatch failed; events were forwarded to the global Bot router.",
@@ -9906,6 +9958,34 @@ describe("BotWatchReactor supervision lane policy", () => {
                 entry.targetThreadId === workerThreadId &&
                 entry.detail === "run:lane-fail" &&
                 entry.dedupeKey === `${String(workerThreadId)}\0milestone_ready`,
+            ),
+          );
+
+          // When the lane recovers on a subsequent dispatch, stale lane_dispatch_failed cards resolve.
+          yield* Ref.set(dispatchSucceedsRef, true);
+          yield* hub.publish({
+            id: MilestoneId.make("milestone:lane-recover"),
+            occurredAt: NOW_ISO,
+            projectId,
+            threadId: workerThreadId,
+            parentThreadId: null,
+            actor: { type: "agent" },
+            isSubagentChild: false,
+            type: "thread.run_settled",
+            runId: RunId.make("run:lane-recover"),
+            outcome: "completed",
+          } as MilestoneEvent);
+          yield* TestClock.adjust(0);
+          yield* TestClock.adjust("2 seconds");
+          const resolutions = yield* Ref.get(resolvedRef);
+          assert.isTrue(
+            resolutions.some(
+              (entry) =>
+                entry.targetThreadId === workerThreadId &&
+                entry.kinds?.includes("lane_attention") === true &&
+                entry.dedupeKeyPrefixes?.includes(
+                  `${String(workerThreadId)}\0lane_dispatch_failed\0`,
+                ) === true,
             ),
           );
         }).pipe(Effect.provide(harness.layer));
@@ -9926,13 +10006,14 @@ describe("BotWatchReactor supervision lane policy", () => {
         const escalationsRef = yield* Ref.make<
           ReadonlyArray<BotSupervisionLaneService.BotSupervisionRecordEscalationInput>
         >([]);
+        const resolvedRef = yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionResolveInboxInput>
+        >([]);
         const laneServiceLayer = makeLaneMock({
           bypassRef: yield* Ref.make(0),
           dispatchesRef,
           escalationsRef,
-          resolvedRef: yield* Ref.make<
-            ReadonlyArray<BotSupervisionLaneService.BotSupervisionResolveInboxInput>
-          >([]),
+          resolvedRef,
           botThreadId,
         });
         const harness = yield* makeReactorRoutingHarness({
@@ -9981,7 +10062,7 @@ describe("BotWatchReactor supervision lane policy", () => {
           assert.equal((yield* Ref.get(dispatchesRef)).length, 4);
           let escalations = yield* Ref.get(escalationsRef);
           assert.lengthOf(escalations, 1);
-          assert.equal(escalations[0]?.kind, "watchdog_confirmation");
+          assert.equal(escalations[0]?.kind, "lane_attention");
           assert.include(escalations[0]?.summary ?? "", "Supervision lane cycle limit reached");
           assert.equal(escalations[0]?.detail, "run:cycle-5");
           assert.equal(
@@ -10001,7 +10082,8 @@ describe("BotWatchReactor supervision lane policy", () => {
           escalations = yield* Ref.get(escalationsRef);
           assert.lengthOf(escalations, 1);
 
-          // A human message on the target thread resets the cycle counter.
+          // A human message on the target thread resolves lane_attention cards and resets the cycle counter.
+          const resolvedBeforeTargetHuman = (yield* Ref.get(resolvedRef)).length;
           yield* Queue.offer(
             harness.domainEvents,
             makeUserMessageEvent({
@@ -10011,12 +10093,19 @@ describe("BotWatchReactor supervision lane policy", () => {
             }),
           );
           yield* TestClock.adjust(0);
+          const targetHumanResolutions = (yield* Ref.get(resolvedRef)).slice(
+            resolvedBeforeTargetHuman,
+          );
+          assert.deepEqual(targetHumanResolutions, [
+            { targetThreadId: workerThreadId, kinds: ["lane_attention"] },
+          ]);
           yield* publishCompleted("run:cycle-7");
           yield* TestClock.adjust(0);
           yield* TestClock.adjust("2 seconds");
           assert.equal((yield* Ref.get(dispatchesRef)).length, 5);
 
-          // Reaching the limit again and having a human message in the lane itself also resets it.
+          // Reaching the limit again and having a human message in the lane itself also resolves
+          // lane_attention cards and resets the cycle counter.
           for (let index = 8; index <= 10; index += 1) {
             yield* publishCompleted(`run:cycle-${index}`);
             yield* TestClock.adjust(0);
@@ -10030,6 +10119,7 @@ describe("BotWatchReactor supervision lane policy", () => {
           wake = yield* Queue.take(harness.wakes);
           assert.include(wake.text, "Supervision lane cycle limit reached");
           assert.lengthOf(yield* Ref.get(escalationsRef), 2);
+          const resolvedBeforeLaneHuman = (yield* Ref.get(resolvedRef)).length;
           yield* Queue.offer(
             harness.domainEvents,
             makeUserMessageEvent({
@@ -10039,6 +10129,10 @@ describe("BotWatchReactor supervision lane policy", () => {
             }),
           );
           yield* TestClock.adjust(0);
+          const laneHumanResolutions = (yield* Ref.get(resolvedRef)).slice(resolvedBeforeLaneHuman);
+          assert.deepEqual(laneHumanResolutions, [
+            { targetThreadId: workerThreadId, kinds: ["lane_attention"] },
+          ]);
           yield* publishCompleted("run:cycle-12");
           yield* TestClock.adjust(0);
           yield* TestClock.adjust("2 seconds");
@@ -10151,6 +10245,115 @@ describe("BotWatchReactor supervision lane policy", () => {
   );
 
   it.effect(
+    "serializes lane flushes per thread so concurrent completion wakes still trigger lane_cycle_limit with lane_attention",
+    () =>
+      Effect.gen(function* () {
+        const botThreadId = ThreadId.make("bot:router-serialized-cycle");
+        const workerThreadId = ThreadId.make("thread:worker-serialized-cycle");
+        const projectId = ProjectId.make("project:app");
+        const dispatchesRef = yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionLaneDispatchInput>
+        >([]);
+        const escalationsRef = yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionRecordEscalationInput>
+        >([]);
+        const resolvedRef = yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionResolveInboxInput>
+        >([]);
+        const gateEnabled = yield* Ref.make(false);
+        const gateStarted = yield* Deferred.make<void>();
+        const gateRelease = yield* Deferred.make<void>();
+        const laneServiceLayer = makeLaneMock({
+          bypassRef: yield* Ref.make(0),
+          dispatchesRef,
+          escalationsRef,
+          resolvedRef,
+          botThreadId,
+          dispatchGate: { enabled: gateEnabled, started: gateStarted, release: gateRelease },
+        });
+        const harness = yield* makeReactorRoutingHarness({
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            botEnabled: true,
+            botThreadId,
+            botGlobalSupervision: true,
+          },
+          shells: [
+            makeThreadShell({ id: botThreadId, projectId, title: "Router" }),
+            makeThreadShell({ id: workerThreadId, projectId, title: "Fix CI" }),
+          ],
+          laneServiceLayer,
+        });
+
+        yield* Effect.gen(function* () {
+          const hub = yield* MilestoneHub.MilestoneHub;
+          const reactor = yield* BotWatchReactor.BotWatchReactor;
+          yield* reactor.start();
+          const advance = Effect.gen(function* () {
+            yield* TestClock.adjust(0);
+            yield* TestClock.adjust("2 seconds");
+          });
+          const publishCompleted = (runId: string) =>
+            hub.publish({
+              id: MilestoneId.make(`milestone:${runId}`),
+              occurredAt: NOW_ISO,
+              projectId,
+              threadId: workerThreadId,
+              parentThreadId: null,
+              actor: { type: "agent" },
+              isSubagentChild: false,
+              type: "thread.run_settled",
+              runId: RunId.make(runId),
+              outcome: "completed",
+            } as MilestoneEvent);
+
+          for (let index = 1; index <= 3; index += 1) {
+            yield* publishCompleted(`run:serialized-${index}`);
+            yield* advance;
+          }
+          assert.equal((yield* Ref.get(dispatchesRef)).length, 3);
+
+          yield* Ref.set(gateEnabled, true);
+          yield* publishCompleted("run:serialized-4");
+          yield* advance;
+          yield* Deferred.await(gateStarted);
+
+          // Arrival of run 5 while run 4's dispatchToLane is still suspended must serialize behind
+          // run 4 rather than starting an overlapping flush that skips the cycle limit check.
+          yield* publishCompleted("run:serialized-5");
+          yield* advance;
+          assert.equal((yield* Ref.get(dispatchesRef)).length, 3);
+          assert.lengthOf(yield* Ref.get(escalationsRef), 0);
+
+          yield* Ref.set(gateEnabled, false);
+          yield* Deferred.succeed(gateRelease, undefined);
+          yield* TestClock.adjust(0);
+          assert.equal((yield* Ref.get(dispatchesRef)).length, 4);
+
+          yield* advance;
+          assert.equal((yield* Ref.get(dispatchesRef)).length, 4);
+          const escalations = yield* Ref.get(escalationsRef);
+          assert.lengthOf(escalations, 1);
+          assert.equal(escalations[0]?.kind, "lane_attention");
+          assert.equal(
+            escalations[0]?.dedupeKey,
+            `${String(workerThreadId)}\0lane_cycle_limit\0run:serialized-5`,
+          );
+          const wake = yield* Queue.take(harness.wakes);
+          assert.equal(wake.threadId, botThreadId);
+          assert.include(wake.text, "Supervision lane cycle limit reached");
+
+          // Subsequent completion wakes stay suppressed until reset.
+          yield* publishCompleted("run:serialized-6");
+          yield* advance;
+          assert.equal((yield* Ref.get(dispatchesRef)).length, 4);
+          assert.lengthOf(yield* Ref.get(escalationsRef), 1);
+          assert.equal(yield* Queue.size(harness.wakes), 0);
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
     "clears lane blocker cards and resets completion wakes only for main router instructions",
     () =>
       Effect.gen(function* () {
@@ -10219,6 +10422,7 @@ describe("BotWatchReactor supervision lane policy", () => {
           yield* Queue.take(harness.wakes);
 
           // A lane-thread message must not clear router cards or reset the cycle counter.
+          const resolvedBeforeLaneMsg = (yield* Ref.get(resolvedRef)).length;
           yield* Queue.offer(
             harness.domainEvents,
             makeUserMessageEvent({
@@ -10233,10 +10437,10 @@ describe("BotWatchReactor supervision lane policy", () => {
           yield* publishCompleted("run:router-clear-6");
           yield* advance;
           assert.equal((yield* Ref.get(dispatchesRef)).length, 4);
-          assert.lengthOf(yield* Ref.get(resolvedRef), 0);
+          assert.lengthOf(yield* Ref.get(resolvedRef), resolvedBeforeLaneMsg);
           assert.lengthOf(yield* Ref.get(escalationsRef), 1);
 
-          // A main router instruction clears stale cards and resets the completion counter.
+          // A main router instruction clears all lane_attention cards and resets the completion counter.
           yield* Queue.offer(
             harness.domainEvents,
             makeUserMessageEvent({
@@ -10249,13 +10453,11 @@ describe("BotWatchReactor supervision lane policy", () => {
           );
           yield* TestClock.adjust(0);
           const resolutions = yield* Ref.get(resolvedRef);
-          assert.lengthOf(resolutions, 1);
-          assert.equal(resolutions[0]?.targetThreadId, workerThreadId);
-          assert.deepEqual(resolutions[0]?.kinds, ["watchdog_confirmation"]);
-          assert.deepEqual(resolutions[0]?.dedupeKeyPrefixes, [
-            `${String(workerThreadId)}\0lane_blocker\0`,
-            `${String(workerThreadId)}\0lane_cycle_limit\0`,
-          ]);
+          assert.lengthOf(resolutions, resolvedBeforeLaneMsg + 1);
+          const routerResolution = resolutions.at(-1);
+          assert.equal(routerResolution?.targetThreadId, workerThreadId);
+          assert.deepEqual(routerResolution?.kinds, ["lane_attention"]);
+          assert.isUndefined(routerResolution?.dedupeKeyPrefixes);
 
           yield* publishCompleted("run:router-clear-7");
           yield* advance;
@@ -10263,6 +10465,90 @@ describe("BotWatchReactor supervision lane policy", () => {
           assert.lengthOf(yield* Ref.get(escalationsRef), 1);
         }).pipe(Effect.provide(harness.layer));
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps draining pendingLaneWakes when an earlier processLaneWakeBatch fails", () =>
+    Effect.gen(function* () {
+      const botThreadId = ThreadId.make("bot:router-batch-fail-drain");
+      const workerThreadId = ThreadId.make("thread:worker-batch-fail-drain");
+      const projectId = ProjectId.make("project:app");
+      const dispatchesRef = yield* Ref.make<
+        ReadonlyArray<BotSupervisionLaneService.BotSupervisionLaneDispatchInput>
+      >([]);
+      const gateEnabled = yield* Ref.make(true);
+      const gateStarted = yield* Deferred.make<void>();
+      const gateRelease = yield* Deferred.make<void>();
+      const dispatchDiesRef = yield* Ref.make(true);
+      const laneServiceLayer = makeLaneMock({
+        bypassRef: yield* Ref.make(0),
+        dispatchesRef,
+        escalationsRef: yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionRecordEscalationInput>
+        >([]),
+        resolvedRef: yield* Ref.make<
+          ReadonlyArray<BotSupervisionLaneService.BotSupervisionResolveInboxInput>
+        >([]),
+        botThreadId,
+        dispatchDiesRef,
+        dispatchGate: { enabled: gateEnabled, started: gateStarted, release: gateRelease },
+      });
+      const harness = yield* makeReactorRoutingHarness({
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          botEnabled: true,
+          botThreadId,
+          botGlobalSupervision: true,
+        },
+        shells: [
+          makeThreadShell({ id: botThreadId, projectId, title: "Router" }),
+          makeThreadShell({ id: workerThreadId, projectId, title: "Fix CI" }),
+        ],
+        laneServiceLayer,
+      });
+
+      yield* Effect.gen(function* () {
+        const hub = yield* MilestoneHub.MilestoneHub;
+        const reactor = yield* BotWatchReactor.BotWatchReactor;
+        yield* reactor.start();
+        const advance = Effect.gen(function* () {
+          yield* TestClock.adjust(0);
+          yield* TestClock.adjust("2 seconds");
+        });
+        const publishCompleted = (runId: string) =>
+          hub.publish({
+            id: MilestoneId.make(`milestone:${runId}`),
+            occurredAt: NOW_ISO,
+            projectId,
+            threadId: workerThreadId,
+            parentThreadId: null,
+            actor: { type: "agent" },
+            isSubagentChild: false,
+            type: "thread.run_settled",
+            runId: RunId.make(runId),
+            outcome: "completed",
+          } as MilestoneEvent);
+
+        yield* publishCompleted("run:batch-fail-1");
+        yield* advance;
+        yield* Deferred.await(gateStarted);
+
+        // Queue a second item while batch 1 is in flight inside processLaneWakeBatch.
+        yield* publishCompleted("run:batch-recover-2");
+        yield* TestClock.adjust(0);
+
+        yield* Ref.set(gateEnabled, false);
+        yield* Deferred.succeed(gateRelease, undefined);
+        yield* TestClock.adjust(0);
+        assert.equal((yield* Ref.get(dispatchesRef)).length, 0);
+
+        // After batch 1 fails, the flush loop continues and drains batch 2.
+        yield* Ref.set(dispatchDiesRef, false);
+        yield* advance;
+        const dispatches = yield* Ref.get(dispatchesRef);
+        assert.lengthOf(dispatches, 1);
+        assert.equal(dispatches[0]?.completedRun?.runId, RunId.make("run:batch-recover-2"));
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("does not count failed lane dispatches toward the completion-wake cycle limit", () =>
@@ -10331,7 +10617,7 @@ describe("BotWatchReactor supervision lane policy", () => {
         assert.equal(
           escalations.filter(
             (entry) =>
-              entry.kind === "watchdog_confirmation" &&
+              entry.kind === "lane_attention" &&
               entry.summary.includes("Supervision lane unavailable"),
           ).length,
           5,

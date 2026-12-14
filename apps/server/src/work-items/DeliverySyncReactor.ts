@@ -195,7 +195,11 @@ export const layer = Layer.effect(
       let detail = yield* issues.read({
         ...target,
         includeTransitions: false,
-        ...(forceRefresh || delivery.reopenRequest !== undefined ? { forceRefresh: true } : {}),
+        ...(forceRefresh ||
+        delivery.reopenRequest !== undefined ||
+        delivery.syncedRevision !== undefined
+          ? { forceRefresh: true }
+          : {}),
       });
       if (delivery.reopenRequest) {
         if (delivery.reopenRequest.scopeRevision !== scope.revision) return false;

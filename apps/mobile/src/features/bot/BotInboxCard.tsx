@@ -12,6 +12,7 @@ import type { MobileBotInboxActions, MobileBotSettledReceipt } from "./useMobile
 const CARD_ACCENT: Readonly<Record<BotRouterInboxItem["kind"], string>> = {
   watchdog_circuit_open: "border-l-danger-foreground",
   watchdog_confirmation: "border-l-warning-foreground",
+  lane_attention: "border-l-warning-foreground",
   triage_proposal: "border-l-primary",
   delivery_attention: "border-l-primary",
   issue_create_confirm: "border-l-primary",
