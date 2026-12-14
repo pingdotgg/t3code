@@ -1154,6 +1154,7 @@ it.effect("ProviderSessionManagerV2 closes every live session for a provider ins
 it.effect("an update waits for a busy shared runtime to close before replacing its tools", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
+    const backgroundWork = yield* Ref.make(false);
     const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
@@ -1199,11 +1200,20 @@ it.effect("an update waits for a busy shared runtime to close before replacing i
       yield* replacement.resumeThread({ providerThread });
       assert.equal((yield* Ref.get(state)).resumeCount, 2);
       assert.equal((yield* Ref.get(state)).openCount, 2);
+
+      // A timer that found background work must still wake for a later update.
+      yield* Ref.set(backgroundWork, true);
+      yield* TestClock.adjust("1 minute");
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+      yield* Ref.set(backgroundWork, false);
+      yield* gate.update([modelSelection.instanceId], Effect.void);
+      assert.equal((yield* Ref.get(state)).closeCount, 2);
     }).pipe(
       Effect.provide(
         layerTest({
           state,
           idleTimeoutMs: 60_000,
+          hasPendingBackgroundWork: Ref.get(backgroundWork),
           installationGateLayer: Layer.succeed(
             ProviderInstallationGate.ProviderInstallationGate,
             gate,

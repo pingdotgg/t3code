@@ -755,15 +755,19 @@ export const layerWithOptions = (
           }
           return true;
         });
-        let nextCheck =
-          requestIdleRelease === undefined
-            ? wait
-            : Effect.raceFirst(wait, Deferred.await(requestIdleRelease).pipe(Effect.as(true)));
-        while (yield* nextCheck) {
-          if ((yield* check) !== "retry") return;
-          // A pinned process still owns background work. Don't spin on a completed update signal.
-          nextCheck = wait;
-        }
+        let update = requestIdleRelease;
+        do {
+          const ready =
+            update === undefined
+              ? yield* wait
+              : yield* Effect.raceFirst(
+                  wait,
+                  Deferred.await(update).pipe(Effect.as("update" as const)),
+                );
+          if (!ready) return;
+          // Keep listening across timer retries, but consume the update only once while pinned.
+          if (ready === "update") update = undefined;
+        } while ((yield* check) === "retry");
       });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
@@ -3380,15 +3384,9 @@ export const layerWithOptions = (
             }
             return observeActivity(
               entry.runtime.providerSessionId,
-              event.type === "turn.terminal"
-                ? markIdle(
-                    entry.runtime.providerSessionId,
-                    event.providerThreadId,
-                    event.runOrdinal,
-                  )
-                : metadataOnly
-                  ? Effect.void
-                  : touchActivity(entry.runtime.providerSessionId, { providerActivity: true }),
+              metadataOnly || event.type === "turn.terminal"
+                ? Effect.void
+                : touchActivity(entry.runtime.providerSessionId, { providerActivity: true }),
             ).pipe(
               Effect.andThen(armRetryStall),
               Effect.andThen(
@@ -3455,6 +3453,17 @@ export const layerWithOptions = (
                     return;
                   }
                   yield* publishToSubscribers(entry.eventSubscribers, event);
+                  // A waiting update can release the session as soon as its last turn goes idle.
+                  if (event.type === "turn.terminal") {
+                    yield* observeActivity(
+                      entry.runtime.providerSessionId,
+                      markIdle(
+                        entry.runtime.providerSessionId,
+                        event.providerThreadId,
+                        event.runOrdinal,
+                      ),
+                    );
+                  }
                   yield* releaseLiveOutput;
                 }),
               ),
