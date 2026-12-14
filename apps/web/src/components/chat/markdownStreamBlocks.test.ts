@@ -53,6 +53,11 @@ describe("splitMarkdownBlocks", () => {
     '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
     'See <a id="foo">x</a>\n\n## `foo`\n\n[foo](#foo)',
     ...fencedHtmlAfterTwoBlocks,
+    "## Install\n\n[Plugin](#install-1)\n\n- First line\nsecond line\n\n  ```sh\n  bun install\n\t```\n  ## Install",
+    "## Install\n\n[Plugin](#install-1)\n\n- ~~~md\n  ```sh\n  ~~~\n  <h3>Install</h3>",
+    "## Install\n\n[Plugin](#install-1)\n\n- item\n\n  ```sh\n  bun install\n     ```\n  ## Install",
+    "## Install\n\n[Plugin](#install-1)\n\n- ```sh\n  bun install\n  ```\n  <h3>Install</h3>",
+    "## Install\n\n[Plugin](#install-1)\n\n- item\n\n    ```sh\n    bun install\n  ```\n  <h3>Install</h3>",
     '## `foo`\n\ntext\n\n```html\n<p>\n```\n\n<a id="foo">x</a>\n\n[foo](#foo)',
     "- item\n\n  ```html\n  <p>\n<details>\n\nbody\n\n</details>",
     "★ Insight ───\n```html\n<details>\n\nbody\n```\n───\n\nafter",
@@ -83,6 +88,12 @@ describe("splitMarkdownBlocks", () => {
     ]);
     expect(splitMarkdownBlocks("a\n\n---\n\nb")).toEqual(["a\n\n", "---\n\n", "b"]);
     expect(splitMarkdownBlocks("Use `<details>`\n\nb")).toEqual(["Use `<details>`\n\n", "b"]);
+  });
+
+  it("keeps tab-indented HTML in a sibling item's code block", () => {
+    const list =
+      "- Step 1\n\n    ```sh\n    bun install\n    ```\n\n- Step 2\n\n  ```\n\t<div>\n  ```";
+    expect(splitMarkdownBlocks("Intro.\n\nRead this.\n\n" + list)?.[0]).toBe("Intro.\n\n");
   });
 
   it("keeps splitting when a later chunk resumes from the last finished block", () => {
