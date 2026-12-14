@@ -17,7 +17,7 @@ import {
 
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { PRODUCT_NAME } from "@t3tools/shared/productName";
+import { DESKTOP_APP_ID, DESKTOP_COMMAND_NAME, PRODUCT_NAME } from "@t3tools/shared/productName";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import rootPackageJson from "../package.json" with { type: "json" };
@@ -64,7 +64,6 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
-const DESKTOP_APP_ID = "com.t3tools.t3code";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -79,6 +78,7 @@ const WorkspaceConfig = Schema.Struct({
 type WorkspaceConfig = typeof WorkspaceConfig.Type;
 
 const StageWorkspaceConfig = Schema.Struct({
+  enableGlobalVirtualStore: Schema.optional(Schema.Boolean),
   supportedArchitectures: Schema.Struct({
     os: Schema.Array(Schema.String),
     cpu: Schema.Array(Schema.String),
@@ -224,6 +224,20 @@ export class MacPasskeySigningConfigurationResolutionError extends Schema.Tagged
 
   override get message(): string {
     return "Failed to resolve macOS passkey signing configuration.";
+  }
+}
+
+export class StagePackageMutationOutsideStageError extends Schema.TaggedError<StagePackageMutationOutsideStageError>()(
+  "StagePackageMutationOutsideStageError",
+  {
+    stageDir: Schema.String,
+    targetPath: Schema.String,
+    resolvedPath: Schema.String,
+    operation: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Refusing to ${this.operation} outside stage directory (${this.stageDir}): ${this.targetPath} resolves to ${this.resolvedPath}`;
   }
 }
 
@@ -1528,6 +1542,30 @@ export function resolveKeyringNativeArtifacts(
   }));
 }
 
+export const assertStagedPathWithinStageDir = Effect.fn("assertStagedPathWithinStageDir")(
+  function* (stageDir: string, targetPath: string, operation: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const resolvedStageDir = yield* fs.realPath(stageDir);
+    const resolvedPath = yield* fs.realPath(targetPath);
+    const relativePath = path.relative(resolvedStageDir, resolvedPath);
+    if (
+      relativePath === "" ||
+      relativePath === ".." ||
+      relativePath.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relativePath)
+    ) {
+      return yield* new StagePackageMutationOutsideStageError({
+        stageDir: resolvedStageDir,
+        targetPath,
+        resolvedPath,
+        operation,
+      });
+    }
+    return resolvedPath;
+  },
+);
+
 /** electron-builder omits pnpm-nested platform packages; stage keyring's binary beside its loader, which checks there first. */
 const stageKeyringNativeBinaries = Effect.fn("stageKeyringNativeBinaries")(function* (
   stageAppDir: string,
@@ -1539,7 +1577,11 @@ const stageKeyringNativeBinaries = Effect.fn("stageKeyringNativeBinaries")(funct
   const packageEntryPath = yield* fs.realPath(
     path.join(stageAppDir, "node_modules", "@napi-rs", "keyring", "index.js"),
   );
-  const packageDir = path.dirname(packageEntryPath);
+  const packageDir = yield* assertStagedPathWithinStageDir(
+    stageAppDir,
+    path.dirname(packageEntryPath),
+    "stage keyring native binaries",
+  );
   const packageRequire = NodeModule.createRequire(packageEntryPath);
 
   for (const artifact of resolveKeyringNativeArtifacts(platform, arch)) {
@@ -1570,7 +1612,11 @@ const stageClerkPasskeyNativeBinaries = Effect.fn("stageClerkPasskeyNativeBinari
   const packageEntryPath = yield* fs.realPath(
     path.join(stageAppDir, "node_modules", "@clerk", "electron-passkeys", "index.js"),
   );
-  const packageDir = path.dirname(packageEntryPath);
+  const packageDir = yield* assertStagedPathWithinStageDir(
+    stageAppDir,
+    path.dirname(packageEntryPath),
+    "stage Clerk passkey native binaries",
+  );
   const packageRequire = NodeModule.createRequire(packageEntryPath);
 
   for (const artifact of resolveClerkPasskeyNativeArtifacts(platform, arch)) {
@@ -1599,7 +1645,11 @@ export const pruneOnnxBindings = Effect.fn("pruneOnnxBindings")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const bin = path.join(stageDir, "node_modules/onnxruntime-node/bin/napi-v6");
+  const bin = yield* assertStagedPathWithinStageDir(
+    stageDir,
+    path.join(stageDir, "node_modules/onnxruntime-node/bin/napi-v6"),
+    "prune onnxruntime-node bindings",
+  );
   const { os, cpu } = createStageWorkspaceConfig({ platform, arch }).supportedArchitectures;
   for (const system of yield* fs.readDirectory(bin)) {
     const dir = path.join(bin, system);
@@ -1637,6 +1687,8 @@ export function createStageWorkspaceConfig(input: {
         };
 
   return {
+    // Staging mutates installed packages in place; never link into a shared global virtual store.
+    enableGlobalVirtualStore: false,
     supportedArchitectures,
     ...(allowBuilds && Object.keys(allowBuilds).length > 0 ? { allowBuilds } : {}),
     ...(patchedDependencies && Object.keys(patchedDependencies).length > 0
@@ -2955,8 +3007,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       },
       protocols: [
         {
-          name: "T3 Code",
-          schemes: ["t3code", "t3code-dev"],
+          name: PRODUCT_NAME,
+          schemes: [DESKTOP_COMMAND_NAME, `${DESKTOP_COMMAND_NAME}-dev`],
         },
         {
           name: "Web site URL",
@@ -3001,21 +3053,21 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
     buildConfig.linux = {
       target: target === "AppImage" ? [target, "deb"] : [target],
-      executableName: "t3code",
+      executableName: DESKTOP_COMMAND_NAME,
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
       maintainer: "T3 Tools <hello@t3.codes>",
       protocols: [
         {
-          name: "T3 Code",
-          schemes: ["t3code", "t3code-dev"],
+          name: PRODUCT_NAME,
+          schemes: [DESKTOP_COMMAND_NAME, `${DESKTOP_COMMAND_NAME}-dev`],
         },
       ],
       desktop: {
         entry: {
           // Match Electron's WM_CLASS from setDesktopName so docks use this launcher.
-          StartupWMClass: "com.t3tools.T3Code",
+          StartupWMClass: DESKTOP_APP_ID,
         },
       },
     };
@@ -3029,8 +3081,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.deb = {
       // FPM runs outside the staged app directory, so source paths must be absolute.
       fpm: [
-        `${path.join(repoRoot, "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml")}=/usr/share/metainfo/com.t3tools.t3code.metainfo.xml`,
-        `${path.join(repoRoot, "LICENSE")}=/usr/share/doc/t3code/copyright`,
+        `${path.join(repoRoot, `apps/desktop/resources/linux/${DESKTOP_APP_ID}.metainfo.xml`)}=/usr/share/metainfo/${DESKTOP_APP_ID}.metainfo.xml`,
+        `${path.join(repoRoot, "LICENSE")}=/usr/share/doc/${DESKTOP_COMMAND_NAME}/copyright`,
       ],
       // Debian 13 and Ubuntu 24.04 use 64-bit-time names; retain old-name fallbacks.
       depends: [
@@ -4120,7 +4172,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: "t3code",
+    // The .deb package name; T3 Code's own is "t3code".
+    name: DESKTOP_COMMAND_NAME,
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,

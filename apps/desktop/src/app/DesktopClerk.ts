@@ -110,7 +110,8 @@ function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean
     manageSingleInstanceLock: false,
     passkeys: true,
     renderer: {
-      scheme: ElectronProtocol.getDesktopScheme(isDevelopment),
+      // Clerk registers this scheme with the OS for its sign-in callback.
+      scheme: ElectronProtocol.getDesktopLinkScheme(isDevelopment),
       host: ElectronProtocol.DESKTOP_HOST,
     },
   });
@@ -153,7 +154,12 @@ export const make = Effect.gen(function* () {
   yield* electronApp.on(
     "second-instance",
     (_event: unknown, argv: readonly string[], _cwd?: string, additionalData?: unknown) => {
-      handleSecondInstance(argv, additionalData);
+      handleSecondInstance(
+        (argv ?? []).map((value) =>
+          ElectronProtocol.fromDesktopLink(value, environment.isDevelopment),
+        ),
+        additionalData,
+      );
     },
   );
   // macOS hands a launch link to open-url, which can fire before configure runs.
@@ -163,7 +169,8 @@ export const make = Effect.gen(function* () {
     return true;
   };
   yield* electronApp.on("open-url", (event: { preventDefault: () => void }, url: string) => {
-    if (handleOpenUrl(url)) event.preventDefault();
+    if (handleOpenUrl(ElectronProtocol.fromDesktopLink(url, environment.isDevelopment)))
+      event.preventDefault();
   });
 
   yield* Effect.acquireRelease(
@@ -319,7 +326,9 @@ export const make = Effect.gen(function* () {
         void runPromise(webLinks.receive(value));
         return true;
       };
-      const args = yield* HostProcess.Arguments;
+      const args = (yield* HostProcess.Arguments).map((value) =>
+        ElectronProtocol.fromDesktopLink(value, environment.isDevelopment),
+      );
       args.some((value) => startProviderAuthHandoff(value) || openAppLink(value));
       const openWebLink = (url: string) => {
         if (!DesktopWebLinks.isWebLink(url)) return false;

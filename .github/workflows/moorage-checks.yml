@@ -16,9 +16,11 @@ jobs:
   checks:
     name: Checks for the changed files
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       NODE_OPTIONS: --max-old-space-size=8192
+      # A merge from upstream touches hundreds of test files.
+      CHECK_CHANGED_TIMEOUT: "3600"
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

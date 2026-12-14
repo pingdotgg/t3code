@@ -1,11 +1,14 @@
 name: Moorage nightly tests
 
-# The full test suites, which are too slow for every pull request. One suite's failure leaves the
+# The full test suites, which are too slow for every pull request: each night, by hand, or on a pull
+# request given the label "full tests", such as a merge from upstream. One suite's failure leaves the
 # others running, so a morning shows everything that is red.
 on:
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
+  pull_request:
+    types: [labeled]
 
 permissions:
   contents: read
@@ -17,6 +20,7 @@ concurrency:
 jobs:
   test:
     name: ${{ matrix.name }}
+    if: github.event_name != 'pull_request' || github.event.label.name == 'full tests'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
