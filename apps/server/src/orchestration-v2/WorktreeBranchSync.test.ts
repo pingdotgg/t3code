@@ -87,9 +87,9 @@ function makeVcsBroadcasterLayer(
   );
 }
 
-it.effect.each([true])(
-  "reconciles shared worktree branches without changing root checkouts or detached HEADs, conflict=%s",
-  (conflict) =>
+it.effect(
+  "reconciles shared worktree branches without changing root checkouts or detached HEADs",
+  () =>
     Effect.gen(function* () {
       const reconciled = yield* Deferred.make<void>();
       const quiescence = Quiescence.makeController();
@@ -113,8 +113,7 @@ it.effect.each([true])(
                 commands.push(command);
                 if (
                   command.type === "thread.metadata.update" &&
-                  command.threadId === ThreadId.make("generated") &&
-                  conflict
+                  command.threadId === ThreadId.make("generated")
                 ) {
                   return yield* new Orchestrator.OrchestratorDispatchError({
                     commandId: command.commandId,

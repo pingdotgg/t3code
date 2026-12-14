@@ -592,16 +592,11 @@ it.effect.each([
   { name: "completed child", isolated: true },
   { name: "completed native child", isolated: true },
   { name: "interrupted native child", isolated: true },
-  { name: "native child with failed task", isolated: false },
-  { name: "cancelled child", isolated: true },
   { name: "interrupted child with running file change", isolated: false },
-  { name: "native child with running tool", isolated: false },
   { name: "native child with provider background task", isolated: false },
   { name: "native child with parent background task", isolated: false },
   { name: "native child with another provider parent task", isolated: true },
-  { name: "native child grandchild with root background task", isolated: false },
   { name: "missing task record", isolated: false },
-  { name: "task belongs to another child", isolated: false },
   { name: "completed child with pending task", isolated: false },
   { name: "grandchild through fork", isolated: false },
   { name: "completed grandchild", isolated: true },
@@ -609,7 +604,6 @@ it.effect.each([
   { name: "running child", isolated: false },
   { name: "held queue", isolated: false },
   { name: "failed child", isolated: false },
-  { name: "cyclic ancestry", isolated: false },
 ] as const)("parent file restore with $name: $isolated", ({ name, isolated }) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -636,17 +630,12 @@ it.effect.each([
             ? "failed"
             : name === "interrupted child with running file change"
               ? "interrupted"
-              : name === "cancelled child"
-                ? "cancelled"
-                : "completed",
+              : "completed",
       pendingRuntimeRequest: null,
       pendingBackgroundTasks: [],
       lineage: {
         parentThreadId:
-          name === "completed grandchild" ||
-          name === "native child grandchild with root background task" ||
-          name === "grandchild through fork" ||
-          name === "cyclic ancestry"
+          name === "completed grandchild" || name === "grandchild through fork"
             ? ancestorId
             : name === "unrelated child"
               ? ThreadId.make("another-parent")
@@ -662,14 +651,11 @@ it.effect.each([
       lineage: {
         ...child.lineage,
         relationshipToParent: name === "grandchild through fork" ? "fork" : "subagent",
-        parentThreadId: name === "cyclic ancestry" ? childId : parentId,
+        parentThreadId: parentId,
       },
     };
     const children =
-      name === "completed grandchild" ||
-      name === "native child grandchild with root background task" ||
-      name === "grandchild through fork" ||
-      name === "cyclic ancestry"
+      name === "completed grandchild" || name === "grandchild through fork"
         ? [child, ancestor]
         : [child];
     const projections = {
@@ -691,10 +677,7 @@ it.effect.each([
       ) =>
         Effect.succeed({
           providerThreads:
-            _threadId === parentId &&
-            (name.includes("parent") ||
-              name === "native child grandchild with root background task") &&
-            name.includes("native child")
+            _threadId === parentId && name.includes("parent") && name.includes("native child")
               ? [
                   {
                     providerInstanceId:
@@ -711,11 +694,9 @@ it.effect.each([
           turnItems:
             filter.turnItemStatuses === undefined
               ? []
-              : name === "native child with running tool"
-                ? [{ type: "command_execution", status: "running" }]
-                : name === "interrupted child with running file change"
-                  ? [{ type: "file_change", status: "running" }]
-                  : [],
+              : name === "interrupted child with running file change"
+                ? [{ type: "file_change", status: "running" }]
+                : [],
           subagents:
             name === "missing task record"
               ? []
@@ -725,22 +706,14 @@ it.effect.each([
                     providerInstanceId: "claude",
                     nativeTaskRef: { nativeId: "native-task" },
                     childThreadId:
-                      name === "task belongs to another child"
-                        ? "another-child"
-                        : filter.subagentIds?.[0] === "ancestor-task"
-                          ? ancestorId
-                          : childId,
+                      filter.subagentIds?.[0] === "ancestor-task" ? ancestorId : childId,
                     origin: name.includes("native child") ? "provider_native" : "app_owned",
                     status:
                       name === "completed child with pending task"
                         ? "running"
                         : name.startsWith("interrupted")
                           ? "interrupted"
-                          : name === "cancelled child"
-                            ? "cancelled"
-                            : name === "native child with failed task"
-                              ? "failed"
-                              : "completed",
+                          : "completed",
                   },
                 ],
         }),

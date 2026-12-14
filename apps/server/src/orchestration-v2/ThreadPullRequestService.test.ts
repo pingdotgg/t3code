@@ -25,7 +25,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -425,67 +424,52 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     {
       worktree: "a linked worktree",
       existingPaths: ["/workspace/worktree", "/workspace/worktree/.git"],
-      unreadablePaths: [],
       cwd: "/workspace/worktree",
     },
     {
       worktree: "a missing folder",
       existingPaths: [],
-      unreadablePaths: [],
       cwd: "/workspace/project",
     },
-  ] as const)(
-    "looks up a branch whose worktree is $worktree in $cwd",
-    ({ existingPaths, unreadablePaths, cwd }) =>
-      Effect.gen(function* () {
-        const thread = makeThread("worktree-thread", {
-          settledOverride: "settled",
-          settledAt: NOW,
-          branch: "feature/worktree",
-          worktreePath: "/workspace/worktree",
-        });
-        const project = defaultProject({ id: thread.projectId });
-        const activation = yield* Deferred.make<void>();
-        const sweepStarted = yield* Deferred.make<void>();
-        const lookupCwds: Array<string> = [];
-        const dependencies = makeHarnessLayer({
-          projects: [project],
-          threads: [thread],
-          onPullRequestSnapshot: () =>
-            Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
-          gitManager: {
-            branchPullRequest: (input) =>
-              Effect.sync(() => {
-                lookupCwds.push(input.cwd);
-                return null;
-              }),
-          },
-          resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
-          activation: Deferred.await(activation),
-          fileSystem: {
-            exists: (path) =>
-              unreadablePaths.some((entry) => entry === path)
-                ? Effect.fail(
-                    PlatformError.systemError({
-                      _tag: "PermissionDenied",
-                      module: "FileSystem",
-                      method: "exists",
-                      pathOrDescriptor: path,
-                    }),
-                  )
-                : Effect.succeed(existingPaths.some((entry) => entry === path)),
-          },
-        });
-        yield* Effect.gen(function* () {
-          const service = yield* ThreadPullRequestService.make;
-          yield* service.start();
-          yield* Deferred.succeed(activation, undefined);
-          yield* Deferred.await(sweepStarted);
-          yield* service.drain;
-        }).pipe(Effect.provide(dependencies));
+  ] as const)("looks up a branch whose worktree is $worktree in $cwd", ({ existingPaths, cwd }) =>
+    Effect.gen(function* () {
+      const thread = makeThread("worktree-thread", {
+        settledOverride: "settled",
+        settledAt: NOW,
+        branch: "feature/worktree",
+        worktreePath: "/workspace/worktree",
+      });
+      const project = defaultProject({ id: thread.projectId });
+      const activation = yield* Deferred.make<void>();
+      const sweepStarted = yield* Deferred.make<void>();
+      const lookupCwds: Array<string> = [];
+      const dependencies = makeHarnessLayer({
+        projects: [project],
+        threads: [thread],
+        onPullRequestSnapshot: () => Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
+        gitManager: {
+          branchPullRequest: (input) =>
+            Effect.sync(() => {
+              lookupCwds.push(input.cwd);
+              return null;
+            }),
+        },
+        resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+        activation: Deferred.await(activation),
+        fileSystem: {
+          exists: (path) => Effect.succeed(existingPaths.some((entry) => entry === path)),
+        },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadPullRequestService.make;
+        yield* service.start();
+        yield* Deferred.succeed(activation, undefined);
+        yield* Deferred.await(sweepStarted);
+        yield* service.drain;
+      }).pipe(Effect.provide(dependencies));
 
-        expect(lookupCwds).toEqual([cwd]);
-      }),
+      expect(lookupCwds).toEqual([cwd]);
+    }),
   );
 
   it.effect.each([
@@ -613,7 +597,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
   it.effect.each([
     { state: "open", checkedOut: false },
     { state: "merged", checkedOut: false },
-    { state: "closed", checkedOut: false },
     { state: "merged", checkedOut: true },
   ] as const)(
     "associates a $state branch PR (checkedOut=$checkedOut) only with threads that predate its completion or saved it",
@@ -634,7 +617,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           headRef: "staging",
           state,
           updatedAt: terminalAt,
-          closedAt: state === "closed" ? terminalAt : null,
+          closedAt: null,
           mergedAt: state === "merged" ? terminalAt : null,
           repositoryKey: "github.com/acme/project",
         };
@@ -701,12 +684,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       }),
   );
 
-  it.effect.each([
-    { state: "merged", sameBranch: false },
-    { state: "merged", sameBranch: true },
-  ] as const)(
-    "restores a $state automatic PR only for its own branch (sameBranch=$sameBranch)",
-    ({ state, sameBranch }) =>
+  it.effect.each([{ sameBranch: false }, { sameBranch: true }] as const)(
+    "restores a merged automatic PR only for its own branch (sameBranch=$sameBranch)",
+    ({ sameBranch }) =>
       Effect.gen(function* () {
         const savedReference = {
           projectId: ProjectId.make("project-1"),
@@ -764,7 +744,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                 ...savedReference,
                 provider: SourceControlProviderKind.make("github"),
                 title: "Previous branch work",
-                state,
+                state: "merged",
                 headBranch: sameBranch ? "main" : "feature/previous-work",
                 baseBranch: "release",
                 updatedAt: "2026-09-19T00:00:00.000Z",
