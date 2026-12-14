@@ -821,7 +821,16 @@ export const layer: Layer.Layer<
         Effect.provideService(Path.Path, path),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.timeoutOption("2 seconds"),
+        // Detached: a stuck file open finishes uninterruptibly, so the deadline waits on the join.
+        Effect.forkDetach,
+        Effect.flatMap((read) =>
+          Fiber.join(read).pipe(
+            Effect.timeoutOption("2 seconds"),
+            Effect.tap((sizes) =>
+              Option.isNone(sizes) ? Effect.forkDetach(Fiber.interrupt(read)) : Effect.void,
+            ),
+          ),
+        ),
         Effect.map(Option.getOrUndefined),
       );
 
