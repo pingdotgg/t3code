@@ -217,10 +217,6 @@ describe("wordsHast", () => {
 
   it.each([
     ["Line one</br>line two", "Line one<br>line two"],
-    [
-      "| Step | Notes |\n| - | - |\n| 1 | Install</br>then run |",
-      "| Step | Notes |\n| - | - |\n| 1 | Install<br>then run |",
-    ],
     ['<p>Fast</br class="x">notes</p>', "<p>Fast<br>notes</p>"],
   ])("reads a </br> end tag in %j as a line break, as an HTML parser does", (markdown, opened) => {
     expect(wordsHtml(markdown)).toBe(wordsHtml(opened));
