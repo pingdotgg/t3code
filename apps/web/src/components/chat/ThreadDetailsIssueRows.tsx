@@ -1,11 +1,15 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
   AuthOrchestrationOperateScope,
   threadIssueKeyOf,
   type ScopedThreadRef,
   type ThreadIssueLink,
 } from "@t3tools/contracts";
-import { T, useGT, useLocale, plural, part } from "gt-react";
+import { msg, T, useGT, useLocale, plural, part } from "gt-react";
 import { ArrowUpRightIcon, MessageSquareIcon } from "lucide-react";
 import type { ComponentProps, MouseEvent, ReactNode } from "react";
 
@@ -41,6 +45,7 @@ import {
   LinkedItemRowMenu,
   useLinkedItemRowMenu,
 } from "../pullRequest/LinkedItemRowMenu";
+import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { MenuItem } from "../ui/menu";
 import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
@@ -232,9 +237,31 @@ function LinkedIssueListRow({
 }) {
   const gt = useGT();
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
-  const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: true });
+  const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: false });
   const openLink = useOpenLink(threadRef);
   const menu = useLinkedItemRowMenu();
+  const handleUnlink = async () => {
+    const result = await unlink({
+      environmentId: threadRef.environmentId,
+      input: {
+        threadId: threadRef.threadId,
+        tracker: link.tracker,
+        host: link.host,
+        scope: link.scope,
+        key: link.key,
+      },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Could not unlink the issue")),
+        description: readableFailure(
+          squashAtomCommandFailure(result),
+          m(msg("The server refused it.")),
+        ),
+      });
+    }
+  };
   return (
     <div
       className={cn(PULL_REQUEST_ROW_CLASS, "relative px-2 hover:bg-accent/60")}
@@ -265,20 +292,7 @@ function LinkedIssueListRow({
           <T context="verb, open a link">Open</T>
         </MenuItem>
         {canOperate ? (
-          <MenuItem
-            onClick={() =>
-              void unlink({
-                environmentId: threadRef.environmentId,
-                input: {
-                  threadId: threadRef.threadId,
-                  tracker: link.tracker,
-                  host: link.host,
-                  scope: link.scope,
-                  key: link.key,
-                },
-              })
-            }
-          >
+          <MenuItem onClick={() => void handleUnlink()}>
             <PullRequestGlyph.unlink className="size-3.5" />
             {gt`Unlink from thread`}
           </MenuItem>

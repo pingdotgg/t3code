@@ -57,7 +57,7 @@ export function LinkedItemRowMenu({
       <Menu open={menu.open} onOpenChange={menu.onOpenChange}>
         <MenuTrigger
           render={
-            <Button variant="ghost" size="icon-micro" aria-label={label} className="relative">
+            <Button variant="ghost" size="icon-micro" aria-label={label}>
               <MoreHorizontalIcon className="size-3.5" />
             </Button>
           }
