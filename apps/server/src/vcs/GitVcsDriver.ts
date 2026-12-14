@@ -116,6 +116,8 @@ export interface GitStatusDetails {
 export interface GitLocalStatusOptions {
   readonly includeDivergence?: boolean;
   readonly includeBranchChanges?: boolean;
+  /** Automatic pull can skip line counts. Branch totals still need the shared diff. */
+  readonly includeNumstat?: boolean;
 }
 
 export interface GitRemoteStatusDetails {

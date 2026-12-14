@@ -82,6 +82,40 @@ function createHarness(
 describe("environment voice input", () => {
   beforeEach(() => resetVoiceInputGlobalsForTests());
 
+  it("attaches the stopped recording without sending audio to transcription or cleanup", async () => {
+    const attach = vi.fn(async () => undefined);
+    const getTranscriber = vi.fn(() => null);
+    const postProcess = vi.fn(() => null);
+    const harness = createHarness({
+      getRecordingHandler: () => attach,
+      getTranscriber,
+      postProcess,
+    });
+    await harness.controller.start();
+    expect(harness.controller.currentState.phase).toBe("recording");
+    await harness.controller.stop();
+    expect(attach).toHaveBeenCalledWith("file:///voice.m4a", { signal: expect.any(AbortSignal) });
+    expect(getTranscriber).not.toHaveBeenCalled();
+    expect(postProcess).not.toHaveBeenCalled();
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+    expect(harness.commits).toEqual([]);
+    expect(harness.controller.currentState.phase).toBe("idle");
+
+    attach.mockRejectedValueOnce(
+      new VoiceTranscriptionError({
+        code: "transcription-failed",
+        message: "Attachment limit reached.",
+      }),
+    );
+    await harness.controller.start();
+    await harness.controller.stop();
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      error: "Attachment limit reached.",
+      errorAction: "retry",
+    });
+  });
+
   it("retries failed batch audio without recording again, then deletes it", async () => {
     const transcribe = vi
       .fn<PreparedVoiceTranscription["transcribe"]>()

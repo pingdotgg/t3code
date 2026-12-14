@@ -2062,6 +2062,12 @@ export const layerQueryRunner: Layer.Layer<
             );
             if (unit === undefined) {
               const track = (pid: number) => {
+                const unregister = agentScope.processes?.register(
+                  pid,
+                  "claude",
+                  input.untracked ? undefined : input.threadId,
+                );
+                if (unregister) child.once("exit", unregister);
                 const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
                 child.once("exit", () => runFork(tracker.stop));
                 descendants = tracker;

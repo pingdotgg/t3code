@@ -5893,6 +5893,41 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             plan.some((detail) => detail.includes("turn_items_thread_ordinal_idx")),
             plan.join("\n"),
           );
+          const boundedRunsQuery = turnFoldStatements.find(([text]) =>
+            text.includes("SELECT payload_json FROM orchestration_v2_projection_runs"),
+          );
+          assert.isDefined(boundedRunsQuery);
+          const boundedRunsPlan = copy
+            .prepare(`EXPLAIN QUERY PLAN ${boundedRunsQuery![0]}`)
+            .all(...(boundedRunsQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
+            .map((row) => String(row.detail));
+          assert.include(boundedRunsPlan[0] ?? "", "INTEGER PRIMARY KEY (rowid=?)");
+          assert.isTrue(
+            boundedRunsPlan.some((detail) =>
+              detail.includes("orchestration_v2_projection_runs_thread_status_idx"),
+            ),
+            boundedRunsPlan.join("\n"),
+          );
+          const cohortNodesQuery = turnFoldStatements.find(([text]) =>
+            text.includes("WITH RECURSIVE retained(node_id)"),
+          );
+          assert.isDefined(cohortNodesQuery);
+          const cohortNodesPlan = copy
+            .prepare(`EXPLAIN QUERY PLAN ${cohortNodesQuery![0]}`)
+            .all(...(cohortNodesQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
+            .map((row) => String(row.detail));
+          assert.isTrue(
+            cohortNodesPlan.some((detail) =>
+              detail.includes("orchestration_v2_projection_runs_thread_status_idx"),
+            ),
+            cohortNodesPlan.join("\n"),
+          );
+          assert.isFalse(
+            cohortNodesPlan.some((detail) =>
+              detail.includes("orchestration_v2_projection_runs_thread_ordinal_idx"),
+            ),
+            cohortNodesPlan.join("\n"),
+          );
         }
         const stepsFor = ([text, values]: (typeof turnFoldStatements)[number]) => {
           const statement = copy.prepare(text);
