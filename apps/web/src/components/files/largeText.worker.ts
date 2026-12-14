@@ -164,9 +164,10 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     }
     const separator = delimiter?.charCodeAt(0);
     while (true) {
-      const { value, done } = prefix ? { value: prefix, done: false } : await reader.read();
+      const next = prefix ? { value: prefix, done: false as const } : await reader.read();
       prefix = undefined;
-      if (done) break;
+      if (next.done) break;
+      const value = next.value;
       if (size + value.length > limit) throw new PreviewError({ code: "document-too-large" });
       chunks.push({ start: size, blob: new Blob([value]) });
       await checkEncoding(value);
