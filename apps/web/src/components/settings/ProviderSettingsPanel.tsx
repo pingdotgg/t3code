@@ -364,7 +364,7 @@ function providerEnvironmentDetail(
 }
 
 const providerCardHeightClassName =
-  "@min-[48rem]/providers:h-[min(44rem,calc(100dvh-11rem))] @min-[48rem]/providers:min-h-[32rem]";
+  "@min-[48rem]/providers:h-[min(44rem,calc(100dvh-13.5rem))] @min-[48rem]/providers:min-h-[28rem]";
 
 function ProviderSettingsPlaceholder({
   deviceTabs,

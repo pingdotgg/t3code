@@ -1611,7 +1611,7 @@ describe("EnvironmentProviderSettings provider ordering", () => {
     expect(reorderedLabels).toEqual(["Select Claude", "Select Codex", "Select Work"]);
   });
 
-  it("keeps the reorder hint unclipped inside the provider card at 800px viewport height", async () => {
+  it("keeps the reorder hint unclipped inside the provider card and settings viewport at 800px height", async () => {
     await setup();
     await page.viewport(1280, 800);
     await act(async () =>
@@ -1653,15 +1653,33 @@ describe("EnvironmentProviderSettings provider ordering", () => {
       })),
     );
 
-    await using _screen = await render(panel({ targetInstanceId: ids[0]! }));
+    await using _screen = await render(
+      <div className="box-border flex h-dvh flex-col p-10">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden border">
+          <div className="h-[49px] shrink-0 border-b" />
+          <div
+            data-testid="settings-scroll-container"
+            className="min-h-0 flex-1 overflow-y-auto px-6 pt-6 pb-12"
+          >
+            {panel({ targetInstanceId: ids[0]! })}
+          </div>
+        </div>
+      </div>,
+    );
     const hint = page.getByText("Long-press and drag to reorder providers.");
     await expect.element(hint).toBeVisible();
 
     const hintEl = hint.element();
     const cardEl = hintEl.closest(".overflow-hidden");
+    const scrollEl = page.getByTestId("settings-scroll-container").element();
     expect(cardEl).not.toBeNull();
     const hintRect = hintEl.getBoundingClientRect();
     const cardRect = cardEl!.getBoundingClientRect();
+    const scrollRect = scrollEl.getBoundingClientRect();
+    expect(hintRect.top).toBeGreaterThanOrEqual(cardRect.top);
     expect(hintRect.bottom).toBeLessThanOrEqual(cardRect.bottom + 0.5);
+    expect(hintRect.bottom).toBeLessThanOrEqual(scrollRect.bottom + 0.5);
+    expect(hintRect.bottom).toBeLessThanOrEqual(window.innerHeight);
+    expect(cardRect.height).toBeLessThanOrEqual(584.5);
   });
 });
