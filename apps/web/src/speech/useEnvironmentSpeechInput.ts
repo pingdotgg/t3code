@@ -97,7 +97,7 @@ export type VoiceInputPersistentDraft = {
 };
 
 type HookInput = {
-  /** Model support gates starting a recording. The same draft can still finish it after a switch. */
+  /** Largest WAV the draft can attach, or null when the model takes no audio. Model support gates starting a recording; the same draft can still finish it after a switch. */
   readonly audioAttachmentLimit?: number | null;
   readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */

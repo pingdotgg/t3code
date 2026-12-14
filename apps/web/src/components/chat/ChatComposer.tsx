@@ -3298,12 +3298,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         },
       ]
     : [];
+  const recordingLimitBannerItems: readonly ComposerBannerStackItem[] =
+    speechInput.nearRecordingLimit
+      ? [
+          {
+            id: "voice-recording-limit",
+            variant: "warning",
+            icon: <Clock3Icon />,
+            title: gt`Less than a minute left. Recording stops at the attachment limit.`,
+          },
+        ]
+      : [];
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
-      ? [...props.bannerItems, ...replyBannerItems]
+      ? [...props.bannerItems, ...replyBannerItems, ...recordingLimitBannerItems]
       : [
           ...props.bannerItems,
           ...replyBannerItems,
+          ...recordingLimitBannerItems,
           {
             id: "managed-runtime-mode",
             variant: "warning",
@@ -4922,12 +4934,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             </div>
 
-            {speechInput.nearRecordingLimit && (
-              <div role="status" className="flex items-center gap-1.5 px-3 pb-2 text-xs sm:px-4">
-                <Clock3Icon aria-hidden className="size-3.5 shrink-0 text-warning" />
-                {gt`Less than a minute left. Recording stops at the attachment limit.`}
-              </div>
-            )}
             <ComposerPromptLengthValidation
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
