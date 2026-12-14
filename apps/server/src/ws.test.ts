@@ -3520,6 +3520,73 @@ it.effect("a git action that fails partway still refreshes the repository status
   ),
 );
 
+// T3 Connect re-mints its token on reconnect: the new session must still own the sign-in.
+it.effect("provider sign-in belongs to the DPoP key across sessions", () =>
+  Effect.gen(function* () {
+    const owners = yield* Queue.unbounded<string>();
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(ProviderAuthService.ProviderAuthService)({
+        cancel: (_input, owner) => Queue.offer(owners, owner).pipe(Effect.andThen(Effect.never)),
+      }),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    );
+    const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const cancelAs = Effect.fn(function* (sessionId: string, proofKeyThumbprint?: string) {
+      const server = yield* RpcServer.makeNoSerialization(WsRpcGroup, {
+        ...WS_RPC_SERVER_OPTIONS,
+        onFromServer: () => Effect.void,
+      }).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make(sessionId),
+              subject: "cloud-connect",
+              method: proofKeyThumbprint ? "dpop-access-token" : "browser-session-cookie",
+              scopes: [AuthProvidersManageScope],
+              ...(proofKeyThumbprint ? { proofKeyThumbprint } : {}),
+            },
+            {},
+            serverBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer([AuthProvidersManageScope])),
+          ),
+        ),
+      );
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId(sessionId),
+        tag: WS_METHODS.providerAuthCancel,
+        payload: { instanceId: ProviderInstanceId.make("antigravity"), flowId: "flow" },
+        headers: Headers.empty,
+      });
+      return yield* Queue.take(owners);
+    });
+    const first = yield* cancelAs("before-reconnect", "device-key");
+    assert.equal(yield* cancelAs("after-reconnect", "device-key"), first);
+    assert.equal(yield* cancelAs("browser"), "browser");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
 // Pruned history cannot be replayed: a cursor below the boundary must resync from a snapshot,
 // or, for a shell client that loads it over HTTP, be told to without the server building one.
 it.effect.each([
