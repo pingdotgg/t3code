@@ -1070,7 +1070,7 @@ export function liveThoughtLine(markdown: string): string {
     ? [
         ...markdown
           // A bold line inside a code fence, closed or still streaming, is not a heading.
-          .replace(/^[ \t]*(`{3,}|~{3,})[^]*?(?:^ {0,3}\1[ \t]*\r?$|(?![^]))/gm, "")
+          .replace(/^[ \t]*((`|~)\2{2,})[^]*?(?:^ {0,3}\1\2*[ \t]*\r?$|(?![^]))/gm, "")
           .matchAll(/^[ \t]*\*\*([^*\r\n]+)\*\*[ \t]*\r?$/gm),
       ].at(-1)?.[1]
     : undefined;
