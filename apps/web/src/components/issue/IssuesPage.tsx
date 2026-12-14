@@ -1,3 +1,23 @@
+import {
+  PageSidebar,
+  PageSidebarChoices,
+  PageSidebarSection,
+} from "../../moorage/sidebar/PageSidebar";
+import { issuePagesInScope, pairsOutside, splitHidden } from "../../moorage/products/issueScope";
+import { useListGap } from "../../moorage/products/NotCheckedOut";
+import {
+  everyRepositoryHidden,
+  EveryRepositoryHidden,
+  HiddenRepositories,
+} from "../../moorage/products/RepositoryFilter";
+import {
+  inScope,
+  issueListed,
+  isRepositoryTracker,
+  repositoriesInScope,
+  useListScope,
+} from "../../moorage/products/scope";
+import { ScopeCrumbs } from "../../moorage/products/ScopeCrumbs";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   applyIssueContinuations,
@@ -79,7 +99,7 @@ import { SavedViewsMenu } from "~/components/SavedViewsMenu";
 import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactFilterMenu";
 import { PullRequestsUnavailableState } from "~/components/pullRequest/PullRequestsUnavailableState";
 import { RightPanelTabs, type RightPanelTabsHandle } from "~/components/RightPanelTabs";
-import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
+import { WorkspaceBreadcrumb } from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { PanelLayoutControls } from "~/components/chat/PanelLayoutControls";
@@ -220,18 +240,26 @@ export function IssuesPage() {
   const projects = useProjects();
   const issuesSupported = useIssuesSupported();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const moorageList = useListScope();
+  const moorageScope = moorageList.scope;
+  const listGap = useListGap("issues");
 
   const capableEnvironments = environments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
   );
   const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
-  const filterProjects = issueFilterProjects(
+  const everyFilterProject = issueFilterProjects(
     projects.filter((project) =>
       capableEnvironments.some((e) => e.environmentId === project.environmentId),
     ),
     environmentLabels,
   );
-  const hiddenProjects = issueProjectKeys(search.hideProjects);
+  const filterProjects = everyFilterProject.filter((project) =>
+    inScope(moorageScope, { environmentId: project.environmentId, projectId: project.id }),
+  );
+  const ownHidden = splitHidden(moorageScope, search.hideProjects);
+  const leftOut = [...ownHidden.own, ...pairsOutside(moorageScope, everyFilterProject)];
+  const hiddenProjects = issueProjectKeys(leftOut);
 
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
   const listInput: IssueListInput = {
@@ -243,6 +271,7 @@ export function IssuesPage() {
     ...(search.label?.length ? { labels: search.label } : {}),
     ...(search.assignee ? { assignee: search.assignee } : {}),
     ...(search.order ? { sort: search.order } : {}),
+    ...repositoriesInScope({ ...moorageList, scope: null }),
   };
   const everyProjectHidden =
     filterProjects.length > 0 &&
@@ -250,9 +279,13 @@ export function IssuesPage() {
   const targets = everyProjectHidden
     ? []
     : issueListTargets(
-        capableEnvironments.map((e) => e.environmentId),
-        filterProjects,
-        search.hideProjects,
+        capableEnvironments
+          .map((e) => e.environmentId)
+          .filter(
+            (id) => moorageScope === null || filterProjects.some((p) => p.environmentId === id),
+          ),
+        everyFilterProject,
+        leftOut,
         listInput,
       );
   const list = useIssueList(targets);
@@ -296,11 +329,12 @@ export function IssuesPage() {
       setPages((current) => new Map(current).set(environmentId, next)),
     );
   });
+  const heldInScope = issuePagesInScope(moorageList, held);
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
   // One tracker group's button carries on that tracker's scopes only.
   const loadMore = async (environmentId: EnvironmentId, host: string) => {
     const page = held.get(environmentId);
-    const cursors = page ? issueCursorsForHost(page.nextCursors, host) : {};
+    const cursors = issueCursorsForHost(heldInScope.get(environmentId)?.nextCursors ?? {}, host);
     if (!page || page.rereading || Object.keys(cursors).length === 0 || loadingMore !== null)
       return;
     setLoadingMore(`${environmentId} ${host}`);
@@ -322,7 +356,7 @@ export function IssuesPage() {
   const shown =
     chosenHost || hiddenProjects.size > 0
       ? new Map(
-          [...held].map(([environmentId, page]) => [
+          [...heldInScope].map(([environmentId, page]) => [
             environmentId,
             {
               ...page,
@@ -355,12 +389,12 @@ export function IssuesPage() {
             },
           ]),
         )
-      : held;
+      : heldInScope;
   const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
   const filterScopes = issueFilterScopes(
     shown,
     projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
-  );
+  ).filter(({ environmentId, input }) => issueListed(moorageList, { ...input, environmentId }));
 
   const hostOptions = hostOptionsFor(
     [...held.values()].flatMap((page) => page.answer.trackers),
@@ -578,6 +612,8 @@ export function IssuesPage() {
   // Every writable scope the workspace has, for the composer.
 
   const showTracker = groups.length > 1;
+  const noRepositoryShown =
+    everyRepositoryHidden(moorageList) && groups.every((group) => group.rows.length === 0);
   const noneAnswered = list.answers.length === 0;
 
   const listBody: ReactNode = !issuesSupported ? (
@@ -585,6 +621,8 @@ export function IssuesPage() {
       title={gt`Issues unavailable`}
       error={gt`Update this environment's T3 Code server to browse issues.`}
     />
+  ) : listGap !== null ? (
+    listGap
   ) : noneAnswered && list.isPending ? (
     <PullRequestListGhost />
   ) : noneAnswered && list.error ? (
@@ -604,11 +642,13 @@ export function IssuesPage() {
         </EmptyTitle>
       </EmptyHeader>
       <EmptyContent>
-        <Button variant="outline" onClick={() => updateSearch({ hideProjects: undefined })}>
+        <Button variant="outline" onClick={() => updateSearch({ hideProjects: ownHidden.rest })}>
           <T>Show all projects</T>
         </Button>
       </EmptyContent>
     </Empty>
+  ) : noRepositoryShown ? (
+    <EveryRepositoryHidden list={moorageList} />
   ) : groups.length === 0 ? (
     <Empty>
       <EmptyMedia variant="icon">
@@ -743,20 +783,25 @@ export function IssuesPage() {
           <WorkspacePageHeader
             electron={isElectron}
             reserveNativeControls={!rightPanelState.isOpen}
-            className="relative bg-background"
+            className="@container/top-bar relative bg-background"
           >
             <WorkspaceBreadcrumb ariaLabel={gt`Issues breadcrumb`}>
-              <WorkspaceBreadcrumbItem current>
-                <h1 className="truncate">
-                  <T context="page title, list of issues">Issues</T>
-                </h1>
-              </WorkspaceBreadcrumbItem>
+              <ScopeCrumbs page="issues" />
             </WorkspaceBreadcrumb>
             <div className="min-w-0 flex-1" />
             <div
               className="flex items-center gap-1 [-webkit-app-region:no-drag]"
               data-workspace-titlebar-controls
             >
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={gt`Refresh issues`}
+                onClick={list.refresh}
+                disabled={list.isPending}
+              >
+                <RefreshIcon size="md" refreshing={list.isPending} />
+              </Button>
               <PanelLayoutControls
                 showTerminalControl={false}
                 showThreadPanelControl={false}
@@ -779,8 +824,8 @@ export function IssuesPage() {
 
           <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
             <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1">
+              <PageSidebar>
+                <PageSidebarSection>
                   <PullRequestSearchInput
                     value={search.q ?? ""}
                     label={gt`Search issues`}
@@ -792,69 +837,87 @@ export function IssuesPage() {
                     onChange={(q) => updateSearch({ q: q || undefined })}
                     onSubmit={(q) => updateSearch({ q: q || undefined })}
                   />
-                </div>
-                <PullRequestCompactFilterMenu
-                  label={gt`Sort issues`}
-                  triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
-                  triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
-                  outlined
-                  value={search.order ?? "updated"}
-                  options={resolveFilterOptions(SORT_OPTIONS, resolve)}
-                  onChange={(order) =>
-                    updateSearch({ order: order === "created" ? "created" : undefined })
-                  }
+                </PageSidebarSection>
+                <PageSidebarChoices
+                  title={gt({ context: "issue filter" })`Involvement`}
+                  value={search.who}
+                  options={resolveFilterOptions(INVOLVEMENT_TABS, resolve).map((option) => ({
+                    value: option.value,
+                    label: option.label,
+                    icon: <option.Icon aria-hidden className="size-4" />,
+                  }))}
+                  onChange={(who) => updateSearch({ who })}
                 />
-                <IssueFiltersMenu
-                  state={search.status}
-                  stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
-                  onState={(status) => updateSearch({ status })}
-                  involvement={search.who}
-                  involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
-                  onInvolvement={(who) => updateSearch({ who })}
-                  scopes={filterScopes}
-                  labels={search.label ?? []}
-                  onLabels={(label) => updateSearch({ label })}
-                  assignee={search.assignee}
-                  onAssignee={(assignee) => updateSearch({ assignee })}
-                  projects={filterProjects}
-                  hiddenProjects={hiddenProjects}
-                  onHiddenProjects={(hideProjects) => updateSearch({ hideProjects })}
+                <PageSidebarChoices
+                  title={gt({ context: "issue filter" })`State`}
+                  value={search.status}
+                  options={resolveFilterOptions(STATE_TABS, resolve).map((option) => ({
+                    value: option.value,
+                    label: option.label,
+                    icon: <option.Icon aria-hidden className="size-4" />,
+                  }))}
+                  onChange={(status) => updateSearch({ status })}
                 />
-                <SavedViewsMenu
-                  kind={ISSUE_SAVED_VIEWS}
-                  preferences={search}
-                  onApply={(view) =>
-                    // Explicit clears replace the old list scope; the selected issue stays open.
-                    updateSearch({
-                      who: view.who,
-                      status: view.status,
-                      hideProjects: view.hideProjects,
-                      host: view.host,
-                      q: view.q,
-                      label: view.label,
-                      assignee: view.assignee,
-                      order: view.order,
-                    })
-                  }
-                />
-                {hostOptions.length > 1 ? (
-                  <FilterMenu
-                    label={gt`Filter by tracker`}
-                    value={search.host ?? ""}
-                    options={hostOptions}
-                    onChange={(host) => updateSearch({ host: host || undefined })}
-                  />
-                ) : null}
-                <Button
-                  size="icon"
-                  variant="outline"
-                  aria-label={gt`Refresh issues`}
-                  onClick={list.refresh}
-                  disabled={list.isPending}
-                >
-                  <RefreshIcon size="md" refreshing={list.isPending} />
-                </Button>
-              </div>
+                <PageSidebarSection>
+                  <div className="flex flex-wrap items-center gap-2 px-2 pt-1">
+                    <PullRequestCompactFilterMenu
+                      label={gt`Sort issues`}
+                      triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
+                      triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
+                      outlined
+                      value={search.order ?? "updated"}
+                      options={resolveFilterOptions(SORT_OPTIONS, resolve)}
+                      onChange={(order) =>
+                        updateSearch({ order: order === "created" ? "created" : undefined })
+                      }
+                    />
+                    <IssueFiltersMenu
+                      scopes={filterScopes}
+                      labels={search.label ?? []}
+                      onLabels={(label) => updateSearch({ label })}
+                      assignee={search.assignee}
+                      onAssignee={(assignee) => updateSearch({ assignee })}
+                      projects={filterProjects}
+                      hiddenProjects={issueProjectKeys(ownHidden.own)}
+                      showProjects={
+                        ownHidden.own.length > 0 ||
+                        [...held.values()].some((page) =>
+                          page.answer.trackers.some(({ tracker }) => !isRepositoryTracker(tracker)),
+                        )
+                      }
+                      onHiddenProjects={(hidden) =>
+                        updateSearch({ hideProjects: [...ownHidden.rest, ...hidden] })
+                      }
+                    />
+                    <SavedViewsMenu
+                      kind={ISSUE_SAVED_VIEWS}
+                      preferences={search}
+                      onApply={(view) =>
+                        // Explicit clears replace the old list scope; the selected issue stays open.
+                        updateSearch({
+                          who: view.who,
+                          status: view.status,
+                          hideProjects: view.hideProjects,
+                          host: view.host,
+                          q: view.q,
+                          label: view.label,
+                          assignee: view.assignee,
+                          order: view.order,
+                        })
+                      }
+                    />
+                    {hostOptions.length > 1 ? (
+                      <FilterMenu
+                        label={gt`Filter by tracker`}
+                        value={search.host ?? ""}
+                        options={hostOptions}
+                        onChange={(host) => updateSearch({ host: host || undefined })}
+                      />
+                    ) : null}
+                  </div>
+                </PageSidebarSection>
+              </PageSidebar>
+              {noRepositoryShown ? null : <HiddenRepositories list={moorageList} />}
               {listBody}
             </WorkspacePageContainer>
           </div>

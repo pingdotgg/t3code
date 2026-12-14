@@ -1,3 +1,4 @@
+import { MilestoneScreen, WorkItemScreen } from "./moorage/WorkDetailScreens";
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
 import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
 import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideScreen";
@@ -660,6 +661,16 @@ const RootStackConfig = createWorkspaceStackNavigator({
     PullRequestEdit: createNativeStackScreen({
       screen: PullRequestEditScreen,
       options: sheetRoute({ detent: 0.75, androidFit: true }),
+    }),
+    WorkItem: createNativeStackScreen({
+      screen: WorkItemScreen,
+      linking: "work/:slug/:number",
+      options: pageRoute({ duoMinimize: "never" }),
+    }),
+    Milestone: createNativeStackScreen({
+      screen: MilestoneScreen,
+      linking: "milestones/:slug/:milestone",
+      options: pageRoute({ duoMinimize: "never" }),
     }),
     Issue: createNativeStackScreen({
       screen: IssueRouteScreen,

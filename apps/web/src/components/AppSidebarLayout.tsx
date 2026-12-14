@@ -43,6 +43,9 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
+import { PageSidebarSwitch } from "../moorage/sidebar/PageSidebar";
+import { usePageSidebarName } from "../moorage/sidebar/pages";
+import { BackToThreads, useIsPhoneThread } from "../moorage/sidebar/PhoneThreads";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
@@ -324,6 +327,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { toggleSidebar } = useSidebar();
+  const isPhoneThread = useIsPhoneThread();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -396,7 +400,9 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       )}
       data-sidebar-control=""
     >
-      {showSidebar ? (
+      {showSidebar && isPhoneThread ? (
+        <BackToThreads />
+      ) : showSidebar ? (
         <SharedTooltipTrigger
           render={
             <SidebarTrigger
@@ -428,7 +434,8 @@ export function AppSidebarLayout({
   showSidebar?: boolean;
 }) {
   const gt = useGT();
-  const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
+  const sidebarName = usePageSidebarName() ?? gt`Threads`;
+  const sidebarArea = workspaceAreaProps("sidebar", 0, sidebarName);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
     pendingKey: null,
@@ -491,7 +498,7 @@ export function AppSidebarLayout({
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"
-              aria-label={gt`Threads`}
+              aria-label={sidebarName}
               resizable={{
                 collapseOnResize: true,
                 maxWidth: sidebarMaximumWidth,
@@ -504,7 +511,9 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
-              <ThreadSidebar routeReveal={sidebarRouteReveal} />
+              <PageSidebarSwitch>
+                <ThreadSidebar routeReveal={sidebarRouteReveal} />
+              </PageSidebarSwitch>
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>

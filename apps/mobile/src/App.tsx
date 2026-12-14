@@ -158,6 +158,7 @@ const appLinking = {
     Linking.createURL("/"),
     "t3code://",
     "t3code-dev://",
+    "moorage-next-dev://",
     "t3code-preview://",
     DEFAULT_HOSTED_APP_URL,
   ],

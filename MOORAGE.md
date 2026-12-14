@@ -30,8 +30,8 @@ fork's file.
 - `apps/web/vite/productName.ts`: a build step that shows that name wherever upstream's web app says
   "T3 Code" (and "T3 thread", "T3 server" and similar), including the translations, the page title
   and the web app manifest. Upstream's text and translation files stay unchanged. Names of T3's own
-  services (T3 Connect, T3 Chat, the T3 team) stay as they are. It does not run in tests or on
-  server-written text.
+  services (T3 Connect, T3 Chat, the T3 team) stay as they are. It does not run in tests, on
+  server-written text or on the fork's own sample items.
 - `apps/web/src/components/T3Wordmark.tsx`: draws Moorage's anchor instead of upstream's wordmark;
   `SidebarChrome.tsx` and `ui/standalone-page.tsx` print the product name beside it.
 - Icons: every file under `assets/dev`, `assets/nightly`, `assets/prod` and the icons in
@@ -43,7 +43,7 @@ fork's file.
   `DESKTOP_HOME_DIRECTORY`); each place below uses them in a line or two:
   - Data folder `~/.moorage-next` when `T3CODE_HOME` is not set: `DesktopStatePaths.ts`, and inside
     WSL `apps/desktop/src/wsl/DesktopWslEnvironment.ts`. The server the app starts is given this
-    folder, so the server's own `~/.t3` default stays upstream's.
+    folder.
   - Electron profile `moorage-next`, which also holds the single-instance lock: `DesktopUserData.ts`.
     It never copies from T3 Code's profiles, and `DesktopLegacyLocalStorage.ts` never imports their
     settings.
@@ -59,11 +59,65 @@ fork's file.
   - Packaging: app ID, schemes, program name, `.deb` package name and paths in
     `scripts/build-desktop-artifact.ts`, and
     `apps/desktop/resources/linux/io.github.herki18.MoorageNext.metainfo.xml`.
+- The server's release source, background service and data folder:
+  `scripts/lib/moorage-next-identity.ts` puts the names from `productName.ts` in when the server is
+  built, so upstream's files and the tests that name T3 Code's merge unchanged. A build stops when
+  upstream has changed one of those lines; fix the list there, never the check. A server run from
+  source (`vp run dev`, `node src/bin.ts`) still has T3 Code's names.
+- Automatic updates: `apps/server/src/moorage/AutomaticUpdates.ts`, its switch in
+  `apps/web/src/moorage/updates/`, and the `automaticServerUpdates` setting in
+  `packages/contracts/src/settings.ts`.
+- Artifacts, the server's side. Ours alone: `apps/server/src/moorage/`,
+  `packages/contracts/src/moorageArtifacts.ts` and
+  `packages/client-runtime/src/state/moorageArtifacts.ts`. T3 Code's files hold a few lines each:
+  - Where things are made or deleted, they tell `ArtifactCapture`: `htmlRender/HtmlRender.ts` (pages),
+    `mcp/McpHttpServer.ts` (`saveScreenshot`), `mcp/toolkits/preview/handlers.ts`
+    (`claimPreviewRecording`) and `orchestration-v2/EffectWorker.ts` (`attachment.cleanup`, before
+    files are deleted). A merge that drops one of these lines breaks no type. It fails in
+    `ArtifactHooks.test.ts` or `McpHttpServer.test.ts`.
+  - Wiring: `server.ts` (the layer), `ws.ts` (the handlers, and the new tag among the assets that need
+    no workspace), `assets/AssetAccess.ts` (signed addresses), `auth/RpcAuthorization.ts`,
+    `observability/RpcInstrumentation.ts`, `environment/ServerEnvironment.ts` (the capability) and
+    `persistence/Sqlite.ts` (two functions exported).
+  - Contracts: `rpc.ts`, `assets.ts`, `clientRpcPermissions.ts`, `environment.ts` and `index.ts` in
+    `packages/contracts/src`.
+  - Client: `rpc/client.ts` (the subscription's name) and `package.json` in `packages/client-runtime`.
+- Artifacts, the app's side. Ours alone: `apps/web/src/moorage/artifacts/`. It shows only what the
+  server keeps, and nothing where a server lacks the capability `moorageArtifacts`. An artifact put on
+  a message travels as an ordinary T3 Code attachment, so it also reaches a thread on another server.
+  T3 Code's files hold a few lines each. In `apps/web/src/components`: `ChatView.tsx`,
+  `CommandPalette.tsx`, `RightPanelTabs.tsx`, `chat/ChatComposer.tsx`,
+  `chat/ComposerAttachmentStrip.tsx`, `chat/ComposerCommandMenu.tsx`, `chat/ThreadDetailsPanel.tsx`,
+  `chat/TimelineAssistantRows.tsx`, `chat/useComposerMenuItems.ts`, `files/AttachmentFilePreview.tsx`
+  and `workflows/useWorkflowEnvironmentIds.ts`. Also `apps/web/src/lib/attachmentUploadQueue.ts`.
+- `knip.jsonc`: the script that fills the dev version.
+- `apps/server/scripts/dev-replay-agent.ts`: our example conversations, turns that stay at work or
+  fail, and real calls of T3 Code's own tools.
 - `README.md`, `MOORAGE.md`, the second copyright line in `LICENSE`, `.local/` in `.gitignore`, and
   `scripts/moorage-next/`.
 
 Internal names stay upstream's: package scopes (`@t3tools/*`), the server's `t3` command (the
 service runs `t3 serve`), `T3CODE_*` environment variables and ids.
+
+## The fork's own storage
+
+Moorage Next keeps its own data beside T3 Code's, in the same state folder (`userdata`):
+
+- `moorage.sqlite`, with numbered steps of its own in `apps/server/src/moorage/migrations`. T3 Code
+  skips its migrator once its own newest step is reached, so a step of ours in its list would not run
+  after a merge. Never change a step that was released; add the next one to `MoorageDatabase.ts`.
+- `moorage/artifacts`, one copy of every kept file, named by its SHA-256. T3 Code deletes from its own
+  folders, so a record never points there. A file goes only when the bin is emptied and nothing else
+  uses it.
+
+Back up both together, with the server stopped. The backup an update makes and the dev seed
+(`vp run migrate-dev-db`) copy only `statev2.sqlite`. If `moorage.sqlite` is lost, the files in
+`moorage/artifacts` stay but nothing names them.
+
+An older release that finds steps it does not know leaves the storage alone: the server runs, the
+artifact calls answer that the storage did not open, and the log says why. The next release that knows
+the steps reads the events it missed and keeps what T3 Code still holds. A file T3 Code deleted in
+between is gone.
 
 ## GitHub Actions
 
@@ -72,14 +126,40 @@ Code's workflows need paid runners and their secrets, so each one is disabled on
 Only ours run, all named `moorage-*.yml`:
 
 - `moorage-checks.yml`: the checks for a pull request's changed files.
-- `moorage-nightly-tests.yml`: the full test suites, every night on `main`, by hand, or on a pull
-  request given the label `full tests`. Give every merge from upstream that label.
+- `moorage-nightly-tests.yml`: the full test suites, for every change that lands on `main`, every
+  night, by hand, or on a pull request given the label `full tests`. Give every merge from upstream
+  that label.
+- `moorage-release.yml`: publishes `main` once those tests pass (Releases, below).
+- `moorage-iphone-pictures.yml`: pictures of the phone app on an iPhone and an iPad simulator. It
+  runs only by hand, from the Actions page or by giving a pull request the label `iphone pictures`.
 
 A workflow that arrives with an upstream merge starts out enabled. After each merge, list them with
 `gh workflow list` and turn off any that is not ours with `gh workflow disable <name>`.
 
 Never use a runner label outside GitHub's standard ones: larger runners are billed for public
 repositories too.
+
+## Releases
+
+When the full tests pass for the newest commit on `main`, `moorage-release.yml` builds the server for
+Linux and Windows x64, starts the Windows one on a Windows machine, and publishes both with their
+checksums as a GitHub prerelease. Versions follow T3 Code's nightly numbering, for example
+`0.1.17-nightly.20261215.3`: the version after the one in `package.json`, so a release counts as newer
+than a server built from source.
+
+A server started by its service launcher (`t3 service install`) looks for a newer release every ten
+minutes and installs it once no agent is working. The launcher backs the database up, tries the new
+version, and goes back to the old version and data if it does not start; that release is then not
+tried again. **Settings > Maintenance > Update Moorage Next automatically** turns this off. Only a
+server installed from a release updates itself: one built from source has `package.json`'s version,
+which belongs to T3 Code's stable track, and no release is published on that track here.
+
+- To withdraw a bad release, delete it on GitHub. Servers that already run it stay on it until a newer
+  one is published, so publish a fix.
+- Never push T3 Code's tags or reuse its version numbers here.
+- `scripts/moorage-next/build-release.sh <version> <folder>` builds the same files by hand, in a
+  checkout made for it. It needs `cargo-xwin` and Rust's `x86_64-pc-windows-msvc` target beside the
+  toolchain below.
 
 ## The installation on this machine
 
@@ -106,8 +186,8 @@ scripts/moorage-next/install.sh            # or: scripts/moorage-next/install.sh
 It builds the commit in a temporary worktree the way T3 Code's release builds its CLI archive,
 unpacks it into a new release folder, points the unit at it and restarts only
 `moorage-next.service`. It keeps the three newest releases; installing an older commit switches back
-to it. The unit runs `t3 serve` directly, not T3's service launcher, because the launcher updates
-itself from T3 Code's official releases. It sets `DO_NOT_TRACK=1`, so the fork sends no usage data
+to it. The unit runs `t3 serve` directly, without the service launcher, so it does not update itself.
+It sets `DO_NOT_TRACK=1`, so the fork sends no usage data
 to T3's servers. Without the launcher, `t3 serve` also writes a five-minute pairing
 link to the service log on every start, so the log is readable only by its owner.
 
@@ -124,6 +204,31 @@ scripts/moorage-next/pair.sh
 ```
 
 and open the link it prints in the browser. The browser then stays signed in while it is used.
+
+## The dev version on this machine
+
+A second service, `moorage-next-dev.service`, always runs the newest work in T3 Code's dev mode, at
+`https://<machine>.<tailnet>.ts.net:9452`. Its code and data are in `~/.local/share/moorage-next-dev`,
+apart from the installed version and from `~/.t3`.
+
+```sh
+scripts/moorage-next/dev.sh              # puts this checkout's last commit on it
+scripts/moorage-next/dev.sh <branch>     # or another branch or commit
+scripts/moorage-next/dev.sh pair         # a sign-in link for a new browser
+scripts/moorage-next/dev.sh examples     # makes the example projects, threads and artifacts again
+scripts/moorage-next/dev.sh stop
+```
+
+The examples are threads in each state: one at work, two that ask something, one that waits for a
+permission, one that failed, and finished, pinned, snoozed and settled ones. T3 Code's Replay agent
+plays them from `apps/server/scripts/dev-replay/moorageConversations.ts`, so they cost nothing. They
+carry the names the example Work Items use, so links between them open. The example artifacts are in
+`example-artifacts.ts` and `example-files/` beside the script, which adds them the way the app does.
+
+`examples` deletes only projects inside the dev version's own `examples` folder and the artifacts it
+made itself, which it lists in `examples/made.json`. The server can only empty the whole bin, so the
+script takes those out of `moorage.sqlite` directly; this is for the dev version's data alone. A
+restart ends the thread that is at work; `examples` brings it back.
 
 ### Toolchain
 

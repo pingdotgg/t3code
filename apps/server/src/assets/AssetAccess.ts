@@ -50,6 +50,11 @@ import * as Stream from "effect/Stream";
 
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
+import {
+  ArtifactAssetClaims,
+  issueArtifactAsset,
+  resolveArtifactAsset,
+} from "../moorage/artifacts/artifactAssets.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -132,6 +137,7 @@ const isPreviewDependencyPath = (filePath: string, path: Path.Path) =>
   PREVIEW_ASSET_EXTENSIONS.has(path.extname(filePath).toLowerCase());
 
 const AssetClaimsSchema = Schema.Union([
+  ArtifactAssetClaims,
   Schema.Struct({
     version: Schema.Literal(1),
     kind: Schema.Literal("workspace-file"),
@@ -809,6 +815,13 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       fileName = input.resource.fileName ?? path.basename(attachmentPath);
       break;
     }
+    case "moorage-artifact": {
+      const issued = yield* issueArtifactAsset(input.resource, expiresAt);
+      claims = issued.claims;
+      fileName = issued.claims.fileName;
+      if (issued.isPicture) imageDimensions = yield* readImageDimensionsFromHeader(issued.path);
+      break;
+    }
     case "project-favicon": {
       const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(input.resource.cwd).pipe(
         Effect.mapError(
@@ -993,7 +1006,10 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       PROJECT_FAVICON_TOKEN_BUCKET_MS;
     claims = { ...claims, expiresAt };
   }
-  if (claims.kind === "attachment" && claims.mimeType === "text/html") {
+  if (
+    (claims.kind === "attachment" || claims.kind === "moorage-artifact") &&
+    claims.mimeType === "text/html"
+  ) {
     // Stable URLs let immutable HTML reloads hit the cache; image retries need fresh URLs.
     expiresAt =
       Math.ceil(expiresAt / HTML_ATTACHMENT_TOKEN_BUCKET_MS) * HTML_ATTACHMENT_TOKEN_BUCKET_MS;
@@ -1081,6 +1097,8 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
         : {}),
     } satisfies ResolvedAsset;
   }
+
+  if (claims.kind === "moorage-artifact") return yield* resolveArtifactAsset(claims);
 
   if (claims.kind === "project-favicon") {
     if (claims.relativePath === null) return null;

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <title>Where the photos go</title>
+    <style>
+      body {
+        padding: 20px;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 4px;
+      }
+      p {
+        margin: 0;
+      }
+      .quiet {
+        color: var(--muted-foreground);
+        font-size: 14px;
+      }
+      ol {
+        list-style: none;
+        margin: 18px 0;
+        padding: 0;
+        display: grid;
+        gap: 10px;
+        counter-reset: step;
+      }
+      li {
+        counter-increment: step;
+        display: grid;
+        grid-template-columns: 32px 1fr auto;
+        gap: 12px;
+        align-items: center;
+        padding: 12px 14px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--card);
+      }
+      li::before {
+        content: counter(step);
+        display: grid;
+        place-items: center;
+        height: 32px;
+        border-radius: 8px;
+        background: var(--muted);
+        font-weight: 600;
+      }
+      li.twice {
+        border-color: var(--warning);
+        background: var(--warning-surface);
+      }
+      .size {
+        font-variant-numeric: tabular-nums;
+        color: var(--muted-foreground);
+        font-size: 14px;
+      }
+      strong {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Where the photos go</h1>
+    <p class="quiet">One photo of 4 MB takes 8.3 MB, because step 3 keeps it again.</p>
+    <ol>
+      <li>
+        <span
+          ><strong>The phone sends the photo</strong
+          ><span class="quiet">As it was taken</span></span
+        ><span class="size">4 MB</span>
+      </li>
+      <li>
+        <span
+          ><strong>The app keeps it</strong
+          ><span class="quiet">In the folder of the trip</span></span
+        ><span class="size">4 MB</span>
+      </li>
+      <li class="twice">
+        <span
+          ><strong>Sharing the trip keeps it again</strong
+          ><span class="quiet">The shared trip has its own folder</span></span
+        ><span class="size">4 MB</span>
+      </li>
+      <li>
+        <span
+          ><strong>A small picture is made</strong
+          ><span class="quiet">For the list of days</span></span
+        ><span class="size">0.3 MB</span>
+      </li>
+    </ol>
+    <p>If a shared trip used the photos of the trip itself, step 3 would go away.</p>
+  </body>
+</html>

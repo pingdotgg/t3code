@@ -51,6 +51,7 @@ import * as GitManager from "../git/GitManager.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
+import * as ArtifactCapture from "../moorage/artifacts/ArtifactCapture.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -343,8 +344,9 @@ it.effect.each([
   ).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("saves the uncapped screenshot while the agent sees the capped one", () =>
-  Effect.scoped(
+it.effect("saves the uncapped screenshot while the agent sees the capped one", () => {
+  const captured: Array<ArtifactCapture.CapturedArtifact> = [];
+  return Effect.scoped(
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
@@ -384,6 +386,9 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
       const saved = yield* (yield* FileSystem.FileSystem).readFile(screenshotPath);
 
       expect(Buffer.from(saved).toString("base64")).toBe(full);
+      expect(captured).toEqual([
+        { type: "screenshot", threadId, path: screenshotPath, pageUrl: snapshotResult.url },
+      ]);
       expect(snapshot.structuredContent).not.toHaveProperty("fullScreenshot");
       expect(snapshot.content.at(-1)).toEqual({
         type: "image",
@@ -391,8 +396,19 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
         data: new Uint8Array(Buffer.from(capped, "base64")),
       });
     }),
-  ).pipe(Effect.provide(layerTest)),
-);
+  ).pipe(
+    Effect.provide(
+      layerTest.pipe(
+        Layer.provide(
+          Layer.succeed(ArtifactCapture.ArtifactCapture, {
+            capture: (made) => Effect.sync(() => void captured.push(made)),
+            beforeDelete: () => Effect.void,
+          }),
+        ),
+      ),
+    ),
+  );
+});
 
 it.effect("keeps screenshot results only for provider instances that recover them", () =>
   Effect.scoped(

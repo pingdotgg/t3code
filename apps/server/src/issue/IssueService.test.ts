@@ -308,6 +308,11 @@ describe("IssueService", () => {
       const listed = yield* forked.list({ state: "open" });
       expect(listed.entries.map((entry) => entry.scope).sort()).toEqual(["acme/web", "me/web"]);
       expect(listed.trackers).toEqual([expect.objectContaining({ projectCount: 1 })]);
+      const withoutUpstream = yield* forked.list({
+        state: "open",
+        excludeRepositories: ["github.com/Acme/Web"],
+      });
+      expect(withoutUpstream.entries.map((entry) => entry.scope)).toEqual(["me/web"]);
       yield* forked.comment({
         ...own,
         projectId: "fork" as ProjectId,

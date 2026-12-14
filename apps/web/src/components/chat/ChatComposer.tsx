@@ -1,3 +1,7 @@
+import {
+  attachChosenArtifact,
+  useComposerArtifacts,
+} from "~/moorage/artifacts/thread/useComposerArtifacts";
 import { copySnapshot } from "./copySnapshot";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
@@ -2636,6 +2640,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
+    if (item.type === "artifact") {
+      if (trigger.kind !== "path") return;
+      // The attachment brings its own chip.
+      const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+        expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+      });
+      if (applied) {
+        attachChosenArtifact(composerDraftTarget, item, trigger.rangeStart);
+        setComposerHighlightedItemId(null);
+      }
+      return;
+    }
     if (item.type === "model") {
       if (trigger.kind !== "path") return;
       const replacement = `${formatComposerModelMention(item.instanceId, item.model)} `;
@@ -3850,9 +3866,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return setContextInsertionHandler(composerDraftTarget, insertContextReferencesAtCaretStable);
   }, [composerDraftTarget, insertContextReferencesAtCaretStable, setContextInsertionHandler]);
 
+  const composerArtifacts = useComposerArtifacts({
+    threadRef: routeThreadRef,
+    target: composerDraftTarget,
+    attachmentTargetKey,
+    ready: canInsertComposerText,
+    promptRef,
+    addFiles: stageComposerAttachments,
+    replaceText: applyPromptReplacementStable,
+  });
+
   // Capture drops before the editor; mention handlers own native propagation and moves.
   const composerMentionDragHandlers = makeComposerMentionDragHandlers({
     insertMentionAtEnd: (text) =>
+      composerArtifacts.drop(text) ||
       insertComposerTextAtEndStable(text, { ensureLeadingBoundary: true }),
     insertPullRequestAtEnd: (pullRequest) => {
       const comment = buildPullRequestReferenceContext(pullRequest);
@@ -4460,6 +4487,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     <ComposerAttachButton
       onOpenPicker={() => composerAttachInputRef.current?.click()}
       onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
+      onPickArtifact={composerArtifacts.onPick}
     />
   ) : null;
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
@@ -4587,6 +4615,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onToggleMenu={toggleStashMenuStable}
         />
       </ComposerBanner.Dock>
+      {composerArtifacts.picker}
       {showComposerAttachAction ? (
         <ComposerAttachInput
           ref={composerAttachInputRef}

@@ -84,6 +84,21 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it("lets only a session that operates threads change kept artifacts", () => {
+    // Emptying the bin cannot be undone. Guest links and MCP clients have no RPC session.
+    for (const method of [
+      WS_METHODS.moorageArtifactsAddFile,
+      WS_METHODS.moorageArtifactsAddNote,
+      WS_METHODS.moorageArtifactsAddNotePicture,
+      WS_METHODS.moorageArtifactsUpdate,
+      WS_METHODS.moorageArtifactsRemove,
+      WS_METHODS.moorageArtifactsBringBack,
+      WS_METHODS.moorageArtifactsEmptyBin,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
+  });
+
   it("still lets readers load settings the way installed Swift clients ask", () => {
     expect(requiredScopeForRpcMethod("server.getSettings")).toBe(AuthOrchestrationReadScope);
   });

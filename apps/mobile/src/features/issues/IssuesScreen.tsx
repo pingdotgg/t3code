@@ -1,3 +1,4 @@
+import { withoutForkOriginals } from "@t3tools/client-runtime/moorage-repositories";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
@@ -157,6 +158,7 @@ export function IssuesScreen(
     ...(labels.length > 0 ? { labels } : {}),
     ...(assignee === null ? {} : { assignee: assignee.login }),
     ...(sort === "updated" ? {} : { sort }),
+    ...withoutForkOriginals(projects),
   };
   const capable = environments.filter(
     (environment) =>

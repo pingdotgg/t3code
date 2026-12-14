@@ -18,6 +18,7 @@ import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
+  | "/settings/products"
   | "/settings/projects"
   | "/settings/general"
   | "/settings/diagnostics"
@@ -102,7 +103,8 @@ export interface SettingsSearchAvailability {
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diagnostics": msg("Diagnostics"),
-  "/settings/projects": msg("Projects"),
+  "/settings/products": msg("Products"),
+  "/settings/projects": msg("Project folders"),
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
@@ -168,7 +170,12 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Code"),
-    paths: ["/settings/projects", "/settings/source-control", "/settings/worktrees"],
+    paths: [
+      "/settings/products",
+      "/settings/projects",
+      "/settings/source-control",
+      "/settings/worktrees",
+    ],
   },
   {
     heading: msg("Connections"),
@@ -272,6 +279,32 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .join(" ");
 
 const SETTINGS_SEARCH_ITEMS = [
+  {
+    id: "products",
+    title: msg("Products"),
+    to: "/settings/products",
+    searchTerms: [msg("add rename remove product project repository")],
+  },
+  {
+    id: "product-areas",
+    title: msg("Areas"),
+    to: "/settings/products",
+    searchTerms: [msg("parts of a product")],
+  },
+  { id: "project-repository", title: msg("Repository"), to: "/settings/products" },
+  { id: "project-delivery-branch", title: msg("Delivery branch"), to: "/settings/products" },
+  {
+    id: "project-setup-command",
+    title: msg("Setup command"),
+    to: "/settings/products",
+    searchTerms: [msg("runs in a new folder or worktree before work starts")],
+  },
+  {
+    id: "project-checks",
+    title: msg("Checks"),
+    to: "/settings/products",
+    searchTerms: [msg("tests run before a pull request opens")],
+  },
   {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
@@ -1727,6 +1760,7 @@ const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id,
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
+  "/settings/products": null,
   "/settings/general": null,
   "/settings/voice": null,
   "/settings/appearance": null,

@@ -119,6 +119,12 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
         typeof surface.runId === "string" &&
         typeof surface.title === "string"
       );
+    case "moorage":
+      return (
+        typeof surface.view === "string" &&
+        typeof surface.key === "string" &&
+        typeof surface.title === "string"
+      );
     default:
       return false;
   }

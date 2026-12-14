@@ -3,8 +3,6 @@ import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues
 import {
   ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
   type EnvironmentId,
-  type IssueInvolvement,
-  type IssueListState,
   type ProjectId,
 } from "@t3tools/contracts";
 import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
@@ -29,14 +27,11 @@ import {
 import { useIssueFilterCandidates } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
 import { textDirection } from "~/textDirection";
+import { RepositoriesSubmenu } from "~/moorage/products/RepositoryFilter";
 
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 
-import {
-  PullRequestFilterRadioSubmenu,
-  pullRequestProjectKey,
-  type PullRequestFilterOption,
-} from "../pullRequest/PullRequestListFilters";
+import { pullRequestProjectKey } from "../pullRequest/PullRequestListFilters";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
 import {
   issueFilterAssigneeChoices,
@@ -46,12 +41,6 @@ import {
 
 /** Every issue list filter behind one button, as the pull request page keeps its own. */
 export function IssueFiltersMenu(props: {
-  state: IssueListState;
-  stateOptions: ReadonlyArray<PullRequestFilterOption<IssueListState>>;
-  onState: (state: IssueListState) => void;
-  involvement: IssueInvolvement;
-  involvementOptions: ReadonlyArray<PullRequestFilterOption<IssueInvolvement>>;
-  onInvolvement: (involvement: IssueInvolvement) => void;
   scopes: ReadonlyArray<IssueCandidatesTarget>;
   labels: ReadonlyArray<string>;
   onLabels: (labels: ReadonlyArray<string>) => void;
@@ -59,17 +48,15 @@ export function IssueFiltersMenu(props: {
   onAssignee: (assignee: string | undefined) => void;
   projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
   hiddenProjects: ReadonlySet<string>;
+  /** Repositories says the same for a Git host's issues, so this is for other trackers and old views. */
+  showProjects: boolean;
   onHiddenProjects: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const count = [
-    props.state !== "open",
-    props.involvement !== "all",
-    props.hiddenProjects.size > 0,
-    props.assignee,
-    ...props.labels,
-  ].filter(Boolean).length;
+  const count = [props.hiddenProjects.size > 0, props.assignee, ...props.labels].filter(
+    Boolean,
+  ).length;
   // Read when the menu opens, not with every listing: one request per scope.
   const scopes = open ? props.scopes : [];
   return (
@@ -86,19 +73,8 @@ export function IssueFiltersMenu(props: {
         ) : null}
       </MenuTrigger>
       <MenuPopup align="end" side="bottom">
-        <PullRequestFilterRadioSubmenu
-          label={gt({ context: "issue state filter" })`State`}
-          value={props.state}
-          options={props.stateOptions}
-          onChange={props.onState}
-        />
-        <PullRequestFilterRadioSubmenu
-          label={gt`Involvement`}
-          value={props.involvement}
-          options={props.involvementOptions}
-          onChange={props.onInvolvement}
-        />
-        {props.projects.length > 0 || props.hiddenProjects.size > 0 ? (
+        <RepositoriesSubmenu />
+        {props.showProjects ? (
           <ProjectsSubmenu searchable={props.projects.length > PROJECT_SEARCH_THRESHOLD}>
             <MenuSubTrigger>
               <FolderGit2Icon aria-hidden className="size-3.5" />

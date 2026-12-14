@@ -52,6 +52,9 @@ import {
   resolveSidebarProjectScope,
 } from "../sidebarProjectGrouping";
 import { useUiStateStore } from "../uiStateStore";
+import { readProjectScope } from "../moorage/products/scope";
+import { narrowSidebarScope } from "../moorage/products/sidebarScope";
+import { subscribeScope } from "../moorage/products/store";
 import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 
@@ -495,11 +498,17 @@ export function startThreadNotifications(
       primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
       resolveEnvironmentLabel: () => null,
     });
-    const scope = resolveSidebarProjectScope({
+    const moorageScope = readProjectScope();
+    const scope = narrowSidebarScope(
+      // A Project with no checkout has no threads to tell of, so it doesn't silence the others.
+      moorageScope?.checkouts.length === 0 ? null : moorageScope,
+      resolveSidebarProjectScope({
+        groups,
+        keys: useUiStateStore.getState().sidebarProjectScopeKeys,
+        settings,
+      }),
       groups,
-      keys: useUiStateStore.getState().sidebarProjectScopeKeys,
-      settings,
-    });
+    );
     scopedProjectKeys = scope.scopedProjectKeys;
     closeHiddenPending();
   };
@@ -507,6 +516,7 @@ export function startThreadNotifications(
     if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) syncProjectScope();
   });
   const unsubscribeProjects = [
+    subscribeScope(syncProjectScope),
     registry.subscribe(environmentProjects.projectsAtom, syncProjectScope),
     registry.subscribe(primaryEnvironmentIdAtom, syncProjectScope),
   ];

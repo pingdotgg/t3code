@@ -45,15 +45,12 @@ export function pullRequestSyncKey(
 }
 
 /**
- * The repositories whose pull requests are the project's own, each with the remote to fetch it
- * from: its primary one, then the fork its `origin` remote names when that is on the same host.
+ * The repositories whose pull requests are the project's own: its primary one, then the fork its
+ * `origin` remote names when that is on the same host.
  */
-export function ownPullRequestRepositories(
+export function ownRepositoryIdentities(
   identity: RepositoryIdentity | null | undefined,
-): ReadonlyArray<{
-  readonly key: Pick<ThreadPullRequestKey, "host" | "repository">;
-  readonly locator: RepositoryIdentity["locator"];
-}> {
+): ReadonlyArray<RepositoryIdentity> {
   if (!identity) return [];
   const candidates: Array<RepositoryIdentity> = [identity];
   const origin = identity.origin;
@@ -71,7 +68,17 @@ export function ownPullRequestRepositories(
       locator: { source: "git-remote", remoteName: "origin", remoteUrl: origin.remoteUrl },
     });
   }
-  return candidates.flatMap((candidate) => {
+  return candidates;
+}
+
+/** Those repositories' keys, each with the remote to fetch it from. */
+export function ownPullRequestRepositories(
+  identity: RepositoryIdentity | null | undefined,
+): ReadonlyArray<{
+  readonly key: Pick<ThreadPullRequestKey, "host" | "repository">;
+  readonly locator: RepositoryIdentity["locator"];
+}> {
+  return ownRepositoryIdentities(identity).flatMap((candidate) => {
     const key = pullRequestSyncKey(
       {
         projectId: ProjectId.make("own"),

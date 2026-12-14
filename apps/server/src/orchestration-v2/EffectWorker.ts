@@ -32,6 +32,7 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as ArtifactCapture from "../moorage/artifacts/ArtifactCapture.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
@@ -112,6 +113,7 @@ export const layerExecutor: Layer.Layer<
   Effect.gen(function* () {
     const runFinalization = yield* RunFinalizationService.RunFinalizationService;
     const resourceCleanup = yield* ResourceCleanupService.ResourceCleanupService;
+    const artifacts = yield* ArtifactCapture.ArtifactCapture;
     const checkpointRollback = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const providerTurnControl = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
@@ -697,9 +699,9 @@ export const layerExecutor: Layer.Layer<
                     })
                   : [],
               );
-              yield* resourceCleanup.cleanupAttachments(
-                request.attachmentIds.filter((id) => !referenced.has(id)),
-              );
+              const unused = request.attachmentIds.filter((id) => !referenced.has(id));
+              yield* artifacts.beforeDelete(unused);
+              yield* resourceCleanup.cleanupAttachments(unused);
             }).pipe(
               Effect.mapError(
                 (cause) =>

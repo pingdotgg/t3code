@@ -11,6 +11,8 @@ import type { Plugin } from "vite-plus";
 const UPSTREAM_PRODUCT_NAME = /\bT3 Code\b/g;
 const UPSTREAM_PRODUCT_PREFIX =
   /\bT3 (?=(?:threads?|[Ss]erver|home|tool|system|process|operations|desktop|requests)\b)/g;
+// The fork's own sample content says T3 Code where it means T3 Code.
+const OWN_CONTENT = /\/client-runtime\/src\/moorageSample\w+\.ts(?:\?|$)/;
 const SOURCE_MODULE = /\.(?:[cm]?[jt]sx?|json)(?:\?|$)/;
 
 function renameProduct(text: string): string {
@@ -27,7 +29,7 @@ export function productNamePlugin(): Plugin {
     // After the GT compiler hashed each message, so translations keep matching their keys.
     enforce: "post",
     transform(code, id) {
-      if (id.includes("/node_modules/") || !SOURCE_MODULE.test(id)) return;
+      if (id.includes("/node_modules/") || !SOURCE_MODULE.test(id) || OWN_CONTENT.test(id)) return;
       const renamed = renameProduct(code);
       return renamed === code ? undefined : { code: renamed, map: null };
     },

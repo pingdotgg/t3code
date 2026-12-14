@@ -23,6 +23,8 @@ const badgeVariants = cva(
       },
       variant: {
         default: "bg-primary text-primary-foreground [button&,a&]:hover:bg-primary/90",
+        /** Waits for the person's decision. */
+        decision: "bg-decision/8 text-decision-foreground dark:bg-decision/16",
         destructive: "bg-destructive text-white [button&,a&]:hover:bg-destructive/90",
         error: "bg-destructive/8 text-destructive-foreground dark:bg-destructive/16",
         info: "bg-info/8 text-info-foreground dark:bg-info/16",

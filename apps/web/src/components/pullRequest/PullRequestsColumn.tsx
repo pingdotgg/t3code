@@ -1,5 +1,11 @@
+import {
+  PageSidebar,
+  PageSidebarChoices,
+  PageSidebarSection,
+} from "../../moorage/sidebar/PageSidebar";
+import { ScopeCrumbs } from "../../moorage/products/ScopeCrumbs";
 import type { PullRequestInvolvement, PullRequestListState } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { Plug2Icon, SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
@@ -185,16 +191,19 @@ export function PullRequestsColumn({
       <WorkspacePageHeader
         electron={isElectron}
         reserveNativeControls={!rightPanelOpen}
-        className="relative bg-background"
+        className="@container/top-bar relative bg-background"
       >
         {titlebarControls}
         {condensed ? (
-          <WorkspaceBreadcrumb ariaLabel={gt`Pull request scope`} className="overflow-hidden">
-            <WorkspaceBreadcrumbItem current className={cn(searchExpanded && "sr-only")}>
-              <h1 className="truncate">
-                <T>Pull requests</T>
-              </h1>
-            </WorkspaceBreadcrumbItem>
+          <WorkspaceBreadcrumb
+            ariaLabel={gt`Pull request scope`}
+            className="overflow-clip [overflow-clip-margin:6px]"
+          >
+            <ScopeCrumbs
+              page="pull-requests"
+              pageClassName={cn(searchExpanded && "sr-only")}
+              yieldsScope
+            />
             {searchExpanded ? null : <WorkspaceBreadcrumbSeparator />}
             <WorkspaceBreadcrumbItem className="shrink gap-1.5">
               <PullRequestCompactFilterMenu
@@ -209,6 +218,7 @@ export function PullRequestsColumn({
                 value={involvement}
                 options={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
                 onChange={onInvolvement}
+                className="@max-sm/top-bar:hidden"
               />
               {hostMenuOptions.length > 2 ? (
                 <PullRequestCompactFilterMenu
@@ -222,11 +232,7 @@ export function PullRequestsColumn({
           </WorkspaceBreadcrumb>
         ) : (
           <WorkspaceBreadcrumb ariaLabel={gt`Pull requests breadcrumb`}>
-            <WorkspaceBreadcrumbItem current>
-              <h1 className="truncate">
-                <T>Pull requests</T>
-              </h1>
-            </WorkspaceBreadcrumbItem>
+            <ScopeCrumbs page="pull-requests" />
           </WorkspaceBreadcrumb>
         )}
         <div className="min-w-0 flex-1" />
@@ -243,40 +249,64 @@ export function PullRequestsColumn({
             />
             <PullRequestRefreshControl compact refreshing={refreshing} onRefresh={onRefresh} />
           </div>
-        ) : null}
+        ) : (
+          <PullRequestRefreshControl compact refreshing={refreshing} onRefresh={onRefresh} />
+        )}
         {rightPanelControl}
       </WorkspacePageHeader>
 
       <div
         ref={scrollRef}
-        className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto"
+        tabIndex={-1}
+        data-workspace-focus-default
+        className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none!"
       >
         <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
-          <div className="flex flex-col gap-3">
-            <div ref={inFlowSearchRef} className="flex flex-wrap items-center gap-2">
-              <div className="min-w-0 basis-full @lg/pr-list:basis-0 @lg/pr-list:flex-1">
-                {searchInput}
+          <div ref={markerRef} aria-hidden className="-mb-4 h-px w-full" />
+          <PageSidebar>
+            <PageSidebarSection>
+              <div ref={inFlowSearchRef}>{searchInput}</div>
+            </PageSidebarSection>
+            <PageSidebarChoices
+              title={gt({ context: "pull request filter" })`Involvement`}
+              value={involvement}
+              options={resolveFilterOptions(INVOLVEMENT_TABS, resolve).map((option) => ({
+                value: option.value,
+                label: option.label,
+                icon: <option.Icon aria-hidden className="size-4" />,
+              }))}
+              onChange={onInvolvement}
+            />
+            <PageSidebarChoices
+              title={gt({ context: "pull request filter" })`State`}
+              value={state}
+              options={resolveFilterOptions(STATE_TABS, resolve).map((option) => ({
+                value: option.value,
+                label: option.label,
+                icon: <option.Icon aria-hidden className="size-4" />,
+              }))}
+              onChange={onState}
+            />
+            <PageSidebarSection>
+              <div className="flex flex-wrap items-center gap-2 px-2 pt-1">
+                {sortMenu}
+                {filtersMenu}
+                {savedViewsMenu}
+                {hostMenuOptions.length > 2 ? (
+                  <PullRequestCompactFilterMenu
+                    label={gt`Filter by provider`}
+                    outlined
+                    iconOnly={host !== undefined}
+                    triggerIcon={<Plug2Icon aria-hidden className="size-4" />}
+                    triggerLabel={gt({ context: "all providers" })`All`}
+                    value={host ?? ""}
+                    options={hostMenuOptions}
+                    onChange={(next) => onHost(next === "" ? undefined : next)}
+                  />
+                ) : null}
               </div>
-              {sortMenu}
-              {filtersMenu}
-              {savedViewsMenu}
-              <PullRequestCompactFilterMenu
-                label={gt`Filter by provider`}
-                outlined
-                iconOnly={host !== undefined}
-                triggerIcon={<Plug2Icon aria-hidden className="size-4" />}
-                triggerLabel={gt({ context: "all providers" })`All`}
-                value={host ?? ""}
-                options={hostMenuOptions}
-                onChange={(next) => onHost(next === "" ? undefined : next)}
-              />
-              {!condensed ? (
-                <PullRequestRefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-              ) : null}
-            </div>
-            <div ref={markerRef} aria-hidden className="-mt-3 h-px w-full" />
-          </div>
-
+            </PageSidebarSection>
+          </PageSidebar>
           {listBody}
         </WorkspacePageContainer>
       </div>

@@ -156,6 +156,7 @@ import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
+import { makeArtifactRpcHandlers } from "./moorage/artifacts/artifactRpc.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -2730,6 +2731,7 @@ export const layerWsRpc = (
       );
 
       const handlers = ServerWsRpcGroup.of({
+        ...(yield* makeArtifactRpcHandlers),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -4146,6 +4148,7 @@ export const layerWsRpc = (
             const path = yield* Path.Path;
             if (
               input.resource._tag === "attachment" ||
+              input.resource._tag === "moorage-artifact" ||
               input.resource._tag === "native-app-icon" ||
               input.resource._tag === "environment-theme-background" ||
               input.resource._tag === "tool-output-image" ||

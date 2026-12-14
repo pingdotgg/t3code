@@ -1,3 +1,4 @@
+import { withoutForkOriginals } from "@t3tools/client-runtime/moorage-repositories";
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
 import {
@@ -169,9 +170,9 @@ export function PullRequestsScreen(
         .sort((left, right) => left.environmentId.localeCompare(right.environmentId))
         .map((environment) => ({
           environmentId: environment.environmentId,
-          input: pullRequestListInput(controls, query),
+          input: { ...pullRequestListInput(controls, query), ...withoutForkOriginals(allProjects) },
         })),
-    [environments, environmentId, configs, controls, query],
+    [environments, environmentId, configs, controls, query, allProjects],
   );
   const result = usePullRequestList(targets);
   const connectedTargets = targets.filter((target) =>

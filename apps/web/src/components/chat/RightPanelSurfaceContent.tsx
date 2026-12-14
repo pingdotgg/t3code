@@ -1,3 +1,4 @@
+import { MoorageSurfaceContent } from "../../moorage/panel/MoorageSurfaceContent";
 import { useGT } from "gt-react";
 import type {
   EditorId,
@@ -209,6 +210,8 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     }
+    case "moorage":
+      return <MoorageSurfaceContent surface={surface} threadRef={props.threadRef} />;
     case "issue":
       if (!props.pullRequest.capabilityKnown) return <PullRequestDetailGhost />;
       if (!props.issuesSupported) {

@@ -31,6 +31,7 @@ import {
 } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as ArtifactCapture from "../../../moorage/artifacts/ArtifactCapture.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
@@ -185,6 +186,13 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
     ),
     Effect.mapError((cause) => new PreviewAutomationRecordingTransferError({ threadId, cause })),
   );
+  const artifacts = yield* ArtifactCapture.ArtifactCapture;
+  yield* artifacts.capture({
+    type: "recording",
+    threadId,
+    attachmentId: finalId,
+    mimeType: artifact.mimeType,
+  });
   const { uploadedAttachmentId: _uploadedAttachmentId, ...recording } = artifact;
   return { ...recording, id: finalId, path: finalPath };
 });

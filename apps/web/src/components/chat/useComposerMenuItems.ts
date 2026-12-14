@@ -1,3 +1,4 @@
+import { useArtifactMenuItems } from "../../moorage/artifacts/thread/findArtifacts";
 import { msg, useGT, useMessages } from "gt-react";
 import {
   legacyThreadPullRequestKey,
@@ -122,6 +123,7 @@ export function useComposerMenuItems({
   const [now] = useState(() => Date.now());
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const pathTriggerQuery = composerTrigger?.kind === "path" ? composerTrigger.query : "";
+  const artifactItems = useArtifactMenuItems(environmentId, activeThreadId, pathTriggerQuery);
   const pullRequestTriggerQuery =
     composerTrigger?.kind === "pull-request" ? composerTrigger.query : "";
   const pullRequestTextQuery =
@@ -246,6 +248,7 @@ export function useComposerMenuItems({
               messages,
             )
           : []),
+        ...artifactItems,
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,

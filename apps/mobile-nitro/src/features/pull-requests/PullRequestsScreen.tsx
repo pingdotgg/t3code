@@ -1,3 +1,4 @@
+import { withoutForkOriginals } from "@t3tools/client-runtime/moorage-repositories";
 import { useAtomValue } from "@effect/atom-react";
 import {
   distinctIgnoringCase,
@@ -219,7 +220,10 @@ export function PullRequestsScreen() {
       new Set(serving.filter((environment) => environment.connected).map((e) => e.environmentId)),
     [serving],
   );
-  const input = useMemo(() => pullRequestListInput(controls, query), [controls, query]);
+  const input = useMemo(
+    () => ({ ...pullRequestListInput(controls, query), ...withoutForkOriginals(allProjects) }),
+    [allProjects, controls, query],
+  );
   const targets = useMemo(
     () => serving.map((environment) => ({ environmentId: environment.environmentId, input })),
     [input, serving],
