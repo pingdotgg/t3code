@@ -64,6 +64,7 @@ import { LIVE_STREAM_MAX_ITEMS, LiveStreamBufferError } from "./LiveStreamBudget
 import { planProjectCommand } from "./ProjectCommands.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -1087,7 +1088,9 @@ describe("EventSinkV2 batching and isolation", () => {
 
       let eventlessNotifications = 0;
       const recovery = yield* ProviderRuntimeRecovery.make.pipe(
-        Effect.provide(ServerSettings.layerTest()),
+        Effect.provide(
+          Layer.merge(ServerSettings.layerTest(), ProviderAdapterRegistry.layerFromAdapters([])),
+        ),
         Effect.provideService(EffectOutbox.EffectOutboxV2, {
           ...outbox,
           signalCancellations: (ids) =>

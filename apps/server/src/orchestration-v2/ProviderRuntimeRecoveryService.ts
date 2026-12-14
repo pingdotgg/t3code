@@ -23,6 +23,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   restartContinuationBlocked,
@@ -179,6 +180,7 @@ export const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   type RecoverySession = ProjectionStore.ProjectionRuntimeRecoveryState["providerSessions"][number];
   /** Shared sessions stop on their first recovered thread; later threads still decide wakes from pre-recovery liveness. */
   const sessionsLiveAtStart = (
@@ -440,23 +442,122 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
-      // A saved user message the provider never accepted stays available through the held queue.
-      const retryableRuns = unstartedRuns.filter((run) =>
-        retryableMessageIds.has(run.userMessageId),
-      );
-      // Nobody reviews a delegated, agent-sent or scheduled prompt, so it is sent again instead.
-      const unattendedRuns = continueAfterRestart
-        ? unstartedRuns.filter((run) =>
-            queuedMessages.some(
-              (message) =>
-                message.id === run.userMessageId &&
-                !retryableMessageIds.has(message.id) &&
-                message.notification === undefined &&
-                message.delegatedCompletion === undefined &&
-                (message.scheduledTaskId !== undefined || message.creationSource === "mcp"),
-            ),
+      const humanMessageIds = new Set(retryableMessageIds);
+      // A provider may have received a started prompt before its turn event was persisted, so the
+      // run stays ambiguous until the provider's own session record classifies it.
+      const ambiguousRunIds = new Set<string>();
+      const absentRunIds = new Set<string>();
+      const completedSessions = new Map<string, string>();
+      const holdDetails = new Map<string, string>();
+      for (const run of unstartedRuns) {
+        const original = stored.runs.find((candidate) => candidate.id === run.id);
+        if (
+          original === undefined ||
+          !(
+            original.status === "running" ||
+            (original.status === "starting" && original.startedAt !== null)
           )
-        : [];
+        )
+          continue;
+        const providerThreads = projection.providerThreads.filter(
+          (candidate) =>
+            candidate.providerInstanceId === run.providerInstanceId &&
+            (candidate.id === run.providerThreadId ||
+              (run.providerThreadId === null && candidate.lastRunOrdinal === run.ordinal)),
+        );
+        const adapter = yield* providerAdapters
+          .get(run.providerInstanceId)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (adapter?.reconcileInterruptedPrompt === undefined || providerThreads.length === 0)
+          continue;
+        ambiguousRunIds.add(run.id);
+        const providerThread = providerThreads.length === 1 ? providerThreads[0] : undefined;
+        const file = providerThread?.nativeThreadRef?.nativeId;
+        const head = providerThread?.nativeConversationHeadRef;
+        const message = queuedMessages.find((candidate) => candidate.id === run.userMessageId);
+        if (
+          original.startedAt != null &&
+          typeof file === "string" &&
+          providerThread?.nativeThreadRef?.strength === "strong" &&
+          (head === null || (head?.strength === "strong" && typeof head.nativeId === "string")) &&
+          message !== undefined &&
+          message.attachments.length === 0 &&
+          message.notification === undefined &&
+          message.delegatedCompletion === undefined &&
+          message.text.trim().length > 0 &&
+          !message.text.trimStart().startsWith("/")
+        ) {
+          const result = yield* adapter.reconcileInterruptedPrompt({
+            nativeThreadId: file,
+            nativeHeadId: head?.nativeId ?? null,
+            text: message.text,
+            startedAt: original.startedAt,
+          });
+          if (result.kind === "not_found") {
+            // Without the restart-continuation setting the absent prompt stays in the held queue.
+            ambiguousRunIds.delete(run.id);
+            if (continueAfterRestart) {
+              retryableMessageIds.delete(run.userMessageId);
+              absentRunIds.add(run.id);
+            }
+          } else if (result.kind === "completed") {
+            ambiguousRunIds.delete(run.id);
+            retryableMessageIds.delete(run.userMessageId);
+            completedSessions.set(run.id, file);
+          } else if (result.kind === "incomplete" && result.missingTools.length > 0) {
+            holdDetails.set(run.id, `Missing tool results: ${result.missingTools.join(", ")}.`);
+          }
+        }
+        if (ambiguousRunIds.has(run.id)) retryableMessageIds.add(run.userMessageId);
+      }
+      // A resend row from an earlier pass means that pass judged the prompt safe to resend.
+      const earlierResendsByRunId = new Map<
+        string,
+        ReadonlyArray<EffectOutbox.OrchestrationEffectV2>
+      >();
+      if (continueAfterRestart) {
+        for (const run of unstartedRuns) {
+          if (
+            !retryableMessageIds.has(run.userMessageId) ||
+            ambiguousRunIds.has(run.id) ||
+            absentRunIds.has(run.id) ||
+            completedSessions.has(run.id)
+          )
+            continue;
+          const earlierResends = yield* outbox
+            .listByCommandId(CommandId.make(`command:restart-resend:${run.id}`))
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderRuntimeRecoveryError({
+                    operation: "reconcile",
+                    threadId: projection.thread.id,
+                    cause,
+                  }),
+              ),
+            );
+          earlierResendsByRunId.set(run.id, earlierResends);
+          if (earlierResends.length > 0) {
+            retryableMessageIds.delete(run.userMessageId);
+            absentRunIds.add(run.id);
+          }
+        }
+      }
+      // Nobody reviews a delegated, agent-sent or scheduled prompt, so it is sent again instead.
+      const unattendedRuns = unstartedRuns.filter(
+        (run) =>
+          !completedSessions.has(run.id) &&
+          (absentRunIds.has(run.id) ||
+            (continueAfterRestart &&
+              queuedMessages.some(
+                (message) =>
+                  message.id === run.userMessageId &&
+                  !retryableMessageIds.has(message.id) &&
+                  message.notification === undefined &&
+                  message.delegatedCompletion === undefined &&
+                  (message.scheduledTaskId !== undefined || message.creationSource === "mcp"),
+              ))),
+      );
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
       for (const run of unattendedRuns) {
@@ -472,30 +573,35 @@ export const make = Effect.gen(function* () {
                 }),
             ),
           ))
-        )
+        ) {
+          if (humanMessageIds.has(run.userMessageId)) retryableMessageIds.add(run.userMessageId);
           continue;
+        }
         const resendCommandId = CommandId.make(`command:restart-resend:${run.id}`);
-        const earlierResends = yield* outbox.listByCommandId(resendCommandId).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderRuntimeRecoveryError({
-                operation: "reconcile",
-                threadId: projection.thread.id,
-                cause,
-              }),
-          ),
-        );
+        const earlierResends =
+          earlierResendsByRunId.get(run.id) ??
+          (yield* outbox.listByCommandId(resendCommandId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "reconcile",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          ));
         // A prompt whose start keeps crashing the server would otherwise be sent forever.
         if (earlierResends.filter((effect) => effect.attemptCount > 0).length >= MAX_RESENDS) {
           yield* Effect.logWarning("Not resending a prompt that restarts cut too many times", {
             threadId: projection.thread.id,
             runId: run.id,
           });
+          if (humanMessageIds.has(run.userMessageId)) retryableMessageIds.add(run.userMessageId);
           continue;
         }
         resentRuns.push(run);
         resends.push({
-          id: `effect:restart-resend:${run.id}:${commandId}`,
+          id: `effect:restart-resend:${run.id}:${earlierResends.length}:${commandId}`,
           commandId: resendCommandId,
           threadId: projection.thread.id,
           request: { type: "provider-turn.start", runId: run.id },
@@ -512,6 +618,10 @@ export const make = Effect.gen(function* () {
           payload: run,
         });
       }
+      // A saved user message the provider never accepted stays available through the held queue.
+      const retryableRuns = unstartedRuns.filter((run) =>
+        retryableMessageIds.has(run.userMessageId),
+      );
       const keptRuns = [...retryableRuns, ...resentRuns];
       for (const run of keptRuns) {
         for (const attempt of projection.attempts.filter(
@@ -604,9 +714,44 @@ export const make = Effect.gen(function* () {
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
+        if (ambiguousRunIds.has(run.id)) {
+          const message = `The provider may have received this prompt before the server stopped. ${holdDetails.get(run.id) ?? "Its session could not be reconciled."} Check the session before resuming the held queue; resuming could repeat work.`;
+          events.push({
+            id: yield* allocateEventId(),
+            type: "turn-item.updated",
+            threadId: projection.thread.id,
+            runId: run.id,
+            ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "ambiguous-prompt" }),
+              threadId: projection.thread.id,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: run.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "completed",
+              title: "Prompt held for review",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "system_notice",
+              level: "warning",
+              message,
+            },
+          });
+        }
       }
       const unsentResumeRunIds = runs.flatMap((run) =>
-        run.startedAt === null && run.usageLimitContinuationOfRunId !== undefined ? [run.id] : [],
+        !completedSessions.has(run.id) &&
+        run.startedAt === null &&
+        run.usageLimitContinuationOfRunId !== undefined
+          ? [run.id]
+          : [],
       );
       const limitRecovery = projection.thread.limitRecovery;
       // The unsent resume spent the worker's request id, so a fresh one lets it send again. An
@@ -692,6 +837,8 @@ export const make = Effect.gen(function* () {
         });
       }
       for (const run of runs) {
+        const completedSession = completedSessions.get(run.id);
+        const recoveryStatus = completedSession === undefined ? "cancelled" : "failed";
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -699,7 +846,18 @@ export const make = Effect.gen(function* () {
           runId: run.id,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: { ...run, status: "cancelled", queuePosition: null, completedAt: now },
+          payload: {
+            ...run,
+            ...(completedSession === undefined
+              ? {}
+              : {
+                  startedAt:
+                    stored.runs.find((candidate) => candidate.id === run.id)?.startedAt ?? null,
+                }),
+            status: recoveryStatus,
+            queuePosition: null,
+            completedAt: now,
+          },
         });
         for (const attempt of projection.attempts.filter(
           (candidate) =>
@@ -714,7 +872,7 @@ export const make = Effect.gen(function* () {
             nodeId: attempt.rootNodeId,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...attempt, status: "cancelled", completedAt: now },
+            payload: { ...attempt, status: recoveryStatus, completedAt: now },
           });
         }
         for (const node of projection.nodes.filter(
@@ -734,7 +892,7 @@ export const make = Effect.gen(function* () {
             nodeId: node.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...node, status: "cancelled", completedAt: now },
+            payload: { ...node, status: recoveryStatus, completedAt: now },
           });
         }
         for (const providerTurn of projection.providerTurns.filter(
@@ -829,12 +987,20 @@ export const make = Effect.gen(function* () {
             // EventSink allocates the real position, after the run's existing items.
             ordinal: 0,
             status: "completed",
-            title: trigger === "startup" ? "Server restarted" : "Server shut down",
+            title:
+              completedSession === undefined
+                ? trigger === "startup"
+                  ? "Server restarted"
+                  : "Server shut down"
+                : "Response found in provider session",
             startedAt: now,
             completedAt: now,
             updatedAt: now,
             type: "system_notice",
-            message: detail,
+            message:
+              completedSession === undefined
+                ? detail
+                : `The provider completed this prompt before the server stopped. Its response is in the provider session at ${completedSession}. The run was not sent again; open that session to inspect the result.`,
           },
         });
       }
@@ -1180,8 +1346,8 @@ export const make = Effect.gen(function* () {
         (cause) => new ProviderRuntimeRecoveryError({ operation: "drain-outbox", cause }),
       ),
     );
-    // After the drain, which cancels every unsettled provider start. A crash before this write
-    // leaves the run unstarted, so the next recovery sends it again.
+    // The drain above cancels an earlier pass's resend, so a later pass re-issues it. A crash
+    // before this write leaves a human prompt held.
     if (resends.length > 0) {
       yield* eventSink
         .writeWithEffects({ events: [], effects: resends })
