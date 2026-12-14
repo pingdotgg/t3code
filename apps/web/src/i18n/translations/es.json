@@ -17492,7 +17492,7 @@
   "a8db80235fa5f820": "Restablecer las ejecuciones omitidas conservadas al valor predeterminado",
   "b02798098387a77e": "Ejecuciones omitidas conservadas",
   "bb45f1f3e73b1a88": "Mixto",
-  "1fdf38562bbcf86e": "Muestra un mensaje siguiente previsto en el cuadro de mensaje vacío tras un turno de Claude o Codex. Tab lo usa. Cada uno es una solicitud extra en caché de tu plan. Requiere Codex 0.165+. Los hilos de Claude se actualizan al reiniciar.",
+  "8c876bf61f962449": "Muestra un mensaje siguiente previsto en el cuadro de mensaje vacío tras un turno, en los proveedores que lo admiten. Tab lo usa en la web y el escritorio, y Espacio en el móvil. Cada uno es una solicitud extra en caché de tu plan. Los hilos abiertos pueden necesitar reiniciarse para aplicar un cambio.",
   "ab8c13ed56c1c28b": "Sugerir el siguiente prompt",
   "bfe8496c33b2169d": "Compactación en segundo plano",
   "4674823505f89562": "Los agentes acceden a los servidores MCP HTTP a través de T3 Code, que inicia sesión en ellos y mantiene la sesión fuera de la configuración del agente. Los servidores con sesión iniciada en otro lugar vuelven a iniciarla aquí. Los hilos abiertos cambian cuando su agente se reinicia.",
