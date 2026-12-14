@@ -34,6 +34,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeManagedMcpConfig } from "../fork/claudeMcpWall.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import * as WorkflowThreads from "./WorkflowThreads.ts";
+import { deriveProviderThread } from "@t3tools/provider-core/server/IdAllocator";
 
 let ordinal = 0;
 const turn = (over: Partial<OrchestrationV2ProviderTurn>): OrchestrationV2ProviderTurn => {
@@ -150,6 +151,59 @@ it.effect(
       assert.include(unpriced, { incompleteTurns: 0, costUsd: null, pricedUsd: 30 });
       const whole = yield* WorkflowThreads.sumUsage([seen], price);
       assert.include(whole, { costUsd: 30, pricedUsd: 30 });
+    }),
+);
+
+it.effect(
+  "counts a turn that ended without a token of model work, as when its agent couldn't sign in, as $0, known",
+  () =>
+    Effect.gen(function* () {
+      // As Claude Code records a turn the API refused (an invalid key), here and on inv2a: failed, no model, every
+      // count 0, "partial", and its provider thread still pending, as no native session was ever established.
+      const pendingThread = deriveProviderThread({
+        driver: ProviderDriverKind.make("claudeAgent"),
+        nativeThreadId: "pending:run:thread:workflow:abc:ordinal:1",
+      });
+      const refused = turn({
+        status: "failed",
+        providerThreadId: pendingThread,
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          hasSubagents: false,
+          usageStatus: "partial",
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          reasoningTokens: 0,
+        },
+      });
+      const alone = yield* WorkflowThreads.sumUsage([refused], price);
+      assert.include(alone, { incompleteTurns: 0, costUsd: 0, pricedUsd: 0, unpricedTokens: 0 });
+      const after = yield* WorkflowThreads.sumUsage(
+        [turn({ model: "priced", turnTokenUsage: used(30, 1) }), refused],
+        price,
+      );
+      assert.include(after, { incompleteTurns: 0, costUsd: 30 });
+      // Still running, it may yet spend; with no report at all, nothing says it didn't: both stay unknown.
+      const running = yield* WorkflowThreads.sumUsage([{ ...refused, status: "running" }], price);
+      assert.include(running, { incompleteTurns: 1, costUsd: null });
+      const unreported = yield* WorkflowThreads.sumUsage([turn({ status: "failed" })], price);
+      assert.include(unreported, { incompleteTurns: 1, costUsd: null });
+      // On a native session that was established, a turn that ran may have lost its usage: that stays unknown too.
+      const ranThenLost = yield* WorkflowThreads.sumUsage(
+        [
+          {
+            ...refused,
+            providerThreadId: deriveProviderThread({
+              driver: ProviderDriverKind.make("claudeAgent"),
+              nativeThreadId: "aa730fec-0bdb-40eb-a79b-151e1b012794",
+            }),
+          },
+        ],
+        price,
+      );
+      assert.include(ranThenLost, { incompleteTurns: 1, costUsd: null });
     }),
 );
 

@@ -113,6 +113,49 @@ export class WorkflowThreads extends Context.Service<
 
 type Price = (model: string, totals: UsageTokenTotals) => Effect.Effect<number | null>;
 
+const ENDED: ReadonlySet<OrchestrationV2ProviderTurn["status"]> = new Set([
+  "completed",
+  "failed",
+  "interrupted",
+  "cancelled",
+]);
+
+const NATIVE_THREAD = ":native-thread:";
+
+/** Whether the turn's provider thread never got a native session: its native id is still the `pending:` placeholder. */
+const nativeThreadPending = (providerThreadId: string) => {
+  const at = providerThreadId.lastIndexOf(NATIVE_THREAD);
+  if (at === -1) return false;
+  try {
+    return decodeURIComponent(providerThreadId.slice(at + NATIVE_THREAD.length)).startsWith(
+      "pending:",
+    );
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * A turn that ended without its native session ever being established, reporting no token of any kind, did no model
+ * work, so it cost nothing: as Claude Code records a turn the API refused before answering (a key it won't take, an
+ * account not signed in), "partial" with every count 0 on a provider thread still pending. A turn still running, one
+ * whose usage wasn't counted at all, or one on an established session (it may have run and lost its usage) stays unknown.
+ */
+const endedWithoutModelWork = (
+  turn: Pick<OrchestrationV2ProviderTurn, "status" | "providerThreadId">,
+  reported: NonNullable<OrchestrationV2ProviderTurn["turnTokenUsage"]>,
+) =>
+  ENDED.has(turn.status) &&
+  nativeThreadPending(turn.providerThreadId) &&
+  // Counted, and none: a usage the provider couldn't read ("unavailable", or no counts) says nothing either way.
+  reported.usageStatus === "partial" &&
+  reported.inputTokens === 0 &&
+  reported.outputTokens === 0 &&
+  reported.otherUsage === undefined &&
+  [reported.cachedInputTokens, reported.cacheCreationTokens, reported.reasoningTokens].every(
+    (count) => (count ?? 0) === 0,
+  );
+
 /** The turns' tokens added up, each turn's priced by the model it reports. */
 export const sumUsage = Effect.fn("WorkflowThreads.sumUsage")(function* (
   turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
@@ -131,7 +174,12 @@ export const sumUsage = Effect.fn("WorkflowThreads.sumUsage")(function* (
   };
   for (const turn of turns) {
     const reported = turn.turnTokenUsage;
-    if (reported === undefined || reported.usageStatus !== "complete") usage.incompleteTurns += 1;
+    if (
+      reported === undefined ||
+      (reported.usageStatus !== "complete" && !endedWithoutModelWork(turn, reported))
+    ) {
+      usage.incompleteTurns += 1;
+    }
     // A local command's counters describe its result, not model work.
     if (reported === undefined || reported.localCommand === true) continue;
     const cached = reported.cachedInputTokens ?? 0;
