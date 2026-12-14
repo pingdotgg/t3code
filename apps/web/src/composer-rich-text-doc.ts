@@ -44,7 +44,7 @@ import {
 import { ReplaceStep } from "@tiptap/pm/transform";
 
 import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
-import { nextOrderedMarkerText } from "~/composer-list-continuation";
+import { contentColumn, indentWidth, nextOrderedMarkerText } from "~/composer-list-continuation";
 import {
   MARKDOWN_SOURCE_MARK,
   parseInlineMarkdown,
@@ -1511,10 +1511,56 @@ export function renumberFollowingItems(
     if (childIndex > index) {
       previous = nextOrderedMarkerText(previous);
       if (child.attrs.marker !== previous) {
-        tr.setNodeMarkup(pos, undefined, { ...child.attrs, marker: previous });
+        const attrs = { ...child.attrs, marker: previous };
+        tr.setNodeMarkup(pos, undefined, attrs);
+        const shift =
+          itemContentColumn(child.type.name, attrs) -
+          itemContentColumn(child.type.name, child.attrs);
+        if (shift !== 0) shiftNestedItems(tr, child, pos, itemIndent(child.attrs), shift);
       }
     }
     pos += child.nodeSize;
+  });
+}
+
+function itemIndent(attrs: ProseMirrorNode["attrs"]): string {
+  return typeof attrs.indent === "string" ? attrs.indent : "";
+}
+
+function itemContentColumn(typeName: string, attrs: ProseMirrorNode["attrs"]): number {
+  const task = typeName === "taskItem";
+  const marker = !task && typeof attrs.marker === "string" && attrs.marker ? attrs.marker : "-";
+  const space = task ? attrs.markerSpace : attrs.space;
+  return contentColumn(itemIndent(attrs), marker.length, typeof space === "string" ? space : " ");
+}
+
+// A nested indent is literal whitespace, so it does not follow an ancestor's marker width.
+// Reload nests by literal prefix: every moved indent keeps `prefix` and pads the rest with spaces.
+function shiftNestedItems(
+  tr: Transaction,
+  item: ProseMirrorNode,
+  itemPos: number,
+  prefix: string,
+  shift: number,
+): void {
+  const prefixWidth = indentWidth(prefix);
+  let pos = itemPos + 1;
+  item.forEach((list) => {
+    if (LIST_NODE_NAMES.has(list.type.name)) {
+      let childPos = pos + 1;
+      list.forEach((child) => {
+        const indent = itemIndent(child.attrs);
+        const padding = Math.max(indentWidth(indent) + shift - prefixWidth, 1);
+        const attrs = { ...child.attrs, indent: prefix + " ".repeat(padding) };
+        if (attrs.indent !== indent) tr.setNodeMarkup(childPos, undefined, attrs);
+        const childShift =
+          itemContentColumn(child.type.name, attrs) -
+          itemContentColumn(child.type.name, child.attrs);
+        shiftNestedItems(tr, child, childPos, prefix, childShift);
+        childPos += child.nodeSize;
+      });
+    }
+    pos += list.nodeSize;
   });
 }
 
