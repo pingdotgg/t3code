@@ -124,6 +124,9 @@ function pdfFindText(runs: readonly string[]) {
       /\p{L}/u.test(chars[index + 2]?.char ?? "")
     ) {
       index++;
+    } else if (char === "\u0307" && last === "i") {
+      // A PDF can put İ's base letter and its dot in separate runs, so the fold misses the pair.
+      continue;
     } else {
       text += char;
       last = char;
