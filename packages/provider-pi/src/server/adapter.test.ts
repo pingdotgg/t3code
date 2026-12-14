@@ -2525,8 +2525,6 @@ describe("PiAdapterV2", () => {
       });
       const sessionFile = thread.currentProviderThread().nativeThreadRef?.nativeId;
       const cases = [
-        { output: 8192, reasoning: 17 },
-        { output: 32768, reasoning: 17 },
         { output: 42, reasoning: 17 },
         { output: undefined, reasoning: undefined },
       ] as const;
@@ -2734,68 +2732,6 @@ describe("PiAdapterV2", () => {
       );
 
       assert.equal((yield* turn.awaitTerminal()).status, "failed");
-    }),
-  );
-
-  piTest(
-    "recovers after a length failure in the same session",
-    Effect.gen(function* () {
-      const { fake, harness, thread } = yield* openPi({
-        modelSelection: sel("anthropic/claude-sonnet-4"),
-        setup: (f) =>
-          f.setSessionEntries(
-            [
-              sessionMessage("history-user", null, "user", 10),
-              sessionMessage("history-assistant", "history-user", "assistant", 20),
-            ],
-            "/fake/forked-session.jsonl",
-          ),
-      });
-      const providerThread = thread.currentProviderThread();
-      const sessionFile = providerThread.nativeThreadRef?.nativeId;
-      const first = yield* thread.startTurn("First prompt");
-      yield* fake.takeRequest("prompt");
-      yield* fake.emitAll(
-        pi.agentStart,
-        pi.assistantStart,
-        {
-          type: "message_end",
-          message: {
-            role: "assistant",
-            content: [{ type: "thinking", thinking: "reasoning only" }],
-            stopReason: "length",
-            usage: { input: 1, output: 42, reasoning: 17, totalTokens: 43 },
-          },
-        },
-        pi.agentEnd(),
-        pi.settled(),
-      );
-      assert.equal((yield* first.awaitTerminal()).status, "failed");
-
-      const second = yield* thread.startTurn("Retry prompt");
-      assert.equal((yield* fake.takeRequest("prompt"))["message"], "Retry prompt");
-      yield* fake.emitAll(
-        pi.agentStart,
-        pi.assistantStart,
-        pi.textDelta("Recovered answer"),
-        pi.assistantEnd("Recovered answer"),
-        pi.agentEnd(),
-        pi.settled(),
-      );
-      assert.equal((yield* second.awaitTerminal()).status, "completed");
-
-      assert.isEmpty(fake.requestsOf("switch_session"));
-      assert.isEmpty(fake.requestsOf("new_session"));
-      assert.equal(thread.currentProviderThread().nativeThreadRef?.nativeId, sessionFile);
-      assert.equal(
-        thread.currentProviderThread().nativeConversationHeadRef?.nativeId,
-        "history-assistant",
-      );
-      assert.isTrue(
-        harness
-          .eventsOf("message.updated")
-          .some((event) => event.message.text === "Recovered answer"),
-      );
     }),
   );
 

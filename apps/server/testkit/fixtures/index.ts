@@ -83,6 +83,8 @@ import { piCompactionInput } from "./pi_compaction/input.ts";
 import { piLateExtensionOutputInput } from "./pi_late_extension_output/input.ts";
 import { assertPiLateExtensionOutput } from "./pi_late_extension_output/output.ts";
 import { assertPiCompactionOutput } from "./pi_compaction/output.ts";
+import { piOutputLimitInput } from "./pi_output_limit/input.ts";
+import { assertPiOutputLimitOutput } from "./pi_output_limit/output.ts";
 import { providerThreadResumeInput } from "./provider_thread_resume/input.ts";
 import { assertPiProviderThreadResumeOutput } from "./provider_thread_resume/pi_output.ts";
 import { assertMultiTurnClaudeOutput } from "./multi_turn/claude_output.ts";
@@ -1478,6 +1480,22 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         transcriptFile: new URL("./pi_compaction/pi_transcript.ndjson", import.meta.url),
         modelSelection: PI_MODEL_SELECTION,
         assertOutput: assertPiCompactionOutput,
+      },
+    ],
+  },
+  {
+    name: "pi_output_limit",
+    buildInput: piOutputLimitInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("pi"),
+        transcriptFile: new URL("./pi_output_limit/pi_transcript.ndjson", import.meta.url),
+        modelSelection: {
+          ...PI_MODEL_SELECTION,
+          model: "spark-local/spark-qwen4",
+          options: [{ id: "thinking", value: "high" }],
+        },
+        assertOutput: assertPiOutputLimitOutput,
       },
     ],
   },
