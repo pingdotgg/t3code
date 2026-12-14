@@ -164,6 +164,7 @@ import {
   linkAddressTarget,
 } from "./connections/linkPrefill.ts";
 import { sparseSettingsReply } from "../../services/serverSettingsWire.ts";
+import { textDirection } from "@t3tools/shared/textDirection";
 
 const LinkDraft = Schema.Struct({
   url: Schema.String,
@@ -1395,7 +1396,10 @@ const LinkedRow = (
                       : "bg-muted-foreground/30",
                   status,
                 ),
-                h.h3.class("text-sm font-medium text-foreground").children(link.label),
+                h.h3
+                  .class("text-sm font-medium text-foreground")
+                  .attr("dir", textDirection(link.label))
+                  .children(link.label),
               ),
             h.p
               .class("text-xs text-muted-foreground")
