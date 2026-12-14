@@ -1,5 +1,5 @@
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6716f967020436c59ed4626c3096e73d1ef217fd 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..3b705c2a0319ea42aee849c3e973ed7e4e8efec6 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -12,7 +12,30 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6716f967020436c59ed4626c3096e73d
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -7486,6 +7487,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -7093,12 +7094,18 @@ var ListComponent = typedMemo(function ListComponent2({
+   );
+   const onLayoutFooterInternal = React2.useCallback(
+     (rect, fromLayoutEffect) => {
+-      const size = rect[horizontal ? "width" : "height"];
+-      updateFooterSize(size, () => {
+-        onLayoutFooter == null ? void 0 : onLayoutFooter(rect, fromLayoutEffect);
++      const axis = horizontal ? "width" : "height";
++      const size = rect[axis];
++      const previous = peek$(ctx, "footerSize");
++      // T3 patch: Android can alternate by one pixel. Keep metrics and the end target in sync.
++      const stable = Platform.OS === "android" && previous > 0 && size > 0 && isNativeLayoutNoise(size - previous)
++        ? previous
++        : size;
++      updateFooterSize(stable, () => {
++        onLayoutFooter == null ? void 0 : onLayoutFooter(stable === size ? rect : { ...rect, [axis]: stable }, fromLayoutEffect);
+       });
+     },
+-    [horizontal, onLayoutFooter, updateFooterSize]
++    [ctx, horizontal, onLayoutFooter, updateFooterSize]
+   );
+   const footer = ListFooterComponent && /* @__PURE__ */ React2__namespace.createElement(LayoutView, { onLayoutChange: onLayoutFooterInternal, style: ListFooterComponentStyle }, getComponent(ListFooterComponent));
+   const renderRows = canRender && !ListEmptyComponent;
+@@ -7486,6 +7493,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -23,7 +46,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6716f967020436c59ed4626c3096e73d
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -8288,7 +8293,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8288,7 +8299,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -36,7 +59,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6716f967020436c59ed4626c3096e73d
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..ab32020e23a18cddeb06730786cd6d4ada6bb3cb 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..6c83a506c2d8989f7d93db5e03cb6fbe511db946 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -49,7 +72,30 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..ab32020e23a18cddeb06730786cd6d4a
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -7465,6 +7466,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -7072,12 +7073,18 @@ var ListComponent = typedMemo(function ListComponent2({
+   );
+   const onLayoutFooterInternal = useCallback(
+     (rect, fromLayoutEffect) => {
+-      const size = rect[horizontal ? "width" : "height"];
+-      updateFooterSize(size, () => {
+-        onLayoutFooter == null ? void 0 : onLayoutFooter(rect, fromLayoutEffect);
++      const axis = horizontal ? "width" : "height";
++      const size = rect[axis];
++      const previous = peek$(ctx, "footerSize");
++      // T3 patch: Android can alternate by one pixel. Keep metrics and the end target in sync.
++      const stable = Platform.OS === "android" && previous > 0 && size > 0 && isNativeLayoutNoise(size - previous)
++        ? previous
++        : size;
++      updateFooterSize(stable, () => {
++        onLayoutFooter == null ? void 0 : onLayoutFooter(stable === size ? rect : { ...rect, [axis]: stable }, fromLayoutEffect);
+       });
+     },
+-    [horizontal, onLayoutFooter, updateFooterSize]
++    [ctx, horizontal, onLayoutFooter, updateFooterSize]
+   );
+   const footer = ListFooterComponent && /* @__PURE__ */ React2.createElement(LayoutView, { onLayoutChange: onLayoutFooterInternal, style: ListFooterComponentStyle }, getComponent(ListFooterComponent));
+   const renderRows = canRender && !ListEmptyComponent;
+@@ -7465,6 +7472,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -60,7 +106,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..ab32020e23a18cddeb06730786cd6d4a
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -8267,7 +8272,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8267,7 +8278,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
