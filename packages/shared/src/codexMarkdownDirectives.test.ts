@@ -53,6 +53,8 @@ describe("remarkCodexDirectives", () => {
     ["sandbox:C:%5CUsers%5Creport.md", "C:\\Users\\report.md:7", "report.md"],
     ["sandbox:/C:%5CUsers%5Creport.md", "C:\\Users\\report.md:7", "report.md"],
     ["sandbox:C:%2FUsers%2Freport.md", "C:/Users/report.md:7", "report.md"],
+    ["sandbox:C:\\src\\C#\\report#1.md", "C:\\src\\C#\\report#1.md:7", "report#1.md"],
+    ["sandbox:/tmp/a?b.md", "/tmp/a?b.md:7", "a?b.md"],
     ["C:\\Users\\my%20report.md", "C:\\Users\\my%20report.md:7", "my%20report.md"],
   ])(
     "preserves the file target when rendering and copying a citation to %s",
