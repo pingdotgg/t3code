@@ -1012,6 +1012,12 @@ export interface ProviderAdapterV2SessionRuntime {
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
 }
 
+/** What a native session shows about a prompt sent just before the server stopped. */
+export type ProviderAdapterV2UnrecordedTurn =
+  | { readonly kind: "not_sent" }
+  | { readonly kind: "completed"; readonly location: string }
+  | { readonly kind: "unknown"; readonly missingToolResults: ReadonlyArray<string> };
+
 export interface ViewedIdlePolicy {
   readonly timeoutMs: number;
   /** Completes when keeping this session warm would reuse stale state. */
@@ -1053,5 +1059,15 @@ export class ProviderAdapterV2 extends Context.Service<
     readonly openSession: (
       input: ProviderAdapterV2OpenSessionInput,
     ) => Effect.Effect<ProviderAdapterV2SessionRuntime, ProviderAdapterV2Error, Scope.Scope>;
+    /**
+     * For providers whose prompt acceptance is not durable: reads the native session to tell whether
+     * a prompt sent at `sentAtMs` reached the provider. Present means startup recovery holds such a
+     * run for review unless this answers `not_sent` or `completed`.
+     */
+    readonly reconcileUnrecordedTurn?: (input: {
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly text: string;
+      readonly sentAtMs: number;
+    }) => Effect.Effect<ProviderAdapterV2UnrecordedTurn>;
   }
 >()("@t3tools/provider-core/server/ProviderAdapter/ProviderAdapterV2") {}

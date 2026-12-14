@@ -1,5 +1,4 @@
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { inspectPiRecoverySession } from "@t3tools/provider-pi/server";
 import {
   CommandId,
   isProviderNativeSubagentThread,
@@ -24,6 +23,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   restartContinuationBlocked,
@@ -180,6 +180,7 @@ export const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const providerAdapters = yield* ProviderAdapterRegistryV2;
   type RecoverySession = ProjectionStore.ProjectionRuntimeRecoveryState["providerSessions"][number];
   /** Shared sessions stop on their first recovered thread; later threads still decide wakes from pre-recovery liveness. */
   const sessionsLiveAtStart = (
@@ -441,90 +442,69 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
-      // Pi does not persist the RPC prompt id, so a crash after send but before the
-      // provider-turn event leaves acceptance ambiguous until the session is inspected.
-      const ambiguousPiRunIds = new Set(
-        unstartedRuns
-          .filter(
-            (run) =>
-              stored.runs.some(
-                (original) =>
-                  original.id === run.id &&
-                  (original.status === "running" ||
-                    (original.status === "starting" && original.startedAt !== null)),
-              ) &&
-              projection.providerThreads.some(
-                (providerThread) =>
-                  providerThread.driver === "pi" &&
-                  providerThread.providerInstanceId === run.providerInstanceId &&
-                  (providerThread.id === run.providerThreadId ||
-                    (run.providerThreadId === null &&
-                      providerThread.lastRunOrdinal === run.ordinal)),
-              ),
-          )
-          .map((run) => run.id),
-      );
-      const absentPiRunIds = new Set<string>();
-      const completedPiSessions = new Map<string, string>();
-      const piHoldDetails = new Map<string, string>();
+      // A crash between send and the provider-turn event leaves acceptance unknown to providers
+      // that cannot tie it to a durable id; their adapter reads the native session to settle it.
+      const unrecordedRunIds = new Set<string>();
+      const completedSessions = new Map<string, string>();
+      const holdDetails = new Map<string, string>();
       for (const run of unstartedRuns) {
-        if (!ambiguousPiRunIds.has(run.id)) continue;
         const original = stored.runs.find((candidate) => candidate.id === run.id);
         const providerThreads = projection.providerThreads.filter(
           (candidate) =>
-            candidate.driver === "pi" &&
             candidate.providerInstanceId === run.providerInstanceId &&
             (candidate.id === run.providerThreadId ||
               (run.providerThreadId === null && candidate.lastRunOrdinal === run.ordinal)),
         );
-        const providerThread = providerThreads.length === 1 ? providerThreads[0] : undefined;
-        const file = providerThread?.nativeThreadRef?.nativeId;
-        const head = providerThread?.nativeConversationHeadRef;
-        const message = queuedMessages.find((candidate) => candidate.id === run.userMessageId);
         if (
-          original?.startedAt != null &&
-          typeof file === "string" &&
-          providerThread?.nativeThreadRef?.strength === "strong" &&
-          (head === null || (head?.strength === "strong" && typeof head.nativeId === "string")) &&
+          original === undefined ||
+          !(
+            original.status === "running" ||
+            (original.status === "starting" && original.startedAt !== null)
+          ) ||
+          providerThreads.length === 0
+        )
+          continue;
+        const reconcileUnrecordedTurn = yield* providerAdapters.get(run.providerInstanceId).pipe(
+          Effect.map((adapter) => adapter.reconcileUnrecordedTurn),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (reconcileUnrecordedTurn === undefined) continue;
+        const message = queuedMessages.find((candidate) => candidate.id === run.userMessageId);
+        // Attachments and wrapped notifications change the text the provider stored.
+        const result =
+          original.startedAt !== null &&
+          providerThreads.length === 1 &&
           message !== undefined &&
           message.attachments.length === 0 &&
           message.notification === undefined &&
-          message.delegatedCompletion === undefined &&
-          message.text.trim().length > 0 &&
-          !message.text.trimStart().startsWith("/")
-        ) {
-          const result = yield* Effect.promise(() =>
-            inspectPiRecoverySession(
-              file,
-              head?.nativeId ?? null,
-              message.text,
-              DateTime.toEpochMillis(original.startedAt!),
-            ),
-          );
-          if (result.kind === "not_found") {
-            ambiguousPiRunIds.delete(run.id);
-            retryableMessageIds.delete(run.userMessageId);
-            absentPiRunIds.add(run.id);
-          } else if (result.kind === "completed") {
-            ambiguousPiRunIds.delete(run.id);
-            retryableMessageIds.delete(run.userMessageId);
-            completedPiSessions.set(run.id, file);
-          } else if (result.kind === "incomplete" && result.missingTools.length > 0) {
-            piHoldDetails.set(run.id, `Missing tool results: ${result.missingTools.join(", ")}.`);
-          }
+          message.delegatedCompletion === undefined
+            ? yield* reconcileUnrecordedTurn({
+                providerThread: providerThreads[0]!,
+                text: message.text,
+                sentAtMs: DateTime.toEpochMillis(original.startedAt),
+              })
+            : undefined;
+        if (result?.kind === "not_sent") continue;
+        if (result?.kind === "completed") {
+          retryableMessageIds.delete(run.userMessageId);
+          completedSessions.set(run.id, result.location);
+          continue;
         }
-        if (ambiguousPiRunIds.has(run.id)) retryableMessageIds.add(run.userMessageId);
+        unrecordedRunIds.add(run.id);
+        retryableMessageIds.add(run.userMessageId);
+        if (result !== undefined && result.missingToolResults.length > 0) {
+          holdDetails.set(run.id, `Missing tool results: ${result.missingToolResults.join(", ")}.`);
+        }
       }
       // A saved user message the provider never accepted stays available through the held queue.
       const retryableRuns = unstartedRuns.filter((run) =>
         retryableMessageIds.has(run.userMessageId),
       );
       // Nobody reviews a delegated, agent-sent or scheduled prompt, so it is sent again instead.
-      const unattendedRuns = unstartedRuns.filter(
-        (run) =>
-          !completedPiSessions.has(run.id) &&
-          (absentPiRunIds.has(run.id) ||
-            (continueAfterRestart &&
+      const unattendedRuns = continueAfterRestart
+        ? unstartedRuns.filter(
+            (run) =>
+              !completedSessions.has(run.id) &&
               queuedMessages.some(
                 (message) =>
                   message.id === run.userMessageId &&
@@ -532,8 +512,9 @@ export const make = Effect.gen(function* () {
                   message.notification === undefined &&
                   message.delegatedCompletion === undefined &&
                   (message.scheduledTaskId !== undefined || message.creationSource === "mcp"),
-              ))),
-      );
+              ),
+          )
+        : [];
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
       for (const run of unattendedRuns) {
@@ -681,8 +662,8 @@ export const make = Effect.gen(function* () {
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
-        if (ambiguousPiRunIds.has(run.id)) {
-          const message = `Pi may have received this prompt before the server stopped. ${piHoldDetails.get(run.id) ?? "Its session could not be reconciled."} Check the session before resuming the held queue; resuming could repeat work.`;
+        if (unrecordedRunIds.has(run.id)) {
+          const message = `The provider may have received this prompt before the server stopped. ${holdDetails.get(run.id) ?? "Its session could not be reconciled."} Check the session before resuming the held queue; resuming could repeat work.`;
           events.push({
             id: yield* allocateEventId(),
             type: "turn-item.updated",
@@ -692,7 +673,7 @@ export const make = Effect.gen(function* () {
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
             payload: {
-              id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "pi-ambiguous-prompt" }),
+              id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "unrecorded-prompt" }),
               threadId: projection.thread.id,
               runId: run.id,
               nodeId: run.rootNodeId,
@@ -714,7 +695,7 @@ export const make = Effect.gen(function* () {
         }
       }
       const unsentResumeRunIds = runs.flatMap((run) =>
-        !completedPiSessions.has(run.id) &&
+        !completedSessions.has(run.id) &&
         run.startedAt === null &&
         run.usageLimitContinuationOfRunId !== undefined
           ? [run.id]
@@ -804,8 +785,8 @@ export const make = Effect.gen(function* () {
         });
       }
       for (const run of runs) {
-        const completedPiSession = completedPiSessions.get(run.id);
-        const recoveryStatus = completedPiSession === undefined ? "cancelled" : "failed";
+        const completedSession = completedSessions.get(run.id);
+        const recoveryStatus = completedSession === undefined ? "cancelled" : "failed";
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -815,7 +796,7 @@ export const make = Effect.gen(function* () {
           occurredAt: now,
           payload: {
             ...run,
-            ...(completedPiSession === undefined
+            ...(completedSession === undefined
               ? {}
               : {
                   startedAt:
@@ -955,19 +936,19 @@ export const make = Effect.gen(function* () {
             ordinal: 0,
             status: "completed",
             title:
-              completedPiSession === undefined
+              completedSession === undefined
                 ? trigger === "startup"
                   ? "Server restarted"
                   : "Server shut down"
-                : "Pi response found in session",
+                : "Response found in provider session",
             startedAt: now,
             completedAt: now,
             updatedAt: now,
             type: "system_notice",
             message:
-              completedPiSession === undefined
+              completedSession === undefined
                 ? detail
-                : `Pi completed this prompt before the server stopped. Its response is in the Pi session at ${completedPiSession}. The run was not sent again; open that session to inspect the result.`,
+                : `The provider completed this prompt before the server stopped. Its response is in the provider session at ${completedSession}. The run was not sent again; open that session to inspect the result.`,
           },
         });
       }

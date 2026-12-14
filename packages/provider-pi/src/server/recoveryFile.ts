@@ -1,15 +1,18 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- compare one open file's ctime and identity before and after reading.
 import * as NodeFSP from "node:fs/promises";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Effect from "effect/Effect";
 
-import { classifyPiRecoverySession } from "./reconcileSession.ts";
+import { classifyPiRecoverySession, type PiRecoveryClassification } from "./reconcileSession.ts";
 
-export async function inspectPiRecoverySession(
+const ambiguous: PiRecoveryClassification = { kind: "ambiguous", missingTools: [] };
+
+async function inspectPiRecoverySession(
   file: string,
   observedHead: string | null,
   prompt: string,
   startedAtMs: number,
-) {
-  const ambiguous = { kind: "ambiguous", missingTools: [] } as const;
+): Promise<PiRecoveryClassification> {
   try {
     const handle = await NodeFSP.open(file, "r");
     try {
@@ -40,3 +43,31 @@ export async function inspectPiRecoverySession(
     return ambiguous;
   }
 }
+
+/** Pi does not persist the RPC prompt id, so only its session file shows whether a prompt landed. */
+export const reconcilePiUnrecordedTurn: NonNullable<
+  ProviderAdapter.ProviderAdapterV2["Service"]["reconcileUnrecordedTurn"]
+> = Effect.fn("PiAdapterV2.reconcileUnrecordedTurn")(function* ({
+  providerThread,
+  text,
+  sentAtMs,
+}) {
+  const file = providerThread.nativeThreadRef?.nativeId;
+  const head = providerThread.nativeConversationHeadRef;
+  const unknown = { kind: "unknown", missingToolResults: [] } as const;
+  // Pi expands slash commands before storing the prompt, so the stored text cannot match.
+  if (
+    typeof file !== "string" ||
+    providerThread.nativeThreadRef?.strength !== "strong" ||
+    (head !== null && (head?.strength !== "strong" || typeof head.nativeId !== "string")) ||
+    text.trim().length === 0 ||
+    text.trimStart().startsWith("/")
+  )
+    return unknown;
+  const result = yield* Effect.promise(() =>
+    inspectPiRecoverySession(file, head?.nativeId ?? null, text, sentAtMs),
+  );
+  if (result.kind === "not_found") return { kind: "not_sent" } as const;
+  if (result.kind === "completed") return { kind: "completed", location: file } as const;
+  return { kind: "unknown", missingToolResults: result.missingTools } as const;
+});

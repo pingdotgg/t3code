@@ -71,34 +71,20 @@ export function classifyPiRecoverySession(
     entries.push(entry);
   }
   if (!headerSeen) return result("ambiguous");
-  if (observedHead === null && entries.length === 0) return result("not_found");
-  if (entries.length === 0 || (observedHead !== null && !ids.has(observedHead)))
-    return result("ambiguous");
-
-  const ancestry: Entry[] = [];
-  const visited = new Set<string>();
-  let current: Entry | undefined = entries.at(-1);
-  while (current !== undefined) {
-    if (visited.has(current.id)) return result("ambiguous");
-    visited.add(current.id);
-    ancestry.push(current);
-    if (current.id === observedHead) break;
-    if (current.parentId === null) {
-      if (observedHead !== null) return result("ambiguous");
-      break;
-    }
-    current = ids.get(current.parentId);
-    if (current === undefined) return result("ambiguous");
-  }
   if (observedHead === null) {
     return entries.some((entry) => entry.type === "message")
       ? result("ambiguous")
       : result("not_found");
   }
-  if (ancestry.at(-1)?.id !== observedHead) return result("ambiguous");
-  ancestry.reverse();
-  if (ancestry.some((entry) => timestampMs(entry.timestamp) === null)) return result("ambiguous");
-  const afterHead = ancestry.slice(1);
+  if (!ids.has(observedHead)) return result("ambiguous");
+  // Anything appended after the head must extend it as one chain; a branch could hide accepted work.
+  const afterHead = entries.slice(entries.findIndex((entry) => entry.id === observedHead) + 1);
+  for (let index = 0; index < afterHead.length; index += 1) {
+    const entry = afterHead[index]!;
+    const parentId = index === 0 ? observedHead : afterHead[index - 1]!.id;
+    if (entry.parentId !== parentId || timestampMs(entry.timestamp) === null)
+      return result("ambiguous");
+  }
 
   const candidates: number[] = [];
   for (let index = 0; index < afterHead.length; index += 1) {

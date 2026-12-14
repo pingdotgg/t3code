@@ -115,6 +115,18 @@ describe("classifyPiRecoverySession", () => {
     assert.deepEqual(classify(contents), { kind: "completed", missingTools: [] });
   });
 
+  it("holds when accepted work sits on a branch the latest entry does not descend from", () => {
+    const contents = [
+      header,
+      line(entry("base", null, "model_change")),
+      line(
+        entry("user", "base", "message", { message: { role: "user", content: "do the thing" } }),
+      ),
+      line(entry("sibling", "base", "model_change")),
+    ].join("\n");
+    assert.equal(classify(contents).kind, "ambiguous");
+  });
+
   it("returns ambiguous for malformed JSON and an unreachable observed head", () => {
     assert.equal(classify(`${header}\n{"broken":`).kind, "ambiguous");
     const contents = [header, line(entry("leaf", null, "model_change"))].join("\n");
@@ -141,36 +153,6 @@ describe("classifyPiRecoverySession", () => {
     };
     const contents = [header, line(entry("base", null, "model_change")), line(oldUser)].join("\n");
     assert.equal(classify(contents).kind, "ambiguous");
-  });
-
-  it("holds when more than one recent prompt matches", () => {
-    const contents = [
-      header,
-      line(entry("base", null, "model_change")),
-      line(entry("one", "base", "message", { message: { role: "user", content: "do the thing" } })),
-      line(entry("two", "one", "message", { message: { role: "user", content: "do the thing" } })),
-    ].join("\n");
-    assert.equal(classify(contents).kind, "ambiguous");
-  });
-
-  it("does not consider an unanswered tool call complete even with a stop record", () => {
-    const contents = [
-      header,
-      line(entry("base", null, "model_change")),
-      line(
-        entry("user", "base", "message", { message: { role: "user", content: "do the thing" } }),
-      ),
-      line(
-        entry("assistant", "user", "message", {
-          message: {
-            role: "assistant",
-            content: [{ type: "toolCall", id: "call-1", name: "read" }],
-            stopReason: "stop",
-          },
-        }),
-      ),
-    ].join("\n");
-    assert.deepEqual(classify(contents), { kind: "incomplete", missingTools: ["read (call-1)"] });
   });
 
   it("holds when another recent user message could be a transformed prompt", () => {

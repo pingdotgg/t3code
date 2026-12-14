@@ -29,6 +29,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import {
   makePersistenceLayers,
@@ -872,7 +873,12 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
           threadId,
         );
         const recovery = yield* ProviderRuntimeRecovery.make.pipe(
-          Effect.provide(ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true })),
+          Effect.provide(
+            Layer.merge(
+              ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+              ProviderAdapterRegistry.layerFromAdapters([]),
+            ),
+          ),
           Effect.provideService(EffectWorker.OrchestrationEffectWorkerV2, noopEffectWorker),
         );
         yield* recovery.prepareForShutdown;
