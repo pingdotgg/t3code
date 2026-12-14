@@ -1857,6 +1857,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
     attachmentsDir?: string,
+    windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>,
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1888,27 +1889,23 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 Effect.map((client) =>
                   withCodexReplayChildMetadata(client, transcript, readChildMetadata),
                 ),
-                Effect.map(
-                  (client) =>
-                    ({
-                      ...client,
-                      request: (method, params) =>
-                        onRequest(method, params).pipe(
-                          Effect.andThen(client.request(method, params)),
-                        ),
-                      handleServerNotification: (method, handler) =>
-                        client.handleServerNotification(method, (payload) =>
-                          onNotification(method).pipe(Effect.andThen(handler(payload))),
-                        ),
-                      raw: {
-                        ...client.raw,
-                        request: (method, params) =>
-                          onRequest(method, params).pipe(
-                            Effect.andThen(client.raw.request(method, params)),
-                          ),
-                      },
-                    }) satisfies CodexClient.CodexAppServerClient["Service"],
-                ),
+                Effect.map((client) => ({
+                  ...client,
+                  request: (method, params) =>
+                    onRequest(method, params).pipe(Effect.andThen(client.request(method, params))),
+                  handleServerNotification: (method, handler) =>
+                    client.handleServerNotification(method, (payload) =>
+                      onNotification(method).pipe(Effect.andThen(handler(payload))),
+                    ),
+                  raw: {
+                    ...client.raw,
+                    request: (method, params) =>
+                      onRequest(method, params).pipe(
+                        Effect.andThen(client.raw.request(method, params)),
+                      ),
+                  },
+                  ...(windowsShellThreads === undefined ? {} : { windowsShellThreads }),
+                })),
                 Effect.provide(context),
               ),
             ),
@@ -6165,6 +6162,70 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
         ),
       ),
+  );
+
+  // regression: #51192 a UserPromptSubmit hook's systemMessage warning never reached the chat
+  it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
+    Effect.gen(function* () {
+      const workers = yield* Ref.make<ReadonlyArray<string>>([]);
+      const nativeThreadId = "windows-job-worker-thread";
+      const nativeTurnId = "windows-job-worker-turn";
+      const transcript = makeCodexReplayTranscript({
+        scenario: "codex-windows-job-worker",
+        entries: [
+          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "start a worker" }),
+          {
+            type: "emit_inbound",
+            label: "turn/completed",
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            },
+          },
+        ],
+      });
+      const harness = yield* makeCodexReplayHarness(
+        transcript,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        Ref.get(workers),
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("windows-job-worker-attempt"),
+          text: "start a worker",
+        }),
+      );
+      yield* harness.firstTerminal;
+      yield* Ref.set(workers, ["another-runtime"]);
+      assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
+      yield* Ref.set(workers, [nativeThreadId]);
+      assert.isTrue(yield* harness.runtime.hasPendingBackgroundWork!);
+      yield* Ref.set(workers, []);
+      assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   // regression: #51192 a UserPromptSubmit hook's systemMessage warning never reached the chat
