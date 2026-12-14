@@ -79,8 +79,8 @@ export function createIncrementalHighlightedDocument(
         dispose();
         return highlightCodeToHast(highlighter, code, language, theme);
       }
-      // A streaming fence ends its open line with a newline the next chunk moves past, so the
-      // tokenizer takes the text before it and a throwaway clone renders the newline.
+      // Markdown adds a temporary newline to the open line. It can change token colors
+      // (e.g. headings), but the next chunk can still extend that line.
       const input = code.endsWith("\n") ? code.slice(0, -1) : code;
       if (!input.startsWith(previous)) dispose();
       // Created on first use so an unknown language throws inside the caller's fallback.
@@ -101,7 +101,9 @@ export function createIncrementalHighlightedDocument(
         } else line.push(token);
       }
       let tail = [update.unstable];
-      if (input !== code) {
+      if (input !== code && tokenizer.previewLineBreak) {
+        tail = [tokenizer.previewLineBreak(), []];
+      } else if (input !== code) {
         const preview = tokenizer.clone();
         const end = preview.enqueue("\n");
         preview.dispose();

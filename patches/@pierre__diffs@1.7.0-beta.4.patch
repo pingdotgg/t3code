@@ -359,6 +359,39 @@ index 96d4fb137ea683b66381b1ce6e47e8708a89366c..13f2564897a5bf53a8f311300003b3ea
  	}
  	/**
  	* Re-measure the '0' character width against the font that is loaded right
+diff --git a/dist/highlighter/highlights-stream.js b/dist/highlighter/highlights-stream.js
+--- a/dist/highlighter/highlights-stream.js
++++ b/dist/highlighter/highlights-stream.js
+@@ -89,3 +89,17 @@
++	previewLineBreak() {
++		this.assertActive();
++		const line = this.#tokenizer.lineCount - 1;
++		const start = { line, character: this.#tokenizer.getLineLength(line) };
++		this.#tokenizer.applyEdits([{ range: { start, end: start }, newText: "\n" }]);
++		try {
++			const { tokens } = this.#tokenizer.getLineTokens(line);
++			for (const token of tokens) token.offset += this.stableOffset;
++			return tokens;
++		} finally {
++			const end = { line: line + 1, character: 0 };
++			this.#tokenizer.applyEdits([{ range: { start, end }, newText: "" }]);
++		}
++	}
+ };
+ //#endregion
+ export { HighlightsStreamTokenizer };
+diff --git a/dist/highlighter/tokenizer-types.d.ts b/dist/highlighter/tokenizer-types.d.ts
+--- a/dist/highlighter/tokenizer-types.d.ts
++++ b/dist/highlighter/tokenizer-types.d.ts
+@@ -27,6 +27,8 @@ interface DiffsStreamTokenizer {
+     stable: ThemedToken[];
+   };
+   clear(): void;
++  /** Tokens for the open line as if followed by LF, without advancing the stream. */
++  previewLineBreak?(): ThemedToken[];
+   clone(): DiffsStreamTokenizer;
+   dispose(): void;
+ }
 diff --git a/dist/rows/RowSource.js b/dist/rows/RowSource.js
 index 0e1cb35543f50839777a8347d3270e82e2e80d2d..0a56a04287f6ebd15b8e7c0d15f2a940411259d8 100644
 --- a/dist/rows/RowSource.js
