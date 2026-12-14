@@ -113,6 +113,7 @@ describe("V2 preview upgrade", () => {
         [131, "TurnItemFoldPlanningIndexes"],
         [132, "LimitRecoveryWakeIndex"],
         [133, "ThreadWorktreeLookupIndex"],
+        [134, "IssueThreadIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -269,6 +270,7 @@ describe("V2 preview upgrade", () => {
         [131, "TurnItemFoldPlanningIndexes"],
         [132, "LimitRecoveryWakeIndex"],
         [133, "ThreadWorktreeLookupIndex"],
+        [134, "IssueThreadIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

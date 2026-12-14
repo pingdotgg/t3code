@@ -149,6 +149,7 @@ import Migration0130 from "./Migrations/130_ActiveShellIndexDelegatedFrom.ts";
 import Migration0131 from "./Migrations/131_TurnItemFoldPlanningIndexes.ts";
 import Migration0132 from "./Migrations/132_LimitRecoveryWakeIndex.ts";
 import Migration0133 from "./Migrations/133_ThreadWorktreeLookupIndex.ts";
+import Migration0134 from "./Migrations/134_IssueThreadIndex.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -285,6 +286,7 @@ const migrationEntries = [
   [131, "TurnItemFoldPlanningIndexes", Migration0131],
   [132, "LimitRecoveryWakeIndex", Migration0132],
   [133, "ThreadWorktreeLookupIndex", Migration0133],
+  [134, "IssueThreadIndex", Migration0134],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
