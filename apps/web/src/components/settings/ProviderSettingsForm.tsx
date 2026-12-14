@@ -322,7 +322,13 @@ export function deriveProviderSettingsFields(
       ) {
         return [];
       }
-      if (isLocalAcp && key !== "source" && key !== "commandPath") return [];
+      const reviewField = [
+        "sandboxDecisionModel",
+        "sandboxReviewModel",
+        "sandboxReviewPolicy",
+      ].includes(key);
+      if (reviewField && value !== undefined && !isLocalAcp) return [];
+      if (isLocalAcp && key !== "source" && key !== "commandPath" && !reviewField) return [];
 
       const annotatedTitle = readFieldAnnotationString(fieldSchema, "title");
       const annotatedDescription = readFieldAnnotationString(fieldSchema, "description");

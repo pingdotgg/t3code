@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import type * as AcpSchema from "effect-acp/compat";
 import { AcpRegistrySettings } from "../settings.ts";
 import {
+  sandboxReviewEnvironment,
   explicitApprovalDisposition,
   explicitApprovalOptions,
   explicitAnswerableOptions,
@@ -73,4 +74,28 @@ describe("explicit tool approval", () => {
       decode({ source: "local", requireExplicitToolApproval: true }).requireExplicitToolApproval,
     );
   });
+});
+
+it("passes review IDs only to a configured local broker", () => {
+  const decode = Schema.decodeUnknownSync(AcpRegistrySettings);
+  const config = {
+    sandboxDecisionModel: "judge",
+    sandboxReviewModel: "reader",
+    sandboxReviewPolicy: "files-only",
+  };
+  assert.isUndefined(sandboxReviewEnvironment(decode({ source: "local" })));
+  assert.isUndefined(sandboxReviewEnvironment(decode({ source: "registry", ...config })));
+  assert.deepEqual(sandboxReviewEnvironment(decode({ source: "local", ...config })), {
+    T3CODE_SANDBOX_REVIEW: JSON.stringify({
+      decisionModel: "judge",
+      reviewModel: "reader",
+      policy: "files-only",
+    }),
+  });
+});
+
+it("rejects commands in policy IDs", () => {
+  const decode = Schema.decodeUnknownSync(AcpRegistrySettings);
+  assert.throws(() => decode({ source: "local", sandboxReviewPolicy: "sh -c run" }));
+  assert.throws(() => decode({ source: "local", sandboxReviewPolicy: "/tmp/check.sh" }));
 });

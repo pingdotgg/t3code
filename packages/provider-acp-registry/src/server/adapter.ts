@@ -8,6 +8,7 @@ import {
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
 import {
+  sandboxReviewEnvironment,
   explicitApprovalDisposition,
   explicitApprovalOptions,
   explicitAnswerableOptions,
@@ -193,6 +194,7 @@ function makeAcpRegistryRuntime(
           Effect.provide(context),
         );
       }
+      const reviewEnvironment = sandboxReviewEnvironment(options.settings);
       const resolved = yield* catalog
         .resolve(options.settings, input.cwd, options.environment)
         .pipe(
@@ -208,11 +210,11 @@ function makeAcpRegistryRuntime(
         AcpSessionRuntime.layer({
           ...runtimeInput,
           spawn:
-            processEnvironment === undefined
+            processEnvironment === undefined && reviewEnvironment === undefined
               ? resolved.spawn
               : {
                   ...resolved.spawn,
-                  env: { ...resolved.spawn.env, ...processEnvironment },
+                  env: { ...resolved.spawn.env, ...processEnvironment, ...reviewEnvironment },
                 },
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
           customModels: readCustomModelEntries(options.settings.customModels).map(

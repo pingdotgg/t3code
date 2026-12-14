@@ -17,6 +17,16 @@ import {
 } from "./ProviderSettingsForm";
 
 describe("ProviderSettingsForm helpers", () => {
+  it("shows sandbox review settings only for local ACP commands", () => {
+    const acp = providerClients.get(ProviderDriverKind.make("acpRegistry"))!;
+    const keys = (source: string) =>
+      deriveProviderSettingsFields(acp, { source }).map((f) => f.key);
+    for (const field of ["sandboxDecisionModel", "sandboxReviewModel", "sandboxReviewPolicy"]) {
+      expect(keys("local")).toContain(field);
+      expect(keys("registry")).not.toContain(field);
+    }
+  });
+
   it("keeps every masked field as a stored secret and offers a reference only where typed so", () => {
     const settingsSchema = makeProviderSettingsSchema({
       token: TrimmedString.pipe(
