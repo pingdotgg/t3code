@@ -607,6 +607,10 @@ jobs:
     timeout-minutes: 15
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      IS_TAG: ${{ github.ref_type == 'tag' }}
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+      AMO_EXTENSION_ID: ${{ vars.AMO_EXTENSION_ID }}
     steps:
       - name: Checkout public source
         env:
@@ -621,22 +625,34 @@ jobs:
       - uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@t3tools/browser-extension...
-      - name: Build and package browser extension
+      - name: Build, package, and sign browser extension
         run: |
           ext_version="${RELEASE_VERSION%%-*}"
-          EXT_VERSION="$ext_version" node --input-type=module <<'NODE'
-          import { readFileSync, writeFileSync } from 'node:fs';
-          const path = 'apps/browser-extension/manifest.firefox.json';
-          const manifest = JSON.parse(readFileSync(path, 'utf8'));
-          manifest.version = process.env.EXT_VERSION;
-          writeFileSync(path, JSON.stringify(manifest, null, 2) + '\n');
-          NODE
-          (cd apps/browser-extension && vp run build && vp run package:xpi)
+          expected_gecko_id="${AMO_EXTENSION_ID:-browser-bridge@t3.codes}"
+          (
+            cd apps/browser-extension
+            EXTENSION_VERSION="$ext_version" EXTENSION_GECKO_ID="$expected_gecko_id" vp run build
+            vp run package:xpi
+            vp run test
+          )
           mkdir -p release
           xpi="release/t3-browser-bridge-${RELEASE_VERSION}.xpi"
-          cp apps/browser-extension/dist/t3-browser-bridge.xpi "$xpi"
-          unzip -p "$xpi" manifest.json | jq -e --arg v "$ext_version" \
-            '.manifest_version == 3 and .version == $v and .browser_specific_settings.gecko.id == "browser-bridge@t3.codes"' >/dev/null
+          if [[ "$IS_TAG" == true ]]; then
+            for name in AMO_JWT_ISSUER AMO_JWT_SECRET; do
+              [[ -n "${!name}" ]] || { echo "Missing AMO signing secret: $name" >&2; exit 1; }
+            done
+            (
+              cd apps/browser-extension
+              vp run sign:xpi -- --input dist/t3-browser-bridge.xpi --output "$GITHUB_WORKSPACE/$xpi"
+            )
+            unzip -l "$xpi" | grep -q " META-INF/mozilla.rsa$" || { echo "Missing Mozilla signature in ${xpi}" >&2; exit 1; }
+            unzip -l "$xpi" | grep -q " META-INF/manifest.mf$" || { echo "Missing META-INF/manifest.mf in ${xpi}" >&2; exit 1; }
+          else
+            echo "Skipping live AMO signing on non-tag run so version ${ext_version} is not consumed on AMO."
+            cp apps/browser-extension/dist/t3-browser-bridge.xpi "$xpi"
+          fi
+          unzip -p "$xpi" manifest.json | jq -e --arg v "$ext_version" --arg id "$expected_gecko_id" \
+            '.manifest_version == 3 and .version == $v and .browser_specific_settings.gecko.id == $id and (.browser_specific_settings.gecko.data_collection_permissions.required | length > 0)' >/dev/null
           for file in background.js content.js popup.js popup.html popup.css; do
             unzip -l "$xpi" | grep -q " ${file}$" || { echo "Missing ${file} in ${xpi}" >&2; exit 1; }
           done
@@ -723,10 +739,10 @@ jobs:
           test -f android-update.json
           if [[ "$ANDROID_MODE" == "ota" ]]; then
             android_release_files=(ota-*)
-            release_notes='本版本提供 Apple Silicon macOS DMG 与 CLI、支持自动更新的 Linux x64/arm64 AppImage、DEB 与 CLI，以及 Zen/Firefox 浏览器扩展（t3-browser-bridge-*.xpi）。Android 本次没有新的原生安装包，通过 OTA 热更新发布 JavaScript 与资源更新，已安装的应用会在启动时自动检查并下载。macOS 应用采用临时签名，未经 Apple 公证，可从“设置 → 关于”下载安装包更新。'
+            release_notes='本版本提供 Apple Silicon macOS DMG 与 CLI、支持自动更新的 Linux x64/arm64 AppImage、DEB 与 CLI，以及经 Mozilla AMO 签名的 Zen/Firefox 浏览器扩展（t3-browser-bridge-*.xpi，可直接安装）。Android 本次没有新的原生安装包，通过 OTA 热更新发布 JavaScript 与资源更新，已安装的应用会在启动时自动检查并下载。macOS 应用采用临时签名，未经 Apple 公证，可从“设置 → 关于”下载安装包更新。'
           else
             android_release_files=(*.apk)
-            release_notes='本版本提供 Apple Silicon macOS DMG 与 CLI、支持自动更新的 Linux x64/arm64 AppImage、DEB 与 CLI、独立签名的 ARM64 Android APK，以及 Zen/Firefox 浏览器扩展（t3-browser-bridge-*.xpi）。macOS 应用采用临时签名，未经 Apple 公证，可从“设置 → 关于”下载安装包更新。Android 从本仓库下载 APK 更新，并在安装前请求确认。'
+            release_notes='本版本提供 Apple Silicon macOS DMG 与 CLI、支持自动更新的 Linux x64/arm64 AppImage、DEB 与 CLI、独立签名的 ARM64 Android APK，以及经 Mozilla AMO 签名的 Zen/Firefox 浏览器扩展（t3-browser-bridge-*.xpi，可直接安装）。macOS 应用采用临时签名，未经 Apple 公证，可从“设置 → 关于”下载安装包更新。Android 从本仓库下载 APK 更新，并在安装前请求确认。'
           fi
           sha256sum *.dmg "${android_release_files[@]}" *.AppImage *.deb latest-linux*.yml t3-*.tar.gz t3-browser-bridge-*.xpi android-update.json > SHA256SUMS
           previous_tag=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 \

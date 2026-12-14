@@ -6,7 +6,13 @@
 the fork and configure these repository secrets with one persistent Android release key:
 `ANDROID_KEYSTORE_BASE64` (base64-encoded keystore), `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`. Back up the keystore and passwords;
-replacing the key prevents installed APKs from upgrading in place.
+replacing the key prevents installed APKs from upgrading in place. For the Zen/Firefox
+browser extension (`t3-browser-bridge-<version>.xpi`), configure Mozilla AMO unlisted
+signing credentials in repository secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` (and
+optional repository variable `AMO_EXTENSION_ID` if overriding the default
+`browser-bridge@t3.codes`). Tagged releases require AMO signing and verify
+`META-INF/mozilla.rsa` in the published `.xpi`; non-tag manual runs skip live AMO
+submission so release version numbers are not consumed early.
 
 Run **Fork macOS Linux and Android release** manually on a branch to validate the build and
 download its Actions artifacts. Push a plain `vX.Y.Z` tag to publish one GitHub Release

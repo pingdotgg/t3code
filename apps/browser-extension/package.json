@@ -7,6 +7,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "package:xpi": "node scripts/package-xpi.mjs",
+    "sign:xpi": "node scripts/sign-xpi.mjs",
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "devDependencies": {
