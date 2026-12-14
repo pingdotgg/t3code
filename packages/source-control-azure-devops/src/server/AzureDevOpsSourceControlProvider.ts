@@ -64,7 +64,7 @@ export const discovery = {
   authArgs: ["account", "show", "--query", "user.name", "-o", "tsv"],
   // `az account show` cannot see PAT sign-ins (`az devops login`). Discovery runs in the server's
   // directory, whose organization may not be the project's, so this may only add a sign-in.
-  authRetryArgs: AzureDevOpsCli.connectionDataArgs,
+  authRetryArgs: () => [AzureDevOpsCli.connectionDataArgs],
   probeTimeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
   parseAuth: parseAzureAuth,
   installHint:
