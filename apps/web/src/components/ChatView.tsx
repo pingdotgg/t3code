@@ -581,6 +581,42 @@ function createPromptHistoryReader(input: {
   };
 }
 
+function attachComposerBackdrop(backdrop: HTMLDivElement | null) {
+  const overlay = backdrop
+    ?.closest("[data-chat-canvas]")
+    ?.querySelector(":scope > [data-chat-composer-overlay]");
+  const shell = overlay?.querySelector('[data-slot="composer-shell"]');
+  const card = shell?.querySelector('[data-slot="composer-host"]');
+  if (!backdrop || !overlay || !shell || !card) return;
+
+  // Paint the conversation background around the glass, leaving the timeline and its hit area intact.
+  return observeResize([backdrop, overlay, shell, card], () => {
+    const bounds = backdrop.getBoundingClientRect();
+    const rect = card.getBoundingClientRect();
+    const left = rect.left - bounds.left;
+    const right = rect.right - bounds.left;
+    const top = rect.top - bounds.top;
+    const bottom = rect.bottom - bounds.top;
+    const style = getComputedStyle(card);
+    const radius = Math.min(rect.height / 2, Number.parseFloat(style.borderBottomLeftRadius));
+    const gutter = Math.max(
+      Number.parseFloat(style.getPropertyValue("--app-scrollbar-width")),
+      Number.parseFloat(style.getPropertyValue("--chat-timeline-gutter")),
+    );
+    const contextEnd = shell.getBoundingClientRect().bottom - bounds.top;
+    const area = `M${gutter} ${top} H${bounds.width - gutter} V${bounds.height} H${gutter} Z`;
+    const arc = `a${radius} ${radius} 0 0 0`;
+    const glass = [
+      `M${left} ${top + radius} V${bottom - radius} ${arc} ${radius} ${radius}`,
+      `H${right - radius} ${arc} ${radius} ${-radius}`,
+      `V${top + radius} ${arc} ${-radius} ${-radius}`,
+      `H${left + radius} ${arc} ${-radius} ${radius} Z`,
+    ].join(" ");
+    const context = `M${left} ${bottom} H${right} V${contextEnd} H${left} Z`;
+    backdrop.style.clipPath = `path(evenodd, "${area} ${glass} ${context}")`;
+  });
+}
+
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -4227,6 +4263,14 @@ export default function ChatView(props: ChatViewProps) {
                 />
               </WorkspaceMutationIdContext>
 
+              {!isDraftHeroState && (
+                // Back transparent wallpaper with the same canvas color as the conversation.
+                <div
+                  ref={attachComposerBackdrop}
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0 inherit-background [clip-path:inset(100%)] before:absolute before:inset-0 before:bg-background after:absolute after:inset-0 after:inherit-background"
+                />
+              )}
               {showScrollToBottom && !isThreadFindActive && (
                 <ScrollToEndButton
                   bottom={scrollToEndClearance + 4}
@@ -4294,13 +4338,7 @@ export default function ChatView(props: ChatViewProps) {
                           inert={queuedRunEdit.isSaving}
                           aria-busy={queuedRunEdit.isSaving}
                         >
-                          <div
-                            className={cn(
-                              "relative z-10",
-                              !isDraftHeroState &&
-                                "before:pointer-events-none before:absolute before:inset-0 before:rounded-b-2xl before:shadow-composer-corners before:[clip-path:inset(0)]",
-                            )}
-                          >
+                          <div className="relative z-10">
                             {showProviderSubagentBar ? (
                               <ProviderSubagentBar
                                 provider={selectedProviderEntry ?? null}
@@ -4585,10 +4623,7 @@ export default function ChatView(props: ChatViewProps) {
                     </div>
                     <div
                       aria-hidden
-                      className={cn(
-                        "h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]",
-                        !isDraftHeroState && "bg-background",
-                      )}
+                      className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
                     />
                   </div>
                 </div>
