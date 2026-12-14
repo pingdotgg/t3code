@@ -1920,73 +1920,48 @@ const make = Effect.gen(function* () {
     return { branch };
   });
 
-  // Drops auto-discovered nested repositories whose source checkout was deleted, whose checkout in
-  // a Git-root project was replaced by a standalone clone, or that discovery/ignoreRepositories no
-  // longer track and no longer have a valid linked worktree. Explicitly tracked repositories stay.
+  // Drops auto-discovered nested repositories whose source was deleted, or that discovery no
+  // longer finds (a gitignored dependency directory, `ignoreRepositories`) and whose checkout is
+  // no longer their worktree. Hand-tracked repositories and ones discovery still lists stay.
   const pruneStaleRepositories = Effect.fn("TaskFolders.pruneStaleRepositories")(function* (
     taskFolder: TaskFolder,
   ) {
-    if (taskFolder.repositories.length === 0) return taskFolder;
-    // Leave recorded entries untouched if the project root itself is unmounted or missing.
-    if (!(yield* exists(taskFolder.projectRoot))) return taskFolder;
-    const nested = taskFolder.repositories.filter(
-      (repository) =>
-        repository.repositoryPath !== taskFolder.projectRoot &&
-        isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) &&
-        isWithinRoot(path, repository.worktreePath, taskFolder.projectPath),
-    );
-    if (nested.length === 0) return taskFolder;
+    // An unmounted project root would make every nested repository look gone.
+    if (taskFolder.repositories.length === 0 || !(yield* exists(taskFolder.projectRoot))) {
+      return taskFolder;
+    }
     const project = yield* readProject("create", taskFolder.projectId);
     const explicit = new Set(
       project.trackedFolders
         .filter((folder) => !folder.discovered)
         .map((folder) => path.resolve(folder.path)),
     );
-    const candidates = nested.filter(
-      (repository) => !explicit.has(path.resolve(repository.repositoryPath)),
+    const candidates = taskFolder.repositories.filter(
+      (repository) =>
+        repository.repositoryPath !== taskFolder.projectRoot &&
+        isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) &&
+        isWithinRoot(path, repository.worktreePath, taskFolder.projectPath) &&
+        !explicit.has(path.resolve(repository.repositoryPath)),
     );
     if (candidates.length === 0) return taskFolder;
-    const config = yield* projectFile(taskFolder.projectRoot);
-    const ignored = (config?.ignoreRepositories ?? []).map((entry) =>
-      path.resolve(taskFolder.projectRoot, entry),
+    const discovered = new Set(
+      (yield* discoverFolders(taskFolder.projectRoot).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      )).map((folder) => path.resolve(folder.path)),
     );
-    let discoveredPaths: ReadonlySet<string> | null = null;
-    // Untraced: called at most once per prune inside `TaskFolders.pruneStaleRepositories`.
-    const readDiscoveredPaths = Effect.fnUntraced(function* () {
-      if (discoveredPaths === null) {
-        const found = yield* discoverFolders(taskFolder.projectRoot).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-        );
-        discoveredPaths = new Set(found.map((folder) => path.resolve(folder.path)));
-      }
-      return discoveredPaths;
-    });
     const dropped: Array<{
       readonly repository: TaskFolderRepository;
-      readonly reason: "source-missing" | "excluded" | "standalone-clone";
+      readonly reason: "source-missing" | "undiscovered";
     }> = [];
     for (const repository of candidates) {
-      const sourcePath = path.resolve(repository.repositoryPath);
       if (!(yield* isRepository(repository.repositoryPath))) {
         dropped.push({ repository, reason: "source-missing" });
-        continue;
-      }
-      const hasStandaloneClone = yield* fileSystem
-        .lstat(path.join(repository.worktreePath, ".git"))
-        .pipe(
-          Effect.map((stat) => stat.type === "Directory"),
-          Effect.orElseSucceed(() => false),
-        );
-      if (taskFolder.projectIsWorktree && hasStandaloneClone) {
-        dropped.push({ repository, reason: "standalone-clone" });
-        continue;
-      }
-      const isExcluded =
-        ignored.some((root) => isWithinRoot(path, sourcePath, root)) ||
-        !(yield* readDiscoveredPaths()).has(sourcePath);
-      if (isExcluded && (yield* linkedGitDir(repository)) === null) {
-        dropped.push({ repository, reason: "excluded" });
+      } else if (
+        !discovered.has(path.resolve(repository.repositoryPath)) &&
+        (yield* linkedGitDir(repository)) === null
+      ) {
+        dropped.push({ repository, reason: "undiscovered" });
       }
     }
     if (dropped.length === 0) return taskFolder;

@@ -1602,7 +1602,9 @@ it.live(
               ),
           });
 
-        // 1. Auto-discovered dependency replaced by a standalone clone without t3.json.
+        // 1. A dependency directory gitignored after creation, its worktree replaced by the
+        // package manager's own clone.
+        yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "/deps/\n");
         const depWorktree = path.join(taskFolder.projectPath, "deps", "fake_dep");
         yield* fileSystem.remove(depWorktree, { recursive: true });
         yield* run(project, "clone", "-q", depClone, depWorktree);
@@ -1636,25 +1638,29 @@ it.live(
           [explicitSub, liveSub].toSorted(),
         );
         assert.deepEqual(recreated, []);
-        // Replacement clone and dangling checkout files stay untouched on disk.
+        // The replacement clone and dangling checkout files stay untouched on disk.
         assert.equal(yield* run(depWorktree, "rev-parse", "HEAD"), localHead);
         assert.equal(
           yield* fileSystem.readFileString(path.join(danglingWorktree, "notes.txt")),
           "untouched\n",
         );
 
-        // 4. Explicitly tracked repo replaced by a standalone clone while its source exists still refuses.
+        // 4. A repository discovery still lists, replaced by a separate clone, still refuses.
+        const liveWorktree = path.join(taskFolder.projectPath, "live-sub");
+        yield* fileSystem.remove(liveWorktree, { recursive: true });
+        yield* run(project, "clone", "-q", liveSub, liveWorktree);
+        const blocked = yield* restore(afterPrune).pipe(Effect.flip);
+        assert.equal(
+          blocked.message,
+          "The live-sub folder holds a separate checkout instead of the thread's worktree. Move it away and try again.",
+        );
+        yield* fileSystem.remove(liveWorktree, { recursive: true });
+        yield* run(liveSub, "worktree", "prune");
+
+        // 5. A hand-tracked repository whose source is gone never advises moving the checkout away.
         const explicitWorktree = path.join(taskFolder.projectPath, "explicit-sub");
         yield* fileSystem.remove(explicitWorktree, { recursive: true });
         yield* run(project, "clone", "-q", explicitSub, explicitWorktree);
-        const blocked = yield* restore(afterPrune).pipe(Effect.flip);
-        assert.equal(blocked._tag, "TaskFolderCheckoutBlockedError");
-        assert.equal(
-          blocked.message,
-          "The explicit-sub folder holds a separate checkout instead of the thread's worktree. Move it away and try again.",
-        );
-
-        // 5. Explicitly tracked repo whose source is gone never advises moving the checkout away.
         yield* fileSystem.remove(explicitSub, { recursive: true });
         const missingSource = yield* restore(afterPrune).pipe(Effect.flip);
         assert.equal(missingSource._tag, "TaskFolderCheckoutBlockedError");
