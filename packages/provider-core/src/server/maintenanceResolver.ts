@@ -934,42 +934,6 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
   const context = yield* followVitePlusSystemFirstShim(
     yield* followOmarchyAccountDispatcher(configuredContext),
   );
-  const capabilities = yield* resolveFollowedPackageManagedProviderMaintenance(definition, context);
-  // An npm global is named by its prefix, which its bin link and its own script share.
-  const npmPrefix = npmGlobalPrefixFromCommandPath(
-    context.realCommandPath,
-    definition.npmPackageName,
-  );
-  return {
-    ...capabilities,
-    commandPath:
-      capabilities.commandPath ??
-      (npmPrefix
-        ? `npm-global:${normalizeCommandPath(npmPrefix)}`
-        : yield* installationCommandPath(context.resolvedCommandPath)),
-  };
-});
-
-/**
- * The command's name in its folder's real path. The file itself is not followed: an update relinks
- * it to a new version folder (native Claude, Homebrew), and a mise shim links to mise itself.
- */
-const installationCommandPath = Effect.fn("installationCommandPath")(function* (
-  commandPath: string,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const folder = path.dirname(commandPath);
-  const realFolder = yield* fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
-  return normalizeCommandPath(path.join(realFolder, path.basename(commandPath)));
-});
-
-const resolveFollowedPackageManagedProviderMaintenance = Effect.fn(
-  "resolveFollowedPackageManagedProviderMaintenance",
-)(function* (
-  definition: PackageManagedProviderMaintenanceDefinition,
-  context: ProviderMaintenanceResolutionContext,
-) {
   const manual = makeManualOnlyProviderMaintenanceCapabilities({
     provider: definition.provider,
     packageName: definition.npmPackageName,
@@ -1499,6 +1463,29 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
   };
 });
 
+/**
+ * Names an installation alike across T3 servers and the versions it updates through. Past PATH
+ * wrappers, an npm global is its prefix, and otherwise the command in its folder's real path: an
+ * update can relink the command itself to a new version folder (native Claude, Homebrew).
+ */
+const installationName = Effect.fn("installationName")(function* (
+  packageName: string | null,
+  configuredContext: ProviderMaintenanceResolutionContext,
+) {
+  const context = yield* followVitePlusSystemFirstShim(
+    yield* followOmarchyAccountDispatcher(configuredContext),
+  );
+  const npmPrefix = packageName
+    ? npmGlobalPrefixFromCommandPath(context.realCommandPath, packageName)
+    : null;
+  if (npmPrefix) return `npm-global:${normalizeCommandPath(npmPrefix)}`;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const folder = path.dirname(context.resolvedCommandPath);
+  const realFolder = yield* fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
+  return normalizeCommandPath(path.join(realFolder, path.basename(context.resolvedCommandPath)));
+});
+
 export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
   "resolveProviderMaintenanceCapabilitiesEffect",
 )(
@@ -1529,17 +1516,18 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
     if (!realCommandPath) {
       return yield* resolver.resolve(null);
     }
-    const capabilities = yield* resolver.resolve({
+    const context = {
       binaryPath,
       resolvedCommandPath,
       realCommandPath,
       env,
       platform: yield* HostProcess.Platform,
-    });
+    };
+    const capabilities = yield* resolver.resolve(context);
     return {
       ...capabilities,
       commandPath:
-        capabilities.commandPath ?? (yield* installationCommandPath(resolvedCommandPath)),
+        capabilities.commandPath ?? (yield* installationName(capabilities.packageName, context)),
     };
   },
   (effect, _resolver, options) =>

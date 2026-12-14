@@ -1,10 +1,5 @@
-// oxlint-disable effecttsgo/node-builtin-import -- The installing marker coordinates Node server processes.
-import * as NodeCrypto from "node:crypto";
-import * as NodeFSP from "node:fs/promises";
-import * as NodePath from "node:path";
 import type { ProviderInstanceId } from "@t3tools/contracts";
 import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
-import { check, lock } from "proper-lockfile";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,7 +7,7 @@ import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
-import { lockDirectory } from "./providerMaintenanceCommandCoordinator.ts";
+import { fileInstallingMarker } from "./providerMaintenanceCommandCoordinator.ts";
 
 // Executions share `room` and an update drains it. A Semaphore lets a smaller request overtake a
 // waiting larger one, so an update first holds `turnstile` and new executions queue behind it.
@@ -62,26 +57,20 @@ export class ProviderInstallationGate extends Context.Service<
   }
 >()("t3/provider/ProviderInstallationGate") {}
 
-const INSTALLING_STALE_MS = 20_000;
-
 type MaintenanceIdentity = Pick<
   ProviderMaintenanceCapabilities,
   "provider" | "packageName" | "update" | "commandPath"
 >;
 
-const packageKey = (capabilities: MaintenanceIdentity) =>
-  capabilities.packageName ?? capabilities.provider;
+const installation = <Location extends string | null>(
+  capabilities: MaintenanceIdentity,
+  location: Location,
+) => ({ packageKey: capabilities.packageName ?? capabilities.provider, location });
 
-/**
- * The installation a command update replaces. Most lock keys name only the package manager (one
- * `bun-global` lock covers every BUN_INSTALL), so the launched command names the location.
- */
+/** The installation a command update replaces, named as the resolver names its command. */
 export const installingIdentity = (capabilities: MaintenanceIdentity): LocatedInstallation | null =>
   capabilities.update
-    ? {
-        packageKey: packageKey(capabilities),
-        location: capabilities.commandPath ?? capabilities.update.lockKey,
-      }
+    ? installation(capabilities, capabilities.commandPath ?? capabilities.update.lockKey)
     : null;
 
 /**
@@ -92,63 +81,14 @@ export const launchedInstallation = (
   capabilities: MaintenanceIdentity &
     Pick<ProviderMaintenanceCapabilities, "managedUpdate" | "installPath">,
 ): Installation | null => {
+  if (capabilities.commandPath !== undefined) {
+    return installation(capabilities, capabilities.commandPath);
+  }
   const found =
-    capabilities.commandPath !== undefined ||
     capabilities.update !== null ||
     capabilities.managedUpdate !== undefined ||
     capabilities.installPath !== undefined;
-  if (!found) return { packageKey: packageKey(capabilities), location: null };
-  return capabilities.commandPath !== undefined
-    ? { packageKey: packageKey(capabilities), location: capabilities.commandPath }
-    : installingIdentity(capabilities);
-};
-
-const hash = (value: string) =>
-  NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 32);
-
-export const fileInstallingMarker = (directory: string): InstallingMarker => {
-  const prefix = (installation: Installation) => `installing-${hash(installation.packageKey)}-`;
-  const file = (installation: LocatedInstallation) =>
-    NodePath.join(directory, `${prefix(installation)}${hash(installation.location)}`);
-  // A marker that cannot be read is not waited for: an unusable directory must not stop sessions.
-  const isHeld = (lockedFile: string) =>
-    Effect.promise(() =>
-      check(lockedFile, { realpath: false, stale: INSTALLING_STALE_MS }).catch(() => false),
-    );
-  return {
-    isInstalling: (installation) => {
-      const { location } = installation;
-      if (location !== null) return isHeld(file({ ...installation, location }));
-      return Effect.promise(() => NodeFSP.readdir(directory).catch(() => [])).pipe(
-        Effect.flatMap((names) =>
-          Effect.forEach(
-            names.filter((name) => name.startsWith(prefix(installation)) && name.endsWith(".lock")),
-            (name) => isHeld(NodePath.join(directory, name.slice(0, -".lock".length))),
-            { concurrency: 4 },
-          ),
-        ),
-        Effect.map((held) => held.includes(true)),
-      );
-    },
-    hold: (installation) =>
-      Effect.acquireRelease(
-        Effect.promise(async () => {
-          try {
-            await NodeFSP.mkdir(directory, { recursive: true });
-            return await lock(file(installation), {
-              realpath: false,
-              stale: INSTALLING_STALE_MS,
-              update: 5_000,
-              onCompromised: () => {},
-            });
-          } catch {
-            return null;
-          }
-        }),
-        (release) =>
-          release === null ? Effect.void : Effect.promise(() => release().catch(() => undefined)),
-      ).pipe(Effect.asVoid),
-  };
+  return found ? installingIdentity(capabilities) : installation(capabilities, null);
 };
 
 export const make = (marker: InstallingMarker) => {
@@ -219,6 +159,4 @@ export const make = (marker: InstallingMarker) => {
   return ProviderInstallationGate.of({ execute, update, setInstallationResolver });
 };
 
-export const layer = Layer.sync(ProviderInstallationGate, () =>
-  make(fileInstallingMarker(lockDirectory())),
-);
+export const layer = Layer.sync(ProviderInstallationGate, () => make(fileInstallingMarker()));

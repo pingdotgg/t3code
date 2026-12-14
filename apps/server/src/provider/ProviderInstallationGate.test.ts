@@ -12,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
+import { fileInstallingMarker } from "./providerMaintenanceCommandCoordinator.ts";
 
 const INSTANCE_ID = ProviderInstanceId.make("codex");
 const MISSING_CLI_ID = ProviderInstanceId.make("codexMissing");
@@ -74,20 +75,11 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
 
 it.effect("waits while another server on the machine replaces the installation it launches", () =>
   Effect.gen(function* () {
-    const held = new Set<string>();
-    const marker: ProviderInstallationGate.InstallingMarker = {
-      isInstalling: ({ packageKey, location }) =>
-        Effect.sync(() =>
-          location === null
-            ? Array.from(held).some((key) => key.startsWith(`${packageKey}\0`))
-            : held.has(`${packageKey}\0${location}`),
-        ),
-      hold: ({ packageKey, location }) =>
-        Effect.acquireRelease(
-          Effect.sync(() => held.add(`${packageKey}\0${location}`)),
-          () => Effect.sync(() => held.delete(`${packageKey}\0${location}`)),
-        ).pipe(Effect.asVoid),
-    };
+    const fileSystem = yield* FileSystem.FileSystem;
+    // The lock files another server process would see.
+    const marker = fileInstallingMarker(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-installing-" }),
+    );
     const otherServer = ProviderInstallationGate.make(marker);
     const thisServer = ProviderInstallationGate.make(marker);
     const installation = ProviderInstallationGate.installingIdentity(
@@ -159,29 +151,5 @@ it.effect("waits while another server on the machine replaces the installation i
     yield* Fiber.joinAll(waiting);
     assert.strictEqual(log[2], "install finished");
     assert.sameMembers(log.slice(3), [INSTANCE_ID, MISSING_CLI_ID, NO_UPDATER_ID]);
-  }),
-);
-
-it.effect("an installing marker is visible to other processes only while held", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-installing-" });
-    const marker = ProviderInstallationGate.fileInstallingMarker(directory);
-    const installation = { packageKey: PI_PACKAGE, location: "/opt/a/.bun/bin/pi" };
-    const anywhere = { packageKey: PI_PACKAGE, location: null };
-    assert.isFalse(yield* marker.isInstalling(anywhere));
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* marker.hold(installation);
-        assert.isTrue(yield* marker.isInstalling(installation));
-        assert.isTrue(yield* marker.isInstalling(anywhere));
-        assert.isFalse(
-          yield* marker.isInstalling({ ...installation, location: "/opt/b/.bun/bin/pi" }),
-        );
-        assert.isFalse(yield* marker.isInstalling({ packageKey: "other", location: null }));
-      }),
-    );
-    assert.isFalse(yield* marker.isInstalling(installation));
-    assert.isFalse(yield* marker.isInstalling(anywhere));
   }).pipe(Effect.provide(NodeServices.layer)),
 );
