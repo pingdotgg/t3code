@@ -9083,6 +9083,18 @@
   "465e9e6cae78694f": "Keep monorepo paths separate.",
   "1cdde5b4c81d4040": "Keep separate",
   "d27dc4544061a91e": "Show every workspace as its own project.",
+  "96be9fc0fc203108": "Could not update Spotlight exclusion",
+  "8e4277cf7192b12d": "Something went wrong.",
+  "1fe9a5c2812caf0c": ["Exclude .t3 from Spotlight (", ["environment"], ")"],
+  "7af10609c0109d8c": "Exclude .t3 from Spotlight",
+  "f09a7a8332e3d775": "Unavailable on this macOS version. Exclude .t3 in System Settings → Spotlight → Search Privacy.",
+  "11adcdb5c1da2876": [
+    "Already excluded via parent folder ",
+    ["directory"],
+    " in System Settings."
+  ],
+  "e1709511719b1949": "Prevent macOS Spotlight from indexing the frequently written .t3 folder.",
+  "e6eaa47897ab1b1a": "System",
   "dc07aa37cbf0c321": "Project grouping",
   "6274c9c302ffafc6": "Sidebar",
   "62cddbc449120348": "Group threads into project folders",

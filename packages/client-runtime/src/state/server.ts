@@ -25,6 +25,7 @@ import {
   applyWorkflowRunsUpdate,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
+  type SpotlightExclusionStatus,
   type WorkItemSummary,
   resolveProviderInstanceEnabled,
   shouldRecommendDatabaseCompaction,
@@ -241,6 +242,76 @@ export function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | nu
   const hydrated = { ...reply, buckets: base.buckets };
   delete hydrated.notModified;
   return hydrated;
+}
+
+export type SpotlightExclusionControlState =
+  | { readonly mode: "error"; readonly error: string }
+  | {
+      readonly mode: "loading";
+      readonly checked: false;
+      readonly disabled: true;
+    }
+  | {
+      readonly mode: "unavailable";
+      readonly status: SpotlightExclusionStatus;
+      readonly checked: false;
+      readonly disabled: true;
+    }
+  | {
+      readonly mode: "inherited";
+      readonly status: SpotlightExclusionStatus & { readonly excludedByParent: string };
+      readonly checked: true;
+      readonly disabled: true;
+    }
+  | {
+      readonly mode: "ready";
+      readonly status: SpotlightExclusionStatus;
+      readonly checked: boolean;
+      readonly disabled: boolean;
+    };
+
+export function resolveSpotlightExclusionControlState<Token>(input: {
+  readonly environmentId: EnvironmentId;
+  readonly queryData: SpotlightExclusionStatus | null;
+  readonly queryError: string | null;
+  readonly queryToken: Token;
+  readonly confirmed: {
+    readonly environmentId: EnvironmentId;
+    readonly baseToken: Token;
+    readonly status: SpotlightExclusionStatus;
+  } | null;
+  readonly saving: boolean;
+  readonly canWrite: boolean;
+}): SpotlightExclusionControlState {
+  const status =
+    input.confirmed !== null &&
+    input.confirmed.environmentId === input.environmentId &&
+    input.confirmed.baseToken === input.queryToken
+      ? input.confirmed.status
+      : input.queryData;
+  if (status === null) {
+    if (input.queryError !== null) {
+      return { mode: "error", error: input.queryError };
+    }
+    return { mode: "loading", checked: false, disabled: true };
+  }
+  if (!status.available) {
+    return { mode: "unavailable", status, checked: false, disabled: true };
+  }
+  if (!status.excluded && status.excludedByParent !== null) {
+    return {
+      mode: "inherited",
+      status: { ...status, excludedByParent: status.excludedByParent },
+      checked: true,
+      disabled: true,
+    };
+  }
+  return {
+    mode: "ready",
+    status,
+    checked: status.excluded || status.excludedByParent !== null,
+    disabled: input.saving || !input.canWrite,
+  };
 }
 
 export type ServerUpdateStage = "downloading" | "installing" | "resuming";
@@ -2048,6 +2119,22 @@ export function createServerEnvironmentAtoms<R, E>(
       const atom = botMemoryRefreshVersion(environmentId);
       registry.set(atom, registry.get(atom) + 1);
     });
+  const spotlightExclusionRefreshVersion = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(0).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(
+        `environment-data:server:spotlight-exclusion-refresh-version:${environmentId}`,
+      ),
+    ),
+  );
+  const bumpSpotlightExclusionRefresh = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+  ) =>
+    Effect.sync(() => {
+      const atom = spotlightExclusionRefreshVersion(environmentId);
+      registry.set(atom, registry.get(atom) + 1);
+    });
   // A compact fingerprint of the live task list, so a new or changed item re-derives delivery
   // blockers; skipped entirely unless this server advertises the work-items feature.
   const botRouterRefreshInputs = Atom.family((environmentId: EnvironmentId) =>
@@ -2983,6 +3070,19 @@ export function createServerEnvironmentAtoms<R, E>(
     checkOtlpEndpoint: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,
+    }),
+    spotlightExclusion: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:spotlight-exclusion",
+      tag: WS_METHODS.serverGetSpotlightExclusion,
+      idleTtlMs: 0,
+      refreshTrigger: ({ environmentId }) => spotlightExclusionRefreshVersion(environmentId),
+    }),
+    setSpotlightExclusion: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:set-spotlight-exclusion",
+      tag: WS_METHODS.serverSetSpotlightExclusion,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+      onSuccess: ({ environmentId }, registry) =>
+        bumpSpotlightExclusionRefresh(registry, environmentId),
     }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",

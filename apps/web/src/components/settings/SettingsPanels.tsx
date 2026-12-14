@@ -13,6 +13,7 @@ import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { DiffColorsSettings } from "./DiffColorsSettings";
 import { NotificationSettings } from "./NotificationSettings";
+import { SpotlightExclusionSettings } from "./SpotlightExclusionSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { CheckIcon, RotateCcwIcon } from "lucide-react";
@@ -1219,6 +1220,8 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      <SpotlightExclusionSettings />
     </SettingsPageContainer>
   );
 }

@@ -677,6 +677,14 @@ describe("localized settings search", () => {
         "/settings/general",
       );
     }
+    for (const query of ["Spotlight", "聚焦", "排除 .t3"]) {
+      expect(searchSettings(query).find((item) => item.id === "spotlight-exclusion")).toMatchObject(
+        {
+          to: "/settings/general",
+          spotlightExclusionOnly: true,
+        },
+      );
+    }
     expect(searchSettings("字体").some((item) => item.id === "interface-font")).toBe(true);
     expect(searchSettings("Interface font").some((item) => item.id === "interface-font")).toBe(
       true,

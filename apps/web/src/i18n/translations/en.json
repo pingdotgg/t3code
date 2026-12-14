@@ -14853,6 +14853,43 @@
     " ",
     "/ 30 s"
   ],
+  "96be9fc0fc203108": "Could not update Spotlight exclusion",
+  "e6eaa47897ab1b1a": "System",
+  "7af10609c0109d8c": "Exclude .t3 from Spotlight",
+  "13b7f014412dfc74": "Could not check Spotlight Search Privacy status.",
+  "edaca017af00497d": [
+    "Unavailable on this macOS version. Exclude ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": ".t3"
+    },
+    " in System Settings → Spotlight → Search Privacy."
+  ],
+  "14fd363745c5c5be": [
+    "Already excluded via parent folder",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "in System Settings."
+  ],
+  "9f5d5ff4b676ea4c": [
+    "Prevent macOS Spotlight from indexing the frequently written",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": ".t3"
+    },
+    " folder."
+  ],
   "a075d846d0c9faef": "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.",
   "d8db23c37e3b4683": "Reset worktree location to default",
   "95e2dbc011342486": ["Decrease ", ["label"]],
@@ -15731,6 +15768,7 @@
   "0c4d2d7a98d21e38": "ask before thread second click inline action",
   "897996e9c77ad677": "ask before thread chat history",
   "d5a157cc8a5c372f": "confirmation desktop app exit direct hold double click press twice",
+  "27688b9645d4354d": "spotlight search privacy index macos mds_stores exclude .t3 directory folder",
   "2446344cc0192553": "generated thread titles source control content default provider",
   "d503b7b5c884e329": "generated thread titles prompt custom style naming rename regenerate",
   "32f50e2de26da758": "Version",
