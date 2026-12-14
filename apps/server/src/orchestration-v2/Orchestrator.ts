@@ -13115,6 +13115,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
 
+      // A live session cannot take an answer meant for another instance, so its turn is
+      // replaced by one on the pick that carries the answer, like any provider switch.
+      const answerPick =
+        runtimeRequest.responseCapability.type === "live" &&
+        providerSession !== undefined &&
+        replies.length > 0 &&
+        command.modelSelection !== undefined &&
+        command.modelSelection.instanceId !== providerSession.providerInstanceId
+          ? command.modelSelection
+          : undefined;
+      if (answerPick !== undefined) {
+        const thread = yield* projectionStore
+          .getThread(command.threadId)
+          .pipe(mapDispatchError(command));
+        const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+        if (
+          !resolveProjectProviderInstanceEnabled(settings, thread.projectId, answerPick.instanceId)
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The provider for this project is disabled.",
+          });
+        }
+      }
+
       const now = yield* DateTime.now;
       const resolvedRequest = {
         ...runtimeRequest,
@@ -13137,6 +13163,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               creationSource: "server" as const,
             }
           : runtimeRequest.responseCapability.type === "live" &&
+              answerPick === undefined &&
               replies.length > 0 &&
               command.createdBy !== undefined
             ? {
@@ -13327,6 +13354,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(command.modelSelection === undefined
             ? {}
             : { modelSelection: command.modelSelection }),
+        };
+        yield* dispatchMessage(answer, events, effects);
+        return yield* recordSubagentFollowup(answer, events).pipe(mapDispatchError(answer));
+      }
+      if (answerPick !== undefined) {
+        const answer = {
+          type: "message.dispatch" as const,
+          commandId: command.commandId,
+          threadId: command.threadId,
+          messageId: MessageId.make(`async-answer:${command.requestId}`),
+          text: replies.join("\n\n"),
+          attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
+          createdBy: command.createdBy ?? ("user" as const),
+          creationSource: command.creationSource ?? ("server" as const),
+          dispatchMode:
+            requestNode?.runId == null
+              ? { type: "queue_after_active" as const }
+              : { type: "restart_active" as const, targetRunId: requestNode.runId },
+          modelSelection: answerPick,
         };
         yield* dispatchMessage(answer, events, effects);
         return yield* recordSubagentFollowup(answer, events).pipe(mapDispatchError(answer));

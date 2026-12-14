@@ -3957,7 +3957,7 @@ export const OrchestrationV2Command = Schema.Union([
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
-    /** The composer's pick, for an answer that starts a turn. A live answer goes to the turn that asked. */
+    /** The composer's pick. A live question answered on another instance restarts on that instance. */
     modelSelection: Schema.optional(ModelSelection),
     /** Who answered, stamped by the server. Absent when the responder is unknown. */
     createdBy: Schema.optional(OrchestrationV2Actor),

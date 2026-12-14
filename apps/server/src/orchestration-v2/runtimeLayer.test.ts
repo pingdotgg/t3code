@@ -2577,6 +2577,85 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  // regression: a live answer went to the asking session even with another instance picked
+  it.effect("starts a live answer on the picked instance instead of the asking session", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("runtime-live-question-switched-provider");
+      const sessionId = ProviderSessionId.make("runtime-live-question-switched-provider-session");
+      const claudeSelection = { instanceId: claudeInstanceId, model: "claude-haiku-4-5" };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-live-question-switched-provider-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("runtime-live-question-switched-provider-project"),
+        title: "Live question answered with another provider",
+        modelSelection: claudeSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        commandId: CommandId.make("runtime-live-question-switched-provider-session"),
+        events: [
+          {
+            id: EventId.make("runtime-live-question-switched-provider-session-event"),
+            type: "provider-session.attached",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: sessionId,
+              driver: claudeDriver,
+              providerInstanceId: claudeInstanceId,
+              status: "ready",
+              cwd: process.cwd(),
+              model: claudeSelection.model,
+              capabilities: CodexProviderCapabilitiesV2,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+          },
+        ],
+      });
+      const { requestId } = yield* seedPendingQuestion(threadId, null, {
+        type: "live",
+        providerSessionId: sessionId,
+      });
+      const commandId = CommandId.make("runtime-live-question-switched-provider-answer");
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId,
+        threadId,
+        requestId,
+        answers: { color: "Blue", sizes: ["Small"], note: "" },
+        modelSelection,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const effects = yield* outbox.listByCommandId(commandId);
+      assert.isFalse(effects.some((effect) => effect.request.type === "runtime-request.respond"));
+      const answered = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(
+        answered.runtimeRequests.find((request) => request.id === requestId)?.status,
+        "resolved",
+      );
+      assert.equal(answered.runs.length, 1);
+      assert.deepEqual(answered.runs[0]?.modelSelection, modelSelection);
+      assert.equal(
+        answered.messages.find((message) => message.id === answered.runs[0]?.userMessageId)?.text,
+        "Which color?\nBlue\n\nWhich sizes?\nSmall",
+      );
+    }),
+  );
+
   it.effect("sends an async answer's files as attachments on the answer message", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
