@@ -125,7 +125,7 @@ describe("review comment serialization", () => {
     const review =
       '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">note</review_comment>';
     const longPath = `<review_comment sectionId="s" filePath="${"x".repeat(2049)}" startIndex="1" endIndex="1">`;
-    for (const mention of ["<review_comment>", longPath]) {
+    for (const mention of ["<review_comment>", "<review_comment", longPath]) {
       const text = `Handle ${mention} tags:\n\n${review}`;
       expect(parseReviewCommentMessageSegments(text)).toMatchObject([
         { kind: "text", text: `Handle ${mention} tags:\n\n` },
