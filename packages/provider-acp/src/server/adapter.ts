@@ -3740,25 +3740,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           });
 
-        const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
-          Queue.offer(events, event).pipe(Effect.asVoid);
-        // Each running snapshot carries all output so far. Coalesce appends per tool,
-        // but let a replacement or terminal event supersede the pending flush.
         type ToolUpdate = Extract<
           ProviderAdapter.ProviderAdapterV2Event,
           { type: "turn_item.updated" }
         >;
+        // Running tool snapshots carry all output so far, so appends coalesce per item.
+        // Any direct emit of the same item supersedes its pending flush.
         const pendingToolOutput = new Map<OrchestrationV2TurnItem["id"], { latest: ToolUpdate }>();
+        const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) => {
+          if (event.type === "turn_item.updated") pendingToolOutput.delete(event.turnItem.id);
+          return Queue.offer(events, event).pipe(Effect.asVoid);
+        };
         // Per-chunk path, so avoid creating a span for each notification.
         const publishToolItem = Effect.fnUntraced(function* (
           delivery: "emit" | "coalesce",
           event: ToolUpdate,
         ) {
+          if (delivery === "emit") return yield* emitProviderEvent(event);
           const id = event.turnItem.id;
-          if (delivery === "emit") {
-            pendingToolOutput.delete(id);
-            return yield* emitProviderEvent(event);
-          }
           const pending = pendingToolOutput.get(id);
           if (pending !== undefined) {
             pending.latest = event;
@@ -7095,28 +7094,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           context.toolStartedAt.set(toolCall.toolCallId, startedAt);
           const completedAt = completedAtForStatus(status, now);
           const title = toolCall.title ?? null;
-          const publishNode = emitProviderEvent({
-            type: "node.updated",
-            driver,
-            node: {
-              id: nodeId,
-              threadId: context.input.threadId,
-              runId: context.input.runId,
-              parentNodeId: context.input.rootNodeId,
-              rootNodeId: context.input.rootNodeId,
-              kind: "tool_call",
-              status: nodeStatus(status),
-              countsForRun: true,
-              providerThreadId: context.input.providerThread.id,
-              providerTurnId: context.providerTurnId,
-              nativeItemRef,
-              runtimeRequestId: null,
-              checkpointScopeId: null,
-              startedAt,
-              completedAt,
-            },
-          });
-          if (delivery === "emit") yield* publishNode;
+          if (delivery === "emit") {
+            yield* emitProviderEvent({
+              type: "node.updated",
+              driver,
+              node: {
+                id: nodeId,
+                threadId: context.input.threadId,
+                runId: context.input.runId,
+                parentNodeId: context.input.rootNodeId,
+                rootNodeId: context.input.rootNodeId,
+                kind: "tool_call",
+                status: nodeStatus(status),
+                countsForRun: true,
+                providerThreadId: context.input.providerThread.id,
+                providerTurnId: context.providerTurnId,
+                nativeItemRef,
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+                startedAt,
+                completedAt,
+              },
+            });
+          }
 
           const base = {
             id: turnItemId,
