@@ -33,7 +33,8 @@ import { Button } from "../../components/ui/Button";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
-import { useProjects, useServerConfigs } from "../../state/entities";
+import { useServerConfigs } from "../../state/entities";
+import { useNewTaskProjects } from "./use-new-task-projects";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
@@ -172,7 +173,7 @@ function NewTaskHeader(props: {
 export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRouteParams | undefined>) {
   const gt = useGT();
   const m = useMessages();
-  const projects = useProjects();
+  const projects = useNewTaskProjects();
   const [searchText, setSearchText] = useState("");
   const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
   const { state: catalogState } = useWorkspaceState();
@@ -315,6 +316,16 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   async function startScratch(): Promise<void> {
     if (!canStartScratch || !scratchOption || pendingScratchRef.current) return;
     const environmentId = scratchOption.environmentId;
+    // Offline, pick the cached No project or its stand-in; the queued task opens it on send.
+    if (!connectedEnvironmentIds.has(environmentId)) {
+      const scratchRoot = serverConfigs.get(environmentId)?.scratchWorkspaceRoot;
+      const scratch = projects.find(
+        (project) =>
+          project.environmentId === environmentId && isScratchProject(project, scratchRoot),
+      );
+      if (scratch) void selectProject(scratch);
+      return;
+    }
     const request = new AbortController();
     pendingScratchRef.current = request;
     const result = await openScratch({ environmentId, input: {} });
@@ -494,22 +505,22 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     </View>
                   ) : null}
                 </>
-              ) : !catalogState.hasReadyEnvironment ? (
-                <View className="mt-1">
-                  <Button
-                    label={gt`Add environment`}
-                    tone="primary"
-                    onPress={() => navigation.navigate("ConnectionsNew")}
-                  />
-                </View>
               ) : (
                 <>
                   <View className="mt-1">
-                    <Button
-                      label={gt`Add new project`}
-                      tone="primary"
-                      onPress={() => navigation.dispatch(StackActions.push("AddProject"))}
-                    />
+                    {catalogState.hasReadyEnvironment ? (
+                      <Button
+                        label={gt`Add new project`}
+                        tone="primary"
+                        onPress={() => navigation.dispatch(StackActions.push("AddProject"))}
+                      />
+                    ) : (
+                      <Button
+                        label={gt`Add environment`}
+                        tone="primary"
+                        onPress={() => navigation.navigate("ConnectionsNew")}
+                      />
+                    )}
                   </View>
                   {canStartScratch ? (
                     <View>

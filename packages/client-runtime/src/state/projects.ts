@@ -1,3 +1,4 @@
+import { ProjectId, type EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import {
   isExplicitRelativePath,
   isUncPath,
@@ -6,6 +7,8 @@ import {
   normalizeProjectPathForComparison,
   normalizeProjectPathForDispatch,
 } from "@t3tools/shared/path";
+
+import type { EnvironmentProject } from "./models.ts";
 
 export { normalizeProjectPathForComparison };
 
@@ -174,6 +177,60 @@ export function isScratchProject(
     (scratchWorkspaceRoot != null &&
       findProjectByPath([project], scratchWorkspaceRoot) !== undefined)
   );
+}
+
+function pendingScratchProjectId(environmentId: EnvironmentId): ProjectId {
+  return ProjectId.make(`pending-scratch:${environmentId}`);
+}
+
+/** Stands in for an environment's No project until a queued task opens the real one. */
+export function isPendingScratchProject(
+  project: Pick<EnvironmentProject, "environmentId" | "id">,
+): boolean {
+  return project.id === pendingScratchProjectId(project.environmentId);
+}
+
+/**
+ * The server creates No project on first use, which needs a connection. Each environment whose
+ * cached config offers it gets this stand-in, so a task can be queued offline; the outbox opens
+ * the real one when it delivers a task queued for the stand-in. The stand-in stays listed once the
+ * real one exists, so a draft or queued task already holding its id still resolves.
+ */
+export function pendingScratchProject(input: {
+  readonly environmentId: EnvironmentId;
+  readonly scratchWorkspaceRoot: string | null | undefined;
+  readonly title: string;
+}): EnvironmentProject | null {
+  const workspaceRoot = input.scratchWorkspaceRoot ?? null;
+  if (workspaceRoot === null) return null;
+  return {
+    environmentId: input.environmentId,
+    id: pendingScratchProjectId(input.environmentId),
+    title: input.title,
+    workspaceRoot,
+    isScratch: true,
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "1970-01-01T00:00:00.000Z",
+    updatedAt: "1970-01-01T00:00:00.000Z",
+  };
+}
+
+/** `projects` followed by the No project stand-in of each environment that offers it. */
+export function withPendingScratchProjects(
+  projects: ReadonlyArray<EnvironmentProject>,
+  serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>,
+  title: string,
+): ReadonlyArray<EnvironmentProject> {
+  const pending = [...serverConfigs].flatMap(([environmentId, config]) => {
+    const project = pendingScratchProject({
+      environmentId,
+      scratchWorkspaceRoot: config.scratchWorkspaceRoot,
+      title,
+    });
+    return project === null ? [] : [project];
+  });
+  return pending.length === 0 ? projects : [...projects, ...pending];
 }
 
 export function inferProjectTitleFromPath(value: string): string {

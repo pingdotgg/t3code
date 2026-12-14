@@ -193,6 +193,16 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   };
   const selectScratch = async () => {
     if (environmentId === null || !scratchReady || openingScratchRef.current) return;
+    if (target?.connected !== true && context.scratchProject !== null) {
+      updateNewChat({
+        environmentId,
+        projectId: context.scratchProject.id,
+        workspaceMode: "local",
+        baseBranch: null,
+        repositories: null,
+      });
+      return;
+    }
     openingScratchRef.current = true;
     setOpeningScratch(true);
     const result = await runAtomCommand(

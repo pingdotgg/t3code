@@ -79,7 +79,8 @@ export function filterProjectScopes(
   );
 }
 
-// Cached configuration reserves the row; connection readiness only gates activation.
+// Cached configuration offers the row, so it can be picked offline and its task queued like any
+// project's; a connected environment is preferred.
 export function resolveNewTaskScratchOption(input: {
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -92,18 +93,18 @@ export function resolveNewTaskScratchOption(input: {
     (environment) =>
       (input.serverConfigs.get(environment.environmentId)?.scratchWorkspaceRoot ?? null) !== null,
   );
-  const ready = offering.filter(
+  const connected = offering.filter(
     (environment) =>
       availableScratchWorkspaceRoot(
         environment.connectionState,
         input.serverConfigs.get(environment.environmentId),
       ) !== null,
   );
-  const candidates = ready.length > 0 ? ready : offering;
+  const candidates = connected.length > 0 ? connected : offering;
   const environment =
     candidates.find((candidate) => candidate.environmentId === input.selectedEnvironmentId) ??
     candidates[0];
-  return environment ? { environmentId: environment.environmentId, ready: ready.length > 0 } : null;
+  return environment ? { environmentId: environment.environmentId, ready: true } : null;
 }
 
 /** A workspace root's folder name on any host OS. Empty placeholder roots and drive roots have none. */

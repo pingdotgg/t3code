@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { pendingScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { createEnvironmentSubscriptionAtomFamily } from "@t3tools/client-runtime/state/runtime";
@@ -35,6 +36,7 @@ const mocks = vi.hoisted(() => ({
   writeSettings: vi.fn(),
   writeText: vi.fn(),
   serverConfig: vi.fn(),
+  serverConfigs: vi.fn(),
   openScratch: vi.fn(),
   prepareTriage: vi.fn(),
   repositoryChoices: vi.fn(),
@@ -52,7 +54,7 @@ vi.mock("../../state/entities", () => ({
   useProjects: mocks.projects,
   useThreadShells: () => [],
   useEnvironmentServerConfig: () => mocks.serverConfig() ?? null,
-  useServerConfigs: () => new Map(),
+  useServerConfigs: () => mocks.serverConfigs() ?? new Map(),
 }));
 vi.mock("../../state/vcs", () => ({
   vcsEnvironment: { status: mocks.status, listRefs: mocks.refs },
@@ -307,6 +309,47 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
     environmentId: "two",
     projectId: "b",
   });
+});
+
+it("switches environments to the matching project, not a never-opened No project folder", async () => {
+  using screen = setup();
+  const notesHere = {
+    ...project("one", "notes-here"),
+    title: "Notes",
+    workspaceRoot: "/work/scratch",
+  };
+  const notesThere = {
+    ...project("two", "notes-there"),
+    title: "Notes",
+    workspaceRoot: "/work/notes",
+  };
+  mocks.projects.mockReturnValue([notesHere, notesThere]);
+  mocks.serverConfigs.mockReturnValue(
+    new Map([[EnvironmentId.make("two"), { scratchWorkspaceRoot: "/data/scratch" }]]),
+  );
+  await screen.render(true, notesHere);
+
+  await act(async () => screen.current.selectEnvironment(EnvironmentId.make("two")));
+
+  expect(screen.current.selectedProject).toEqual(notesThere);
+});
+
+it("keeps a No project draft on No project once the real one exists", async () => {
+  using screen = setup();
+  const regular = project("one", "regular");
+  const opened = { ...project("one", "opened"), workspaceRoot: "/scratch" };
+  mocks.projects.mockReturnValue([regular, opened]);
+  mocks.serverConfigs.mockReturnValue(
+    new Map([[EnvironmentId.make("one"), { scratchWorkspaceRoot: "/scratch" }]]),
+  );
+  const standIn = pendingScratchProject({
+    environmentId: EnvironmentId.make("one"),
+    scratchWorkspaceRoot: "/scratch",
+    title: "No project",
+  })!;
+  await screen.render(true, standIn);
+
+  expect(screen.current.selectedProject).toEqual(standIn);
 });
 
 it("does not send a saved draft to another project after its project is removed", async () => {

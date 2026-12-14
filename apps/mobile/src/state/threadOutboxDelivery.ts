@@ -58,7 +58,7 @@ import {
   recordPendingThreadCreationOutcome,
 } from "./pending-thread-creation";
 import { orchestrationEnvironment } from "./orchestration";
-import { environmentProjects } from "./projects";
+import { environmentProjects, projectEnvironment } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { uploadComposerAttachmentShared } from "./composer-attachment-uploads";
 import { gitEnvironment } from "./git";
@@ -1071,8 +1071,8 @@ export function createThreadOutboxDelivery(): {
 
   const sendQueuedCreation = Effect.fn("ThreadOutbox.sendQueuedCreation")(function* (
     queuedMessage: QueuedThreadMessage,
-    creation: QueuedThreadCreation,
-    projectCwd: string,
+    queuedCreation: QueuedThreadCreation,
+    queuedProjectCwd: string,
   ) {
     const hasAccess = () =>
       readEnvironmentScope(queuedMessage.environmentId, AuthOrchestrationOperateScope);
@@ -1085,6 +1085,23 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!serverConfig) return yield* retryDelivery;
+    let creation = queuedCreation;
+    let projectCwd = queuedProjectCwd;
+    if (queuedCreation.scratch) {
+      // Opening is idempotent, so a retried delivery finds the same project.
+      const scratch = yield* deliveryCommand(projectEnvironment.openScratch, {
+        environmentId: queuedMessage.environmentId,
+        input: {},
+      });
+      if (!hasAccess()) return;
+      const failure = reportCommandFailure(queuedMessage, scratch, "start-turn");
+      if (failure?.action === "retry") return yield* retryDelivery;
+      if (failure?.action === "restore")
+        return yield* restoreQueuedMessage(queuedMessage, failure.message);
+      if (!AsyncResult.isSuccess(scratch)) return yield* retryDelivery;
+      creation = { ...queuedCreation, projectId: scratch.value.id };
+      projectCwd = scratch.value.workspaceRoot;
+    }
     const settings = resolveQueuedThreadSettings(
       queuedMessage,
       {
