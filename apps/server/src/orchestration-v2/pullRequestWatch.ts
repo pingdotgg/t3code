@@ -75,6 +75,7 @@ export function evaluatePullRequestWatch(
 
   // Hosts can return no checks on read failure; preserve prior state.
   let failedChecks = headMoved ? [] : watch.failedChecks;
+  let failedAttemptIds = headMoved ? undefined : watch.failedAttemptIds;
   let passed = headMoved ? false : watch.passed;
   let passedChecks = headMoved ? [] : watch.passedChecks;
   let owedChecks = headMoved ? [] : (watch.owedChecks ?? []);
@@ -90,7 +91,13 @@ export function evaluatePullRequestWatch(
   const failed = checks.filter(isFailedCheck);
   const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
-  const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
+  // A retry can finish between sweeps. Older watches and some hosts know only the name.
+  const newlyFailed = failed.filter(({ name, attemptId }) => {
+    if (!failedBefore.includes(name)) return true;
+    if (attemptId === undefined || !failedAttemptIds) return false;
+    const prior = failedAttemptIds.filter((id, i) => id !== null && failedBefore[i] === name);
+    return prior.length > 0 && !prior.includes(attemptId);
+  });
   let toldFailed = false;
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
@@ -109,6 +116,9 @@ export function evaluatePullRequestWatch(
       approvalAnnounced = true;
     }
     failedChecks = failed.map((check) => check.name);
+    failedAttemptIds = failed.some((check) => check.attemptId !== undefined)
+      ? failed.map((check) => check.attemptId ?? null)
+      : undefined;
 
     // Approval reads can omit gated runs. Keep each hold until its jobs finish.
     const awaitingNow = [...new Set(awaiting.map(approvalKey))];
@@ -292,6 +302,7 @@ export function evaluatePullRequestWatch(
       startedAt: watch.startedAt,
       headSha,
       failedChecks,
+      ...(failedAttemptIds && { failedAttemptIds }),
       passed,
       passedChecks,
       owedChecks,
