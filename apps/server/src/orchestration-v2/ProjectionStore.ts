@@ -342,6 +342,8 @@ const ProjectionCheckpointContext = Schema.Struct({
         appRunOrdinal,
         status,
         ref,
+        // SQLite reads an absent JSON key as null.
+        cwd: Schema.optionalKey(Schema.NullOr(Schema.String)),
       }),
     ),
   ),
@@ -407,6 +409,8 @@ export interface ProjectionCheckpointCaptureContext {
    * a run. Without file snapshots that run link is what rewind uses. Stale rows are rebaselined.
    */
   readonly preservedCheckpointOrdinals: ReadonlyArray<number>;
+  /** The folder the run's baseline snapshot was taken in, when one is recorded with it. */
+  readonly baselineCwd: string | null;
   /** Side chats share their parent's worktree and never snapshot it. */
   readonly sideChat: boolean;
   /** What resolves the tracked folders the thread reaches. */
@@ -7903,7 +7907,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT scope_id AS "scopeId", run_id AS "runId",
                 ordinal_within_scope AS "ordinalWithinScope",
                 app_run_ordinal AS "appRunOrdinal", status,
-                json_extract(payload_json, '$.ref') AS ref
+                json_extract(payload_json, '$.ref') AS ref,
+                json_extract(payload_json, '$.cwd') AS cwd
               FROM orchestration_v2_projection_checkpoints
               WHERE thread_id = ${threadId}
               ORDER BY scope_id ASC, ordinal_within_scope ASC
@@ -8028,7 +8033,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND (thread_id = ${threadId}
                 OR owner_node_id IN (${nodesOwningProviderThreads(threadId)})
                 OR provider_thread_id IN (SELECT provider_thread_id FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId}))`,
-              sql<{ readonly ordinal: number }>`SELECT ordinal_within_scope AS ordinal
+              sql<{
+                readonly ordinal: number;
+                readonly cwd: string | null;
+              }>`SELECT ordinal_within_scope AS ordinal, json_extract(payload_json, '$.cwd') AS cwd
             FROM orchestration_v2_projection_checkpoints
             WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}
               AND ${preservedCheckpoint}
@@ -8062,6 +8070,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ? undefined
                   : yield* decodeProviderThreadPayload(providerRows[0].payload_json),
               preservedCheckpointOrdinals: preservedRows.map(({ ordinal }) => ordinal),
+              baselineCwd:
+                preservedRows.find(
+                  ({ ordinal }) => ordinal === Math.max(0, (run?.ordinal ?? 0) - 1),
+                )?.cwd ?? null,
               sideChat: threadRows[0].side_chat === 1,
               thread: {
                 projectId: threadRows[0].project_id,

@@ -199,6 +199,50 @@ it.effect.each([false, true])(
   },
 );
 
+it.effect("leaves the folder a moved thread came from out of its diffs", () => {
+  const diffCheckpoints = vi.fn((_input: CheckpointStore.DiffCheckpointsInput) =>
+    Effect.succeed("diff --git a/file b/file"),
+  );
+  const projection = makeProjectionAfterStoppedRun(true);
+  const layer = layerFor({
+    projection: Effect.succeed({
+      ...projection,
+      runs: projection.runs.map((run) => ({ ...run, status: "completed" as const })),
+      // The thread moved to another worktree after its first turn.
+      checkpoints: projection.checkpoints.map((checkpoint) => ({
+        ...checkpoint,
+        cwd: checkpoint.ordinalWithinScope < 2 ? "/repo" : "/repo-b",
+      })),
+    }),
+    diffCheckpoints,
+  });
+
+  return Effect.gen(function* () {
+    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+    // The first turn there has no snapshot of that folder to compare with.
+    const moved = yield* query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
+    assert.strictEqual(moved.diff, "");
+    yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 1 });
+    yield* query.getFullThreadDiff({ threadId, toTurnCount: 3 });
+    assert.deepEqual(
+      diffCheckpoints.mock.calls.map(([input]) => ({
+        from: input.fromCheckpointRef,
+        to: input.toCheckpointRef,
+      })),
+      [
+        {
+          from: yield* checkpointRefForScopeOrdinal({
+            scopeId: firstScopeId,
+            ordinalWithinScope: 0,
+          }),
+          to: "refs/t3/test/ordinal/1",
+        },
+        { from: "refs/t3/test/ordinal/2", to: "refs/t3/test/ordinal/3" },
+      ],
+    );
+  }).pipe(Effect.provide(layer));
+});
+
 const layerVcsProcess = VcsProcess.layer.pipe(Layer.provide(NodeServices.layer));
 const layerStore = CheckpointStore.layer.pipe(
   Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(layerVcsProcess))),

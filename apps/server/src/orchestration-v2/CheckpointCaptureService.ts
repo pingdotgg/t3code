@@ -157,6 +157,9 @@ export const layer: Layer.Layer<
           capturedAt,
           forceMissing: sideChat,
           capturesBeforeLock,
+          // The scope follows the thread to another worktree; what differs from the folder it
+          // left is not this turn's work.
+          baselineTakenElsewhere: context.baselineCwd !== null && context.baselineCwd !== scope.cwd,
           ...excluded(scope),
         });
         return { threadStartCheckpoint, baselineCheckpoint, checkpoint };

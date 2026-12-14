@@ -428,11 +428,19 @@ export const layer: Layer.Layer<
           repositories: unrestorable.map((repository) => repository.cwd),
         });
       }
+      // The scope follows the thread to another worktree; a snapshot of the folder it left would
+      // overwrite this one, so the rewind keeps its files.
+      const takenElsewhere = checkpoint.cwd !== undefined && checkpoint.cwd !== scope.cwd;
       const restoreTargets = [
-        ...(checkpoint.status === "ready" ? [{ scope, checkpoint }] : []),
+        ...(checkpoint.status === "ready" && !takenElsewhere ? [{ scope, checkpoint }] : []),
         ...repositoryTargets,
       ];
-      if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
+      if (restoreFiles && restoreTargets.length === 0 && !takenElsewhere) {
+        return yield* invalidTarget();
+      }
+      const unrestored = [...(restoreFiles && takenElsewhere ? [scope] : []), ...unrestorable].map(
+        (kept) => kept.label ?? path.basename(kept.cwd),
+      );
 
       const modelSelection = context.thread.modelSelection;
       const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
@@ -512,7 +520,7 @@ export const layer: Layer.Layer<
             );
           const events: Array<OrchestrationV2DomainEvent> = [];
           // First, so a client that sees the runs rolled back already knows what was left.
-          if (input.requestId !== undefined && unrestorable.length > 0) {
+          if (input.requestId !== undefined && unrestored.length > 0) {
             const thread = yield* projections.getThread(input.threadId);
             events.push(
               yield* makeEvent({
@@ -524,9 +532,7 @@ export const layer: Layer.Layer<
                   ...thread,
                   rollbackUnrestored: {
                     requestId: input.requestId,
-                    repositories: unrestorable.map(
-                      (repository) => repository.label ?? path.basename(repository.cwd),
-                    ),
+                    repositories: unrestored,
                   },
                   updatedAt: now,
                 },

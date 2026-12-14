@@ -402,24 +402,53 @@ export const make = Effect.gen(function* () {
             )
           : undefined;
 
+      // The scope follows a thread to another worktree, and a snapshot of the folder it left is
+      // no baseline for this one: the range then starts at the first snapshot taken here.
+      const takenElsewhere = projection.checkpoints
+        .filter(
+          (checkpoint) =>
+            checkpoint.scopeId === toCheckpoint.scopeId &&
+            checkpoint.ordinalWithinScope >= input.fromTurnCount &&
+            checkpoint.ordinalWithinScope < toCheckpoint.ordinalWithinScope &&
+            checkpoint.cwd != null &&
+            toCheckpoint.cwd != null &&
+            checkpoint.cwd !== toCheckpoint.cwd,
+        )
+        .reduce((last, checkpoint) => Math.max(last, checkpoint.ordinalWithinScope), -1);
+      const firstTakenHere =
+        takenElsewhere < 0
+          ? undefined
+          : projection.checkpoints
+              .filter(
+                (checkpoint) =>
+                  checkpoint.status === "ready" &&
+                  checkpoint.scopeId === toCheckpoint.scopeId &&
+                  checkpoint.ordinalWithinScope > takenElsewhere &&
+                  checkpoint.ordinalWithinScope < toCheckpoint.ordinalWithinScope,
+              )
+              .toSorted((left, right) => left.ordinalWithinScope - right.ordinalWithinScope)[0];
+      if (takenElsewhere >= 0 && firstTakenHere === undefined) return yield* withRepositories("");
+
       const firstScope =
         input.fromTurnCount === 0
           ? projection.checkpointScopes.find((scope) => scope.kind === "root_run")
           : undefined;
       const fromCheckpointRef =
-        input.fromTurnCount === 0
-          ? firstScope === undefined
-            ? undefined
-            : yield* checkpointRefForScopeOrdinal({
-                scopeId: firstScope.id,
-                ordinalWithinScope: 0,
-              }).pipe(Effect.provideService(Digest.Digest, digest))
-          : (
-              parentCheckpoint ??
-              readyCheckpoints.find(
-                (checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount,
-              )
-            )?.ref;
+        firstTakenHere !== undefined
+          ? firstTakenHere.ref
+          : input.fromTurnCount === 0
+            ? firstScope === undefined
+              ? undefined
+              : yield* checkpointRefForScopeOrdinal({
+                  scopeId: firstScope.id,
+                  ordinalWithinScope: 0,
+                }).pipe(Effect.provideService(Digest.Digest, digest))
+            : (
+                parentCheckpoint ??
+                readyCheckpoints.find(
+                  (checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount,
+                )
+              )?.ref;
       if (fromCheckpointRef === undefined) {
         return yield* new CheckpointRefUnavailableError({
           operation,

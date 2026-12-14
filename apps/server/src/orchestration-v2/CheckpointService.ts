@@ -226,6 +226,8 @@ export interface CheckpointServiceV2Shape {
     readonly excludePaths?: ReadonlyArray<string>;
     /** `capturesSoFar` from before an earlier wait on the folder's lock, when there was one. */
     readonly capturesBeforeLock?: number;
+    /** The previous ordinal's snapshot is of another folder, so the turn lists no files. */
+    readonly baselineTakenElsewhere?: boolean;
   }) => Effect.Effect<OrchestrationV2Checkpoint, CheckpointServiceV2Error>;
   /** How many captures have finished in a folder, for a caller that waits on it before `capture`. */
   readonly capturesSoFar: (cwd: string) => Effect.Effect<number>;
@@ -363,6 +365,7 @@ function makeCheckpoint(input: {
     ordinalWithinScope: input.ordinalWithinScope,
     appRunOrdinal: input.appRunOrdinal,
     ref: input.ref,
+    cwd: input.scope.cwd,
     status: input.status,
     files: input.files,
     capturedAt: input.capturedAt,
@@ -726,7 +729,9 @@ export const layer: Layer.Layer<
               ? captureWorkspaceCheckpoint({
                   cwd: input.scope.cwd,
                   checkpointRef,
-                  ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
+                  ...(input.ordinalWithinScope > 0 && input.baselineTakenElsewhere !== true
+                    ? { previousCheckpointRef }
+                    : {}),
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
                 }).pipe(Effect.map((range) => ({ status: "ready" as const, range })))
               : checkpointStore

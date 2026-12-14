@@ -1777,6 +1777,11 @@ export const OrchestrationV2Checkpoint = Schema.Struct({
   ordinalWithinScope: NonNegativeInt,
   appRunOrdinal: Schema.NullOr(PositiveInt),
   ref: CheckpointRef,
+  /**
+   * The folder the snapshot was taken in. A thread's scope follows it to another worktree, where
+   * an earlier snapshot must not be restored. Absent on checkpoints recorded before this field.
+   */
+  cwd: Schema.optionalKey(TrimmedNonEmptyString),
   conversationOnly: Schema.optional(Schema.Literal(true)),
   status: Schema.Literals(["ready", "missing", "error", "stale"]),
   files: Schema.Array(OrchestrationV2CheckpointFileSummary),
