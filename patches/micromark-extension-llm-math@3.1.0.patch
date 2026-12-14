@@ -191,15 +191,16 @@ diff --git a/dev/lib/math-tex-flow.js b/dev/lib/math-tex-flow.js
  /** @type {Construct} */
  export const mathTexFlow = {
    tokenize: tokenizeMathFenced,
-@@ -26,6 +30,7 @@
+@@ -26,6 +30,8 @@
   */
  function tokenizeMathFenced(effects, ok, nok) {
    const self = this
 +  let closed = false
++  let openingLine = false
    const tail = self.events[self.events.length - 1]
    const initialSize =
      tail && tail[1].type === types.linePrefix
-@@ -47,6 +52,7 @@
+@@ -47,6 +53,7 @@
     * @type {State}
     */
    function start(code) {
@@ -207,15 +208,37 @@ diff --git a/dev/lib/math-tex-flow.js b/dev/lib/math-tex-flow.js
      assert(code === codes.backslash, 'expected `\\`')
      effects.enter('mathFlow')
      effects.enter('mathFlowFence')
-@@ -90,6 +96,7 @@
-    * @type {State}
-    */
+@@ -92,6 +99,13 @@
    function metaAfter(code) {
-+    if (code !== codes.eof && !markdownLineEnding(code)) return nok(code)
      effects.exit('mathFlowFence')
  
++    // Text after `\[` is the first line of the block, as after `$$`; a `\]` on
++    // that line leaves the whole line to inline math.
++    if (code !== codes.eof && !markdownLineEnding(code)) {
++      openingLine = true
++      return beforeContentChunk(code)
++    }
++
      if (self.interrupt) {
-@@ -245,6 +252,10 @@
+       return ok(code)
+     }
+@@ -179,6 +193,7 @@
+     }
+ 
+     if (markdownLineEnding(code)) {
++      openingLine = false
+       return effects.attempt(
+         nonLazyContinuation,
+         beforeNonLazyContinuation,
+@@ -192,6 +207,7 @@
+ 
+   /** @type {State} */
+   function beforeContentChunkContinuation(code) {
++    if (openingLine) return nok(code)
+     return effects.attempt(
+       {tokenize: tokenizeClosingFence, partial: true},
+       after,
+@@ -245,6 +261,10 @@
     * @type {State}
     */
    function after(code) {
@@ -226,7 +249,7 @@ diff --git a/dev/lib/math-tex-flow.js b/dev/lib/math-tex-flow.js
      effects.exit('mathFlow')
      return ok(code)
    }
-@@ -284,6 +295,7 @@
+@@ -284,6 +304,7 @@
       * @type {State}
       */
      function beforeSequenceClose(code) {
@@ -234,7 +257,7 @@ diff --git a/dev/lib/math-tex-flow.js b/dev/lib/math-tex-flow.js
        effects.enter('mathFlowFence')
        effects.enter('mathFlowFenceSequence')
        effects.consume(code)
-@@ -327,6 +339,7 @@
+@@ -327,6 +348,7 @@
      function afterSequenceClose(code) {
        if (code === codes.eof || markdownLineEnding(code)) {
          effects.exit('mathFlowFence')
