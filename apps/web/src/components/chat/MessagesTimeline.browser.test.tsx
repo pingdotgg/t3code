@@ -1756,6 +1756,40 @@ describe("MessagesTimeline attachments", () => {
     }
   });
 
+  it.each([
+    { mimeType: "image/gif", taken: true },
+    { mimeType: "image/png", taken: false },
+  ])(
+    "opens the media menu, which copies the file, on a sent $mimeType in the desktop app: $taken",
+    async ({ mimeType, taken }) => {
+      using _desktop = stubGlobal("desktopBridge", {});
+      await using screen = await renderTimeline([
+        message("Look", {
+          attachments: [
+            {
+              type: "image",
+              id: "sent",
+              name: "sent",
+              mimeType,
+              sizeBytes: 35,
+              previewUrl:
+                "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+            },
+          ],
+        }),
+      ]);
+      // A right-click the page takes never reaches the native menu, whose Copy Image is Chromium's.
+      const rightClick = new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 4,
+        clientY: 4,
+      });
+      await act(() => screen.button("Preview sent").dispatchEvent(rightClick));
+      expect(rightClick.defaultPrevented).toBe(taken);
+    },
+  );
+
   it.each(["loadedmetadata"])(
     "plays audio with unknown duration after %s and updates the total later",
     async (readyEvent) => {

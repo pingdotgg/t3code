@@ -26,7 +26,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import { memo, use, useState, type ReactNode } from "react";
+import { memo, use, useState, type ReactElement, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
   selectMessageImageResources,
@@ -56,6 +56,7 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
+import { MediaActions } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import {
   buildAttachmentVideoAsset,
@@ -112,6 +113,25 @@ const MEDIA_EDGE_CLASS_NAME =
 
 const BUBBLE_CHIP_CLASS_NAME =
   "[&_[data-slot=context-chip]]:[--context-chip-message-ink:var(--context-chip-message)]";
+
+/**
+ * Chromium's Copy Image, in the desktop app's native menu, flattens a GIF to one frame. The media menu
+ * every other chat image has copies the file itself, so a GIF gets that menu there.
+ */
+function GifAttachmentActions(props: {
+  readonly name: string;
+  readonly mimeType: string;
+  readonly src: string;
+  readonly children: ReactElement;
+}) {
+  return window.desktopBridge && props.mimeType === "image/gif" ? (
+    <MediaActions source={{ kind: "image", name: props.name, src: props.src }} showTooltip={false}>
+      {props.children}
+    </MediaActions>
+  ) : (
+    props.children
+  );
+}
 
 function UserFileCard({
   file,
@@ -928,34 +948,44 @@ function UserTimelineRow({
             )}
           >
             {image.previewUrl ? (
-              <button
-                type="button"
-                className="block h-full w-full cursor-zoom-in"
-                aria-label={gt`Preview ${{ label: image.name }}`}
-                onClick={() => {
-                  const preview = buildExpandedImagePreview(regularImages, image.id, copySnapshot);
-                  if (!preview) return;
-                  ctx.onImageExpand(preview);
-                }}
+              <GifAttachmentActions
+                name={image.name}
+                mimeType={image.mimeType}
+                src={image.previewUrl}
               >
-                {/* Isolate the thumbnail raster from nearby activity repaints in Chromium. */}
-                <AttachmentImage
-                  name={image.name}
-                  mimeType={image.mimeType}
-                  src={image.previewUrl}
-                  alt={image.name}
-                  decoding="async"
-                  loading="lazy"
-                  className={cn(
-                    "block transform-gpu",
-                    standaloneMedia && image.source?.kind === "snap-shot"
-                      ? "h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
-                      : loneImage
-                        ? "h-48 w-auto min-w-24 max-w-full object-contain"
-                        : "size-full object-cover",
-                  )}
-                />
-              </button>
+                <button
+                  type="button"
+                  className="block h-full w-full cursor-zoom-in"
+                  aria-label={gt`Preview ${{ label: image.name }}`}
+                  onClick={() => {
+                    const preview = buildExpandedImagePreview(
+                      regularImages,
+                      image.id,
+                      copySnapshot,
+                    );
+                    if (!preview) return;
+                    ctx.onImageExpand(preview);
+                  }}
+                >
+                  {/* Isolate the thumbnail raster from nearby activity repaints in Chromium. */}
+                  <AttachmentImage
+                    name={image.name}
+                    mimeType={image.mimeType}
+                    src={image.previewUrl}
+                    alt={image.name}
+                    decoding="async"
+                    loading="lazy"
+                    className={cn(
+                      "block transform-gpu",
+                      standaloneMedia && image.source?.kind === "snap-shot"
+                        ? "h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
+                        : loneImage
+                          ? "h-48 w-auto min-w-24 max-w-full object-contain"
+                          : "size-full object-cover",
+                    )}
+                  />
+                </button>
+              </GifAttachmentActions>
             ) : (
               <div
                 className={cn(

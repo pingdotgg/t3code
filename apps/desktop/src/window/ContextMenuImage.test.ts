@@ -6,7 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { writeClipboardImage } from "./ClipboardImage.ts";
-import { prepareContextMenuImageCopy } from "./ContextMenuImage.ts";
+import { copyContextMenuImage } from "./ContextMenuImage.ts";
 
 const native = vi.hoisted(() => ({
   fetch: vi.fn(),
@@ -33,7 +33,6 @@ const frame = { isDestroyed: vi.fn(() => false) };
 const contents = {
   isDestroyed: vi.fn(() => false),
   copyImageAt: vi.fn(),
-  session: { fetch: native.fetch },
   executeJavaScriptInIsolatedWorld: vi.fn(),
   mainFrame,
 };
@@ -56,17 +55,12 @@ const writtenGif = async () =>
   );
 const writtenGifFile = async () => NodeURL.fileURLToPath(await written()["text/uri-list"]!.text());
 
-const prepare = (overrides: Partial<typeof params> = {}) =>
-  prepareContextMenuImageCopy(
+const copyImage = (overrides: Partial<typeof params> = {}) =>
+  copyContextMenuImage(
     contents as unknown as Electron.WebContents,
     { ...params, ...overrides } as unknown as Electron.ContextMenuParams,
     "darwin",
   );
-const copyImage = async (overrides: Partial<typeof params> = {}) => {
-  const image = prepare(overrides);
-  await image.ready;
-  await image.copy();
-};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -147,20 +141,15 @@ it("rejects large decoded dimensions before image allocation", async () => {
   expect(native.write).not.toHaveBeenCalled();
 });
 
-it.each([
-  ["an iframe", frame],
-  ["a top frame", mainFrame],
-])("keeps a GIF from %s animated: its bytes and a file beside the PNG", async (_, target) => {
+it("keeps an iframe's GIF animated: its bytes and a file beside the PNG", async () => {
   native.fetch.mockResolvedValue(new Response(Uint8Array.from(sourceGif)));
   contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
-  await copyImage({ srcURL: "https://example.com/image.gif", frame: target });
+  await copyImage({ srcURL: "https://example.com/image.gif" });
   expect(native.write).toHaveBeenCalledOnce();
   expect(await writtenGif()).toEqual(sourceGif);
   // Chromium apps paste a GIF only from a file.
   expect(NodeFS.readFileSync(await writtenGifFile())).toEqual(sourceGif);
   expect(Buffer.from(await written()["image/png"]!.arrayBuffer())).toEqual(sourcePng);
-  // Chromium's copy lands after it is asked for and would replace the GIF with a still.
-  expect(contents.copyImageAt).not.toHaveBeenCalled();
   // nativeImage may decode every frame.
   expect(native.createFromBuffer).not.toHaveBeenCalled();
 });
@@ -181,20 +170,14 @@ it("copies a GIF whose frames together exceed the still image's pixel budget", a
   expect(480 * 360 * frames).toBeGreaterThan((32 * 1024 * 1024) / 4);
   native.fetch.mockResolvedValue(new Response(Uint8Array.from(animation)));
   contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
-  await copyImage({ frame: mainFrame });
+  await copyImage();
   expect(await writtenGif()).toEqual(animation);
-  expect(contents.copyImageAt).not.toHaveBeenCalled();
 });
 
-it("copies any other top-frame image through Chromium at the click, without waiting", async () => {
-  native.fetch.mockReturnValue(new Promise(() => {}));
-  await prepare({ frame: mainFrame }).copy();
-  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
-
-  native.fetch.mockResolvedValue(new Response(Uint8Array.from(sourcePng)));
+it("copies a top-frame image through Chromium at the click, reading nothing", async () => {
   await copyImage({ frame: mainFrame });
-  await copyImage({ frame: mainFrame, srcURL: "blob:https://example.com/id" });
-  expect(contents.copyImageAt).toHaveBeenCalledTimes(3);
+  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
+  expect(native.fetch).not.toHaveBeenCalled();
   expect(native.write).not.toHaveBeenCalled();
 });
 
