@@ -1,10 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
   ScheduledTaskId,
 } from "@t3tools/contracts";
+import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
+import * as DateTime from "effect/DateTime";
 
 import { threadShellFromProjection } from "../../ProjectionStore.ts";
 import { Provider, Story, Thread } from "../Story.ts";
@@ -264,4 +267,161 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       }),
     );
   });
+
+  it.effect("keeps a finished thread working in its shell while a PR watch is active", () => {
+    const story = Story.make({ name: "lifecycle-pr-watch-shell" });
+    const t1 = Thread.ref("watched-pr");
+    const environmentId = EnvironmentId.make("environment:watched-pr");
+    return story(
+      Story.runningTurn(t1, "babysit the PR"),
+      Story.emit(Provider.assistantMessage(t1, "Watching CI")),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.when(Thread.watchPr(t1, 7)),
+      Story.shell(t1, (shell) => {
+        assert.deepEqual(shell.pendingBackgroundTasks, [
+          {
+            taskId: "pull-request-watch:github.com/pingdotgg/t3code#7",
+            description: "Watching pull request #7",
+            kind: "monitor",
+            awaited: true,
+          },
+        ]);
+        assert.equal(
+          projectThreadAwarenessV2({ environmentId, project: { title: "Project" }, thread: shell })
+            ?.phase,
+          "running",
+        );
+      }),
+
+      Story.when(Thread.unwatchPr(t1, 7)),
+      Story.shell(t1, (shell) => {
+        assert.deepEqual(shell.pendingBackgroundTasks, []);
+        assert.equal(
+          projectThreadAwarenessV2({ environmentId, project: { title: "Project" }, thread: shell })
+            ?.phase,
+          "completed",
+        );
+      }),
+    );
+  });
+
+  it.effect(
+    "dates completion at background-work release rather than the earlier root turn end",
+    () => {
+      const story = Story.make({ name: "lifecycle-held-completion" });
+      const t1 = Thread.ref("held-completion");
+      const environmentId = EnvironmentId.make("environment:held-completion");
+      let turnCompletedAt: DateTime.Utc | null = null;
+      return story(
+        Story.runningTurn(t1, "watch the build"),
+        Story.emit(
+          Provider.backgroundTasks(t1, [{ taskId: "watch", kind: "monitor", awaited: true }]),
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) => {
+          turnCompletedAt = p.runs[0]?.completedAt ?? null;
+        }),
+        Story.shell(t1, (shell) => {
+          assert.equal(
+            projectThreadAwarenessV2({
+              environmentId,
+              project: { title: "Project" },
+              thread: shell,
+            })?.phase,
+            "running",
+          );
+        }),
+
+        Story.advance("30 seconds"),
+        Story.emit(Provider.backgroundTasks(t1, [])),
+        Story.shell(t1, (shell) => {
+          const awareness = projectThreadAwarenessV2({
+            environmentId,
+            project: { title: "Project" },
+            thread: shell,
+          });
+          assert.equal(awareness?.phase, "completed");
+          assert.isNotNull(turnCompletedAt);
+          assert.isDefined(awareness?.updatedAt);
+          assert.isTrue(
+            DateTime.toEpochMillis(DateTime.makeUnsafe(awareness!.updatedAt)) >
+              DateTime.toEpochMillis(turnCompletedAt!),
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect("keeps visit and mark-unread updates out of thread updatedAt", () => {
+    const story = Story.make({ name: "lifecycle-visit-updated-at" });
+    const t1 = Thread.ref("visit-updated-at");
+    let completedUpdatedAt: DateTime.Utc | null = null;
+    return story(
+      Story.runningTurn(t1, "finish a turn"),
+      Story.emit(Provider.assistantMessage(t1, "Done")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.shell(t1, (shell) => {
+        completedUpdatedAt = shell.updatedAt;
+      }),
+
+      Story.advance("5 minutes"),
+      Story.when(Thread.visit(t1)),
+      Story.shell(t1, (shell) => {
+        assert.isNotNull(shell.lastVisitedAt);
+        assert.deepEqual(shell.updatedAt, completedUpdatedAt);
+      }),
+
+      Story.advance("5 minutes"),
+      Story.when(Thread.markUnread(t1)),
+      Story.shell(t1, (shell) => {
+        assert.isNotNull(shell.lastVisitedAt);
+        assert.isNotNull(completedUpdatedAt);
+        assert.isTrue(
+          DateTime.toEpochMillis(shell.lastVisitedAt!) <
+            DateTime.toEpochMillis(completedUpdatedAt!),
+        );
+        assert.deepEqual(shell.updatedAt, completedUpdatedAt);
+      }),
+    );
+  });
+
+  it.effect(
+    "exposes only interruptible active runs and clears stale rate limits once a later turn succeeds",
+    () => {
+      const story = Story.make({ name: "lifecycle-shell-active-and-limit" });
+      const t1 = Thread.ref("shell-active-and-limit");
+      return story(
+        Story.runningTurn(t1, "hit rate limit"),
+        Story.shell(t1, (shell) => {
+          assert.isNotNull(shell.activeRunId);
+        }),
+        Story.emit(
+          Provider.turnFailed(t1, {
+            message: "Plan limit reached.",
+            class: "usage_limit",
+            resetInMs: 60_000,
+          }),
+        ),
+        Story.shell(t1, (shell) => {
+          assert.isNull(shell.activeRunId);
+          assert.equal(shell.lastError, "Plan limit reached.");
+          assert.equal(shell.lastErrorClass, "usage_limit");
+          assert.isNotNull(shell.usageLimitResetAt ?? null);
+        }),
+
+        // A subsequent successful turn clears the failed-turn limit from the shell.
+        Story.when(Thread.send(t1, "retry after limit")),
+        Story.turnStarts(t1, "retry after limit"),
+        Story.emit(Provider.assistantMessage(t1, "Recovered")),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.shell(t1, (shell) => {
+          assert.isNull(shell.activeRunId);
+          assert.isNull(shell.lastError ?? null);
+          assert.isNull(shell.lastErrorClass ?? null);
+          assert.isNull(shell.usageLimitResetAt ?? null);
+        }),
+      );
+    },
+  );
 });
