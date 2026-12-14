@@ -1543,3 +1543,56 @@ effectIt.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+
+effectIt.effect(
+  "keeps agent rescan pending when an in-flight hasAgentServerForThreads fiber is interrupted during ps",
+  () => {
+    const targetThread = ThreadId.make("interrupted-ps-scan-thread");
+    const firstPsStarted = Deferred.makeUnsafe<void>();
+    const neverFinishFirstPs = Deferred.makeUnsafe<void>();
+    let psRuns = 0;
+    const layer = layerScanner().pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.gen(function* () {
+                if (input.command === "lsof") {
+                  return processOutput("p5501\ncnode\nn127.0.0.1:43200\n");
+                }
+                psRuns += 1;
+                if (psRuns === 1) {
+                  yield* Deferred.succeed(firstPsStarted, undefined);
+                  yield* Deferred.await(neverFinishFirstPs);
+                }
+                return processOutput(
+                  `  5501 1 5501 node dev.js ${PortScanner.AGENT_THREAD_ENV}=${targetThread} T3CODE_RESOURCE_OWNER=scanner-state\n`,
+                );
+              }),
+          }),
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          Layer.succeed(HostProcess.Environment, {}),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      const first = yield* scanner
+        .hasAgentServerForThreads(new Set([targetThread]))
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(firstPsStarted);
+
+      const waiter = yield* scanner
+        .hasAgentServerForThreads(new Set([targetThread]))
+        .pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+
+      yield* Fiber.interrupt(first);
+      expect(yield* Fiber.join(waiter)).toBe(true);
+      expect(yield* scanner.hasAgentServerForThreads(new Set([targetThread]))).toBe(true);
+    }).pipe(Effect.provide(layer));
+  },
+);

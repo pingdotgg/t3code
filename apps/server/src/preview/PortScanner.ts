@@ -706,7 +706,13 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
   })(function* (terminalOwners: ReadonlyMap<number, ServerOwner>, pids: ReadonlyArray<number>) {
     // Runs only once a listener snapshot exists, so a failed read leaves the scan pending.
     agentScanPending = false;
-    const threads = yield* readAgentThreads(pids.filter((pid) => !terminalOwners.has(pid)));
+    const threads = yield* readAgentThreads(pids.filter((pid) => !terminalOwners.has(pid))).pipe(
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          agentScanPending = true;
+        }),
+      ),
+    );
     const owners = new Map(terminalOwners);
     for (const [pid, listener] of threads) {
       if (listener !== null && !listener.isAgentCli) {
