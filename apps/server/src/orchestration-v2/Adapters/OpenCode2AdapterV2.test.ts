@@ -635,7 +635,7 @@ const reconnected = (
   active: Record<string, unknown>,
   ended?: "succeeded",
   asst: Record<string, unknown> = {},
-  steer?: string,
+  steers: ReadonlyArray<string> = [],
 ): ReadonlyArray<ProviderReplayEntry> => [
   { type: "runtime_exit", status: "success" },
   out("event.subscribe"),
@@ -668,7 +668,7 @@ const reconnected = (
         finish: "stop",
         ...asst,
       },
-      ...(steer ? [userMsg(steer, "steered", 2)] : []),
+      ...steers.toReversed().map((id) => userMsg(id, "steered", 2)),
       userMsg(PROMPT_ID, "hi"),
     ],
     { limit: "50" },
@@ -1800,21 +1800,111 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("keeps a rejected steer unconfirmed through Stop", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...req("session.prompt", "<any>", {
+          status: 400,
+          body: { _tag: "InvalidRequestError", message: "Invalid prompt" },
+        }),
+        ...interruptSeq(),
+        execInt(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      const result = yield* turn.steer("follow up").pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(result));
+      yield* turn.interrupt();
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => e.status),
+        ["pending"],
+      );
+    }),
+  );
+
+  it.effect.each(["before", "during"] as const)(
+    "skips a retry when delivery arrives %s its skill lookup",
+    (timing) =>
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>();
+        const gate = makeProviderReplayGate(["late-receipt"]);
+        const skill = {
+          id: "greet",
+          name: "greet",
+          path: `${WORK}/.opencode/skills/greet/SKILL.md`,
+          content: "Say hello.",
+        };
+        const skills = req("skill.list", { "location[directory]": WORK }, dirResp([skill]));
+        let lookups = 0;
+        const prompts: Array<unknown> = [];
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...skills,
+            ...req("session.prompt", "<any>", {
+              status: 500,
+              body: { _tag: "UnknownError", message: "Lost reply" },
+            }),
+            ...(timing === "during" ? skills : []),
+            ev(
+              "session.inbox.delivered",
+              { sessionID: SESSION, inboxID: STEER_ID },
+              "late-receipt",
+            ),
+            textEnded(ASSISTANT, "Got it"),
+            ...interruptSeq(),
+            execInt(),
+          ],
+          {
+            replayGate: gate,
+            onPrompt: (input) => prompts.push(input),
+            beforeResponse: (path) =>
+              path === "/api/skill" && ++lookups === 2 ? Deferred.await(release) : Effect.void,
+          },
+        );
+        const turn = yield* thread.startTurn("hi");
+        const send = turn.steer("$greet again", { messageId: STEER_MSG_ID });
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(send)));
+        const retry = timing === "during" ? yield* Effect.forkScoped(send) : undefined;
+        gate.releaseAll();
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Got it",
+        );
+        yield* Deferred.succeed(release, undefined);
+        if (retry) yield* Fiber.join(retry);
+        else yield* send;
+        yield* turn.interrupt();
+        yield* turn.awaitTerminal();
+        assert.lengthOf(prompts, 2);
+        assert.deepEqual(
+          harness.eventsOf("steer.updated").map((e) => e.status),
+          ["pending", "completed"],
+        );
+      }),
+  );
+
   it.effect.each(["delivered", "pending"] as const)(
     "reconciles a %s steer after reconnect without losing its execution",
     (delivery) =>
       Effect.gen(function* () {
+        const nextId = MessageId.make(`message:${threadId}:steer:2`);
+        const nextInbox = `msg_t3_steer_${SESSION}:${nextId}`;
         const reconnect = reconnected(
           {},
           "succeeded",
           {},
-          delivery === "delivered" ? STEER_ID : undefined,
+          delivery === "delivered" ? [STEER_ID, nextInbox] : [],
         );
         const { harness, thread } = yield* openResumed(
           [
             ...promptSeq("<any>", PROMPT_ID),
             ...(delivery === "pending" ? [goalEv(nativeGoal("active"))] : []),
             ...steerSeq(STEER_ID, "steered"),
+            ...steerSeq(nextInbox, "steered"),
             ...reconnect.slice(0, 2),
             ...(delivery === "pending"
               ? [...req("rpc.call", "<any>", { output: { unreadable: true } }), ...emptyShells]
@@ -1824,6 +1914,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               ? [
                   execStart(),
                   delivered(STEER_ID),
+                  delivered(nextInbox),
                   textEnded("msg_delayed_steer", "Steer processed"),
                   execOk(),
                 ]
@@ -1833,12 +1924,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
         const turn = yield* thread.startTurn("hi");
         yield* turn.steer("steered");
+        yield* turn.steer("steered", { messageId: nextId });
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
         assert.deepEqual(
-          harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
+          harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status, e.atPromptStart]),
           [
-            [STEER_MSG_ID, "pending"],
-            [STEER_MSG_ID, "completed"],
+            [STEER_MSG_ID, "pending", undefined],
+            [nextId, "pending", undefined],
+            [STEER_MSG_ID, "completed", true],
+            [nextId, "completed", true],
           ],
         );
         if (delivery === "pending") assert.include(asstTexts(harness), "Steer processed");
