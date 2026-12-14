@@ -4825,7 +4825,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
           if (eligibility?.blocked) {
             if (retryingRelease) return;
-            deferredRelease = registration.pendingGoalReleaseId;
+            // Keep the claim so this release can still resume the goal once its sibling goes.
+            deferredRelease =
+              registration.pendingGoalReleaseId ??
+              MessageId.make(`${quietReleaseMessagePrefix}${command.commandId}`);
           } else if (eligibility) {
             quietOwner = eligibility.owner;
             satisfiedReleases = eligibility.siblings;
@@ -4856,7 +4859,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           pullRequestSnapshotEndsWatch(
             link?.snapshot ?? null,
             entry.startedAt,
-            quietOwner === undefined ? undefined : entry.watch.openObservedAt,
+            entry.watch.openObservedAt,
           ),
       );
       // A push or rerun during the read makes its news on checks and conflicts the replaced head's,
@@ -4921,8 +4924,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...key,
         ...(entries.length > 1 && owners[index] !== undefined && { sourceRunId: owners[index] }),
         watchStartedAt: entry.startedAt,
-        ...(quietOwner &&
-          entry.watch?.openObservedAt && { openObservedAt: entry.watch.openObservedAt }),
+        ...(entry.watch?.openObservedAt && { openObservedAt: entry.watch.openObservedAt }),
         headSha: entry.includesRemarks === true ? null : (entry.watch?.headSha ?? null),
         ...(entry.watch === null ? { watchEnded: true } : {}),
         ...(entries.length > 1 && sections?.[index] !== undefined

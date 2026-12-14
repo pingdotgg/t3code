@@ -612,7 +612,10 @@ export const make = Effect.gen(function* () {
         (link.watch !== undefined &&
           fields.closedObservedAt !== undefined &&
           (link.snapshot.closedObservedAt === undefined ||
-            Date.parse(fields.closedObservedAt) > Date.parse(link.snapshot.closedObservedAt))) ||
+            DateTime.isGreaterThan(
+              DateTime.makeUnsafe(fields.closedObservedAt),
+              DateTime.makeUnsafe(link.snapshot.closedObservedAt),
+            ))) ||
         !stacksEqual(link.stack, nextStack);
       // Persist siblings before terminal snapshots trigger settlement; settled threads get snapshots without new links.
       for (const layer of isUnsettled(thread) ? (fetchedStack?.stack?.layers ?? []) : []) {

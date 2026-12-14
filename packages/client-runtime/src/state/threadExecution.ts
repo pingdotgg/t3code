@@ -31,6 +31,7 @@ import {
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
+  isPullRequestReleaseTask,
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
@@ -849,7 +850,8 @@ export function compactBackgroundWorkLabels<Label>(
 
   const watches = new Map<string, string>();
   for (const item of items) {
-    if (item.kind !== "monitor" || !isPullRequestWatchTask(item)) continue;
+    if (item.kind !== "monitor" || !isPullRequestWatchTask(item) || isPullRequestReleaseTask(item))
+      continue;
     const reference = /#\d+$/u.exec(item.taskId)?.[0];
     if (reference !== undefined) watches.set(item.taskId, reference);
   }

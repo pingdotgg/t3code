@@ -79,13 +79,13 @@ export function currentLinkForWatchStamp(
     return endedWithNotice &&
       link.endedWatch?.startedAt === stamp.watchStartedAt &&
       (stamp.headSha === null || link.endedWatch.headSha === stamp.headSha) &&
-      !pullRequestSnapshotEndsWatch(link.snapshot, stamp.watchStartedAt)
+      !pullRequestSnapshotEndsWatch(link.snapshot, stamp.watchStartedAt, stamp.openObservedAt)
       ? link
       : undefined;
   }
   return link.watch.startedAt === stamp.watchStartedAt &&
     (stamp.headSha === null || link.watch.headSha === stamp.headSha) &&
-    !pullRequestSnapshotEndsWatch(link.snapshot, link.watch.startedAt)
+    !pullRequestSnapshotEndsWatch(link.snapshot, link.watch.startedAt, stamp.openObservedAt)
     ? link
     : undefined;
 }

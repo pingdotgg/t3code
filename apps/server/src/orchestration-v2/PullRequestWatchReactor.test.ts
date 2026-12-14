@@ -497,22 +497,6 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           checksPending: true,
           link: { url: "https://github.com/pingdotgg/t3code/pull/15", source: "agent" },
         });
-        // A quiet end persisted this marker while runtime policy prevented delivery.
-        const link = (yield* orchestrator.getThreadShell(threadId))!.pullRequests!.find(
-          (p) => p.number === key.number,
-        )!;
-        const { watch, ...ended } = link;
-        yield* (yield* EventSink.EventSinkV2).write({
-          events: [
-            {
-              id: EventId.make("deferred-checks-end"),
-              type: "thread.pull-request-link-updated",
-              threadId,
-              occurredAt: yield* DateTime.now,
-              payload: { ...ended, endedWatch: { ...watch!, pendingGoalReleaseId: marker } },
-            },
-          ],
-        });
       }
       let watchOwner: RunId | undefined;
       if (!alwaysReports) {
@@ -547,6 +531,25 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             },
           ],
         });
+      }
+      if (scenario === "deferred") {
+        // The quiet end of #14 is blocked by #15's live wait, so it persists its release.
+        const watch = (yield* orchestrator.getThreadShell(threadId))!.pullRequests!.find(
+          (p) => p.number === key.number,
+        )!.watch!;
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make("deferred-checks"),
+          threadId,
+          ...key,
+          startedAt: watch.startedAt,
+          watch: null,
+        });
+        const ended = (yield* orchestrator.getThreadShell(threadId))!.pullRequests!.find(
+          (p) => p.number === key.number,
+        )!;
+        assert.isUndefined(ended.watch);
+        assert.equal(ended.endedWatch?.pendingGoalReleaseId, marker);
       }
 
       if (scenario === "quiet") {

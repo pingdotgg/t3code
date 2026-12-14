@@ -145,7 +145,10 @@ function watchStart(link: ThreadPullRequestLink, history: RunHistory): RunStart 
   const owner = watch.adoptedByRunId && history.byId.get(watch.adoptedByRunId);
   return owner && owner.startedAt
     ? { time: DateTime.toEpochMillis(owner.startedAt), ordinal: owner.ordinal }
-    : { time: Date.parse(watch.startedAt), ordinal: Number.MAX_SAFE_INTEGER };
+    : {
+        time: DateTime.toEpochMillis(DateTime.makeUnsafe(watch.startedAt)),
+        ordinal: Number.MAX_SAFE_INTEGER,
+      };
 }
 
 function continuationSource(run: OrchestrationV2Run) {
@@ -231,7 +234,7 @@ export const pullRequestWaitRunId = Effect.fn("PendingGoalWake.pullRequestWaitRu
         const watch = link.watch;
         if (!watch) return false;
         if (watch.adoptedByRunId !== undefined) return watch.adoptedByRunId === runId;
-        const t = Date.parse(watch.startedAt);
+        const t = DateTime.toEpochMillis(DateTime.makeUnsafe(watch.startedAt));
         return start <= t && t <= end && t < before;
       })
     )
@@ -350,34 +353,37 @@ export const hasPendingPullRequestWake = Effect.fn("PendingGoalWake.hasPendingPu
           ? [link]
           : [];
     });
+    // A known wait settles it, so an unrelated queue read cannot hide it.
+    if ((yield* pullRequestWaitRunId(runs, thread, awaited, store)) !== undefined) return true;
     const queued = runs.filter(
       (r) => r.status === "queued" && r.providerThreadId === thread.activeProviderThreadId,
     );
-    if (queued.length) {
-      const inputs = yield* store.getMessagesById(
-        thread.id,
-        queued.map((r) => r.userMessageId),
-      );
-      const messages = [...inputs.values()];
-      for (const msg of messages) {
-        if (msg.id.startsWith(quietReleaseMessagePrefix)) {
-          const link = quietReleaseWatch(thread, msg);
-          if (link) awaited.push(link);
-          continue;
-        }
-        if (msg.creationSource !== "server" || msg.createdBy !== "agent") continue;
-        const stamps = monitorPullRequestStamps(msg.notification?.source);
-        for (const stamp of stamps) {
-          const link = currentLinkForWatchStamp({ thread, messages }, stamp);
-          const watch = link?.watch ?? link?.endedWatch;
-          if (!link || !watch) continue;
-          // A batch's top-level source can belong to a different PR.
-          const owner =
-            stamp.sourceRunId ?? (stamps.length === 1 ? msg.notification?.sourceRunId : undefined);
-          awaited.push({ ...link, watch: owner ? { ...watch, adoptedByRunId: owner } : watch });
-        }
+    if (!queued.length) return false;
+    const known = awaited.length;
+    const inputs = yield* store.getMessagesById(
+      thread.id,
+      queued.map((r) => r.userMessageId),
+    );
+    const messages = [...inputs.values()];
+    for (const msg of messages) {
+      if (msg.id.startsWith(quietReleaseMessagePrefix)) {
+        const link = quietReleaseWatch(thread, msg);
+        if (link) awaited.push(link);
+        continue;
+      }
+      if (msg.creationSource !== "server" || msg.createdBy !== "agent") continue;
+      const stamps = monitorPullRequestStamps(msg.notification?.source);
+      for (const stamp of stamps) {
+        const link = currentLinkForWatchStamp({ thread, messages }, stamp);
+        const watch = link?.watch ?? link?.endedWatch;
+        if (!link || !watch) continue;
+        // A batch's top-level source can belong to a different PR.
+        const owner =
+          stamp.sourceRunId ?? (stamps.length === 1 ? msg.notification?.sourceRunId : undefined);
+        awaited.push({ ...link, watch: owner ? { ...watch, adoptedByRunId: owner } : watch });
       }
     }
+    if (awaited.length === known) return false;
     return (yield* pullRequestWaitRunId(runs, thread, awaited, store)) !== undefined;
   },
 );

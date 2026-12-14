@@ -129,8 +129,15 @@ function backgroundWorkKindHoldsCompletion(kind: PendingBackgroundWorkTask["kind
 
 const PULL_REQUEST_WATCH_TASK_ID = "pull-request-watch:";
 
+// A release left by an ended watch keeps the watch prefix, so settlement still waits for it.
+const PULL_REQUEST_RELEASE_TASK_ID = `${PULL_REQUEST_WATCH_TASK_ID}release:`;
+
 export const isPullRequestWatchTask = (task: Pick<PendingBackgroundWorkTask, "taskId">) =>
   task.taskId.startsWith(PULL_REQUEST_WATCH_TASK_ID);
+
+/** A deferred goal release whose watch already ended, not an active watch. */
+export const isPullRequestReleaseTask = (task: Pick<PendingBackgroundWorkTask, "taskId">) =>
+  task.taskId.startsWith(PULL_REQUEST_RELEASE_TASK_ID);
 
 /**
  * A monitor wakes the agent once per line, so a progress wake run's completion waits for the
@@ -437,7 +444,7 @@ function pullRequestWatchTasks(
           {
             // Links store their normalized identity, and this id only has to be unique within the
             // thread, so it reads those fields instead of parsing the URL.
-            taskId: `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`,
+            taskId: `${link.watch ? PULL_REQUEST_WATCH_TASK_ID : PULL_REQUEST_RELEASE_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`,
             description: link.watch
               ? `Watching pull request #${link.number}`
               : `Waiting to resume after pull request #${link.number}`,

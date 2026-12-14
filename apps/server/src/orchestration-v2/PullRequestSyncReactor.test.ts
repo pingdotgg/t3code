@@ -453,7 +453,7 @@ describe("PullRequestSyncReactor", () => {
               title: "Ship it",
               state: "closed",
               isDraft: true,
-              observedAt: Date.parse(NOW) + 1000,
+              observedAt: DateTime.toEpochMillis(DateTime.makeUnsafe(NOW)) + 1000,
             }),
           ),
       });
