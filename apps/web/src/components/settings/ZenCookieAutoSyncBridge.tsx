@@ -50,12 +50,15 @@ export function ZenCookieAutoSyncBridge() {
     if (previewBridge === null || environmentId === null) return;
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- `mappingsKey` represents `current.mappings`, so an unrelated settings update does not restart the watchers.
     const mappings = denial === undefined ? current.mappings : [];
-    const request = previewBridge
-      .configureZenCookieAutoSync({
+    // Normalize through Promise.resolve so non-thenable bridge stubs still yield a real Promise.
+    const request = Promise.resolve(
+      previewBridge.configureZenCookieAutoSync({
         environmentId,
         enabled: enabledForSync,
         mappings: [...mappings],
-      })
+      }),
+    )
+      .then(() => undefined)
       .catch(() => undefined);
     pendingConfigure = request;
     void request.then(() => {
