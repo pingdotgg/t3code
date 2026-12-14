@@ -6,6 +6,7 @@ import {
   type VoiceInputErrorCode,
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
+import { speechWavSampleBudget } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { requestMicrophone } from "./requestMicrophone";
 import workletUrl from "./pcmWorklet.ts?worker&url";
@@ -75,8 +76,7 @@ export function createBrowserPcmCapture(
       recordingUri = null;
       chunks = [];
       const limit = input.getRecordingLimit?.();
-      // The attachment is a 44-byte WAV header followed by 16 kHz mono PCM16.
-      let remaining = limit ? Math.floor((limit.maxBytes - 44) / 2) : Infinity;
+      let remaining = limit ? speechWavSampleBudget(limit.maxBytes) : Infinity;
       let warned = false;
       const microphoneId = await input.getMicrophoneId();
       captureSignal.throwIfAborted();

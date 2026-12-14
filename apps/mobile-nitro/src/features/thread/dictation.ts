@@ -47,6 +47,7 @@ export function useDictation(draft: {
   readonly ownerKey: string;
   readonly label: string;
   readonly recordingHandler: VoiceInputTarget["recordingHandler"];
+  readonly recordingLimitBytes?: VoiceInputTarget["recordingLimitBytes"];
   readonly read: () => VoiceDraftSnapshot;
   readonly commit: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
 }): Dictation {
@@ -94,6 +95,7 @@ export function useDictation(draft: {
         ownerKey: captured.ownerKey,
         label: captured.label,
         recordingHandler: captured.recordingHandler,
+        recordingLimitBytes: captured.recordingLimitBytes,
         readDraft: () => ({
           ownerKey: captured.ownerKey,
           text:

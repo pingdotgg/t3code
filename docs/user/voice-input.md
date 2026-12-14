@@ -4,7 +4,7 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 ## Send a recording
 
-Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Stop the microphone to add the recording to your draft. On web and desktop, the composer warns you when less than a minute fits. At the file size limit, recording stops and the clip stays in your draft. You can remove it or keep typing. When you send, your text and recording go together in one message. The recording skips transcription and transcript cleanup. Once sent, it stays in the thread for playback.
+Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Stop the microphone to add the recording to your draft. At the file size limit, recording stops and the clip stays in your draft. On web and desktop, the composer warns you when less than a minute fits. You can remove it or keep typing. When you send, your text and recording go together in one message. The recording skips transcription and transcript cleanup. Once sent, it stays in the thread for playback.
 
 Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` file.
 

@@ -1,10 +1,7 @@
-import {
-  clampFileAttachmentUploadBytes,
-  fileAttachmentTooLargeMessage,
-} from "@t3tools/client-runtime/state/attachments";
+import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
-import { encodeSpeechWav } from "@t3tools/shared/speech";
+import { encodeSpeechWav, speechWavSampleBudget } from "@t3tools/shared/speech";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
@@ -26,23 +23,19 @@ export async function attachVoiceRecording(input: {
   const operation = startComposerDraftOperation(input.draftKey);
   const cancelled = () => input.signal.aborted || operation.signal.aborted;
   try {
-    const pcm = await decodeRecording(input.uri);
+    const decoded = await decodeRecording(input.uri);
     if (cancelled()) return;
-    if (!pcm.length || pcm.length % 2) {
+    if (!decoded.length || decoded.length % 2) {
       throw new VoiceTranscriptionError({
         code: "transcription-failed",
         message: m(msg("This recording couldn’t be read. Try recording again.")),
       });
     }
+    const maxBytes = clampFileAttachmentUploadBytes(input.maxBytes);
+    // The recorder stops at the limit, but audio captured while it stops still has to fit.
+    const pcm = decoded.subarray(0, speechWavSampleBudget(maxBytes) * 2);
     const contents = encodeSpeechWav({ s16le: pcm });
     const name = `recording-${Date.now()}.wav`;
-    const maxBytes = clampFileAttachmentUploadBytes(input.maxBytes);
-    if (contents.byteLength > maxBytes) {
-      throw new VoiceTranscriptionError({
-        code: "unavailable",
-        message: fileAttachmentTooLargeMessage(m(msg("Audio")), maxBytes, m),
-      });
-    }
     const attachment = await createGeneratedComposerAttachment({
       contents,
       name,

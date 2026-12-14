@@ -232,6 +232,16 @@ export function encodeSpeechWav(samples: Float32Array | { readonly s16le: Uint8A
   return new Uint8Array(buffer);
 }
 
+/** Whole 16 kHz mono PCM16 samples a recorder WAV of at most `maxBytes` can hold after its header. */
+export function speechWavSampleBudget(maxBytes: number): number {
+  return Math.max(0, Math.floor((maxBytes - 44) / 2));
+}
+
+/** Whether `durationMillis` of 16 kHz recording has filled a recorder WAV of at most `maxBytes`. */
+export function speechRecordingFull(maxBytes: number, durationMillis: number): boolean {
+  return durationMillis * 16 >= speechWavSampleBudget(maxBytes);
+}
+
 /** Recorder WAVs have a fixed 44-byte header and 32,000 bytes per second. */
 export function voiceMessageDuration(file: {
   readonly name: string;

@@ -12,6 +12,7 @@ import {
   type VoiceRecorder,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
+import { speechRecordingFull } from "@t3tools/shared/speech";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -127,6 +128,8 @@ export type VoiceInputTarget = {
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
   readonly recordingHandler: VoiceRecordingHandler | null;
+  /** Largest WAV the recording handler accepts; recording stops once it is full. */
+  readonly recordingLimitBytes?: number | null;
 };
 
 export type VoiceInputSnapshot = {
@@ -421,6 +424,10 @@ class GlobalVoiceSession {
         url: this.recorder.uri,
       });
       return;
+    }
+    const limit = this.target?.recordingHandler ? this.target.recordingLimitBytes : null;
+    if (limit != null && speechRecordingFull(limit, sample.durationMillis)) {
+      void this.controller.stop();
     }
     const nextLevel = normalizeDecibels(sample.metering);
     const levelsChanged =

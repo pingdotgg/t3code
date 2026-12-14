@@ -495,6 +495,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               existingCount: queuedEditAttachments.length,
             })
         : null,
+    recordingLimitBytes:
+      maxAudioBytes === undefined ? null : clampFileAttachmentUploadBytes(maxAudioBytes),
     label: props.selectedThread.title || gt`Untitled thread`,
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
     selection: composerMenu.selection,

@@ -1,5 +1,5 @@
 import { copySnapshot } from "./copySnapshot";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { speechWavSampleBudget, voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -2264,7 +2264,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const acceptsAudio =
     !activePendingProgress &&
     fileStagingLimit !== null &&
-    fileStagingLimit >= 46 &&
+    speechWavSampleBudget(fileStagingLimit) > 0 &&
     multipleModelSelections === null &&
     selectedProviderStatus !== null &&
     selectedProviderStatus.models.some(

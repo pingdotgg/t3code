@@ -271,6 +271,21 @@ describe("global voice input", () => {
     expect(session.controller.currentState.phase).toBe("idle");
   });
 
+  it("stops a raw audio recording and attaches it once its WAV is full", async () => {
+    const { session, recorder } = createSession({
+      sampleRecording: () => ({ durationMillis: 1_000, metering: -100 }),
+    });
+    const attached = Promise.withResolvers<string>();
+    await session.start({
+      ...createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }),
+      recordingHandler: async (uri) => attached.resolve(uri),
+      recordingLimitBytes: 44 + 32_000,
+    });
+    await expect(attached.promise).resolves.toBe(recorder.uri);
+    expect(recorder.stop).toHaveBeenCalledOnce();
+    session.dispose();
+  });
+
   it.each(["spoken", "silent", "cancelled", "left"] as const)(
     "sends a dictated draft only once the transcript lands (%s)",
     async (outcome) => {
