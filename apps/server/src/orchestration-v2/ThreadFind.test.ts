@@ -312,22 +312,49 @@ describe("V2 thread find", () => {
       const projection = yield* setup;
       yield* putItems([
         item("user", 1, "Check **the build**", "user_message"),
-        item("assistant", 2, "check the build twice: check the build"),
-        item("plan-item", 3, "# Check the build\nShip it", "proposed_plan"),
-        item("url", 4, "[documentation](https://hidden.example/needle)"),
+        {
+          ...item("chart", 2, ""),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__html_render",
+          input: { html: "hidden.example" },
+          output: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                htmlRender: { attachmentId: "chart-html", title: "Report", height: 140 },
+              }),
+            },
+          ],
+        },
+        item("assistant", 3, "check the build twice: check the build"),
+        item("plan-item", 4, "# Check the build\nShip it", "proposed_plan"),
+        item("url", 5, "[documentation](https://hidden.example/needle)"),
       ]);
+      const initial = yield* projection.searchThread({
+        threadId,
+        query: "CHECK THE BUILD",
+        renderCounts: [],
+      });
+      assert.deepEqual(initial.pendingRenders, ["chart-html"]);
+      assert.equal(initial.totalMatches, 4);
       const matches = [];
-      for (let index = 0; index < 4; index++) {
+      for (let index = 0; index < 6; index++) {
         const result = yield* projection.searchThread({
           threadId,
           query: "CHECK THE BUILD",
+          renderCounts: [
+            { attachmentId: "chart-html", count: 2 },
+            { attachmentId: "unknown", count: 1 },
+          ],
           index,
         });
-        assert.equal(result.totalMatches, 4);
+        assert.equal(result.totalMatches, 6);
         matches.push(result.match);
       }
       assert.deepEqual(matches, [
         { entryId: "user", runId, occurrence: 0 },
+        { entryId: "chart", runId, occurrence: 0 },
+        { entryId: "chart", runId, occurrence: 1 },
         { entryId: "assistant", runId, occurrence: 0 },
         { entryId: "assistant", runId, occurrence: 1 },
         { entryId: "plan-item", runId, occurrence: 0 },

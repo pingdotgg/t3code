@@ -5162,7 +5162,17 @@ export class OrchestrationGetWorkflowScriptError extends Schema.TaggedError<Orch
   }
 }
 
+const FindRenderId = Schema.String.check(Schema.isMaxLength(256));
 export const OrchestrationV2SearchThreadInput = Schema.Struct({
+  /** Only clients that can search sandboxed visuals request their attachment ids. */
+  renderCounts: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        attachmentId: FindRenderId,
+        count: NonNegativeInt.check(Schema.isLessThanOrEqualTo(65_536)),
+      }),
+    ).check(Schema.isMaxLength(256)),
+  ),
   threadId: ThreadId,
   theme: Schema.optionalKey(Schema.Literals(["dark", "light"])),
   /** Provider whose catalog supplies skill labels when `skills` is omitted; defaults to the thread's provider. */
@@ -5204,6 +5214,7 @@ export const OrchestrationV2ThreadFindMatch = Schema.Struct({
   occurrence: NonNegativeInt,
 });
 export const OrchestrationV2SearchThreadResult = Schema.Struct({
+  pendingRenders: Schema.optionalKey(Schema.Array(FindRenderId).check(Schema.isMaxLength(256))),
   complete: Schema.optionalKey(Schema.Boolean),
   snapshotSequence: NonNegativeInt,
   totalMatches: NonNegativeInt,

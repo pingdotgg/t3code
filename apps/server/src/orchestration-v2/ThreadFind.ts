@@ -45,6 +45,7 @@ interface FindPayload extends FindRow {
   readonly emptyText: boolean;
 }
 interface FindDocument extends FindRow {
+  readonly attachmentId?: string;
   readonly entryId: string;
   readonly runId: OrchestrationV2TurnItem["runId"];
   readonly count: number;
@@ -238,7 +239,15 @@ function resultForSelection(
   selected: ReturnType<typeof selectMatch>,
   documents: readonly FindDocument[],
   snapshotSequence: number,
+  renderCounts: ReadonlyMap<string, number> | undefined,
 ): OrchestrationV2SearchThreadResult {
+  const pending = new Set<string>();
+  if (renderCounts) {
+    for (const { attachmentId } of documents) {
+      if (renderCounts.size + pending.size >= 256) break;
+      if (attachmentId && !renderCounts.has(attachmentId)) pending.add(attachmentId);
+    }
+  }
   let startIndex = 0;
   const entries = documents.flatMap(({ entryId, runId, count }) => {
     const entry = { entryId, runId, count, startIndex };
@@ -254,6 +263,7 @@ function resultForSelection(
           (_, i) => entries[(selectedEntry + i - 8 + entries.length) % entries.length]!,
         );
   return {
+    ...(pending.size ? { pendingRenders: [...pending] } : {}),
     snapshotSequence,
     totalMatches: selected.totalMatches,
     activeIndex: selected.activeIndex,
@@ -272,7 +282,9 @@ function resultForSelection(
 export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   readIndex: (threadId: ThreadId) => Effect.Effect<
     readonly (Omit<FindRow, "position"> & {
-      readonly item: Pick<OrchestrationV2TurnItem, "type" | "runId">;
+      readonly item: Pick<OrchestrationV2TurnItem, "type" | "runId"> & {
+        readonly persistentOutput?: boolean;
+      };
     })[],
     ProjectionStoreV2Error
   >,
@@ -407,6 +419,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       input: OrchestrationV2SearchThreadInput,
       scans: CompletedScans,
       renderedSnapshot: RenderedSnapshot,
+      renderCounts: ReadonlyMap<string, number> | undefined,
     ) {
       const { threadId, theme } = input;
       const active = yield* sql<{ cwd: string | null }>`
@@ -426,10 +439,21 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
       if (cached && cached.sequence === (yield* readRevision(cached.sourceThreadIds))) {
-        const selected = selectMatch(cached.documents, input);
+        // Message counts are shared. Render counts can differ across devices and change
+        // without a new thread event.
+        const documents = cached.documents.map((doc) =>
+          doc.attachmentId ? { ...doc, count: renderCounts?.get(doc.attachmentId) ?? 0 } : doc,
+        );
         scans.delete(cacheKey);
         scans.set(cacheKey, cached);
-        return { result: resultForSelection(selected, cached.documents, cached.sequence) };
+        return {
+          result: resultForSelection(
+            selectMatch(documents, input),
+            documents,
+            cached.sequence,
+            renderCounts,
+          ),
+        };
       }
       const documentKey = yield* encodeCacheKey({
         threadId,
@@ -469,7 +493,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         return loaded;
       });
       const payloads = yield* loadAll(candidates);
-      // Only runs with an empty reply can hide its fallback, so other tool payloads stay unread.
+      // Inline output and empty reply suppression need tool references. Skip ordinary tool bodies.
       const emptyReplyRunIds = new Set(
         payloads.flatMap((row) =>
           row.type === "assistant_message" && row.emptyText && row.runId !== null
@@ -483,8 +507,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           .filter(
             (row) =>
               row.item.type === "dynamic_tool" &&
-              row.item.runId !== null &&
-              emptyReplyRunIds.has(row.item.runId),
+              (row.item.persistentOutput ||
+                (row.item.runId !== null && emptyReplyRunIds.has(row.item.runId))),
           ),
       );
       return { payloads, toolPayloads, cwd, sequence, cacheKey, documentKey, sourceThreadIds };
@@ -504,7 +528,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       Effect.gen(function* () {
         const { scans, rendered: renderedSnapshot, ...textCache } = yield* RcRef.get(findCaches);
         // Release SQLite before decoding and parsing. Both frames describe one snapshot.
-        const data = yield* snapshot(input, scans, renderedSnapshot);
+        const renderCounts =
+          input.renderCounts &&
+          new Map(input.renderCounts.map(({ attachmentId, count }) => [attachmentId, count]));
+        const data = yield* snapshot(input, scans, renderedSnapshot, renderCounts);
         if (data.result) return Stream.succeed(data.result);
         const { cwd, sequence, cacheKey, documentKey, sourceThreadIds } = data;
         const payloads = data.payloads ?? [];
@@ -526,22 +553,30 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         }
         // The timeline hides an empty reply's fallback when its run shows an HTML render or MCP app.
         const embeddedResultRunIds = new Set<OrchestrationV2TurnItem["runId"]>();
+        const renders: RenderedDocument[] = [];
         for (const payload of toolPayloads) {
           const { item } = yield* decode(payload);
-          if (
-            item.type === "dynamic_tool" &&
-            ((item.status === "completed" && htmlRenderFromToolItem(item)) ||
-              mcpAppFromToolItem(item))
-          )
-            embeddedResultRunIds.add(item.runId);
+          if (item.type !== "dynamic_tool") continue;
+          const render = item.status === "completed" && htmlRenderFromToolItem(item);
+          if (render || mcpAppFromToolItem(item)) embeddedResultRunIds.add(item.runId);
+          if (render)
+            renders.push({
+              ...documentFor({ ...payload, item }, 0),
+              attachmentId: render.attachmentId,
+              segments: [],
+              sourceLength: 0,
+            });
         }
-        const rows =
-          data.rendered ??
-          payloads.filter(
-            (row) =>
-              row.type !== "user_input_request" &&
-              !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
-          );
+        const uncachedRows: (FindPayload | RenderedDocument)[] = payloads.filter(
+          (row) =>
+            row.type !== "user_input_request" &&
+            !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
+        );
+        if (renders.length) {
+          uncachedRows.push(...renders);
+          uncachedRows.sort((a, b) => a.position - b.position);
+        }
+        const rows = data.rendered ?? uncachedRows;
         const documents = new Map<number, FindDocument & RenderedDocument>();
         const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument) {
           const cached = documents.get(row.position);
@@ -565,7 +600,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           }
           const document = {
             ...rendered,
-            count: countSegments(rendered.segments, input.query),
+            count: rendered.attachmentId
+              ? (renderCounts?.get(rendered.attachmentId) ?? 0)
+              : countSegments(rendered.segments, input.query),
           };
           documents.set(row.position, document);
           yield* Effect.yieldNow;
@@ -606,7 +643,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
                 },
               }
             : input;
-          return resultForSelection(selectMatch(ordered, from), ordered, sequence);
+          return resultForSelection(selectMatch(ordered, from), ordered, sequence, renderCounts);
         });
         if (input.index !== undefined || (input.offset ?? 0) !== 0)
           return Stream.fromEffect(finish);

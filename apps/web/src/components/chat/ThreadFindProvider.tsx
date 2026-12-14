@@ -1,4 +1,5 @@
 import { createContext, use, type ReactNode, type ComponentProps } from "react";
+import { RenderFindContext, UnmountedRenderFind } from "./HtmlRenderFind";
 import { useThreadFind } from "./useThreadFind";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { ChatCanvas } from "./ChatCanvas";
@@ -28,7 +29,17 @@ function ThreadFindProvider({
   const find = useThreadFind(options);
   return (
     <ThreadFindBarContext value={find.barProps}>
-      <ThreadFindTimelineContext value={find.timelineProps}>{children}</ThreadFindTimelineContext>
+      <RenderFindContext value={find.renderFind}>
+        <ThreadFindTimelineContext value={find.timelineProps}>{children}</ThreadFindTimelineContext>
+        {options.thread && find.pendingRender && find.renderFind ? (
+          <UnmountedRenderFind
+            key={find.pendingRender}
+            environmentId={options.thread.environmentId}
+            attachmentId={find.pendingRender}
+            record={find.renderFind.record}
+          />
+        ) : null}
+      </RenderFindContext>
     </ThreadFindBarContext>
   );
 }

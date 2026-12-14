@@ -14,6 +14,7 @@ import { useThreadProjection } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import type { ThemeAppearance } from "~/themePalette";
+import { countRenderMatches, useRenderIndex } from "./HtmlRenderFind";
 import {
   buildThreadFindInput,
   type ThreadFindMatch,
@@ -77,6 +78,7 @@ export function useThreadFind({
   const setState = (update: (previous: ThreadFindState) => Partial<ThreadFindState>) =>
     store.setState((previous) => (previous.threadKey === threadKey ? update(previous) : previous));
 
+  const renderIndex = useRenderIndex(isOpen ? threadKey : null);
   const remote = useServerResults(
     isOpen ? thread : null,
     state.query,
@@ -88,10 +90,11 @@ export function useThreadFind({
     providerInstanceId,
     progressive,
     theme,
+    renderIndex.pages,
   );
   const status: "loading" | "error" | null = remote.error
     ? "error"
-    : remote.isPending && remote.data === null
+    : (remote.isPending && remote.data === null) || remote.data?.pendingRenders !== undefined
       ? "loading"
       : null;
   const localSelection = rebaseLocalSelection(
@@ -106,7 +109,8 @@ export function useThreadFind({
   const entryId = selectedMatch?.entryId;
   const runId = selectedMatch?.runId;
   const occurrence = selectedMatch?.occurrence;
-  const counting = remote.data?.complete === false;
+  const pendingRender = remote.data?.pendingRenders?.find((id) => !renderIndex.pages.has(id));
+  const counting = remote.data?.complete === false || remote.data?.pendingRenders !== undefined;
   const navigationId = localSelection?.navigationId ?? remote.navigationId;
   const findExpanded = isOpen && state.query.trim().length > 0;
   const findQuery = isOpen && remote.data?.match ? state.query : "";
@@ -263,6 +267,16 @@ export function useThreadFind({
   }, [threadKey, isOpen, state.query]);
 
   return {
+    renderFind: isOpen
+      ? {
+          record: renderIndex.record,
+          query: findQuery.trim(),
+          activeRow: entryId,
+          occurrence: occurrence ?? 0,
+          navigationId,
+        }
+      : null,
+    pendingRender,
     barProps: {
       open: isOpen,
       query: state.query,
@@ -321,6 +335,12 @@ function rebaseLocalSelection(
   if (selection.base === data && selection.baseNavigationId === navigationId) return selection;
   if (navigationId >= selection.navigationId) return null;
   const entry = data.navigation?.find((entry) => entry.entryId === selection.match.entryId);
+  // A live render can lose a hit without a new thread event.
+  if (
+    data.complete !== false &&
+    (entry ? selection.match.occurrence >= entry.count : (data.navigation?.length ?? 17) < 17)
+  )
+    return null;
   if (!entry || selection.match.occurrence >= entry.count) return selection;
   const activeIndex = entry.startIndex + selection.match.occurrence;
   return activeIndex === selection.activeIndex ? selection : { ...selection, activeIndex };
@@ -337,6 +357,7 @@ function useServerResults(
   providerInstanceId: ProviderInstanceId | null,
   progressive: boolean,
   theme: ThemeAppearance,
+  pages: ReturnType<typeof useRenderIndex>["pages"],
 ) {
   const skillLabels = serverSkills
     ? null
@@ -349,16 +370,19 @@ function useServerResults(
     environmentId && threadId && debouncedQuery && normalizedQuery === debouncedQuery
       ? {
           environmentId,
-          input: buildThreadFindInput({
-            threadId,
-            query: debouncedQuery,
-            theme,
-            start,
-            offset,
-            skills: skillLabels ?? EMPTY_SKILLS,
-            serverSkills,
-            providerInstanceId,
-          }),
+          input: {
+            renderCounts: countRenderMatches(pages, debouncedQuery),
+            ...buildThreadFindInput({
+              threadId,
+              query: debouncedQuery,
+              theme,
+              start,
+              offset,
+              skills: skillLabels ?? EMPTY_SKILLS,
+              serverSkills,
+              providerInstanceId,
+            }),
+          },
         }
       : null;
   const targetKey = target ? JSON.stringify([progressive, target]) : null;

@@ -389,7 +389,17 @@ export function HtmlRenderDocument(props: {
     altKey: shortcut.altKey,
   });
   const blocked = [...keybindings, ...(environmentKeybindings ?? [])]
-    .filter((binding) => !HTML_RENDER_SHORTCUT_COMMANDS.has(binding.command))
+    // The browser panel binds the same chord as chat.find, but an inline visual never has preview focus.
+    .filter(
+      (binding) =>
+        !HTML_RENDER_SHORTCUT_COMMANDS.has(binding.command) &&
+        !(
+          props.containScroll &&
+          binding.command === "preview.find" &&
+          binding.whenAst?.type === "identifier" &&
+          binding.whenAst.name === "previewFocus"
+        ),
+    )
     .map((binding) => resolve(binding.shortcut));
   const shortcutsByKey = new Map<string, HtmlRenderShortcut>();
   for (const { command, shortcut } of keybindings) {

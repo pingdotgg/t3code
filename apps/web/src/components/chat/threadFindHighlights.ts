@@ -301,6 +301,7 @@ export function useThreadFindHighlights(input: {
         "data-timeline-row-id",
         "data-thread-find-text",
         "data-thread-find-ignore",
+        "data-find-position",
       ],
     });
     container.addEventListener("scroll", schedule, { passive: true });
@@ -487,10 +488,23 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
     }
   };
   const select = (selection: ThreadFindSelection) => {
-    const next =
+    let next =
       selection.activeRowId === null
         ? null
         : (rangesByRow.get(selection.activeRowId)?.[selection.activeOccurrence] ?? null);
+    // A sandbox reports the selected line as a marker in the host row's coordinate space.
+    if (!next && selection.activeRowId) {
+      const marker = container.querySelector(
+        `[data-find-position="${selection.navigationId}:${selection.activeOccurrence}"]`,
+      );
+      if (
+        marker?.closest("[data-timeline-row-id]")?.getAttribute("data-timeline-row-id") ===
+        selection.activeRowId
+      ) {
+        next = container.ownerDocument.createRange();
+        next.selectNode(marker);
+      }
+    }
     if (selected && selected !== next && zoned.has(selected)) {
       if (foldsHiding(selected, container).length === 0) inactive.add(selected);
     }
