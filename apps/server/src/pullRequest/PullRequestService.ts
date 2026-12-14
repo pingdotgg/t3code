@@ -4825,8 +4825,8 @@ export const make = Effect.gen(function* () {
     <I extends PullRequestRef, Args extends ReadonlyArray<unknown>, A, E>(
       read: (input: I, ...args: Args) => Effect.Effect<A, E>,
     ) =>
-    (input: I, ...args: Args) =>
-      Effect.gen(function* () {
+    (input: I, ...args: Args) => {
+      const resolved = Effect.gen(function* () {
         const ref = yield* canonicalRef(input);
         const credential = yield* routingCredential;
         return yield* read(
@@ -4836,6 +4836,11 @@ export const make = Effect.gen(function* () {
           ...args,
         );
       });
+      // Naming the reference and reading it each look the project up; one read needs it once.
+      return Effect.flatMap(sharedProjectReads, (shared) =>
+        shared?.open === true ? resolved : withSharedProjectReads(resolved),
+      );
+    };
 
   // Cache small filename lists even when patches exceed limits, avoiding diff refetches on file expansion.
   const diffFiles = (() => {

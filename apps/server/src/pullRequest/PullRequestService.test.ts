@@ -1358,6 +1358,8 @@ it.effect("routes a hosted reference to another repository through a project on 
     assert.strictEqual(summary.number, 7);
     assert.deepStrictEqual(seen, [{ cwd: "/web", repository: "acme/api", host: "github.com" }]);
 
+    // One read of the project and one of the host's projects, however often the read names them.
+    assert.strictEqual(projectReads, 2);
     // A sync sweep resolves the project once for all of its references, then reads fresh again.
     const readsPerReference = projectReads;
     const read = (number: number) =>
@@ -1365,9 +1367,7 @@ it.effect("routes a hosted reference to another repository through a project on 
         { projectId: "frontend" as ProjectId, host: "github.com", repository: "acme/api", number },
         { recoverTransientFailure: false },
       );
-    assert.isAbove(readsPerReference, 2);
     yield* service.withSharedProjectReads(Effect.all([read(8), read(9), read(10)]));
-    // One read of the project and one of the host's projects, for all three references.
     assert.strictEqual(projectReads, readsPerReference + 2);
     yield* read(11);
     assert.strictEqual(projectReads, readsPerReference * 2 + 2);

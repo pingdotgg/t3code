@@ -555,7 +555,16 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
     const reading = yield* Effect.cached(
       Effect.forkIn(observeOrigin(request(tag, strictInput)), scope),
     );
-    const source = Effect.flatMap(reading, Fiber.join);
+    // A request that may be answered from what the origin holds still gives up on the strict read
+    // at the deadline, so that answer is not kept waiting behind it.
+    const mayServeHeld =
+      input.allowStale !== false &&
+      (tag === WS_METHODS.pullRequestsSummary || tag === WS_METHODS.pullRequestsDetail);
+    const source = mayServeHeld
+      ? yield* Effect.cached(
+          observeOrigin(request(tag, strictInput).pipe(readTimeout(origin.target.environmentId))),
+        )
+      : Effect.flatMap(reading, Fiber.join);
     const sourceEntry = entries.get(origin.target.environmentId);
     const routed = routedRequest(tag, strictInput, source);
     return yield* (
@@ -568,10 +577,7 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
     ).pipe(
       Effect.ensuring(Scope.close(scope, Exit.void)),
       Effect.catch((error) =>
-        input.allowStale !== false &&
-        (tag === WS_METHODS.pullRequestsSummary || tag === WS_METHODS.pullRequestsDetail)
-          ? observeOrigin(request(tag, input))
-          : Effect.fail(error),
+        mayServeHeld ? observeOrigin(request(tag, input)) : Effect.fail(error),
       ),
     );
   });

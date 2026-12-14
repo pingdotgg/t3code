@@ -485,6 +485,42 @@ it.effect.each([
     }),
 );
 
+it.effect(
+  "with two environments, a read that may be served from what the origin holds gets that at the deadline",
+  () =>
+    Effect.gen(function* () {
+      const held = { projectId: ProjectId.make("project-1"), number: 7, title: "held" };
+      const origin = {
+        [WS_METHODS.pullRequestsRouting]: () =>
+          Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" })),
+        // The server answers a strict read from the host and any other from what it holds.
+        [WS_METHODS.pullRequestsDetail]: (input: { readonly allowStale?: boolean }) =>
+          input.allowStale === false
+            ? Effect.succeed({ ...held, title: "fresh" }).pipe(Effect.delay("80 seconds"))
+            : Effect.succeed(held),
+      } as unknown as WsRpcProtocolClient;
+      const other = {
+        [WS_METHODS.pullRequestsRoutingIdentity]: () => Effect.succeed(null),
+      } as unknown as WsRpcProtocolClient;
+      const { environmentRegistry, supervisor } = yield* makeTestRuntime(origin, other);
+      // Mobile clients send no allowStale.
+      const reading = yield* createPullRequestRouter()(WS_METHODS.pullRequestsDetail, {
+        projectId: held.projectId,
+        repository: "acme/web",
+        number: 7,
+      }).pipe(
+        Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(PullRequestRoutingPermissions, trustedRouting),
+        Effect.exit,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("31 seconds");
+
+      expect(reading.pollUnsafe()).toEqual(Exit.succeed(Exit.succeed(held)));
+    }),
+);
+
 it.effect.each([
   "default",
   "origin-off",
