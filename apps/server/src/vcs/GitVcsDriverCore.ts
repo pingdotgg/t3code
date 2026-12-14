@@ -2038,25 +2038,49 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
+  const parseCurrentUpstreamRef = (line: string, spec: string) => {
+    const upstreamRef = trimAsciiWhitespace(line).replace(/^refs\/(?:remotes|heads)\//, "");
+    return upstreamRef.length === 0 || upstreamRef === spec ? null : upstreamRef;
+  };
+
   // `--abbrev-ref` prints `remotes/origin/<name>` when a local `origin/<name>` branch exists.
   const readCurrentUpstreamRef = Effect.fn("readCurrentUpstreamRef")(function* (
     cwd: string,
     branch?: string,
   ) {
     const spec = `${branch ?? ""}@{upstream}`;
-    const upstreamRef = yield* runGitStdout(
+    return yield* runGitStdout(
       "GitVcsDriver.resolveCurrentUpstream",
       cwd,
       ["rev-parse", "--symbolic-full-name", spec],
       true,
-    ).pipe(
-      Effect.map((stdout) => trimAsciiWhitespace(stdout).replace(/^refs\/(?:remotes|heads)\//, "")),
-    );
+    ).pipe(Effect.map((stdout) => parseCurrentUpstreamRef(stdout, spec)));
+  });
 
-    if (upstreamRef.length === 0 || upstreamRef === spec) {
-      return null;
-    }
-    return upstreamRef;
+  // Remote status must see `origin/HEAD` as it is now, so it reads it in the spawn that resolves
+  // the upstream instead of the default branch cache. Git stops at the first argument it cannot
+  // resolve, so `originDefault` is only known (a name or null) once the upstream resolved.
+  const readCurrentUpstreamRefAndOriginDefault = Effect.fn(
+    "readCurrentUpstreamRefAndOriginDefault",
+  )(function* (cwd: string, branch?: string) {
+    const spec = `${branch ?? ""}@{upstream}`;
+    const result = yield* executeGit(
+      "GitVcsDriver.resolveCurrentUpstream",
+      cwd,
+      ["rev-parse", "--symbolic-full-name", spec, "refs/remotes/origin/HEAD"],
+      { allowNonZeroExit: true },
+    );
+    const [upstreamLine = "", originHeadLine = ""] = result.stdout.split("\n", 2);
+    const upstreamRef = parseCurrentUpstreamRef(upstreamLine, spec);
+    return {
+      upstreamRef,
+      originDefault:
+        upstreamRef === null
+          ? undefined
+          : result.exitCode === 0
+            ? parseDefaultBranchFromRemoteHeadRef(originHeadLine, "origin")
+            : null,
+    };
   });
 
   const resolveCurrentUpstream = Effect.fn("resolveCurrentUpstream")(function* (
@@ -3080,8 +3104,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   const resolvePrimaryDefaultBranchName = Effect.fn("GitVcsDriver.resolvePrimaryDefaultBranchName")(
-    function* (cwd: string, gitDirArgs: ReadonlyArray<string> = []) {
-      const originDefault = yield* resolveDefaultBranchName(cwd, "origin", gitDirArgs);
+    function* (
+      cwd: string,
+      gitDirArgs: ReadonlyArray<string> = [],
+      knownOriginDefault?: string | null,
+    ) {
+      const originDefault =
+        knownOriginDefault === undefined
+          ? yield* resolveDefaultBranchName(cwd, "origin", gitDirArgs)
+          : knownOriginDefault;
       if (originDefault !== null) return originDefault;
       const remoteNames = yield* listRemoteNames(cwd, gitDirArgs);
       const [firstRemote] = remoteNames;
@@ -3715,8 +3746,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // branch's upstream or divergence. `<branch>@{upstream}` rejects a full ref.
     const statusBranch = headRef.startsWith("refs/heads/") && branch ? branch : undefined;
     // `%(upstream:remotename)` is empty exactly when `@{upstream}` does not resolve.
-    const currentUpstreamRef =
-      upstreamRemoteName === "" ? null : yield* readCurrentUpstreamRef(cwd, statusBranch);
+    const { upstreamRef: currentUpstreamRef, originDefault } =
+      upstreamRemoteName === ""
+        ? { upstreamRef: null, originDefault: undefined }
+        : yield* readCurrentUpstreamRefAndOriginDefault(cwd, statusBranch);
     let upstreamRef = currentUpstreamRef;
     // Trimming a remote that starts with Unicode whitespace can leave a leading slash.
     if (currentUpstreamRef?.startsWith("/")) {
@@ -3765,7 +3798,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     const hasPrimaryRemote = yield* hasAnyRemote(cwd);
-    const defaultBranch = hasPrimaryRemote ? yield* resolvePrimaryDefaultBranchName(cwd) : null;
+    const defaultBranch = hasPrimaryRemote
+      ? yield* resolvePrimaryDefaultBranchName(cwd, [], originDefault)
+      : null;
     const isDefaultBranch =
       branch !== null &&
       (branch === defaultBranch ||
