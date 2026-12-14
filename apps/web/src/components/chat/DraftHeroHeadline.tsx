@@ -19,6 +19,7 @@ import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
@@ -74,12 +75,14 @@ interface DraftHeroHeadlineProps {
   readonly draftId: DraftId | null;
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectTitle: string | null;
+  readonly focusComposer: () => void;
 }
 
 export function DraftHeroHeadline({
   draftId,
   activeProjectRef,
   activeProjectTitle,
+  focusComposer,
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const projects = useProjects();
@@ -159,7 +162,10 @@ export function DraftHeroHeadline({
       ? `${session.environmentId}:${session.projectId}:${session.logicalProjectKey}`
       : null;
   };
-  const selectProject = (project: (typeof projects)[number]) => {
+  const selectProject = (
+    project: (typeof projects)[number],
+    options?: { readonly focusComposer?: boolean },
+  ) => {
     if (!draftId) {
       return;
     }
@@ -167,7 +173,10 @@ export function DraftHeroHeadline({
     if (!moveDraftToProject(draftId, project)) {
       const projectRef = scopeProjectRef(project.environmentId, project.id);
       const group = useComposerDraftStore.getState().getDraftSession(draftId)?.group;
-      return group ? openProjectDraft(projectRef, { group }) : openProjectDraft(projectRef);
+      return openProjectDraft(projectRef, {
+        ...(group ? { group } : {}),
+        ...(options?.focusComposer ? { focusComposer: true } : {}),
+      });
     }
   };
   const startScratch = async (): Promise<boolean> => {
@@ -200,6 +209,7 @@ export function DraftHeroHeadline({
       scratchWorkspaceRootFor={scratchWorkspaceRootFor}
       onSelectProject={selectProject}
       onOpenAddProject={openAddProject}
+      onFocusComposer={focusComposer}
     />
   ) : (
     <button
@@ -295,6 +305,7 @@ function DraftHeroProjectPicker({
   scratchWorkspaceRootFor,
   onSelectProject,
   onOpenAddProject,
+  onFocusComposer,
 }: {
   readonly pickableGroups: readonly SidebarProjectSnapshot[];
   readonly activeProjectRef: ScopedProjectRef | null;
@@ -306,10 +317,16 @@ function DraftHeroProjectPicker({
   readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly scratchWorkspaceRootFor: (environmentId: EnvironmentId) => string | null;
-  readonly onSelectProject: (project: SidebarProjectPickerEntry["targetProject"]) => void;
+  readonly onSelectProject: (
+    project: SidebarProjectPickerEntry["targetProject"],
+    options?: { readonly focusComposer?: boolean },
+  ) => void;
   readonly onOpenAddProject: () => void;
+  readonly onFocusComposer: () => void;
 }) {
   const gt = useGT();
+  const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
+  const pendingCloseFocusRef = useRef<"default" | "composer" | "none">("default");
   const triggerLabel = isScratchDraft
     ? gt`No project`
     : (resolvedProjectTitle ?? gt`Choose a project`);
@@ -371,19 +388,24 @@ function DraftHeroProjectPicker({
     ? shortcutLabelForCommand(keybindings, "thread.pin")
     : null;
 
-  const commitSelection = (key: string) => {
+  const commitSelection = (key: string, options?: { readonly focusComposer?: boolean }) => {
     setPickerOpen(false);
     setPickerQuery("");
     combobox.clearHighlight();
     if (key === ADD_PROJECT_VALUE) {
+      pendingCloseFocusRef.current = "none";
       onOpenAddProject();
       return;
+    }
+    const shouldFocusComposer = options?.focusComposer ?? !isCoarsePointer;
+    if (shouldFocusComposer) {
+      pendingCloseFocusRef.current = "composer";
     }
     const entry = projectEntryByKey.get(key);
     if (!entry || key === activeProjectKey) {
       return;
     }
-    onSelectProject(entry.targetProject);
+    onSelectProject(entry.targetProject, { focusComposer: shouldFocusComposer });
   };
 
   const listExtraData = {
@@ -405,9 +427,14 @@ function DraftHeroProjectPicker({
       onItemHighlighted={(key, eventDetails) => {
         combobox.onItemHighlighted(pickerOpen, key, eventDetails);
       }}
-      onOpenChange={(open) => {
+      onOpenChange={(open, eventDetails) => {
+        if (open) {
+          pendingCloseFocusRef.current = "default";
+          setPopupMounted(true);
+        } else if (eventDetails.reason === "outside-press" || eventDetails.reason === "focus-out") {
+          pendingCloseFocusRef.current = "none";
+        }
         setPickerOpen(open);
-        if (open) setPopupMounted(true);
         setPickerQuery("");
         if (!open) combobox.clearHighlight();
       }}
@@ -443,6 +470,18 @@ function DraftHeroProjectPicker({
       <ComboboxPopup
         align="center"
         className="w-72 overflow-hidden"
+        finalFocus={(closeType) => {
+          const closeFocus = pendingCloseFocusRef.current;
+          pendingCloseFocusRef.current = "default";
+          if (closeFocus === "composer") {
+            onFocusComposer();
+            return false;
+          }
+          if (closeFocus === "none") {
+            return false;
+          }
+          return closeType === "keyboard";
+        }}
         render={<TooltipScrollDismissArea holdPositionOnExit />}
       >
         <ComboboxSearchInput
@@ -451,8 +490,27 @@ function DraftHeroProjectPicker({
           value={pickerQuery}
           onChange={(event) => setPickerQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
+              return;
+            }
             const highlighted = combobox.getHighlightedKey();
+            if (
+              event.key === "Tab" &&
+              !event.shiftKey &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey
+            ) {
+              if (highlighted !== null && filteredKeys.includes(highlighted)) {
+                (
+                  event as typeof event & { preventBaseUIHandler?: () => void }
+                ).preventBaseUIHandler?.();
+                event.preventDefault();
+                event.stopPropagation();
+                commitSelection(highlighted, { focusComposer: true });
+              }
+              return;
+            }
             const group = highlighted ? projectEntryByKey.get(highlighted)?.group : undefined;
             if (group && canPinProjectGroup(group) && isProjectPinShortcut(event, keybindings)) {
               event.preventDefault();

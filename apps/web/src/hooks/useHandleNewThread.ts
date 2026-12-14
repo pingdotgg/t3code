@@ -21,6 +21,7 @@ import {
 } from "../composerDraftStore";
 import { newDraftId, newThreadId } from "../lib/utils";
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
+import { requestComposerFocusOnThreadOpen } from "../components/chat/useFocusComposerOnThreadOpen";
 import {
   deriveLogicalProjectKeyFromSettings,
   getProjectOrderKey,
@@ -114,6 +115,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
+      /** Focus the destination composer even on coarse-pointer devices (e.g. hardware keyboard Tab). */
+      focusComposer?: boolean;
       /**
        * Opens the project's draft for this thread group, which joins the group when sent. It is
        * never the project's ordinary draft, and an ordinary call never opens or changes it.
@@ -368,6 +371,11 @@ export function createNewThreadHandler(router: AnyRouter) {
         ) {
           return opened;
         }
+        if (options?.focusComposer) {
+          requestComposerFocusOnThreadOpen(
+            scopeThreadRef(projectRef.environmentId, emptyStoredDraftThread.threadId),
+          );
+        }
         await router.navigate({
           to: "/draft/$draftId",
           params: { draftId: emptyStoredDraftThread.draftId },
@@ -435,6 +443,9 @@ export function createNewThreadHandler(router: AnyRouter) {
       }
       seedPrompt(draftId);
       defaultEnvMode?.applyProjectFile(draftId);
+      if (options?.focusComposer) {
+        requestComposerFocusOnThreadOpen(scopeThreadRef(projectRef.environmentId, threadId));
+      }
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },
