@@ -33,6 +33,8 @@ vi.mock(import("~/state/server"), async (original) => {
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+shift+]", command: "thread.next" },
+    { key: "mod+f", command: "preview.find", when: "previewFocus" },
+    { key: "mod+f", command: "chat.find", when: "!previewFocus" },
   ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
@@ -160,7 +162,7 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("}"));
   });
 
-  it("forwards app shortcuts from a focused HTML render inside a thread pop-out", async () => {
+  it("forwards Ctrl+F from a focused HTML render inside a thread pop-out", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><p>Ready</p><script>
       addEventListener("message", (event) => {
@@ -216,17 +218,18 @@ describe("HtmlRenderDocument", () => {
       });
     }
     await vi.waitFor(() => expect(popoutWindow.document.activeElement).toBe(renderFrame));
+    // Ctrl (2); as by default, mod+f is bound to both chat.find and preview.find.
     for (const type of ["rawKeyDown", "keyUp"] as const) {
       await cdp().send("Input.dispatchKeyEvent", {
         type,
-        modifiers: 10,
-        key: "}",
-        code: "BracketRight",
-        windowsVirtualKeyCode: 221,
+        modifiers: 2,
+        key: "f",
+        code: "KeyF",
+        windowsVirtualKeyCode: 70,
       });
     }
 
-    await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("}"));
+    await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("f"));
   });
 
   it("opens the visible image beneath opacity-zero stacked images", async () => {
