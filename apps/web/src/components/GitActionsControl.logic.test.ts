@@ -1,8 +1,9 @@
-import { type VcsStatusResult } from "@t3tools/contracts";
+import { GitCommandError, GitManagerError, type VcsStatusResult } from "@t3tools/contracts";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import { assert, describe, it } from "vite-plus/test";
 import {
   buildMenuItems,
+  gitActionErrorMessage,
   requiresDefaultBranchConfirmation,
   resolveChangesTotals,
   resolveLiveThreadBranchUpdate,
@@ -223,5 +224,31 @@ describe("resolveChangesTotals", () => {
       ),
       { insertions: 7, deletions: 2, baseRef: null, breakdown: null },
     );
+  });
+});
+
+describe("gitActionErrorMessage", () => {
+  it("shows a Git failure's detail without the internal operation and folder", () => {
+    const error = new GitCommandError({
+      operation: "GitVcsDriver.pullCurrentBranch.pull",
+      command: "git",
+      cwd: "/Users/me/code/demo",
+      reason: "remote_unreachable",
+      detail: "Git command exited with a non-zero status.",
+    });
+    assert.equal(
+      gitActionErrorMessage(error),
+      "Git command exited with a non-zero status. (remote_unreachable)",
+    );
+  });
+
+  it("keeps other errors' messages", () => {
+    const error = new GitManagerError({
+      operation: "runStackedAction",
+      cwd: "/Users/me/code/demo",
+      detail: "Nothing to commit.",
+    });
+    assert.equal(gitActionErrorMessage(error), error.message);
+    assert.equal(gitActionErrorMessage("boom"), "An error occurred.");
   });
 });
