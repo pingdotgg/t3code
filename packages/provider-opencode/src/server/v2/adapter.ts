@@ -20,6 +20,7 @@ import { Mcp } from "@opencode/schema/mcp";
 import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   isOrchestrationV2WorkActive,
+  isDelegatedAppThread,
   parseGoalCommand,
   type ChatAttachment,
   type OrchestrationV2AppThread,
@@ -66,8 +67,14 @@ import * as Stream from "effect/Stream";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  makeLatestPromptSampler,
+  offerablePromptSuggestion,
+  PROMPT_SUGGESTION_INSTRUCTION,
+} from "@t3tools/provider-core/server/promptSuggestion";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
+import * as OpenCode2TextGeneration from "./textGeneration.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -246,6 +253,11 @@ interface TurnOwner {
 
 interface ActiveTurn {
   readonly input: TurnOwner;
+  /** The user's prompt, when completing this turn should predict their next one. */
+  readonly suggestionSource: Pick<
+    ProviderAdapter.ProviderAdapterV2TurnInput,
+    "message" | "inlineContextLength" | "appThread"
+  > | null;
   providerTurn: OrchestrationV2ProviderTurn;
   readonly texts: Map<string, OpenBlock>;
   /** The last assistant text this turn completed. */
@@ -1851,9 +1863,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const makeTurn = (
       owner: TurnOwner,
       providerTurn: OrchestrationV2ProviderTurn,
-      options: { readonly scope: string; readonly awaitingStart: boolean },
+      options: {
+        readonly scope: string;
+        readonly awaitingStart: boolean;
+        readonly suggestionSource?: ActiveTurn["suggestionSource"];
+      },
     ): ActiveTurn => ({
       input: owner,
+      suggestionSource: options.suggestionSource ?? null,
       providerTurn,
       texts: new Map(),
       answer: undefined,
@@ -2596,6 +2613,48 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
     });
 
+    const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+    // OpenCode has no native prediction, so a throwaway fork answers one prompt. Ask rules
+    // keep the turn's tools, and so its prompt cache, while every request is rejected; saved
+    // project approvals skip the ask, so the fork also stops at its first tool call.
+    const samplePromptSuggestion = Effect.fn("OpenCode2Adapter.samplePromptSuggestion")(function* (
+      sessionId: string,
+      runId: RunId,
+      source: NonNullable<ActiveTurn["suggestionSource"]>,
+    ) {
+      if (!(yield* promptSuggestionsEnabled)) return;
+      const fork = Effect.gen(function* () {
+        const forked = yield* client.session.fork({ sessionID: Session.ID.make(sessionId) });
+        yield* Effect.addFinalizer(() =>
+          client.session
+            .remove({ sessionID: forked.id })
+            .pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true })),
+        );
+        yield* client.session.update({
+          sessionID: forked.id,
+          permissions: OpenCode2TextGeneration.GENERATION_PERMISSIONS,
+        });
+        return forked.id;
+      });
+      const reply = yield* OpenCode2TextGeneration.promptOnce(connection, fork, {
+        text: PROMPT_SUGGESTION_INSTRUCTION,
+        stopOnToolCall: true,
+      });
+      const text = reply._tag === "text" ? offerablePromptSuggestion(source, reply.text) : null;
+      if (text === null) return;
+      yield* emit({
+        type: "prompt_suggestion.updated",
+        driver,
+        threadId: source.appThread.id,
+        runId,
+        text,
+      });
+    }, Effect.scoped);
+    const runPromptSampler = makeLatestPromptSampler(
+      sessionScope,
+      "orchestration-v2.opencode-prompt-suggestion-failed",
+    );
+
     const finishTurn = Effect.fnUntraced(function* (
       state: ThreadState,
       terminal: TurnTerminal,
@@ -2746,6 +2805,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
           : { ...base, status: terminal.status, failure: null },
       );
+      if (
+        terminal.status === "completed" &&
+        turn.suggestionSource !== null &&
+        turn.input.runId !== null
+      ) {
+        yield* runPromptSampler(
+          turn.input.threadId,
+          samplePromptSuggestion(state.sessionId, turn.input.runId, turn.suggestionSource),
+        );
+      }
       // Cold servers list models lazily; refresh unknown windows off-stream for the next turn.
       if (window === undefined && !waitedForModels && threadDisposition === "reusable") {
         yield* startModelRefresh(directory);
@@ -4948,7 +5017,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         startedAt,
         completedAt: null,
       };
-      const turn = makeTurn(turnInput, providerTurn, { scope: "", awaitingStart });
+      const turn = makeTurn(turnInput, providerTurn, {
+        scope: "",
+        awaitingStart,
+        // Commands such as /compact and /goal are not conversation the user continues.
+        suggestionSource:
+          isContinuation(turnInput) ||
+          isDelegatedAppThread(turnInput.appThread) ||
+          turnInput.message.text.trim().startsWith("/")
+            ? null
+            : turnInput,
+      });
       if (streamFailure !== undefined) {
         return yield* new ProviderAdapter.ProviderAdapterEventStreamError({
           driver,

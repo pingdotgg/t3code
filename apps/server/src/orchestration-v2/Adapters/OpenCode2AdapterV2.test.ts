@@ -25,6 +25,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import {
   OPENCODE_2_STILL_STOPPING,
   OPENCODE_PROVIDER,
@@ -457,6 +458,7 @@ const nativeGoal = (status: "active" | "paused" | "complete") => ({
 
 type ReplayOpts = Parameters<typeof openCode2ReplayAdapter>[1];
 type ResumedOpts = ReplayOpts & {
+  readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly version?: "2.2.1" | "2.2.5" | "2.2.6";
   readonly shellRecovery?: ReadonlyArray<ProviderReplayEntry>;
   readonly lastRunOrdinal?: number;
@@ -467,7 +469,7 @@ type ResumedOpts = ReplayOpts & {
 
 const openHarness = Effect.fn("openHarness")(function* (
   entries: ReadonlyArray<ProviderReplayEntry>,
-  opts?: ReplayOpts,
+  opts?: ReplayOpts & { readonly promptSuggestions?: Effect.Effect<boolean> },
 ) {
   const adapter = yield* openCode2ReplayAdapter(entries, opts);
   return yield* AdapterHarness.open(adapter, {
@@ -475,6 +477,7 @@ const openHarness = Effect.fn("openHarness")(function* (
     providerSessionId,
     modelSelection: bigPickle,
     runtimePolicy: policy(),
+    ...(opts?.promptSuggestions === undefined ? {} : { promptSuggestions: opts.promptSuggestions }),
   });
 });
 
@@ -3226,6 +3229,41 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         harness.eventsOf("provider_session.updated").map((e) => e.providerSession.status),
         ["running", "ready"],
       );
+    }),
+  );
+
+  it.effect("predicts the next prompt in a throwaway fork whose tool requests it rejects", () =>
+    Effect.gen(function* () {
+      const FORK = "ses_suggest00000000000000000";
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execOk(),
+          out("event.subscribe"),
+          ...reqData("session.fork", { sessionID: SESSION }, sessionInfo({ id: FORK })),
+          ...req("session.update", { sessionID: FORK, permissions: [rule("*", "*", "ask")] }),
+          ...promptSeq(PROMPT_SUGGESTION_INSTRUCTION, undefined, FORK),
+          ev("permission.asked", { ...shellAsk, sessionID: FORK }),
+          ...req("permission.reply", {
+            sessionID: FORK,
+            requestID: shellAsk.id,
+            decision: "reject",
+            message: "<any>",
+          }),
+          textEnded("msg_suggest", "  add tests for subtract\n", FORK),
+          execOk(FORK),
+          ...req("session.remove", { sessionID: FORK }),
+        ],
+        { promptSuggestions: Effect.succeed(true) },
+      );
+      const { turn } = yield* thread.turn("Add a subtract function.");
+      assert.deepEqual(yield* harness.awaitEventOf("prompt_suggestion.updated"), {
+        type: "prompt_suggestion.updated",
+        driver: OPENCODE_PROVIDER,
+        threadId,
+        runId: turn.runId,
+        text: "add tests for subtract",
+      });
     }),
   );
 
