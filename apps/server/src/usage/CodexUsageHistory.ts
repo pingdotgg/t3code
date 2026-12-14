@@ -53,7 +53,6 @@ const make = Effect.gen(function* () {
 
     // The first running event for this attempt precedes any steering changes
     // to the selection. A missing selection there must not fall through to a later event.
-    // Scan each matched thread stream once instead of running a correlated subquery per turn.
     const rows = yield* sql<{
       readonly native_thread_id: string | null;
       readonly native_turn_id: string;
