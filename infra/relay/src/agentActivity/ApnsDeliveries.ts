@@ -1,4 +1,5 @@
 import type {
+  RelayAgentActivityAggregateRow,
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
   RelayAgentAwarenessPreferences,
@@ -23,6 +24,7 @@ import * as Stream from "effect/Stream";
 
 import {
   isExpiredAgentActivityState,
+  MAX_ACTIVITY_ROWS,
   notificationForActivity,
   sanitizeAgentActivityAggregateState,
   sanitizeApnsNotificationPayload,
@@ -50,8 +52,10 @@ import {
   alertForAttentionTransition,
   alertForNewlyTerminal,
   alertForTerminalAggregate,
+  attentionTransitionRows,
   rowPhasesChanged,
   shouldAlertForActivity,
+  terminalTransitionRows,
 } from "./agentActivityAlerts.ts";
 const MIN_LIVE_ACTIVITY_UPDATE_INTERVAL_MS = 15_000;
 const FRESHLY_ARMED_GRACE_MS = 2 * 60 * 1_000;
@@ -141,6 +145,10 @@ function parseAggregate(value: string | null): RelayAgentActivityAggregateState 
     return null;
   }
   return Option.getOrNull(decodeRelayAgentActivityAggregateStateJson(value));
+}
+
+function threadKey(row: { readonly environmentId: string; readonly threadId: string }): string {
+  return `${row.environmentId}\u0000${row.threadId}`;
 }
 
 function parsePreferences(value: string): RelayAgentAwarenessPreferences | null {
@@ -566,23 +574,21 @@ const make = Effect.gen(function* () {
       );
   });
 
-  // Returns the card to send for a queued job, or null when the job is stale.
+  // Returns the card to send for a queued job and the baseline to save for it,
+  // or null when the job is stale.
   const currentCardForJob = Effect.fnUntraced(function* (input: {
-    readonly userId: string;
+    readonly target: LiveActivities.TargetRow;
     readonly aggregate: RelayAgentActivityAggregateState;
     readonly carriesAlert: boolean;
     readonly nowMs: number;
   }) {
-    return yield* activityRows.listForUser({ userId: input.userId }).pipe(
+    return yield* activityRows.listForUser({ userId: input.target.user_id }).pipe(
       Effect.map((currentStates) => {
         const currentByThread = new Map(
-          currentStates.map((current) => [
-            `${current.environmentId}\u0000${current.threadId}`,
-            current,
-          ]),
+          currentStates.map((current) => [threadKey(current), current]),
         );
         const rowsAreCurrent = input.aggregate.activities.every((row) => {
-          const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
+          const current = currentByThread.get(threadKey(row));
           return (
             current !== undefined &&
             current.phase === row.phase &&
@@ -590,24 +596,60 @@ const make = Effect.gen(function* () {
           );
         });
         if (!rowsAreCurrent) return null;
-        if (input.aggregate.activeCount > 0) return input.aggregate;
+        const unchanged = { card: input.aggregate, baseline: input.aggregate };
+        if (input.aggregate.activeCount > 0) return unchanged;
         const current = makeAggregateState({
           activeStates: currentStates,
           terminalState: null,
           nowMs: input.nowMs,
         });
-        if (!current || current.activeCount === 0) return input.aggregate;
+        if (!current || current.activeCount === 0) return unchanged;
         // Jobs can be consumed out of order. A Done card queued before another thread
-        // started must not claim that nothing is active. Its alert still has to ring,
-        // so it goes out with the current count and the active thread's job lists the rest.
-        return input.carriesAlert
-          ? { ...input.aggregate, subtitle: current.subtitle, activeCount: current.activeCount }
-          : null;
+        // started must not replace that thread's card, but its alert still has to ring.
+        if (!input.carriesAlert) return null;
+        const preferences = parsePreferences(input.target.preferences_json);
+        const previousAggregate = parseAggregate(input.target.last_aggregate_json);
+        // The rows that ring keep a slot, or a card without them would ring them again.
+        const alertRows = terminalTransitionRows({
+          previousAggregate,
+          nextAggregate: input.aggregate,
+          preferences,
+          nowMs: input.nowMs,
+          includeUnobserved: true,
+        }).slice(0, MAX_ACTIVITY_ROWS - 1);
+        const alertKeys = new Set(alertRows.map(threadKey));
+        const otherRows = current.activities.filter((row) => !alertKeys.has(threadKey(row)));
+        const isFinished = (row: RelayAgentActivityAggregateRow) =>
+          row.phase === "completed" || row.phase === "failed";
+        const card = {
+          ...current,
+          activities: [
+            ...otherRows
+              .filter((row) => !isFinished(row))
+              .slice(0, MAX_ACTIVITY_ROWS - alertRows.length),
+            ...alertRows,
+            ...otherRows.filter(isFinished),
+          ].slice(0, MAX_ACTIVITY_ROWS),
+        };
+        // This send rings the completion only. A thread that started waiting since the
+        // last delivery stays out of the baseline so its own job still rings for it.
+        const unrung = new Set(
+          attentionTransitionRows({ previousAggregate, nextAggregate: card, preferences }).map(
+            threadKey,
+          ),
+        );
+        return {
+          card,
+          baseline: {
+            ...card,
+            activities: card.activities.filter((row) => !unrung.has(threadKey(row))),
+          },
+        };
       }),
       Effect.catchCause((cause) =>
         Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
           cause,
-          userId: input.userId,
+          userId: input.target.user_id,
         }).pipe(Effect.as(null)),
       ),
     );
@@ -724,16 +766,16 @@ const make = Effect.gen(function* () {
               includeUnobserved: true,
             }));
     }
-    const card =
+    const current =
       aggregate === null
         ? null
         : yield* currentCardForJob({
-            userId: input.target.user_id,
+            target: currentTarget,
             aggregate,
             carriesAlert: alert !== null,
             nowMs: now.epochMilliseconds,
           });
-    if (aggregate !== null && card === null) {
+    if (aggregate !== null && current === null) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
         apnsReason: "Stale agent activity state skipped.",
@@ -756,7 +798,7 @@ const make = Effect.gen(function* () {
     }
     const { epochSeconds, iso, request } = makeLiveActivityDeliveryRequest(
       apns,
-      { ...input, aggregate: card, alert } as SendLiveActivityDeliveryInput,
+      { ...input, aggregate: current?.card ?? null, alert } as SendLiveActivityDeliveryInput,
       now,
     );
     const result = yield* apns
@@ -777,7 +819,7 @@ const make = Effect.gen(function* () {
         userId: input.target.user_id,
         deviceId: input.target.device_id,
         kind: input.kind,
-        aggregate: card,
+        aggregate: current?.baseline ?? null,
         deliveredAt: iso,
       });
     } else if (isPermanentApnsTokenFailure(result)) {

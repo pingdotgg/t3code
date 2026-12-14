@@ -1000,7 +1000,11 @@ describe("ApnsDeliveries", () => {
       expect(sent).toMatchObject([
         {
           alert: { title: "Thread", body: "Done: Project" },
-          card: { activeCount: 1, subtitle: "Agent work in progress" },
+          card: {
+            activeCount: 1,
+            subtitle: "Agent work in progress",
+            activities: [{ phase: "waiting_for_approval" }, { phase: "completed" }],
+          },
         },
         {
           alert: { title: "Other", body: "Approval: Project" },
@@ -1008,7 +1012,7 @@ describe("ApnsDeliveries", () => {
         },
       ]);
       expect(sent.map(({ card }) => card.activities.map((row) => row.threadId))).toEqual([
-        ["thread"],
+        ["thread-other", "thread"],
         ["thread-other", "thread"],
       ]);
     }).pipe(
@@ -1018,6 +1022,41 @@ describe("ApnsDeliveries", () => {
           markedDeliveries,
           activityStates: [{ ...approval, threadTitle: "Other" }, done],
           currentTargets: devices,
+          config: signingConfig,
+          execute,
+        }),
+      ),
+    );
+  });
+
+  it.effect("a late Done card keeps the row it rings for when the card is full", () => {
+    const { sent, execute } = sentCards();
+    const markedDeliveries: Array<
+      Parameters<LiveActivities.LiveActivities["Service"]["markDelivery"]>[0]
+    > = [];
+    const working = Array.from({ length: 5 }, (_, index) => ({
+      ...other("running", "1970-01-01T03:00:20.000Z"),
+      threadId: `thread-${index}` as RelayAgentActivityState["threadId"],
+    }));
+
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("1970-01-01T03:00:30.000Z"));
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      yield* deliveries.processSignedJob(
+        yield* signedUpdate({ jobId: "job-done", aggregate: doneCard }),
+      );
+
+      expect(sent).toMatchObject([{ alert: { body: "Done: Project" }, card: { activeCount: 5 } }]);
+      const shown = ["thread-0", "thread-1", "thread-2", "thread-3", "thread"];
+      expect(sent[0]?.card.activities.map((row) => row.threadId)).toEqual(shown);
+      expect(markedDeliveries[0]?.aggregate?.activities.map((row) => row.threadId)).toEqual(shown);
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          attempts: [],
+          markedDeliveries,
+          activityStates: [...working, done],
+          currentTargets: [{ ...target, last_aggregate_json: JSON.stringify(aggregate) }],
           config: signingConfig,
           execute,
         }),
