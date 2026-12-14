@@ -543,6 +543,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "pending",
   "exhausted",
   "usage limit response",
+  "project switches to Sticky during the request",
   "timeout, fallback rate limited",
   "not installed",
   "not installed, fallback disabled for project",
@@ -572,6 +573,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const refused = primaryState === "usage limit response";
+    const switchToSticky = primaryState === "project switches to Sticky during the request";
     const threadModelSelection = {
       instanceId: fallback,
       model: selection.model,
@@ -668,7 +670,16 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           generateThreadTitle: (input) =>
             Effect.gen(function* () {
               calls.push(input.modelSelection);
-              if (refused && instanceId === primary) {
+              if ((refused || switchToSticky) && instanceId === primary) {
+                if (switchToSticky) {
+                  yield* settings
+                    .updateSettings({
+                      projectSettingsOverrides: {
+                        [projectId]: { threadTitleFallbackMode: "sticky" },
+                      },
+                    })
+                    .pipe(Effect.orDie);
+                }
                 return yield* new TextGenerationError({
                   operation: "generateThreadTitle",
                   detail: "Usage limit reached.",
@@ -685,7 +696,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         }),
       };
     });
-    const service = yield* TextGeneration.make.pipe(
+    const [service, settings] = yield* Effect.all([
+      TextGeneration.make,
+      ServerSettings.ServerSettingsService,
+    ]).pipe(
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
@@ -694,6 +708,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
               Effect.succeed(instances.find((instance) => instance.instanceId === id)),
           }),
           ServerSettings.layerTest({
+            threadTitleFallbackMode: "inheritByProvider",
             providerInstances: {
               [fallback]: {
                 driver: ProviderDriverKind.make("claudeAgent"),
@@ -728,6 +743,12 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     };
     const title = (fallbackModelSelection?: ModelSelection) =>
       service.generateThreadTitle({ ...input, linkedContext: "", fallbackModelSelection });
+    if (switchToSticky) {
+      const error = yield* Effect.flip(title(threadModelSelection));
+      expect(error.detail).toBe("Usage limit reached.");
+      expect(calls).toEqual([selection]);
+      return;
+    }
     if (primaryState === "timeout, fallback rate limited") {
       const error = yield* Effect.flip(title(threadModelSelection));
       expect(error.detail).toContain("HTTP 429");

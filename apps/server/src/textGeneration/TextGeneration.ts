@@ -12,6 +12,7 @@ import {
   type ServerProvider,
   TextGenerationError,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
@@ -245,7 +246,7 @@ export const make = Effect.gen(function* () {
         const linkedContext = input.linkedContext ?? (yield* links);
         return yield* service.generateThreadTitle({ ...input, linkedContext, modelSelection });
       });
-      const { modelSelection, projectId } = input;
+      const { modelSelection, projectId = null } = input;
       const operation = "generateThreadTitle";
       const primary = generate(operation, modelSelection, projectId, invoke);
       if (
@@ -262,7 +263,9 @@ export const make = Effect.gen(function* () {
         Effect.mapError(() => result.failure),
       );
       if (
-        !resolveProjectProviderInstanceEnabled(settings, projectId ?? null, fallback.instanceId)
+        resolveProjectSettings(settings, projectId).settings.threadTitleFallbackMode !==
+          "inheritByProvider" ||
+        !resolveProjectProviderInstanceEnabled(settings, projectId, fallback.instanceId)
       ) {
         return yield* result.failure;
       }
