@@ -40,6 +40,7 @@ import {
 import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import type { PdfViewState } from "./PdfViewer";
+import { createPositionMemory } from "./previewPosition";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
@@ -194,6 +195,7 @@ export function BrowserDocumentFrame(props: {
     <FileDocument
       key={props.documentId ?? key}
       documentKey={key}
+      documentId={props.documentId}
       src={props.src}
       title={props.title}
     />
@@ -218,6 +220,8 @@ const showRevision =
 
 // A page whose load never fires (a stalled subresource) must not pin the previous revision.
 const FILE_DOCUMENT_SWAP_TIMEOUT_MS = 5_000;
+
+const savedScrolls = createPositionMemory<FilePreviewScroll>();
 
 const popoutPosters = new WeakMap<Window, (target: Window, message: unknown) => void>();
 
@@ -249,6 +253,7 @@ function postMessageFrom(view: Window, target: Window, message: unknown) {
 // painted, so no blank frame shows and the reader keeps their place.
 function FileDocument(props: {
   readonly documentKey: string;
+  readonly documentId: string | undefined;
   readonly src: string;
   readonly title: string;
 }) {
@@ -269,7 +274,10 @@ function FileDocument(props: {
   const nextFrame = useRef<HTMLIFrameElement>(null);
   // The page reports its scroll position (see FILE_PREVIEW_SCROLL_SCRIPT); the next revision
   // scrolls there before it is uncovered.
-  const scroll = useRef<FilePreviewScroll | null>(null);
+  const [saved] = useState(() => savedScrolls.get(props.documentId ?? null) ?? null);
+  const scroll = useRef(saved);
+  // A remount (such as returning to the thread) reopens the page where the reader left it.
+  const restoreOnLoad = useRef(saved);
   // Two frames let the browser paint the incoming page before it is uncovered.
   const reveal = (revision: FileDocumentRevision) =>
     view.requestAnimationFrame(() =>
@@ -278,7 +286,10 @@ function FileDocument(props: {
   const onFrameMessage = useEffectEvent((event: MessageEvent) => {
     const position = readFilePreviewScroll(event.data);
     if (position !== undefined) {
-      if (event.source === shownFrame.current?.contentWindow) scroll.current = position;
+      if (event.source === shownFrame.current?.contentWindow) {
+        scroll.current = position;
+        savedScrolls.set(props.documentId ?? null, position);
+      }
     } else if (
       next !== null &&
       event.source === nextFrame.current?.contentWindow &&
@@ -326,7 +337,14 @@ function FileDocument(props: {
                       postMessageFrom(view, page, filePreviewRestoreScrollMessage(scroll.current));
                     }
                   }
-                : undefined
+                : (event) => {
+                    const position = restoreOnLoad.current;
+                    restoreOnLoad.current = null;
+                    const page = event.currentTarget.contentWindow;
+                    if (position !== null && page !== null) {
+                      postMessageFrom(view, page, filePreviewRestoreScrollMessage(position));
+                    }
+                  }
             }
           />
         ),
