@@ -81,6 +81,7 @@ const changeRequestsMergedByTool = (
 /** Checks take minutes; faster sweeps waste the account's shared host quota. */
 const SWEEP_MINUTES = 2;
 const READ_FAILURE_LIMIT = 8;
+const CURSOR_FAILURE_LIMIT = 3;
 /** Group reads in flight at once, inside the host's own request limit. */
 const GROUP_READS = 4;
 /** Without fingerprints, reread quiet PRs on snapshot changes or this interval to catch edits. */
@@ -119,6 +120,7 @@ interface WatchGroup {
 }
 
 interface PendingRemarks {
+  readonly failures: number;
   readonly startedAt: number;
   readonly fingerprint: string;
   readonly next: ProviderRemarkCursor;
@@ -129,6 +131,7 @@ interface PendingRemarks {
 
 interface LastRead {
   readonly pending?: PendingRemarks;
+  readonly deferredThrough?: number;
   readonly at: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
@@ -499,11 +502,6 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       });
       return remarks.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
     },
-    Effect.catch((error) =>
-      Effect.logWarning("pull request watch comment pagination failed", { error }).pipe(
-        Effect.as(null),
-      ),
-    ),
     (effect, key) =>
       effect.pipe(
         Effect.onExit((exit) =>
@@ -687,13 +685,14 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const newWatch =
       last === undefined || group.targets.some((target) => !last.watches.has(watchKey(target)));
     let pending = newWatch ? undefined : last.pending;
-    if (newWatch || (fingerprint !== null && last.remarks !== fingerprint.remarks)) {
+    const restart = last?.remarksComplete === false && !pending;
+    if (newWatch || restart || (fingerprint !== null && last.remarks !== fingerprint.remarks)) {
       // A new watch or changed host remarks needs a fresh view of every tail.
       threadTails.delete(group.key);
     }
     const reference = referenceOf(group);
     // Invalidate cached reads before using the newer fingerprint; clients receive no notification.
-    if (fingerprint !== null) yield* pullRequests.invalidate({ reference });
+    if (fingerprint !== null || restart) yield* pullRequests.invalidate({ reference });
     const [detailRead, activityRead] = yield* Effect.all(
       [
         Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),
@@ -753,26 +752,33 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
 
     // A failed comments read leaves remarks incomplete, so the next pass reads them again;
     // checks, head and conflicts from the detail still reach the evaluator.
-    if (Exit.isFailure(activityRead)) {
+    const readFailed = (cause: Cause.Cause<PullRequestService.PullRequestError>) => {
       threadTails.delete(group.key);
-      if (providerFailureReason(activityRead.cause) !== "rate-limited") {
-        yield* logFailure("pull request watch activity read failed", { pullRequest: group.key })(
-          activityRead.cause,
-        );
+      if (providerFailureReason(cause) === "rate-limited") return Effect.void;
+      if (pending) {
+        const failures = pending.failures + 1;
+        pending = failures >= CURSOR_FAILURE_LIMIT ? undefined : { ...pending, failures };
       }
-    }
+      return logFailure("pull request watch activity read failed", { pullRequest: group.key })(
+        cause,
+      );
+    };
+    if (Exit.isFailure(activityRead)) yield* readFailed(activityRead.cause);
     const page = Exit.isSuccess(activityRead)
       ? Option.getOrUndefined(activityRead.value)
       : undefined;
     let remarks: ReadonlyArray<PullRequestComment> | null = null;
     let reread = false;
+    let deferredThrough = last?.deferredThrough;
     // Only top-level remarks have continuation cursors. Missing threads require a fresh read.
     if (page && (!page.commentsTruncated || page.reviewThreadsTruncated === false)) {
       const next = page.nextRemarks;
       const stamp = fingerprint?.remarks ?? group.fingerprint;
       if (next && !pending) {
         pending = {
-          startedAt: now,
+          // Without a host date, only timestamps already seen before this scan are safe.
+          startedAt: Math.max(page.remarksReadAt ?? 0, deferredThrough ?? 0),
+          failures: 0,
           fingerprint: stamp,
           next,
           seen: new Set(),
@@ -780,9 +786,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           reviewThreads: page.reviewThreads,
         };
       }
-      // One batch per sweep. A failed or cyclic page leaves the last good cursor in place.
+      // A cycle invalidates the scan. A fresh prefix can give us a usable cursor again.
       const cursor = [next?.commentsAfter, next?.reviewsAfter].join("\n");
-      if (pending && !pending.seen.has(cursor)) {
+      if (next && pending?.seen.has(cursor)) {
+        pending = undefined;
+      } else if (pending) {
         const since = Math.min(
           ...group.targets.map(({ watch }) => Date.parse(watch.remarksThrough)),
         );
@@ -793,24 +801,32 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         }
         if (next) {
           pending.seen.add(cursor);
-          pending = { ...pending, next };
+          pending = { ...pending, next, failures: 0 };
         }
       }
       if (!next) {
-        remarks = yield* readRemarks(
-          group.key,
-          reference,
-          pending ? [...pending.comments.values()] : page.comments,
-          pending?.reviewThreads ?? page.reviewThreads,
-          now,
-          fingerprint === null ? QUIET_REREAD_MS : FINGERPRINT_REREAD_MS,
+        const result = yield* Effect.exit(
+          readRemarks(
+            group.key,
+            reference,
+            pending ? [...pending.comments.values()] : page.comments,
+            pending?.reviewThreads ?? page.reviewThreads,
+            now,
+            fingerprint === null ? QUIET_REREAD_MS : FINGERPRINT_REREAD_MS,
+          ),
         );
+        if (Exit.isFailure(result)) yield* readFailed(result.cause);
+        else if (result.value === null) pending = undefined;
+        else remarks = result.value;
         if (pending && remarks) {
           // A newer tail must not advance past an edit to a page read in an earlier sweep.
           const { startedAt } = pending;
-          const snapshot = remarks.filter(
-            (comment) => Date.parse(comment.editedAt ?? comment.createdAt) <= startedAt,
-          );
+          const snapshot = remarks.filter((comment) => {
+            const at = Date.parse(comment.editedAt ?? comment.createdAt);
+            if (at <= startedAt) return true;
+            deferredThrough = Math.max(deferredThrough ?? 0, at);
+            return false;
+          });
           reread = snapshot.length !== remarks.length || pending.fingerprint !== stamp;
           remarks = snapshot;
           pending = undefined;
@@ -819,6 +835,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     }
     lastReads.set(group.key, {
       ...(pending && { pending }),
+      ...(deferredThrough !== undefined && { deferredThrough }),
       at:
         plan.activity || last === undefined
           ? (threadTails.get(group.key)?.fetchedAt ?? now)

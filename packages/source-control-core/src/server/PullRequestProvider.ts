@@ -294,6 +294,8 @@ export interface ProviderRemarkCursor {
 }
 
 export interface ProviderChangeRequestActivity extends PullRequestActivity {
+  /** Host time in milliseconds at the first page, independent of the watch machine's clock. */
+  readonly remarksReadAt?: number;
   /** Watches finish top-level remarks before advancing their watermark. */
   readonly nextRemarks?: ProviderRemarkCursor;
 }

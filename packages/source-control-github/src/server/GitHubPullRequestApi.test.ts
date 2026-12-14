@@ -3218,10 +3218,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
     Effect.gen(function* () {
       const [issue, hidden] = threadComments(["issue", "hidden"], null).nodes;
       const next = (endCursor: string) => ({ hasNextPage: true, endCursor });
-      const page = (pullRequest: Record<string, unknown>) =>
-        Effect.succeed(output(encodeJson({ data: { repository: { pullRequest } } })));
+      const page = (date: string, pullRequest: Record<string, unknown>) =>
+        Effect.succeed(
+          output(encodeJson({ data: { repository: { pullRequest } } }), false, false, { date }),
+        );
       mockedExecute.mockReturnValueOnce(
-        page({
+        page("Mon, 14 Dec 2026 10:00:00 GMT", {
           comments: { nodes: [issue, { ...hidden, isMinimized: true }], pageInfo: lastPage },
           reviews: { nodes: [], pageInfo: next("reviews") },
           reviewThreads: { nodes: [thread("t1", "first")], pageInfo: next("threads") },
@@ -3229,7 +3231,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         }),
       );
       mockedExecute.mockReturnValueOnce(
-        page({
+        page("Mon, 14 Dec 2026 10:00:02 GMT", {
           reviews: {
             nodes: [
               {
@@ -3251,6 +3253,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
       const conversation = yield* cli.getPullRequestConversation(pullRequestInput);
+      expect(conversation.remarksReadAt).toBe(Date.parse("2026-12-14T10:00:00Z"));
       expect(varsAt(1)).toMatchObject({
         withComments: false,
         withDismissals: false,

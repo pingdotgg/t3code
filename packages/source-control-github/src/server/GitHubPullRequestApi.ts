@@ -491,6 +491,16 @@ const NODE_ID_CACHE_CAPACITY = 128;
 const REVIEW_THREAD_PAGES = 10;
 const CHECK_CONTEXT_PAGES = 10;
 
+function trackCursors(start: string | null = null) {
+  const seen = new Set([start]);
+  return (next: string | null) => {
+    if (next === null) return false;
+    if (seen.has(next)) return true;
+    seen.add(next);
+    return false;
+  };
+}
+
 function threadConversation(
   entries: ReadonlyArray<GitHubReviewThreadEntry>,
   cursor: string | null,
@@ -1303,6 +1313,7 @@ export const make = Effect.gen(function* () {
       readonly host: string;
       readonly operation: string;
       readonly allowReserve?: boolean | undefined;
+      readonly onResponseDate?: (time: number) => void;
     }) =>
     <A, E, R>(
       effect: Effect.Effect<A, E, R>,
@@ -1318,6 +1329,7 @@ export const make = Effect.gen(function* () {
         GitHubGraphQlClient.call({
           host: input.host,
           operation: input.operation,
+          ...(input.onResponseDate && { onResponseDate: input.onResponseDate }),
           ...(input.allowReserve === true ? { allowReserve: true } : {}),
         }),
         Effect.mapError((error) =>
@@ -2455,6 +2467,7 @@ export const make = Effect.gen(function* () {
     getPullRequestConversation: Effect.fn("GitHubPullRequestApi.getPullRequestConversation")(
       function* (input, cursor) {
         const { owner, name } = parseRepositorySelector(input.repository);
+        let remarksReadAt: number | undefined;
         const target = { ...input, operation: "getPullRequestConversation" };
         const remarks: PullRequestComment[] = [];
         const entries: GitHubReviewThreadEntry[] = [];
@@ -2463,6 +2476,10 @@ export const make = Effect.gen(function* () {
         let reviewsAfter: string | null = cursor?.reviewsAfter ?? null;
         let threadsAfter: string | null = null;
         let dismissalsAfter: string | null = null;
+        const repeatedComment = trackCursors(commentsAfter);
+        const repeatedReview = trackCursors(reviewsAfter);
+        const repeatedThread = trackCursors();
+        const repeatedDismissal = trackCursors();
         for (let page = 0; page < REVIEW_THREAD_PAGES; page++) {
           const initial = page === 0 && cursor === undefined;
           const read: NonNullable<ReturnType<typeof toConversationPage>> = yield* client
@@ -2480,13 +2497,24 @@ export const make = Effect.gen(function* () {
                 initial || (page === 0 && reviewsAfter !== null) || dismissalsAfter !== null,
               dismissalsAfter,
             })
-            .pipe(graphql(target), Effect.map(toConversationPage), Effect.flatMap(found(target)));
+            .pipe(
+              graphql({
+                ...target,
+                ...(initial && {
+                  onResponseDate: (time: number) => {
+                    remarksReadAt = time;
+                  },
+                }),
+              }),
+              Effect.map(toConversationPage),
+              Effect.flatMap(found(target)),
+            );
           if (
             read.missingCursor ||
-            (commentsAfter !== null && read.commentsAfter === commentsAfter) ||
-            (reviewsAfter !== null && read.reviewsAfter === reviewsAfter) ||
-            (threadsAfter !== null && read.threadsAfter === threadsAfter) ||
-            (dismissalsAfter !== null && read.dismissalsAfter === dismissalsAfter)
+            repeatedComment(read.commentsAfter) ||
+            repeatedReview(read.reviewsAfter) ||
+            repeatedThread(read.threadsAfter) ||
+            repeatedDismissal(read.dismissalsAfter)
           ) {
             return yield* readError(
               input.cwd,
@@ -2509,6 +2537,7 @@ export const make = Effect.gen(function* () {
           ].sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
           commentCount: remarks.length + threads.commentCount,
           commentsTruncated: topLevelCommentsTruncated || threads.truncated,
+          ...(remarksReadAt !== undefined && { remarksReadAt }),
           ...(topLevelCommentsTruncated ? { nextRemarks: { commentsAfter, reviewsAfter } } : {}),
           reviewThreads: threads.reviewThreads,
           reviewThreadsTruncated: threads.reviewThreadsTruncated,

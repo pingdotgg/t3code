@@ -1052,7 +1052,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                   commentCount: mode === "single page" ? 1 : 13,
                   commentsTruncated: mode !== "single page",
                   ...(overflow
-                    ? { nextRemarks: { commentsAfter: "1000", reviewsAfter: null } }
+                    ? {
+                        remarksReadAt: Date.parse(remark.createdAt),
+                        nextRemarks: { commentsAfter: "1000", reviewsAfter: null },
+                      }
                     : {}),
                   reviewThreadsTruncated: mode === "thread list truncated" && !recovering,
                   reviewThreads:
@@ -1106,7 +1109,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ),
       );
       if (overflow) {
-        yield* TestClock.setTime(Date.parse(remark.createdAt));
+        // The watch clock is behind the host. A failed continuation retries, a cycle restarts.
         for (const expected of [null, "1000", "2000"]) {
           yield* reactor.sweep;
           assert.equal(cursors.at(-1), expected);
@@ -1124,10 +1127,16 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         recovering = true;
       }
       yield* reactor.sweep;
+      if (overflow) {
+        yield* reactor.sweep;
+        yield* reactor.sweep;
+      }
       const pagesBefore = pagesRead;
       yield* reactor.sweep;
       assert.equal(pagesRead, pagesBefore);
-      if (overflow) assert.deepEqual(cursors, [null, "1000", "2000", "2000", "2000"]);
+      if (overflow) {
+        assert.deepEqual(cursors, [null, "1000", "2000", "2000", null, "1000", "2000"]);
+      }
 
       const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
       assert.deepEqual(
