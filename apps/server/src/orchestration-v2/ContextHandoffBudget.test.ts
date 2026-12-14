@@ -277,6 +277,27 @@ describe("handoff budget", () => {
       candidates
         .filter((m) => m.kind === "user_message" || m.kind === "assistant_message")
         .map((m) => m.itemId);
+    it("keeps the last file change when a later command and conversation fill the budget", () => {
+      const paths = Array.from({ length: 24 }, (_, i) => `src/file${i}.ts`);
+      const edit: OrchestrationV2HistoricalMessage = {
+        ...assistant(2, `File change: ${paths.join(", ")}`),
+        kind: "file_change",
+      };
+      const check = command(204, 1, "Tests passed");
+      const candidates = [
+        user(1, "Fix the export"),
+        edit,
+        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(200))),
+        check,
+        assistant(204, "Done"),
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-204", budget });
+      assert.isAbove(selected.omittedItems, 0);
+      assert.include(selected.messages, edit);
+      assert.include(selected.messages, check);
+      assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    });
+
     it("keeps every plan ahead of capped command output, and the latest command outcome", () => {
       const candidates = [1, 2, 3, 4, 5, 6].flatMap((run) => [
         user(run, `Write plan ${run}, run the command, then reply DONE_${run}.`),
@@ -655,7 +676,11 @@ describe("handoff delivery", () => {
         id: ContextHandoffId.make("handoff:two"),
         history: {
           ...handoff.history!,
-          messages: [...messages, message("item:three", "assistant", "Latest result")],
+          messages: [
+            ...messages,
+            message("item:three", "assistant", "Latest result"),
+            { ...message("item:four", "user", "Continue"), runId: RunId.make("run:next") },
+          ],
         },
       };
       let delivered: ReadonlyArray<unknown> = [];
@@ -676,6 +701,9 @@ describe("handoff delivery", () => {
       assert.notInclude(serialized, "Preserve every line");
       assert.equal(serialized.split("Partial work").length - 1, 1);
       assert.include(serialized, "Latest result");
+      assert.equal(serialized.split("run=run:source").length - 1, 1);
+      assert.include(serialized, "item=item:three");
+      assert.include(serialized, "run=run:next");
     }),
   );
 

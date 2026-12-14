@@ -47,6 +47,7 @@ export function Button(props: ButtonProps) {
         props.fullWidth ? "w-full" : "self-start",
         disabled ? "bg-subtle-strong" : containerClassName,
         props.className,
+        props.disabled && "opacity-50",
       )}
     >
       {props.loading ? (

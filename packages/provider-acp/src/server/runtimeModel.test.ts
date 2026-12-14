@@ -1185,12 +1185,33 @@ describe("AcpRuntimeModel", () => {
     });
   });
 
-  it("retains only the terminal output tail the projection reads", () => {
+  it("ignores terminal output frames outside the Base64 alphabet", () => {
+    const valid = applyAcpAgentTerminalUpdate(undefined, {
+      sessionUpdate: "terminal_output_chunk",
+      terminalId: "terminal-1",
+      data: Buffer.from("ok?").toString("base64"),
+    });
+    for (const data of ["b2s-", "b2s_", "b2 s", "b2s=x==="]) {
+      expect(
+        applyAcpAgentTerminalUpdate(valid, {
+          sessionUpdate: "terminal_output_chunk",
+          terminalId: "terminal-1",
+          data,
+        }),
+      ).toBe(valid);
+    }
+    expect(valid.output).toBe("ok?");
+  });
+
+  it.each([
+    ["ASCII", ""],
+    ["Unicode", "é"],
+  ])("retains only the %s terminal output tail the projection reads", (_label, suffix) => {
     const projectedChars = 320 * 1024;
     let state: ReturnType<typeof applyAcpAgentTerminalUpdate> | undefined;
     let full = "";
     for (let index = 0; index < 64; index += 1) {
-      const text = `${index % 10}`.repeat(64 * 1024 - 1) + "é";
+      const text = `${index % 10}`.repeat(64 * 1024 - 1) + suffix;
       full += text;
       state = applyAcpAgentTerminalUpdate(state, {
         sessionUpdate: "terminal_output_chunk",
@@ -1295,6 +1316,52 @@ describe("extractMcpToolCallIdentity", () => {
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
       server: "t3-code",
       tool: "orchestrator_capabilities",
+    });
+  });
+
+  it("recovers T3 identity from fx calls titled with a display name", () => {
+    // fx 0.0.20 names the call in `name` and `_meta.fx.toolCall.mcp`; `title` is for display.
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "mcp_t3-code_html_render-1796988930686612895-11",
+      name: "mcp_t3-code_html_render",
+      kind: "other",
+      title: "Render HTML",
+      status: "pending",
+      rawInput: { path: "/tmp/demo.html", height: 720, title: "Demo" },
+      _meta: {
+        fx: { toolCall: { internal: false, mcp: { server: "t3-code", tool: "html_render" } } },
+      },
+    } as EffectAcpSchema.SessionNotification["update"]);
+
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "t3-code",
+      tool: "html_render",
+    });
+  });
+
+  it("unwraps fx tool_call proxy calls to the T3 tool they run", () => {
+    // Captured from fx 0.0.20 when it loads T3's tools lazily through tool_search.
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "mcp_t3-code_tool_call-1796988930686612895-11",
+      name: "mcp_t3-code_tool_call",
+      kind: "other",
+      title: "tool_call",
+      status: "pending",
+      rawInput: {
+        arguments: { height: 109, title: "Counter Demo 2", path: "/tmp/demo2.html" },
+        name: "html_render",
+      },
+      _meta: {
+        fx: { toolCall: { internal: false, mcp: { server: "t3-code", tool: "tool_call" } } },
+      },
+    } as EffectAcpSchema.SessionNotification["update"]);
+
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "t3-code",
+      tool: "html_render",
+      input: { height: 109, title: "Counter Demo 2", path: "/tmp/demo2.html" },
     });
   });
 
@@ -1434,6 +1501,27 @@ describe("extractMcpToolCallIdentity", () => {
       server: "t3-code",
       tool: "t3_thread_read",
       input: { threadId: "thread-1" },
+    });
+
+    // Agents may nest the proxied call under `tool_input`.
+    expect(
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "toolu_015qVT6pRqPiJ5Q9ajFsmvjB",
+          kind: "other",
+          title: "t3-code__tool_call",
+          rawInput: {
+            variant: "UseTool",
+            tool_name: "t3-code__tool_call",
+            tool_input: { name: "html_render", arguments: htmlArgs },
+          },
+        }),
+      ),
+    ).toEqual({
+      server: "t3-code",
+      tool: "html_render",
+      input: htmlArgs,
     });
 
     // A bare non-T3 `tool_call` title must not be misclassified as a T3 proxy call.

@@ -391,7 +391,7 @@ export function QuestionAnswerInlineComposer(props: {
         composerImagesRef={inlineImagesRef}
         composerFilesRef={inlineFilesRef}
         composerTerminalContextsRef={inlineTerminalContextsRef}
-        onPageScrollKeyDown={noop}
+        onPageScrollKeyDown={() => false}
         onPageScrollKeyUp={noop}
         onPageScrollRelease={noop}
         onCompactContext={noop}
