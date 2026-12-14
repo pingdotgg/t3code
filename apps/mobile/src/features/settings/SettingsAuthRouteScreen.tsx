@@ -1,61 +1,28 @@
-import { useAuth } from "@clerk/expo";
-import {
-  AuthView,
-  type UserProfileCustomPage,
-  UserProfileView,
-} from "@clerk/expo/native-components";
 import { useNavigation } from "@react-navigation/native";
-import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { useEffect } from "react";
+import { Platform } from "react-native";
 
+import { AccountView, openAccount } from "../cloud/AccountSheet";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
-import { T3ConnectProfilePage } from "../cloud/T3ConnectProfilePage";
-
-const USER_PROFILE_CUSTOM_PAGES = [
-  {
-    path: "t3-connect",
-    label: "T3 Connect",
-    icon: "globe",
-    content: <T3ConnectProfilePage />,
-  },
-] satisfies UserProfileCustomPage[];
 
 // Without cloud config the app has no entry point here and appLinking drops the deep link.
 export function SettingsAuthRouteScreen() {
-  return hasCloudPublicConfig() ? <ConfiguredSettingsAuthRouteScreen /> : null;
+  if (!hasCloudPublicConfig()) return null;
+  return Platform.OS === "ios" ? <AccountLinkRedirect /> : <AndroidAccountRoute />;
 }
 
-function ConfiguredSettingsAuthRouteScreen() {
-  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+function AndroidAccountRoute() {
   const navigation = useNavigation();
-  const handleHostBack = () => navigation.goBack();
-  // Once signed in, stay on the profile view so signing out pops back instead of
-  // flashing the sign-in form.
-  const [hasBeenSignedIn, setHasBeenSignedIn] = useState(isSignedIn === true);
-  if (isSignedIn && !hasBeenSignedIn) setHasBeenSignedIn(true);
+  return <AccountView onClose={() => navigation.goBack()} />;
+}
 
-  // Clerk reports sign-out only through its auth store (the native profile view
-  // and the T3 Connect page can both sign out), so this follows that store.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator when Clerk's auth store reports a sign-out from the profile view or Connect page
+/** iOS shows the account in its own sheet (see `openAccount`); a link here hands off to it. */
+function AccountLinkRedirect() {
+  const navigation = useNavigation();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a deep link landed on this route; open the account sheet and leave the route
   useEffect(() => {
-    if (hasBeenSignedIn && isLoaded && isSignedIn === false) {
-      navigation.goBack();
-    }
-  }, [hasBeenSignedIn, isLoaded, isSignedIn, navigation]);
-
-  return (
-    <View collapsable={false} className="flex-1 overflow-hidden bg-sheet">
-      {isLoaded ? (
-        hasBeenSignedIn ? (
-          <UserProfileView
-            customPages={USER_PROFILE_CUSTOM_PAGES}
-            isDismissible={false}
-            onHostBack={handleHostBack}
-          />
-        ) : (
-          <AuthView isDismissible={false} onHostBack={handleHostBack} />
-        )
-      ) : null}
-    </View>
-  );
+    openAccount();
+    navigation.goBack();
+  }, [navigation]);
+  return null;
 }

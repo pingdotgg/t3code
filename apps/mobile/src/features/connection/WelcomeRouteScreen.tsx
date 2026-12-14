@@ -15,6 +15,7 @@ import { useControlTheme } from "../../components/ui/useControlTheme";
 import { releaseLaunchSplashForWelcome } from "../../lib/launch-splash";
 import { resetRootStack } from "../../lib/root-stack-reset";
 import { environmentCatalog } from "../../connection/catalog";
+import { openAccount } from "../cloud/AccountSheet";
 
 // Backgrounds match the native splash and the edges of the welcome artwork.
 const palettes = {
@@ -111,7 +112,7 @@ export function WelcomeRouteScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={signIn}
-            onPress={() => navigation.navigate("SettingsAuth")}
+            onPress={openAccount}
             className="mt-9 min-h-[54px] w-full flex-row items-center justify-center gap-2.5 rounded-[18px] px-4 py-3 active:opacity-75"
             style={{ backgroundColor: colors.foreground }}
           >
