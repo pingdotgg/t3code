@@ -64,6 +64,7 @@ import {
   deriveLockedProvider,
   hasServerAcknowledgedLocalDispatch,
   waitForRevertedMessage,
+  resolveWorktreeSetupProgress,
 } from "./ChatView.logic";
 
 const environmentId = EnvironmentId.make("environment-local");
@@ -1234,5 +1235,19 @@ describe("reconcileProjectedSubagent", () => {
     expect(reconciled?.startedAt).toBe("2026-03-29T00:00:12.000Z");
     expect(reconciled?.completedAt).toBe("2026-03-29T00:00:20.000Z");
     expect(reconciled?.result).toBeNull();
+  });
+});
+
+describe("resolveWorktreeSetupProgress", () => {
+  it("does not report worktree setup while a local-mode launch prepares its run", () => {
+    expect(
+      resolveWorktreeSetupProgress({
+        threadId,
+        localPreparing: false,
+        runStatus: "preparing",
+        latest: null,
+        held: null,
+      }).isPreparingWorktree,
+    ).toBe(false);
   });
 });
