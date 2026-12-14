@@ -3224,10 +3224,9 @@ export default function ChatView(props: ChatViewProps) {
             modelFallbackBannerItem(
               {
                 fallbackModelName:
-                  providerStatuses
-                    .find((provider) => provider.instanceId === fallbackSelection.instanceId)
-                    ?.models.find((model) => model.slug === fallbackSelection.model)?.name ??
-                  fallbackSelection.model,
+                  fallbackProvider?.models.find((model) => model.slug === fallbackSelection.model)
+                    ?.name ?? fallbackSelection.model,
+                fallbackProviderName: `${fallbackProvider?.displayName?.trim() || fallbackProvider?.driver || "Account"} [${fallbackSelection.instanceId}]`,
                 defaultProviderName: fallback.provider.displayName ?? fallback.provider.driver,
                 defaultModelName:
                   fallback.provider.models.find((model) => model.slug === defaultSelection.model)

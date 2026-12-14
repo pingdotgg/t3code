@@ -57,6 +57,18 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
   - Pure API-key accounts generally do not report subscription limits.
 - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
 
+When the default model's account is out of usage, new threads start on the **Fallback model**
+set in **Settings → Threads**.
+
+If you have several accounts of the same provider, turn on **Switch to an account with usage
+left** there. When the account you picked is out of usage, your message goes to the same model
+on another account of that provider with usage left, or to another provider's default model when
+none has any. A thread that hits a 5-hour or weekly limit while working continues the same way
+right away instead of waiting for the reset; the thread shows the account switch. Only accounts
+that report limits under **Usage → Limits** are picked, and an account that just hit a limit is
+skipped until it resets. Pick the account in the model picker to move back.
+
+
 ## Connect a CLIProxyAPI hub
 
 Open **Settings → Providers → Usage providers → Add hub**, choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.

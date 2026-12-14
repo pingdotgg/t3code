@@ -364,10 +364,10 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "fallback-available-accounts",
-    title: "Switch to an account with usage left",
+    title: msg("Switch to an account with usage left"),
     to: "/settings/threads",
     scope: "environment-defaults",
-    searchTerms: ["automatic account provider out of usage limit new threads"],
+    searchTerms: [msg("automatic account provider out of usage limit new threads")],
     environmentOnly: true,
   },
   {

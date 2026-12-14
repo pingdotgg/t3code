@@ -1,5 +1,6 @@
 import {
   type ChatAttachment,
+  type ModelSelection,
   CommandId,
   type OrchestrationV2Command,
   OrchestrationV2ProviderCapabilities,
@@ -24,6 +25,16 @@ export const CanRememberProjectApproval = Context.Reference<boolean>(
   "t3/orchestration-v2/CanRememberProjectApproval",
   { defaultValue: () => false },
 );
+
+// Account choice is preflighted outside the dispatch lock; a raced user action wins.
+export const AccountFallback = Context.Reference<
+  | {
+      readonly commandId: CommandId;
+      readonly threadSelection: ModelSelection;
+      readonly requestedSelection: ModelSelection | undefined;
+    }
+  | undefined
+>("t3/orchestration-v2/AccountFallback", { defaultValue: () => undefined });
 
 export const SteeringExecutionPolicyV2 = Schema.Literals(["active_steering", "interrupt_restart"]);
 export type SteeringExecutionPolicyV2 = typeof SteeringExecutionPolicyV2.Type;

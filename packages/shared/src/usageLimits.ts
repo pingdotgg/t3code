@@ -139,6 +139,45 @@ export function exhaustedUsageWindow(
   }
 }
 
+/** The windows that meter `model` on this account, to compare headroom between accounts. */
+function modelUsageWindows(provider: ServerProvider, model: string) {
+  const windows = planUsageWindows(provider.driver, provider.usageLimits?.windows ?? []);
+  const hasClaudePlanWindows =
+    provider.driver === "claudeAgent" &&
+    windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
+  return windows.filter((window) => {
+    if (window.modelIds && !window.modelIds.includes(model)) return false;
+    if (window.providerIds && !window.providerIds.includes(model.split("/")[0] ?? "")) return false;
+    switch (provider.driver) {
+      case "claudeAgent":
+        return (
+          !(hasClaudePlanWindows && window.id === "monthly_spend") &&
+          windowLimitsModel(window, model)
+        );
+      case "cursor":
+        return (
+          window.id === "apiPercentUsed" ||
+          (/^(auto|default|grok|composer)/.test(model) && window.id === "autoPercentUsed")
+        );
+      case "antigravity": {
+        // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
+        const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+        const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
+        const pool = window.id.match(/^(gemini|3p)-/)?.[1];
+        return (
+          pool === undefined ||
+          family === undefined ||
+          (pool === "gemini") === (family === "gemini")
+        );
+      }
+      case "opencode":
+        return !window.id.startsWith("go_") || model.startsWith("opencode-go/");
+      default:
+        return true;
+    }
+  });
+}
+
 interface AccountChoiceInput {
   readonly providers: readonly ServerProvider[];
   readonly now: number;
@@ -179,8 +218,8 @@ export function availableAccountSelection(
     return null;
   }
   return (
-    automaticFallbackSelections(input.selection, provider, input.providers).find((candidate) =>
-      isUsableSelection(candidate, input),
+    automaticFallbackSelections(input.selection, provider, input.providers, input.now).find(
+      (candidate) => isUsableSelection(candidate, input),
     ) ?? null
   );
 }
@@ -214,22 +253,27 @@ function automaticFallbackSelections(
   selection: ModelSelection,
   exhausted: ServerProvider,
   providers: readonly ServerProvider[],
+  now: number,
 ): ModelSelection[] {
   // Only accounts that report limits: an unknown balance could be pay-per-use or already spent.
-  const headroom = (entry: ServerProvider) => {
-    const windows = entry.usageLimits?.unavailable ? [] : (entry.usageLimits?.windows ?? []);
-    return windows.length === 0 ? null : Math.min(...windows.map(remainingPercent));
+  const headroom = (entry: ServerProvider, model: string) => {
+    const windows = entry.usageLimits?.unavailable ? [] : modelUsageWindows(entry, model);
+    if (windows.length === 0) return null;
+    const left = windows.map((window) =>
+      window.resetsAt && Date.parse(window.resetsAt) <= now ? 100 : remainingPercent(window),
+    );
+    return entry.driver === "cursor" && /^(auto|default|grok|composer)/.test(model)
+      ? Math.max(...left)
+      : Math.min(...left);
   };
-  const exhaustedLogin = exhausted.usageLimits?.credentialFingerprint;
+  const resolveAccountKey = accountKeyResolver(providers.map(nativeReport));
+  const exhaustedLogin = resolveAccountKey(nativeReport(exhausted));
   return providers
     .flatMap((entry) => {
-      const left = headroom(entry);
       if (
         entry.instanceId === exhausted.instanceId ||
-        left === null ||
         // Two instances signed in to the same login share one quota.
-        (exhaustedLogin !== undefined &&
-          entry.usageLimits?.credentialFingerprint === exhaustedLogin)
+        (exhaustedLogin !== null && resolveAccountKey(nativeReport(entry)) === exhaustedLogin)
       ) {
         return [];
       }
@@ -239,13 +283,20 @@ function automaticFallbackSelections(
         entry.models.find((item) => item.isDefault) ??
         entry.models[0];
       if (!model) return [];
-      const candidate: ModelSelection =
-        sameDriver && model.slug === selection.model
-          ? { ...selection, instanceId: entry.instanceId }
-          : { instanceId: entry.instanceId, model: model.slug };
-      return [{ candidate, sameDriver, left }];
+      const left = headroom(entry, model.slug);
+      if (left === null) return [];
+      const keepsModel = sameDriver && model.slug === selection.model;
+      const candidate: ModelSelection = keepsModel
+        ? { ...selection, instanceId: entry.instanceId }
+        : { instanceId: entry.instanceId, model: model.slug };
+      return [{ candidate, sameDriver, keepsModel, left }];
     })
-    .sort((a, b) => Number(b.sameDriver) - Number(a.sameDriver) || b.left - a.left)
+    .sort(
+      (a, b) =>
+        Number(b.sameDriver) - Number(a.sameDriver) ||
+        Number(b.keepsModel) - Number(a.keepsModel) ||
+        b.left - a.left,
+    )
     .map(({ candidate }) => candidate);
 }
 
