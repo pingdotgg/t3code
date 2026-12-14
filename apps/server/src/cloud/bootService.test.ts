@@ -384,6 +384,19 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect("reports pinned runtime install progress to the caller", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const stages: Array<string> = [];
+
+      yield* service.install({
+        onProgress: (progress: { readonly stage: string }) => stages.push(progress.stage),
+      } as Parameters<typeof service.install>[0]);
+
+      expect(stages).toContain("cached");
+    }),
+  );
+
   it.effect(
     "fails before installing files or validating a runtime when lingering needs an administrator",
     () =>
