@@ -73,22 +73,43 @@ export function createCodeViewScrollRestore() {
   let pending: SavedPosition | null = null;
   // The user scrolled first: the saved position still loads its files but no longer moves them.
   let userScrolled = false;
+  let loadScheduled = false;
+  let loadGeneration = 0;
+  const cancelScheduledLoad = () => {
+    loadGeneration += 1;
+    loadScheduled = false;
+  };
+  const scheduleLoadMore = () => {
+    if (loadScheduled || !loadMore) return;
+    loadScheduled = true;
+    const generation = loadGeneration;
+    // Defer out of commit/passive-effect flushes so restoring 200+ cached files
+    // never exceeds React's nested update limit.
+    queueMicrotask(() => {
+      if (generation !== loadGeneration) return;
+      loadScheduled = false;
+      if (pending === null || settled || !handle) return;
+      loadMore?.();
+    });
+  };
   const flush = () => {
     if (pending === null || !viewer || !handle || viewer.getHeight() === 0) return;
     const { line } = pending;
     if (!userScrolled && line !== null && viewer.getTopForItem(line.id) !== undefined) {
+      cancelScheduledLoad();
       pending = null;
       handle.scrollTo({ type: "line", ...line, align: "start" });
       return;
     }
     const maxScrollTop = viewer.getScrollHeight() - viewer.getHeight();
     if ((maxScrollTop < pending.scrollTop || line !== null) && !settled) {
-      loadMore?.();
+      scheduleLoadMore();
       return;
     }
     // Pierre lowers an in-range position target by the sticky header, so the last header's
     // height is unreachable; an item target offset back to the saved position is not lowered.
     if (userScrolled || pending.scrollTop <= 0) {
+      cancelScheduledLoad();
       pending = null;
       return;
     }
@@ -96,19 +117,26 @@ export function createCodeViewScrollRestore() {
     const anchorTop = anchor && viewer.getTopForItem(anchor.id);
     if (!anchor || anchorTop === undefined) return;
     const offset = anchorTop - pending.scrollTop;
+    cancelScheduledLoad();
     pending = null;
     handle.scrollTo({ type: "item", id: anchor.id, align: "start", offset });
   };
   return {
     update(nextScopeKey: string | null, nextSettled: boolean, nextLoadMore: (() => void) | null) {
+      if (nextScopeKey !== scopeKey) cancelScheduledLoad();
       scopeKey = nextScopeKey;
       settled = nextSettled;
       loadMore = nextLoadMore;
     },
     attach(next: ScrollRestoreHandle | null) {
       handle = next;
-      const instance = next?.getInstance();
+      if (next === null) {
+        cancelScheduledLoad();
+        return;
+      }
+      const instance = next.getInstance();
       if (instance && instance !== viewer) {
+        cancelScheduledLoad();
         viewer = instance;
         pending = scopeKey === null ? null : (positionByScopeKey.get(scopeKey) ?? null);
         userScrolled = false;
@@ -125,6 +153,7 @@ export function createCodeViewScrollRestore() {
     },
     /** Before the viewer unmounts, while the rows the user left are still laid out. */
     leave() {
+      cancelScheduledLoad();
       const saved = scopeKey === null ? undefined : positionByScopeKey.get(scopeKey);
       // Development mounts run this cleanup once mid-restore, at another offset.
       if (scopeKey === null || !saved || !viewer || viewer.getScrollTop() !== saved.scrollTop)
@@ -134,6 +163,7 @@ export function createCodeViewScrollRestore() {
     },
     /** Something else positions the viewer, such as a file reveal or collapsing every file. */
     discard() {
+      cancelScheduledLoad();
       pending = null;
       userScrolled = false;
       if (scopeKey !== null) positionByScopeKey.delete(scopeKey);

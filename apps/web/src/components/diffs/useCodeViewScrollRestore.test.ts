@@ -97,4 +97,66 @@ describe("createCodeViewScrollRestore", () => {
       { type: "line", id: "notes.txt", lineNumber: 18, side: "additions", align: "start" },
     ]);
   });
+
+  it("defers and coalesces loadMore across batches and cancels when detached or discarded", async () => {
+    const scopeKey = "large-diff-scope";
+    const first = viewer(200_000);
+    mount(scopeKey, first).onScroll(180_000, first.instance);
+
+    const remounted = viewer(4_000);
+    let markRestored = () => {};
+    const restored = new Promise<void>((resolve) => {
+      markRestored = resolve;
+    });
+    const baseScrollTo = remounted.scrollTo;
+    remounted.scrollTo = (target) => {
+      baseScrollTo(target);
+      markRestored();
+    };
+    let batches = 0;
+    const restore = createCodeViewScrollRestore();
+    const loadMore = () => {
+      batches += 1;
+      remounted.instance.scrollHeight += 3_000;
+      const settled = remounted.instance.scrollHeight >= 200_000;
+      restore.update(scopeKey, settled, settled ? null : loadMore);
+      restore.flush();
+    };
+    restore.update(scopeKey, false, loadMore);
+    restore.attach(remounted);
+    restore.flush();
+    restore.flush();
+
+    // Never runs synchronously during attach/flush, and coalesces repeated flushes in one turn.
+    expect(batches).toBe(0);
+    await Promise.resolve();
+    expect(batches).toBe(1);
+
+    await restored;
+    expect(batches).toBeGreaterThan(50);
+    expect(remounted.scrolls).toEqual([180_000]);
+
+    // Detaching or discarding before the microtask runs cancels the pending loadMore call.
+    const cancelScope = "cancel-load-scope";
+    const saved = viewer(20_000);
+    mount(cancelScope, saved).onScroll(15_000, saved.instance);
+    let cancelledCalls = 0;
+    const detached = createCodeViewScrollRestore();
+    detached.update(cancelScope, false, () => {
+      cancelledCalls += 1;
+    });
+    detached.attach(viewer(2_000));
+    detached.attach(null);
+    await Promise.resolve();
+    expect(cancelledCalls).toBe(0);
+
+    const discarded = createCodeViewScrollRestore();
+    discarded.update(cancelScope, false, () => {
+      cancelledCalls += 1;
+    });
+    discarded.attach(viewer(2_000));
+    discarded.discard();
+    await Promise.resolve();
+    expect(cancelledCalls).toBe(0);
+  });
 });
