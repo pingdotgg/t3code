@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useSyncExternalStore } from "react";
 
@@ -10,7 +11,7 @@ import {
   type ProjectEntry,
   type WorkScope,
 } from "./data";
-import { repositoryLabel } from "./repository";
+import { repositoryKey, repositoryLabel } from "./repository";
 
 /**
  * Prototype stand-in for Moorage Next keeping Products and Projects itself: edits and new
@@ -78,7 +79,7 @@ export function useScope(slug: string): WorkScope | undefined {
   return findWorkScope(useProducts(), slug);
 }
 
-export function monogramOf(name: string): string {
+function monogramOf(name: string): string {
   const words = name.trim().split(/\s+/);
   const letters = words.length > 1 ? words[0]![0]! + words[1]![0]! : name.slice(0, 2);
   return letters.toUpperCase();
@@ -191,9 +192,35 @@ export function removeProduct(slug: string) {
   );
 }
 
-/** Projects name their Product, so two can't share a name. */
-export function productNameTaken(name: string): boolean {
-  return products.some((product) => product.name.toLowerCase() === name.toLowerCase());
+/** Why a Product can't have this name, or null. Projects name their Product, so two can't share one. */
+export function productNameProblem(name: string, ownSlug?: string): string | null {
+  if (!name) return "Give the product a name.";
+  const taken = products.some(
+    (product) => product.slug !== ownSlug && product.name.toLowerCase() === name.toLowerCase(),
+  );
+  return taken ? `There is already a product called ${name}.` : null;
+}
+
+/** The Project that already has this repository, however it is written. */
+export function projectWithRepository(
+  repository: string,
+  ownSlug?: string,
+): ProjectEntry | undefined {
+  const key = repositoryKey(repository);
+  return key === null
+    ? undefined
+    : allProjects().find(
+        (project) => project.slug !== ownSlug && repositoryKey(project.repository) === key,
+      );
+}
+
+/** Why a Project can't have this repository, or null. */
+export function repositoryProblem(repository: string, ownSlug?: string): string | null {
+  if (repositoryKey(repository) === null) return "Write it like github.com/owner/repository.";
+  const holder = projectWithRepository(repository, ownSlug);
+  return holder
+    ? `The product ${holder.product} already has this repository, as ${holder.name}.`
+    : null;
 }
 
 export function addProduct(name: string): ProductEntry {

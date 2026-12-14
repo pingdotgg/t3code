@@ -1,8 +1,8 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Navigate, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { BoxesIcon, ChevronRightIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from "react";
 
 import { PageEmptyState } from "~/components/PageEmptyState";
 import { ITEM_ROW_CLASSNAME } from "~/components/settings/itemRows";
@@ -11,7 +11,6 @@ import {
   SettingsRow,
   SettingsSection,
 } from "~/components/settings/settingsLayout";
-import { ScopeMenu } from "~/components/settings/SettingsScopeSentence";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -23,74 +22,139 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
-import { toastManager } from "~/components/ui/toast";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+} from "~/components/WorkspaceBreadcrumb";
+import { Textarea } from "~/components/ui/textarea";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { CrumbIcon } from "./Crumbs";
 import type { ProductEntry, ProjectEntry } from "./data";
-import { repositoryKey, repositoryLabel } from "./repository";
+import { repositoryLabel, shortRepository } from "./repository";
 import {
   addProduct,
-  monogramOf,
-  productNameTaken,
+  productNameProblem,
   removeProduct,
   removeProject,
+  repositoryProblem,
   updateProduct,
   updateProject,
   useProducts,
 } from "./store";
 
-const ALL_VALUE = "all";
+/** The fields Settings search finds, by its ids, and whose page each is on. */
+const FOUND_FIELDS: ReadonlyMap<string, { owner: "product" | "project"; words: string }> = new Map([
+  ["product-areas", { owner: "product", words: "areas" }],
+  ["project-repository", { owner: "project", words: "repository" }],
+  ["project-delivery-branch", { owner: "project", words: "delivery branch" }],
+  ["project-setup-command", { owner: "project", words: "setup command" }],
+  ["project-checks", { owner: "project", words: "checks" }],
+]);
 
-function warn(title: string) {
-  toastManager.add({ type: "warning", title });
-}
+const PRODUCT_ICON = <CrumbIcon tone="product" />;
+const PROJECT_ICON = <CrumbIcon tone="project" />;
 
-/** A text field that saves when you leave it, as T3 Code's settings fields do. */
+/** A text field that saves when you leave it, as T3 Code's settings fields do. Escape drops the draft. */
 function Field({
+  id,
   label,
   value,
   placeholder,
+  grows = false,
+  problemOf,
   onSave,
 }: {
+  /** Its id in Settings search, which opens the page with the field focused. */
+  readonly id?: string;
   readonly label: string;
   readonly value: string;
   readonly placeholder?: string;
+  /** Takes the row's whole width and as many lines as its text needs. */
+  readonly grows?: boolean;
+  /** Why a value can't be saved. It shows under the field, and the text stays to be corrected. */
+  readonly problemOf?: (value: string) => string | null;
   readonly onSave: (value: string) => void;
 }) {
+  const errorId = useId();
+  const found = useLocation({ select: (location) => id !== undefined && location.hash === id });
   const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <Input
-      size="sm"
-      className="w-full sm:w-64"
-      dir="auto"
-      aria-label={label}
-      placeholder={placeholder}
-      value={draft ?? value}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={() => {
-        if (draft !== null && draft.trim() !== value) onSave(draft.trim());
+  const [problem, setProblem] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    const next = draft.trim();
+    const nextProblem = next === value ? null : (problemOf?.(next) ?? null);
+    setProblem(nextProblem);
+    if (nextProblem !== null) return;
+    if (next !== value) onSave(next);
+    setDraft(null);
+  };
+  const props = {
+    id,
+    autoFocus: found,
+    size: "sm",
+    dir: "auto",
+    "aria-label": label,
+    "aria-invalid": problem !== null,
+    "aria-describedby": problem === null ? undefined : errorId,
+    placeholder,
+    value: draft ?? value,
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      setDraft(event.target.value);
+      setProblem(null);
+    },
+    onBlur: commit,
+    onKeyDown: (event: KeyboardEvent) => {
+      if (event.nativeEvent.isComposing || event.keyCode === 229) {
+        // Closing an input method's suggestions must not close Settings.
+        if (event.key === "Escape") event.stopPropagation();
+        return;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        commit();
+      }
+      if (event.key === "Escape" && draft !== null) {
+        // An unhandled Escape closes Settings, and the blur that follows would save.
+        event.preventDefault();
+        event.stopPropagation();
         setDraft(null);
-      }}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (event.key === "Enter") event.currentTarget.blur();
-      }}
-    />
+        setProblem(null);
+      }
+    },
+  } as const;
+  return (
+    <div
+      className={cn(
+        "flex w-full min-w-0 flex-col gap-1",
+        !grows && "@min-[32rem]/settings-row:w-64",
+      )}
+    >
+      {grows ? <Textarea rows={1} {...props} /> : <Input {...props} />}
+      {problem === null ? null : (
+        <p id={errorId} role="alert" className="text-xs wrap-anywhere text-destructive-foreground">
+          {problem}
+        </p>
+      )}
+    </div>
   );
 }
 
-/** One line of a list you choose from, the same as T3 Code's "Your projects". */
+/** One line of a list you choose from, as in T3 Code's own lists; two where there is little room. */
 function ChoiceRow({
   icon,
   label,
   detail,
+  fullDetail = detail,
   onClick,
 }: {
   readonly icon: ReactNode;
   readonly label: string;
   readonly detail: string;
+  readonly fullDetail?: string;
   readonly onClick: () => void;
 }) {
   return (
@@ -98,90 +162,163 @@ function ChoiceRow({
       type="button"
       className={cn(
         ITEM_ROW_CLASSNAME,
-        "flex w-full min-w-0 cursor-pointer items-center gap-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "@container/choice flex w-full min-w-0 cursor-pointer items-center gap-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
       )}
       onClick={onClick}
     >
       {icon}
-      <span className="flex min-w-0 flex-1 items-baseline gap-2">
-        <span className="min-w-0 truncate text-sm font-medium">{label}</span>
-        <span className="min-w-16 flex-1 truncate text-xs text-muted-foreground">{detail}</span>
+      <span className="flex min-w-0 flex-1 flex-col @min-[32rem]/choice:flex-row @min-[32rem]/choice:items-baseline @min-[32rem]/choice:gap-2">
+        <SharedTooltipTrigger
+          render={<span className="min-w-0 truncate text-sm font-medium" dir="auto" />}
+          label={label}
+        >
+          {label}
+        </SharedTooltipTrigger>
+        <SharedTooltipTrigger
+          render={
+            <span className="min-w-0 truncate text-xs text-muted-foreground @min-[32rem]/choice:min-w-40 @min-[32rem]/choice:flex-1" />
+          }
+          label={fullDetail}
+          disabled={!fullDetail}
+        >
+          {detail}
+        </SharedTooltipTrigger>
       </span>
       <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
     </button>
   );
 }
 
+/** Where you are, with the way back: `All products / Product / Project`. */
+function Path({
+  product,
+  project,
+  onPick,
+}: {
+  readonly product: ProductEntry;
+  readonly project: ProjectEntry | undefined;
+  readonly onPick: (productSlug?: string) => void;
+}) {
+  const named = (icon: ReactNode, name: string) => (
+    <SharedTooltipTrigger
+      render={<span className="flex min-w-0 items-center gap-1.5" />}
+      label={name}
+    >
+      {icon}
+      <span className="truncate" dir="auto">
+        {name}
+      </span>
+    </SharedTooltipTrigger>
+  );
+  const back = (text: ReactNode, onClick: () => void) => (
+    <Button size="sm" variant="ghost-muted" className="-mx-2 min-w-0 shrink" onClick={onClick}>
+      {text}
+    </Button>
+  );
+  // Where there is little room a project's path starts at its product, which leads on to the rest.
+  const first = project ? "hidden @min-[32rem]/path:flex" : "flex";
+  return (
+    <div className="@container/path">
+      <WorkspaceBreadcrumb ariaLabel="Product and project" className="px-3 sm:px-4">
+        <WorkspaceBreadcrumbItem className={first}>
+          {back("All products", () => onPick())}
+        </WorkspaceBreadcrumbItem>
+        <WorkspaceBreadcrumbSeparator className={first} />
+        {project ? (
+          <>
+            <WorkspaceBreadcrumbItem className="shrink">
+              {back(named(PRODUCT_ICON, product.name), () => onPick(product.slug))}
+            </WorkspaceBreadcrumbItem>
+            <WorkspaceBreadcrumbSeparator />
+            <WorkspaceBreadcrumbItem current>
+              {named(PROJECT_ICON, project.name)}
+            </WorkspaceBreadcrumbItem>
+          </>
+        ) : (
+          <WorkspaceBreadcrumbItem current>
+            {named(PRODUCT_ICON, product.name)}
+          </WorkspaceBreadcrumbItem>
+        )}
+      </WorkspaceBreadcrumb>
+    </div>
+  );
+}
+
 function ProjectFields({ project }: { readonly project: ProjectEntry }) {
   return (
-    <SettingsSection title="Project" hideTitle>
-      <SettingsRow
-        title="Name"
-        control={
-          <Field
-            label="Project name"
-            value={project.name}
-            onSave={(name) =>
-              name
-                ? updateProject(project.slug, { name })
-                : warn("The project's name cannot be empty")
-            }
-          />
-        }
-      />
-      <SettingsRow
-        title="Repository"
-        description="Checked out for you the first time you start work on it."
-        control={
-          <Field
-            label="Repository"
-            value={project.repository}
-            placeholder="github.com/owner/repository"
-            onSave={(repository) =>
-              repositoryKey(repository) === null
-                ? warn("The repository should look like github.com/owner/repository")
-                : updateProject(project.slug, { repository: repositoryLabel(repository) })
-            }
-          />
-        }
-      />
-      <SettingsRow
-        title="Delivery branch"
-        description="Pull requests from this project's work go here."
-        control={
-          <Field
-            label="Delivery branch"
-            value={project.branch}
-            placeholder="main"
-            onSave={(branch) => updateProject(project.slug, { branch })}
-          />
-        }
-      />
-      <SettingsRow
-        title="Setup command"
-        description="Runs in every new checkout and worktree before work starts."
-        control={
-          <Field
-            label="Setup command"
-            value={project.setup}
-            placeholder="pnpm install"
-            onSave={(setup) => updateProject(project.slug, { setup })}
-          />
-        }
-      />
-      <SettingsRow
-        title="Checks"
-        description="Run before a pull request opens, and their result is shown with it."
-        control={
-          <Field
-            label="Checks"
-            value={project.checks}
-            placeholder="pnpm test"
-            onSave={(checks) => updateProject(project.slug, { checks })}
-          />
-        }
-      />
-    </SettingsSection>
+    <>
+      <SettingsSection title="Name and repository" hideTitle>
+        <SettingsRow
+          title="Name"
+          control={
+            <Field
+              label="Project name"
+              value={project.name}
+              problemOf={(name) => (name ? null : "Give the project a name.")}
+              onSave={(name) => updateProject(project.slug, { name })}
+            />
+          }
+        />
+        <SettingsRow
+          title="Repository"
+          description="Moorage Next gets its code the first time you start work on it."
+          control={
+            <Field
+              id="project-repository"
+              label="Repository"
+              value={project.repository}
+              placeholder="github.com/owner/repository"
+              problemOf={(repository) => repositoryProblem(repository, project.slug)}
+              onSave={(repository) =>
+                updateProject(project.slug, { repository: repositoryLabel(repository) })
+              }
+            />
+          }
+        />
+      </SettingsSection>
+      <SettingsSection title="How work is done">
+        <SettingsRow
+          title="Delivery branch"
+          description="Pull requests from this project's work go here."
+          control={
+            <Field
+              id="project-delivery-branch"
+              label="Delivery branch"
+              value={project.branch}
+              placeholder="main"
+              problemOf={(branch) => (branch ? null : "Name a branch, such as main.")}
+              onSave={(branch) => updateProject(project.slug, { branch })}
+            />
+          }
+        />
+        <SettingsRow
+          title="Setup command"
+          description="Runs in every new folder and worktree before work starts."
+          control={
+            <Field
+              id="project-setup-command"
+              label="Setup command"
+              value={project.setup}
+              placeholder="pnpm install"
+              onSave={(setup) => updateProject(project.slug, { setup })}
+            />
+          }
+        />
+        <SettingsRow
+          title="Checks"
+          description="Run before a pull request opens, and their result is shown with it."
+          control={
+            <Field
+              id="project-checks"
+              label="Checks"
+              value={project.checks}
+              placeholder="pnpm test"
+              onSave={(checks) => updateProject(project.slug, { checks })}
+            />
+          }
+        />
+      </SettingsSection>
+    </>
   );
 }
 
@@ -225,67 +362,60 @@ function RemoveSection({
   );
 }
 
-const PROJECT_STAYS = "Its repository, checkouts and threads are not touched.";
+const LIST = new Intl.ListFormat("en-GB");
+const counted = (count: number, one: string) =>
+  count === 0 ? [] : [count === 1 ? `1 ${one}` : `${count} ${one}s`];
 
-/** "its 2 projects", with what stays of them. */
-function productRemoval(count: number) {
-  if (count === 0) return "Takes the product off the list. It has no projects.";
-  return count === 1
-    ? "Takes the product and its 1 project off the list. The repository, checkouts and threads are not touched."
-    : `Takes the product and its ${count} projects off the list. Their repositories, checkouts and threads are not touched.`;
+/** Everything a removal takes along and everything it leaves, as the store does it today. */
+function removalMessage(
+  projects: ReadonlyArray<ProjectEntry>,
+  product: ProductEntry | null,
+): ReadonlyArray<string> {
+  const total = (count: (project: ProjectEntry) => number) =>
+    projects.reduce((sum, project) => sum + count(project), 0);
+  const gone = [
+    ...(product ? counted(projects.length, "project") : []),
+    ...counted(
+      total((project) => project.items.length),
+      "Work Item",
+    ),
+    ...counted(
+      total((project) => project.milestones.length),
+      "Milestone",
+    ),
+    ...(product ? counted(product.goals.length, "Goal") : []),
+  ];
+  return [
+    ...(gone.length > 0
+      ? [
+          `Also removed: ${LIST.format(gone)}. Adding the ${product ? "product" : "project"} again doesn't bring them back.`,
+        ]
+      : []),
+    ...(projects.length === 0
+      ? []
+      : [
+          projects.length === 1
+            ? "Kept: its repository, its folders on your computers and its threads."
+            : "Kept: their repositories, their folders on your computers and their threads.",
+        ]),
+  ];
 }
 
 function ProductFields({
   product,
+  notice,
   onPickProject,
 }: {
   readonly product: ProductEntry;
+  readonly notice: ReactNode;
   readonly onPickProject: (slug: string) => void;
 }) {
   const [adding, setAdding] = useState(false);
   return (
     <>
-      <SettingsSection title="Product" hideTitle>
-        <SettingsRow
-          title="Name"
-          control={
-            <Field
-              label="Product name"
-              value={product.name}
-              onSave={(name) => {
-                if (!name) warn("The product's name cannot be empty");
-                else if (
-                  name.toLowerCase() !== product.name.toLowerCase() &&
-                  productNameTaken(name)
-                )
-                  warn(`There is already a product called ${name}`);
-                else updateProduct(product.slug, { name });
-              }}
-            />
-          }
-        />
-        <SettingsRow
-          title="Areas"
-          description="The parts of the product its work is sorted into, separated by commas."
-          control={
-            <Field
-              label="Areas"
-              value={product.areas.join(", ")}
-              placeholder="threads, work, delivery"
-              onSave={(areas) =>
-                updateProduct(product.slug, {
-                  areas: areas
-                    .split(",")
-                    .map((area) => area.trim())
-                    .filter(Boolean),
-                })
-              }
-            />
-          }
-        />
-      </SettingsSection>
       <SettingsSection
         title="Projects"
+        description={notice ?? "Each project is one repository."}
         headerAction={
           <Button size="xs" variant="outline" onClick={() => setAdding(true)}>
             <PlusIcon />
@@ -299,13 +429,49 @@ function ProductFields({
           product.projects.map((project) => (
             <ChoiceRow
               key={project.slug}
-              icon={<CrumbIcon text={project.monogram} />}
+              icon={PROJECT_ICON}
               label={project.name}
-              detail={project.repository}
+              detail={shortRepository(project.repository)}
+              fullDetail={project.repository}
               onClick={() => onPickProject(project.slug)}
             />
           ))
         )}
+      </SettingsSection>
+      <SettingsSection title="Name and areas">
+        <SettingsRow
+          title="Name"
+          control={
+            <Field
+              label="Product name"
+              value={product.name}
+              problemOf={(name) => productNameProblem(name, product.slug)}
+              onSave={(name) => updateProduct(product.slug, { name })}
+            />
+          }
+        />
+        <SettingsRow
+          title="Areas"
+          description="The parts of the product its work is sorted into, separated by commas."
+        >
+          <div className="pt-2 pb-2">
+            <Field
+              id="product-areas"
+              label="Areas"
+              value={product.areas.join(", ")}
+              placeholder="threads, work, delivery"
+              grows
+              onSave={(areas) =>
+                updateProduct(product.slug, {
+                  areas: areas
+                    .split(/[,\n]/)
+                    .map((area) => area.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </div>
+        </SettingsRow>
       </SettingsSection>
       <AddProjectDialog
         open={adding}
@@ -326,15 +492,16 @@ function AddProductDialog({
   readonly onOpenChange: (open: boolean) => void;
   readonly onAdded: (slug: string) => void;
 }) {
+  const errorId = useId();
   const [name, setName] = useState("");
   const trimmed = name.trim();
-  const taken = productNameTaken(trimmed);
+  const problem = trimmed ? productNameProblem(trimmed) : null;
   const close = () => {
     setName("");
     onOpenChange(false);
   };
   const add = () => {
-    if (!trimmed || taken) return;
+    if (!trimmed || problem !== null) return;
     const added = addProduct(trimmed);
     close();
     onAdded(added.slug);
@@ -344,34 +511,39 @@ function AddProductDialog({
       <DialogPopup className="max-w-lg">
         <DialogHeader>
           <DialogTitle>Add product</DialogTitle>
-          <DialogDescription>
-            A product groups projects that share areas, goals and releases.
-          </DialogDescription>
+          <DialogDescription>Give it a name. You add its projects next.</DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <label className="flex flex-col gap-1 text-sm">
             <span className="text-muted-foreground">Name</span>
             <Input
               autoFocus
+              dir="auto"
               value={name}
+              aria-invalid={problem !== null}
+              aria-describedby={problem === null ? undefined : errorId}
               onChange={(event) => setName(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if (event.key === "Enter") add();
               }}
             />
-            {taken ? (
-              <span className="text-xs text-destructive-foreground">
-                There is already a product called {trimmed}.
+            {problem === null ? null : (
+              <span
+                id={errorId}
+                role="alert"
+                className="text-xs wrap-anywhere text-destructive-foreground"
+              >
+                {problem}
               </span>
-            ) : null}
+            )}
           </label>
         </DialogPanel>
         <DialogFooter>
           <Button size="sm" variant="outline" onClick={close}>
             Cancel
           </Button>
-          <Button size="sm" disabled={!trimmed || taken} onClick={add}>
+          <Button size="sm" disabled={!trimmed || problem !== null} onClick={add}>
             Add product
           </Button>
         </DialogFooter>
@@ -383,77 +555,61 @@ function AddProductDialog({
 export function ProductsSettings() {
   const products = useProducts();
   const search = useSearch({ from: "/_chat/settings/products" });
+  const hash = useLocation({ select: (location) => location.hash });
   const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
   const product = products.find((entry) => entry.slug === search.product);
   const project = product?.projects.find((entry) => entry.slug === search.productProject);
 
+  // Settings search names a field, but not whose: the only one there is, or the one you choose.
+  const found = FOUND_FIELDS.get(hash);
+  const missing =
+    found === undefined || project || (product && found.owner === "product")
+      ? null
+      : product
+        ? "project"
+        : "product";
+  const choices = missing === "project" ? (product?.projects ?? []) : products;
+  const notice =
+    found && missing && choices.length > 0
+      ? `Choose a ${missing} to change its ${found.words}.`
+      : undefined;
+
   const pick = (productSlug?: string, projectSlug?: string) =>
     void navigate({
       to: "/settings/products",
       search: { product: productSlug, productProject: projectSlug },
+      hash: missing ? hash : "",
+      hashScrollIntoView: false,
     });
 
-  const sentence = (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
-      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="shrink-0">Applying settings for</span>
-        <ScopeMenu
-          ariaLabel="Product"
-          icon={product ? <CrumbIcon text={monogramOf(product.name)} tone="product" /> : null}
-          label={product?.name ?? "All products"}
-          value={product?.slug ?? ALL_VALUE}
-          onChange={(next) => pick(next === ALL_VALUE ? undefined : next)}
-          searchLabel="Search products"
-          allOption={{ value: ALL_VALUE, label: "All products" }}
-          optionValues={products.map((entry) => entry.slug)}
-          getOptions={() =>
-            products.map((entry) => ({
-              value: entry.slug,
-              label: entry.name,
-              icon: <CrumbIcon text={monogramOf(entry.name)} tone="product" />,
-            }))
-          }
-        />
-      </span>
-      {product && product.projects.length > 0 ? (
-        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <span className="shrink-0">in</span>
-          <ScopeMenu
-            ariaLabel="Project"
-            icon={project ? <CrumbIcon text={project.monogram} /> : null}
-            label={project?.name ?? "All projects"}
-            value={project?.slug ?? ALL_VALUE}
-            onChange={(next) => pick(product.slug, next === ALL_VALUE ? undefined : next)}
-            searchLabel="Search projects"
-            allOption={{ value: ALL_VALUE, label: "All projects" }}
-            optionValues={product.projects.map((entry) => entry.slug)}
-            getOptions={() =>
-              product.projects.map((entry) => ({
-                value: entry.slug,
-                label: entry.name,
-                secondary: entry.repository,
-                icon: <CrumbIcon text={entry.monogram} />,
-              }))
-            }
-          />
-        </span>
-      ) : null}
-    </p>
-  );
+  if (missing && choices.length === 1)
+    return (
+      <Navigate
+        to="/settings/products"
+        search={
+          missing === "project"
+            ? { product: product?.slug, productProject: choices[0]!.slug }
+            : { product: choices[0]!.slug }
+        }
+        hash={hash}
+        hashScrollIntoView={false}
+        replace
+      />
+    );
 
   if (product)
     return (
       <SettingsPageContainer key={`${product.slug}/${project?.slug ?? ""}`} className="gap-6">
-        {sentence}
+        <Path product={product} project={project} onPick={pick} />
         {project ? (
           <>
             <ProjectFields project={project} />
             <RemoveSection
               kind="project"
               name={project.name}
-              description={`Takes the project off the list. ${PROJECT_STAYS}`}
-              message={[PROJECT_STAYS]}
+              description="Takes it off the list. Its repository, folders and threads stay."
+              message={removalMessage([project], null)}
               onRemove={() => {
                 removeProject(project.slug);
                 pick(product.slug);
@@ -462,12 +618,16 @@ export function ProductsSettings() {
           </>
         ) : (
           <>
-            <ProductFields product={product} onPickProject={(slug) => pick(product.slug, slug)} />
+            <ProductFields
+              product={product}
+              notice={notice}
+              onPickProject={(slug) => pick(product.slug, slug)}
+            />
             <RemoveSection
               kind="product"
               name={product.name}
-              description={productRemoval(product.projects.length)}
-              message={[productRemoval(product.projects.length)]}
+              description="Takes it and its projects off the list. Repositories, folders and threads stay."
+              message={removalMessage(product.projects, product)}
               onRemove={() => {
                 removeProduct(product.slug);
                 pick();
@@ -478,38 +638,40 @@ export function ProductsSettings() {
       </SettingsPageContainer>
     );
 
+  const addButton = (size: "xs" | "sm") => (
+    <Button size={size} variant="outline" onClick={() => setAdding(true)}>
+      <PlusIcon />
+      Add product
+    </Button>
+  );
+  const whatItIs = "A product is made of projects. Each project is one repository.";
   return (
     <SettingsPageContainer className="min-h-full">
-      {sentence}
-      <div className="flex flex-1 flex-col justify-center gap-4">
-        <PageEmptyState
-          icon={<BoxesIcon />}
-          title={products.length > 0 ? "Choose a product" : "No products yet"}
-          description={
-            products.length > 0
-              ? "Choose a product to manage its name, areas and projects."
-              : "Add a product, then the projects it is made of."
-          }
+      {products.length > 0 ? (
+        <SettingsSection
+          id="products"
+          title="Your products"
+          description={notice ?? whatItIs}
+          headerAction={addButton("xs")}
         >
-          <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
-            <PlusIcon />
-            Add product
-          </Button>
-        </PageEmptyState>
-        {products.length > 0 ? (
-          <SettingsSection title="Your products">
-            {products.map((entry) => (
-              <ChoiceRow
-                key={entry.slug}
-                icon={<CrumbIcon text={monogramOf(entry.name)} tone="product" />}
-                label={entry.name}
-                detail={entry.projects.map((member) => member.name).join(" · ")}
-                onClick={() => pick(entry.slug)}
-              />
-            ))}
-          </SettingsSection>
-        ) : null}
-      </div>
+          {products.map((entry) => (
+            <ChoiceRow
+              key={entry.slug}
+              icon={PRODUCT_ICON}
+              label={entry.name}
+              detail={counted(entry.projects.length, "project")[0] ?? "No projects yet"}
+              fullDetail={entry.projects.map((member) => member.name).join(" · ")}
+              onClick={() => pick(entry.slug)}
+            />
+          ))}
+        </SettingsSection>
+      ) : (
+        <div className="flex flex-1 flex-col justify-center">
+          <PageEmptyState icon={<BoxesIcon />} title="No products yet" description={whatItIs}>
+            {addButton("sm")}
+          </PageEmptyState>
+        </div>
+      )}
       <AddProductDialog open={adding} onOpenChange={setAdding} onAdded={(slug) => pick(slug)} />
     </SettingsPageContainer>
   );

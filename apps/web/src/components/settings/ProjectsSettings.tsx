@@ -62,8 +62,8 @@ export function ProjectsSettings() {
           <div className="flex flex-1 flex-col justify-center gap-4">
             <PageEmptyState
               icon={<FolderOpenIcon />}
-              title={gt`Choose a project`}
-              description={gt`Choose a project to manage its name, icon, checkouts and actions.`}
+              title={gt`Choose a project folder`}
+              description={gt`Folders on your computers where projects are checked out.`}
             >
               <Button
                 size="sm"
@@ -71,12 +71,12 @@ export function ProjectsSettings() {
                 onClick={() => openCommandPalette({ open: "add-project" })}
               >
                 <FolderPlusIcon />
-                <T>Add project</T>
+                <T>Add folder</T>
               </Button>
             </PageEmptyState>
             <ImportProjectsSection />
             {projectScopeMenuGroups(groups, value).length > 0 ? (
-              <SettingsSection title={gt`Your projects`} variant="plain">
+              <SettingsSection title={gt`Your project folders`} variant="plain">
                 <SettingsScopeNotice inline target="project" />
               </SettingsSection>
             ) : null}

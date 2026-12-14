@@ -14,6 +14,11 @@ export function repositoryLabel(written: string): string {
     .replace(/\.git$/i, "");
 }
 
+/** The same for a list, where the host most repositories share would push out what tells them apart. */
+export function shortRepository(written: string): string {
+  return repositoryLabel(written).replace(/^github\.com\//i, "");
+}
+
 interface Folder {
   readonly isScratch?: boolean | undefined;
   readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
