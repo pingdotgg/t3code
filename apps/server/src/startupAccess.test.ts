@@ -94,6 +94,37 @@ it("pairs over a br-* host bridge only when no other LAN address exists", () => 
   ).toBe("http://192.168.10.20:3773");
 });
 
+it("skips RFC 2544 198.18.0.0/15 TUN addresses for wildcard pairing URLs", () => {
+  const interfaces = {
+    Mihomo: [ipv4("198.18.0.1")],
+    utun40: [ipv4("198.19.2.2")],
+    Ethernet: [ipv4("192.168.1.3")],
+  };
+
+  expect(resolveHeadlessConnectionString("0.0.0.0", 3773, { interfaces, platform: "win32" })).toBe(
+    "http://192.168.1.3:3773",
+  );
+  expect(
+    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+      interfaces,
+      privateNetworkOnly: true,
+      platform: "win32",
+    }),
+  ).toBe("http://192.168.1.3:3773");
+  expect(
+    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+      interfaces: { Mihomo: [ipv4("198.18.0.1")] },
+      platform: "win32",
+    }),
+  ).toBe("http://127.0.0.1:3773");
+  expect(
+    resolveHeadlessConnectionString("198.18.0.1", 3773, {
+      interfaces,
+      platform: "win32",
+    }),
+  ).toBe("http://198.18.0.1:3773");
+});
+
 it("names the bound loopback address instead of localhost", () => {
   const options = { interfaces: {}, platform: "linux" as const };
   expect(resolveHeadlessConnectionString(undefined, 3773, options)).toBe("http://127.0.0.1:3773");

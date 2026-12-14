@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isPublicFaviconHost } from "./hostClassification.ts";
+import {
+  isBenchmarkingAddressHost,
+  isPrivateNetworkHost,
+  isPublicFaviconHost,
+} from "./hostClassification.ts";
 
 describe("isPublicFaviconHost", () => {
   it("treats public hosts as public", () => {
@@ -56,6 +60,25 @@ describe("isPublicFaviconHost", () => {
       "AIR.TAILE8BEA7.TS.NET",
     ]) {
       expect(isPublicFaviconHost(host), host).toBe(false);
+    }
+  });
+});
+
+describe("isBenchmarkingAddressHost", () => {
+  it("matches only RFC 2544 198.18.0.0/15 addresses while keeping private-network classification", () => {
+    for (const host of ["198.18.0.0", "198.18.0.1", "198.19.2.2", "198.19.255.255"]) {
+      expect(isBenchmarkingAddressHost(host), host).toBe(true);
+      expect(isPrivateNetworkHost(host), host).toBe(true);
+      expect(isPublicFaviconHost(host), host).toBe(false);
+    }
+    for (const host of [
+      "198.17.255.255",
+      "198.20.0.0",
+      "192.168.1.3",
+      "100.111.91.102",
+      "t3.chat",
+    ]) {
+      expect(isBenchmarkingAddressHost(host), host).toBe(false);
     }
   });
 });

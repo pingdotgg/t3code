@@ -287,6 +287,42 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
+  it.effect("skips RFC 2544 198.18.0.0/15 TUN adapters when advertising the LAN host", () =>
+    withHarness(
+      {
+        Mihomo: [{ address: "198.18.0.1", family: "IPv4", internal: false }],
+        Tailscale: [{ address: "100.111.91.102", family: "IPv4", internal: false }],
+        Ethernet: [{ address: "192.168.1.3", family: "IPv4", internal: false }],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.advertisedHost, "192.168.1.3");
+        assert.equal(change.state.endpointUrl, "http://192.168.1.3:4173");
+      }),
+    ),
+  );
+
+  it.effect("falls back to local-only when only a 198.18.0.0/15 TUN adapter exists", () =>
+    withHarness(
+      {
+        Mihomo: [{ address: "198.18.0.1", family: "IPv4", internal: false }],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.setServerExposureMode("network-accessible");
+
+        const state = yield* serverExposure.configureFromSettings({ port: 4173 });
+        assert.equal(state.mode, "local-only");
+        assert.equal(state.advertisedHost, null);
+        assert.equal(state.endpointUrl, null);
+      }),
+    ),
+  );
+
   it.effect("advertises the current LAN address after the network changes", () => {
     const networkInterfaces: Record<
       string,
