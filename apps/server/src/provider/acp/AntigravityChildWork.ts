@@ -1665,9 +1665,9 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
 );
 
 // A child that changed none of its files for this long is no longer at work: one that crashed
-// never reports, and a dead one keeps its record. It outlasts any model stream, as agy writes a
-// reply's line only once its stream ends, after its first calls' results. A running tool, which
-// writes nothing, holds the child as long as a silent command.
+// never reports, and a dead one keeps its record. It outlasts the model streams seen (6.5 minutes
+// at most), as agy writes a reply's line only once its stream ends, after its first calls'
+// results. A running tool, which writes nothing, holds the child as long as a silent command.
 const CHILD_ACTIVITY_WINDOW_MS = 10 * 60 * 1_000;
 const FINISHED_STEP_STATUSES = new Set([
   "DONE",

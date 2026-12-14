@@ -1442,7 +1442,7 @@ it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
       const viewing = (count: number) => Array.from({ length: count }, () => "view_file");
       const background = { step_index: 3, type: "RUN_COMMAND", status: "RUNNING" };
 
-      // Past the first 64 KiB, and the turn's start still within the 256 KiB tail.
+      // Past the first 64 KiB, in a transcript the 256 KiB tail holds whole.
       yield* quietTurn([callingTools("run_command", ...viewing(4)), background, ...views(4, 4)]);
       expect((yield* profile.list)._tag).toBe("active");
 
