@@ -377,6 +377,7 @@ interface LiveSessionEntry {
   readonly scope: Scope.Closeable;
   /** Increases with every open, so a late release can tell a replacement took its session id. */
   readonly openGeneration: number;
+  readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
   readonly idleGeneration: number;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
@@ -729,6 +730,7 @@ export const layerWithOptions = (
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
         check: Effect.Effect<void | "retry">,
         providerThreadId?: ProviderThreadId,
+        requestIdleRelease?: Deferred.Deferred<void>,
       ) {
         const override = options.idleTimeoutMs ?? runtime.idleTimeoutMs;
         const canResume =
@@ -740,11 +742,11 @@ export const layerWithOptions = (
         );
         const startedAt =
           override === undefined && canResume ? yield* Clock.currentTimeMillis : undefined;
-        do {
+        const wait = Effect.gen(function* () {
           yield* Effect.sleep(Duration.millis(timeout));
           while (true) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(runtime.providerSessionId));
-            if (entry?.runtime !== runtime) return;
+            if (entry?.runtime !== runtime) return false;
             const policy = entry.viewedIdlePolicy;
             if (startedAt === undefined || !policy || !isViewed(entry, providerThreadId)) break;
             const remaining = startedAt + policy.timeoutMs - (yield* Clock.currentTimeMillis);
@@ -754,7 +756,17 @@ export const layerWithOptions = (
             );
             if (Option.isSome(invalidated)) break;
           }
-        } while ((yield* check) === "retry");
+          return true;
+        });
+        let nextCheck =
+          requestIdleRelease === undefined
+            ? wait
+            : Effect.raceFirst(wait, Deferred.await(requestIdleRelease).pipe(Effect.as(true)));
+        while (yield* nextCheck) {
+          if ((yield* check) !== "retry") return;
+          // A pinned process still owns background work. Don't spin on a completed update signal.
+          nextCheck = wait;
+        }
       });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
@@ -2094,6 +2106,8 @@ export const layerWithOptions = (
         const idleFiber = yield* checkWhenIdle(
           entry.runtime,
           releaseIfStillIdle({ providerSessionId, generation }),
+          undefined,
+          entry.requestIdleRelease,
         ).pipe(Effect.forkIn(layerScope));
         yield* Ref.update(sessions, (latest) => {
           const latestEntry = latest.get(key);
@@ -3659,6 +3673,9 @@ export const layerWithOptions = (
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
               const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
+              const requestIdleRelease = adapter.requiresInstallationWhileRunning
+                ? yield* Deferred.make<void>()
+                : undefined;
               const runtime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
@@ -3682,6 +3699,11 @@ export const layerWithOptions = (
                             input.initialProviderItemIdentityVersion,
                         }),
                   }),
+                  requestIdleRelease && {
+                    scope: sessionScope,
+                    requestIdleRelease,
+                    closed: sessionClosed,
+                  },
                 )
                 .pipe(
                   Effect.provideService(Scope.Scope, sessionScope),
@@ -3736,6 +3758,7 @@ export const layerWithOptions = (
                 requestEventPermit: yield* Semaphore.make(1),
                 scope: sessionScope,
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
+                requestIdleRelease,
                 idleGeneration: 0,
                 busyTurns: new Set(),
                 idleFiber: null,
