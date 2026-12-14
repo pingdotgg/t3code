@@ -100,6 +100,35 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
 // The fake agy is a POSIX shell script.
 describe("Antigravity usage limits", () => {
   it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
+    it.effect("groups equal Gemini effort balances without hiding different quotas", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const buckets = [
+          { id: "gemini-a-high", name: "Gemini A (High)", remaining_fraction: 0.75 },
+          { id: "gemini-a-low", name: "Gemini A (Low)", remaining_fraction: 0.75 },
+          { id: "gemini-b-high", name: "Gemini B (High)", remaining_fraction: 0.5 },
+          { id: "gemini-b-low", name: "Gemini B (Low)", remaining_fraction: 1 },
+        ];
+        const command = { name: "usage", data: { groups: [{ name: "All Models", buckets }] } };
+        const output = JSON.stringify({ status: "SUCCESS", command });
+        const usage = yield* probeWith({ script: `printf '%s' ${shellQuote(output)}` });
+        const { windows } = yield* usage.probe;
+        expect(windows).toHaveLength(3);
+        expect(windows).toContainEqual({
+          id: "gemini-a",
+          label: "All Models Gemini A",
+          kind: "other",
+          usedPercent: 25,
+        });
+        expect(windows).toContainEqual(
+          expect.objectContaining({ id: "gemini-b-high", usedPercent: 50 }),
+        );
+        expect(windows).toContainEqual(
+          expect.objectContaining({ id: "gemini-b-low", usedPercent: 0 }),
+        );
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("reads `agy usage --json` with the instance's sign-in", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;

@@ -76,6 +76,37 @@ const WINDOWS: Record<
   weekly: { kind: "weekly", label: "Weekly", mins: 7 * 24 * 60 },
 };
 
+// Some accounts return one untimed bucket per effort. Only collapse a model when
+// all its efforts agree; a different reset or balance needs its own row.
+function groupModelEfforts(buckets: readonly (typeof UsageBucket.Type)[]) {
+  const groups = new Map<string, (typeof UsageBucket.Type)[]>();
+  for (const bucket of buckets) {
+    const base = bucket.id.startsWith("gemini-")
+      ? bucket.id.replace(/-(low|medium|high|xhigh|max)$/, "")
+      : bucket.id;
+    const group = groups.get(base);
+    if (group) group.push(bucket);
+    else groups.set(base, [bucket]);
+  }
+  return Array.from(groups).flatMap(([id, group]) => {
+    const first = group[0]!;
+    if (
+      group.length < 2 ||
+      group.some(
+        (bucket) =>
+          bucket.id === id ||
+          bucket.window !== undefined ||
+          bucket.remaining_fraction !== first.remaining_fraction ||
+          bucket.reset_time !== first.reset_time,
+      )
+    )
+      return group;
+    return [
+      { ...first, id, name: first.name?.replace(/ \((low|medium|high|xhigh|max)\)$/i, "") ?? id },
+    ];
+  });
+}
+
 /** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
 function antigravityUsageOutputToLimits(
   stdout: string,
@@ -92,7 +123,8 @@ function antigravityUsageOutputToLimits(
   const windows: ServerProviderUsageWindow[] = [];
   for (const group of decoded.value.command.data.groups) {
     const name = group.name?.trim().replace(/^(gemini|claude and gpt)\s+models$/i, "$1");
-    for (const bucket of group.buckets ?? []) {
+    const buckets = group.buckets ?? [];
+    for (const bucket of name === "All Models" ? groupModelEfforts(buckets) : buckets) {
       const fraction = bucket.remaining_fraction;
       if (fraction === undefined || !Number.isFinite(fraction)) continue;
       const window = WINDOWS[bucket.window ?? ""];
