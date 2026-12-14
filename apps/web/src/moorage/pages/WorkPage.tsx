@@ -31,7 +31,6 @@ export function WorkSidebar({ rows, filter, query, onFilter, onQuery }: ListChoi
     <>
       <PageSidebarSection>
         <Input
-          size="sm"
           aria-label="Find work by number or title"
           placeholder="Find by number or title"
           value={query}
