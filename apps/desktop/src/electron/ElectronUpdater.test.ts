@@ -13,7 +13,7 @@ import { vi } from "vite-plus/test";
 
 // electron-updater requires Electron natively, outside vi.mock's reach, and builds its
 // autoUpdater singleton as soon as it is imported.
-vi.hoisted(() => {
+const nativeUpdater = vi.hoisted(() => {
   const NodeModule = process.getBuiltinModule("node:module");
   const NodeEvents = process.getBuiltinModule("node:events");
   const require = NodeModule.createRequire(import.meta.url);
@@ -34,6 +34,7 @@ vi.hoisted(() => {
     autoUpdater: new NodeEvents.EventEmitter(),
   };
   require.cache[electronPath] = electronModule;
+  return electronModule.exports.autoUpdater as InstanceType<typeof NodeEvents.EventEmitter>;
 });
 
 import * as ElectronUpdater from "./ElectronUpdater.ts";
@@ -45,6 +46,40 @@ const childProcess = NodeModule.createRequire(import.meta.url)("node:child_proce
     options: NodeChildProcess.SpawnOptions,
   ) => NodeChildProcess.ChildProcess;
 };
+
+describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+  "ElectronUpdater macOS install",
+  () => {
+    it.effect(
+      "stages one local archive and lets the installer quit only after an explicit commit",
+      () =>
+        Effect.gen(function* () {
+          const updater = yield* ElectronUpdater.ElectronUpdater;
+          autoUpdater.logger = null;
+          yield* updater.setAutoInstallOnAppQuit(false);
+          const checkForUpdates = vi
+            .fn(() => nativeUpdater.emit("update-downloaded"))
+            .mockImplementationOnce(() =>
+              nativeUpdater.emit("error", new Error("Local feed unavailable")),
+            );
+          const quitAndInstall = vi.fn();
+          Object.assign(nativeUpdater, { checkForUpdates, quitAndInstall });
+          const before = nativeUpdater.listenerCount("update-downloaded");
+          const failure = yield* Effect.flip(updater.prepareInstall);
+          assert.equal(failure._tag, "ElectronUpdaterQuitAndInstallError");
+          assert.equal(nativeUpdater.listenerCount("update-downloaded"), before);
+          assert.equal(quitAndInstall.mock.calls.length, 0);
+          checkForUpdates.mockClear();
+          yield* updater.prepareInstall;
+          assert.equal(nativeUpdater.listenerCount("update-downloaded"), before);
+          assert.equal(quitAndInstall.mock.calls.length, 0);
+          yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+          assert.equal(checkForUpdates.mock.calls.length, 1);
+          assert.equal(quitAndInstall.mock.calls.length, 1);
+        }).pipe(Effect.provide(ElectronUpdater.layer)),
+    );
+  },
+);
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
   "ElectronUpdater AppImage install",
