@@ -1,50 +1,42 @@
-// @effect-diagnostics nodeBuiltinImport:off
-import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
-import type * as NodeWorkerThreads from "node:worker_threads";
-
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
-import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
-import { migrationManifest, runMigrations } from "./Migrations.ts";
+import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
-const workerData = vi.hoisted((): Array<unknown> => []);
+const makeRecordingSqliteClientLayer = () => {
+  const opened: Array<NodeSqliteClient.SqliteClientConfig> = [];
+  const layer = Layer.succeed(SqlitePersistence.SqliteClientLayer, (config) => {
+    opened.push(config);
+    return NodeSqliteClient.layer(config);
+  });
+  return { opened, layer };
+};
 
-vi.mock("node:worker_threads", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeWorkerThreads>();
-  class RecordedWorker extends actual.Worker {
-    constructor(...args: ConstructorParameters<typeof actual.Worker>) {
-      super(...args);
-      workerData.push(args[1]?.workerData);
-    }
-  }
-  return { ...actual, Worker: RecordedWorker };
-});
+it.effect("upgrades an existing database on a read-write worker connection", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-upgrade-" });
+    const dbPath = path.join(tempDir, "state.sqlite");
+    const recorded = makeRecordingSqliteClientLayer();
 
-it.effect("upgrades an existing database on a read-write worker connection", () => {
-  const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sqlite-upgrade-"));
-  const dbPath = NodePath.join(tempDir, "state.sqlite");
-
-  return Effect.gen(function* () {
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`PRAGMA journal_mode = WAL;`;
       yield* runMigrations({ toMigrationInclusive: 81 });
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
-    const startedBefore = workerData.length;
 
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -55,38 +47,53 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
         rows.map((row) => [row.migration_id, row.name] as const),
         migrationManifest,
       );
+      assert.deepStrictEqual(
+        yield* sql`
+          SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN (
+            'orchestration_v2_projection_nodes_parent_idx',
+            'orchestration_v2_projection_nodes_provider_turn_idx',
+            'orchestration_v2_projection_turn_items_provider_turn_idx'
+          )
+        `,
+        [],
+      );
     }).pipe(
       Effect.provide(
-        SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+        SqlitePersistence.layerFromPath(dbPath).pipe(
+          Layer.provide(Layer.merge(NodeServices.layer, recorded.layer)),
+        ),
       ),
     );
-    assert.deepInclude(workerData.slice(startedBefore), {
-      filename: dbPath,
-      readOnly: false,
-      requireWal: false,
-      allowExtension: false,
-      prepareCacheSize: 200,
-    });
-  }).pipe(
-    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
-  );
-});
+    expect(recorded.opened).toContainEqual(
+      expect.objectContaining({
+        filename: dbPath,
+        readerWorker: true,
+        writerWorker: true,
+      }),
+    );
+    expect(
+      recorded.opened.some(
+        (config) => config.filename === dbPath && config.writerWorker === true && !config.readonly,
+      ),
+    ).toBe(true);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
-it.effect("keeps database and WAL/SHM files owner-only (0600) on creation and reopen", () => {
-  const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sqlite-perms-"));
-  const dbPath = NodePath.join(tempDir, "fresh", "statev2.sqlite");
-
-  return Effect.gen(function* () {
+it.effect("keeps database and WAL/SHM files owner-only (0600) on creation and reopen", () =>
+  Effect.gen(function* () {
     if ((yield* HostProcess.Platform) === "win32") return;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-perms-" });
+    const dbPath = path.join(tempDir, "fresh", "statev2.sqlite");
     const openAndAssertPrivate = (value: number) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`CREATE TABLE IF NOT EXISTS perms_check (id INTEGER PRIMARY KEY)`;
         yield* sql`INSERT INTO perms_check VALUES (${value})`;
         for (const suffix of ["", "-wal", "-shm"]) {
-          const filePath = `${dbPath}${suffix}`;
-          assert.isTrue(NodeFS.existsSync(filePath), `expected ${filePath} to exist`);
-          assert.equal(NodeFS.statSync(filePath).mode & 0o777, 0o600);
+          const file = yield* fs.stat(`${dbPath}${suffix}`);
+          assert.equal(file.mode & 0o777, 0o600);
         }
       }).pipe(
         Effect.provide(
@@ -98,14 +105,31 @@ it.effect("keeps database and WAL/SHM files owner-only (0600) on creation and re
 
     for (const suffix of ["", "-wal", "-shm"]) {
       const filePath = `${dbPath}${suffix}`;
-      if (!NodeFS.existsSync(filePath)) NodeFS.writeFileSync(filePath, "");
-      NodeFS.chmodSync(filePath, 0o644);
+      if (!(yield* fs.exists(filePath))) yield* fs.writeFileString(filePath, "");
+      yield* fs.chmod(filePath, 0o644);
     }
     yield* openAndAssertPrivate(2);
-  }).pipe(
-    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
-  );
-});
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("preserves an orphaned WAL instead of pre-creating its missing database", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tempDir = yield* fs.makeTempDirectoryScoped();
+    const dbPath = path.join(tempDir, "statev2.sqlite");
+    const walPath = `${dbPath}-wal`;
+    yield* fs.writeFileString(walPath, "unrecovered WAL");
+
+    const error = yield* Effect.void.pipe(
+      Effect.provide(SqlitePersistence.layerFromPath(dbPath)),
+      Effect.flip,
+    );
+    assert.include(error.message, "Its write-ahead log may contain committed changes");
+    assert.isFalse(yield* fs.exists(dbPath));
+    assert.equal(yield* fs.readFileString(walPath), "unrecovered WAL");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 const ownT3Home = Effect.fn(function* () {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
@@ -142,7 +166,7 @@ const layerT3Home = ServerConfig.layerTest(process.cwd(), { prefix: "t3-sqlite-c
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
   it.effect("does not migrate a T3 home a running server owns", () =>
     Effect.gen(function* () {
-      const recorded = Math.max(...migrationManifest.map(([id]) => id)) - 1;
+      const recorded = BUILD_MIGRATION_HEAD - 1;
       yield* migrateTo(recorded);
       yield* ownT3Home();
 
@@ -157,6 +181,60 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
         assert.instanceOf(opened.failure, SqlitePersistence.ServerOwnsDatabaseError);
       }
     }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
+  );
+
+  it.effect("rejects a newer schema before changing the journal mode or clearing statistics", () =>
+    Effect.gen(function* () {
+      const { dbPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* migrateTo();
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
+          VALUES (${BUILD_MIGRATION_HEAD + 1}, 'FutureLayout')`;
+        yield* sql`ANALYZE`;
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+      const before = yield* fs.readFile(dbPath);
+      const failure = yield* Effect.void.pipe(
+        Effect.provide(SqlitePersistence.layerCliConfig),
+        Effect.flip,
+      );
+      assert.include(failure.message, "FutureLayout");
+      assert.deepEqual(yield* fs.readFile(dbPath), before);
+    }).pipe(Effect.provide(layerT3Home)),
+  );
+
+  it.effect("refuses a migration committed only in the WAL without checkpointing it", () =>
+    Effect.gen(function* () {
+      const { dbPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* migrateTo();
+      // Save a crash snapshot before closing the last connection checkpoints the WAL.
+      const { main, wal } = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA journal_mode = WAL`;
+        const main = yield* fs.readFile(dbPath);
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
+          VALUES (${BUILD_MIGRATION_HEAD + 1}, 'FutureInWal')`;
+        return { main, wal: yield* fs.readFile(`${dbPath}-wal`) };
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+      yield* fs.writeFile(dbPath, main);
+      yield* fs.writeFile(`${dbPath}-wal`, wal);
+
+      const recorded = makeRecordingSqliteClientLayer();
+      const failure = yield* Effect.void.pipe(
+        Effect.provide(SqlitePersistence.layerCliConfig.pipe(Layer.provide(recorded.layer))),
+        Effect.flip,
+      );
+      assert.include(failure.message, "FutureInWal");
+      expect(recorded.opened).toContainEqual(
+        expect.objectContaining({ filename: dbPath, readonly: true }),
+      );
+      expect(recorded.opened.some((config) => !config.readonly)).toBe(false);
+      assert.deepEqual(yield* fs.readFile(dbPath), main);
+      assert.deepEqual(yield* fs.readFile(`${dbPath}-wal`), wal);
+    }).pipe(Effect.provide(layerT3Home)),
   );
 
   it.effect("opens a current T3 home while a running server owns it", () =>

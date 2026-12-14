@@ -32,14 +32,13 @@ export const restrictDatabaseFilePermissions = Effect.fn(
 });
 
 /**
- * Ensures the main SQLite file exists with mode 0600 before opening (following dangling symlinks
- * the same way SQLite does) so SQLite creates its `-wal` and `-shm` sidecars owner-only too.
+ * Pre-creates a missing database with mode 0600 so SQLite derives private modes for its
+ * `-wal` and `-shm` sidecars.
  */
 export const ensurePrivateDatabaseFiles = Effect.fn("Persistence.ensurePrivateDatabaseFiles")(
   function* (fs: FileSystem.FileSystem, dbPath: string) {
     if (dbPath === ":memory:") return;
-    // Skip open when the target already exists (avoiding POSIX lock release on existing fds);
-    // `exists` follows symlinks so a dangling symlink still pre-creates its target with 0600.
+    // Skip opening an existing file to avoid releasing POSIX locks held on it.
     if (!(yield* fs.exists(dbPath).pipe(Effect.orElseSucceed(() => false)))) {
       yield* Effect.scoped(fs.open(dbPath, { flag: "a", mode: 0o600 })).pipe(
         Effect.asVoid,
