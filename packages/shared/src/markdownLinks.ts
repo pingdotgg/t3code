@@ -348,6 +348,31 @@ export function markdownDestinationHostPath(source: string): string | null {
   );
 }
 
+/**
+ * The key a message's media sizes use for an image destination. The server reads raw markdown and
+ * clients read a parsed, percent-encoded `src`, so both key by the decoded host path.
+ */
+export function markdownImageSizeKey(destination: string): string {
+  const normalized = normalizeMarkdownLinkDestination(destination);
+  return markdownDestinationHostPath(normalized) ?? normalized;
+}
+
+const MARKDOWN_IMAGE_DESTINATION_PATTERN = /!\[(?:[^\]\\]|\\.)*\]\(\s*(<[^>\n]*>|[^\s)]+)/g;
+const HTML_IMAGE_SOURCE_PATTERN = /<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+
+/** Image destinations markdown embeds, as authored. A match inside a code span only costs a lookup. */
+export function markdownImageDestinations(markdown: string): ReadonlyArray<string> {
+  const destinations = new Set<string>();
+  for (const match of markdown.matchAll(MARKDOWN_IMAGE_DESTINATION_PATTERN)) {
+    if (match[1]) destinations.add(normalizeMarkdownLinkDestination(match[1]));
+  }
+  for (const match of markdown.matchAll(HTML_IMAGE_SOURCE_PATTERN)) {
+    const source = match[1] ?? match[2];
+    if (source) destinations.add(normalizeMarkdownLinkDestination(source));
+  }
+  return [...destinations];
+}
+
 const DIRECT_IMAGE_SOURCE_PATTERN = /^(?:https?:|data:|blob:|\/\/)/i;
 const URI_SCHEME_PATTERN = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 

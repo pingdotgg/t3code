@@ -3,6 +3,8 @@ import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
+  markdownImageDestinations,
+  markdownImageSizeKey,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
 
@@ -213,6 +215,22 @@ describe("extractMarkdownLinkHrefs", () => {
     ],
   ])("keeps balanced parentheses in a destination like the parser: %s", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
+  });
+});
+
+describe("markdownImageSizeKey", () => {
+  it("keys the server's raw destinations the same as the client's parsed, encoded src", () => {
+    const markdown = [
+      "![one](./shots/one.png)",
+      '![two](</tmp/my shot.png> "Title")',
+      '<img src="/abs/three.webp" width="10">',
+    ].join("\n\n");
+    const serverKeys = markdownImageDestinations(markdown).map(markdownImageSizeKey);
+    // remark-rehype percent-encodes the destinations clients render.
+    const clientKeys = ["./shots/one.png", "/tmp/my%20shot.png", "/abs/three.webp"].map(
+      markdownImageSizeKey,
+    );
+    expect(serverKeys).toEqual(clientKeys);
   });
 });
 
