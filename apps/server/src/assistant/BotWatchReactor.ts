@@ -58,6 +58,7 @@ const COALESCE_WINDOW = "2 seconds";
 const MAX_CONSECUTIVE_FAILURE_WAKES = 3;
 const ESCALATION_FAILURE_WAKE = MAX_CONSECUTIVE_FAILURE_WAKES + 1;
 const MAX_TRACKED_MENTION_IDS = 500;
+const MAX_HELD_COMPLETED_RUN_MILESTONES = 500;
 const MENTION_EXCERPT_MAX_CHARS = 600;
 
 const ACTIVE_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
@@ -75,6 +76,8 @@ const SUPERVISION_THREAD_INBOX_KINDS: ReadonlyArray<BotRouterInboxItemKind> = [
   "watchdog_confirmation",
   "mention",
 ];
+
+type CompletedRunSettledMilestoneEvent = Extract<MilestoneEvent, { type: "thread.run_settled" }>;
 
 interface PendingWakeItem {
   readonly event: MilestoneEvent;
@@ -218,6 +221,13 @@ function hasUnresolvedPullRequestFollowUp(shell: OrchestrationV2ThreadShell): bo
   return threadPullRequestsOf(shell).some((link) => link.watch != null && link.endedWatch == null);
 }
 
+/** Check whether a newer or active run has already superseded this completion milestone. */
+function isRunCompletionSuperseded(thread: OrchestrationV2ThreadShell, runId: RunId): boolean {
+  return (
+    thread.activeRunId !== null || (thread.latestRunId !== null && thread.latestRunId !== runId)
+  );
+}
+
 /** Suppress run-completion wakes/cards when background work, subagents, or a newer run still hold the thread. */
 function isRunCompletionSupersededOrHeld(
   thread: OrchestrationV2ThreadShell,
@@ -228,8 +238,26 @@ function isRunCompletionSupersededOrHeld(
     monitorHoldsWakeCompletion(thread) ||
     (thread.runningSubagentCount ?? 0) > 0 ||
     thread.blockedOnThreadWait === true ||
-    thread.activeRunId !== null ||
-    (thread.latestRunId !== null && thread.latestRunId !== runId)
+    isRunCompletionSuperseded(thread, runId)
+  );
+}
+
+function isCompletedRunTargetEligible(
+  thread: OrchestrationV2ThreadShell | null,
+  settings: ServerSettingsType | null,
+): thread is OrchestrationV2ThreadShell {
+  return (
+    settings !== null &&
+    settings.botEnabled &&
+    settings.botThreadId !== null &&
+    thread !== null &&
+    thread.id !== settings.botThreadId &&
+    thread.deletedAt === null &&
+    thread.archivedAt === null &&
+    thread.lineage.relationshipToParent !== "subagent" &&
+    thread.lineage.sideChat !== true &&
+    !settings.botExcludedThreadIds.includes(thread.id) &&
+    (settings.botGlobalSupervision || settings.botWatchedThreadIds.includes(thread.id))
   );
 }
 
@@ -342,6 +370,19 @@ const make = Effect.gen(function* () {
   // Lane dispatches coalesce per supervised thread, so two threads never share a message.
   const pendingLaneWakes = new Map<ThreadId, Array<PendingLaneItem>>();
   const laneFlushScheduled = new Set<ThreadId>();
+  const heldCompletedRunMilestones = new Map<ThreadId, CompletedRunSettledMilestoneEvent>();
+
+  const rememberHeldCompletedRunMilestone = (
+    threadId: ThreadId,
+    event: CompletedRunSettledMilestoneEvent,
+  ) => {
+    heldCompletedRunMilestones.delete(threadId);
+    heldCompletedRunMilestones.set(threadId, event);
+    if (heldCompletedRunMilestones.size > MAX_HELD_COMPLETED_RUN_MILESTONES) {
+      const oldest = heldCompletedRunMilestones.keys().next().value;
+      if (oldest !== undefined) heldCompletedRunMilestones.delete(oldest);
+    }
+  };
 
   const rememberMentionMessageId = (id: MessageId) => {
     notifiedMentionMessageIds.add(id);
@@ -562,6 +603,32 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const deliverCompletedRunWake = Effect.fnUntraced(function* (
+    event: CompletedRunSettledMilestoneEvent,
+    thread: OrchestrationV2ThreadShell,
+    scope: Scope.Scope,
+  ) {
+    if (Option.isSome(laneService)) {
+      if (hasUnresolvedPullRequestFollowUp(thread)) {
+        yield* scheduleLaneWake({ event, thread }, scope);
+        return;
+      }
+      yield* laneService.value
+        .recordEscalation({
+          kind: "milestone_ready",
+          targetThreadId: thread.id,
+          targetTitle: thread.title,
+          summary: `Run completed on "${thread.title}"`,
+          detail: String(event.runId),
+          dedupeKey: runSettledMilestoneDedupeKey(thread.id),
+        })
+        .pipe(Effect.ignore);
+      yield* queueRouterWake({ event, thread, escalation: false }, scope);
+      return;
+    }
+    yield* queueRouterWake({ event, thread, escalation: false }, scope);
+  });
+
   // Untraced: runs for every published milestone; most return before any work.
   const handleMilestone = Effect.fnUntraced(function* (event: MilestoneEvent, scope: Scope.Scope) {
     if (
@@ -648,6 +715,10 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    if (!isBotLaneThreadId(event.threadId) && event.type === "thread.run_settled") {
+      heldCompletedRunMilestones.delete(event.threadId);
+    }
+
     const laneEnabled = Option.isSome(laneService);
     const actionable =
       (event.type === "thread.run_settled" &&
@@ -680,11 +751,35 @@ const make = Effect.gen(function* () {
       settings.botGlobalSupervision || settings.botWatchedThreadIds.includes(thread.id);
     if (!supervised) return;
 
-    if (
-      event.type === "thread.run_settled" &&
-      event.outcome === "completed" &&
-      isRunCompletionSupersededOrHeld(thread, event.runId)
-    ) {
+    if (event.type === "thread.run_settled" && event.outcome === "completed") {
+      if (isRunCompletionSupersededOrHeld(thread, event.runId)) {
+        if (!isRunCompletionSuperseded(thread, event.runId)) {
+          rememberHeldCompletedRunMilestone(thread.id, event);
+          // Re-read after storing so a delegated delivery settlement that raced ahead of this check still wakes.
+          const [latestSettings, latestThread] = yield* Effect.all([
+            serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null)),
+            projections.getThreadShell(thread.id).pipe(Effect.orElseSucceed(() => null)),
+          ]);
+          if (
+            !isCompletedRunTargetEligible(latestThread, latestSettings) ||
+            isRunCompletionSuperseded(latestThread, event.runId)
+          ) {
+            if (heldCompletedRunMilestones.get(thread.id)?.runId === event.runId) {
+              heldCompletedRunMilestones.delete(thread.id);
+            }
+            return;
+          }
+          if (
+            !isRunCompletionSupersededOrHeld(latestThread, event.runId) &&
+            heldCompletedRunMilestones.get(thread.id)?.runId === event.runId
+          ) {
+            heldCompletedRunMilestones.delete(thread.id);
+            yield* deliverCompletedRunWake(event, latestThread, scope);
+          }
+        }
+        return;
+      }
+      yield* deliverCompletedRunWake(event, thread, scope);
       return;
     }
 
@@ -755,25 +850,6 @@ const make = Effect.gen(function* () {
           return;
         }
         yield* scheduleLaneWake({ event, thread }, scope);
-        return;
-      }
-
-      if (event.type === "thread.run_settled" && event.outcome === "completed") {
-        if (hasUnresolvedPullRequestFollowUp(thread)) {
-          yield* scheduleLaneWake({ event, thread }, scope);
-          return;
-        }
-        yield* lane
-          .recordEscalation({
-            kind: "milestone_ready",
-            targetThreadId: thread.id,
-            targetTitle: thread.title,
-            summary: `Run completed on "${thread.title}"`,
-            detail: String(event.runId),
-            dedupeKey: runSettledMilestoneDedupeKey(thread.id),
-          })
-          .pipe(Effect.ignore);
-        yield* queueRouterWake({ event, thread, escalation: false }, scope);
         return;
       }
       return;
@@ -860,23 +936,56 @@ const make = Effect.gen(function* () {
     thread.lineage.sideChat !== true;
 
   // Untraced: runs for every domain event; returns immediately for streaming/irrelevant events.
-  const handleDomainEvent = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
+  const handleDomainEvent = Effect.fnUntraced(function* (
+    event: OrchestrationV2DomainEvent,
+    scope: Scope.Scope,
+  ) {
     if (event.type === "run.created" || event.type === "run.updated") {
-      if (
-        !isBotLaneThreadId(event.threadId) &&
-        ACTIVE_RUN_STATUSES.has(event.payload.status) &&
-        !isSilentIdleCompactionRun(event.payload) &&
-        Option.isSome(laneService)
-      ) {
-        const runId = typeof event.payload.id === "string" ? event.payload.id : undefined;
-        yield* laneService.value
-          .resolveInboxItems({
-            targetThreadId: event.threadId,
-            kinds: ["milestone_ready"],
-            dedupeKey: runSettledMilestoneDedupeKey(event.threadId),
-            ...(runId === undefined ? {} : { excludeDetail: runId }),
-          })
-          .pipe(Effect.ignore);
+      if (!isBotLaneThreadId(event.threadId)) {
+        if (event.type === "run.created" || ACTIVE_RUN_STATUSES.has(event.payload.status)) {
+          heldCompletedRunMilestones.delete(event.threadId);
+        }
+        if (
+          ACTIVE_RUN_STATUSES.has(event.payload.status) &&
+          !isSilentIdleCompactionRun(event.payload) &&
+          Option.isSome(laneService)
+        ) {
+          const runId = typeof event.payload.id === "string" ? event.payload.id : undefined;
+          yield* laneService.value
+            .resolveInboxItems({
+              targetThreadId: event.threadId,
+              kinds: ["milestone_ready"],
+              dedupeKey: runSettledMilestoneDedupeKey(event.threadId),
+              ...(runId === undefined ? {} : { excludeDetail: runId }),
+            })
+            .pipe(Effect.ignore);
+        } else if (
+          event.type === "run.updated" &&
+          !ACTIVE_RUN_STATUSES.has(event.payload.status) &&
+          event.payload.delegatedCompletion?.delivery === null
+        ) {
+          const held = heldCompletedRunMilestones.get(event.threadId);
+          if (held !== undefined) {
+            const [settings, thread] = yield* Effect.all([
+              serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null)),
+              projections.getThreadShell(event.threadId).pipe(Effect.orElseSucceed(() => null)),
+            ]);
+            if (
+              !isCompletedRunTargetEligible(thread, settings) ||
+              isRunCompletionSuperseded(thread, held.runId)
+            ) {
+              if (heldCompletedRunMilestones.get(event.threadId)?.runId === held.runId) {
+                heldCompletedRunMilestones.delete(event.threadId);
+              }
+            } else if (
+              !isRunCompletionSupersededOrHeld(thread, held.runId) &&
+              heldCompletedRunMilestones.get(event.threadId)?.runId === held.runId
+            ) {
+              heldCompletedRunMilestones.delete(event.threadId);
+              yield* deliverCompletedRunWake(held, thread, scope);
+            }
+          }
+        }
       }
       return;
     }
@@ -884,6 +993,7 @@ const make = Effect.gen(function* () {
     if (event.type === "thread.archived" || event.type === "thread.deleted") {
       if (!isBotLaneThreadId(event.threadId)) {
         failureWakeCounts.delete(event.threadId);
+        heldCompletedRunMilestones.delete(event.threadId);
         if (Option.isSome(laneService)) {
           const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
           if (settings?.botThreadId !== event.threadId) {
@@ -1254,7 +1364,15 @@ const make = Effect.gen(function* () {
       const scope = yield* Effect.scope;
       const milestones = yield* hub.subscribe();
       yield* forkParked(
-        Stream.runForEach(milestones, (event) => handleMilestone(event, scope)).pipe(
+        Stream.runForEach(milestones, (event) =>
+          handleMilestone(event, scope).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("Bot milestone handling failed", { cause }),
+            ),
+          ),
+        ).pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.interrupt
@@ -1264,7 +1382,7 @@ const make = Effect.gen(function* () {
       );
       yield* forkParked(
         Stream.runForEach(engine.streamDomainEvents, (event) =>
-          handleDomainEvent(event).pipe(
+          handleDomainEvent(event, scope).pipe(
             Effect.catchCause((cause) =>
               Cause.hasInterruptsOnly(cause)
                 ? Effect.interrupt

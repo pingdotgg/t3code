@@ -22,6 +22,7 @@ import {
   checkCodexProviderStatus,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
+  makeCodexAppServerHelper,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
@@ -387,6 +388,54 @@ it.effect("reuses one Codex skills helper per launch until it idles out", () =>
     yield* Scope.close(providerScope, Exit.void);
     assert.strictEqual(helpers[3]!.closed, true);
   }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+);
+
+it.effect(
+  "reuses one Codex app-server helper across calls with equal plain environment objects",
+  () =>
+    Effect.gen(function* () {
+      const { helpers, spawner } = makeFakeCodexAppServers();
+      const providerScope = yield* Scope.make();
+      const helper = yield* makeCodexAppServerHelper().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Scope.provide(providerScope),
+      );
+
+      yield* helper.withClient(
+        {
+          binaryPath: "codex",
+          homePath: "/home-a",
+          environment: { OPENAI_API_KEY: "test-key", PATH: "/usr/bin" },
+        },
+        (client) => client.request("skills/list", { cwds: ["/alpha"] }),
+      );
+      yield* helper.withClient(
+        {
+          binaryPath: "codex",
+          homePath: "/home-a",
+          launchArgs: undefined,
+          environment: { PATH: "/usr/bin", OPENAI_API_KEY: "test-key", UNUSED_EMPTY: undefined },
+        },
+        (client) => client.request("skills/list", { cwds: ["/beta"] }),
+      );
+
+      assert.strictEqual(helpers.length, 1);
+      assert.strictEqual(helpers[0]!.requests.length, 2);
+
+      // Different env value or launch option invalidates the previous helper and spawns a new one.
+      yield* helper.withClient(
+        {
+          binaryPath: "codex",
+          homePath: "/home-a",
+          environment: { OPENAI_API_KEY: "rotated-key", PATH: "/usr/bin" },
+        },
+        (client) => client.request("skills/list", { cwds: ["/gamma"] }),
+      );
+
+      assert.strictEqual(helpers.length, 2);
+      assert.strictEqual(helpers[0]!.closed, true);
+      yield* Scope.close(providerScope, Exit.void);
+    }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
 );
 
 it.effect("closing the provider stops a probed Codex during or after the probe", () =>
