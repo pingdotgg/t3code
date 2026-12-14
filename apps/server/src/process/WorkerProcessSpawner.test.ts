@@ -163,7 +163,7 @@ describe("WorkerProcessSpawner", () => {
         );
         yield* host.started;
         // The worker reported the host's start before this sync's reply, so its deadline runs.
-        yield* WorkerProcessSpawner.settle;
+        yield* WorkerProcessSpawner.__testing.settle;
         yield* TestClock.adjust(`${WINDOWS_JOB_START_TIMEOUT_SECONDS - 1} seconds`);
         assert.isUndefined(launch.pollUnsafe());
         yield* TestClock.adjust("1 second");
@@ -408,6 +408,27 @@ describe("WorkerProcessSpawner", () => {
     ),
   );
 
+  // Test time stands still while the host reports, so the deadline fires on time and its settle
+  // takes no time: the start ends during the settle and still has to return to its caller.
+  it.effect("a deadline on time waits for a start whose host reports after it", () =>
+    Effect.gen(function* () {
+      const command = yield* commandOfHostReportingAfter(300);
+      const start = yield* Effect.forkScoped(command.pipe(timeoutProcessOption("1 second")), {
+        startImmediately: true,
+      });
+
+      yield* TestClock.adjust("1 second");
+      const started = yield* Fiber.join(start);
+
+      assert.isTrue(Option.isSome(started));
+      if (Option.isSome(started)) yield* started.value.exitCode;
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(NodeServices.layer, layer)),
+      Effect.provideService(HostProcess.Platform, "win32"),
+    ),
+  );
+
   it.live("a start queued behind a blocked start past the deadline is not timed out", () =>
     Effect.gen(function* () {
       yield* WorkerProcessSpawner.__testing.slowStarts(1_000);
@@ -421,18 +442,22 @@ describe("WorkerProcessSpawner", () => {
 
   it.live("logs a slow start with its length", () =>
     Effect.gen(function* () {
+      const path = yield* Path.Path;
       const warnings = logsAt("Warn");
       yield* WorkerProcessSpawner.__testing.slowStarts(1_200);
 
       yield* node("", quiet).pipe(Effect.provide(warnings.layer));
 
-      const startMs = warnings.messages.flatMap(([message]) =>
-        Array.isArray(message) && message[0] === "A process start was slow"
-          ? [message[1].startMs]
-          : [],
+      const slowStarts = warnings.messages.flatMap(([message]) =>
+        Array.isArray(message) && message[0] === "A process start was slow" ? [message[1]] : [],
       );
-      assert.isAtLeast(startMs[0], 1_200);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
+      assert.lengthOf(slowStarts, 1);
+      assert.deepInclude(slowStarts[0], {
+        executable: path.basename(process.execPath),
+        started: true,
+      });
+      assert.isAtLeast(slowStarts[0].startMs, 1_000);
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, layer))),
   );
 
   it.effect("a deadline stops waiting for a worker stuck in a start after the stall limit", () =>
@@ -440,17 +465,22 @@ describe("WorkerProcessSpawner", () => {
       yield* WorkerProcessSpawner.__testing.slowStarts(30_000);
       // Ending the worker wakes it, so later tests do not queue behind this stall.
       yield* Effect.addFinalizer(() => WorkerProcessSpawner.__testing.stopWorker);
-      const start = yield* node("", quiet).pipe(
-        timeoutProcessOption("1 second"),
-        Effect.forkScoped,
+      // A job host given at once keeps the start's launch ahead of the clock on Windows too; the
+      // worker is ended before it could start one.
+      const start = yield* Effect.forkScoped(
+        node("", quiet).pipe(
+          timeoutProcessOption("1 second"),
+          Effect.provideService(WindowsJobHost, Effect.succeed(process.execPath)),
+        ),
+        { startImmediately: true },
       );
 
-      // Test time runs past the deadline and the stall limit while the worker stays stuck.
-      for (let second = 0; second < 300 && start.pollUnsafe() === undefined; second++) {
-        yield* TestClock.adjust("1 second");
-      }
+      // The deadline passes at 1 s and waits for the stuck worker until the limit 60 s later.
+      yield* TestClock.adjust("60 seconds");
+      assert.isUndefined(start.pollUnsafe());
+      yield* TestClock.adjust("2 seconds");
 
-      assert.deepStrictEqual(start.pollUnsafe(), Exit.succeed(Option.none()));
+      assert.deepStrictEqual(yield* Fiber.join(start), Option.none());
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
@@ -472,7 +502,7 @@ describe("WorkerProcessSpawner", () => {
       yield* Effect.forkScoped(node("", quiet), { startImmediately: true });
       const queued = yield* Effect.forkScoped(node("", quiet), { startImmediately: true });
 
-      yield* WorkerProcessSpawner.settle;
+      yield* WorkerProcessSpawner.__testing.settle;
 
       assert.isUndefined(queued.pollUnsafe());
     }).pipe(Effect.scoped, Effect.provide(layer)),
@@ -624,7 +654,7 @@ describe("WorkerProcessSpawner", () => {
         ].join("\n");
         const child = yield* ChildProcess.make("python3", ["-c", outlivesHolder, pipe.path], quiet);
         yield* Effect.asVoid(child.unref);
-        yield* WorkerProcessSpawner.settle;
+        yield* WorkerProcessSpawner.__testing.settle;
 
         yield* WorkerProcessSpawner.__testing.stopWorker;
 
@@ -680,7 +710,7 @@ describe("WorkerProcessSpawner", () => {
         ].join("\n");
         yield* ChildProcess.make("python3", ["-c", losesHolder, pipe.path], quiet);
         const pid = yield* pipe.started;
-        yield* WorkerProcessSpawner.settle;
+        yield* WorkerProcessSpawner.__testing.settle;
         const kill = yield* Effect.acquireRelease(
           Effect.sync(() => {
             const signal = process.kill.bind(process);

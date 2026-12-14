@@ -811,7 +811,7 @@ const connect = (): Connection => {
  * which it holds back while it starts a process. That start delays it; the starts queued behind it
  * do not. Returns at once when no child runs on the worker.
  */
-export const settle: Effect.Effect<void> = Effect.callback<void>((resume) => {
+const settle: Effect.Effect<void> = Effect.callback<void>((resume) => {
   const connection = current;
   if (connection === undefined || connection.children.size === 0) {
     resume(Effect.void);
@@ -834,10 +834,11 @@ const STUCK_WORKER_LIMIT = "60 seconds";
  * Waits for `settle` and for the end of every start pending at this call, so a deadline does not
  * cut short a start that a blocked worker held back or queued. The wait for the worker to begin
  * those starts is bounded; a Windows job host's limit counts from the moment its spawn returned.
+ * Succeeds with whether a start was pending.
  */
-export const settleStarts: Effect.Effect<void> = Effect.suspend(() => {
+export const settleStarts: Effect.Effect<boolean> = Effect.suspend(() => {
   const connection = current;
-  if (connection === undefined || connection.children.size === 0) return Effect.void;
+  if (connection === undefined || connection.children.size === 0) return Effect.succeed(false);
   const pending = [...connection.children.values()].filter((child) => child.starting !== undefined);
   return Effect.all([settle, ...pending.map((child) => Deferred.await(child.begun))], {
     concurrency: "unbounded",
@@ -852,6 +853,7 @@ export const settleStarts: Effect.Effect<void> = Effect.suspend(() => {
         { concurrency: "unbounded", discard: true },
       ),
     ),
+    Effect.as(pending.length > 0),
   );
 });
 
@@ -1319,6 +1321,7 @@ const make = Effect.gen(function* () {
 
 /** @internal Exported for tests. */
 export const __testing = {
+  settle,
   /** Within the scope, the worker blocks this long before each start, as a slow CreateProcessW does. */
   slowStarts: (ms: number) =>
     Effect.acquireRelease(

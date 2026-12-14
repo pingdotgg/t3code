@@ -21,8 +21,9 @@ const elapsedMs = Effect.fnUntraced(function* (self: Effect.Effect<unknown>) {
 });
 
 const confirmExpired = Effect.fn("ProcessDeadline.expire")(function* (lateMs: number) {
-  const settleMs = yield* elapsedMs(WorkerProcessSpawner.settleStarts);
-  if (lateMs <= 0 && settleMs <= ON_TIME_MS) return;
+  const [settled, startsPending] = yield* Effect.timed(WorkerProcessSpawner.settleStarts);
+  // A start that ended during the settle has yet to return to its caller, which a window lets it.
+  if (lateMs <= 0 && !startsPending && Duration.toMillis(settled) <= ON_TIME_MS) return;
   for (let window = 0; window < MAX_SETTLE_WINDOWS; window++) {
     if ((yield* elapsedMs(Effect.sleep(SETTLE_WINDOW_MS))) - SETTLE_WINDOW_MS <= ON_TIME_MS) return;
   }
