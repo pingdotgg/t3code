@@ -522,11 +522,21 @@ function outdentListLine(value: string, start: number): ComposerListEdit | null 
       ? line.start + indent.length
       : start - replacedEnd + line.start + replacement.length;
   const renumbered = continues ? renumberFollowingItems(value, line.end, parent, tokens) : null;
-  if (renumbered) {
+  // The lifted item's later siblings now nest under it, so their numbers restart at 1.
+  const leftBehind = continues ? renumberFollowingItems(value, line.end, marker, tokens, 1) : null;
+  // The parent's renumbering skips those deeper lines, so its edits start after these.
+  const following =
+    leftBehind && renumbered
+      ? {
+          end: renumbered.end,
+          text: leftBehind.text + renumbered.text.slice(leftBehind.end - line.end),
+        }
+      : (leftBehind ?? renumbered);
+  if (following) {
     return {
       start: line.start,
-      end: renumbered.end,
-      replacement: replacement + value.slice(replacedEnd, line.end) + renumbered.text,
+      end: following.end,
+      replacement: replacement + value.slice(replacedEnd, line.end) + following.text,
       cursorAfter,
     };
   }
