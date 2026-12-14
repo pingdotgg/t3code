@@ -349,7 +349,7 @@ export interface LimitAccount {
     readonly label: string;
   }>;
   readonly sourceLabel: string | null;
-  /** Other machines can report the same allowance. Only the newest reading contributes to limits. */
+  /** Other machines can report the same allowance. Only the first reading contributes to limits. */
   readonly readings?: readonly LimitReading[];
   readonly redeem: {
     readonly environmentId: EnvironmentId;
@@ -560,12 +560,12 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const account = accounts.get(key)!;
     accounts.set(key, {
       ...account,
-      // The merge keeps its first reading on a tie, even if a hub later updates another machine.
+      // The counted reading leads: a cleaner read can win over a newer one that lost its probe.
       readings: [...machines.values()].sort(
         (a, b) =>
-          Date.parse(b.checkedAt) - Date.parse(a.checkedAt) ||
           Number(b.windows === account.limits.windows) -
-            Number(a.windows === account.limits.windows),
+            Number(a.windows === account.limits.windows) ||
+          Date.parse(b.checkedAt) - Date.parse(a.checkedAt),
       ),
     });
   }

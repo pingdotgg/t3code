@@ -285,6 +285,7 @@ describe("pools", () => {
     );
     expect(clean?.limits).toMatchObject({ windows: [{ usedPercent: 40 }] });
     expect(clean?.limits.unavailable).toBeUndefined();
+    expect(clean?.readings?.map((reading) => reading.label)).toEqual(["Laptop", "Desktop"]);
   });
 
   it("merges OpenCode Go limits from machines with the same API key", () => {
