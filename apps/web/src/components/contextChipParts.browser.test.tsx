@@ -57,4 +57,26 @@ describe("ImageChipButton", () => {
       )
       .toBeInTheDocument();
   });
+
+  it("carries its accent kind where the caller asks for one, staying plain otherwise", async () => {
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <ImageChipButton kind="image" name="photo.png" size="1 KB" onClick={() => {}} />
+        <FileChip
+          kind="file"
+          name="notes.txt"
+          isVideo={false}
+          accessibleLabel="File attachment, notes.txt, 2 KB"
+          tooltip={"notes.txt\n2 KB"}
+          onOpen={() => {}}
+        />
+      </AppAtomRegistryProvider>,
+    );
+    const image = screen.getByRole("button", { name: "Image attachment, photo.png, 1 KB" });
+    expect(image.element().className).toContain(
+      "[--context-chip-accent:var(--context-chip-image)]",
+    );
+    const file = screen.getByRole("button", { name: "File attachment, notes.txt, 2 KB" });
+    expect(file.element().className).toContain("[--context-chip-accent:var(--context-chip-file)]");
+  });
 });

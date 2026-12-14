@@ -22,6 +22,7 @@ import { MessageCircleIcon, MousePointerClickIcon, QuoteIcon } from "lucide-reac
 import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
+import { documentChipKindForFileName } from "~/pierre-icons";
 import { ComposerContextActionsContext } from "./composerContextActions";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
@@ -265,6 +266,7 @@ function ImageContextChip(props: {
     <SharedTooltipTrigger
       render={
         <ImageChipButton
+          kind="image"
           name={props.record.name}
           size={formatAttachmentSize(props.record.sizeBytes, messages, locale)}
           suffix={suffix}
@@ -297,6 +299,7 @@ function FileContextChip(props: {
     <FileChip
       name={props.record.name}
       isVideo={isVideo}
+      kind={isVideo ? "video" : (documentChipKindForFileName(props.record.name) ?? "file")}
       error={props.upload?.status === "failed"}
       unresolved={needsReattach}
       suffix={suffix}

@@ -161,7 +161,7 @@ export function ImageChipButton({
   suffix,
   disabled,
   ...props
-}: Omit<ComponentProps<typeof ContextChip>, "kind" | "render"> & {
+}: Omit<ComponentProps<typeof ContextChip>, "render"> & {
   name: string;
   size: string;
   suffix?: string | null | undefined;
@@ -195,6 +195,7 @@ export function FileChip(props: {
   error?: boolean;
   unresolved?: boolean;
   onOpen?: (() => void) | undefined;
+  kind?: ContextChipKind | undefined;
 }) {
   const state = props.unresolved
     ? ("unresolved" as const)
@@ -217,6 +218,7 @@ export function FileChip(props: {
   );
   const attributes = {
     ...(state ? { state } : {}),
+    ...(props.kind ? { kind: props.kind } : {}),
     "aria-label": [props.accessibleLabel, props.suffix].filter(Boolean).join(", "),
     "data-markdown-copy": props.copyMarkdown,
     "data-context-unresolved": props.unresolved ? "true" : undefined,
