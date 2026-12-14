@@ -1,5 +1,9 @@
 import type { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import {
+  listIndentForTab,
+  listOutdentForTab,
+} from "@t3tools/client-runtime/composer-editor/list-continuation";
+import {
   dedupeProviderSkillsByName,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
@@ -631,29 +635,23 @@ export function editForEnter(text: string, selStart: number, selEnd: number): Pr
   };
 }
 
-/** Tab and Shift+Tab indent and outdent the list item under the caret. */
+/**
+ * Tab and Shift+Tab indent and outdent the list item under the caret, or every selected one, as
+ * apps/web's composer does: renumbered siblings keep their nested items under them.
+ */
 export function editForTab(
   text: string,
   selStart: number,
   selEnd: number,
   outdent: boolean,
 ): PromptEdit | null {
-  if (selStart !== selEnd) return null;
-  const { start, end } = lineBounds(text, selStart);
-  const line = text.slice(start, end);
-  if (!LIST_MARKER.test(line)) return null;
-  if (outdent) {
-    const removable = /^( {1,2}|\t)/.exec(line)?.[0];
-    if (!removable) return null;
-    return {
-      text: `${text.slice(0, start)}${line.slice(removable.length)}${text.slice(end)}`,
-      cursor: Math.max(start, selStart - removable.length),
-    };
-  }
-  return {
-    text: `${text.slice(0, start)}  ${line}${text.slice(end)}`,
-    cursor: selStart + 2,
-  };
+  const edit = (outdent ? listOutdentForTab : listIndentForTab)(text, selStart, selEnd);
+  return edit === null
+    ? null
+    : {
+        text: text.slice(0, edit.start) + edit.replacement + text.slice(edit.end),
+        cursor: edit.cursorAfter,
+      };
 }
 
 type SendIntent = "foreground" | "alternate";

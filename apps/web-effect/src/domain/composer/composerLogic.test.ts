@@ -6,6 +6,7 @@ import {
   activeTrigger,
   buildMenuItems,
   editForEnter,
+  editForTab,
   leadingBoundary,
   menuEmptyState,
   triggerKey,
@@ -211,6 +212,20 @@ it("keeps a ten-digit number literal instead of continuing it as a list, as apps
     text: "123456789. foo\n123456790. ",
     cursor: 26,
   });
+});
+
+it("Shift+Tab on selected items keeps nested items under a parent renumbered to 10, as apps/web (#55245, #55501)", () => {
+  const children = "9. a\n   1. b\n      - c";
+  assert.strictEqual(
+    editForTab(children, children.indexOf("b"), children.length, true)?.text,
+    "9. a\n10. b\n    - c",
+  );
+  const sibling = "8. Plan\n   1. Review\n9. Build\n   - Test";
+  const start = sibling.indexOf("Review");
+  assert.strictEqual(
+    editForTab(sibling, start, start + "Review".length, true)?.text,
+    "8. Plan\n9. Review\n10. Build\n    - Test",
+  );
 });
 
 it("a reference after a closing code fence starts a new line, as apps/web", () => {
