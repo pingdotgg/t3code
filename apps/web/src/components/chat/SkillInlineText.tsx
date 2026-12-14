@@ -115,7 +115,8 @@ export function skillInstructionsOpener(
   threadRef: ScopedThreadRef | null | undefined,
   skill: Pick<ServerProviderSkill, "path"> | undefined,
 ) {
-  if (!threadRef || !skill?.path) return undefined;
+  // Provider-internal URIs (e.g. Muse `plugin://`) are not files the panel can open.
+  if (!threadRef || !skill?.path || /^[a-z][a-z\d+.-]*:\/\//i.test(skill.path)) return undefined;
   return () => useRightPanelStore.getState().openFile(threadRef, skill.path);
 }
 
