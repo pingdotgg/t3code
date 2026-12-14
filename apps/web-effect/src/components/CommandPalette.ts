@@ -1,3 +1,4 @@
+import { MiddleTruncate } from "../ui/MiddleTruncate.ts";
 import { Command, Component, Query, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { textDirection } from "@t3tools/shared/textDirection";
@@ -2140,33 +2141,27 @@ function ThreadSubtitleLine(
   return h.span
     .class("inline-flex min-w-0 max-w-full items-center gap-1 text-xs text-muted-foreground/70")
     .children(
-      located &&
+      // apps/web: each label shrinks in turn, so a long one cannot push the rest over it.
+      projectTitle !== null &&
+        subtitle.project !== undefined &&
+        ProjectAvatar(h, withFavicon(subtitle.project, look.favicons), 12),
+      projectTitle !== null &&
         h.span
-          .class("inline-flex min-w-0 items-center gap-1")
-          .children(
-            projectTitle !== null &&
-              subtitle.project !== undefined &&
-              ProjectAvatar(h, withFavicon(subtitle.project, look.favicons), 12),
-            projectTitle !== null &&
-              h.span
-                .class("min-w-0 truncate")
-                .attr("dir", textDirection(projectTitle))
-                .children(projectTitle),
-            projectTitle !== null && environment !== null && metaDot(h),
-            environment !== null &&
-              h.span
-                .class("shrink-0")
-                .attr("dir", textDirection(environment))
-                .children(environment),
-          ),
+          .class("max-w-max flex-1 truncate")
+          .attr("dir", textDirection(projectTitle))
+          .children(projectTitle),
+      projectTitle !== null && environment !== null && metaDot(h),
+      environment !== null &&
+        h.span
+          .class("max-w-max flex-1 truncate")
+          .attr("dir", textDirection(environment))
+          .children(environment),
       branch !== null && [
         located && metaDot(h),
-        h.span.class("inline-flex min-w-0 items-center gap-1").children(
-          LucideIcon(h, subtitle.worktree ? FolderGit2 : Folder, { size: 12 })
-            .attr("class", "size-3 shrink-0 text-muted-foreground/70")
-            .attr("aria-hidden", "true"),
-          h.span.class("min-w-0 truncate").children(branch),
-        ),
+        LucideIcon(h, subtitle.worktree ? FolderGit2 : Folder, { size: 12 })
+          .attr("class", "size-3 shrink-0 text-muted-foreground/70")
+          .attr("aria-hidden", "true"),
+        MiddleTruncate(h, branch, { className: "max-w-max flex-1" }),
       ],
       harness !== null && [
         (located || branch !== null) && metaDot(h),
@@ -2174,7 +2169,7 @@ function ThreadSubtitleLine(
       ],
       subtitle.current && [
         (located || branch !== null || harness !== null) && metaDot(h),
-        h.span.class("shrink-0").children(m(msg("Current thread"))),
+        h.span.class("max-w-max flex-1 truncate").children(m(msg("Current thread"))),
       ],
     );
 }
