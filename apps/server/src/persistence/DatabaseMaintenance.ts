@@ -818,7 +818,6 @@ const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (direct
         if (parent.dev !== info.dev) break;
         allocationSize = extAllocationBound(parent);
       }
-      if (!allocationSize) allocationSize = EXT_MAX_CLUSTER_BYTES;
     }
   }
   return {
@@ -862,10 +861,21 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
     serverRuntimeStatePath === undefined
       ? undefined
       : yield* readVolume(path.dirname(serverRuntimeStatePath));
+  // An inline bind mount can hide every ancestor. Only use a directory
+  // available both before shutdown and under lock to size ordinary repair.
+  const allocation = (volume: typeof database) => {
+    if (volume.allocationSize || volume.type !== EXT_SUPER_MAGIC) return volume.allocationSize;
+    const sample = [database, temp].find(
+      (other) => other.dev === volume.dev && other.type === volume.type && other.allocationSize > 0,
+    );
+    return sample?.allocationSize ?? EXT_MAX_CLUSTER_BYTES;
+  };
   const lockBytes = (volume: typeof database) =>
-    lock && volume.dev === lock.dev ? lock.allocationSize : 0;
-  const copy = ({ allocationSize }: typeof database) =>
-    Math.ceil(copyBytes / allocationSize) * allocationSize;
+    lock && volume.dev === lock.dev ? allocation(lock) : 0;
+  const copy = (volume: typeof database) => {
+    const unit = allocation(volume);
+    return Math.ceil(copyBytes / unit) * unit;
+  };
   // Copy-on-write filesystems can need another copy at checkpoint. On ext,
   // a directory with an even block count cannot rule out bigalloc, so keep
   // ordinary VACUUM unless single-block allocation is certain.
@@ -913,7 +923,7 @@ export const checkReclaimSpace = Effect.fn("DatabaseMaintenance.checkReclaimSpac
   yield* check(database, neededBytes);
   if (!shared) yield* check(temp, copy(temp) + lockBytes(temp));
   if (lock && lock.dev !== database.dev && lock.dev !== temp.dev) {
-    yield* check(lock, lock.allocationSize);
+    yield* check(lock, allocation(lock));
   }
   if (neededBytes === ordinaryBytes) return false;
 
