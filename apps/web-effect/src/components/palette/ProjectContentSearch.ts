@@ -105,7 +105,10 @@ export function ContentSearchResults<Msg>(
     readonly onReachedEnd: Msg;
   },
 ) {
-  const groups = groupContentMatches(input.matches.slice(0, input.shown));
+  const visibleMatches = input.matches.slice(0, input.shown);
+  const groups = groupContentMatches(visibleMatches);
+  // Widen the line number column past five digits so numbers from 100,000 up stay inside it.
+  const lineNumberWidth = `max(2.5rem, ${Math.max(0, ...visibleMatches.map((match) => String(match.line).length))}ch)`;
   // A file's badge counts all its matches, not only the rows shown so far.
   const matchCounts = new Map<string, number>();
   for (const { path } of input.matches) matchCounts.set(path, (matchCounts.get(path) ?? 0) + 1);
@@ -170,9 +173,8 @@ export function ContentSearchResults<Msg>(
                             )
                             .children(
                               h.span
-                                .class(
-                                  "w-10 shrink-0 text-right tabular-nums text-muted-foreground/70",
-                                )
+                                .class("shrink-0 text-right tabular-nums text-muted-foreground/70")
+                                .style({ width: lineNumberWidth })
                                 .children(String(match.line)),
                               h.span
                                 .class("min-w-0 flex-1 truncate whitespace-pre")
