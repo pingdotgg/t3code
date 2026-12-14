@@ -518,6 +518,32 @@ describe("CoordinatorRollover", () => {
       instanceId: ProviderInstanceId.make("antigravity"),
       model: "gemini-2.5-flash-lite",
     });
+
+    const pickedSkippingHidden = selectCheapestSummaryModel({
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [ProviderInstanceId.make("antigravity")]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            enabled: true,
+            config: {},
+          },
+        },
+        providerModelPreferences: {
+          [ProviderInstanceId.make("antigravity")]: {
+            hiddenModels: ["gemini-2.5-flash-lite"],
+            modelOrder: [],
+          },
+        },
+      },
+      providers,
+      projectId,
+      effectiveSettings: DEFAULT_SERVER_SETTINGS.coordinatorRollover,
+    });
+    expect(pickedSkippingHidden).toEqual({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-2.5-pro",
+    });
   });
 
   it("persists rolling summaries, writes Option A memories, and arms/prepares/disarms rollover in SQLite", async () => {

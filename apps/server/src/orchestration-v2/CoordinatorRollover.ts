@@ -740,17 +740,35 @@ const CHEAP_MODEL_PREFERENCE_PATTERNS: ReadonlyArray<RegExp> = [
   /small/i,
 ];
 
-function pickCheapestModelFromProvider(provider: ServerProvider): string | null {
-  const textGenModels = provider.models.filter((model) => model.supportsTextGeneration !== false);
+function pickCheapestModelFromProvider(
+  provider: ServerProvider,
+  hiddenModels?: ReadonlyArray<string>,
+): string | null {
+  const hidden =
+    hiddenModels === undefined || hiddenModels.length === 0 ? null : new Set(hiddenModels);
+  const allTextGenModels = provider.models.filter(
+    (model) => model.supportsTextGeneration !== false,
+  );
+  const visibleModels =
+    hidden === null
+      ? allTextGenModels
+      : allTextGenModels.filter((model) => !hidden.has(model.slug));
+  const candidates = visibleModels.length > 0 ? visibleModels : allTextGenModels;
   for (const pattern of CHEAP_MODEL_PREFERENCE_PATTERNS) {
-    const match = textGenModels.find(
-      (model) => pattern.test(model.slug) || pattern.test(model.name),
-    );
+    const match = candidates.find((model) => pattern.test(model.slug) || pattern.test(model.name));
     if (match !== undefined) return match.slug;
   }
+  const providerDefault = DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[provider.driver];
+  if (
+    providerDefault !== undefined &&
+    (hidden === null || !hidden.has(providerDefault)) &&
+    candidates.some((model) => model.slug === providerDefault)
+  ) {
+    return providerDefault;
+  }
   return (
-    DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[provider.driver] ??
-    textGenModels[0]?.slug ??
+    candidates[0]?.slug ??
+    providerDefault ??
     DEFAULT_MODEL_BY_PROVIDER[provider.driver] ??
     DEFAULT_TEXT_GENERATION_MODEL
   );
@@ -808,7 +826,9 @@ export function selectCheapestSummaryModel(input: {
   for (const driver of driverPriority) {
     const candidate = usableProviders.find((provider) => provider.driver === driver);
     if (candidate === undefined) continue;
-    const model = pickCheapestModelFromProvider(candidate);
+    const hiddenModels =
+      input.settings.providerModelPreferences?.[candidate.instanceId]?.hiddenModels;
+    const model = pickCheapestModelFromProvider(candidate, hiddenModels);
     if (model !== null) {
       return { instanceId: candidate.instanceId, model };
     }
