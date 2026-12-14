@@ -1,0 +1,82 @@
+diff --git a/dist/cjs/react/index.js b/dist/cjs/react/index.js
+index 223e0f0e25012bbadb419c2d49098a146662b807..8db48e7e9f4f41266f29060ba69f86977ef8397a 100644
+--- a/dist/cjs/react/index.js
++++ b/dist/cjs/react/index.js
+@@ -3,6 +3,7 @@ let _clerk_react_internal = require("@clerk/react/internal");
+ let _clerk_shared_internal_clerk_js_url = require("@clerk/shared/internal/clerk-js/url");
+ let _clerk_shared_internal_clerk_js_windowNavigate = require("@clerk/shared/internal/clerk-js/windowNavigate");
+ let _clerk_shared_loadClerkJsScript = require("@clerk/shared/loadClerkJsScript");
++let _clerk_shared_loadScript = require("@clerk/shared/loadScript");
+ let _clerk_clerk_js = require("@clerk/clerk-js");
+ let react_jsx_runtime = require("react/jsx-runtime");
+ 
+@@ -57,14 +58,25 @@ let cachedClerkUI = null;
+ function loadClerkUI(publishableKey, props) {
+ 	if (cachedClerkUI?.publishableKey === publishableKey) return cachedClerkUI.promise;
+ 	const { __internal_clerkUIUrl, __internal_clerkUIVersion } = props;
+-	const promise = (0, _clerk_shared_loadClerkJsScript.loadClerkUIScript)({
++	const opts = {
+ 		publishableKey,
+ 		proxyUrl: typeof props.proxyUrl === "string" ? props.proxyUrl : void 0,
+ 		domain: typeof props.domain === "string" ? props.domain : void 0,
+ 		nonce: props.nonce,
+ 		__internal_clerkUIUrl,
+ 		__internal_clerkUIVersion
+-	}).then(() => {
++	};
++	const attributes = (0, _clerk_shared_loadClerkJsScript.buildClerkUIScriptAttributes)(opts);
++	// T3 Code: loadClerkUIScript rejects 15 s after it starts, even while the request is only queued, and
++	// this promise is cached, so clerk-js never loads. Settle on the script's own load or error instead.
++	const promise = (window.__internal_ClerkUICtor ? Promise.resolve() : (0, _clerk_shared_loadScript.loadScript)((0, _clerk_shared_loadClerkJsScript.clerkUIScriptUrl)(opts), {
++		async: true,
++		crossOrigin: "anonymous",
++		nonce: props.nonce,
++		beforeLoad: (script) => {
++			for (const name in attributes) script.setAttribute(name, attributes[name]);
++		}
++	})).then(() => {
+ 		if (!window.__internal_ClerkUICtor) throw new Error("Clerk: Failed to load Clerk UI from the CDN. Ensure your Content Security Policy allows the Clerk Frontend API host in `script-src`. Contact support@clerk.com.");
+ 		return window.__internal_ClerkUICtor;
+ 	});
+diff --git a/dist/esm/react/index.js b/dist/esm/react/index.js
+index a584cfd3e229054e6e9e749b6e42661e27fc27c8..a02faa804de2a968926f9c571d80b3d79f3a8ad2 100644
+--- a/dist/esm/react/index.js
++++ b/dist/esm/react/index.js
+@@ -1,7 +1,8 @@
+ import { InternalClerkProvider } from "@clerk/react/internal";
+ import { isVirtualRouterPath } from "@clerk/shared/internal/clerk-js/url";
+ import { ALLOWED_PROTOCOLS } from "@clerk/shared/internal/clerk-js/windowNavigate";
+-import { loadClerkUIScript } from "@clerk/shared/loadClerkJsScript";
++import { buildClerkUIScriptAttributes, clerkUIScriptUrl } from "@clerk/shared/loadClerkJsScript";
++import { loadScript } from "@clerk/shared/loadScript";
+ import { Clerk } from "@clerk/clerk-js";
+ import { jsx } from "react/jsx-runtime";
+ 
+@@ -58,14 +59,25 @@ let cachedClerkUI = null;
+ function loadClerkUI(publishableKey, props) {
+ 	if (cachedClerkUI?.publishableKey === publishableKey) return cachedClerkUI.promise;
+ 	const { __internal_clerkUIUrl, __internal_clerkUIVersion } = props;
+-	const promise = loadClerkUIScript({
++	const opts = {
+ 		publishableKey,
+ 		proxyUrl: typeof props.proxyUrl === "string" ? props.proxyUrl : void 0,
+ 		domain: typeof props.domain === "string" ? props.domain : void 0,
+ 		nonce: props.nonce,
+ 		__internal_clerkUIUrl,
+ 		__internal_clerkUIVersion
+-	}).then(() => {
++	};
++	const attributes = buildClerkUIScriptAttributes(opts);
++	// T3 Code: loadClerkUIScript rejects 15 s after it starts, even while the request is only queued, and
++	// this promise is cached, so clerk-js never loads. Settle on the script's own load or error instead.
++	const promise = (window.__internal_ClerkUICtor ? Promise.resolve() : loadScript(clerkUIScriptUrl(opts), {
++		async: true,
++		crossOrigin: "anonymous",
++		nonce: props.nonce,
++		beforeLoad: (script) => {
++			for (const name in attributes) script.setAttribute(name, attributes[name]);
++		}
++	})).then(() => {
+ 		if (!window.__internal_ClerkUICtor) throw new Error("Clerk: Failed to load Clerk UI from the CDN. Ensure your Content Security Policy allows the Clerk Frontend API host in `script-src`. Contact support@clerk.com.");
+ 		return window.__internal_ClerkUICtor;
+ 	});
