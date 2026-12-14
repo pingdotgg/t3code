@@ -276,6 +276,7 @@ const switchBranch = (node: XmlNode) =>
   }) ?? node.children.find((child) => child.name === "epub:default");
 
 function navLabelText(node: XmlNode): string {
+  if (node.attrs.hidden !== undefined) return "";
   if (node.name === "br") return " ";
   if (node.name === "epub:switch")
     return switchBranch(node)?.children.map(navLabelText).join("") ?? "";
