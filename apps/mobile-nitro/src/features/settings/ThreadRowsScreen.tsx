@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { relativeTime } from "@t3tools/client-runtime/state/thread-list";
+import {
+  relativeTime,
+  changeThreadSwipe,
+  hasDefaultThreadSwipes,
+  DEFAULT_THREAD_SWIPES,
+  THREAD_SWIPE_ACTIONS,
+} from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
 import { resolveThreadProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
@@ -34,7 +40,7 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { threadListEnvironmentsAtom, workspaceConnections } from "../../state/threadList.ts";
 import { Button } from "../../ui/Button.tsx";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -181,6 +187,22 @@ export function ThreadRowsScreen() {
   const m = useMessages();
   const theme = useTheme();
   const preferences = useAtomValue(preferencesAtom);
+  const swipes = preferences.threadSwipes;
+  const swipeLabels = {
+    settle: m(msg({ context: "verb, thread action" })`Settle`),
+    pin: m(msg({ context: "verb, thread action" })`Pin`),
+    "copy-thread": m(msg("Copy thread")),
+    "mark-unread": m(msg("Mark unread")),
+    snooze: m(msg({ context: "verb, thread action" })`Snooze`),
+  };
+  const swipeRows = [
+    { slot: "full", title: m(msg("Full swipe")), choices: THREAD_SWIPE_ACTIONS },
+    {
+      slot: "secondary",
+      title: m(msg("Second button")),
+      choices: THREAD_SWIPE_ACTIONS.filter((id) => id !== swipes.full),
+    },
+  ] as const;
   const layout = resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT);
   const rowLayout = withoutSidebarRowItem(layout, "terminals");
   const isDefault = isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT);
@@ -337,8 +359,8 @@ export function ThreadRowsScreen() {
             onPress={() => setSeed(Math.floor(Math.random() * 2 ** 32))}
             layout={{ flexDirection: "row", alignItems: "center", gap: 4, padding: 8 }}
           >
-            <Icon name="arrow.clockwise" size={13} color={theme.primary} />
-            <Text fontSize={14} fontWeight="medium" color={theme.primary}>
+            <Icon name="arrow.clockwise" size={13} color={theme.primaryText} />
+            <Text fontSize={14} fontWeight="medium" color={theme.primaryText}>
               {randomizeLabel}
             </Text>
           </Pressable>
@@ -370,6 +392,7 @@ export function ThreadRowsScreen() {
                   fontWeight={active ? "bold" : "medium"}
                   color={active ? theme.foreground : theme.muted}
                   numberOfLines={1}
+                  iosRenderer="core-text"
                 >
                   {value ? m(msg("Multiple environments")) : m(msg("One environment"))}
                 </Text>
@@ -492,6 +515,7 @@ export function ThreadRowsScreen() {
                         fontWeight="medium"
                         color={line === "hidden" ? theme.secondary : theme.foreground}
                         numberOfLines={1}
+                        iosRenderer="core-text"
                       >
                         {tokenShortLabel(token, m)}
                       </Text>
@@ -524,8 +548,8 @@ export function ThreadRowsScreen() {
             paddingRight: 18,
           }}
         >
-          <Icon name="plus" size={14} color={theme.primary} />
-          <Text fontSize={15} fontWeight="medium" color={theme.primary}>
+          <Icon name="plus" size={14} color={theme.primaryText} />
+          <Text fontSize={15} fontWeight="medium" color={theme.primaryText}>
             {m(msg("Add spacer"))}
           </Text>
         </Pressable>
@@ -562,6 +586,41 @@ export function ThreadRowsScreen() {
           onPress={() => void savePreferences({ threadRowLayout: {} })}
         />
       </Fragment>
+      <GroupedSection
+        title={m(msg("Swipe actions"))}
+        footer={m(msg("A full swipe runs the first button. Snooze opens a time picker."))}
+      >
+        {swipeRows.map(({ slot, title, choices }) => (
+          <View key={slot}>
+            <GroupedRow
+              title={title}
+              detail={swipeLabels[swipes[slot]]}
+              accessory={<Icon name="chevron.up.chevron.down" size={12} color={theme.tertiary} />}
+            />
+            <MenuOverlay
+              accessibilityTitle={`${title}, ${swipeLabels[swipes[slot]]}`}
+              items={choices.map((id) => ({
+                id,
+                title: swipeLabels[id],
+                group: slot,
+                on: id === swipes[slot],
+              }))}
+              onSelect={(id) =>
+                void savePreferences({
+                  threadSwipes: changeThreadSwipe(readPreferences().threadSwipes, slot, id),
+                })
+              }
+            />
+          </View>
+        ))}
+        {!hasDefaultThreadSwipes(swipes) ? (
+          <GroupedRow
+            title={m(msg("Reset swipe actions"))}
+            tint={theme.primaryText}
+            onPress={() => void savePreferences({ threadSwipes: DEFAULT_THREAD_SWIPES })}
+          />
+        ) : null}
+      </GroupedSection>
     </SettingsPage>
   );
 }
