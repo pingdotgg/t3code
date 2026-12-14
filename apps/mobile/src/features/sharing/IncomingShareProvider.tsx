@@ -64,6 +64,7 @@ import {
 import {
   EMPTY_INCOMING_SHARE_PRESENTATION_STATE,
   liveThreadRouteRef,
+  liveThreadShareFlowKey,
   liveThreadShareFlowKeys,
   resolveIncomingSharePresentation,
   type IncomingSharePresentationAction,
@@ -247,6 +248,7 @@ let snapshot: IncomingShareSnapshot = { drafts: [], isLoading: true };
 const snapshotListeners = new Set<() => void>();
 let presentation = EMPTY_INCOMING_SHARE_PRESENTATION_STATE;
 const rejectedThreadShares = new Map<string, Set<string>>();
+const releasingThreadReservations = new Set<string>();
 let waitingThreadShare: {
   readonly key: string;
   readonly flowKey: string;
@@ -256,6 +258,19 @@ let waitingThreadShare: {
 function stopWaitingForThreadShare(): void {
   waitingThreadShare?.stop();
   waitingThreadShare = null;
+}
+
+function releaseStaleThreadReservation(
+  shareId: string,
+  destination: IncomingShareDestination,
+): void {
+  if (releasingThreadReservations.has(shareId)) return;
+  releasingThreadReservations.add(shareId);
+  void releaseShareReservation(shareId, destination)
+    .catch(() => undefined)
+    .finally(() => {
+      releasingThreadReservations.delete(shareId);
+    });
 }
 
 function rejectedThreadKey(thread: IncomingShareThreadTarget): string {
@@ -316,7 +331,11 @@ function inspectThreadForIncomingShare(
   }
   const detailAtom = environmentThreads.stateAtom(environmentId, threadId);
   if (readDetail || appAtomRegistry.getNodes().has(detailAtom)) {
-    const detailState = Option.getOrNull(AsyncResult.value(appAtomRegistry.get(detailAtom)));
+    const detailResult = appAtomRegistry.get(detailAtom);
+    if (AsyncResult.isFailure(detailResult)) {
+      return { status: "ineligible" };
+    }
+    const detailState = Option.getOrNull(AsyncResult.value(detailResult));
     if (detailState?.status === "deleted") {
       return { status: "ineligible" };
     }
@@ -331,6 +350,9 @@ function inspectThreadForIncomingShare(
         return { status: "ineligible" };
       }
       return { status: "ready", projectId: String(detail.thread.projectId) };
+    }
+    if (detailState && Option.isSome(detailState.error)) {
+      return { status: "ineligible" };
     }
   }
   return { status: "pending" };
@@ -375,6 +397,7 @@ function watchThreadShareReadiness(
     appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, onUpdate),
     appAtomRegistry.subscribe(environmentSession.sessionStateAtom(environmentId), onUpdate),
     appAtomRegistry.subscribe(serverEnvironment.configValueAtom(environmentId), onUpdate),
+    appAtomRegistry.subscribe(incomingShareImports.inFlightAtom(action.flowKey), onUpdate),
   ];
   waitingThreadShare = {
     key,
@@ -389,16 +412,20 @@ function importShareIntoOpenThread(
   action: Extract<IncomingSharePresentationAction, { readonly kind: "hand-to-thread" }>,
 ): void {
   const inspection = inspectThreadForIncomingShare(action.thread, action.shareId, true);
+  const share = snapshot.drafts.find((draft) => draft.id === action.shareId) ?? null;
   if (inspection.status === "ineligible") {
     stopWaitingForThreadShare();
     markRejectedThreadShare(action.shareId, action.thread);
     if (presentation.presentedShareId === action.shareId) {
       presentation = EMPTY_INCOMING_SHARE_PRESENTATION_STATE;
     }
+    if (share?.destination?.threadId !== undefined) {
+      releaseStaleThreadReservation(share.id, share.destination);
+      return;
+    }
     presentPendingIncomingShare();
     return;
   }
-  const share = snapshot.drafts.find((draft) => draft.id === action.shareId) ?? null;
   if (share === null) {
     stopWaitingForThreadShare();
     return;
@@ -408,12 +435,12 @@ function importShareIntoOpenThread(
   const needsServerConfig =
     share.attachments.some((attachment) => attachment.type === "file") &&
     appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)) === null;
-  if (inspection.status === "pending" || needsServerConfig) {
+  const inFlight = appAtomRegistry.get(incomingShareImports.inFlightAtom(action.flowKey));
+  if (inspection.status === "pending" || needsServerConfig || inFlight) {
     watchThreadShareReadiness(action);
     return;
   }
   stopWaitingForThreadShare();
-  if (appAtomRegistry.get(incomingShareImports.inFlightAtom(action.flowKey))) return;
   incomingShareImports.start({
     flowKey: action.flowKey,
     routeKey: action.routeKey,
@@ -511,6 +538,11 @@ const refreshIncomingShares = coalescedRun(async () => {
   }
 });
 
+/**
+ * Routes the oldest pending share to an open draft, the active or last opened
+ * chat, or a new-task draft unless the user already dismissed it. Runs whenever
+ * the inbox or the root navigation state changes.
+ */
 export function presentPendingIncomingShare(): void {
   if (!rootNavigationRef.isReady()) return;
   const state = rootNavigationRef.getRootState();
@@ -521,6 +553,27 @@ export function presentPendingIncomingShare(): void {
     return;
   }
   const route = state.routes[state.index];
+  const activeFlowKey = liveThreadShareFlowKey(route);
+  if (
+    pendingShare?.destination?.threadId !== undefined &&
+    (activeFlowKey === undefined ||
+      !appAtomRegistry.get(incomingShareImports.inFlightAtom(activeFlowKey))) &&
+    inspectThreadForIncomingShare(
+      {
+        environmentId: pendingShare.destination.environmentId,
+        threadId: pendingShare.destination.threadId,
+      },
+      pendingShare.id,
+      false,
+    ).status === "ineligible"
+  ) {
+    stopWaitingForThreadShare();
+    if (presentation.presentedShareId === pendingShare.id) {
+      presentation = EMPTY_INCOMING_SHARE_PRESENTATION_STATE;
+    }
+    releaseStaleThreadReservation(pendingShare.id, pendingShare.destination);
+    return;
+  }
   const targetThread = resolveEligibleShareThreadTarget(route, pendingShare);
   const resolved = resolveIncomingSharePresentation(presentation, {
     route,
@@ -596,7 +649,7 @@ async function releaseShareReservation(
   publish(await incomingShareInbox.releaseReservation(shareId, expectedDestination));
 }
 
-/** Moves shares into new-task drafts; see makeIncomingShareImports. */
+/** Moves shares into draft and thread composers; see makeIncomingShareImports. */
 export const incomingShareImports = makeIncomingShareImports({
   registry: appAtomRegistry,
   getShare: (shareId) => snapshot.drafts.find((draft) => draft.id === shareId) ?? null,
@@ -661,6 +714,7 @@ export const incomingShareImports = makeIncomingShareImports({
   },
 });
 
+/** Abandons the share imports of draft and thread routes that left the stack. */
 export function pruneIncomingShareImports(state: Parameters<typeof liveNewTaskFlowKeys>[0]) {
   const live = new Set([...liveNewTaskFlowKeys(state), ...liveThreadShareFlowKeys(state)]);
   if (waitingThreadShare !== null && !live.has(waitingThreadShare.flowKey)) {

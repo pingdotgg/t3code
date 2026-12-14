@@ -50,6 +50,7 @@ function save() {
   if (REMEMBERS) {
     const writing = selections;
     if (saved === writing) return;
+    // Marked saved only once written, so a failed write is retried on the next background.
     void savePreferencesPatch({ workspaceSelections: writing })
       .then(() => {
         saved = writing;
@@ -92,6 +93,7 @@ function withoutRouteKeys(saved: WorkspaceSelections | undefined): WorkspaceSele
   };
 }
 
+/** Loads the saved selections once; pages visited before it resolves win over saved ones. */
 export function hydrateWorkspaceSelections() {
   hydration ??= loadPreferences()
     .then((preferences) => {
@@ -99,7 +101,6 @@ export function hydrateWorkspaceSelections() {
       if (REMEMBERS) {
         selections = { ...stored, ...selections };
         saved = selections;
-        lastThread = selections.threads ?? lastThread;
       } else {
         lastThread ??= stored.threads;
         savedLastThread = stored.threads;
@@ -126,7 +127,7 @@ export function lastOpenedWorkspaceThread(): {
   readonly environmentId: string;
   readonly threadId: string;
 } | null {
-  const thread = selections.threads ?? lastThread;
+  const thread = REMEMBERS ? selections.threads : lastThread;
   return thread ? { environmentId: thread.environmentId, threadId: thread.threadId } : null;
 }
 
@@ -134,12 +135,16 @@ export function currentWorkspaceSelections() {
   return selections;
 }
 
+/**
+ * The navigation container's `onReady` and `onStateChange`: remembers the page each tab is
+ * showing. The initial state, such as a cold start's reopened chat, reaches only `onReady`.
+ */
 export function recordWorkspaceSelections(state: NavigationState | undefined) {
   if (!state) return;
   const routes = state.routes.slice(0, state.index + 1);
   if (!REMEMBERS) {
     const updated = workspaceSelectionsIn(routes, lastThread ? { threads: lastThread } : {});
-    if (updated.threads) {
+    if (updated.threads && !sameThread(updated.threads, lastThread)) {
       lastThread = {
         environmentId: updated.threads.environmentId,
         threadId: updated.threads.threadId,
@@ -148,7 +153,7 @@ export function recordWorkspaceSelections(state: NavigationState | undefined) {
     return;
   }
   selections = workspaceSelectionsIn(routes, selections);
-  if (selections.threads) lastThread = selections.threads;
+  // Opening another chat, or anything from the reopened one, makes what is on screen the user's.
   if (
     reopened &&
     (!sameThread(reopened, selections.threads) || threadHasPageOpened(routes, reopened))
@@ -245,6 +250,7 @@ export function workspaceThreadReturnPosition(environmentId: EnvironmentId, thre
     : undefined;
 }
 
+/** Stops reopening a chat its own screen found archived or deleted. */
 export function forgetWorkspaceThread(environmentId: EnvironmentId, threadId: ThreadId) {
   const { threads, ...rest } = selections;
   if (threads && sameThread(threads, { environmentId, threadId })) selections = rest;
