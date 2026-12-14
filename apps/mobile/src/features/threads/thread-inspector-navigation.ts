@@ -67,7 +67,8 @@ export function fileReturnToThreadAction(
         inspector.environmentId === thread.environmentId &&
         inspector.threadId === thread.threadId
       ) {
-        return StackActions.pop(state.index - index);
+        // Not `pop`: the file screen's text-selection guard re-dispatches only non-back actions.
+        return StackActions.popTo("Thread", undefined, { merge: true });
       }
     }
   }

@@ -156,7 +156,10 @@ it("returns from a delegate file to the original split in one action", () => {
   for (const path of [["docs"], ["docs", "README.md"]]) {
     screen.dispatch(StackActions.push("ThreadFile", { ...child, path }));
   }
-  screen.dispatch(fileReturnToThreadAction(screen.state, child));
+  const action = fileReturnToThreadAction(screen.state, child);
+  // The text-selection guard swallows POP, so Return to chat must not be one.
+  expect(action.type).toBe("POP_TO");
+  screen.dispatch(action);
   expect(screen.state.routes).toEqual(split.routes);
   expect(screen.state.index).toBe(split.index);
 });
