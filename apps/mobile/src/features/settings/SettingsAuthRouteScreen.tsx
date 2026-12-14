@@ -5,8 +5,13 @@ import {
   UserProfileView,
 } from "@clerk/expo/native-components";
 import { useNavigation } from "@react-navigation/native";
+import { useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
+
+import { Toolbar } from "../../components/ui/Toolbar";
+import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
+import { NativeStackScreenOptions } from "../../native/StackHeader";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { T3ConnectProfilePage } from "../cloud/T3ConnectProfilePage";
@@ -29,6 +34,11 @@ function ConfiguredSettingsAuthRouteScreen() {
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const navigation = useNavigation();
   const handleHostBack = () => navigation.goBack();
+  const gt = useGT();
+  // Clerk's back item sits in a navigation stack nested in this screen's, and the Duo's
+  // side rail only takes items from the outer bar, so the screen's own header owns it there.
+  const ownsBackItem = (useNativeLayoutMetrics()?.verticalBarEdge ?? "none") !== "none";
+  const onHostBack = ownsBackItem ? undefined : handleHostBack;
   // Once signed in, stay on the profile view so signing out pops back instead of
   // flashing the sign-in form.
   const [hasBeenSignedIn, setHasBeenSignedIn] = useState(isSignedIn === true);
@@ -45,15 +55,29 @@ function ConfiguredSettingsAuthRouteScreen() {
 
   return (
     <View collapsable={false} className="flex-1 overflow-hidden bg-sheet">
+      {ownsBackItem ? (
+        <>
+          <NativeStackScreenOptions
+            options={{ headerShown: true, headerTransparent: true, title: "" }}
+          />
+          <Toolbar placement="left">
+            <Toolbar.Button
+              icon="chevron.left"
+              accessibilityLabel={gt`Back`}
+              onPress={handleHostBack}
+            />
+          </Toolbar>
+        </>
+      ) : null}
       {isLoaded ? (
         hasBeenSignedIn ? (
           <UserProfileView
             customPages={USER_PROFILE_CUSTOM_PAGES}
             isDismissible={false}
-            onHostBack={handleHostBack}
+            onHostBack={onHostBack}
           />
         ) : (
-          <AuthView isDismissible={false} onHostBack={handleHostBack} />
+          <AuthView isDismissible={false} onHostBack={onHostBack} />
         )
       ) : null}
     </View>
