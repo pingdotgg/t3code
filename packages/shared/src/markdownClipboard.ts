@@ -319,7 +319,8 @@ function autolinksBare(label: string, href: string, following: () => string): bo
   if (!sameWebUrl(label, href)) return false;
   // Ask Words where the link ends: a trailing "?" stays outside, but "?q" joins the URL.
   // A slash is never trimmed, so stop there too rather than rescanning adjacent URLs.
-  if (measureBareLink === undefined) return true;
+  // Without the app's parser, keep the older rule: GFM can absorb a following escape.
+  if (measureBareLink === undefined) return !following().startsWith("\\");
   const suffix = /^[^ \t\r\n</]*\/?/.exec(following())?.[0];
   if (!suffix) return true;
   return measureBareLink(label + suffix) === label.length;
@@ -327,7 +328,7 @@ function autolinksBare(label: string, href: string, following: () => string): bo
 
 /**
  * How many leading characters of a text GFM links as a bare URL. The app's markdown parser owns
- * this answer; without one, a URL-shaped label counts as linking alone.
+ * this answer; without one, a URL-shaped label links alone unless an escape follows it.
  */
 let measureBareLink: ((text: string) => number | undefined) | undefined;
 export function setBareLinkMeasure(measure: (text: string) => number | undefined): void {
