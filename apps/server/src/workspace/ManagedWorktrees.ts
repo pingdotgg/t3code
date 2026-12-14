@@ -296,26 +296,100 @@ const make = Effect.gen(function* () {
   const inventoryWithThreads = Effect.fn("ManagedWorktrees.inventory")(function* () {
     const resolveCanonical = makeCanonicalCache();
     const threads = yield* readThreads();
-    const rawGroups: Array<{ threads: CleanupThread[]; paths: string[] }> = [];
+    const uniqueRawPaths = [...new Set(threads.flatMap(threadPaths))];
+    yield* Effect.forEach(uniqueRawPaths, resolveCanonical, { concurrency: 16 });
+    const threadEntries: Array<{ thread: CleanupThread; paths: string[] }> = [];
     for (const thread of threads) {
-      const paths = yield* Effect.forEach(threadPaths(thread), resolveCanonical);
-      if (paths.length === 0) continue;
-      const overlapping = rawGroups.filter((group) =>
-        group.paths.some((root) =>
-          paths.some((target) => contains(root, target) || contains(target, root)),
-        ),
-      );
-      const members = [thread, ...overlapping.flatMap((group) => group.threads)].sort(
-        (left, right) => left.id.localeCompare(right.id),
-      );
-      const combined = [
-        ...new Set([...paths, ...overlapping.flatMap((group) => group.paths)]),
-      ].sort();
-      for (const group of overlapping) rawGroups.splice(rawGroups.indexOf(group), 1);
-      rawGroups.push({ threads: members, paths: combined });
+      const raw = threadPaths(thread);
+      if (raw.length === 0) continue;
+      threadEntries.push({ thread, paths: yield* Effect.forEach(raw, resolveCanonical) });
     }
-    const groups = yield* Effect.forEach(rawGroups, (group) =>
-      fingerprint(group.paths).pipe(Effect.map((id) => ({ id, ...group }))),
+    const uniquePaths = [...new Set(threadEntries.flatMap((entry) => entry.paths))];
+    if (uniquePaths.length === 0) {
+      return { groups: [], threads };
+    }
+    const normalizePathKey = (target: string) =>
+      platform === "win32" ? target.toLowerCase() : target;
+    const parent = Array.from({ length: uniquePaths.length }, (_, index) => index);
+    const rank = new Int32Array(uniquePaths.length);
+    const find = (node: number): number => {
+      let root = node;
+      while (parent[root] !== root) {
+        root = parent[root]!;
+      }
+      let current = node;
+      while (parent[current] !== root) {
+        const next = parent[current]!;
+        parent[current] = root;
+        current = next;
+      }
+      return root;
+    };
+    const union = (left: number, right: number) => {
+      const rootLeft = find(left);
+      const rootRight = find(right);
+      if (rootLeft === rootRight) return;
+      if (rank[rootLeft]! < rank[rootRight]!) {
+        parent[rootLeft] = rootRight;
+      } else if (rank[rootLeft]! > rank[rootRight]!) {
+        parent[rootRight] = rootLeft;
+      } else {
+        parent[rootRight] = rootLeft;
+        rank[rootLeft] = rank[rootLeft]! + 1;
+      }
+    };
+    const pathToIndex = new Map<string, number>();
+    for (let idx = 0; idx < uniquePaths.length; idx += 1) {
+      const key = normalizePathKey(uniquePaths[idx]!);
+      const existing = pathToIndex.get(key);
+      if (existing !== undefined) {
+        union(idx, existing);
+      } else {
+        pathToIndex.set(key, idx);
+      }
+    }
+    for (const entry of threadEntries) {
+      const firstIdx = pathToIndex.get(normalizePathKey(entry.paths[0]!))!;
+      for (let i = 1; i < entry.paths.length; i += 1) {
+        union(firstIdx, pathToIndex.get(normalizePathKey(entry.paths[i]!))!);
+      }
+    }
+    for (let idx = 0; idx < uniquePaths.length; idx += 1) {
+      const target = uniquePaths[idx]!;
+      let cur = target;
+      while (true) {
+        const parentDir = path.dirname(cur);
+        if (parentDir === cur) break;
+        const ancIdx = pathToIndex.get(normalizePathKey(parentDir));
+        if (ancIdx !== undefined && contains(uniquePaths[ancIdx]!, target)) {
+          union(idx, ancIdx);
+          break;
+        }
+        cur = parentDir;
+      }
+    }
+    const grouped = new Map<number, { threads: CleanupThread[]; paths: string[] }>();
+    for (let idx = 0; idx < uniquePaths.length; idx += 1) {
+      const root = find(idx);
+      let group = grouped.get(root);
+      if (group === undefined) {
+        group = { threads: [], paths: [] };
+        grouped.set(root, group);
+      }
+      group.paths.push(uniquePaths[idx]!);
+    }
+    for (const entry of threadEntries) {
+      const root = find(pathToIndex.get(normalizePathKey(entry.paths[0]!))!);
+      grouped.get(root)!.threads.push(entry.thread);
+    }
+    const rawGroups = [...grouped.values()].map((group) => ({
+      threads: group.threads.sort((left, right) => left.id.localeCompare(right.id)),
+      paths: group.paths.sort(),
+    }));
+    const groups = yield* Effect.forEach(
+      rawGroups,
+      (group) => fingerprint(group.paths).pipe(Effect.map((id) => ({ id, ...group }))),
+      { concurrency: 16 },
     );
     return { groups, threads };
   });
@@ -687,7 +761,9 @@ const make = Effect.gen(function* () {
         ),
       ]),
     ];
-    const sources = [...new Set(yield* Effect.forEach(rawSources, resolveCanonical))];
+    const sources = [
+      ...new Set(yield* Effect.forEach(rawSources, resolveCanonical, { concurrency: 16 })),
+    ];
     const gitSources = yield* Effect.filter(sources, hasGitDirectory, { concurrency: 8 });
     const registeredPaths = new Set<string>();
     let registrationsComplete = true;

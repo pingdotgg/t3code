@@ -1757,3 +1757,103 @@ it.live(
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(infrastructure), Effect.scoped),
 );
+
+it.live(
+  "merges transitive ancestor and multi-path workspace overlaps into sorted groups without merging prefix siblings",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* fixture();
+      const { fs, path, temp, resources, workspace, thread, persist, sql } = context;
+      const managed = path.join(temp, "worktrees");
+      const app = path.join(managed, "app");
+      const appNested = path.join(app, "nested");
+      const side = path.join(managed, "side");
+      const appExtra = path.join(managed, "app-extra");
+      for (const dir of [app, appNested, side, appExtra]) {
+        yield* fs.makeDirectory(dir, { recursive: true });
+      }
+      yield* sql`DELETE FROM orchestration_v2_projection_threads`;
+
+      const threadC = {
+        ...thread,
+        id: ThreadId.make("thread-c"),
+        title: "Thread C",
+        workspace: undefined,
+        worktreePath: app,
+        branch: "feature/app",
+      };
+      const threadB = {
+        ...thread,
+        id: ThreadId.make("thread-b"),
+        title: "Thread B",
+        workspace: undefined,
+        worktreePath: side,
+        branch: "feature/side",
+      };
+      const threadA = {
+        ...thread,
+        id: ThreadId.make("thread-a"),
+        title: "Thread A",
+        worktreePath: appNested,
+        branch: "feature/nested",
+        workspace: {
+          ...workspace,
+          resources: [
+            {
+              ...resources[0]!,
+              checkoutRoot: appNested,
+              identity: { ...resources[0]!.identity, checkoutRoot: appNested },
+            },
+            {
+              ...resources[1]!,
+              checkoutRoot: side,
+              identity: { ...resources[1]!.identity, checkoutRoot: side },
+            },
+          ],
+        },
+      };
+      const threadD = {
+        ...thread,
+        id: ThreadId.make("thread-d"),
+        title: "Thread D",
+        workspace: undefined,
+        worktreePath: appExtra,
+        branch: "feature/app-extra",
+      };
+      for (const entry of [threadC, threadB, threadA, threadD]) {
+        yield* persist(entry);
+      }
+
+      yield* Effect.gen(function* () {
+        const service = yield* ManagedWorktrees.ManagedWorktrees;
+        const groups = yield* service.list({});
+        assert.strictEqual(groups.length, 2);
+
+        const mergedGroup = groups.find((group) =>
+          group.threads.some((member) => member.id === threadA.id),
+        );
+        const siblingGroup = groups.find((group) =>
+          group.threads.some((member) => member.id === threadD.id),
+        );
+        assert.isDefined(mergedGroup);
+        assert.isDefined(siblingGroup);
+
+        assert.deepStrictEqual(
+          mergedGroup!.threads.map((member) => member.id),
+          [threadA.id, threadB.id, threadC.id],
+        );
+        assert.deepStrictEqual(
+          mergedGroup!.resources.map((resource) => resource.path),
+          [app, appNested, side].sort(),
+        );
+        assert.deepStrictEqual(
+          siblingGroup!.threads.map((member) => member.id),
+          [threadD.id],
+        );
+        assert.deepStrictEqual(
+          siblingGroup!.resources.map((resource) => resource.path),
+          [appExtra],
+        );
+      }).pipe(Effect.provide(context.layer));
+    }).pipe(Effect.provide(infrastructure), Effect.scoped),
+);

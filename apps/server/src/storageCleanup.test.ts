@@ -8680,3 +8680,101 @@ it.live("deduplicates protected SQL rows and skips tracing on resolveCommonDir c
     }).pipe(Effect.withTracer(tracer), Effect.provide(Sqlite.layerMemory)),
   );
 });
+
+it.effect("invalidates only the merged repository in unmergedBranchPrCache on merge events", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupFixture();
+      fixture.disable();
+      fixture.setSettings({ autoDeleteMergedBranches: true });
+      yield* fixture.command(fixture.repo, ["remote", "add", "origin", fixture.repo]);
+      yield* fixture.fs.writeFileString(`${fixture.worktree}/feature.txt`, "wip\n");
+      yield* fixture.command(fixture.worktree, ["add", "."]);
+      yield* fixture.command(fixture.worktree, ["commit", "-m", "wip"]);
+
+      const repoB = yield* fixture.fs.realPath(
+        yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-repo-b-" }),
+      );
+      yield* fixture.command(repoB, ["init", "-b", "main"]);
+      yield* fixture.command(repoB, ["config", "user.email", "cleanup@example.test"]);
+      yield* fixture.command(repoB, ["config", "user.name", "Cleanup test"]);
+      yield* fixture.fs.writeFileString(`${repoB}/tracked.txt`, "original\n");
+      yield* fixture.command(repoB, ["add", "."]);
+      yield* fixture.command(repoB, ["commit", "-m", "initial"]);
+      yield* fixture.command(repoB, ["remote", "add", "origin", repoB]);
+      const worktreeB = `${fixture.config.worktreesDir}/feature-b`;
+      yield* fixture.command(repoB, ["worktree", "add", "-b", "feature-b", worktreeB]);
+      yield* fixture.fs.writeFileString(`${worktreeB}/feature-b.txt`, "wip\n");
+      yield* fixture.command(worktreeB, ["add", "."]);
+      yield* fixture.command(worktreeB, ["commit", "-m", "wip"]);
+
+      fixture.setProjectRoots([fixture.repo, repoB]);
+      fixture.setThreads([
+        shell({
+          id: ThreadId.make("thread-1"),
+          projectId: ProjectId.make("project-1"),
+          branch: "feature",
+          worktreePath: fixture.worktree,
+        }),
+        shell({
+          id: ThreadId.make("thread-2"),
+          projectId: ProjectId.make("project-2"),
+          branch: "feature-b",
+          worktreePath: worktreeB,
+        }),
+      ]);
+      fixture.setPullRequestListResult({
+        ...mergedPullRequestList([{ headBranch: "other" }]),
+        truncated: true,
+      });
+
+      const triggerMerge = yield* Deferred.make<void>();
+      const mergeDelivered = yield* Deferred.make<void>();
+      yield* fixture.activate(
+        Stream.empty,
+        Stream.fromEffect(Deferred.await(triggerMerge)).pipe(
+          Stream.map(() => ({
+            projectId: ProjectId.make("project-1"),
+            repository: "owner/repo",
+            url: "https://github.com/owner/repo/pull/99",
+            number: 99,
+            baseBranch: "main",
+            mergedAt: DateTime.formatIso(at(0)),
+          })),
+          Stream.concat(
+            Stream.fromEffect(Deferred.succeed(mergeDelivered, undefined)).pipe(Stream.drain),
+          ),
+        ),
+      );
+      yield* fixture.service.reports.pipe(
+        Stream.filter((report) => report !== null),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      yield* fixture.service.drain;
+      expect(
+        fixture
+          .branchPullRequestCalls()
+          .map((call) => call.branch)
+          .sort(),
+      ).toEqual(["feature", "feature-b"]);
+
+      fixture.clearBranchPullRequestCalls();
+      yield* TestClock.adjust("1 minute");
+      yield* Deferred.succeed(triggerMerge, undefined);
+      yield* Deferred.await(mergeDelivered);
+      yield* fixture.service.drain;
+      expect(fixture.branchPullRequestCalls().map((call) => call.branch)).toEqual(["feature"]);
+
+      fixture.clearBranchPullRequestCalls();
+      yield* fixture.service.runNow;
+      expect(
+        fixture
+          .branchPullRequestCalls()
+          .map((call) => call.branch)
+          .sort(),
+      ).toEqual(["feature", "feature-b"]);
+    }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+  ),
+);
