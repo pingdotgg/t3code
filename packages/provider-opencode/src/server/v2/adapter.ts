@@ -5715,8 +5715,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               detail: `OpenCode turn ${steerInput.providerTurnId} is not active`,
             });
           }
-          // OpenCode can deliver the inbox item before session.prompt returns.
-          yield* emit(steer);
+          // A retry's earlier submission can be delivered while this one prepares its files.
+          // Publish pending before session.prompt: OpenCode can deliver before it returns.
+          const settled = yield* lock.withPermit(
+            Effect.suspend(() =>
+              turn.settledInbox.has(inboxID)
+                ? Effect.succeed(true)
+                : emit(steer).pipe(Effect.as(false)),
+            ),
+          );
+          if (settled) return;
           yield* client.session
             .prompt({
               sessionID: Session.ID.make(sessionId),
