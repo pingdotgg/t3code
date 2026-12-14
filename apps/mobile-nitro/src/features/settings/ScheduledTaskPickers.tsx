@@ -337,6 +337,9 @@ export function ScheduledTaskThreadScreen() {
                       updateScheduledTaskEditorDraft((current) => ({
                         ...current,
                         threadId: row.id,
+                        // A live update can switch the task to a new thread each run while this is open.
+                        threadMode:
+                          current.threadMode === "new_thread" ? "continue" : current.threadMode,
                       }));
                     }
                     navigation.goBack();
