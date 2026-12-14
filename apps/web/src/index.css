@@ -756,79 +756,33 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-@keyframes bot-sprite-idle {
-  0%,
-  100% {
-    transform: translateY(0);
+@keyframes bot-blob-bounce {
+  35% {
+    transform: translateY(-10%) scale(0.98, 1.02);
   }
-  50% {
-    transform: translateY(-1.5px);
-  }
-}
-
-@keyframes bot-sprite-working {
-  0%,
-  100% {
-    transform: translateY(0) rotate(0deg);
-  }
-  25% {
-    transform: translateY(-2.5px) rotate(-4deg);
-  }
-  50% {
-    transform: translateY(0) rotate(0deg);
-  }
-  75% {
-    transform: translateY(-2.5px) rotate(4deg);
+  70% {
+    transform: translateY(1%) scale(1.04, 0.96);
   }
 }
 
-@keyframes bot-sprite-ready {
-  0%,
-  60%,
-  100% {
-    transform: translateY(0);
-  }
-  15% {
-    transform: translateY(-3px);
-  }
+@keyframes bot-blob-wiggle {
   30% {
-    transform: translateY(0);
+    transform: rotate(-7deg);
   }
-  45% {
-    transform: translateY(-2px);
-  }
-}
-
-@utility bot-sprite-idle {
-  animation: bot-sprite-idle 1.6s steps(1) infinite;
-  animation-play-state: var(--visible-animation-state, paused);
-  will-change: var(--visible-animation-will-change, auto);
-
-  @media (prefers-reduced-motion: reduce), (forced-colors: active) {
-    animation: none;
-    will-change: auto;
+  65% {
+    transform: rotate(5deg);
   }
 }
 
-@utility bot-sprite-working {
-  animation: bot-sprite-working 0.8s steps(1) infinite;
-  animation-play-state: var(--visible-animation-state, paused);
-  will-change: var(--visible-animation-will-change, auto);
-
-  @media (prefers-reduced-motion: reduce), (forced-colors: active) {
-    animation: none;
-    will-change: auto;
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .bot-blob-ready {
+    animation: bot-blob-bounce 360ms ease-out;
+    animation-play-state: var(--visible-animation-state, paused);
   }
-}
 
-@utility bot-sprite-ready {
-  animation: bot-sprite-ready 1.8s steps(1) infinite;
-  animation-play-state: var(--visible-animation-state, paused);
-  will-change: var(--visible-animation-will-change, auto);
-
-  @media (prefers-reduced-motion: reduce), (forced-colors: active) {
-    animation: none;
-    will-change: auto;
+  .bot-blob-interactive:hover {
+    animation: bot-blob-wiggle 320ms ease-out;
+    animation-play-state: var(--visible-animation-state, paused);
   }
 }
 

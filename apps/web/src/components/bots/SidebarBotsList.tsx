@@ -500,8 +500,8 @@ function SidebarBotRow({
             <div className="flex h-5 min-w-0 items-center gap-1.5">
               <BotAvatar
                 seed={bot.id}
-                avatar={bot.avatar}
-                enabled={bot.enabled}
+                bot={bot}
+                provider={providerEntry?.driverKind}
                 state={avatarState}
                 size="xs"
               />

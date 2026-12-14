@@ -29,6 +29,7 @@ const helper: Bot = {
   name: "Helper",
   kind: "team",
   avatar: "moss",
+  avatarColor: "sky",
   owner: "owner",
   instructions: "Answer IT questions.",
   rulesRev: 3,
@@ -159,10 +160,17 @@ const layer = (store: Store) =>
                   projectId: _projectId,
                   workspaceStrategy: _workspaceStrategy,
                   id: _id,
+                  avatarColor,
                   ...fields
                 } = input;
-                const { gateway: _helperGateway, ...base } = helper;
-                const bot: Bot = { ...base, ...fields, id, rulesRev: 1 };
+                const { gateway: _helperGateway, avatarColor: _color, ...base } = helper;
+                const bot: Bot = {
+                  ...base,
+                  ...fields,
+                  ...(avatarColor == null ? {} : { avatarColor }),
+                  id,
+                  rulesRev: 1,
+                };
                 store.bots.set(id, bot);
                 store.brains.set(id, new Map());
                 return { bot };
@@ -288,6 +296,7 @@ it.effect(
       });
       assert.deepStrictEqual(Object.keys(bundle.bot).toSorted(), [
         "avatar",
+        "avatarColor",
         "behaviours",
         "instructions",
         "kind",
@@ -362,6 +371,7 @@ it.effect("imports a bundle as a new bot that stays off, with its brain, skills 
     const { bot, leftOut } = yield* importOf(target, withExtras);
     assert.isFalse(bot.enabled);
     assert.strictEqual(bot.name, "Helper");
+    assert.strictEqual(bot.avatarColor, "sky");
     assert.deepStrictEqual(bot.modelSelection, {
       instanceId: "claude-work",
       model: "claude-haiku-4-5",

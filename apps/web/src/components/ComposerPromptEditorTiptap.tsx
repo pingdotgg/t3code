@@ -497,7 +497,7 @@ function ComposerBotNodeView({ node }: NodeViewProps) {
       ? botsEnvironment.list({ environmentId: actions.environmentId, input: {} })
       : null,
   )?.bots;
-  const botAvatar = bots?.find((bot) => bot.id === botId)?.avatar;
+  const bot = bots?.find((entry) => entry.id === botId);
   return (
     <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
       <SharedTooltipTrigger
@@ -509,15 +509,15 @@ function ComposerBotNodeView({ node }: NodeViewProps) {
             aria-label={gt`Bot ${{ name: botName }}`}
             className={cn(
               "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-xs font-medium ring-1 ring-inset",
-              botAvatarToneClass(botId, botAvatar),
+              botAvatarToneClass(botId, bot?.avatarColor),
             )}
           >
             <BotAvatar
               seed={botId}
-              avatar={botAvatar}
-              size="xs"
+              bot={bot}
+              environmentId={actions.environmentId}
               animated={false}
-              className="size-4 rounded-sm bg-transparent p-0 ring-0"
+              className="size-4"
             />
             <ContextChipLabel>{`@${botName}`}</ContextChipLabel>
           </span>

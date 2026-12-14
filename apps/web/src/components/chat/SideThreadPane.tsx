@@ -18,6 +18,7 @@ import {
   AuthOrchestrationOperateScope,
   isOrchestrationV2WorkActive,
   type Bot,
+  type EnvironmentId,
   type ProjectId,
   type ScopedThreadRef,
   type ThreadId,
@@ -172,6 +173,7 @@ function botForThread(
 }
 
 function BotConversationHeading(props: {
+  readonly environmentId: EnvironmentId;
   readonly sender: Bot | null;
   readonly senderWorking: boolean;
   readonly target: Bot;
@@ -183,8 +185,8 @@ function BotConversationHeading(props: {
         <>
           <BotAvatar
             seed={props.sender.id}
-            avatar={props.sender.avatar}
-            enabled={props.sender.enabled}
+            bot={props.sender}
+            environmentId={props.environmentId}
             state={!props.sender.enabled ? "off" : props.senderWorking ? "working" : "idle"}
             size="xs"
           />
@@ -197,8 +199,8 @@ function BotConversationHeading(props: {
       ) : null}
       <BotAvatar
         seed={props.target.id}
-        avatar={props.target.avatar}
-        enabled={props.target.enabled}
+        bot={props.target}
+        environmentId={props.environmentId}
         state={!props.target.enabled ? "off" : props.targetWorking ? "working" : "idle"}
         size="xs"
       />
@@ -507,6 +509,7 @@ export default function SideThreadPane(props: {
           titleContent={
             botHeading !== null ? (
               <BotConversationHeading
+                environmentId={parentRef.environmentId}
                 sender={botHeading.sender}
                 senderWorking={senderBotWorking}
                 target={botHeading.target}

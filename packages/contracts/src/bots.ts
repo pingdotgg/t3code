@@ -29,10 +29,28 @@ export const BOT_AVATAR_IDS = [
   "coral",
   "frost",
   "terry",
+  "folio",
+  "tally",
+  "echo",
+  "toast",
 ] as const;
 
 export const BotAvatarId = Schema.Literals(BOT_AVATAR_IDS);
 export type BotAvatarId = typeof BotAvatarId.Type;
+
+export const BotAvatarColor = Schema.Literals([
+  "rose",
+  "peach",
+  "honey",
+  "lime",
+  "mint",
+  "aqua",
+  "sky",
+  "iris",
+  "lilac",
+  "pink",
+]);
+export type BotAvatarColor = typeof BotAvatarColor.Type;
 
 /** Where a wake came from, and where replies and approvals go. `t3` is T3 Code's own UI. */
 export const BotChannelId = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
@@ -126,8 +144,9 @@ export const Bot = Schema.Struct({
   id: BotId,
   name: TrimmedNonEmptyString,
   kind: BotKind,
-  /** Optional mascot sprite id; omitted falls back to a deterministic mascot from the bot id. */
+  /** Omitted appearance fields default deterministically from the bot id. */
   avatar: Schema.optionalKey(BotAvatarId),
+  avatarColor: Schema.optionalKey(BotAvatarColor),
   owner: TrimmedNonEmptyString,
   instructions: Schema.String.check(Schema.isMaxLength(BOT_INSTRUCTIONS_MAX_LENGTH)),
   /** Bumped whenever the instructions or tool policy change. */
@@ -161,7 +180,9 @@ export const BotUpsertInput = Schema.Struct({
   id: Schema.optional(BotId),
   name: TrimmedNonEmptyString,
   kind: BotKind,
-  avatar: Schema.optionalKey(BotAvatarId),
+  avatar: Bot.fields.avatar,
+  /** Null restores the automatic color. Omission preserves the stored choice. */
+  avatarColor: Schema.optionalKey(Schema.NullOr(BotAvatarColor)),
   instructions: Bot.fields.instructions,
   modelSelection: ModelSelection,
   /** The mode bot turns run in, still capped by the managed policy and the provider's supported modes. */
