@@ -186,6 +186,11 @@ function PdfPage(props: {
   useEffect(() => {
     const node = text.current;
     if (!node) return;
+    if (!props.query.trim()) {
+      for (const hit of node.querySelectorAll(".pdf-find-match"))
+        hit.classList.remove("pdf-find-match");
+      return;
+    }
     const mark = () => {
       const elements = Array.from(node.querySelectorAll('span[role="presentation"], br'));
       const hits = pdfFindMatchRuns(

@@ -833,20 +833,24 @@ export const BranchToolbar = memo(function BranchToolbar({
       !!autoEnvironmentLabel ||
       showEnvironmentPicker ||
       (!envLocked && addTargets.length > 0);
+    const showMachineRow = showMachine && (panelSection === "all" || panelSection === "machine");
+    const showWorkspaceRow =
+      (showGitControls || !showMachine || machineRowHidden) &&
+      (panelSection === "all" || panelSection === "workspace");
+    const showBranchRow = panelSection === "all" || panelSection === "branch";
+    // Thread details hides a block only when it is `:empty`, so skip the wrapper too.
+    if (!showMachineRow && !showWorkspaceRow && !showBranchRow) return null;
     return (
       <div className="flex w-full flex-col" data-thread-panel-run-context>
-        {showMachine && (panelSection === "all" || panelSection === "machine") ? (
+        {showMachineRow ? (
           <RunContextSelector
             {...runContextProps}
             mode="machine"
             badgeWorkspaceMode={badgeWorkspaceMode && showGitControls}
           />
         ) : null}
-        {(showGitControls || !showMachine || machineRowHidden) &&
-        (panelSection === "all" || panelSection === "workspace") ? (
-          <RunContextSelector {...runContextProps} mode="workspace" />
-        ) : null}
-        {panelSection === "all" || panelSection === "branch" ? (
+        {showWorkspaceRow ? <RunContextSelector {...runContextProps} mode="workspace" /> : null}
+        {showBranchRow ? (
           <BranchToolbarBranchSelector
             displayMode="panel"
             forceNewWorktree={forceNewWorktree}
