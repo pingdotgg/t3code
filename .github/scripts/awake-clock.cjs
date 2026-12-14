@@ -30,8 +30,25 @@ const KERNEL_CLOCKS = {
   },
 };
 
+/**
+ * node:ffi without the ExperimentalWarning it prints as it loads: a landing's stderr is read for what went wrong, and
+ * this line would show in every landing. Other warnings still print.
+ */
+function loadQuietFfi() {
+  const emitWarning = process.emitWarning;
+  process.emitWarning = (warning, type, ...rest) => {
+    if (type === "ExperimentalWarning" && String(warning).startsWith("FFI ")) return;
+    emitWarning.call(process, warning, type, ...rest);
+  };
+  try {
+    return require("node:ffi");
+  } finally {
+    process.emitWarning = emitWarning;
+  }
+}
+
 /** The awake clock of `platform`, opened at its first read. Linux's monotonic clock stops in a suspend by itself. */
-function awakeClockFor(platform, loadFfi = () => require("node:ffi")) {
+function awakeClockFor(platform, loadFfi = loadQuietFfi) {
   const open = KERNEL_CLOCKS[platform];
   if (!open) return () => performance.now();
   let read = null;

@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const os = require("node:os");
 const { test } = require("node:test");
 
@@ -49,6 +50,21 @@ test("a Mac's awake clock reads CLOCK_UPTIME_RAW, in milliseconds", () => {
 test("Linux reads its monotonic clock, which stops in a suspend, and opens no library", (t) => {
   t.mock.method(performance, "now", () => 42_000);
   assert.equal(awakeClockFor("linux", () => assert.fail("loaded node:ffi"))(), 42_000);
+});
+
+test("reading the clock prints no warning of its own, and other warnings still print", () => {
+  const child = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      'require(process.argv[1]).awakeNow(); process.emitWarning("still warns", "ExperimentalWarning");',
+      require.resolve("./awake-clock.cjs"),
+    ],
+    { encoding: "utf8", timeout: 60_000 },
+  );
+  assert.equal(child.status, 0, child.stderr);
+  assert.match(child.stderr, /ExperimentalWarning: still warns/);
+  assert.doesNotMatch(child.stderr, /FFI/);
 });
 
 test(

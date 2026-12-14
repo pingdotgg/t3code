@@ -53,7 +53,7 @@ function checkNodeRuntime() {
         timeout: 120_000,
       });
     let result = probe();
-    // The limit counts a Mac's sleep, so a probe the Mac slept under runs once more.
+    // The limit counts sleep on a Mac or Windows PC, so a probe the machine slept under runs once more.
     if (result.error?.code === "ETIMEDOUT") result = probe();
     if (result.error || result.status !== 0) {
       failures.push(`${dir}: cannot resolve Node: ${result.error?.message ?? result.stderr}`);

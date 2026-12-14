@@ -119,8 +119,8 @@ const POLL_MS = 5000;
 const FAILING_MS = 10 * 60 * 1000;
 // One lease or queue call; a remote that stops answering must not hold a wait past its limits.
 const LEASE_CALL_MS = 60 * 1000;
-// A wait ends once nothing moved for this long: neither the first entry of its queue nor, for the first waiter, the
-// lease's holder. A working queue moves within a whole turn, a dead holder's lease running out and a dead first
+// A wait ends once nothing moved for this long awake: neither the first entry of its queue nor, for the first waiter,
+// the lease's holder. A working queue moves within a whole turn, a dead holder's lease running out and a dead first
 // waiter's entry going stale.
 const MAX_WAIT_MS = TURN_MAX_MS + LEASE_TTL_MS + QUEUE_STALE_MS + LEASE_CALL_MS;
 // One fetch or push of main. Renewals go on through it, so a call that hangs would otherwise hold main until the
@@ -729,9 +729,9 @@ class WaitAbortedError extends Error {
 }
 
 /**
- * Shared state machine for `acquire` (sync) and `acquireAsync` (event-loop-friendly). Waits for the turn on the
- * monotonic clock, counts origin failures on `awakeClock`, and notifies `onWaitState({ firstInQueue, holder })` after
- * each clean poll observation while waiting.
+ * Shared state machine for `acquire` (sync) and `acquireAsync` (event-loop-friendly). Ages the wait and origin
+ * failures on `awakeClock`, and the queue on the monotonic `clock`: other landers' entries go stale while this
+ * machine sleeps. Notifies `onWaitState({ firstInQueue, holder })` after each clean poll observation while waiting.
  */
 function createAcquireSession({
   maxWaitMs = MAX_WAIT_MS,
@@ -772,12 +772,13 @@ function createAcquireSession({
   });
   let waiting = false;
   let failingSince = null;
-  let movedAt = clock();
+  // A sleep is no time the wait watched the queue stand still, so a night asleep does not end it on waking.
+  let movedAt = awakeClock();
   const last = { head: null, holder: null };
   const moved = (what, value) => {
     if (value === undefined || value === last[what]) return;
     last[what] = value;
-    movedAt = clock();
+    movedAt = awakeClock();
   };
   // The lease commit the wait read last, and when it first did: each renewal is a new commit. A sleep is no time the
   // wait watched.
@@ -855,7 +856,7 @@ function createAcquireSession({
         if (!(error instanceof RemoteFailure)) throw error;
         failure ??= error;
       }
-      if (clock() - movedAt >= maxWaitMs) {
+      if (awakeClock() - movedAt >= maxWaitMs) {
         throw (
           failure ??
           new Error(
@@ -901,9 +902,9 @@ function createAcquireSession({
 }
 
 /**
- * Waits for the turn on the monotonic clock, so a stepped wall clock cannot cut or stretch the wait. Failures of origin
- * count on `awakeClock`: a sleep is no time the lander tried. The wait makes its own run id, so no other wait can carry it.
- * It ends after `maxWaitMs` in which nothing moved.
+ * Waits for the turn on `awakeClock`, so neither a stepped wall clock nor a sleep cuts the wait: a sleep is no time
+ * the lander watched or tried. The wait makes its own run id, so no other wait can carry it. It ends after
+ * `maxWaitMs` awake in which nothing moved, or `failingMs` awake in which origin kept failing.
  */
 function acquire({ sleep = sleepSync, ...options }) {
   const session = createAcquireSession(options);

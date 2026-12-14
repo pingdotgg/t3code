@@ -14,9 +14,9 @@ const GIT_CALL_TIMEOUT_MS = 5 * 60 * 1000;
 const GIT_CALL_LIMITS = Object.freeze({ timeout: GIT_CALL_TIMEOUT_MS, killSignal: "SIGKILL" });
 
 /**
- * `read` again when a synchronous call in it ran out of its limit. Such a limit counts a Mac's sleep, so a call the
- * Mac slept under times out when it wakes. A second timeout is thrown, so a runaway call is still killed. A killed
- * git can leave its locks, so `read` makes anew whatever its calls lock.
+ * `read` again when a synchronous call in it ran out of its limit. Such a limit counts sleep on a Mac or Windows PC, so
+ * a call the machine slept under times out when it wakes. A second timeout is thrown, so a runaway call is still
+ * killed. A killed git can leave its locks, so `read` makes anew whatever its calls lock.
  */
 function rerunAfterTimeout(read) {
   try {

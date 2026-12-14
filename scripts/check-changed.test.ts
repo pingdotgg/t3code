@@ -565,16 +565,26 @@ describe("check:changed", { timeout: CHECK_RUN_MS }, () => {
   );
 
   it.effect.each([
-    { name: "a sleep", wallElapsed: 900_000, awakeElapsed: 1000, slept: true },
-    { name: "an awake stall", wallElapsed: 900_000, awakeElapsed: 900_000, slept: false },
-  ])("distinguishes $name at test exit", ({ wallElapsed, awakeElapsed, slept }) =>
+    { name: "a sleep", elapsedMs: 900_000, awakeElapsed: 1000, slept: true },
+    { name: "an awake stall", elapsedMs: 900_000, awakeElapsed: 900_000, slept: false },
+    // NTP or the Windows time service can step the wall clock by minutes while the tests run.
+    {
+      name: "a stepped wall clock",
+      elapsedMs: 5000,
+      awakeElapsed: 5000,
+      wallStep: 600_000,
+      slept: false,
+    },
+  ])("distinguishes $name at test exit", ({ elapsedMs, awakeElapsed, wallStep = 0, slept }) =>
     Effect.gen(function* () {
       const clock = yield* Clock.Clock;
+      let monotonicMs = 0;
       let wall = 0;
       let awake = 0;
       const result = yield* noticingSleep(
         Effect.sync(() => {
-          wall += wallElapsed;
+          monotonicMs += elapsedMs;
+          wall += elapsedMs + wallStep;
           awake += awakeElapsed;
           return { ok: false };
         }),
@@ -583,6 +593,7 @@ describe("check:changed", { timeout: CHECK_RUN_MS }, () => {
         Effect.provideService(Clock.Clock, {
           ...clock,
           currentTimeMillis: Effect.sync(() => wall),
+          monotonicTimeNanos: Effect.sync(() => BigInt(monotonicMs) * 1_000_000n),
         }),
       );
       assert.deepStrictEqual(result, { ok: false, slept });

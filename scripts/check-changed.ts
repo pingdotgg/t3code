@@ -531,7 +531,7 @@ const sharedBudget = (
 
 export type Outcome = "pass" | "FAIL" | "TIMEOUT" | "STOPPED";
 
-// Not traced: it only waits. On macOS a timer counts the time asleep, so one long timer would end on
+// Not traced: it only waits. On macOS and Windows a timer counts the time asleep, so one long timer would end on
 // the first wake past it. Each tick counts as a second however late it fires: a sleep costs one.
 const awakeSeconds = Effect.fnUntraced(function* (seconds: number) {
   for (let second = 0; second < seconds; second++) yield* Effect.sleep("1 second");
@@ -550,13 +550,14 @@ export const noticingSleep = Effect.fn("checkChanged.noticingSleep")(function* <
 >(effect: Effect.Effect<A, E, R>, readAwakeMs: () => number) {
   const awake = Effect.try({ try: readAwakeMs, catch: String }).pipe(Effect.option);
   const startAwake = yield* awake;
-  const startWall = yield* Clock.currentTimeMillis;
+  // The monotonic clock counts sleep where the awake clock does not, and unlike the wall clock no time sync steps it.
+  const startMonotonic = yield* Clock.monotonicTimeNanos;
   const result = yield* effect;
   if (result.ok || Option.isNone(startAwake)) return { ...result, slept: false };
   const endAwake = yield* awake;
-  const wallElapsed = (yield* Clock.currentTimeMillis) - startWall;
+  const elapsedMs = Number((yield* Clock.monotonicTimeNanos) - startMonotonic) / 1e6;
   // Allow for the cost and resolution of sampling two independent clocks.
-  const slept = Option.isSome(endAwake) && wallElapsed - (endAwake.value - startAwake.value) > 1000;
+  const slept = Option.isSome(endAwake) && elapsedMs - (endAwake.value - startAwake.value) > 1000;
   return { ...result, slept };
 });
 
