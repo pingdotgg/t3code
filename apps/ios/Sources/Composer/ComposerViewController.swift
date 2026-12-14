@@ -85,7 +85,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private var draftIdentity = UUID()
     private var draft = ComposerDraft()
     private var current: ChatSelection?
-    private var runningModel: ComposerModelKey?
+    private var runningModel: TurnModel?
     private var lastDefault: DraftModel?
     private var catalog: ProviderCatalog?
     private var catalogReady = false
@@ -719,7 +719,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     func update(catalog: ProviderCatalog?, selection: ChatSelection?, isRunning: Bool, canSend: Bool,
                 catalogReady: Bool = true, lockedProviderID: String? = nil, supportsSteer: Bool? = nil,
-                redirectingApproval: Bool = false, runningModel: ComposerModelKey? = nil) {
+                redirectingApproval: Bool = false, runningModel: TurnModel? = nil) {
         let selection = selection.flatMap { choice in
             threadID == nil && catalog?.matchesConfiguredModel(choice) == false ? nil : choice
         }
@@ -1537,13 +1537,17 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private var modelOptionsTitle: String?
     private var showsPromptEffort: Bool?
 
-    // This phone's unsent choice can differ from the model another client started.
+    // A provider can switch models during a steer. The run retains the original request.
     private var otherRunningModel: String? {
-        guard running, let runningModel, let choice = rawSelection,
-              runningModel != ComposerModelKey(choice.instanceId, choice.model),
-              let active = catalog?.providers.first(where: { $0.id == runningModel.provider }),
-              let model = active.models.first(where: { $0.id == runningModel.model }) else { return nil }
-        return active.id == choice.instanceId ? model.name : "\(active.name) · \(model.name)"
+        guard running, let runningModel else { return nil }
+        let key = runningModel.key.favoriteRow(in: catalog?.providers)
+        let choice = rawSelection.map { ComposerModelKey($0.instanceId, $0.model).favoriteRow(in: catalog?.providers) }
+        guard key != choice else { return nil }
+        let active = catalog?.providers.first { $0.id == key.provider }
+        let model = active?.models.first { $0.id == key.model }
+        var name = model?.name ?? String(localized: "Unlisted model")
+        if let active, active.id != choice?.provider || model == nil { name = "\(active.name) · \(name)" }
+        return runningModel.reported ? String(localized: "This turn · \(name)") : String(localized: "Started with \(name)")
     }
 
     private func updateModelOptions(_ list: ModelPickerController) {
@@ -1556,8 +1560,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 done(modelItems())
             }])
         }
-        let running = otherRunningModel.map { String(localized: "Running · \($0)") }
-        let heading = [destination, running].compactMap { $0 }.joined(separator: "\n")
+        let heading = [destination, otherRunningModel].compactMap { $0 }.joined(separator: "\n")
         list.setOptions(modelOptionsTitle, destination: heading.isEmpty ? nil : heading, menu: menu)
     }
 
@@ -1597,12 +1600,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         models.titleLabel?.minimumScaleFactor = 0.82
         models.accessibilityLabel = needsChoice || display.name == nil ? name : String(localized: "Model, \(name)")
         if active != nil { models.accessibilityLabel = String(localized: "Next model, \(name)") }
-        models.accessibilityValue = [active.map { String(localized: "Running · \($0)") },
+        models.accessibilityValue = [active,
                                      account == name ? nil : account, needsChoice ? draft.modelHint?.name : detail,
                                      plan ? String(localized: "Plan") : nil, accessLabel(access), destination]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         stop.accessibilityValue = destination
-        if let active { editor.placeholder.text = String(localized: "\(active) is working…") }
+        if let active { editor.placeholder.text = active }
         else {
             editor.placeholder.text = running ? String(localized: "Follow up…") :
                 plan ? String(localized: "What should we plan?") : String(localized: "Ask anything")
@@ -1818,7 +1821,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private var followUp: ComposerFollowUp? {
         guard running, draft.edit == nil else { return nil }
         if let command = SlashInput.commandName(in: draft.text)?.lowercased(),
-           ["model", "side", "btw", "clear", "usage-limits"].contains(command) { return nil }
+           ComposerCommands.localOnly.contains(command) { return nil }
         return preferences.action(running: running, supportsSteer: canSteerMessage,
                            redirectingApproval: redirectingApproval)
     }

@@ -102,6 +102,7 @@ struct ThreadDetail: Equatable, Sendable {
     var resumableRunID: String?
     var requestItems: [JSON] = []
     var supportsSteer = true
+    var reportedModel: String?
     var lockedProviderID: String?
     var activeCompactionCommand = false
     var isCached = false

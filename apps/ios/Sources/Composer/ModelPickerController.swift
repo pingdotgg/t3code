@@ -58,12 +58,17 @@ struct ComposerModelKey: Hashable, Codable {
     }
 }
 
+struct TurnModel: Equatable {
+    let key: ComposerModelKey
+    let reported: Bool
+}
+
 extension ThreadDetail {
-    var runningModel: ComposerModelKey? {
+    var runningModel: TurnModel? {
         guard let id = thread.activeRunId, let run = rewindRuns[id],
-              let model = run["modelSelection"]["model"].string,
+              let model = reportedModel ?? run["modelSelection"]["model"].string,
               let provider = run["modelSelection"]["instanceId"].string ?? run["providerInstanceId"].string else { return nil }
-        return ComposerModelKey(provider, model)
+        return TurnModel(key: ComposerModelKey(provider, model), reported: reportedModel != nil)
     }
 }
 

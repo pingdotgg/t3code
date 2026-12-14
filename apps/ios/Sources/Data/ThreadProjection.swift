@@ -495,6 +495,9 @@ final class ThreadProjection {
         detail.nonForkableProviderThreadIDs = ReplyFork.unsupportedProviderThreads(providerThreads, sessions: sessions)
         let previousLock = detail.lockedProviderID
         let run = detail.thread.activeRunId.flatMap { detail.rewindRuns[$0] }
+        let turn = runHistory.runningTurn(for: run)
+        let previousModel = detail.reportedModel
+        detail.reportedModel = turn?["model"].string
         let providerID = run?["providerThreadId"].string ?? detail.thread.raw["activeProviderThreadId"].string
         let provider = providerThreads.first { $0["id"].string == providerID }
             ?? providerThreads.first { $0["appThreadId"].string == detail.thread.id && $0["providerSessionId"] != .null }
@@ -510,7 +513,8 @@ final class ThreadProjection {
         let canSwitch = session.map { $0["capabilities"]["sessions"]["supportsProviderSwitchingViaHandoff"] == true }
             ?? (detail.thread.activeRunId == nil && (detail.rewindRuns.isEmpty || detail.thread.raw["historyOrigin"] == "v1_import" || saved))
         detail.lockedProviderID = canSwitch ? nil : instance
-        let providerChanged = resumeChanged || oldGoal != detail.goal || nonForkable != detail.nonForkableProviderThreadIDs ||
+        let providerChanged = resumeChanged || previousModel != detail.reportedModel ||
+            oldGoal != detail.goal || nonForkable != detail.nonForkableProviderThreadIDs ||
             previousLock != detail.lockedProviderID
         if let sessionID = active?["providerSessionId"].string {
             detail.supportsRollback = sessions.first { $0["id"].string == sessionID }.map { session in
@@ -542,7 +546,7 @@ final class ThreadProjection {
         let blocked = detail.activeCompactionCommand || (standalone && command.lowercased() == "/logout") ||
             (compactingRuns.contains(id) && (turns["activeSteeringDuringCompaction"] != true || compact))
         // A parked message can start a new turn if the intended provider turn never starts.
-        detail.supportsSteer = supported && !blocked && runHistory.isRunning(run) &&
+        detail.supportsSteer = supported && !blocked && turn != nil &&
             !interruptRequests.values.contains { $0.run == id }
         return providerChanged || previous != detail.supportsSteer || wasCompacting != detail.activeCompactionCommand ||
             rollback != detail.supportsRollback
@@ -871,11 +875,13 @@ private struct RunHistory {
     var failures: [String: JSON] = [:]
     private var attempts: [String: [String: (ordinal: Int, restarted: Bool)]] = [:]
     private var deliveries: [String: String] = [:]
-    private var running: [String: String] = [:]
+    private var running: [String: JSON] = [:]
 
-    func isRunning(_ run: JSON) -> Bool {
-        guard run["status"] == "running", let attempt = run["activeAttemptId"].string else { return false }
-        return running.values.contains(attempt)
+    func runningTurn(for run: JSON?) -> JSON? {
+        guard let run, run["status"] == "running", let attempt = run["activeAttemptId"].string else { return nil }
+        return running.values.lazy.filter {
+            $0["runAttemptId"].string == attempt && $0["nodeId"] == run["rootNodeId"]
+        }.max { ($0["ordinal"].int ?? 0) < ($1["ordinal"].int ?? 0) }
     }
 
     mutating func recordAttempt(_ row: JSON) {
@@ -887,7 +893,7 @@ private struct RunHistory {
         guard let id = row["id"].string else { return }
         let attempt = row["runAttemptId"].string
         deliveries[id] = row["promptDropped"] == true ? nil : attempt
-        running[id] = row["status"] == "running" ? attempt : nil
+        running[id] = row["status"] == "running" ? row : nil
     }
 
     static func latestExecuted(_ runs: Dictionary<String, JSON>.Values) -> JSON? {

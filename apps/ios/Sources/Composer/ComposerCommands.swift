@@ -10,7 +10,8 @@ struct ComposerCommand: Equatable, Sendable {
 }
 
 struct ComposerCommands: Sendable {
-    static let reserved: Set<String> = ["model", "plan", "default", "clear", "side", "btw", "usage-limits"]
+    static let localOnly: Set<String> = ["model", "clear", "side", "btw", "usage-limits"]
+    static let reserved = localOnly.union(["plan", "default"])
     private let skills: [ComposerCommand]
     private let commands: [ComposerCommand]
     let pending: Bool
