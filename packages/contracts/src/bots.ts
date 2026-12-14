@@ -29,10 +29,6 @@ export const BOT_AVATAR_IDS = [
   "coral",
   "frost",
   "terry",
-  "folio",
-  "tally",
-  "echo",
-  "toast",
 ] as const;
 
 export const BotAvatarId = Schema.Literals(BOT_AVATAR_IDS);

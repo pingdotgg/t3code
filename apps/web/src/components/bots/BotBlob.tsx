@@ -18,8 +18,6 @@ const steam = "#ac8f83";
 const fins = "#ff8274";
 const steel = "#a2a1ba";
 const handle = "#9891b0";
-const band = "#aaa1c9";
-const earpads = "#8c86b4";
 
 const stickerColors = {
   dot: "#686577",
@@ -215,64 +213,6 @@ function Character({ id, state }: { id: BotAvatarId; state: BotSpriteState }) {
           <rect x="12" y="25" width="7" height="9" rx="2" fill={gold} />
           <rect x="41" y="25" width="7" height="9" rx="2" fill={gold} />
           <Face x={29} y={41} state={state} />
-        </>
-      );
-    case "folio":
-      return (
-        <>
-          <Feet />
-          <rect x="7" y="7" width="47" height="49" rx="10" fill={cream} />
-          <rect x="7" y="13" width="47" height="43" rx="10" />
-          <path d="M36 13v13l5-4 5 4V13Z" fill={gold} strokeWidth="2" />
-          <path d="M4 23h7M4 34h7M4 45h7" strokeWidth="4" />
-          <Face x={32} y={36} state={state} />
-        </>
-      );
-    case "tally":
-      return (
-        <>
-          <Feet />
-          <rect x="7" y="5" width="47" height="51" rx="12" />
-          <rect x="12" y="11" width="37" height="23" rx="9" fill={cream} strokeWidth="2" />
-          <path d="M17 41h3m7 0h3m-13 8h3m7 0h3" strokeWidth="5" />
-          <rect x="37" y="38" width="10" height="14" rx="4" fill={gold} strokeWidth="2" />
-          <Face x={30} y={21} state={state} />
-        </>
-      );
-    case "echo":
-      return (
-        <>
-          <Feet />
-          <path d="M7 35C6-6 56-6 55 35" strokeWidth="6" fill="none" />
-          <path d="M7 35C6-6 56-6 55 35" strokeWidth="2.5" stroke={band} fill="none" />
-          <path d="M6 36C6 5 56 5 56 36Q56 56 31 56Q6 56 6 36Z" />
-          <Shine d="M16 25q2-4 7-5" />
-          <rect x="2" y="28" width="10" height="19" rx="5" fill={earpads} />
-          <rect x="50" y="28" width="10" height="19" rx="5" fill={earpads} />
-          <Face x={30} y={35} state={state} />
-        </>
-      );
-    case "toast":
-      return (
-        <>
-          <Feet />
-          <path d="M8 30C-12 4 74-4 53 30V45Q53 56 41 56H20Q8 56 8 45Z" />
-          <path
-            fill={cream}
-            stroke="none"
-            d="M13 28C-2 10 64 6 48 28V43Q48 51 40 51H21Q13 51 13 43Z"
-          />
-          <rect
-            x="23"
-            y="14"
-            width="15"
-            height="10"
-            rx="3"
-            fill={gold}
-            transform="rotate(-12 30 19)"
-            strokeWidth="1.8"
-          />
-          <Face x={30} y={35} state={state} />
         </>
       );
   }

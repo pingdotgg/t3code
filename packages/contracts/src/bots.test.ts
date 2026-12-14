@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import {
+  BOT_AVATAR_IDS,
   BOT_KILL_SWITCH_SYSTEMS,
   Bot,
   BotAuditListResult,
@@ -24,6 +25,20 @@ import {
 import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "./settings.ts";
 
 const decodeUpsert = Schema.decodeUnknownSync(BotUpsertInput);
+
+// Older clients and hosts decode bots with this exact list; a new id fails their whole bots.list.
+it("keeps the mascot ids older clients can decode", () => {
+  expect(BOT_AVATAR_IDS).toStrictEqual([
+    "pip",
+    "ember",
+    "moss",
+    "nova",
+    "bolt",
+    "coral",
+    "frost",
+    "terry",
+  ]);
+});
 const decodeBot = Schema.decodeUnknownSync(Bot);
 const decodeAuditPage = Schema.decodeSync(BotAuditListResult);
 const encodeAuditPage = Schema.encodeSync(BotAuditListResult);

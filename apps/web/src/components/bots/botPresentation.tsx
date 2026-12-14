@@ -30,10 +30,6 @@ export const BOT_MASCOTS = [
   { id: "coral", name: "Coral", tagline: msg("Heart") },
   { id: "frost", name: "Frost", tagline: msg("Ghost") },
   { id: "terry", name: "Terry", tagline: msg("Toolbox") },
-  { id: "folio", name: "Folio", tagline: msg("Notebook") },
-  { id: "tally", name: "Tally", tagline: msg("Calculator") },
-  { id: "echo", name: "Echo", tagline: msg("Headphones") },
-  { id: "toast", name: "Toast", tagline: msg("Butter toast") },
 ] as const satisfies ReadonlyArray<{ id: BotAvatarId; name: string; tagline: string }>;
 
 const CHIP_TONES = {

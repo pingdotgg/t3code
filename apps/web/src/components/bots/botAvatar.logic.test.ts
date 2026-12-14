@@ -5,7 +5,6 @@ it("keeps a legacy bot’s assigned mascot and color until a user picks replacem
   const seed = "bot:legacy";
   expect(resolveBotAvatarId(undefined, seed)).toBe("nova");
   expect(resolveBotAvatarId("moss", seed)).toBe("moss");
-  expect(resolveBotAvatarId("folio", seed)).toBe("folio");
   expect(resolveBotAvatarColor(undefined, seed)).toBe("rose");
   expect(resolveBotAvatarColor("sky", seed)).toBe("sky");
   expect(resolveBotAvatarColor(null, seed)).toBe("rose");

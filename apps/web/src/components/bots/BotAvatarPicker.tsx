@@ -45,7 +45,7 @@ export function BotAvatarPicker({
         <legend className="text-sm font-medium text-foreground">
           <T>Mascot</T>
         </legend>
-        <div className="grid grid-cols-4 gap-1.5 @min-[28rem]/bot-editor:grid-cols-6">
+        <div className="grid grid-cols-4 gap-1.5 @min-[32rem]/bot-editor:grid-cols-8">
           {BOT_MASCOTS.map(({ id, name, tagline }) => {
             const selected = current === id;
             return (
