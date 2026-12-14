@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { resolveSpotlightExclusionControlState } from "@t3tools/client-runtime/state/server";
 import type { EnvironmentId, SpotlightExclusionStatus } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
@@ -21,7 +22,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 
 interface ConfirmedSpotlightStatus {
   readonly environmentId: EnvironmentId;
-  readonly baseUpdatedAt: number;
+  readonly baseToken: number;
   readonly status: SpotlightExclusionStatus;
 }
 
@@ -57,56 +58,53 @@ export function SpotlightExclusionSettings() {
 
   if (!supported || environmentId === null) return null;
 
-  const status =
-    confirmed !== null &&
-    confirmed.environmentId === environmentId &&
-    confirmed.baseUpdatedAt === query.dataUpdatedAt
-      ? confirmed.status
-      : query.data;
+  const controlState = resolveSpotlightExclusionControlState({
+    environmentId,
+    queryData: query.data,
+    queryError: query.error,
+    queryToken: query.dataUpdatedAt,
+    confirmed,
+    saving,
+    canWrite,
+  });
 
-  const inheritedFromParent =
-    status !== null && status.available && !status.excluded && status.excludedByParent !== null;
-  const checked = status !== null && (status.excluded || status.excludedByParent !== null);
-  const disabled =
-    saving || !canWrite || status === null || !status.available || inheritedFromParent;
-  const loadFailed = status === null && query.error !== null;
-
-  const description = loadFailed ? (
-    <T>Could not check macOS Spotlight Search Privacy status.</T>
-  ) : status === null ? (
-    <T>
-      Prevent macOS Spotlight from indexing the T3 data directory. Recommended because this folder
-      changes frequently with databases, logs, and worktrees.
-    </T>
-  ) : !status.available ? (
-    <T>
-      Automatic Spotlight exclusion is unavailable on this macOS version. Exclude{" "}
-      <code className="font-mono text-xs">
-        <Var>{status.directory}</Var>
-      </code>{" "}
-      manually in System Settings → Spotlight → Search Privacy.
-    </T>
-  ) : inheritedFromParent ? (
-    <T>
-      Already excluded from macOS Spotlight via parent folder{" "}
-      <code className="font-mono text-xs">
-        <Var>{status.excludedByParent}</Var>
-      </code>{" "}
-      in System Settings.
-    </T>
-  ) : (
-    <T>
-      Prevent macOS Spotlight from indexing{" "}
-      <code className="font-mono text-xs">
-        <Var>{status.directory}</Var>
-      </code>
-      . Recommended because this folder changes frequently with databases, logs, and worktrees.
-    </T>
-  );
+  const description =
+    controlState.mode === "error" ? (
+      <T>Could not check macOS Spotlight Search Privacy status.</T>
+    ) : controlState.mode === "loading" ? (
+      <T>
+        Prevent macOS Spotlight from indexing the T3 data directory. Recommended because this folder
+        changes frequently with databases, logs, and worktrees.
+      </T>
+    ) : controlState.mode === "unavailable" ? (
+      <T>
+        Automatic Spotlight exclusion is unavailable on this macOS version. Exclude{" "}
+        <code className="font-mono text-xs">
+          <Var>{controlState.status.directory}</Var>
+        </code>{" "}
+        manually in System Settings → Spotlight → Search Privacy.
+      </T>
+    ) : controlState.mode === "inherited" ? (
+      <T>
+        Already excluded from macOS Spotlight via parent folder{" "}
+        <code className="font-mono text-xs">
+          <Var>{controlState.status.excludedByParent}</Var>
+        </code>{" "}
+        in System Settings.
+      </T>
+    ) : (
+      <T>
+        Prevent macOS Spotlight from indexing{" "}
+        <code className="font-mono text-xs">
+          <Var>{controlState.status.directory}</Var>
+        </code>
+        . Recommended because this folder changes frequently with databases, logs, and worktrees.
+      </T>
+    );
 
   const handleCheckedChange = async (nextChecked: boolean) => {
-    if (disabled) return;
-    const baseUpdatedAt = query.dataUpdatedAt;
+    if (controlState.mode !== "ready" || controlState.disabled) return;
+    const baseToken = query.dataUpdatedAt;
     setSaving(true);
     const result = await setSpotlightExclusion({
       environmentId,
@@ -114,7 +112,7 @@ export function SpotlightExclusionSettings() {
     });
     setSaving(false);
     if (result._tag === "Success") {
-      setConfirmed({ environmentId, baseUpdatedAt, status: result.value });
+      setConfirmed({ environmentId, baseToken, status: result.value });
       return;
     }
     const error = squashAtomCommandFailure(result);
@@ -135,9 +133,9 @@ export function SpotlightExclusionSettings() {
       <SettingsRow
         {...setting("spotlight-exclusion")}
         description={description}
-        status={loadFailed ? query.error : null}
+        status={controlState.mode === "error" ? controlState.error : null}
         control={
-          loadFailed ? (
+          controlState.mode === "error" ? (
             <Button
               size="sm"
               variant="outline"
@@ -148,8 +146,8 @@ export function SpotlightExclusionSettings() {
             </Button>
           ) : (
             <Switch
-              checked={checked}
-              disabled={disabled}
+              checked={controlState.checked}
+              disabled={controlState.disabled}
               onCheckedChange={(next) => {
                 void handleCheckedChange(Boolean(next));
               }}

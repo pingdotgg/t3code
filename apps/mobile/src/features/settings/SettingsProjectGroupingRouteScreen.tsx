@@ -2,6 +2,7 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { resolveSpotlightExclusionControlState } from "@t3tools/client-runtime/state/server";
 import type {
   EnvironmentId,
   SidebarProjectGroupingMode,
@@ -12,6 +13,7 @@ import { useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { m } from "../../i18n/messages";
 import { SettingsScreen } from "./components/SettingsScreen";
 import {
@@ -73,40 +75,49 @@ function SpotlightExclusionTargetRow({
   const [saving, setSaving] = useState(false);
   const [confirmed, setConfirmed] = useState<{
     readonly environmentId: EnvironmentId;
-    readonly baseSuccess: typeof query.successResult;
+    readonly baseToken: typeof query.successResult;
     readonly status: SpotlightExclusionStatus;
   } | null>(null);
 
-  const status =
-    confirmed !== null &&
-    confirmed.environmentId === environmentId &&
-    confirmed.baseSuccess === query.successResult
-      ? confirmed.status
-      : query.data;
-
-  const inheritedFromParent =
-    status !== null && status.available && !status.excluded && status.excludedByParent !== null;
-  const checked = status !== null && (status.excluded || status.excludedByParent !== null);
-  const disabled =
-    saving || !canWrite || status === null || !status.available || inheritedFromParent;
+  const controlState = resolveSpotlightExclusionControlState({
+    environmentId,
+    queryData: query.data,
+    queryError: query.error,
+    queryToken: query.successResult,
+    confirmed,
+    saving,
+    canWrite,
+  });
   const label = showEnvironmentLabel
     ? gt`Exclude .t3 from Spotlight (${{ environment: target.label }})`
     : gt`Exclude .t3 from Spotlight`;
 
+  if (controlState.mode === "error") {
+    return (
+      <ListActionRow
+        icon="magnifyingglass"
+        label={label}
+        description={controlState.error}
+        detail={gt`Retry`}
+        loading={query.isPending}
+        trailingIcon="arrow.clockwise"
+        onPress={() => query.refresh()}
+      />
+    );
+  }
+
   const subtitle =
-    status === null && query.error !== null
-      ? query.error
-      : status === null
-        ? gt`Prevent macOS Spotlight from indexing the T3 data directory. Recommended because this folder changes frequently with databases, logs, and worktrees.`
-        : !status.available
-          ? gt`Automatic Spotlight exclusion is unavailable on this macOS version. Exclude ${{ directory: status.directory }} manually in System Settings → Spotlight → Search Privacy.`
-          : inheritedFromParent && status.excludedByParent !== null
-            ? gt`Already excluded from macOS Spotlight via parent folder ${{ directory: status.excludedByParent }} in System Settings.`
-            : gt`Prevent macOS Spotlight from indexing ${{ directory: status.directory }}. Recommended because this folder changes frequently with databases, logs, and worktrees.`;
+    controlState.mode === "loading"
+      ? gt`Prevent macOS Spotlight from indexing the T3 data directory. Recommended because this folder changes frequently with databases, logs, and worktrees.`
+      : controlState.mode === "unavailable"
+        ? gt`Automatic Spotlight exclusion is unavailable on this macOS version. Exclude ${{ directory: controlState.status.directory }} manually in System Settings → Spotlight → Search Privacy.`
+        : controlState.mode === "inherited"
+          ? gt`Already excluded from macOS Spotlight via parent folder ${{ directory: controlState.status.excludedByParent }} in System Settings.`
+          : gt`Prevent macOS Spotlight from indexing ${{ directory: controlState.status.directory }}. Recommended because this folder changes frequently with databases, logs, and worktrees.`;
 
   const handleToggle = async (nextChecked: boolean) => {
-    if (disabled) return;
-    const baseSuccess = query.successResult;
+    if (controlState.mode !== "ready" || controlState.disabled) return;
+    const baseToken = query.successResult;
     setSaving(true);
     const result = await setSpotlightExclusion({
       environmentId,
@@ -114,7 +125,7 @@ function SpotlightExclusionTargetRow({
     });
     setSaving(false);
     if (result._tag === "Success") {
-      setConfirmed({ environmentId, baseSuccess, status: result.value });
+      setConfirmed({ environmentId, baseToken, status: result.value });
       return;
     }
     const error = squashAtomCommandFailure(result);
@@ -131,8 +142,8 @@ function SpotlightExclusionTargetRow({
       icon="magnifyingglass"
       label={label}
       subtitle={subtitle}
-      value={checked}
-      disabled={disabled}
+      value={controlState.checked}
+      disabled={controlState.disabled}
       onValueChange={(value) => {
         void handleToggle(value);
       }}

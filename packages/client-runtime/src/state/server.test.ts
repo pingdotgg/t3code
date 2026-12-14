@@ -69,6 +69,7 @@ import {
   resolveServerConfigValue,
   resolveServerWelcomeState,
   resolveServerUpdateProgressResult,
+  resolveSpotlightExclusionControlState,
   serverUpdateStateAtom,
   serverUpdateFailureText,
   validateServerUpdateReadyEvent,
@@ -2546,4 +2547,94 @@ describe("derived server query triggers", () => {
       }),
     ),
   );
+});
+
+describe("resolveSpotlightExclusionControlState", () => {
+  const macEnv = EnvironmentId.make("mac-1");
+  const otherEnv = EnvironmentId.make("mac-2");
+
+  it("enters error mode when status fails to load so clients show a retry action", () => {
+    expect(
+      resolveSpotlightExclusionControlState({
+        environmentId: macEnv,
+        queryData: null,
+        queryError: "The environment request failed.",
+        queryToken: 0,
+        confirmed: null,
+        saving: false,
+        canWrite: true,
+      }),
+    ).toEqual({ mode: "error", error: "The environment request failed." });
+  });
+
+  it("holds a confirmed write without flicker until the query token advances or environment changes", () => {
+    const stale = {
+      available: true,
+      directory: "/Users/example/.t3",
+      excluded: false,
+      excludedByParent: null,
+    };
+    const confirmedStatus = { ...stale, excluded: true };
+    const confirmed = { environmentId: macEnv, baseToken: 100, status: confirmedStatus };
+
+    expect(
+      resolveSpotlightExclusionControlState({
+        environmentId: macEnv,
+        queryData: stale,
+        queryError: null,
+        queryToken: 100,
+        confirmed,
+        saving: false,
+        canWrite: true,
+      }),
+    ).toEqual({ mode: "ready", status: confirmedStatus, checked: true, disabled: false });
+
+    expect(
+      resolveSpotlightExclusionControlState({
+        environmentId: otherEnv,
+        queryData: stale,
+        queryError: null,
+        queryToken: 100,
+        confirmed,
+        saving: false,
+        canWrite: true,
+      }),
+    ).toEqual({ mode: "ready", status: stale, checked: false, disabled: false });
+  });
+
+  it("reports inherited parent exclusion and unavailable hosts as disabled", () => {
+    expect(
+      resolveSpotlightExclusionControlState({
+        environmentId: macEnv,
+        queryData: {
+          available: true,
+          directory: "/Users/example/.t3",
+          excluded: false,
+          excludedByParent: "/Users/example",
+        },
+        queryError: null,
+        queryToken: 1,
+        confirmed: null,
+        saving: false,
+        canWrite: true,
+      }),
+    ).toMatchObject({ mode: "inherited", checked: true, disabled: true });
+
+    expect(
+      resolveSpotlightExclusionControlState({
+        environmentId: macEnv,
+        queryData: {
+          available: false,
+          directory: "/Users/example/.t3",
+          excluded: false,
+          excludedByParent: null,
+        },
+        queryError: null,
+        queryToken: 1,
+        confirmed: null,
+        saving: false,
+        canWrite: true,
+      }),
+    ).toMatchObject({ mode: "unavailable", checked: false, disabled: true });
+  });
 });
