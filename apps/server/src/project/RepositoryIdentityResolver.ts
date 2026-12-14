@@ -26,6 +26,13 @@ const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY = 512;
 const DEFAULT_POSITIVE_CACHE_TTL = Duration.minutes(15);
 const DEFAULT_NEGATIVE_CACHE_TTL = Duration.minutes(1);
 
+// A repository without a usable remote. With a stamp of the config files that said so, the miss
+// keeps the positive TTL until one of them changes, so sweeps stop re-running Git for it.
+class Unresolved extends Data.Class<{ readonly stamp: string | undefined }> {}
+
+const REMOTE_CONFIG_PATTERN = "^(remote\\..*\\.(url|gh-resolved)|include(if\\..*)?\\.path)$";
+const INCLUDE_CONFIG_LINE = /^include(?:if\..*)?\.path(?: |$)/u;
+
 export interface RepositoryIdentityResolverOptions {
   readonly cacheCapacity?: number;
   readonly refine?: (
@@ -275,6 +282,19 @@ const gitEnv = (platform: NodeJS.Platform): NodeJS.ProcessEnv => ({
   ...explicitBareRepositoryEnv(process.env, platform),
 });
 
+// Git replaces a config file on every write, sometimes within one filesystem clock tick.
+const statStamp = (fileSystem: FileSystem.FileSystem, target: string) =>
+  fileSystem.stat(target).pipe(
+    Effect.map(({ type, mtime, size, ino }) =>
+      Option.match(mtime, {
+        onNone: () => undefined,
+        onSome: (date) => `${type}:${date.getTime()}:${size}:${Option.getOrUndefined(ino)}`,
+      }),
+    ),
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("missing")),
+    Effect.orElseSucceed(() => undefined),
+  );
+
 const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.resolveCacheKey")(
   function* (cwd: string) {
     const processRunner = yield* ProcessRunner.ProcessRunner;
@@ -363,7 +383,8 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   "RepositoryIdentityResolver.resolveFromCacheKey",
 )(function* (
   cacheKey: RepositoryIdentityCacheKey,
-): Effect.fn.Return<RepositoryIdentity | null, never, ProcessRunner.ProcessRunner> {
+  configStamp: string | undefined,
+): Effect.fn.Return<RepositoryIdentity | Unresolved, never, ProcessRunner.ProcessRunner> {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const env = gitEnv(yield* HostProcess.Platform);
   const runGit = (args: ReadonlyArray<string>) =>
@@ -376,14 +397,11 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
       })
       .pipe(Effect.option);
   const [remoteResult, configResult] = yield* Effect.all(
-    [
-      runGit(["remote", "-v"]),
-      runGit(["config", "--get-regexp", "^remote\\..*\\.(url|gh-resolved)$"]),
-    ],
+    [runGit(["remote", "-v"]), runGit(["config", "--get-regexp", REMOTE_CONFIG_PATTERN])],
     { concurrency: "unbounded" },
   );
   if (remoteResult._tag === "None" || remoteResult.value.code !== 0) {
-    return null;
+    return new Unresolved({ stamp: undefined });
   }
 
   // Exits 1 when no key matches.
@@ -398,7 +416,14 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     parseConfiguredRemoteUrls(resolved, emptyClears),
   );
   const remote = pickPrimaryRemote(remotes, resolved);
-  if (!remote) return null;
+  if (!remote) {
+    // The stamp cannot see a file that an include pulls in, so a config with one keeps retrying.
+    const stampCoversConfig =
+      configResult._tag === "Some" &&
+      (configResult.value.code === 0 || configResult.value.code === 1) &&
+      !resolved.split("\n").some((line) => INCLUDE_CONFIG_LINE.test(line));
+    return new Unresolved({ stamp: stampCoversConfig ? configStamp : undefined });
+  }
   const originUrl = remotes.get("origin");
   const keyUrl = yield* sshResolvedRemoteUrl(remote.remoteUrl);
   const originKeyUrl =
@@ -425,7 +450,9 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   const timeToLive = (exit: Exit.Exit<unknown>) =>
     Exit.match(exit, {
       onSuccess: (value) =>
-        value === null ? DEFAULT_NEGATIVE_CACHE_TTL : DEFAULT_POSITIVE_CACHE_TTL,
+        value === null || (value instanceof Unresolved && value.stamp === undefined)
+          ? DEFAULT_NEGATIVE_CACHE_TTL
+          : DEFAULT_POSITIVE_CACHE_TTL,
       onFailure: () => Duration.zero,
     });
 
@@ -439,15 +466,59 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     { capacity: cacheCapacity, timeToLive },
   );
 
-  const repositoryIdentityCache = yield* Cache.makeWith<
-    RepositoryIdentityCacheKey,
-    RepositoryIdentity | null
-  >(
-    (cacheKey) =>
-      resolveRepositoryIdentityFromCacheKey(cacheKey).pipe(
+  // Global and system config can add a remote or an include to every repository. Git names
+  // those files whether or not they exist yet; when it cannot, misses keep the short TTL.
+  const sharedConfigFiles = yield* Effect.cached(
+    Effect.gen(function* () {
+      const env = gitEnv(yield* HostProcess.Platform);
+      const [global, system] = yield* Effect.forEach(
+        ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"],
+        (name) =>
+          processRunner
+            .run({ command: "git", args: ["var", name], env, timeoutBehavior: "timedOutResult" })
+            .pipe(
+              // Exits 1 when the source is disabled, such as with GIT_CONFIG_NOSYSTEM.
+              Effect.map((result) =>
+                result.code === 0 || result.code === 1
+                  ? result.stdout.split("\n").filter((line) => line.length > 0)
+                  : undefined,
+              ),
+              Effect.orElseSucceed(() => undefined),
+            ),
+        { concurrency: "unbounded" },
+      );
+      const files = global && system ? [...global, ...system] : undefined;
+      // Git reads a relative path from each repository it runs in; a stat here would not.
+      return files?.every((file) => path.isAbsolute(file)) ? files : undefined;
+    }),
+  );
+
+  // `git config --worktree` writes `config.worktree` once extensions.worktreeConfig is on. A
+  // linked worktree's `.git` is a file, so it has no stamp and keeps the short TTL.
+  const configStamp = Effect.fnUntraced(function* ({
+    rootPath,
+    isBare,
+  }: RepositoryIdentityCacheKey) {
+    const gitDir = isBare ? rootPath : path.join(rootPath, ".git");
+    const config = yield* statStamp(fileSystem, path.join(gitDir, "config"));
+    if (!config?.startsWith("File:")) return undefined;
+    const shared = yield* sharedConfigFiles;
+    if (shared === undefined) return undefined;
+    const stamps = yield* Effect.forEach(
+      [path.join(gitDir, "config.worktree"), ...shared],
+      (file) => statStamp(fileSystem, file),
+    );
+    return stamps.includes(undefined) ? undefined : [config, ...stamps].join("|");
+  });
+
+  const repositoryIdentityCache = yield* Cache.makeWith(
+    (cacheKey: RepositoryIdentityCacheKey) =>
+      // Stamped before Git reads the files, so a write in between changes the next comparison.
+      configStamp(cacheKey).pipe(
+        Effect.flatMap((stamp) => resolveRepositoryIdentityFromCacheKey(cacheKey, stamp)),
         Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
         Effect.filterOrElse(
-          (identity): identity is null => identity === null,
+          (identity): identity is Unresolved => identity instanceof Unresolved,
           (identity) => refine(identity).pipe(Effect.orElseSucceed(() => identity)),
         ),
       ),
@@ -460,7 +531,16 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
       const cacheKey = yield* Cache.get(repositoryRootCache, cwd);
       if (cacheKey === null) return null;
       if (options?.refresh) yield* Cache.invalidate(repositoryIdentityCache, cacheKey);
-      return yield* Cache.get(repositoryIdentityCache, cacheKey);
+      const cached = Option.getOrUndefined(
+        yield* Cache.getOption(repositoryIdentityCache, cacheKey),
+      );
+      if (cached instanceof Unresolved && cached.stamp !== undefined) {
+        if (cached.stamp === (yield* configStamp(cacheKey))) return null;
+        // Drops only the entry read above; a concurrent caller may have replaced it already.
+        yield* Cache.invalidateWhen(repositoryIdentityCache, cacheKey, (entry) => entry === cached);
+      }
+      const identity = yield* Cache.get(repositoryIdentityCache, cacheKey);
+      return identity instanceof Unresolved ? null : identity;
     },
   );
 
