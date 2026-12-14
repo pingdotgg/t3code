@@ -1,5 +1,4 @@
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -74,17 +73,23 @@ const scanForWslPort = Effect.fn("desktop.wslBackend.scanForWslPort")(function* 
     return startPort;
   }
 
-  const deadline =
-    (yield* Clock.currentTimeMillis) + Duration.toMillis(WSL_PREFERRED_PORT_WAIT_BUDGET);
-  let retryDelayMs = WSL_PORT_INITIAL_RETRY_MS;
-  while (true) {
-    const remainingMs = deadline - (yield* Clock.currentTimeMillis);
-    if (remainingMs <= 0) break;
-    yield* Effect.sleep(Duration.millis(Math.min(retryDelayMs, remainingMs)));
-    if (yield* isWslPortAvailable(net, startPort)) {
-      return startPort;
+  const reclaimed = yield* Effect.gen(function* () {
+    let retryDelayMs = WSL_PORT_INITIAL_RETRY_MS;
+    while (true) {
+      yield* Effect.sleep(Duration.millis(retryDelayMs));
+      if (yield* isWslPortAvailable(net, startPort)) {
+        return true;
+      }
+      retryDelayMs = Math.min(retryDelayMs * 2, WSL_PORT_MAX_RETRY_MS);
     }
-    retryDelayMs = Math.min(retryDelayMs * 2, WSL_PORT_MAX_RETRY_MS);
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: WSL_PREFERRED_PORT_WAIT_BUDGET,
+      orElse: () => Effect.succeed(false),
+    }),
+  );
+  if (reclaimed) {
+    return startPort;
   }
 
   for (let port = startPort + 1; port <= MAX_TCP_PORT; port += 1) {
