@@ -3959,7 +3959,30 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
           }
         });
-        const handleRuntimeTerminationAtGeneration = (runtimeGeneration: number) =>
+        const runtimeTerminationFailure = (error: EffectAcpErrors.AcpError) =>
+          makeProviderFailure({
+            cause: new ProviderAdapter.ProviderAdapterEventStreamError({
+              driver,
+              providerSessionId: input.providerSessionId,
+              cause: error,
+            }),
+            class: "transport_error",
+          });
+        const logRuntimeTerminationFailure = (
+          context: ActiveAcpTurn,
+          error: EffectAcpErrors.AcpError,
+        ) =>
+          Effect.logWarning("orchestration-v2.acp-runtime-terminated", {
+            driver,
+            providerSessionId: input.providerSessionId,
+            providerThreadId: context.input.providerThread.id,
+            providerTurnId: context.providerTurnId,
+            cause: error,
+          });
+        const handleRuntimeTerminationAtGeneration = (
+          runtimeGeneration: number,
+          error: EffectAcpErrors.AcpError,
+        ) =>
           runRuntimeCallbackAtGeneration(
             runtimeGeneration,
             Effect.gen(function* () {
@@ -3989,11 +4012,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                 }
                 yield* terminalizeOpenSubagents(held, "failed");
-                yield* finalizeTurn(
-                  held,
-                  "failed",
-                  makeProviderFailure({ class: "transport_error" }),
-                );
+                const shouldLogFailure = !held.interrupted;
+                yield* finalizeTurn(held, "failed", runtimeTerminationFailure(error));
+                if (shouldLogFailure) {
+                  yield* logRuntimeTerminationFailure(held, error);
+                }
                 return;
               }
               agentWork = { sessionUpdate: "state_update", state: "idle", stopReason: "error" };
@@ -4014,15 +4037,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* clearTerminatedBackgroundWork();
               const context = yield* Ref.get(activeTurn);
               if (context !== null) {
-                if (!context.finalized && !context.interrupted) {
+                const shouldLogFailure = !context.finalized && !context.interrupted;
+                if (shouldLogFailure) {
                   yield* terminalizeOpenForegroundTools(context, "failed");
                   yield* terminalizeOpenSubagents(context, "failed");
                 }
-                yield* finalizeTurn(
-                  context,
-                  "failed",
-                  makeProviderFailure({ class: "transport_error" }),
-                );
+                yield* finalizeTurn(context, "failed", runtimeTerminationFailure(error));
+                if (shouldLogFailure) {
+                  yield* logRuntimeTerminationFailure(context, error);
+                }
               }
             }),
           ).pipe(Effect.asVoid);
@@ -4046,8 +4069,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           agentRequests: Set<string>,
           mcpContext: AcpMcpContext,
           resumeSessionId?: string,
-          onTermination: AcpAdapterV2RuntimeInput["onTermination"] = () =>
-            handleRuntimeTerminationAtGeneration(runtimeGeneration),
+          onTermination: AcpAdapterV2RuntimeInput["onTermination"] = (error) =>
+            handleRuntimeTerminationAtGeneration(runtimeGeneration, error),
         ): AcpAdapterV2RuntimeInput => {
           return {
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
@@ -10451,7 +10474,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               candidateLifecycle,
               (current): readonly [Effect.Effect<void>, CandidateLifecycle] => {
                 if (current._tag === "Committed") {
-                  return [handleRuntimeTerminationAtGeneration(replacementGeneration), current];
+                  return [
+                    handleRuntimeTerminationAtGeneration(replacementGeneration, error),
+                    current,
+                  ];
                 }
                 return [
                   Effect.void,

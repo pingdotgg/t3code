@@ -1216,6 +1216,12 @@ describe("AcpAdapterV2", () => {
       const terminal = yield* turn.awaitTerminal();
       assert.equal(terminal.status, agentExits ? "failed" : "cancelled");
       assert.equal(terminal.failure?.class, agentExits ? "transport_error" : undefined);
+      if (agentExits) {
+        assert.equal(
+          terminal.failure?.message,
+          "The provider event stream closed unexpectedly. Retry the turn; if it keeps failing, check the provider and server logs.",
+        );
+      }
       const statuses = acp
         .items()
         .flatMap((i) => (i.nativeItemRef?.nativeId === "orphaned-tool" ? [i.status] : []));
@@ -3067,6 +3073,7 @@ describe("AcpAdapterV2", () => {
     const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
     const acp = yield* openAcpHarness({
       ...(opts.runtimeMode === undefined ? {} : { runtimeMode: opts.runtimeMode }),
+      ...(opts.followAgentWorkState === true ? { continuation: true } : {}),
       flavor: {
         promptInactivityTimeout: "15 minutes",
         ...(opts.watchPromptOutcome === undefined
@@ -3393,8 +3400,21 @@ describe("AcpAdapterV2", () => {
           "turn_item.updated",
           (e) => e.turnItem.nativeItemRef?.nativeId === "tracked-tool-call",
         );
-        if (agentExits) yield* acp.controller().terminate(acpTransportError("exited"));
-        assert.equal((yield* t1.awaitTerminal()).status, "failed");
+        if (agentExits) {
+          yield* acp
+            .controller()
+            .terminate(new EffectAcpErrors.AcpProcessExitedError({ code: 137 }));
+        }
+        const terminal = yield* t1.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        if (agentExits) {
+          assert.equal(
+            terminal.failure?.message,
+            followAgentWorkState
+              ? "The provider event stream closed unexpectedly: the provider process exited with code 137. Check the server logs for the provider's output, then retry the turn."
+              : "The provider process exited with code 137. Check the server logs for the provider's output, then retry the turn.",
+          );
+        }
         assert.equal(
           acp
             .items()
