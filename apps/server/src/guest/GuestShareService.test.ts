@@ -64,7 +64,7 @@ const adapter = {
   getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for guest shares"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} satisfies ProviderAdapter.ProviderAdapterV2["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerOrchestration = Layer.mergeAll(
   layerDatabase,
@@ -79,18 +79,26 @@ const layerOrchestration = Layer.mergeAll(
 
 // The Connect hostname the fake tunnel reports. Tests set it to null to simulate an unlink.
 const hostname = Ref.makeUnsafe<string | null>("env.t3.test");
-const layerConnect = Layer.mock(CloudManagedEndpointRuntime)({
-  inspectConnector: Effect.map(Ref.get(hostname), (value) => ({
-    pid: 1,
-    readyConnections: 1,
-    hostname: value,
-    origin: null,
-    protocol: "http2",
-  })),
-});
-const layerProviders = Layer.mock(ProviderRegistry.ProviderRegistry)({
-  getProviders: Effect.succeed([]),
-});
+const layerConnect = Layer.succeed(
+  CloudManagedEndpointRuntime,
+  CloudManagedEndpointRuntime.of({
+    applyConfig: () => Effect.succeed({ status: "disabled" }),
+    inspectConnector: Effect.map(Ref.get(hostname), (value) => ({
+      pid: 1,
+      readyConnections: 1,
+      hostname: value,
+      origin: null,
+      protocol: "http2",
+    })),
+    readinessChanged: Stream.empty,
+    recoveryRequests: Stream.empty,
+    requestRecovery: () => Effect.void,
+    restartConnector: () => Effect.succeed(false),
+    tunnelConnected: Stream.empty,
+    withLinkStateLock: (effect) => effect,
+  }),
+);
+const layerProviders = ProviderRegistry.layerEmpty;
 const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-guest-share-" });
 // The real cleanup also closes terminals, previews and devices; these tests only need the files gone.
 const layerCleanup = Layer.effect(

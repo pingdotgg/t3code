@@ -1,5 +1,6 @@
 import {
   NodeId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
@@ -24,39 +25,53 @@ import {
   type ProviderTurnSegment,
 } from "./ProviderUsageAnalytics.ts";
 
-const providers = [
-  { driver: "codex", models: [{ slug: "gpt-6-sol" }] },
-  { driver: "pi", models: [{ slug: "/Users/jane/models/llama.gguf", aliases: ["pi-local"] }] },
-  { driver: "claudeAgent", models: [{ slug: "claude-opus-5-5" }, { slug: "claude-haiku-4-5" }] },
+const makeServerProvider = (
+  driver: string,
+  models: ReadonlyArray<{ readonly slug: string; readonly aliases?: ReadonlyArray<string> }>,
+): ServerProvider => ({
+  instanceId: ProviderInstanceId.make(driver),
+  driver: ProviderDriverKind.make(driver),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-06-01T12:00:00.000Z",
+  models: models.map((model) => ({
+    ...model,
+    name: model.slug,
+    isCustom: false,
+    capabilities: null,
+  })),
+  slashCommands: [],
+  skills: [],
+});
+
+const providers: ReadonlyArray<ServerProvider> = [
+  makeServerProvider("codex", [{ slug: "gpt-6-sol" }]),
+  makeServerProvider("pi", [{ slug: "/Users/jane/models/llama.gguf", aliases: ["pi-local"] }]),
+  makeServerProvider("claudeAgent", [{ slug: "claude-opus-5-5" }, { slug: "claude-haiku-4-5" }]),
   // Antigravity ships models before the bundled manifest lists them.
-  {
-    driver: "antigravity",
-    models: [
-      { slug: "gemini-4-neon", aliases: ["antigravity-default"] },
-      { slug: "gemini-4-hydrogen" },
-    ],
-  },
-].map(
-  ({ driver, models }) =>
-    ({
-      instanceId: ProviderInstanceId.make(driver),
-      driver,
-      auth: { status: "authenticated" },
-      models: models.map((model) => ({ ...model, isCustom: false })),
-    }) as unknown as ServerProvider,
-);
+  makeServerProvider("antigravity", [
+    { slug: "gemini-4-neon", aliases: ["antigravity-default"] },
+    { slug: "gemini-4-hydrogen" },
+  ]),
+];
 const label = (driver: string, model: string) => modelLabel(providers, driver, model);
 
 const at = (ms: number) => DateTime.makeUnsafe(ms);
-const complete = (input: number, output: number, extra: Partial<TurnTokenUsage> = {}) =>
-  ({
-    usageStatus: "complete",
-    usageScope: "main_agent",
-    hasSubagents: false,
-    inputTokens: input,
-    outputTokens: output,
-    ...extra,
-  }) as TurnTokenUsage;
+const complete = (
+  input: number,
+  output: number,
+  extra: Partial<Extract<TurnTokenUsage, { readonly usageStatus: "complete" }>> = {},
+): TurnTokenUsage => ({
+  usageStatus: "complete",
+  usageScope: "main_agent",
+  hasSubagents: false,
+  inputTokens: input,
+  outputTokens: output,
+  ...extra,
+});
 
 const turn = (
   id: string,
@@ -110,16 +125,27 @@ describe("provider usage reporting", () => {
       const layerTest = layer.pipe(
         Layer.provide(
           Layer.mergeAll(
-            Layer.mock(AnalyticsService.AnalyticsService)({
-              record: (event, properties) =>
-                Effect.sync(() => {
-                  recorded.push([event, properties]);
-                  return true;
+            Layer.succeed(
+              AnalyticsService.AnalyticsService,
+              AnalyticsService.AnalyticsService.of({
+                record: (event, properties) =>
+                  Effect.sync(() => {
+                    recorded.push([event, properties]);
+                    return true;
+                  }),
+                flush: Effect.void,
+                recordOwners: () => Effect.void,
+              }),
+            ),
+            Layer.effect(
+              ProviderRegistry.ProviderRegistry,
+              Effect.map(ProviderRegistry.ProviderRegistry, (base) =>
+                ProviderRegistry.ProviderRegistry.of({
+                  ...base,
+                  getProviders: Effect.succeed(providers),
                 }),
-            }),
-            Layer.mock(ProviderRegistry.ProviderRegistry)({
-              getProviders: Effect.succeed(providers),
-            }),
+              ),
+            ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
           ),
         ),
       );

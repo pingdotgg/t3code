@@ -54,6 +54,30 @@ const notLinked: EnvironmentCloudLinkStateResult = {
   relayIssuer: null,
   publishAgentActivity: false,
 };
+const layerCloudLinkState = (linkState: EnvironmentCloudLinkStateResult) => {
+  const unused = (method: string) =>
+    Effect.die(`CloudLink.${method} is not used in McpOAuth tests`);
+  return Layer.succeed(
+    CloudLink.CloudLink,
+    CloudLink.CloudLink.of({
+      linkProof: () => unused("linkProof"),
+      applyRelayConfig: () => unused("applyRelayConfig"),
+      linkState: () => Effect.succeed(linkState),
+      unlink: () => unused("unlink"),
+      updatePreferences: () => unused("updatePreferences"),
+      updateLiveActivityPreference: () => unused("updateLiveActivityPreference"),
+      answerHealthRequest: () => unused("answerHealthRequest"),
+      mintCredential: () => unused("mintCredential"),
+      reconcileDesiredLinkIfStillDesired: () => unused("reconcileDesiredLinkIfStillDesired"),
+      linkFromHostRequest: () => unused("linkFromHostRequest"),
+      registerManagedTunnelRecovery: () => unused("registerManagedTunnelRecovery"),
+      recoverManagedTunnel: () => unused("recoverManagedTunnel"),
+      startManagedTunnelIfOriginConfirmed: () => unused("startManagedTunnelIfOriginConfirmed"),
+      releaseManagedTunnelOnShutdown: () => unused("releaseManagedTunnelOnShutdown"),
+    }),
+  );
+};
+
 const makeLayerRoutes = (
   capture: (auth: EnvironmentAuth.EnvironmentAuth["Service"]) => void,
   linkState: EnvironmentCloudLinkStateResult,
@@ -68,9 +92,7 @@ const makeLayerRoutes = (
         McpOAuthHttp.layer.pipe(
           Layer.provide(McpOAuth.layer),
           Layer.provide(ServerSettings.layerTest()),
-          Layer.provide(
-            Layer.mock(CloudLink.CloudLink)({ linkState: () => Effect.succeed(linkState) }),
-          ),
+          Layer.provide(layerCloudLinkState(linkState)),
         ),
       ),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),

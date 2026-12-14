@@ -1,8 +1,7 @@
 import * as AssetSigner from "./AssetSigner.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
-// oxlint-disable effecttsgo/node-builtin-import -- mocks node:fs/promises statfs and inspects the files an upload leaves on disk synchronously
+// oxlint-disable effecttsgo/node-builtin-import -- inspects the files an upload leaves on disk synchronously
 import * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -16,7 +15,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
-import { vi } from "vite-plus/test";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -27,15 +25,11 @@ import {
 import {
   ATTACHMENT_UPLOAD_ROUTE_PREFIX,
   deletePendingAttachment,
+  FreeDiskBytes,
   issueAttachmentUploadUrl,
   storeAttachmentUpload,
   validateAttachmentUploadToken,
 } from "./AttachmentUpload.ts";
-
-// A plain object in place of the module namespace, so a test can set the free disk space.
-vi.mock("node:fs/promises", async (importOriginal) => ({
-  ...(await importOriginal<typeof NodeFSP>()),
-}));
 
 const layerTest = AssetSigner.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
@@ -253,43 +247,37 @@ describe("AttachmentUpload", () => {
         }
         return claims;
       });
-      const disk = yield* Effect.promise(() => NodeFSP.statfs(config.attachmentsDir));
       // One byte short of two uploads: each needs its size twice, on top of the 1 GiB reserve.
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi
-            .spyOn(NodeFSP, "statfs")
-            .mockResolvedValue({ ...disk, bavail: sizeBytes * 4 + 1024 ** 3 - 1, bsize: 1 }),
-        ),
-        (statfs) => Effect.sync(() => statfs.mockRestore()),
-      );
+      const freeDiskBytes = sizeBytes * 4 + 1024 ** 3 - 1;
 
-      // The first upload keeps its whole claim while its bytes arrive.
-      const reading = yield* Deferred.make<void>();
-      const first = yield* storeAttachmentUpload(
-        yield* largeClaims("first.mp4"),
-        Stream.make(new Uint8Array(1)).pipe(
-          Stream.concat(
-            Stream.fromEffect(Deferred.succeed(reading, undefined)).pipe(
-              Stream.flatMap(() => Stream.never),
+      yield* Effect.gen(function* () {
+        // The first upload keeps its whole claim while its bytes arrive.
+        const reading = yield* Deferred.make<void>();
+        const first = yield* storeAttachmentUpload(
+          yield* largeClaims("first.mp4"),
+          Stream.make(new Uint8Array(1)).pipe(
+            Stream.concat(
+              Stream.fromEffect(Deferred.succeed(reading, undefined)).pipe(
+                Stream.flatMap(() => Stream.never),
+              ),
             ),
           ),
-        ),
-      ).pipe(Effect.forkChild);
-      yield* Deferred.await(reading);
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(reading);
 
-      const second = yield* largeClaims("second.mp4");
-      expect(
-        yield* storeAttachmentUpload(second, Stream.die("A refused upload must not be read.")),
-      ).toMatchObject({ ok: false, status: 507 });
+        const second = yield* largeClaims("second.mp4");
+        expect(
+          yield* storeAttachmentUpload(second, Stream.die("A refused upload must not be read.")),
+        ).toMatchObject({ ok: false, status: 507 });
 
-      // An interrupted upload gives its room back, so the next one is read.
-      yield* Fiber.interrupt(first);
-      expect(yield* storeAttachmentUpload(second, Stream.make(new Uint8Array(1)))).toMatchObject({
-        ok: false,
-        status: 400,
-      });
-      expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([]);
+        // An interrupted upload gives its room back, so the next one is read.
+        yield* Fiber.interrupt(first);
+        expect(yield* storeAttachmentUpload(second, Stream.make(new Uint8Array(1)))).toMatchObject({
+          ok: false,
+          status: 400,
+        });
+        expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([]);
+      }).pipe(Effect.provideService(FreeDiskBytes, () => Effect.succeed(freeDiskBytes)));
     }).pipe(Effect.provide(layerTest)),
   );
 });

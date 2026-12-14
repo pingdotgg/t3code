@@ -74,32 +74,46 @@ it.effect("negotiates compact guest SSE snapshots and history pages on the wire"
         ],
       };
       const seenStreamOptions: Array<Parameters<GuestShareService["Service"]["stream"]>[1]> = [];
+      const unused = (method: string) =>
+        Effect.die(`GuestShareService.${method} is not used in guest HTTP wire test`);
       const layerApp = GuestHttp.layer.pipe(
         Layer.provideMerge(
-          Layer.mock(GuestShareService)({
-            stream: (_session, options) => {
-              seenStreamOptions.push(options);
-              return Effect.succeed(
-                Stream.succeed<GuestStreamEvent>({
-                  type: "thread",
-                  item: buildBoundedThreadStreamSnapshot({
-                    snapshotSequence: 4,
-                    projection,
-                    ...(options?.compactTurnItems === true ? { compactTurnItems: true } : {}),
-                    ...(options?.dedupeBodies === true ? { dedupeBodies: true } : {}),
-                    ...(options?.compactIds === true ? { compactIds: true } : {}),
+          Layer.succeed(
+            GuestShareService,
+            GuestShareService.of({
+              create: () => unused("create"),
+              redeem: () => unused("redeem"),
+              check: () => unused("check"),
+              submit: () => unused("submit"),
+              stream: (_session, options) => {
+                seenStreamOptions.push(options);
+                return Effect.succeed(
+                  Stream.succeed<GuestStreamEvent>({
+                    type: "thread",
+                    item: buildBoundedThreadStreamSnapshot({
+                      snapshotSequence: 4,
+                      projection,
+                      ...(options?.compactTurnItems === true ? { compactTurnItems: true } : {}),
+                      ...(options?.dedupeBodies === true ? { dedupeBodies: true } : {}),
+                      ...(options?.compactIds === true ? { compactIds: true } : {}),
+                    }),
                   }),
+                );
+              },
+              render: () => unused("render"),
+              item: () => unused("item"),
+              history: () =>
+                Effect.succeed({
+                  snapshotSequence: 4,
+                  items: projection.visibleTurnItems,
+                  nextCursor: null,
+                  hasMoreHistory: false,
                 }),
-              );
-            },
-            history: () =>
-              Effect.succeed({
-                snapshotSequence: 4,
-                items: projection.visibleTurnItems,
-                nextCursor: null,
-                hasMoreHistory: false,
-              }),
-          }),
+              commandOutput: () => unused("commandOutput"),
+              attachment: () => unused("attachment"),
+              media: () => unused("media"),
+            }),
+          ),
         ),
         Layer.provideMerge(
           Layer.mergeAll(NodeHttpPlatform.layer, NodeServices.layer, NodeCrypto.layerDigest),
