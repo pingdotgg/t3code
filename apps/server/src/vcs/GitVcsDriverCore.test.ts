@@ -8185,12 +8185,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.include(error.detail, "Create a branch");
         const commit = yield* git(path, ["rev-parse", "HEAD"]);
         yield* git(path, ["switch", "-c", "back", "HEAD^"]);
+        // The branch reflog protects the amended tip, but not the earlier detached commit.
+        yield* git(path, ["commit", "--allow-empty", "-m", "draft"]);
+        const draft = yield* git(path, ["rev-parse", "HEAD"]);
+        yield* git(path, ["commit", "--amend", "--allow-empty", "-m", "finished"]);
         const reflog = yield* driver.removeWorktree({ cwd, path }).pipe(Effect.flip);
         assert.include(reflog.detail, commit);
-        assert.equal(yield* git(path, ["rev-parse", "HEAD@{1}"]), commit);
+        assert.include(yield* git(path, ["reflog", "show", "--format=%H", "HEAD"]), commit);
         yield* git(path, ["branch", "saved", commit]);
         yield* driver.removeWorktree({ cwd, path });
         assert.isFalse(NodeFS.existsSync(path));
+        assert.equal(yield* git(cwd, ["rev-parse", "back@{1}"]), draft);
       }),
     );
 

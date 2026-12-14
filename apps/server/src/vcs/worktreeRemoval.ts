@@ -294,41 +294,78 @@ export const verifyWorktreeStatus = Effect.fn("WorktreeRemoval.verifyWorktreeSta
 }, Effect.scoped);
 
 // Switching back to a branch can leave a detached commit only in this worktree's
-// HEAD reflog. Other worktrees' reflogs survive removal and must not block it.
+// HEAD reflog. Removing the worktree drops that log but keeps the branch's own log.
 export const worktreeHistoryBlocker = Effect.fn("WorktreeRemoval.worktreeHistoryBlocker")(
   function* (
     cwd: string,
     execute: GitVcsDriver.GitVcsDriver["Service"]["execute"],
     mode: "check-head" | "head-verified",
   ) {
+    const incomplete = "Could not check which commits this worktree holds.";
+    const unreadable = (result: GitVcsDriver.ExecuteGitResult) =>
+      result.stdoutTruncated || result.stderrTruncated || result.stderr !== "";
     const history = yield* execute({
       operation: "WorktreeRemoval.headHistory",
       cwd,
       args: ["reflog", "show", "--format=%H", "--no-show-signature", "HEAD"],
     });
-    const incomplete = "Could not check which commits this worktree holds.";
-    if (history.stdoutTruncated || history.stderrTruncated || history.stderr) return incomplete;
+    if (unreadable(history)) return incomplete;
     // Automatic cleanup has its own reachability check for squash-merged pull requests.
     if (mode === "head-verified" && !history.stdout) return null;
-    const unique = yield* execute({
-      operation: "WorktreeRemoval.unreferencedCommit",
+    const unreferenced = (exclusions = "") =>
+      execute({
+        operation: "WorktreeRemoval.unreferencedCommit",
+        cwd,
+        args: [
+          "rev-list",
+          "-1",
+          "--stdin",
+          ...(mode === "head-verified" ? ["--not", "HEAD"] : ["HEAD", "--not"]),
+          "--branches",
+          "--remotes",
+          "--tags",
+        ],
+        stdin: history.stdout + exclusions,
+      });
+    let unique = yield* unreferenced();
+    if (unreadable(unique)) return incomplete;
+    if (!unique.stdout) return null;
+
+    // After a rewrite, the shared branch log can still hold the old tip. Feed
+    // its ^<oid> exclusions to rev-list and recheck the entire HEAD log in case
+    // another commit has no surviving reference.
+    const branch = yield* execute({
+      operation: "WorktreeRemoval.currentBranch",
       cwd,
-      args: [
-        "rev-list",
-        "-1",
-        "--stdin",
-        ...(mode === "head-verified" ? ["--not", "HEAD"] : ["HEAD", "--not"]),
-        "--branches",
-        "--remotes",
-        "--tags",
-      ],
-      stdin: history.stdout,
+      args: ["symbolic-ref", "--quiet", "HEAD"],
+      allowNonZeroExit: true,
     });
-    if (unique.stdoutTruncated || unique.stderrTruncated || unique.stderr) return incomplete;
+    if (unreadable(branch) || (branch.exitCode !== 0 && branch.exitCode !== 1)) return incomplete;
+    const ref = branch.stdout.trimEnd();
+    if (branch.exitCode === 0 && ref.startsWith("refs/heads/") && !ref.includes("\uFFFD")) {
+      const shared = yield* execute({
+        operation: "WorktreeRemoval.branchHistory",
+        cwd,
+        args: [
+          "reflog",
+          "show",
+          "--max-count=10000",
+          "--format=^%H",
+          "--no-show-signature",
+          ref,
+          "--",
+        ],
+      });
+      if (unreadable(shared)) return incomplete;
+      if (shared.stdout) {
+        unique = yield* unreferenced(shared.stdout);
+        if (unreadable(unique)) return incomplete;
+      }
+    }
     const commit = unique.stdout.trim();
-    if (commit)
-      return `Commit ${commit} is not on a branch or tag. Create a branch at this commit before removing the worktree.`;
-    return null;
+    return commit
+      ? `Commit ${commit} is not on a branch or tag. Create a branch at this commit before removing the worktree.`
+      : null;
   },
 );
 
