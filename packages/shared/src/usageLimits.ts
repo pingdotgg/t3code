@@ -389,6 +389,7 @@ export interface LimitAccount {
   readonly namedBy?:
     | { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId }
     | undefined;
+  readonly iconUrl?: string | undefined;
   readonly email: string | undefined;
   readonly plan: string | undefined;
   readonly accentColor: string | undefined;
@@ -405,6 +406,21 @@ export interface LimitAccount {
 }
 
 export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
+  const boundKeys = new Set<string>();
+  for (const [environmentId, presentation] of presentations) {
+    const providerIds = new Set(
+      (presentation.serverConfig?.providers ?? []).map((provider) => provider.instanceId),
+    );
+    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (source.kind !== "http" || !source.quotaAccounts?.length) continue;
+      const key = hubIdentity(environmentId, source);
+      for (const account of source.quotaAccounts) {
+        if (account.providerInstanceId && providerIds.has(account.providerInstanceId)) {
+          boundKeys.add(`${key}:${account.id}`);
+        }
+      }
+    }
+  }
   const sources = new Map<
     string,
     { source: UsageLimitSourceSnapshot; environmentLabels: Set<string> }
@@ -413,13 +429,21 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       if (source.kind !== "http" || !source.quotaAccounts?.length) continue;
       const key = hubIdentity(environmentId, source);
+      const unboundAccounts = source.quotaAccounts.filter(
+        (account) => !boundKeys.has(`${key}:${account.id}`),
+      );
+      if (unboundAccounts.length === 0) continue;
+      const filteredSource =
+        unboundAccounts.length === source.quotaAccounts.length
+          ? source
+          : { ...source, quotaAccounts: unboundAccounts };
       const seen = sources.get(key);
       const environmentLabels = seen?.environmentLabels ?? new Set<string>();
       environmentLabels.add(presentation.entry.target.label);
       const freshest =
-        seen && Date.parse(seen.source.checkedAt) >= Date.parse(source.checkedAt)
+        seen && Date.parse(seen.source.checkedAt) >= Date.parse(filteredSource.checkedAt)
           ? seen.source
-          : source;
+          : filteredSource;
       sources.set(key, { source: freshest, environmentLabels });
     }
   }
@@ -493,6 +517,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       ...previous,
       displayName: hubEmail && isDriverName(displayName) ? null : displayName,
       namedBy,
+      iconUrl: previous.iconUrl ?? next.iconUrl,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
@@ -509,15 +534,18 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     });
   };
   const resolveKey = limitAccountKeyResolver(presentations);
+  const nativeEmitted = new Set<string>();
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
+      nativeEmitted.add(`${environmentId}:${provider.instanceId}`);
       merge(nativeRowKey(resolveKey, environmentId, provider), {
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
         displayName: provider.displayName?.trim() || null,
         namedBy: { environmentId, instanceId: provider.instanceId },
+        iconUrl: provider.iconUrl,
         email: provider.auth.email,
         plan: provider.auth.label,
         accentColor: provider.accentColor,
@@ -530,10 +558,46 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   }
   const labelEnvironment = presentations.size > 1;
   for (const [environmentId, presentation] of presentations) {
+    const envLabel = presentation.entry.target.label;
+    const enabledProvidersById = new Map(
+      (presentation.serverConfig?.providers ?? [])
+        .filter((provider) => provider.enabled)
+        .map((provider) => [provider.instanceId, provider] as const),
+    );
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      const sourceLabel = labelEnvironment
-        ? `${presentation.entry.target.label} · ${source.label}`
-        : source.label;
+      const sourceLabel = labelEnvironment ? `${envLabel} · ${source.label}` : source.label;
+      if (source.kind === "http" && source.quotaAccounts?.length) {
+        const hub = hubIdentity(environmentId, source);
+        for (const quotaAccount of source.quotaAccounts) {
+          if (!quotaAccount.providerInstanceId || quotaAccount.windows.length === 0) continue;
+          const provider = enabledProvidersById.get(quotaAccount.providerInstanceId);
+          // Native limits win when emitted; unavailable native probes fall through to HTTP quota.
+          if (!provider || nativeEmitted.has(`${environmentId}:${provider.instanceId}`)) {
+            continue;
+          }
+          const displayName = provider.displayName?.trim() || quotaAccount.label.trim() || null;
+          const quotaLabel = quotaAccount.label.trim();
+          const key = `${hub}:${quotaAccount.id}`;
+          merge(key, {
+            key,
+            driver: provider.driver,
+            displayName,
+            iconUrl: provider.iconUrl,
+            email: provider.auth.email,
+            plan:
+              provider.auth.label ??
+              (quotaLabel && quotaLabel !== displayName ? quotaLabel : undefined),
+            accentColor: provider.accentColor,
+            environments: [{ environmentId, label: envLabel }],
+            sourceLabel: null,
+            redeem: null,
+            limits: withOrderedWindows(provider.driver, {
+              checkedAt: source.checkedAt,
+              windows: quotaAccount.windows,
+            }),
+          });
+        }
+      }
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) !== null) continue;
         const resolved = resolveKey(account);
@@ -544,6 +608,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           key,
           driver: account.driver,
           displayName: account.email ? null : hubAccountName(account),
+          iconUrl: undefined,
           email: account.email,
           plan: account.plan,
           accentColor: undefined,
@@ -631,6 +696,21 @@ export interface LimitPool {
   readonly driver: ServerProvider["driver"];
   readonly accounts: readonly LimitAccount[];
   readonly windows: readonly LimitPoolWindow[];
+}
+
+export function poolBrand(pool: LimitPool): {
+  readonly displayName: string | undefined;
+  readonly iconUrl: string | undefined;
+} {
+  if (pool.driver !== "acpRegistry" || pool.accounts.length === 0) {
+    return { displayName: undefined, iconUrl: undefined };
+  }
+  const names = new Set(pool.accounts.map((account) => account.displayName?.trim() || undefined));
+  const icons = new Set(pool.accounts.map((account) => account.iconUrl?.trim() || undefined));
+  return {
+    displayName: names.size === 1 ? [...names][0] : undefined,
+    iconUrl: icons.size === 1 ? [...icons][0] : undefined,
+  };
 }
 
 function hasDuplicateCursorTotal(pool: LimitPool): boolean {

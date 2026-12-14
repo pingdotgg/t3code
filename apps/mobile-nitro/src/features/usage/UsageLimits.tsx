@@ -9,6 +9,7 @@ import {
   collectLimitPools,
   displayLimitWindows,
   paceRemainingPercent,
+  poolBrand,
   remainingPercent,
   usageLimitDisplayPercent,
   type LimitAccount,
@@ -424,10 +425,11 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
   const colors = useProviderColors();
   const m = useMessages();
   const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
-  const label = providerClients.get(pool.driver)?.label ?? pool.driver;
+  const brand = poolBrand(pool);
+  const label = brand.displayName ?? providerClients.get(pool.driver)?.label ?? pool.driver;
   const heading = (
     <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <ProviderIcon driver={pool.driver} size={20} />
+      <ProviderIcon driver={pool.driver} iconUrl={brand.iconUrl} size={20} />
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
           {label}

@@ -9,6 +9,7 @@ import {
   type LimitPoolMember,
   type LimitPoolWindow,
   paceRemainingPercent,
+  poolBrand,
   remainingPercent,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
@@ -104,7 +105,7 @@ function AccountAvatar({
   readonly badgeText: string | undefined;
   readonly className?: string;
 }) {
-  if (account.redeem) {
+  if (account.redeem || account.environments.length > 0) {
     return (
       <ProviderInstanceIcon
         driverKind={account.driver}
@@ -114,6 +115,7 @@ function AccountAvatar({
           String(account.driver)
         }
         accentColor={account.accentColor}
+        acpRegistryIconUrl={account.iconUrl}
         showBadge={Boolean(account.displayName)}
         badgeText={badgeText}
         indicatorBackground="var(--popover)"
@@ -793,7 +795,8 @@ function PoolSection({
   readonly links: readonly ExternalUsageLink[];
 }) {
   const color = barColor(pool.driver);
-  const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
+  const brand = poolBrand(pool);
+  const label = brand.displayName ?? providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
   const m = useMessages();
   return (
@@ -803,6 +806,7 @@ function PoolSection({
           <ProviderInstanceIcon
             driverKind={pool.driver}
             displayName={label}
+            acpRegistryIconUrl={brand.iconUrl}
             indicatorBackground="var(--background)"
             className="size-5"
             iconClassName="size-4 text-foreground/80"
