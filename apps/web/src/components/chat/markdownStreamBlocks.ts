@@ -7,6 +7,7 @@ const REFERENCE_DEFINITION_PATTERN =
   /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/m;
 // A backtick fence's info string cannot contain a backtick, so "```a``` is inline" is a code span.
 const FENCE_PATTERN = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/;
+const hasFenceMarker = (text: string) => text.includes("```") || text.includes("~~~");
 // Raw HTML that closes or scopes a paragraph in wordsHast can stay open past the next blank line.
 const UNCLOSED_HTML_PATTERN =
   /<(?:address|applet|article|aside|blockquote|button|caption|center|d[dlt]|details|dialog|dir|div|fieldset|fig(?:caption|ure)|footer|form|h[1-6]|header|hgroup|hr|li|listing|main|marquee|menu|nav|object|ol|p|plaintext|pre|search|section|summary|t[dh]|table|template|ul|xmp)(?![\w:-])/i;
@@ -52,13 +53,14 @@ function stripCodeSpans(line: string): string {
  */
 export function splitMarkdownBlocks(text: string): string[] | null {
   // remark-parse strips a leading BOM before recognizing the first heading.
-  if (
-    text.startsWith("\ufeff") ||
-    text.includes("\r") ||
-    DOCUMENT_WIDE_SYNTAX.test(text) ||
-    REFERENCE_DEFINITION_PATTERN.test(text)
-  )
-    return null;
+  if (text.startsWith("\ufeff") || text.includes("\r")) return null;
+  const hasMarkers = DOCUMENT_WIDE_SYNTAX.test(text);
+  const mayHaveHtml = text.includes("<");
+  // Words rewrites insights as blockquotes, which can change the indentation of a fence.
+  let onlyInFences =
+    (hasMarkers || mayHaveHtml) && hasFenceMarker(text) && !text.includes("★ Insight");
+  if (hasMarkers && !onlyInFences) return null;
+  if (REFERENCE_DEFINITION_PATTERN.test(text)) return null;
   const blocks: string[] = [];
   let blockStart = 0;
   let lineStart = 0;
@@ -67,13 +69,12 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   let afterBlankLine = false;
   let insightIndent: string | null = null;
   const headingKeys = new Set<string>();
-  const mayHaveHtml = text.includes("<");
+  let hasFormattedHeading = false;
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
     // Simple code and bold identifiers keep the same slug because it drops backticks and stars.
-    // Raw HTML can supply its own ids, so keep those documents on the whole-message path.
     const remainingSyntax = headingText.replace(/`[\w.-]+`|\*\*[a-zA-Z0-9.-]+\*\*/g, "x");
-    if (mayHaveHtml && remainingSyntax !== headingText) return true;
+    if (mayHaveHtml && remainingSyntax !== headingText) hasFormattedHeading = true;
     if (/[`*_~[\]<&\\!$]|:(?!\s|$)/.test(remainingSyntax)) return true;
     const key = githubHeadingSlug(headingText);
     if (!key) return false;
@@ -116,6 +117,15 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     } else if (BLANK_LINE_PATTERN.test(line)) {
       afterBlankLine = true;
     } else {
+      // Only trust flush-left fences. A list can open one on its marker line and close
+      // it at a different indentation. Raw HTML outside code can supply ids or span blocks.
+      if (
+        onlyInFences &&
+        (line.includes("<") || ((!opener || line.startsWith(" ")) && hasFenceMarker(line)))
+      ) {
+        onlyInFences = false;
+      }
+      if (hasMarkers && (!onlyInFences || DOCUMENT_WIDE_SYNTAX.test(line))) return null;
       if (headingNeedsWholeDocument(line, mayUnderline)) return null;
       if (UNCLOSED_HTML_PATTERN.test(line)) {
         if (UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line))) return null;
@@ -152,6 +162,7 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     }
     lineStart += line.length + 1;
   }
+  if (hasFormattedHeading && !onlyInFences) return null;
   blocks.push(text.slice(blockStart));
   return blocks;
 }

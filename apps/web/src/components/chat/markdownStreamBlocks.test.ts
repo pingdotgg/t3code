@@ -38,6 +38,9 @@ describe("splitMarkdownBlocks", () => {
     "> quote\n★ Insight ───\n\n  ★ Insight ───\n───\n\noutside",
     "Note: <details><summary>More</summary>\n\nBody</details>",
     "See <DIV\nclass=x>\n\ninside",
+    "```html\n<div>\n```\n\nSee <a>one\n\ntwo</a>",
+    "# Foo\n\n★ Insight ───\n\t~~~\ncode\n~~~\n<h1>Foo</h1>\n───",
+    "# Foo\n\nIntro\n\n- ```\n  code\n  ```\n  <h1>Foo</h1>",
     "Hi <center>x\n\nb</center> c",
     "See \\\\`a` <details>x `b`\n\nbody</details>",
     "See \\``a` <details>x `b`\n\nbody</details>",
@@ -65,11 +68,10 @@ describe("splitMarkdownBlocks", () => {
   });
 
   it("splits only between closed blocks", () => {
-    expect(splitMarkdownBlocks("a\n\n```\nb\n\nc\n```\n\n- d\n\n- e\n\nf")).toEqual([
-      "a\n\n",
-      "```\nb\n\nc\n```\n\n- d\n\n- e\n\n",
-      "f",
-    ]);
+    expect(
+      splitMarkdownBlocks("## Edit `file`\n\n```html\n<main>\n\n</main>\n```\n\n- d\n\n- e\n\nf"),
+    ).toEqual(["## Edit `file`\n\n", "```html\n<main>\n\n</main>\n```\n\n- d\n\n- e\n\n", "f"]);
+    expect(splitMarkdownBlocks("- ~~~\n\n~~~html\n<div>")).toBeNull();
     expect(splitMarkdownBlocks("a\n\n---\n\nb")).toEqual(["a\n\n", "---\n\n", "b"]);
     expect(splitMarkdownBlocks("Use `<details>`\n\nb")).toEqual(["Use `<details>`\n\n", "b"]);
   });
