@@ -232,18 +232,20 @@ describe("ReadOnlySourcePreview", () => {
     await getSyntaxHighlighterPromise("text");
 
     const frame = document.createElement("iframe");
-    frame.style.width = "360px";
-    frame.style.height = "320px";
     document.body.append(frame);
     using _frame = { [Symbol.dispose]: () => frame.remove() };
     const popoutWin = frame.contentWindow!;
     const popoutDoc = frame.contentDocument!;
     popoutDoc.body.style.margin = "0";
     popoutDoc.body.style.overflow = "hidden";
-    // Let Chromium deliver the iframe's initial resize before starting a selection gesture.
-    await new Promise<void>((resolve) => {
-      popoutWin.requestAnimationFrame(() => resolve());
+    // A resize after the selection is made dismisses its actions, so sizing has to settle first.
+    void popoutWin.innerWidth;
+    const resized = new Promise((resolve) => {
+      popoutWin.addEventListener("resize", resolve, { once: true });
     });
+    frame.style.width = "360px";
+    frame.style.height = "320px";
+    await resized;
 
     await using _screen = await render(
       createPortal(
