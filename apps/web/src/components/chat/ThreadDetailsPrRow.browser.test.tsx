@@ -16,6 +16,8 @@ import "~/index.css";
 
 const state = vi.hoisted(() => ({
   title: "Test PR",
+  prState: "open" as "open" | "merged",
+  checksRefresh: [] as Array<{ key: string; enabled: boolean }>,
   issuesSupported: false,
   isDraft: false,
   headSha: "shown-head",
@@ -44,7 +46,15 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
     new Map([
       [
         EnvironmentId.make("environment"),
-        { environment: { capabilities: { pullRequests: true, issues: state.issuesSupported } } },
+        {
+          environment: {
+            capabilities: {
+              pullRequests: true,
+              pullRequestChecks: true,
+              issues: state.issuesSupported,
+            },
+          },
+        },
       ],
     ])) as never,
   useProjects: (() => state.projects) as never,
@@ -59,7 +69,7 @@ const queryData = () => ({
   url: "https://github.com/owner/repo/pull/1",
   number: 1,
   title: state.title,
-  state: "open",
+  state: state.prState,
   isDraft: state.isDraft,
   headSha: state.headSha,
   mergeability: "mergeable",
@@ -103,6 +113,12 @@ vi.mock(import("../pullRequest/usePullRequestActions"), async (importOriginal) =
   ...(await importOriginal()),
   usePullRequestDefaultMergeMethodResolver: ((_environmentId: unknown, projectId: unknown) => () =>
     state.projectMergeMethods[String(projectId)]) as never,
+}));
+
+vi.mock(import("~/hooks/usePullRequestChecksRefresh"), () => ({
+  usePullRequestChecksRefresh: ((input: { key: string; enabled: boolean }) => {
+    state.checksRefresh.push({ key: input.key, enabled: input.enabled });
+  }) as never,
 }));
 
 vi.mock(import("~/hooks/useHandleNewThread"), async (original) => ({
@@ -234,6 +250,8 @@ async function setup() {
 
   state.issuesSupported = false;
   state.title = "Test PR";
+  state.prState = "open";
+  state.checksRefresh = [];
   state.headSha = "shown-head";
   state.isDraft = false;
   state.status = "success";
@@ -344,4 +362,26 @@ it("lays a right-to-left title out right to left in the row's card, so a long on
   const box = element.getBoundingClientRect();
   expect(word.left).toBeGreaterThanOrEqual(box.left - 0.5);
   expect(word.right).toBeLessThanOrEqual(box.right + 0.5);
+});
+
+it("keeps refreshing the checks a merged pull request still shows as running", async () => {
+  await using screen = await setup();
+  state.prState = "merged";
+  state.status = "pending";
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={null}
+        number={1}
+        status={null}
+        project={repositoryProject}
+        label="#1"
+        onOpen={vi.fn()}
+      />,
+    );
+  });
+  const shownChecks = screen.container.textContent ?? "";
+  expect(shownChecks).toMatch(/running|pending/i);
+  expect(state.checksRefresh.at(-1)?.enabled).toBe(true);
 });
