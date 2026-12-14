@@ -180,7 +180,7 @@ function formatClaudeSubscriptionAuthLabel(subscriptionType: string): string {
   return `Claude ${subscriptionLabel} Subscription`;
 }
 
-function hasApiKey(apiKeySource: string | undefined): boolean {
+export function hasApiKey(apiKeySource: string | undefined): boolean {
   return Boolean(apiKeySource) && apiKeySource !== "none";
 }
 

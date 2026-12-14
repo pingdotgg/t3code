@@ -38,6 +38,7 @@ import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkClaudeProviderStatus,
+  hasApiKey,
   makePendingClaudeProvider,
   probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
@@ -360,7 +361,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       const capabilities = probed.success;
       const usesSavedOAuth =
         Boolean(capabilities.subscriptionType) &&
-        !capabilities.apiKeySource &&
+        !hasApiKey(capabilities.apiKeySource) &&
         !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
       const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;
       const auth =

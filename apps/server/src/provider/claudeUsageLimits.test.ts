@@ -223,8 +223,12 @@ describe("claudeRateLimitEventToUpdate", () => {
     () =>
       Effect.gen(function* () {
         const ref = yield* makeClaudeScopedLimitNames;
-        const probe = (email: string | undefined, rate_limits: unknown) =>
-          claimClaudeScopedLimitNames(ref, { email, workspaceId: "org-1" }).pipe(
+        const probe = (
+          email: string | undefined,
+          rate_limits: unknown,
+          workspaceId: string | null = "org-1",
+        ) =>
+          claimClaudeScopedLimitNames(ref, { email, workspaceId: workspaceId ?? undefined }).pipe(
             Effect.andThen(
               recordClaudeUsageResponse(ref, {
                 checkedAt,
@@ -241,6 +245,10 @@ describe("claudeRateLimitEventToUpdate", () => {
         expect(yield* probe("A@example.com", null)).toBe("Fable");
         // Signed out, or a status check that lost the identity, is not the account the name came from.
         expect(yield* probe(undefined, null)).toBeUndefined();
+        expect(yield* probe("a@example.com", named)).toBe("Fable");
+        // A path that cannot read the workspace still probes the same account.
+        expect(yield* probe("a@example.com", null, null)).toBe("Fable");
+        expect(yield* probe("a@example.com", null, "org-2")).toBeUndefined();
         expect(yield* probe("a@example.com", named)).toBe("Fable");
         expect(yield* probe("b@example.com", null)).toBeUndefined();
       }),

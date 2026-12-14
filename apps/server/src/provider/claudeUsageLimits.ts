@@ -55,7 +55,10 @@ const decodeUnifiedWindows = Schema.decodeUnknownOption(
 export interface ClaudeScopedLimitNames {
   readonly overageIncluded: string | undefined;
   /** The account the names came from, so a failed probe on another account cannot inherit them. */
-  readonly account?: string;
+  readonly account?: {
+    readonly email: string | undefined;
+    readonly workspaceId: string | undefined;
+  };
 }
 
 export const makeClaudeScopedLimitNames = Ref.make<ClaudeScopedLimitNames>({
@@ -277,10 +280,21 @@ export const claimClaudeScopedLimitNames = (
   namesRef: Ref.Ref<ClaudeScopedLimitNames>,
   identity: { readonly email?: string | undefined; readonly workspaceId?: string | undefined },
 ): Effect.Effect<void> => {
-  const account = `${identity.email?.toLowerCase() ?? ""}\0${identity.workspaceId ?? ""}`;
-  return Ref.update(namesRef, (names) =>
-    names.account === account ? names : { overageIncluded: undefined, account },
-  );
+  const email = identity.email?.toLowerCase();
+  const { workspaceId } = identity;
+  return Ref.update(namesRef, (names) => {
+    const owner = names.account;
+    // Not every path can read the workspace; an unknown one is not another account.
+    const sameAccount =
+      owner !== undefined &&
+      owner.email === email &&
+      (owner.workspaceId === undefined ||
+        workspaceId === undefined ||
+        owner.workspaceId === workspaceId);
+    return sameAccount
+      ? { ...names, account: { email, workspaceId: workspaceId ?? owner.workspaceId } }
+      : { overageIncluded: undefined, account: { email, workspaceId } };
+  });
 };
 
 export const recordClaudeUsageResponse = (
