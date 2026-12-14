@@ -1,4 +1,8 @@
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
@@ -58,7 +62,7 @@ export function selectThreadModel(
     // Released on the reply, so a later change from another client shows.
     if (result._tag === "Success") {
       releaseComposerDraftModelSelection(threadKey, modelSelection);
-    } else {
+    } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
         m(msg("Could not apply model selection")),
