@@ -797,7 +797,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     start,
     rawAudio,
     microphoneHover: canWarmMicrophone
-      ? { enter: enterHover, leave: cancelHover, press: pressHover }
+      ? { ownerKey: input.ownerKey, enter: enterHover, leave: cancelHover, press: pressHover }
       : undefined,
     prewarm: useStableCallback(() => {
       if (rawAudio || !grantId || !prepared || cloudProvider || onDevice || state.phase !== "idle")

@@ -360,16 +360,25 @@ it("only warms on opt-in mouse hover, discards on exit, and records across mouse
   await commands.resetPointer();
   expect(mocks.discarded).toHaveBeenCalledOnce();
   await userEvent.hover(mic);
-  await commands.pointerDown();
-  try {
-    await expect.element(screen.getByRole("button", { name: "Stop voice input" })).toBeVisible();
-  } finally {
-    await commands.pointerUp();
-  }
-  expect(mocks.voice.state.phase).toBe("recording");
-  expect(mocks.discarded).toHaveBeenCalledOnce();
-  await userEvent.click(screen.getByRole("button", { name: "Stop voice input" }));
+  const stop = screen.getByRole("button", { name: "Stop voice input" });
+  const startOnPress = async () => {
+    await commands.pointerDown();
+    try {
+      await expect.element(stop).toBeVisible();
+    } finally {
+      await commands.pointerUp();
+    }
+    expect(mocks.voice.state.phase).toBe("recording");
+    expect(mocks.discarded).toHaveBeenCalledOnce();
+  };
+  await startOnPress();
+  await userEvent.click(stop);
+  await expect.element(mic).toBeVisible();
+  await startOnPress();
+  await act(() => mocks.voice.cancel());
+  await expect.element(mic).toBeVisible();
   expect(mocks.transcribeCalls).toEqual(["env-a"]);
+  expect(mocks.warmed).toHaveBeenCalledTimes(3);
   await commands.resetPointer();
   await userEvent.hover(mic);
   await screen.rerender(<Probe showButton ownerKey="another-draft" />);
