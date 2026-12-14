@@ -509,7 +509,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             const detail =
               status.detail ??
               (status.status === "ready" &&
-              (previous?.incompletePlatforms || previous?.androidDiscoveryIncomplete)
+              (previous?.incompletePlatforms ||
+                previous?.androidDiscoveryIncomplete ||
+                previous?.androidAvdsWithheld)
                 ? discoveryDetails.get(hostId)
                 : undefined);
             return {
@@ -523,6 +525,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                   ...(previous?.androidDiscoveryIncomplete
                     ? { androidDiscoveryIncomplete: true }
                     : {}),
+                  ...(previous?.androidAvdsWithheld ? { androidAvdsWithheld: true } : {}),
                   ...(previous?.incompletePlatforms
                     ? { incompletePlatforms: previous.incompletePlatforms }
                     : {}),
@@ -650,12 +653,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     );
 
   const fetchDevices = Effect.fn("DeviceService.fetchDevices")(function* (ready: DeviceReadiness) {
-    const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
-      yield* ready.devices.list;
+    const {
+      devices,
+      detail,
+      androidDiscoveryIncomplete,
+      androidAvdsWithheld,
+      incompletePlatforms,
+    } = yield* ready.devices.list;
     return {
       devices: devices.map((device): DeviceSummary => ({ ...device, hostId: ready.hostId })),
       detail,
       androidDiscoveryIncomplete,
+      androidAvdsWithheld,
       incompletePlatforms: incompletePlatforms ?? [],
     };
   });
@@ -669,12 +678,17 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     const before = new Set((yield* SynchronizedRef.get(stateRef)).state.sessions.map(sessionKey));
     const startedAt = listingRevisions.get(ready.hostId) ?? 0;
     const listingStart = ++listingStarts;
-    const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
-      yield* fetchDevices(ready).pipe(
-        Effect.tapError((error) =>
-          host ? recordListingFailure(host, error.message, startedAt) : Effect.void,
-        ),
-      );
+    const {
+      devices,
+      detail,
+      androidDiscoveryIncomplete,
+      androidAvdsWithheld,
+      incompletePlatforms,
+    } = yield* fetchDevices(ready).pipe(
+      Effect.tapError((error) =>
+        host ? recordListingFailure(host, error.message, startedAt) : Effect.void,
+      ),
+    );
     const hostSummaries = yield* Effect.forEach(hosts.values(), (host) => host.summary);
     return yield* lifecycleLock.withPermit(
       Effect.gen(function* () {
@@ -694,7 +708,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           else discoveryDetails.delete(ready.hostId);
         } else {
           failedListings.delete(ready.hostId);
-          discoveryDetails.delete(ready.hostId);
+          if (androidAvdsWithheld && detail) discoveryDetails.set(ready.hostId, detail);
+          else discoveryDetails.delete(ready.hostId);
         }
         return yield* publish((state) => ({
           ...state,
@@ -724,6 +739,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               status: "ready",
               ...(detail ? { detail } : {}),
               ...(androidDiscoveryIncomplete ? { androidDiscoveryIncomplete } : {}),
+              ...(androidAvdsWithheld ? { androidAvdsWithheld } : {}),
               ...(incompletePlatforms.length > 0 ? { incompletePlatforms } : {}),
             },
           },

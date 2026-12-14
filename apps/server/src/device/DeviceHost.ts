@@ -112,6 +112,8 @@ export interface DeviceOperations {
       readonly detail: string | undefined;
       /** Some Android virtual devices could not be listed; the rest are. */
       readonly androidDiscoveryIncomplete?: boolean;
+      /** Android virtual devices exist but are not listed because the host cannot start them. */
+      readonly androidAvdsWithheld?: boolean;
       /** Platforms that could not be listed; their last known devices stay listed. */
       readonly incompletePlatforms?: ReadonlyArray<DevicePlatform>;
     },

@@ -38,8 +38,10 @@ export const incompleteListings = (
   );
 
 export const isAndroidDiscoveryUncertain = (state: DeviceServiceState) =>
-  Object.values(state.hostStatuses).some((status) =>
-    incompleteListings(status).includes("android"),
+  Object.values(state.hostStatuses).some(
+    (status) =>
+      incompleteListings(status).includes("android") ||
+      (status.status === "ready" && status.androidAvdsWithheld === true),
   );
 
 /**

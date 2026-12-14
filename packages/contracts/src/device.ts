@@ -258,6 +258,8 @@ export const DeviceHostStatuses = Schema.Record(
     status: DeviceHostStatus,
     detail: Schema.optional(Schema.String),
     androidDiscoveryIncomplete: Schema.optional(Schema.Boolean),
+    /** Android virtual devices exist but are not listed because the host cannot start them. */
+    androidAvdsWithheld: Schema.optional(Schema.Boolean),
     incompletePlatforms: Schema.optional(Schema.Array(DevicePlatform)),
   }),
 );

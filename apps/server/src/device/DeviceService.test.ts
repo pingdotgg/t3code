@@ -136,7 +136,8 @@ it.effect.each<{ emulatorTooling: boolean | string; adbFails: boolean }>([
       // Without emulator tooling, the failed avdmanager probe is noise; the host's reason replaces it.
       if (emulatorTooling !== true) {
         expect(listed.detail).toBe(emulatorTooling || undefined);
-        expect(listed.androidDiscoveryIncomplete).toBe(emulatorTooling !== false);
+        expect(listed.androidDiscoveryIncomplete).toBe(false);
+        expect(listed.androidAvdsWithheld).toBe(emulatorTooling === false ? undefined : true);
       }
     }),
 );
@@ -1729,6 +1730,38 @@ describe("locating a device id across hosts", () => {
             hostId: "mac-mini",
             deviceId: "emulator-5554",
             platform: "android",
+          });
+        }),
+    ),
+  );
+
+  it.effect("opens a running emulator by its AVD name while stopped AVDs are withheld", () =>
+    withHosts(
+      [
+        listingHost(thisMachine, [{ id: "emulator-5554", name: "Medium_Phone" }], {
+          list: (defaultList) =>
+            defaultList.pipe(
+              Effect.map((listed) => ({
+                ...listed,
+                detail: "Command-line Tools are missing.",
+                androidAvdsWithheld: true,
+              })),
+            ),
+        }),
+      ],
+      (service) =>
+        Effect.gen(function* () {
+          const opened = yield* service.open({
+            threadId,
+            hostId: LOCAL_DEVICE_HOST_ID,
+            deviceId: DeviceId.make("Medium_Phone"),
+            platform: "android",
+          });
+          expect(opened).toMatchObject({ deviceId: "emulator-5554" });
+          const state = yield* service.list;
+          expect(state.hostStatuses[LOCAL_DEVICE_HOST_ID]).toMatchObject({
+            androidAvdsWithheld: true,
+            detail: "Command-line Tools are missing.",
           });
         }),
     ),
