@@ -72,16 +72,34 @@ const boundedNonBlankPath = (value: string, maximumLength: number): string | und
 
 /**
  * The session's reasoning option with the levels a model advertises in `_meta`, in the
- * shape Grok uses. Null when the model has none, undefined when it says nothing.
+ * shapes Grok and Factory Droid use. Null when the model has none, undefined when it says nothing.
  */
 function advertisedReasoningEffort(
   option: EffectAcpSchema.SessionConfigOption | undefined,
   meta: Readonly<Record<string, unknown>> | null | undefined,
+  choiceFactory: unknown,
 ): AcpRegistryProbeModel["reasoningEffort"] {
-  if (option?.type !== "select" || meta == null) return undefined;
-  if (meta.supportsReasoningEffort === false) return null;
-  if (!Array.isArray(meta.reasoningEfforts)) return undefined;
-  const options = meta.reasoningEfforts.flatMap((level: unknown) =>
+  if (option?.type !== "select") return undefined;
+  if (meta?.supportsReasoningEffort === false) return null;
+  let levels: ReadonlyArray<unknown>;
+  let selected: unknown;
+  if (Array.isArray(meta?.reasoningEfforts)) {
+    levels = meta.reasoningEfforts;
+    selected = meta.reasoningEffort;
+  } else {
+    const factory = meta?.factory ?? choiceFactory;
+    if (
+      typeof factory !== "object" ||
+      factory === null ||
+      !("supportedReasoningEfforts" in factory) ||
+      !Array.isArray(factory.supportedReasoningEfforts)
+    ) {
+      return undefined;
+    }
+    levels = factory.supportedReasoningEfforts.map((value: unknown) => ({ value }));
+    selected = "defaultReasoningEffort" in factory ? factory.defaultReasoningEffort : undefined;
+  }
+  const options = levels.flatMap((level: unknown) =>
     typeof level === "object" &&
     level !== null &&
     "value" in level &&
@@ -94,7 +112,7 @@ function advertisedReasoningEffort(
         ]
       : [],
   );
-  const currentValue = typeof meta.reasoningEffort === "string" ? meta.reasoningEffort : "";
+  const currentValue = typeof selected === "string" ? selected : "";
   return (
     acpProviderOptionDescriptors({
       configOptions: [{ ...option, options, currentValue }],
@@ -243,14 +261,15 @@ export function normalizeAcpRegistryLiveConfiguration(
   const modelOption = findModelConfigOption(configOptions);
   const currentModelId =
     modelOption?.type === "select" ? modelOption.currentValue : modelState?.currentModelId;
+  const modelChoices = modelOption && flattenSelectChoices(modelOption.options);
   const candidates =
-    modelOption === undefined
+    modelChoices === undefined
       ? (modelState?.availableModels ?? []).map((model) => ({
           id: model.modelId,
           name: model.name,
           description: model.description ?? null,
         }))
-      : flattenSelectChoices(modelOption.options).map((model) => ({
+      : modelChoices.map((model) => ({
           id: model.value,
           name: model.name,
           description: model.description ?? null,
@@ -262,10 +281,14 @@ export function normalizeAcpRegistryLiveConfiguration(
   const effortOption =
     configOptions.find((option) => option.category === "thought_level") ??
     configOptions.find(isAcpThoughtLevelOption);
+  const choiceFactories = new Map(
+    modelChoices?.map((choice) => [choice.value, choice._meta?.factory]),
+  );
   const models = normalizeModels(candidates, boundedCurrentModelId).map((model) => {
     const reasoningEffort = advertisedReasoningEffort(
       effortOption,
       modelState?.availableModels.find((info) => info.modelId === model.id)?._meta,
+      choiceFactories.get(model.id),
     );
     return reasoningEffort === undefined ? model : { ...model, reasoningEffort };
   });
