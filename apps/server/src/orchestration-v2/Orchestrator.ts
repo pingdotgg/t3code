@@ -8120,8 +8120,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.dispatchMode.type !== "queue_after_active" ||
         message?.runId !== source.id ||
         projection.thread.archivedAt !== null ||
-        projection.thread.deletedAt !== null ||
-        (yield* stopReachedRun(command, command.threadId, source.id))
+        projection.thread.deletedAt !== null
       ) {
         yield* emit(
           events,
@@ -8134,9 +8133,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         return;
       }
-      // Provider refusal and recovery of an unread steer both return here.
-      // Keep the user's original message in place. A later turn is a different target.
-      if (message.steerOnly) {
+      // Stop can arrive before the provider declines a correction. Keep the
+      // warning on the original turn even when Stop rules out a follow-up.
+      if (message.steerOnly || (yield* stopReachedRun(command, command.threadId, source.id))) {
         const item = projection.turnItems.find(
           (row) =>
             row.type === "user_message" &&

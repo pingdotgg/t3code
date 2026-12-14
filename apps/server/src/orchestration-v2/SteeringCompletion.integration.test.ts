@@ -1747,7 +1747,7 @@ it.effect.each(declinedSteerTimings)(
           [["provider-turn.steer", "succeeded"]],
         );
         assert.equal(started.length, 1);
-        if (timing === "targeted") {
+        if (timing === "targeted" || timing === "stop-before-decline") {
           assert.isUndefined(queued);
           assert.isTrue(
             pending.turnItems.some(
@@ -1764,10 +1764,6 @@ it.effect.each(declinedSteerTimings)(
                 item.type === "system_notice" && item.title === "Steer delivery not confirmed",
             ),
           );
-          return;
-        }
-        if (timing === "stop-before-decline") {
-          assert.isUndefined(queued);
           return;
         }
         assert.equal(queued?.status, "queued");
