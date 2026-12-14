@@ -4193,6 +4193,29 @@ it.live("releases the bound family only after every member settles and delivers"
   ),
 );
 
+const insertNativeSubagent = (
+  sql: SqlClient.SqlClient,
+  row: {
+    id: string;
+    parentThreadId: ThreadId;
+    runId: string | null;
+    childThreadId: ThreadId;
+    status: string;
+    at: DateTime.Utc;
+  },
+) => {
+  const time = DateTime.formatIso(row.at);
+  return sql`
+    INSERT INTO orchestration_v2_projection_subagents (
+      subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id, origin,
+      status, started_at, completed_at, updated_at, payload_json
+    ) VALUES (
+      ${row.id}, ${row.parentThreadId}, ${row.runId}, 'node:parent', 'antigravity',
+      ${row.childThreadId}, 'provider_native', ${row.status}, ${time}, ${time}, ${time}, '{}'
+    )
+  `;
+};
+
 it.live(
   "removes a released family with finished provider-native subagents and holds while one runs or is superseded",
   () =>
@@ -4235,16 +4258,14 @@ it.live(
             ${DateTime.formatIso(at(-DAY_MS))}, '{}'
           )
         `;
-        yield* sql`
-          INSERT INTO orchestration_v2_projection_subagents (
-            subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id, origin,
-            status, started_at, completed_at, updated_at, payload_json
-          ) VALUES (
-            'node:native-1', ${owner.id}, ${ownerRunId}, 'node:parent', 'antigravity',
-            ${nativeChild.id}, 'provider_native', 'idle', ${DateTime.formatIso(at(-2 * DAY_MS))},
-            ${DateTime.formatIso(at(-2 * DAY_MS))}, ${DateTime.formatIso(at(-2 * DAY_MS))}, '{}'
-          )
-        `;
+        yield* insertNativeSubagent(sql, {
+          id: "node:native-1",
+          parentThreadId: owner.id,
+          runId: ownerRunId,
+          childThreadId: nativeChild.id,
+          status: "idle",
+          at: at(-2 * DAY_MS),
+        });
         yield* queueWorktreeRelease({
           stateDir: fixture.config.stateDir,
           threadId: owner.id,
@@ -4289,16 +4310,14 @@ it.live(
           SET status = 'idle', completed_at = ${DateTime.formatIso(at(-2 * DAY_MS))}
           WHERE subagent_id = 'node:native-1'
         `;
-        yield* sql`
-          INSERT INTO orchestration_v2_projection_subagents (
-            subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id, origin,
-            status, started_at, completed_at, updated_at, payload_json
-          ) VALUES (
-            'node:native-2', ${owner.id}, 'root-run-2', 'node:parent', 'antigravity',
-            ${nativeChild.id}, 'provider_native', 'completed', ${DateTime.formatIso(at(-DAY_MS))},
-            ${DateTime.formatIso(at(-DAY_MS))}, ${DateTime.formatIso(at(-DAY_MS))}, '{}'
-          )
-        `;
+        yield* insertNativeSubagent(sql, {
+          id: "node:native-2",
+          parentThreadId: owner.id,
+          runId: "root-run-2",
+          childThreadId: nativeChild.id,
+          status: "completed",
+          at: at(-DAY_MS),
+        });
         expect((yield* fixture.service.runNow).entries[0]?.outcome).toBe("kept");
 
         // Once only the approved finished native subagent remains, cleanup removes the worktree.
@@ -4310,6 +4329,102 @@ it.live(
           state: "released",
           releaseStage: "released",
         });
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+      }).pipe(Effect.provide(sqliteWithOwnershipLayer)),
+    ),
+);
+
+it.live(
+  "removes a released family with a finished nested provider-native subagent under its ancestor's run and holds while it runs",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const fixture = yield* cleanupFixture(undefined, true, sql);
+        fixture.disable();
+        const ownerRunId = RunId.make("root-run");
+        const owner = shell({
+          branch: "feature",
+          worktreePath: fixture.worktree,
+          status: "completed",
+          latestRunId: ownerRunId,
+          latestRunCompletedAt: at(-DAY_MS),
+          settledAt: at(-DAY_MS),
+          settledOverride: "settled",
+        });
+        const nativeSubagent = (id: string, parentThreadId: ThreadId) => ({
+          ...owner,
+          id: ThreadId.make(id),
+          status: "idle" as const,
+          latestRunId: null,
+          latestRunCompletedAt: null,
+          settledAt: at(-2 * DAY_MS),
+          settledOverride: "settled" as const,
+          updatedAt: at(-2 * DAY_MS),
+          lineage: {
+            ...owner.lineage,
+            parentThreadId,
+            relationshipToParent: "subagent" as const,
+          },
+        });
+        const workflow = nativeSubagent("thread:subagent:workflow", owner.id);
+        const critic = nativeSubagent("thread:subagent:critic", workflow.id);
+        fixture.setThreads([critic, workflow, owner]);
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json
+          ) VALUES (
+            ${ownerRunId}, ${owner.id}, 1, 'antigravity', 'completed', ${DateTime.formatIso(at(-2 * DAY_MS))},
+            ${DateTime.formatIso(at(-DAY_MS))}, '{}'
+          )
+        `;
+        yield* insertNativeSubagent(sql, {
+          id: "node:workflow",
+          parentThreadId: owner.id,
+          runId: ownerRunId,
+          childThreadId: workflow.id,
+          status: "completed",
+          at: at(-2 * DAY_MS),
+        });
+        yield* insertNativeSubagent(sql, {
+          id: "node:critic",
+          parentThreadId: workflow.id,
+          runId: null,
+          childThreadId: critic.id,
+          status: "running",
+          at: at(-2 * DAY_MS),
+        });
+        yield* queueWorktreeRelease({
+          stateDir: fixture.config.stateDir,
+          threadId: owner.id,
+          runId: ownerRunId,
+          worktreePath: fixture.worktree,
+          durableRef: "refs/heads/main",
+        });
+        const baseRequest = yield* decodeReleaseRequest(
+          (yield* fixture.ownershipStore.getWorkspace(fixture.worktree))!.requestJson!,
+        );
+        yield* fixture.ownershipStore.queueRelease({
+          request: {
+            ...baseRequest,
+            family: [owner, workflow, critic].map((member) => ({
+              threadId: member.id,
+              runId: ownerRunId,
+              projectId: member.projectId,
+              lineage: member.lineage,
+            })),
+          },
+        });
+
+        expect((yield* fixture.service.runNow).entries[0]?.outcome).toBe("kept");
+
+        yield* sql`
+          UPDATE orchestration_v2_projection_subagents SET status = 'completed'
+          WHERE subagent_id = 'node:critic'
+        `;
+        const report = yield* fixture.service.runNow;
+        const entry = report.entries.find((item) => item.threadId === owner.id);
+        expect(entry?.outcome, entry?.reason).toBe("removed");
         expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
       }).pipe(Effect.provide(sqliteWithOwnershipLayer)),
     ),

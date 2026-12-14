@@ -1644,7 +1644,11 @@ const make = Effect.gen(function* () {
   });
 
   const nativeSubagentDeliveryHold = Effect.fn("StorageCleanup.nativeSubagentDeliveryHold")(
-    function* (shell: OrchestrationV2ThreadShell, approvedRunId: ReleaseRequest["runId"]) {
+    function* (
+      shell: OrchestrationV2ThreadShell,
+      approvedRunId: ReleaseRequest["runId"],
+      parentApprovedRunId: ReleaseRequest["runId"] | null,
+    ) {
       if (
         shell.latestRunId !== null ||
         shell.latestRunCompletedAt != null ||
@@ -1689,14 +1693,17 @@ const make = Effect.gen(function* () {
         WHERE child_thread_id = ${shell.id}
         ORDER BY updated_at DESC, subagent_id DESC
       `.pipe(NodeSqliteClient.readOnly);
+      // A native subagent started inside a runless native subagent records no run: it
+      // counts under the run its parent was approved with.
+      const recordedRunId = (row: { runId: string | null }) => row.runId ?? parentApprovedRunId;
       if (
         records.length === 0 ||
-        records[0]!.runId !== approvedRunId ||
+        recordedRunId(records[0]!) !== approvedRunId ||
         records.some(
           (row) =>
             row.origin !== "provider_native" ||
             row.threadId !== shell.lineage.parentThreadId ||
-            row.runId === null ||
+            recordedRunId(row) === null ||
             !(
               ["completed", "failed", "cancelled", "interrupted"].includes(row.status) ||
               (row.status === "idle" && row.completedAt !== null)
@@ -2737,8 +2744,17 @@ const make = Effect.gen(function* () {
                   (current.id === thread.id && approved.runId !== release.request.runId))
               )
                 return "approved worktree family changed or is unsettled";
+              const parent = latestGroup.find(
+                (member) => member.id === current.lineage.parentThreadId,
+              );
               const hold = isNativeSubagent
-                ? yield* nativeSubagentDeliveryHold(current, approved.runId)
+                ? yield* nativeSubagentDeliveryHold(
+                    current,
+                    approved.runId,
+                    parent?.latestRunId === null
+                      ? (family?.find((member) => member.threadId === parent.id)?.runId ?? null)
+                      : null,
+                  )
                 : yield* deliveryHold(current, {
                     ...release.request,
                     runId: approved?.runId ?? release.request.runId,

@@ -1216,40 +1216,50 @@ const observeFamily = Effect.fn("WorktreeRelease.observeFamily")(function* (
       return yield* hold("Only the current owner can release its checkout and run.");
     return undefined;
   }
-  const memberIds = new Set(rows.map((row) => row.threadId));
+  const membersById = new Map(rows.map((row) => [row.threadId, row]));
+  const inheritedRunIds = new Map<unknown, unknown>();
+  // A native subagent started inside a runless native subagent records no run of its own:
+  // it releases under the run its finished parent resolves to.
+  const resolveRunId = Effect.fn("WorktreeRelease.resolveMemberRun")(function* (
+    row: (typeof rows)[number],
+    ancestors: ReadonlySet<unknown>,
+  ): Effect.fn.Return<unknown, GitCommandError> {
+    if (row.runId !== null) return row.runId;
+    if (inheritedRunIds.has(row.threadId)) return inheritedRunIds.get(row.threadId);
+    const lineage = yield* decodeReleaseMemberLineage(row.lineage).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    const parent =
+      lineage?.parentThreadId == null ? undefined : membersById.get(lineage.parentThreadId);
+    const subagents =
+      typeof row.threadId === "string" ? (nativeSubagents.get(row.threadId) ?? []) : [];
+    const isFinishedNative = (entry: Record<string, unknown>) =>
+      entry.origin === "provider_native" &&
+      entry.threadId === lineage?.parentThreadId &&
+      ((typeof entry.runId === "string" && entry.runId.length > 0) ||
+        (entry.runId === null && parent?.runId === null)) &&
+      ((typeof entry.status === "string" &&
+        ["completed", "failed", "cancelled", "interrupted"].includes(entry.status)) ||
+        (entry.status === "idle" &&
+          typeof entry.completedAt === "string" &&
+          entry.completedAt.length > 0));
+    if (
+      !lineage ||
+      lineage.relationshipToParent !== "subagent" ||
+      !parent ||
+      ancestors.has(row.threadId) ||
+      subagents.length === 0 ||
+      !subagents.every(isFinishedNative)
+    ) {
+      return yield* hold("A thread sharing this checkout has no run to release.");
+    }
+    const runId =
+      subagents[0]!.runId ?? (yield* resolveRunId(parent, new Set(ancestors).add(row.threadId)));
+    inheritedRunIds.set(row.threadId, runId);
+    return runId;
+  });
   const resolvedRows = yield* Effect.forEach(rows, (row) =>
-    Effect.gen(function* () {
-      if (row.runId !== null) return row;
-      const lineage = yield* decodeReleaseMemberLineage(row.lineage).pipe(
-        Effect.orElseSucceed(() => null),
-      );
-      const subagents =
-        typeof row.threadId === "string" ? (nativeSubagents.get(row.threadId) ?? []) : [];
-      const isFinishedNative = (entry: Record<string, unknown>) =>
-        entry.origin === "provider_native" &&
-        entry.threadId === lineage?.parentThreadId &&
-        typeof entry.runId === "string" &&
-        entry.runId.length > 0 &&
-        ((typeof entry.status === "string" &&
-          ["completed", "failed", "cancelled", "interrupted"].includes(entry.status)) ||
-          (entry.status === "idle" &&
-            typeof entry.completedAt === "string" &&
-            entry.completedAt.length > 0));
-      if (
-        !lineage ||
-        lineage.relationshipToParent !== "subagent" ||
-        lineage.parentThreadId === null ||
-        !memberIds.has(lineage.parentThreadId) ||
-        subagents.length === 0 ||
-        !subagents.every(isFinishedNative)
-      ) {
-        return yield* hold("A thread sharing this checkout has no run to release.");
-      }
-      return {
-        ...row,
-        runId: subagents[0]!.runId,
-      };
-    }),
+    resolveRunId(row, new Set()).pipe(Effect.map((runId) => ({ ...row, runId }))),
   );
   const family = yield* Effect.forEach(resolvedRows, (row) => decodeReleaseMemberRow(row));
   const owner = worktreeOwner(family.map((member) => ({ ...member, id: member.threadId })));

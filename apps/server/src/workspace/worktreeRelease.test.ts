@@ -932,168 +932,230 @@ it.live(
     }).pipe(Effect.provide(layerWorktreeReleaseTest), Effect.scoped),
 );
 
+const familyOwnerId = ThreadId.make("owner");
+const familyOwnerRunId = "run:owner:1";
+
+// The projection rows observeFamily reads for threads sharing one checkout; the owner has a run.
+const checkoutFamilyDatabase = (fixture: { root: string; checkout: string }) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const dbPath = NodePath.join(fixture.root, "statev2.sqlite");
+      const db = new NodeSqlite.DatabaseSync(dbPath);
+      db.exec(`
+        CREATE TABLE orchestration_v2_projection_threads (
+          thread_id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          deleted_at TEXT,
+          payload_json TEXT NOT NULL
+        );
+        CREATE TABLE orchestration_v2_projection_runs (
+          run_id TEXT PRIMARY KEY,
+          thread_id TEXT NOT NULL,
+          ordinal INTEGER NOT NULL,
+          status TEXT NOT NULL
+        );
+        CREATE TABLE orchestration_v2_projection_subagents (
+          subagent_id TEXT PRIMARY KEY,
+          thread_id TEXT NOT NULL,
+          run_id TEXT,
+          child_thread_id TEXT,
+          origin TEXT NOT NULL,
+          status TEXT NOT NULL,
+          completed_at TEXT,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      const insertThread = db.prepare(
+        `INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, deleted_at, payload_json) VALUES (?, ?, NULL, ?)`,
+      );
+      const insertRun = db.prepare(
+        `INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, status) VALUES (?, ?, 1, 'completed')`,
+      );
+      const insertSubagent = db.prepare(
+        `INSERT INTO orchestration_v2_projection_subagents (subagent_id, thread_id, run_id, child_thread_id, origin, status, completed_at, updated_at) VALUES (?, ?, ?, ?, 'provider_native', ?, ?, ?)`,
+      );
+      const depths = new Map<string, number>();
+      const addThread = (threadId: string, parentThreadId: string | null) => {
+        const depth = parentThreadId === null ? 0 : (depths.get(parentThreadId) ?? 0) + 1;
+        depths.set(threadId, depth);
+        insertThread.run(
+          threadId,
+          ProjectId.make("project-1"),
+          JSON.stringify({
+            worktreePath: fixture.checkout,
+            branch: "feature",
+            lineage: {
+              rootThreadId: familyOwnerId,
+              parentThreadId,
+              relationshipToParent: parentThreadId === null ? null : "subagent",
+              depth,
+              sideChat: false,
+            },
+          }),
+        );
+      };
+      const addRun = (runId: string, threadId: string) => insertRun.run(runId, threadId);
+      const addNativeSubagent = (input: {
+        subagentId: string;
+        parentThreadId: string;
+        parentRunId: string | null;
+        childThreadId: string;
+        status: string;
+      }) =>
+        insertSubagent.run(
+          input.subagentId,
+          input.parentThreadId,
+          input.parentRunId,
+          input.childThreadId,
+          input.status,
+          "2026-12-08T19:00:00.000Z",
+          "2026-12-08T19:00:00.000Z",
+        );
+      const setStatus = (subagentId: string, status: string, completedAt: string | null) =>
+        db
+          .prepare(
+            `UPDATE orchestration_v2_projection_subagents SET status = ?, completed_at = ? WHERE subagent_id = ?`,
+          )
+          .run(status, completedAt, subagentId);
+      const queue = () =>
+        queueWorktreeRelease({
+          stateDir: NodePath.join(fixture.root, "state"),
+          dbPath,
+          threadId: familyOwnerId,
+          runId: familyOwnerRunId,
+          worktreePath: fixture.checkout,
+          durableRef: "refs/heads/main",
+        });
+      addThread(familyOwnerId, null);
+      addRun(familyOwnerRunId, familyOwnerId);
+      return { db, addThread, addRun, addNativeSubagent, setStatus, queue };
+    }),
+    ({ db }) => Effect.sync(() => db.close()),
+  );
+
 it.live(
   "queues a checkout shared with finished provider-native subagents and holds running or unrecorded ones",
   () =>
     Effect.gen(function* () {
       const fixture = yield* sealedCheckout();
-      const { path, checkout, root } = fixture;
-      const dbPath = path.join(root, "statev2.sqlite");
-      const branch = "feature";
-      const projectId = ProjectId.make("project-1");
-      const ownerId = ThreadId.make("owner");
-      const ownerRunId = "run:owner:1";
-      const delegateId = ThreadId.make("delegate");
+      const family = yield* checkoutFamilyDatabase(fixture);
+      const delegateId = "delegate";
       const delegateRunId = "run:delegate:1";
-      const completedNativeId = ThreadId.make("thread:subagent:completed");
-      const idleNativeId = ThreadId.make("thread:subagent:idle");
-      const db = new NodeSqlite.DatabaseSync(dbPath);
-      try {
-        db.exec(`
-          CREATE TABLE orchestration_v2_projection_threads (
-            thread_id TEXT PRIMARY KEY,
-            project_id TEXT NOT NULL,
-            deleted_at TEXT,
-            payload_json TEXT NOT NULL
-          );
-          CREATE TABLE orchestration_v2_projection_runs (
-            run_id TEXT PRIMARY KEY,
-            thread_id TEXT NOT NULL,
-            ordinal INTEGER NOT NULL,
-            status TEXT NOT NULL
-          );
-          CREATE TABLE orchestration_v2_projection_subagents (
-            subagent_id TEXT PRIMARY KEY,
-            thread_id TEXT NOT NULL,
-            run_id TEXT,
-            child_thread_id TEXT,
-            origin TEXT NOT NULL,
-            status TEXT NOT NULL,
-            completed_at TEXT,
-            updated_at TEXT NOT NULL
-          );
-        `);
-        const insertThread = db.prepare(
-          `INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, deleted_at, payload_json) VALUES (?, ?, NULL, ?)`,
-        );
-        const insertRun = db.prepare(
-          `INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, status) VALUES (?, ?, ?, ?)`,
-        );
-        const insertSubagent = db.prepare(
-          `INSERT INTO orchestration_v2_projection_subagents (subagent_id, thread_id, run_id, child_thread_id, origin, status, completed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        );
-        const lineage = (
-          parentThreadId: string | null,
-          relationshipToParent: "subagent" | null,
-        ) => ({
-          rootThreadId: ownerId,
-          parentThreadId,
-          relationshipToParent,
-          depth: parentThreadId === null ? 0 : parentThreadId === ownerId ? 1 : 2,
-          sideChat: false,
-        });
-        insertThread.run(
-          ownerId,
-          projectId,
-          JSON.stringify({
-            worktreePath: checkout,
-            branch,
-            lineage: lineage(null, null),
-          }),
-        );
-        insertRun.run(ownerRunId, ownerId, 1, "completed");
-        insertThread.run(
-          delegateId,
-          projectId,
-          JSON.stringify({
-            worktreePath: checkout,
-            branch,
-            lineage: lineage(ownerId, "subagent"),
-          }),
-        );
-        insertRun.run(delegateRunId, delegateId, 1, "completed");
-        insertThread.run(
-          completedNativeId,
-          projectId,
-          JSON.stringify({
-            worktreePath: checkout,
-            branch,
-            lineage: lineage(ownerId, "subagent"),
-          }),
-        );
-        insertSubagent.run(
-          "subagent:completed",
-          ownerId,
-          ownerRunId,
-          completedNativeId,
-          "provider_native",
-          "completed",
-          "2026-12-08T19:00:00.000Z",
-          "2026-12-08T19:00:00.000Z",
-        );
-        insertThread.run(
-          idleNativeId,
-          projectId,
-          JSON.stringify({
-            worktreePath: checkout,
-            branch,
-            lineage: lineage(delegateId, "subagent"),
-          }),
-        );
-        insertSubagent.run(
-          "subagent:idle",
-          delegateId,
-          delegateRunId,
-          idleNativeId,
-          "provider_native",
-          "idle",
-          "2026-12-08T19:05:00.000Z",
-          "2026-12-08T19:05:00.000Z",
-        );
+      const completedNativeId = "thread:subagent:completed";
+      const idleNativeId = "thread:subagent:idle";
+      family.addThread(delegateId, familyOwnerId);
+      family.addRun(delegateRunId, delegateId);
+      family.addThread(completedNativeId, familyOwnerId);
+      family.addNativeSubagent({
+        subagentId: "subagent:completed",
+        parentThreadId: familyOwnerId,
+        parentRunId: familyOwnerRunId,
+        childThreadId: completedNativeId,
+        status: "completed",
+      });
+      family.addThread(idleNativeId, delegateId);
+      family.addNativeSubagent({
+        subagentId: "subagent:idle",
+        parentThreadId: delegateId,
+        parentRunId: delegateRunId,
+        childThreadId: idleNativeId,
+        status: "idle",
+      });
 
-        const queue = () =>
-          queueWorktreeRelease({
-            stateDir: path.join(root, "state"),
-            dbPath,
-            threadId: ownerId,
-            runId: ownerRunId,
-            worktreePath: checkout,
-            durableRef: "refs/heads/main",
-          });
+      const store = yield* WorktreeOwnershipStore;
+      yield* family.queue();
+      const request = yield* readQueuedRequest(fixture.checkout);
+      expect(request.family).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ threadId: completedNativeId, runId: familyOwnerRunId }),
+          expect.objectContaining({ threadId: idleNativeId, runId: delegateRunId }),
+        ]),
+      );
 
-        const store = yield* WorktreeOwnershipStore;
-        yield* queue();
-        const request = yield* readQueuedRequest(checkout);
-        expect(request.family).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              threadId: completedNativeId,
-              runId: ownerRunId,
-            }),
-            expect.objectContaining({
-              threadId: idleNativeId,
-              runId: delegateRunId,
-            }),
-          ]),
-        );
+      yield* store.withdrawRelease({ worktreePath: fixture.checkout });
+      family.setStatus("subagent:completed", "running", null);
+      expect(failureText(yield* Effect.flip(family.queue()))).toContain("no run to release");
 
-        yield* store.withdrawRelease({ worktreePath: checkout });
-        db.prepare(
-          `UPDATE orchestration_v2_projection_subagents SET status = 'running', completed_at = NULL WHERE subagent_id = ?`,
-        ).run("subagent:completed");
-        expect(failureText(yield* Effect.flip(queue()))).toContain("no run to release");
+      family.setStatus("subagent:completed", "idle", null);
+      expect(failureText(yield* Effect.flip(family.queue()))).toContain("no run to release");
 
-        db.prepare(
-          `UPDATE orchestration_v2_projection_subagents SET status = 'idle', completed_at = NULL WHERE subagent_id = ?`,
-        ).run("subagent:completed");
-        expect(failureText(yield* Effect.flip(queue()))).toContain("no run to release");
-
-        db.prepare(`DELETE FROM orchestration_v2_projection_subagents WHERE subagent_id = ?`).run(
-          "subagent:completed",
-        );
-        expect(failureText(yield* Effect.flip(queue()))).toContain("no run to release");
-      } finally {
-        db.close();
-      }
+      family.db
+        .prepare(`DELETE FROM orchestration_v2_projection_subagents WHERE subagent_id = ?`)
+        .run("subagent:completed");
+      expect(failureText(yield* Effect.flip(family.queue()))).toContain("no run to release");
     }).pipe(Effect.provide(layerWorktreeReleaseTest), Effect.scoped),
+);
+
+it.live(
+  "queues a checkout shared with finished nested provider-native subagents under their ancestor's run and holds unfinished or unrecorded ones",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* sealedCheckout();
+      const family = yield* checkoutFamilyDatabase(fixture);
+      const workflowId = "thread:subagent:workflow";
+      const criticId = "thread:subagent:critic";
+      family.addThread(workflowId, familyOwnerId);
+      family.addNativeSubagent({
+        subagentId: "subagent:workflow",
+        parentThreadId: familyOwnerId,
+        parentRunId: familyOwnerRunId,
+        childThreadId: workflowId,
+        status: "completed",
+      });
+      family.addThread(criticId, workflowId);
+      family.addNativeSubagent({
+        subagentId: "subagent:critic",
+        parentThreadId: workflowId,
+        parentRunId: null,
+        childThreadId: criticId,
+        status: "completed",
+      });
+
+      const store = yield* WorktreeOwnershipStore;
+      yield* family.queue();
+      const request = yield* readQueuedRequest(fixture.checkout);
+      expect(request.family).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ threadId: workflowId, runId: familyOwnerRunId }),
+          expect.objectContaining({ threadId: criticId, runId: familyOwnerRunId }),
+        ]),
+      );
+
+      yield* store.withdrawRelease({ worktreePath: fixture.checkout });
+      family.setStatus("subagent:critic", "running", null);
+      expect(failureText(yield* Effect.flip(family.queue()))).toContain("no run to release");
+
+      family.setStatus("subagent:critic", "completed", "2026-12-08T19:00:00.000Z");
+      family.setStatus("subagent:workflow", "running", null);
+      expect(failureText(yield* Effect.flip(family.queue()))).toContain("no run to release");
+
+      family.setStatus("subagent:workflow", "completed", "2026-12-08T19:00:00.000Z");
+      family.addRun("run:workflow:1", workflowId);
+      expect(failureText(yield* Effect.flip(family.queue()))).toContain("no run to release");
+    }).pipe(Effect.provide(layerWorktreeReleaseTest), Effect.scoped),
+);
+
+it.live("holds a checkout whose runless provider-native subagents name each other as parents", () =>
+  Effect.gen(function* () {
+    const fixture = yield* sealedCheckout();
+    const family = yield* checkoutFamilyDatabase(fixture);
+    family.addThread("thread:subagent:a", "thread:subagent:b");
+    family.addThread("thread:subagent:b", "thread:subagent:a");
+    family.addNativeSubagent({
+      subagentId: "subagent:a",
+      parentThreadId: "thread:subagent:b",
+      parentRunId: null,
+      childThreadId: "thread:subagent:a",
+      status: "completed",
+    });
+    family.addNativeSubagent({
+      subagentId: "subagent:b",
+      parentThreadId: "thread:subagent:a",
+      parentRunId: null,
+      childThreadId: "thread:subagent:b",
+      status: "completed",
+    });
+
+    expect(failureText(yield* Effect.flip(family.queue()))).toContain("no run to release");
+  }).pipe(Effect.provide(layerWorktreeReleaseTest), Effect.scoped),
 );
