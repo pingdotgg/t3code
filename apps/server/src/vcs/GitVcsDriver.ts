@@ -44,6 +44,7 @@ import {
 import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import {
   makeGitVcsDriverCore,
   PATCH_RENDER_PREFIX_ARGS,
@@ -1277,22 +1278,48 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     GIT_COMMITTER_EMAIL: "t3code@users.noreply.github.com",
   };
 
-  // Index files known to hold no assume-unchanged or skip-worktree entry, by their stat. Setting
-  // either flag rewrites the index, so a matching stat spares the scan that looks for them.
+  // Index files known to hold no assume-unchanged or skip-worktree entry, by the checksum Git
+  // writes at the end of the index over its whole content, flags included. A stat can match a
+  // rewritten index (recycled inode, coarse mtime); the checksum cannot.
   const unflaggedIndexes = new Map<string, string>();
+
+  // A linked worktree keeps `.git` as a file naming its git directory; its index is there, not
+  // beside the gitfile. Reading the gitfile costs no Git process, so worktrees cache like checkouts.
+  const indexChecksum = Effect.fnUntraced(function* (cwd: string) {
+    const gitEntry = path.join(cwd, ".git");
+    const gitEntryInfo = yield* fileSystem.stat(gitEntry).pipe(Effect.option);
+    if (Option.isNone(gitEntryInfo)) return null;
+    let indexPath = path.join(gitEntry, "index");
+    if (gitEntryInfo.value.type !== "Directory") {
+      const target = yield* fileSystem.readFileString(gitEntry).pipe(
+        Effect.map(parseGitfileTarget),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (target === undefined) return null;
+      indexPath = path.join(path.resolve(cwd, target), "index");
+    }
+    return yield* Effect.gen(function* () {
+      const file = yield* fileSystem.open(indexPath, { flag: "r" });
+      const { size } = yield* file.stat;
+      // Header is 12 bytes; the trailer is a SHA-1 or SHA-256 digest, read as the last 32 bytes.
+      if (size < 44n) return null;
+      const tail = yield* file.readAlloc(32, { position: size - 32n });
+      if (Option.isNone(tail) || tail.value.length !== 32) return null;
+      // `index.skipHash` writes a zero trailer, which identifies nothing.
+      if (tail.value.subarray(12).every((byte) => byte === 0)) return null;
+      return Buffer.from(tail.value).toString("hex");
+    }).pipe(
+      Effect.scoped,
+      Effect.orElseSucceed(() => null),
+    );
+  });
 
   // Status hides edits to assume-unchanged and skip-worktree entries; a capture reads them.
   const hasFlaggedIndexEntries = Effect.fn("GitVcsDriver.hasFlaggedIndexEntries")(function* (
     cwd: string,
   ) {
-    // A linked worktree keeps its index elsewhere; it is scanned every time.
-    const indexStat = yield* fileSystem.stat(path.join(cwd, ".git", "index")).pipe(
-      Effect.map((info) =>
-        Option.isSome(info.mtime) ? `${info.mtime.value.getTime()}:${info.size}` : null,
-      ),
-      Effect.orElseSucceed(() => null),
-    );
-    if (indexStat !== null && unflaggedIndexes.get(cwd) === indexStat) return false;
+    const indexKey = yield* indexChecksum(cwd);
+    if (indexKey !== null && unflaggedIndexes.get(cwd) === indexKey) return false;
     let flagged = false;
     let recordStart = true;
     yield* vcsProcess.run({
@@ -1318,7 +1345,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       },
     });
     if (flagged) unflaggedIndexes.delete(cwd);
-    else if (indexStat !== null) unflaggedIndexes.set(cwd, indexStat);
+    else if (indexKey !== null) unflaggedIndexes.set(cwd, indexKey);
     return flagged;
   });
   const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);

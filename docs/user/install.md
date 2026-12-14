@@ -51,7 +51,7 @@ node apps/server/dist/bin.mjs
 Download from [GitHub Releases](https://github.com/CreeJee/context-generactive-t3code/releases). The package managers that carry T3 Code install the official app, not this fork.
 
 - **Debian / Ubuntu**: `sudo apt install ./Context-Agent-*.deb`. `.deb` self-updates with a password prompt.
-- **Linux AppImage**: `chmod +x ./Context-Agent-*.AppImage && ./Context-Agent-*.AppImage` (x86_64 and ARM64).
+- **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./Context-Agent-*.AppImage && ./Context-Agent-*.AppImage`, x86_64 and ARM64). Extracted copies cannot update themselves; if you already extracted the app, point your shortcut to the original AppImage or install the `.deb` on Ubuntu or Debian.
 
 ### The `ca-desktop` command
 
