@@ -3153,7 +3153,11 @@ it.effect("keeps a live question's answer after the provider reports it resolved
       occurredAt: now,
       payload: pendingItem,
     });
-    for (const [index, blank] of [{}, { colour: "" }].entries()) {
+    for (const [index, blank] of [
+      {},
+      { colour: "" },
+      { colour: "2", shades: ["", "   "] },
+    ].entries()) {
       const refused = yield* orchestrator
         .dispatch({
           type: "runtime-request.respond",
@@ -3169,8 +3173,8 @@ it.effect("keeps a live question's answer after the provider reports it resolved
     }
     assert.equal((yield* projections.getRuntimeRequest(threadId, requestId))?.status, "pending");
 
-    // An offered option value answers its question even when it is empty.
-    const answers = { colour: "2", shades: [""] };
+    // An offered option value answers its question even when empty, including beside custom text.
+    const answers = { colour: "2", shades: ["", "Purple"] };
     yield* orchestrator.dispatch({
       type: "runtime-request.respond",
       commandId: CommandId.make("respond-live-answer-kept"),

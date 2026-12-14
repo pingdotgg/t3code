@@ -250,6 +250,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
+const isTrimmedNonEmptyString = Schema.is(TrimmedNonEmptyString);
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
 );
@@ -279,9 +280,11 @@ function isOfferedQuestionAnswer(
   answer: unknown,
 ): boolean {
   const offered = new Set(question.options.map((option) => option.value ?? option.label));
+  const isValidEntry = (entry: unknown) =>
+    typeof entry === "string" && (offered.has(entry) || isTrimmedNonEmptyString(entry));
   return typeof answer === "string"
     ? offered.has(answer)
-    : Array.isArray(answer) && answer.length > 0 && answer.every((entry) => offered.has(entry));
+    : Array.isArray(answer) && answer.length > 0 && answer.every(isValidEntry);
 }
 
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
