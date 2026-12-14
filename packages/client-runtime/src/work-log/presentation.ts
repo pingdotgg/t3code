@@ -1067,7 +1067,12 @@ function stripBoldMarkers(text: string): string {
 export function liveThoughtLine(markdown: string): string {
   // Some providers stream every `**Heading**` section into one reasoning item; show the latest.
   const heading = /^\s*\*\*[^*\r\n]+\*\*[ \t]*\r?(?:\n|$)/.test(markdown)
-    ? [...markdown.matchAll(/^[ \t]*\*\*([^*\r\n]+)\*\*[ \t]*\r?$/gm)].at(-1)?.[1]
+    ? [
+        ...markdown
+          // A bold line inside a code fence, closed or still streaming, is not a heading.
+          .replace(/^[ \t]*(`{3,}|~{3,})[^]*?(?:^[ \t]*\1[ \t]*\r?$|(?![^]))/gm, "")
+          .matchAll(/^[ \t]*\*\*([^*\r\n]+)\*\*[ \t]*\r?$/gm),
+      ].at(-1)?.[1]
     : undefined;
   const text = stripBoldMarkers(
     (heading ?? markdown)

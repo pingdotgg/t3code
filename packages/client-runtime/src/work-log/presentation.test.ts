@@ -37,6 +37,8 @@ describe("liveThoughtLine", () => {
       "**Revising Structure**\n\nFirst.\n\n**Analyzing Display**\n\nSecond with **bold**.\n",
       "Analyzing Display",
     ],
+    ["**Plan**\n\n```md\n**Not a heading**\n```\n\nDone.", "Plan"],
+    ["**Plan**\n\n~~~\n**Still streaming**\n", "Plan"],
     ["Use **multiple\nlines** now.", "Use multiple lines now."],
     ["**Inspecting the repo\n\nCheck packages/**", "Inspecting the repo Check packages/**"],
     [
