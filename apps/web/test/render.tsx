@@ -11,7 +11,7 @@ import { createRoot } from "react-dom/client";
 import { vi } from "vite-plus/test";
 import { page, utils, type Locator, type LocatorSelectors } from "vite-plus/test/browser";
 
-import { CurrentMessages } from "../src/i18n/I18nProvider";
+import { CurrentMessages } from "../src/i18n/CurrentMessages";
 import { DEFAULT_LOCALE } from "../src/i18n/locales";
 
 declare global {

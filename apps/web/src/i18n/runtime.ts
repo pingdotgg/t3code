@@ -1,7 +1,6 @@
 import { getTranslationsSnapshot } from "gt-react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
-import { initializeI18n } from "./initializeI18n";
 import { DEFAULT_LOCALE, resolveWebLocaleSelection } from "./locales";
 import { setActiveLocale } from "./messages";
 
@@ -37,7 +36,6 @@ function applyLanguageSetting(): void {
 }
 
 export function startI18n(): void {
-  initializeI18n();
   subscribeClientSettings(applyLanguageSetting);
   window.addEventListener("languagechange", applyLanguageSetting);
   applyLanguageSetting();
