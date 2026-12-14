@@ -43,7 +43,7 @@ export interface StartTurnCallView extends CallViewBase {
   readonly model: string;
   readonly cwd: string | null;
   readonly providerThreadId: ProviderThreadId;
-  readonly raw: ProviderAdapter.ProviderAdapterV2TurnInput;
+  readonly raw: ProviderAdapter.ProviderAdapterTurnInput;
 }
 
 /** A native compaction request; `text` is the `/compact` message that asked for it. */
@@ -58,14 +58,14 @@ export interface SteerTurnCallView extends CallViewBase {
   readonly providerTurnId: ProviderTurnId;
   readonly messageId: MessageId;
   readonly text: string;
-  readonly raw: ProviderAdapter.ProviderAdapterV2SteerInput;
+  readonly raw: ProviderAdapter.ProviderAdapterSteerInput;
 }
 
 export interface InterruptTurnCallView extends CallViewBase {
   readonly providerThreadId: ProviderThreadId;
   readonly providerTurnId: ProviderTurnId;
   readonly requestRuntimeRestart: boolean | undefined;
-  readonly raw: ProviderAdapter.ProviderAdapterV2InterruptInput;
+  readonly raw: ProviderAdapter.ProviderAdapterInterruptInput;
 }
 
 export interface RespondToRuntimeRequestCallView extends CallViewBase {
@@ -77,7 +77,7 @@ export interface RespondToRuntimeRequestCallView extends CallViewBase {
 
 export interface RollbackThreadCallView extends CallViewBase {
   readonly providerThreadId: ProviderThreadId;
-  readonly target: ProviderAdapter.ProviderAdapterV2RollbackTarget;
+  readonly target: ProviderAdapter.ProviderAdapterRollbackTarget;
   readonly turnCount: number;
 }
 
@@ -124,7 +124,7 @@ export interface ProviderOpSpec {
   };
   readonly rollbackThread: {
     readonly view: RollbackThreadCallView;
-    readonly reply: ProviderAdapter.ProviderAdapterV2ThreadSnapshot;
+    readonly reply: ProviderAdapter.ProviderAdapterThreadSnapshot;
   };
   readonly applyModelSelection: {
     readonly view: ApplyModelSelectionCallView;
@@ -137,7 +137,7 @@ export interface ProviderOpSpec {
   };
   readonly stopSubagent: {
     readonly view: StopSubagentCallView;
-    readonly reply: ProviderAdapter.ProviderAdapterV2SubagentOutcome;
+    readonly reply: ProviderAdapter.ProviderAdapterSubagentOutcome;
   };
   readonly unloadThread: { readonly view: UnloadThreadCallView; readonly reply: never };
 }
@@ -150,7 +150,7 @@ export interface ProviderOp<
   Name extends ProviderOpName = ProviderOpName,
   View = CallView<Name>,
   Success = CallReply<Name>,
-  Error = ProviderAdapter.ProviderAdapterV2Error,
+  Error = ProviderAdapter.ProviderAdapterError,
 > {
   readonly _tag: "ProviderOp";
   readonly op: Name;
