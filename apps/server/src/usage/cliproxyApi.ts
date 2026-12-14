@@ -239,7 +239,8 @@ const MANAGEMENT_ROUTES = {
   apiCall: { v8: "requests/api-call", v0: "api-call" },
   clearCooldown: { v8: "routing/cooldown/reset", v0: "reset-quota" },
 } as const;
-// Every v8 hub lists accounts, so an unknown v8 route there means the hub predates v8.
+// Every v8 hub lists accounts, so an unknown v8 route there means v8 is unavailable, usually
+// because the hub predates v8.0.0.
 const isMissingRoute = (error: unknown) =>
   HttpClientError.isHttpClientError(error) &&
   error.reason._tag === "StatusCodeError" &&
