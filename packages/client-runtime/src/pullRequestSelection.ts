@@ -1,4 +1,8 @@
-import { PULL_REQUEST_CHANGE_BATCH_LIMIT } from "@t3tools/contracts";
+import {
+  PULL_REQUEST_CHANGE_BATCH_LIMIT,
+  type PullRequestLabelCandidate,
+} from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
 
 /** Picks that differ from the host, keyed by candidate. Nothing is sent until the picker closes. */
 export type SelectionDraft<T> = ReadonlyMap<
@@ -51,4 +55,15 @@ export function changeBatches<T>(items: ReadonlyArray<T>): ReadonlyArray<Readonl
     batches.push(items.slice(start, start + PULL_REQUEST_CHANGE_BATCH_LIMIT));
   }
   return batches;
+}
+
+/** A label picker's candidates a query matches by name or description, accents ignored, in host order. */
+export function matchingPullRequestLabels<
+  T extends Pick<PullRequestLabelCandidate, "name" | "description">,
+>(labels: ReadonlyArray<T>, query: string): ReadonlyArray<T> {
+  const needle = foldSearchText(query.trim());
+  if (needle.length === 0) return labels;
+  return labels.filter((label) =>
+    foldSearchText(`${label.name} ${label.description ?? ""}`).includes(needle),
+  );
 }

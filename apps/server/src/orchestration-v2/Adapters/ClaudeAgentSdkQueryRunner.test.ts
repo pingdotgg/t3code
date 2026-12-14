@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the fake CLI and its leftover child are real processes.
+// oxlint-disable effecttsgo/node-builtin-import -- the fake CLI and its leftover child are real processes.
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -30,6 +30,7 @@ import {
   type ClaudeAgentSdkQueryOpenInput,
   layerQueryRunner,
   makeClaudeDescendantPoll,
+  selectMarkedMacOsDescendants,
   spawnClaudeProcessGroup,
 } from "./ClaudeAdapterV2.ts";
 
@@ -423,6 +424,39 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
+  // A Bash call's shell leads its own group and exits at once, so its `nohup … &` job is
+  // re-parented, in the dead shell's group, before a poll records it.
+  it.effect("stops a job the CLI detached before a poll saw it when the session closes", () =>
+    Effect.gen(function* () {
+      const cli = fakeClaudeCli(
+        [
+          'dir=$(dirname "$0")',
+          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c 'sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
+          "cat > /dev/null",
+        ].join("\n"),
+      );
+      const dir = NodePath.dirname(cli);
+      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          try {
+            process.kill(Number(NodeFS.readFileSync(NodePath.join(dir, "leftover.pid"), "utf8")));
+          } catch {}
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+      );
+      const alive = NodeFS.createReadStream(NodePath.join(dir, "alive"));
+      const leftoverStarted = new Promise<void>((resolve) => alive.once("open", () => resolve()));
+      const leftoverStopped = new Promise<void>((resolve) => alive.once("close", () => resolve()));
+      alive.resume();
+
+      const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
+      yield* Effect.promise(() => leftoverStarted);
+      yield* session.close;
+      yield* Effect.promise(() => leftoverStopped);
+    }),
+  );
+
   const processRow = (pid: number, ppid: number, startedSecond: number) => ({
     pid,
     ppid,
@@ -454,7 +488,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         yield* tracker.refresh;
         yield* tracker.refresh;
         assert.deepStrictEqual(
-          (yield* tracker.leftovers).map((row) => row.pid),
+          (yield* tracker.leftovers).tracked.map((row) => row.pid),
           [1300],
         );
       });
@@ -499,6 +533,44 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       assert.strictEqual(reads, 3);
     });
   });
+
+  it.effect("spares LaunchServices .app bundles but still stops other marked macOS jobs", () =>
+    Effect.gen(function* () {
+      const marker = "T3CODE_CLAUDE_CLI=cli-test-id";
+      const rows = [
+        processRow(4728, 1, 10),
+        processRow(4729, 4728, 11),
+        processRow(5100, 1, 10),
+        processRow(6001, 6000, 10),
+        processRow(7000, 1, 10),
+      ];
+      const psEnvOutput = [
+        ` 4728 /Applications/My App.app/Contents/MacOS/My App PATH=/usr/bin ${marker}`,
+        ` 4729 /Applications/My App.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper ${marker}`,
+        ` 5100 /usr/local/bin/node server.js /Applications/My App.app/Contents/MacOS/My App ${marker}`,
+        ` 6001 /Applications/My App.app/Contents/MacOS/My App ${marker}`,
+        " 7000 /usr/local/bin/node unrelated.js PATH=/usr/bin",
+      ].join("\n");
+      const select = (comm: string) =>
+        selectMarkedMacOsDescendants(rows, psEnvOutput, marker, () => Effect.succeed(comm));
+
+      const selected = yield* select(
+        [" 4728 /Applications/My App.app/Contents/MacOS/My App", " 5100 /usr/local/bin/node"].join(
+          "\n",
+        ),
+      );
+      assert.deepStrictEqual(
+        selected.map((row) => row.pid),
+        [5100, 6001],
+      );
+      // An unknown executable spares the launchd root, never a job under a live parent.
+      const unknown = yield* select("");
+      assert.deepStrictEqual(
+        unknown.map((row) => row.pid),
+        [6001],
+      );
+    }),
+  );
 
   const rootRefusal =
     "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
@@ -590,7 +662,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         args: [],
         cwd: dir,
         env: process.env,
-        // @effect-diagnostics-next-line abortControllerInEffect:off - This crash fixture closes pipes itself; aborting on test teardown raises an unrelated process error.
+        // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- This crash fixture closes pipes itself; aborting on test teardown raises an unrelated process error.
         signal: new AbortController().signal,
       }) as NodeChildProcess.ChildProcess;
       yield* Effect.addFinalizer(() =>
@@ -670,7 +742,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          `printf '%s' "$${PortScanner.AGENT_THREAD_ENV}" > "$dir/thread"`,
+          `printf '%s %s' "$${PortScanner.AGENT_THREAD_ENV}" "$CLAUDE_CODE_TASK_LIST_ID" > "$dir/thread"`,
           "cat > /dev/null",
         ].join("\n"),
       );
@@ -687,7 +759,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       });
 
       const session = yield* openFakeCli(cli);
-      assert.equal(yield* Effect.promise(() => threadRead), "thread-fake-cli");
+      assert.equal(yield* Effect.promise(() => threadRead), "thread-fake-cli thread-fake-cli");
       assert.equal(runningAgents, 1);
       yield* session.close;
       yield* Effect.promise(() => agentReleased);

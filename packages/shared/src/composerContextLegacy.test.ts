@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { upgradeLegacyContextMessage } from "./composerContextLegacy.ts";
+import { isUserAuthoredReviewComment } from "./reviewCommentFormat.ts";
 
 describe("upgradeLegacyContextMessage", () => {
   it("binds U+FFFC placeholders to trailing terminal entries in order", () => {
@@ -211,6 +212,19 @@ describe("upgradeLegacyContextMessage", () => {
     ]);
   });
 
+  it("upgrades a review block after prose that mentions the tag", () => {
+    const review =
+      '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">note</review_comment>';
+    const longPath = `<review_comment sectionId="s" filePath="${"x".repeat(2049)}" startIndex="1" endIndex="1">`;
+    for (const mention of ["<review_comment>", "<review_comment", longPath]) {
+      const upgraded = upgradeLegacyContextMessage(`Handle ${mention} tags:\n\n${review}`);
+      expect(upgraded.text).toBe(
+        `Handle ${mention} tags:\n\n[f.ts line](t3-context://v1/review-comment/legacy_review-comment_1)`,
+      );
+      expect(upgraded.records).toMatchObject([{ filePath: "f.ts", text: "note" }]);
+    }
+  });
+
   it("handles the combined legacy send order: terminal, element, preview, review", () => {
     const text = [
       "See ￼",
@@ -252,5 +266,36 @@ describe("upgradeLegacyContextMessage", () => {
       "legacy_preview-annotation_1",
       "legacy_review-comment_1",
     ]);
+  });
+});
+
+describe("isUserAuthoredReviewComment", () => {
+  it("distinguishes PR selections and reidentified selections from generated context and findings", () => {
+    const selection = {
+      id: "review-comment_pull-request-selection-apps-demo-src-1234567890abcdef",
+      sectionId: "pull-request:42",
+      diff: "@@ -7,1 +7,1 @@\n-const retryLimit = 2;\n+const retryLimit = 4;",
+    };
+    expect(isUserAuthoredReviewComment(selection)).toBe(true);
+    expect(
+      isUserAuthoredReviewComment({
+        ...selection,
+        id: "550e8400-e29b-41d4-a716-446655440000",
+      }),
+    ).toBe(true);
+    expect(
+      isUserAuthoredReviewComment({
+        ...selection,
+        contextId: "550e8400-e29b-41d4-a716-446655440001",
+        pullRequest: { number: 42 },
+      }),
+    ).toBe(false);
+    for (const id of [
+      "pull-request-finding:PRRT_123",
+      "review-comment_pull-request-finding-PRRT_123-1234567890abcdef",
+    ]) {
+      expect(isUserAuthoredReviewComment({ ...selection, id, diff: "" })).toBe(false);
+      expect(isUserAuthoredReviewComment({ ...selection, id })).toBe(false);
+    }
   });
 });

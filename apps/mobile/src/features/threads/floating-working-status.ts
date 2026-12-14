@@ -26,7 +26,10 @@ export type FloatingWorkingStatus =
   | {
       readonly kind: "goal";
       readonly label: string;
+      readonly usage: string | null;
+      readonly objective: string;
       readonly accessibilityLabel: string;
+      readonly onPress: () => void;
       readonly actions: ReadonlyArray<FloatingStatusAction>;
     }
   | { readonly kind: "extension"; readonly label: string; readonly onPress: () => void }

@@ -28,6 +28,10 @@ export const ReviewDiffPreviewInput = Schema.Struct({
   trackedOnly: Schema.optionalKey(Schema.Boolean),
   /** From a trackedOnly result, so the complete read adds only the untracked files. */
   completionToken: Schema.optionalKey(Schema.String),
+  /** Opt into delta completion responses instead of resending tracked files. */
+  completionDelta: Schema.optionalKey(Schema.Boolean),
+  /** Attach per-file content fingerprints so patch caches survive unchanged refreshes. */
+  includeFileFingerprints: Schema.optionalKey(Schema.Boolean),
   metadataOnly: Schema.optionalKey(Schema.Boolean),
   file: Schema.optionalKey(
     Schema.Struct({
@@ -73,6 +77,8 @@ export const ReviewDiffFileStat = Schema.Struct({
   changeType: Schema.optionalKey(ReviewDiffChangeType),
   additions: Schema.Number,
   deletions: Schema.Number,
+  // Content identity for patch cache invalidation; present only when requested.
+  fingerprint: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ReviewDiffFileStat = typeof ReviewDiffFileStat.Type;
 
@@ -116,6 +122,7 @@ export const ReviewDiffPreviewResult = Schema.Struct({
   sources: Schema.Array(ReviewDiffPreviewSource),
   incomplete: Schema.optionalKey(Schema.Boolean),
   completionToken: Schema.optionalKey(Schema.String),
+  completionMode: Schema.optionalKey(Schema.Literals(["unchanged", "append-files"])),
 });
 export type ReviewDiffPreviewResult = typeof ReviewDiffPreviewResult.Type;
 
