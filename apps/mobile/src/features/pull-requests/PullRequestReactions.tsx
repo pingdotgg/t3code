@@ -152,6 +152,7 @@ export function PullRequestReactions(props: { readonly params: PullRequestParams
 }
 
 export function PullRequestCommentFooter(props: {
+  readonly collapsed?: boolean;
   readonly params: PullRequestParams;
   readonly comment: Pick<
     PullRequestComment,
@@ -172,15 +173,18 @@ export function PullRequestCommentFooter(props: {
   const canEdit = editableKind !== null && props.permissions.canEditComment(comment);
   const canReact = props.permissions.canReactComment(comment);
   const onReact = usePullRequestReact(props.params, comment.id);
-  if (reactions.length === 0 && !canReact && !canEdit) return null;
+  const showReactions = !props.collapsed && (reactions.length > 0 || canReact);
+  if (!showReactions && !canEdit) return null;
   return (
     <View className="flex-row flex-wrap items-center gap-1.5">
-      <ReactionPills
-        reactions={reactions}
-        canReact={canReact}
-        onReact={onReact}
-        onChanged={props.onChanged}
-      />
+      {showReactions ? (
+        <ReactionPills
+          reactions={reactions}
+          canReact={canReact}
+          onReact={onReact}
+          onChanged={props.onChanged}
+        />
+      ) : null}
       {canEdit && editableKind !== null ? (
         <Pressable
           accessibilityRole="button"
