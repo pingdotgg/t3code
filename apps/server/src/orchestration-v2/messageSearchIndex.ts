@@ -28,13 +28,16 @@ const excludedThreadSql = (alias: string) => `
       json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
       OR json_extract(${alias}.payload_json, '$.lineage.sideChat') IS 1
       OR json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
-      OR json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
+      OR (
+        json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
+        AND json_extract(${alias}.payload_json, '$.pinnedAt') IS NULL
+      )
       OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
     )
   )
 `;
 
-/** Threads eligible for thread search (not archived, deleted, delegated, subagent, side chat, workflow step, or departed). */
+/** Threads eligible for thread search (not archived, deleted, unpinned delegate, subagent, side chat, workflow step, or departed). */
 export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
   sql.literal(`(
   ${alias}.deleted_at IS NULL
@@ -45,7 +48,10 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
     json_valid(${alias}.payload_json) IS 1
     AND (
       json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
-      OR json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
+      OR (
+        json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
+        AND json_extract(${alias}.payload_json, '$.pinnedAt') IS NULL
+      )
       OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
     )
   )
@@ -53,7 +59,7 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
 
 /**
  * Exclude attachment placeholders, generated notices, and non-searchable threads
- * (subagents, remote delegates, side chats, workflow steps, departed moves, archived, deleted).
+ * (subagents, unpinned remote delegates, side chats, workflow steps, departed moves, archived, deleted).
  * Migration triggers, backfill, rebuild and scans share this predicate; `row` may be `new`.
  */
 export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
@@ -444,3 +450,42 @@ export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(func
     }),
   );
 });
+
+/**
+ * Indexes the messages of delegated threads pinned before search took pinned delegates in,
+ * where the index exists. Pinning later goes through the thread include trigger.
+ */
+export const indexPinnedDelegateMessages = Effect.fn("MessageSearchIndex.indexPinnedDelegates")(
+  function* (sql: SqlClient.SqlClient) {
+    const index = yield* sql`
+      SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
+    `;
+    if (index.length === 0) return;
+    const text = yield* indexedText(sql);
+    const pinnedDelegates = sql.literal(`
+      SELECT threads.thread_id FROM orchestration_v2_projection_threads AS threads
+      WHERE json_valid(threads.payload_json)
+        AND json_type(threads.payload_json, '$.delegatedFrom') IS 'object'
+        AND json_extract(threads.payload_json, '$.pinnedAt') IS NOT NULL
+    `);
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql`
+          DELETE FROM orchestration_v2_message_search
+          WHERE rowid IN (
+            SELECT messages.rowid FROM orchestration_v2_projection_messages AS messages
+            WHERE messages.thread_id IN (${pinnedDelegates}) AND messages.streaming = 0
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_message_search (rowid, text)
+          SELECT messages.rowid, ${text("messages")}
+          FROM orchestration_v2_projection_messages AS messages
+          WHERE messages.thread_id IN (${pinnedDelegates})
+            AND ${indexedMessageCondition(sql, "messages")}
+            AND json_extract(messages.payload_json, '$.text') IS NOT NULL
+        `;
+      }),
+    );
+  },
+);

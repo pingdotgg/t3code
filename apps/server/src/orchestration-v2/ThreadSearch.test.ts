@@ -28,6 +28,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
+import { indexPinnedDelegateMessages } from "./messageSearchIndex.ts";
 
 const layerTest = Layer.mergeAll(
   ThreadSearch.layer,
@@ -443,6 +444,47 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           (yield* search.searchThreads({ query: "pelican" })).matches.map((m) => m.threadId),
           [listed],
         );
+
+        // A pinned delegate keeps its own row, so search finds its messages until it is unpinned.
+        const created = thread(delegate, project, {
+          title: "Pelican rollout",
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("env-origin"),
+            threadId: listed,
+            title: "Pelican rollout",
+          },
+        });
+        assert(created.type === "thread.created");
+        const messageHits = () =>
+          search
+            .search({ query: "pelican payload" })
+            .pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId).toSorted()));
+        yield* projections.apply({
+          ...created,
+          id: EventId.make("pinned:delegate-pelican"),
+          type: "thread.pinned",
+          occurredAt: at(2),
+          payload: { ...created.payload, pinnedAt: at(2), pinOrderKey: "a" },
+        });
+        assert.deepEqual(yield* messageHits(), [delegate, listed].toSorted());
+        // Delegates pinned before an upgrade are indexed by its migration.
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          DELETE FROM orchestration_v2_message_search WHERE rowid IN (
+            SELECT rowid FROM orchestration_v2_projection_messages WHERE thread_id = ${delegate}
+          )
+        `;
+        assert.deepEqual(yield* messageHits(), [listed]);
+        yield* indexPinnedDelegateMessages(sql);
+        assert.deepEqual(yield* messageHits(), [delegate, listed].toSorted());
+        yield* projections.apply({
+          ...created,
+          id: EventId.make("unpinned:delegate-pelican"),
+          type: "thread.unpinned",
+          occurredAt: at(3),
+          payload: { ...created.payload, pinnedAt: null },
+        });
+        assert.deepEqual(yield* messageHits(), [listed]);
       }),
   );
 
