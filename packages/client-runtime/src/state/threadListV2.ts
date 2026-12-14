@@ -6,7 +6,7 @@ import {
   adjacentGroupMembers,
   threadGroupCollapsed,
   threadGroups,
-  threadHasVisiblePullRequest,
+  threadGroupPullRequestCount,
 } from "./threadGroups.ts";
 import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
 import { isListedThreadLineage, isProviderNativeSubagentThread } from "@t3tools/contracts";
@@ -529,7 +529,13 @@ export function resolveProjectFolderDot(
   let hasWorking = false;
   for (const thread of threads) {
     const status = resolveThreadListRowStatus(thread);
-    if (status === "input" || status === "approval" || status === "request" || status === "limited")
+    if (
+      status === "input" ||
+      status === "action" ||
+      status === "approval" ||
+      status === "request" ||
+      status === "limited"
+    )
       return "attention";
     if (status === "failed") hasFailed = true;
     else if (status === "ready" && hasUnseenCompletion(thread)) hasUnread = true;
@@ -689,7 +695,7 @@ export function layoutThreadGroupSection(input: {
           collapsed,
           active: selected !== undefined,
           dot: collapsed ? resolveProjectFolderDot(members) : null,
-          pullRequestCount: members.filter(threadHasVisiblePullRequest).length,
+          pullRequestCount: threadGroupPullRequestCount(members),
           sharedWakeAt:
             section === "snoozed" && members.every((member) => member.snoozedUntil === wake)
               ? wake

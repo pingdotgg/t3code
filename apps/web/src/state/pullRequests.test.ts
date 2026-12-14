@@ -52,6 +52,7 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
 });
 import { environmentProjects } from "./projects";
 import {
+  deriveSavedPullRequestSummaries,
   withObservedMergeability,
   newestPullRequestObservation,
   observedPullRequestSummary,
@@ -440,5 +441,77 @@ describe("pull request list answers across a reload", () => {
       environmentId: remote,
       message: "Relay could not reach the environment endpoint (endpoint_request_failed).",
     });
+  });
+
+  it("reuses saved PR summary state when thread shells change without PR link changes", () => {
+    const projectId = ProjectId.make("pull-request-cache-test");
+    const pullRequests = [
+      {
+        host: "github.com",
+        repository: "acme/widget",
+        number: 7,
+        url: "https://github.com/acme/widget/pull/7",
+        source: "manual" as const,
+        linkedAt: "2026-09-10T00:00:00Z",
+        stack: null,
+        snapshot: {
+          title: "Improve widget",
+          state: "open" as const,
+          isDraft: false,
+          headBranch: "improve-widget",
+          baseBranch: "main",
+          updatedAt: "2026-09-10T00:00:00Z",
+          syncedAt: "2026-09-10T00:00:00Z",
+          author: { login: "oliver", name: null, avatarUrl: null },
+          mergeability: "mergeable" as const,
+          checksState: "passing" as const,
+        },
+      },
+    ];
+    const first = deriveSavedPullRequestSummaries(
+      [
+        { environmentId: local, projectId, pullRequests: undefined },
+        { environmentId: local, projectId, pullRequests },
+      ],
+      null,
+    );
+    expect(first.summaries.size).toBe(1);
+
+    // Adding or updating threads without PR links, or keeping the same pullRequests reference,
+    // preserves the exact state and summary Map reference.
+    const unchanged = deriveSavedPullRequestSummaries(
+      [
+        { environmentId: local, projectId, pullRequests: [] },
+        { environmentId: local, projectId, pullRequests },
+        { environmentId: remote, projectId, pullRequests: undefined },
+      ],
+      first,
+    );
+    expect(unchanged).toBe(first);
+
+    // Updating a thread's pullRequests array or clearing it rebuilds summaries.
+    const updated = deriveSavedPullRequestSummaries(
+      [
+        {
+          environmentId: local,
+          projectId,
+          pullRequests: [
+            {
+              ...pullRequests[0]!,
+              snapshot: { ...pullRequests[0]!.snapshot, title: "Improve widget v2" },
+            },
+          ],
+        },
+      ],
+      unchanged,
+    );
+    expect(updated).not.toBe(unchanged);
+    expect([...updated.summaries.values()][0]?.title).toBe("Improve widget v2");
+
+    const cleared = deriveSavedPullRequestSummaries(
+      [{ environmentId: local, projectId, pullRequests: [] }],
+      updated,
+    );
+    expect(cleared.summaries.size).toBe(0);
   });
 });
