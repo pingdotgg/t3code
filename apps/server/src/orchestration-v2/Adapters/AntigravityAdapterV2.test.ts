@@ -7717,6 +7717,77 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #55866 the wake turn must not keep advertising the command that woke it
+  it.effect(
+    "drops a finished detached command from pendingBackgroundTasks when its wake turn starts",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-agy-wake-roster-",
+        });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const databasePath = path.join(conversations, "mock-session-1.db");
+
+        const { command, offers, send, usage, startTurn, until } =
+          yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            { agentVersion: "1.5.29", holdsFirstPrompt: true },
+            { profileDirectory: profile, skipInitialUsage: true },
+          );
+        yield* startTurn(1, false);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        writePlannerStep(databasePath, 0, { status: 3 });
+        yield* send(usage);
+        yield* TestClock.adjust("11 seconds");
+        const firstRun = yield* until((event) => event.type === "turn.terminal");
+        assert.equal(
+          firstRun.at(-1)?.type === "turn.terminal" && firstRun.at(-1)?.status,
+          "completed",
+        );
+        const threadAtSettle = firstRun.findLast(
+          (event) => event.type === "provider_thread.updated",
+        );
+        assert.lengthOf(
+          threadAtSettle?.type === "provider_thread.updated"
+            ? (threadAtSettle.providerThread.pendingBackgroundTasks ?? [])
+            : [],
+          1,
+        );
+
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: command.toolCallId,
+          status: "completed",
+        });
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
+            event.turnItem.status === "completed",
+        );
+        yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* startTurn(2, true);
+        const wakeEvents = yield* until(
+          (event) =>
+            event.type === "provider_thread.updated" && event.providerThread.status === "active",
+        );
+        const wakeUpdate = wakeEvents.at(-1);
+        assert.deepEqual(
+          wakeUpdate?.type === "provider_thread.updated"
+            ? (wakeUpdate.providerThread.pendingBackgroundTasks ?? [])
+            : undefined,
+          [],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // Guard: do not detach a running command when the native log still records pending tool calls.
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
     Effect.gen(function* () {
