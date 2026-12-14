@@ -145,6 +145,30 @@ describe("rightPanelStore", () => {
     ).toBe(true);
   });
 
+  it("closes a stopped device's tabs in that environment without dismissing them", () => {
+    const store = useRightPanelStore.getState();
+    const target = {
+      hostId: "nucbox",
+      deviceId: "emulator-5580",
+      name: "Pixel",
+      platform: "android",
+    } as const;
+    const otherEnv = scopeThreadRef("env-2" as EnvironmentId, ThreadId.make("thread-A"));
+    for (const ref of [refA, refB, otherEnv]) store.openDevice(ref, target);
+    store.closeStoppedDevice("env-1", target);
+    const deviceIds = (ref: typeof refA) =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces.map(
+        (surface) => surface.id,
+      );
+    expect([deviceIds(refA), deviceIds(refB), deviceIds(otherEnv)]).toEqual([
+      [],
+      [],
+      ["device:nucbox:emulator-5580"],
+    ]);
+    store.openDevice(refA, target, true);
+    expect(deviceIds(refA)).toEqual(["device:nucbox:emulator-5580"]);
+  });
+
   const completedDiff = { kind: "diff", turnId: RunId.make("turn-1") } as const;
   const linkedPullRequest = pullRequestSurface({
     projectId: "project-a",
