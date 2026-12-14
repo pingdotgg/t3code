@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -129,7 +130,9 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   const foregroundCheckLock = yield* Semaphore.make(1);
   const registrationCheckRequested = yield* Ref.make(false);
   const lastRegistrationCheckAtMs = yield* Ref.make<Option.Option<number>>(Option.none());
-  const focusRecheckPending = yield* Ref.make(false);
+  const focusSequence = yield* Ref.make(0);
+  const coveredFocusSequence = yield* Ref.make(0);
+  const focusTrailingCheckScheduled = yield* Ref.make(false);
   const hasRefreshed = yield* Ref.make(false);
   const accountGeneration = yield* Ref.make(0);
   const activeAccountId = yield* Ref.make<Option.Option<string>>(Option.none());
@@ -238,9 +241,13 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         yield* Ref.set(lastRegistrationCheckAtMs, Option.none());
         return;
       }
-      yield* Ref.set(focusRecheckPending, false);
       yield* Ref.set(lastRegistrationCheckAtMs, Option.some(yield* Clock.currentTimeMillis));
     },
+  );
+
+  // A list request answers every focus before it; later focuses still need their own check.
+  const coverFocusesBeforeList = Ref.get(focusSequence).pipe(
+    Effect.flatMap((sequence) => Ref.set(coveredFocusSequence, sequence)),
   );
 
   const refresh = refreshLock.withPermits(1)(
@@ -298,6 +305,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       }
       yield* Ref.set(activeAccountId, accountId);
 
+      yield* coverFocusesBeforeList;
       const environments = yield* relay
         .listEnvironments({ clerkToken })
         .pipe(Effect.mapError(mapManagedRelayError));
@@ -370,6 +378,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       }
       const generation = yield* Ref.get(accountGeneration);
       const clerkToken = yield* session.clerkToken;
+      yield* coverFocusesBeforeList;
       const listed = yield* relay.listEnvironments({ clerkToken });
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
@@ -397,49 +406,53 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       ),
     ),
   );
-  const drainRegistrationChecks = Effect.gen(function* () {
-    while (yield* Ref.getAndSet(registrationCheckRequested, false)) {
-      yield* checkRegistrations();
+  const focusCooldownRemainingMs = Effect.gen(function* () {
+    const current = yield* SubscriptionRef.get(state);
+    const last = yield* Ref.get(lastRegistrationCheckAtMs);
+    if (!current.listed || Option.isSome(current.error) || Option.isNone(last)) {
+      return 0;
     }
+    const elapsed = (yield* Clock.currentTimeMillis) - last.value;
+    return elapsed < 0 ? 0 : Math.max(0, FOCUS_RECHECK_COOLDOWN_MS - elapsed);
   });
 
-  // A wakeup during a running check is answered by one more check once that one finishes.
-  const requestRegistrationCheck = Ref.set(registrationCheckRequested, true).pipe(
-    Effect.andThen(foregroundCheckLock.withPermitsIfAvailable(1)(drainRegistrationChecks)),
-  );
-
-  const runPendingFocusCheck = foregroundCheckLock.withPermitsIfAvailable(1)(
-    Effect.gen(function* () {
-      if (yield* Ref.getAndSet(focusRecheckPending, false)) {
+  // Wakeups are recorded before taking the lock, and the holder answers every one before it
+  // releases, so none is lost to a running check. Window focus fires on every alt-tab and right
+  // after visibilitychange: within the cooldown its checks coalesce into one trailing check.
+  const runForegroundChecks: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
+    let focusChecked = false;
+    while (true) {
+      if (yield* Ref.getAndSet(registrationCheckRequested, false)) {
         yield* checkRegistrations();
+        continue;
       }
-      yield* drainRegistrationChecks;
-    }),
-  );
-
-  // Window focus fires on every alt-tab and immediately after visibilitychange; skip it while
-  // another check is in flight, and coalesce focuses within the cooldown into one trailing check
-  // that a clean sweep in the meantime cancels, so a host linked meanwhile is still found.
-  const requestFocusedRegistrationCheck = foregroundCheckLock.withPermitsIfAvailable(1)(
-    Effect.gen(function* () {
-      const current = yield* SubscriptionRef.get(state);
-      const last = yield* Ref.get(lastRegistrationCheckAtMs);
-      const now = yield* Clock.currentTimeMillis;
-      const needsRetry = !current.listed || Option.isSome(current.error);
-      const cooldownElapsed =
-        Option.isNone(last) || now < last.value || now - last.value >= FOCUS_RECHECK_COOLDOWN_MS;
-      if (needsRetry || cooldownElapsed) {
-        yield* Ref.set(focusRecheckPending, false);
+      const sequence = yield* Ref.get(focusSequence);
+      if (sequence <= (yield* Ref.get(coveredFocusSequence))) {
+        return;
+      }
+      const remaining = yield* focusCooldownRemainingMs;
+      if (remaining === 0) {
+        // A focus check that could not list (offline, signed out, failed) waits for the next wakeup.
+        if (focusChecked) {
+          yield* Ref.set(coveredFocusSequence, sequence);
+          return;
+        }
+        focusChecked = true;
         yield* checkRegistrations();
-      } else if (!(yield* Ref.getAndSet(focusRecheckPending, true))) {
-        yield* Effect.sleep(FOCUS_RECHECK_COOLDOWN_MS - (now - last.value)).pipe(
-          Effect.andThen(runPendingFocusCheck),
+        continue;
+      }
+      if (!(yield* Ref.getAndSet(focusTrailingCheckScheduled, true))) {
+        yield* Effect.sleep(remaining).pipe(
+          Effect.andThen(Ref.set(focusTrailingCheckScheduled, false)),
+          Effect.andThen(Effect.suspend(() => requestForegroundChecks)),
           Effect.forkScoped,
         );
       }
-      yield* drainRegistrationChecks;
-    }),
-  );
+      return;
+    }
+  });
+  const requestForegroundChecks =
+    foregroundCheckLock.withPermitsIfAvailable(1)(runForegroundChecks);
 
   yield* connectivity.changes.pipe(
     Stream.changes,
@@ -468,9 +481,13 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
             yield* refresh.pipe(Effect.forkScoped);
           })
         : reason === "application-focused"
-          ? requestFocusedRegistrationCheck.pipe(Effect.forkScoped)
+          ? Ref.update(focusSequence, (current) => current + 1).pipe(
+              Effect.andThen(requestForegroundChecks.pipe(Effect.forkScoped)),
+            )
           : ConnectionWakeups.shouldRelistAccountAfterWakeup(reason)
-            ? requestRegistrationCheck.pipe(Effect.forkScoped)
+            ? Ref.set(registrationCheckRequested, true).pipe(
+                Effect.andThen(requestForegroundChecks.pipe(Effect.forkScoped)),
+              )
             : Effect.void,
     ),
     Effect.forkScoped,

@@ -689,4 +689,59 @@ describe("RelayEnvironmentDiscovery", () => {
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
   );
+
+  it.effect("rechecks a focus that arrived after a running check had already listed", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        for (const environment of environments) {
+          yield* Deferred.succeed(
+            requests.get(environment.environmentId)!,
+            status(environment, "online"),
+          );
+        }
+        yield* Effect.yieldNow;
+        yield* discovery.refresh;
+        expect(yield* Ref.get(harness.listCalls)).toBe(1);
+
+        const heldRequests = new Map<
+          string,
+          Deferred.Deferred<RelayEnvironmentStatusResponse, ManagedRelay.ManagedRelayClientError>
+        >();
+        for (const environment of environments) {
+          heldRequests.set(
+            environment.environmentId,
+            yield* Deferred.make<
+              RelayEnvironmentStatusResponse,
+              ManagedRelay.ManagedRelayClientError
+            >(),
+          );
+        }
+        yield* Ref.set(harness.statusRequests, heldRequests);
+        yield* harness.wake("application-active");
+        yield* Deferred.await(harness.secondListCall);
+        yield* Effect.yieldNow;
+
+        // The running check has listed and is waiting on statuses when the window is refocused.
+        yield* harness.wake("application-focused");
+        yield* Effect.yieldNow;
+        for (const environment of environments) {
+          yield* Deferred.succeed(
+            heldRequests.get(environment.environmentId)!,
+            status(environment, "online"),
+          );
+        }
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(yield* Ref.get(harness.listCalls)).toBe(2);
+
+        yield* TestClock.adjust("30 seconds");
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(yield* Ref.get(harness.listCalls)).toBe(3);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
 });
