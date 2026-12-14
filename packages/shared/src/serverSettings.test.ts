@@ -3,6 +3,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  resolvePromptSuggestionPreference,
   SecretProviderId,
   SecretProviderKind,
   ServerSettings,
@@ -69,11 +70,7 @@ describe("fallbackTextGenerationModelSelection", () => {
   });
 
   it("uses the current legacy native switch on the first source change", () => {
-    const { promptSuggestionPreference: _omit, ...legacyBase } = DEFAULT_SERVER_SETTINGS;
-    const legacy = {
-      ...legacyBase,
-      promptSuggestionsEnabled: true,
-    } as unknown as typeof DEFAULT_SERVER_SETTINGS;
+    const legacy = { ...DEFAULT_SERVER_SETTINGS, promptSuggestionsEnabled: true };
     const nativeDisabled = applyServerSettingsPatch(legacy, { promptSuggestionsEnabled: false });
     expect(nativeDisabled.promptSuggestionPreference).toBeUndefined();
     expect(
@@ -86,6 +83,31 @@ describe("fallbackTextGenerationModelSelection", () => {
         promptSuggestionPreference: { source: "text-generation", legacyModelEnabled: true },
       }).promptSuggestionPreference,
     ).toEqual({ enabled: true, source: "text-generation" });
+  });
+
+  it("preserves legacy promptSuggestionsEnabled=false and encodes null preference patches", () => {
+    expect(resolvePromptSuggestionPreference(DEFAULT_SERVER_SETTINGS, false)).toEqual({
+      enabled: true,
+      source: "native",
+    });
+
+    const legacyDisabled = decodeServerSettings({ promptSuggestionsEnabled: false });
+    const untouched = applyServerSettingsPatch(legacyDisabled, {});
+    expect(untouched.promptSuggestionsEnabled).toBe(false);
+    expect(untouched.promptSuggestionPreference).toBeUndefined();
+    expect(resolvePromptSuggestionPreference(untouched, false)).toEqual({
+      enabled: false,
+      source: "text-generation",
+    });
+
+    const cleared = applyServerSettingsPatch(
+      applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+        promptSuggestionPreference: { enabled: true, source: "text-generation" },
+      }),
+      { promptSuggestionPreference: null },
+    );
+    expect(cleared.promptSuggestionPreference).toBeUndefined();
+    expect(encodeServerSettings(cleared).promptSuggestionPreference).toBeUndefined();
   });
 
   it("uses Big Pickle when only OpenCode is enabled", () => {

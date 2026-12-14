@@ -2252,7 +2252,9 @@ function ComposerPromptEditorTiptapInner(
       (name) => composerSkillMeta(skills, name),
       (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
     );
-    if (replacements.length > 0) replaceSkillChips(editor, replacements);
+    if (replacements.length > 0) {
+      withoutSynchronousNodeViewFlush(editor, () => replaceSkillChips(editor, replacements));
+    }
   }, [editor, literalText, modelKeys, skills]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the mounted editor's visible text anchored while its DOM width changes

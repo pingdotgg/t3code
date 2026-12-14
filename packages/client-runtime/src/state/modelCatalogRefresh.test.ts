@@ -5,7 +5,7 @@ import {
   __resetModelCatalogRefreshCooldownForTests,
   MODEL_CATALOG_REFRESH_COOLDOWN_MS,
   refreshModelCatalogWithCooldown,
-} from "./ProviderModelPicker.logic";
+} from "./modelCatalogRefresh.ts";
 
 describe("refreshModelCatalogWithCooldown", () => {
   afterEach(() => {

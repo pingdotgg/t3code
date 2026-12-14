@@ -1471,6 +1471,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           instanceId: custom,
           model: "fast-flash",
         });
+        const cleared = yield* serverSettings.updateSettings({
+          promptSuggestionPreference: null,
+        });
+        assert.isUndefined(cleared.promptSuggestionPreference);
       }).pipe(Effect.provide(layerServerSettings())),
   );
 
@@ -3226,7 +3230,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }
       yield* fileSystem.writeFileString(
         serverConfig.settingsPath,
-        `{"projectSettingsFolded":false,"projectAgentBrowserAccessOverrides":{"${legacyProject}":false},"projectAutoPullOverrides":{"${scriptedProject}":true},"projectScriptOverrides":{"${legacyProject}":null}}`,
+        `{"projectAgentBrowserAccessOverrides":{"${legacyProject}":false},"projectAutoPullOverrides":{"${scriptedProject}":true},"projectScriptOverrides":{"${legacyProject}":null}}`,
       );
 
       const settings = yield* serverSettings.getSettings;
@@ -3367,7 +3371,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isTrue(settings.requireConnectDeviceApproval);
       assert.isFalse(settings.enablePreviewTunnel);
       assert.isFalse(settings.enableAgentBrowserAccess);
+      assert.isFalse(settings.enableAgentDeviceAccess);
+      assert.isFalse(settings.enableDeviceSupport);
+      assert.isFalse(settings.compactIdleThreads);
+      assert.equal(settings.idleCompaction, "off");
+      assert.isFalse(settings.autoResumeLimitedThreads);
       assert.isFalse(settings.promptSuggestionsEnabled);
+      assert.isFalse(settings.workflowsEnabled);
+      assert.isFalse(settings.mcpGatewayEnabled);
+      assert.isFalse(settings.botEnabled);
+      assert.isFalse(settings.botWatchdogSemanticInspection);
+      assert.isFalse(settings.botAutoTriageNewIssues);
       assert.equal(settings.defaultRuntimeMode, "approval-required");
       assert.deepEqual(settings.projectSettingsOverrides, {});
       const failure = yield* Effect.flip(

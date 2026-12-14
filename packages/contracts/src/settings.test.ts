@@ -26,6 +26,7 @@ import {
   requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
+  resolvePromptSuggestionPreference,
   resolveProviderInstanceEnabled,
   ServerSettings,
   ServerSettingsPatch,
@@ -191,7 +192,7 @@ describe("built-in preferences", () => {
       fastWorktreeCheckout: true,
       guestSharingEnabled: true,
       promptSuggestionsEnabled: true,
-      offeredSourceControlProviders: { gitlab: false },
+      offeredSourceControlProviders: {},
       enableAgentDeviceAccess: true,
       enableDeviceSupport: true,
       deviceOnboardingCompleted: false,
@@ -199,7 +200,7 @@ describe("built-in preferences", () => {
       easDeviceHosts: [],
       simlockDeviceHosts: [],
       simlockDeviceHostsEnabled: false,
-      projectSettingsFolded: true,
+      projectSettingsFolded: false,
       providerInstances: {},
       sourceControlHosts: {},
       daxiang: { clientId: "", clientSecret: "" },
@@ -216,11 +217,24 @@ describe("built-in preferences", () => {
       fastWorktreeCheckout: false,
       guestSharingEnabled: false,
       promptSuggestionsEnabled: false,
-      offeredSourceControlProviders: {},
+      offeredSourceControlProviders: { gitlab: true },
     };
     expect(
       decodeServerSettings(encodeServerSettings(decodeServerSettings(serverOverrides))),
     ).toMatchObject(serverOverrides);
+    expect(resolvePromptSuggestionPreference(DEFAULT_SERVER_SETTINGS, false)).toEqual({
+      enabled: true,
+      source: "native",
+    });
+    expect(
+      resolvePromptSuggestionPreference(
+        decodeServerSettings({ promptSuggestionsEnabled: false }),
+        false,
+      ),
+    ).toEqual({
+      enabled: false,
+      source: "text-generation",
+    });
   });
 });
 

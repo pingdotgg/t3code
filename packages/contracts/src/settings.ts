@@ -1801,7 +1801,7 @@ export const ServerSettings = Schema.Struct({
     keepUnknownOverrideKeys(ProjectSettingsOverrides),
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Fold once so restarts cannot undo later UI resets. */
-  projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Rename old default provider names once so users can choose them again. */
   providerDisplayNamesMigrated: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -1814,7 +1814,7 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(1)),
   ),
   enableAgentDeviceAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** Enabling the Device panel must not grant providers device control. */
+  /** Independent from `enableAgentDeviceAccess`: turning off agent access still blocks provider device control even when the Device panel is on. */
   enableDeviceSupport: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   deviceOnboardingCompleted: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   deviceHosts: SshDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
@@ -1863,9 +1863,7 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Claude and Codex predict the next prompt after completed turns. On unless stored false; see `ServerSettingsFullWire`. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  promptSuggestionPreference: PromptSuggestionPreference.pipe(
-    Schema.withDecodingDefault(Effect.succeed({ enabled: true, source: "native" as const })),
-  ),
+  promptSuggestionPreference: Schema.optionalKey(PromptSuggestionPreference),
   /** Beta: harnesses compact a thread's context beside the turn. Codex threads follow a change at their next turn. */
   backgroundCompactionEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -2044,7 +2042,7 @@ export const ServerSettings = Schema.Struct({
   issueProjectSources: IssueProjectSources.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Hosts the add and publish project pickers offer, by kind. An unset host is off, except the default one. */
   offeredSourceControlProviders: Schema.Record(Schema.String, Schema.Boolean).pipe(
-    Schema.withDecodingDefault(Effect.succeed({ gitlab: false })),
+    Schema.withDecodingDefault(Effect.succeed({})),
   ),
   // User-chosen ids preserve rows across edits; undecodable entries round-trip untouched.
   usageLimitSources: Schema.Record(UsageLimitSourceId, UsageLimitSourceConfig).pipe(
@@ -2093,11 +2091,11 @@ export const ServerSettings = Schema.Struct({
   ),
   botGlobalSupervision: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   botAutoRemediate: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** Tier-2 semantic stagnation inspection; off by default so it never spends a model call. */
+  /** Tier-2 semantic stagnation inspection; on by default, runs when a watched thread stalls and a lightweight model is configured. */
   botWatchdogSemanticInspection: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
-  /** Read-only pre-triage of newly assigned issues; off by default so it never watches a tracker. */
+  /** Read-only pre-triage of newly assigned issues; on by default once Bot and a tracker watermark are active. */
   botAutoTriageNewIssues: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   botCustomInstructions: Schema.String.check(Schema.isMaxLength(16000)).pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
@@ -2108,9 +2106,7 @@ export const ServerSettings = Schema.Struct({
 export type ServerSettings = typeof ServerSettings.Type;
 
 export function resolvePromptSuggestionPreference(
-  settings: Pick<ServerSettings, "promptSuggestionsEnabled"> & {
-    readonly promptSuggestionPreference?: PromptSuggestionPreference | undefined;
-  },
+  settings: Pick<ServerSettings, "promptSuggestionsEnabled" | "promptSuggestionPreference">,
   legacyModelEnabled: boolean,
 ): PromptSuggestionPreference {
   return (

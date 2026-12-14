@@ -3,8 +3,10 @@ import { pipe } from "effect/Function";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -983,24 +985,35 @@ function codexAppServerHelperKey(launch: CodexAppServerHelperLaunch): string {
   ]);
 }
 
+class CodexAppServerHelperKey implements Equal.Equal {
+  readonly key: string;
+  readonly launch: CodexAppServerHelperLaunch;
+
+  constructor(launch: CodexAppServerHelperLaunch) {
+    this.launch = launch;
+    this.key = codexAppServerHelperKey(launch);
+  }
+
+  [Equal.symbol](that: unknown): boolean {
+    return that instanceof CodexAppServerHelperKey && that.key === this.key;
+  }
+
+  [Hash.symbol](): number {
+    return Hash.string(this.key);
+  }
+}
+
 /** Reuses one app-server per launch identity; each read runs on the warm process. */
 export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(function* () {
-  const launchesByKey = new Map<string, CodexAppServerHelperLaunch>();
   const helpers = yield* RcMap.make({
-    lookup: (key: string) => {
-      const launch = launchesByKey.get(key);
-      if (launch === undefined) {
-        return Effect.die(new Error(`Missing Codex app-server launch spec for key: ${key}`));
-      }
-      return withCodexAppServerClient({ ...launch, cwd: process.cwd() }).pipe(
+    lookup: (key: CodexAppServerHelperKey) =>
+      withCodexAppServerClient({ ...key.launch, cwd: process.cwd() }).pipe(
         Effect.map(({ client }) => client),
-      );
-    },
+      ),
     idleTimeToLive: CODEX_SKILLS_HELPER_IDLE_TTL,
   });
   const invalidateAll = Effect.gen(function* () {
     const keys = Array.from(yield* RcMap.keys(helpers));
-    launchesByKey.clear();
     yield* Effect.forEach(keys, (key) => RcMap.invalidate(helpers, key), { discard: true });
   });
   const withClient = Effect.fn("CodexAppServerHelper.withClient")(function* <A, E>(
@@ -1018,15 +1031,11 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
       ...(input.launchArgs !== undefined ? { launchArgs: input.launchArgs } : {}),
       environment: providerProbeEnvironment(input.environment ?? process.env),
     };
-    const launchKey = codexAppServerHelperKey(launch);
-    launchesByKey.set(launchKey, launch);
+    const launchKey = new CodexAppServerHelperKey(launch);
     // Retire helpers for a previous binary, home, credentials, or launch options.
-    const activeKeys = new Set(Array.from(yield* RcMap.keys(helpers)));
-    const stale = [...activeKeys].filter((key) => key !== launchKey);
-    for (const key of launchesByKey.keys()) {
-      if (key !== launchKey && !activeKeys.has(key)) launchesByKey.delete(key);
-    }
-    for (const key of stale) launchesByKey.delete(key);
+    const stale = Array.from(yield* RcMap.keys(helpers)).filter(
+      (key) => !Equal.equals(key, launchKey),
+    );
     yield* Effect.forEach(stale, (key) => RcMap.invalidate(helpers, key), { discard: true });
     return yield* RcMap.get(helpers, launchKey).pipe(
       Effect.flatMap(use),

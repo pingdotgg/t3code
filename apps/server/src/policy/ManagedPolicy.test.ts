@@ -137,11 +137,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       promptSuggestionsEnabled: { value: false, locked: true },
     });
     if (policy._tag !== "Valid") throw new Error(policy.reason);
-    const { promptSuggestionPreference: _ignored, ...rest } = DEFAULT_SERVER_SETTINGS;
-    const legacy = {
-      ...rest,
-      promptSuggestionsEnabled: true,
-    } as unknown as typeof DEFAULT_SERVER_SETTINGS;
+    const legacy = { ...DEFAULT_SERVER_SETTINGS, promptSuggestionsEnabled: true };
 
     for (const legacyModelEnabled of [false, true]) {
       const patch = {

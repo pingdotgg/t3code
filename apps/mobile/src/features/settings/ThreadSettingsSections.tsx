@@ -186,17 +186,6 @@ export function WorkingSectionRow(props: { readonly disabled?: boolean }) {
   );
 }
 
-export function WorkingSectionSettings(props?: { readonly title?: string | null }) {
-  const gt = useGT();
-  const title = props?.title === undefined ? gt`Sidebar` : props.title;
-
-  return (
-    <SettingsSection title={title ?? undefined}>
-      <WorkingSectionRow />
-    </SettingsSection>
-  );
-}
-
 export function NewThreadSettingsSection() {
   const t = useUiTranslation();
   const gt = useGT();

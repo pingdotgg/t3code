@@ -229,7 +229,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     };
     const hide: SharedTooltipApi["hide"] = (anchor) => {
       if (safePolygon.current?.anchor === anchor) stopSafePolygon();
-      if (pending.current?.anchor === anchor) {
+      if (pending.current?.anchor === anchor || pendingImmediateOpen.current?.anchor === anchor) {
         clearTimer();
         return;
       }
@@ -256,7 +256,8 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         }
         const active = current.current;
         const isOwnActive = active?.anchor === anchor && active.open;
-        const isOwnPending = pending.current?.anchor === anchor;
+        const isOwnPending =
+          pending.current?.anchor === anchor || pendingImmediateOpen.current?.anchor === anchor;
         if (isOwnActive && popupRef.current) {
           // A sidebar badge can move when the pointer enters its popup and the row loses hover.
           active.positionAnchor?.freeze();
@@ -317,6 +318,9 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         if (pending.current?.anchor === anchor) {
           pending.current = { ...pending.current, ...content };
         }
+        if (pendingImmediateOpen.current?.anchor === anchor) {
+          pendingImmediateOpen.current = { ...pendingImmediateOpen.current, ...content };
+        }
         const active = current.current;
         if (!active || active.anchor !== anchor) return;
         if (
@@ -352,7 +356,9 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         hovered.current.delete(anchor);
         if (safePolygon.current?.anchor === anchor) stopSafePolygon();
         else if (safePolygon.current?.pending === anchor) safePolygon.current.pending = null;
-        if (pending.current?.anchor === anchor) clearTimer();
+        if (pending.current?.anchor === anchor || pendingImmediateOpen.current?.anchor === anchor) {
+          clearTimer();
+        }
         if (current.current?.anchor === anchor && current.current.open) {
           current.current.positionAnchor?.freeze();
           commit({ ...current.current, open: false });
@@ -371,6 +377,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     const next = pendingImmediateOpen.current;
     if (!next || state === null || state.open || state.anchor !== next.anchor) return;
     pendingImmediateOpen.current = null;
+    if (!next.anchor.isConnected) return;
     current.current = next;
     setState(next);
   }, [state]);

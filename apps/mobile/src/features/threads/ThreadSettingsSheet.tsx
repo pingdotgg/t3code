@@ -142,6 +142,7 @@ import {
   formatProviderHeaderUsageAccessibility,
 } from "./ProviderHeaderUsageBadge";
 import type { ProviderUsageSummary } from "@t3tools/shared/usageLimits";
+import { refreshModelCatalogWithCooldown } from "@t3tools/client-runtime/state/model-catalog-refresh";
 import { refreshEnvironmentLimits } from "../usage/usageLimitsRefresh";
 import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import type { MessageResolver } from "../../i18n/messages";
@@ -1254,7 +1255,9 @@ function ThreadSettingsMainContent(props: {
     }
     // An older server drops the field and probes every provider.
     if (config?.environment.capabilities.modelCatalogRefresh !== true) return;
-    void refreshProvidersCommand({ environmentId, input: { modelCatalogOnly: true } });
+    void refreshModelCatalogWithCooldown(environmentId, () =>
+      refreshProvidersCommand({ environmentId, input: { modelCatalogOnly: true } }),
+    );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server for newly released models when the model list opens
   useEffect(() => {

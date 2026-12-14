@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
@@ -239,5 +239,46 @@ it("restoring focus from a closing layer opens a shared tooltip without flushSyn
     expect(errors.filter((message) => message.includes("flushSync"))).toEqual([]);
   } finally {
     spy.mockRestore();
+  }
+});
+
+it("does not leave an orphan tooltip when a trigger blurs or unmounts right after its first immediate show", async () => {
+  function ImmediateFocusThenCancel({ mode }: { mode: "blur" | "unmount" }) {
+    const [showTrigger, setShowTrigger] = useState(true);
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    return (
+      <SharedTooltipProvider>
+        <div className="p-8 flex gap-2">
+          {showTrigger ? (
+            <SharedTooltipTrigger
+              label="Orphan tooltip"
+              render={<button ref={triggerRef} type="button" />}
+            >
+              Trigger
+            </SharedTooltipTrigger>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => {
+              triggerRef.current?.focus();
+              if (mode === "blur") triggerRef.current?.blur();
+              else setShowTrigger(false);
+            }}
+          >
+            Run
+          </button>
+        </div>
+      </SharedTooltipProvider>
+    );
+  }
+
+  for (const mode of ["blur", "unmount"] as const) {
+    await using screen = await render(<ImmediateFocusThenCancel mode={mode} />);
+    const run = screen.getByRole("button", { name: "Run" });
+    // Tab to Run and press Enter so :focus-visible is active when triggerRef.focus() runs.
+    await userEvent.keyboard("{Tab}{Tab}");
+    await expect.element(run).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Orphan tooltip")).not.toBeInTheDocument();
   }
 });

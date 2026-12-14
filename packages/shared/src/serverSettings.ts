@@ -17,7 +17,6 @@ import {
   type SettingsModelSelection as ModelSelection,
   type ProjectId,
   type ProjectScopedServerSettingKey,
-  type PromptSuggestionPreference,
   ProjectSettingsOverrides,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -751,7 +750,7 @@ export function applyServerSettingsPatch(
   } else if (updateDelegationProfile?.type === "remove") {
     delegationProfiles.delete(updateDelegationProfile.id);
   }
-  let nextPreference: PromptSuggestionPreference | undefined = previousPreference;
+  let nextPreference = previousPreference;
   if (promptSuggestionPreference === null) {
     nextPreference = undefined;
   } else if (promptSuggestionPreference !== undefined) {
@@ -977,7 +976,7 @@ export function applyServerSettingsPatch(
       nativeSubagentDefaultsPatch ?? {},
     ),
     delegationProfiles: [...delegationProfiles.values()],
-  } as ServerSettings;
+  };
   const nextWithReplacements = removeProjectMcpServer
     ? setProjectMcpServer(
         updated,

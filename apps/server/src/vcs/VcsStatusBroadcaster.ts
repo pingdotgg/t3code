@@ -496,7 +496,21 @@ export const make = Effect.gen(function* () {
     }
     return cache;
   };
-  const trimCachedStatuses = Ref.update(cacheRef, (cache) => evictExcessStatuses(new Map(cache)));
+  const pruneExpiredDetailedSubscriberTimestamps = (nowMs: number) => {
+    for (const [candidate, endedAt] of lastDetailedSubscriberEndedAt) {
+      if (nowMs - endedAt >= DETAILED_SUBSCRIBER_RECONNECT_GRACE_MS) {
+        lastDetailedSubscriberEndedAt.delete(candidate);
+      }
+    }
+  };
+  const trimCachedStatuses = Clock.currentTimeMillis.pipe(
+    Effect.flatMap((nowMs) =>
+      Ref.update(cacheRef, (cache) => {
+        pruneExpiredDetailedSubscriberTimestamps(nowMs);
+        return evictExcessStatuses(new Map(cache));
+      }),
+    ),
+  );
   const retainCachedStatus = (
     cache: ReadonlyMap<string, CachedVcsStatus>,
     cwd: string,
@@ -1562,15 +1576,21 @@ export const make = Effect.gen(function* () {
           () =>
             Clock.currentTimeMillis.pipe(
               Effect.tap((nowMs) =>
-                Effect.sync(() => {
-                  const remaining = (detailedSubscribers.get(cwd) ?? 1) - 1;
-                  if (remaining === 0) {
-                    detailedSubscribers.delete(cwd);
-                    lastDetailedSubscriberEndedAt.set(cwd, nowMs);
-                  } else {
-                    detailedSubscribers.set(cwd, remaining);
-                  }
-                }),
+                Ref.get(cacheRef).pipe(
+                  Effect.tap((cache) =>
+                    Effect.sync(() => {
+                      const remaining = (detailedSubscribers.get(cwd) ?? 1) - 1;
+                      if (remaining === 0) {
+                        detailedSubscribers.delete(cwd);
+                        if (cache.has(cwd)) {
+                          lastDetailedSubscriberEndedAt.set(cwd, nowMs);
+                        }
+                      } else {
+                        detailedSubscribers.set(cwd, remaining);
+                      }
+                    }),
+                  ),
+                ),
               ),
               Effect.andThen(trimCachedStatuses),
             ),

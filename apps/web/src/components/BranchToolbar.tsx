@@ -607,7 +607,8 @@ function useLabelsOverflow(): readonly [
     if (!previousRects) return;
     pendingPreviousRectsRef.current = null;
     animateLabelWidths(previousRects, labelAnimationsRef.current);
-  });
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- only animate when overflows commits a compact-mode transition
+  }, [overflows]);
 
   const attach = (current: HTMLDivElement | null) => {
     if (!current) return;
@@ -700,6 +701,8 @@ function useLabelsOverflow(): readonly [
       mutations.disconnect();
       document.fonts.removeEventListener("loadingdone", measure);
       for (const animation of labelAnimations.values()) animation.cancel();
+      labelAnimations.clear();
+      pendingPreviousRectsRef.current = null;
     };
   };
 

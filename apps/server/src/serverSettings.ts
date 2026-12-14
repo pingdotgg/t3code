@@ -979,7 +979,6 @@ function decodeSettingsFile(
       : // The file may hold choices we can no longer read, so opt-in behaviour stays off.
         {
           ...managed.defaults,
-          projectSettingsFolded: false,
           continueThreadsAfterServerUpdate: false,
           usageHistoryRetentionDays: "unlimited",
           storageCleanup: {
@@ -996,10 +995,20 @@ function decodeSettingsFile(
           requireConnectDeviceApproval: true,
           enablePreviewTunnel: false,
           enableAgentBrowserAccess: false,
+          enableAgentDeviceAccess: false,
+          enableDeviceSupport: false,
           defaultRuntimeMode: "approval-required",
           sidebarAutoSettleAfterDays: null,
           sidebarAutoSettleOnMerge: false,
+          compactIdleThreads: false,
+          idleCompaction: "off",
+          autoResumeLimitedThreads: false,
           promptSuggestionsEnabled: false,
+          workflowsEnabled: false,
+          mcpGatewayEnabled: false,
+          botEnabled: false,
+          botWatchdogSemanticInspection: false,
+          botAutoTriageNewIssues: false,
         };
   return {
     settings,
@@ -1189,7 +1198,6 @@ const ATOMIC_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "zenCookieAutoSync",
   "automaticGitFetchInterval",
   "providerHealthRefreshInterval",
-  "promptSuggestionPreference",
   "defaultModelSelection",
   "sourceControlWriterModelSelection",
   "reviewGuideModelSelection",

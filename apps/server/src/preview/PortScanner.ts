@@ -1069,48 +1069,61 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
       }
       if (!(yield* hasPossibleAgents)) return false;
 
-      const scanDeferred = yield* Deferred.make<Option.Option<ReadonlySet<ThreadId>>>();
-      activeAgentServerScan = scanDeferred;
-      const result = yield* scanSemaphore
-        .withPermits(1)(
-          Effect.gen(function* () {
-            if (!(yield* hasPossibleAgents)) return emptyThreadSet;
-            const state = yield* Ref.get(stateRef);
-            const terminalOwners = terminalOwnersOf(state);
-            const resolveOwners = (pids: ReadonlyArray<number>) =>
-              withAgentOwners(terminalOwners, pids);
-            // Re-read ownership even while retained: a PID reused between polls must not pin a session.
-            yield* clearOwnerCaches;
-            // Inspect per-PID owners before presentation port deduplication so two listeners sharing
-            // a port (e.g. IPv4 vs IPv6 or an unowned sibling) never mask a live agent server.
-            const { owners } = yield* scanUnixListeners(resolveOwners);
-            const liveThreads = new Set<ThreadId>();
-            for (const owner of owners.values()) {
-              if (owner.terminal === null && owner.agent != null) {
-                liveThreads.add(owner.agent.threadId);
-              }
-            }
-            return liveThreads;
-          }).pipe(
+      const outcome = yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          if (activeAgentServerScan !== null) {
+            return { _tag: "join" as const, deferred: activeAgentServerScan };
+          }
+          const scanDeferred = Deferred.makeUnsafe<Option.Option<ReadonlySet<ThreadId>>>();
+          activeAgentServerScan = scanDeferred;
+          const result = yield* restore(
+            scanSemaphore.withPermits(1)(
+              Effect.gen(function* () {
+                if (!(yield* hasPossibleAgents)) return emptyThreadSet;
+                const state = yield* Ref.get(stateRef);
+                const terminalOwners = terminalOwnersOf(state);
+                const resolveOwners = (pids: ReadonlyArray<number>) =>
+                  withAgentOwners(terminalOwners, pids);
+                // Re-read ownership even while retained: a PID reused between polls must not pin a session.
+                yield* clearOwnerCaches;
+                // Inspect per-PID owners before presentation port deduplication so two listeners sharing
+                // a port (e.g. IPv4 vs IPv6 or an unowned sibling) never mask a live agent server.
+                const { owners } = yield* scanUnixListeners(resolveOwners);
+                const liveThreads = new Set<ThreadId>();
+                for (const owner of owners.values()) {
+                  if (owner.terminal === null && owner.agent != null) {
+                    liveThreads.add(owner.agent.threadId);
+                  }
+                }
+                return liveThreads;
+              }).pipe(
+                Effect.ensuring(
+                  Effect.gen(function* () {
+                    // Unretained caches are not polled, so leave nothing for the next check to trust.
+                    if ((yield* Ref.get(stateRef)).retainCount !== 0) return;
+                    yield* clearOwnerCaches;
+                  }),
+                ),
+              ),
+            ),
+          ).pipe(
+            Effect.tap((liveThreads) => Deferred.succeed(scanDeferred, Option.some(liveThreads))),
             Effect.ensuring(
               Effect.gen(function* () {
-                // Unretained caches are not polled, so leave nothing for the next check to trust.
-                if ((yield* Ref.get(stateRef)).retainCount !== 0) return;
-                yield* clearOwnerCaches;
+                if (activeAgentServerScan === scanDeferred) activeAgentServerScan = null;
+                yield* Deferred.succeed(scanDeferred, Option.none());
               }),
             ),
-          ),
-        )
-        .pipe(
-          Effect.tap((liveThreads) => Deferred.succeed(scanDeferred, Option.some(liveThreads))),
-          Effect.ensuring(
-            Effect.gen(function* () {
-              if (activeAgentServerScan === scanDeferred) activeAgentServerScan = null;
-              yield* Deferred.succeed(scanDeferred, Option.none());
-            }),
-          ),
-        );
-      return hasMatchingAgentThread(result, threadIds);
+          );
+          return { _tag: "done" as const, result };
+        }),
+      );
+      if (outcome._tag === "join") {
+        const shared = yield* Deferred.await(outcome.deferred);
+        if (Option.isSome(shared)) return hasMatchingAgentThread(shared.value, threadIds);
+        continue;
+      }
+      return hasMatchingAgentThread(outcome.result, threadIds);
     }
   });
   const scanSnapshot = (configuredUrls: ReadonlyArray<string>) =>

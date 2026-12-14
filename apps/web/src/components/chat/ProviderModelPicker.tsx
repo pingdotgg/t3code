@@ -7,6 +7,7 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
+import { refreshModelCatalogWithCooldown } from "@t3tools/client-runtime/state/model-catalog-refresh";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { useGT, plural, part } from "gt-react";
 import {
@@ -24,10 +25,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
-import {
-  refreshModelCatalogWithCooldown,
-  retainedModelWhileProviderLocked,
-} from "./ProviderModelPicker.logic";
+import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderWeeklyUsage } from "./ProviderWeeklyUsage";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";

@@ -1490,3 +1490,56 @@ effectIt.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+
+effectIt.effect(
+  "unblocks single-flight waiters and future scans when an in-flight hasAgentServerForThreads fiber is interrupted",
+  () => {
+    const targetThread = ThreadId.make("interrupted-scan-thread");
+    const firstScanStarted = Deferred.makeUnsafe<void>();
+    const neverFinishFirstScan = Deferred.makeUnsafe<void>();
+    let lsofRuns = 0;
+    const layer = layerScanner().pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.gen(function* () {
+                if (input.command === "lsof") {
+                  lsofRuns += 1;
+                  if (lsofRuns === 1) {
+                    yield* Deferred.succeed(firstScanStarted, undefined);
+                    yield* Deferred.await(neverFinishFirstScan);
+                  }
+                  return processOutput("p5501\ncnode\nn127.0.0.1:43200\n");
+                }
+                return processOutput(
+                  `  5501 1 5501 node dev.js ${PortScanner.AGENT_THREAD_ENV}=${targetThread} T3CODE_RESOURCE_OWNER=scanner-state\n`,
+                );
+              }),
+          }),
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          Layer.succeed(HostProcess.Environment, {}),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      const first = yield* scanner
+        .hasAgentServerForThreads(new Set([targetThread]))
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(firstScanStarted);
+
+      const waiter = yield* scanner
+        .hasAgentServerForThreads(new Set([targetThread]))
+        .pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+
+      yield* Fiber.interrupt(first);
+      expect(yield* Fiber.join(waiter)).toBe(true);
+      expect(yield* scanner.hasAgentServerForThreads(new Set([targetThread]))).toBe(true);
+    }).pipe(Effect.provide(layer));
+  },
+);

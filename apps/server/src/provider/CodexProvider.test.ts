@@ -438,6 +438,37 @@ it.effect(
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
 );
 
+it.effect("handles concurrent invalidateAll and withClient calls without missing-key defects", () =>
+  Effect.gen(function* () {
+    const { spawner } = makeFakeCodexAppServers();
+    const providerScope = yield* Scope.make();
+    const helper = yield* makeCodexAppServerHelper().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Scope.provide(providerScope),
+    );
+
+    const input = {
+      binaryPath: "codex",
+      homePath: "/home-concurrent",
+      environment: { OPENAI_API_KEY: "secret-key", PATH: "/usr/bin" },
+    };
+
+    const results = yield* Effect.all(
+      [
+        helper.withClient(input, (client) => client.request("skills/list", { cwds: ["/a"] })),
+        helper.invalidateAll,
+        helper.withClient(input, (client) => client.request("skills/list", { cwds: ["/b"] })),
+        helper.invalidateAll,
+        helper.withClient(input, (client) => client.request("skills/list", { cwds: ["/c"] })),
+      ],
+      { concurrency: "unbounded" },
+    );
+
+    assert.strictEqual(results.length, 5);
+    yield* Scope.close(providerScope, Exit.void);
+  }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+);
+
 it.effect("closing the provider stops a probed Codex during or after the probe", () =>
   Effect.gen(function* () {
     const { helpers, spawner, startupWork } = makeFakeCodexAppServers();

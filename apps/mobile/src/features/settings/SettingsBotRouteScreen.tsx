@@ -701,7 +701,7 @@ export function SettingsBotRouteScreen({
                 label={gt`Semantic stall inspection`}
                 subtitle={managedSubtitle(
                   "botWatchdogSemanticInspection",
-                  gt`Occasionally ask a lightweight text model whether a watched thread that stopped advancing is semantically stuck. Off by default.`,
+                  gt`Occasionally ask a lightweight text model whether a watched thread that stopped advancing is semantically stuck.`,
                 )}
                 value={optimisticValue(
                   "botWatchdogSemanticInspection",
