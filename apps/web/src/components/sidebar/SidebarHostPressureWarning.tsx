@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
 import {
   canHideHostPressureUntilClear,
   type HostPressureHide,
@@ -300,8 +299,7 @@ function HostPressureAgentRow(props: {
   const canMove =
     useAtomValue(canMoveThreadsAtom(props.environmentId)) &&
     thread !== null &&
-    threadCanStartHandoff(thread.handoff) &&
-    !threadRuntimeIsActive(thread.runtime);
+    threadCanMoveNow(thread);
   const name =
     thread?.title ??
     (threadId === null ? gt`${{ agent: props.agent.agent }} (shared)` : props.agent.agent);

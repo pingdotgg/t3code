@@ -20,6 +20,7 @@ import {
   type LinkedThreadView,
 } from "../linkedThread.ts";
 import { request, subscribe } from "../rpc/client.ts";
+import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -239,6 +240,14 @@ export const threadAwaitsAdoption = (thread: {
 /** A thread can start a move unless one is waiting, under way or done. */
 export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>
   handoff == null || handoff.state === "failed";
+
+/** Whether a move the user starts now would be accepted: no move under way and no run open. */
+export const threadCanMoveNow = (
+  thread: Pick<EnvironmentThreadShell, "handoff" | "runtime" | "source">,
+): boolean =>
+  threadCanStartHandoff(thread.handoff) &&
+  !threadRuntimeIsActive(thread.runtime) &&
+  thread.source.handoffBlocked !== true;
 
 /**
  * The machine a move starts on before the user picks: `preferred` while it can take the thread,

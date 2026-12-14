@@ -8,8 +8,7 @@ import {
   macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
@@ -449,10 +448,7 @@ function HostPressureAgentRow(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const collapseWarning = use(CollapseWarning);
   const canMove =
-    useCanMoveThreads(props.environmentId) &&
-    thread !== null &&
-    threadCanStartHandoff(thread.handoff) &&
-    !threadRuntimeIsActive(thread.runtime);
+    useCanMoveThreads(props.environmentId) && thread !== null && threadCanMoveNow(thread);
   const name =
     thread?.title ??
     (threadId === null ? m(msg`${{ agent: props.agent.agent }} (shared)`) : props.agent.agent);

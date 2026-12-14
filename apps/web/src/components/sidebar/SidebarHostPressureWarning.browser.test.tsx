@@ -117,7 +117,7 @@ describe("SidebarHostPressureWarning", () => {
 
   it("offers to move an idle heavy thread to another machine", async () => {
     using _shell = { [Symbol.dispose]: () => (state.shell = null) };
-    state.shell = { title: "Big build", handoff: null, runtime: null };
+    state.shell = { title: "Big build", handoff: null, runtime: null, source: {} };
     setup({ cups: { memory: "severe" } });
     await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
     await screen.getByRole("button", { name: "cups is low on memory" }).click();
@@ -128,9 +128,14 @@ describe("SidebarHostPressureWarning", () => {
     });
   });
 
-  it("does not offer Move while the thread waits on the user, which the server refuses", async () => {
+  it("does not offer Move while a follow-up is held after Stop, which the server refuses", async () => {
     using _shell = { [Symbol.dispose]: () => (state.shell = null) };
-    state.shell = { title: "Big build", handoff: null, runtime: { status: "waiting" } };
+    state.shell = {
+      title: "Big build",
+      handoff: null,
+      runtime: { status: "interrupted" },
+      source: { handoffBlocked: true },
+    };
     setup({ cups: { memory: "severe" } });
     await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
     await screen.getByRole("button", { name: "cups is low on memory" }).click();
