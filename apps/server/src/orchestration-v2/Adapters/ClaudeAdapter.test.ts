@@ -4424,6 +4424,18 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
 
   it.effect("keeps a plain MCP tool row on ui:// read failure, forged app output, or timeout", () =>
     Effect.gen(function* () {
+      // A closeWidget result has nothing to draw, so its app is never read or mounted.
+      const closing = yield* Effect.scoped(
+        runMcpAppTurn(undefined, undefined, {
+          content: '{"rows":[]}',
+          _meta: { "openai/closeWidget": true },
+        }),
+      );
+      assert.isUndefined(mcpAppFromToolItem(closing.item));
+      assert.isFalse(
+        closing.mcpRequests.some((r) => typeof r === "object" && r !== null && "uri" in r),
+      );
+
       const failed = yield* Effect.scoped(
         runMcpAppTurn({
           readMcpResource: () => Effect.fail(claudeRunnerError("readMcpResource", "unavailable")),

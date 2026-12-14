@@ -175,6 +175,7 @@ import {
   MCP_APP_MIME_TYPE,
   MCP_APP_OUTPUT_KEY,
   MCP_APP_RESOURCE_SCHEME,
+  mcpToolResultClosesApp,
 } from "@t3tools/shared/mcpApp";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import {
@@ -6752,7 +6753,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (payload.item.type === "mcpToolCall" || payload.item.type === "dynamicToolCall") {
               const item = payload.item;
               const appResourceUri = codexMcpAppResourceUri(item);
-              if (appResourceUri !== undefined && item.type === "mcpToolCall") {
+              if (
+                appResourceUri !== undefined &&
+                item.type === "mcpToolCall" &&
+                !mcpToolResultClosesApp(item.result)
+              ) {
                 yield* captureMcpApp(context, payload.turnId, item, appResourceUri).pipe(
                   Effect.uninterruptible,
                 );
