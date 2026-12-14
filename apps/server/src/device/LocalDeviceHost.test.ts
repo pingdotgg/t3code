@@ -261,6 +261,32 @@ describe("AgentDevice startup", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  // agent-device 0.22 exits 1 when a folder above its state directory is group-writable
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "closes folders a 002 umask left group-writable before the daemon starts",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        let folders: ReadonlyArray<string> = [];
+        const writable: Array<number> = [];
+        const { host, baseDir, stateDir } = yield* agentFixture((stateDir) =>
+          Effect.gen(function* () {
+            for (const dir of folders) writable.push((yield* fs.stat(dir)).mode & 0o022);
+            yield* fs.writeFileString(
+              `${stateDir}/daemon.json`,
+              JSON.stringify({ httpPort: 12345, token: "test-token" }),
+            );
+            return processOutput(0);
+          }).pipe(Effect.orDie),
+        );
+        folders = [baseDir, path.dirname(stateDir)];
+        yield* Effect.forEach(folders, (dir) => fs.chmod(dir, 0o775));
+        yield* host.ensureAgentReady(() => Effect.void);
+        expect(writable).toEqual([0, 0]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("starts the hub requiring a session token and keeps the one it prints", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

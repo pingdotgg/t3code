@@ -613,6 +613,16 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   > {
     const stateDir = agentDeviceStateDir(path, config.stateDir);
     yield* fs.makeDirectory(stateDir, { recursive: true }).pipe(Effect.ignore);
+    // agent-device refuses a state directory below one that group or others can write. A 002
+    // umask, the default for Linux accounts with their own group, creates ours that way.
+    for (const dir of [config.baseDir, config.stateDir, path.dirname(stateDir)]) {
+      yield* fs.stat(dir).pipe(
+        Effect.flatMap((info) =>
+          info.mode & 0o022 ? fs.chmod(dir, info.mode & 0o7755) : Effect.void,
+        ),
+        Effect.ignore,
+      );
+    }
     const existing = yield* readDaemonFile().pipe(Effect.option);
     const daemonEnvironment: NodeJS.ProcessEnv = {
       ...(yield* currentHostEnvironment),
