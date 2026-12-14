@@ -711,7 +711,7 @@ export function PullRequestFiltersMenu({
         ) : null}
         <MenuSeparator />
         <PullRequestFilterRadioSubmenu
-          label={gt({ context: "pull request filter" })`Project`}
+          label={gt`Project folder`}
           value={projectValue}
           options={projectOptions}
           onChange={(next) => {

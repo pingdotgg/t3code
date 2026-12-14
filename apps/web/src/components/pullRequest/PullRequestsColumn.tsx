@@ -191,12 +191,19 @@ export function PullRequestsColumn({
       <WorkspacePageHeader
         electron={isElectron}
         reserveNativeControls={!rightPanelOpen}
-        className="relative bg-background"
+        className="@container/top-bar relative bg-background"
       >
         {titlebarControls}
         {condensed ? (
-          <WorkspaceBreadcrumb ariaLabel={gt`Pull request scope`} className="overflow-hidden">
-            <ScopeCrumbs page="pull-requests" pageClassName={cn(searchExpanded && "sr-only")} />
+          <WorkspaceBreadcrumb
+            ariaLabel={gt`Pull request scope`}
+            className="overflow-clip [overflow-clip-margin:6px]"
+          >
+            <ScopeCrumbs
+              page="pull-requests"
+              pageClassName={cn(searchExpanded && "sr-only")}
+              yieldsScope
+            />
             {searchExpanded ? null : <WorkspaceBreadcrumbSeparator />}
             <WorkspaceBreadcrumbItem className="shrink gap-1.5">
               <PullRequestCompactFilterMenu
@@ -211,6 +218,7 @@ export function PullRequestsColumn({
                 value={involvement}
                 options={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
                 onChange={onInvolvement}
+                className="@max-sm/top-bar:hidden"
               />
               {hostMenuOptions.length > 2 ? (
                 <PullRequestCompactFilterMenu
@@ -249,9 +257,12 @@ export function PullRequestsColumn({
 
       <div
         ref={scrollRef}
-        className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto"
+        tabIndex={-1}
+        data-workspace-focus-default
+        className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none!"
       >
         <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
+          <div ref={markerRef} aria-hidden className="-mb-4 h-px w-full" />
           <PageSidebar>
             <PageSidebarSection>
               <div ref={inFlowSearchRef}>{searchInput}</div>

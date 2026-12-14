@@ -11,7 +11,6 @@ import {
   moveThreadContextDrag as moveThreadContextDragGhost,
 } from "./chat/threadContextDrag";
 import { startFirstCheckout } from "../moorage/products/firstStart";
-import { notCheckedOutTitle } from "../moorage/products/NotCheckedOut";
 import { inScope, useProjectScope } from "../moorage/products/scope";
 import { groupsInScope, narrowSidebarScope, WHOLE_SIDEBAR } from "../moorage/products/sidebarScope";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
@@ -3754,8 +3753,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     <T>Add project</T>
                   </button>
                 </>
-              ) : moorageScope !== null && moorageScope.checkouts.length === 0 ? (
-                <span>{notCheckedOutTitle(moorageScope)}</span>
               ) : scopedProjectGroups.length > 0 ? (
                 <>
                   <span>

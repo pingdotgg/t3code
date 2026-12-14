@@ -13,7 +13,7 @@ import { statusOf, type GoalStatus } from "./goal";
 
 const ICON: Record<GoalStatus, { readonly icon: LucideIcon; readonly tone: string }> = {
   "on-track": { icon: CircleCheckIcon, tone: "text-success-foreground" },
-  slipping: { icon: TriangleAlertIcon, tone: "text-warning-foreground" },
+  slipping: { icon: TriangleAlertIcon, tone: "text-destructive-foreground" },
   "off-track": { icon: CircleAlertIcon, tone: "text-destructive-foreground" },
   "not-measured": { icon: CircleDashedIcon, tone: "text-muted-foreground" },
 };
