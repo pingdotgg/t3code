@@ -417,15 +417,15 @@ export class OrchestratorSteerBlockedByQuestionError extends Schema.TaggedError<
 
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 
-const isReleaseReadWrapper = Schema.is(
+const isPreparedRunReadWrapper = Schema.is(
   Schema.Union([CommandReceiptStoreReadError, PersistenceSqlError, ProjectionStoreReadError]),
 );
 
-// Reads also wrap decode errors. Only a failed SQL request should hold up release for retry.
-export function isPreparedRunReleaseReadError(error: unknown) {
+// Receipt and projection reads also wrap decode errors. Only SQL failures warrant a retry.
+export function isPreparedRunSqlReadError(error: unknown) {
   if (!isOrchestratorDispatchError(error) && !isOrchestratorProjectionError(error)) return false;
   let cause = error.cause;
-  while (isReleaseReadWrapper(cause)) cause = cause.cause;
+  while (isPreparedRunReadWrapper(cause)) cause = cause.cause;
   return SqlError.isSqlError(cause);
 }
 
@@ -18883,7 +18883,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // A recorded rejection would block retries after setup finishes, storage recovers,
           // modes change or the user answers an open question.
           if (
-            (command.type === "prepared-run.release" && isPreparedRunReleaseReadError(cause)) ||
+            ((command.type === "prepared-run.release" || command.type === "prepared-run.fail") &&
+              isPreparedRunSqlReadError(cause)) ||
             (cause._tag === "OrchestratorCommandRejectedError" &&
               isLaunchDraftChangedError(cause.cause)) ||
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||

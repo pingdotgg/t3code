@@ -433,6 +433,41 @@ const blockingSetup = (
     completion,
   });
 
+it.effect("a failed setup can report its result after a transient projection read error", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:setup-failure");
+    yield* threads.dispatch({
+      ...launchInput({ command: "launch" }),
+      type: "thread.create",
+      threadId,
+      branch: null,
+      worktreePath: null,
+      initialMessage: {
+        messageId: MessageId.make("prompt"),
+        text: "Start",
+        attachments: [],
+        workspaceStrategy: { type: "root" },
+      },
+    });
+    const report = threads.dispatch({
+      type: "prepared-run.fail",
+      commandId: CommandId.make("launch:fail"),
+      threadId,
+      runId: (yield* threads.getThreadProjection(threadId)).runs[0]!.id,
+      failure: { class: "validation_error", message: "Setup failed", code: null, retryable: false },
+    });
+
+    // Fail the projection read while leaving receipt writes available.
+    yield* sql`CREATE TEMP TABLE orchestration_v2_projection_nodes (unavailable INTEGER)`;
+    assert.equal((yield* report.pipe(Effect.flip))._tag, "OrchestratorProjectionError");
+    yield* sql`DROP TABLE temp.orchestration_v2_projection_nodes`;
+    yield* report;
+    assert.equal((yield* threads.getThreadProjection(threadId)).runs[0]?.status, "failed");
+  }).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: process.cwd() }).layer)),
+);
+
 it.live("launch and manual retry replays cannot replace a retry running in another service", () =>
   withGitRepo("launch-retry-", ({ repo, tmp, git }) =>
     Effect.gen(function* () {

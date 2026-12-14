@@ -1383,7 +1383,7 @@ const make = Effect.gen(function* () {
       yield* retryPreparationWrite(completeSetup, (error) => {
         const retry =
           error._tag === "CommandReceiptStoreWriteError" ||
-          Orchestrator.isPreparedRunReleaseReadError(error) ||
+          Orchestrator.isPreparedRunSqlReadError(error) ||
           (error._tag === "OrchestratorDispatchError" && isEventSinkWriteError(error.cause));
         // After delays of 1, 2, 4, 8 and 16 seconds, warn once when retries reach the cap.
         if (!retry || ++completionFailures !== 6) return retry;
