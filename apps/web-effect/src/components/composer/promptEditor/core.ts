@@ -56,6 +56,7 @@ import {
   flatToPm,
   markdownToFlat,
   pmToFlat,
+  renumberFollowingItems,
   serializedMarkdownOffset,
   serializeEditorDoc,
   serializeSelection,
@@ -85,6 +86,7 @@ import {
   markAsClipboardEdit,
   markAsCompositionReplace,
 } from "@t3tools/client-runtime/composer-editor/undo-grouping";
+import { nextOrderedMarkerText } from "@t3tools/client-runtime/composer-editor/list-continuation";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import type { ComposerContextClipboardFragment } from "@t3tools/contracts";
 import {
@@ -658,6 +660,58 @@ const markdownOffsetOf = (editor: Editor, pmPos: number) => {
   return Math.max(0, Math.min(map.value.length, flatToMarkdown(map, pmToFlat(map, pmPos))));
 };
 
+/**
+ * apps/web's listToPaste: several lines pasted at the start of a list item continue its list. A
+ * pasted list of the same kind gives its items, and plain lines become one item each.
+ */
+function listToPaste(
+  blocks: ReadonlyArray<JSONContent>,
+  list: ProseMirrorNode,
+  item: ProseMirrorNode,
+): JSONContent | undefined {
+  const [first] = blocks;
+  const pasted =
+    blocks.length === 1 && first?.type === list.type.name
+      ? indentListItems(first, String(item.attrs.indent ?? ""))
+      : blocks.every((block) => block.type === "paragraph")
+        ? {
+            type: list.type.name,
+            content: blocks.map((paragraph, index) => ({
+              type: item.type.name,
+              attrs:
+                index > 0 && item.type.name === "taskItem"
+                  ? { ...item.attrs, checked: false }
+                  : item.attrs,
+              content: [paragraph],
+            })),
+          }
+        : undefined;
+  if (pasted?.content === undefined || pasted.content.length < 2) return undefined;
+  if (list.type.name !== "orderedList") return pasted;
+  // Number pasted items here so only the existing items after them need renumbering.
+  let marker = String(item.attrs.marker);
+  return {
+    ...pasted,
+    content: pasted.content.map((child, index) => {
+      if (index > 0) marker = nextOrderedMarkerText(marker);
+      return { ...child, attrs: { ...child.attrs, marker } };
+    }),
+  };
+}
+
+/** Item indents are absolute source whitespace, so items pasted into a nested list take its indent. */
+function indentListItems(node: JSONContent, indent: string): JSONContent {
+  if (!indent) return node;
+  const isItem = node.type === "listItem" || node.type === "taskItem";
+  return {
+    ...node,
+    ...(isItem ? { attrs: { ...node.attrs, indent: `${indent}${node.attrs?.indent ?? ""}` } } : {}),
+    ...(node.content
+      ? { content: node.content.map((child) => indentListItems(child, indent)) }
+      : {}),
+  };
+}
+
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */
 function selectMarkdownOffset(editor: Editor, source: string, offset: number): void {
   for (let pass = 0; pass < 2; pass += 1) {
@@ -813,7 +867,18 @@ export function createPromptEditor(
       blocks: !nested,
       isKnownModel,
     });
-    if (content === null) return true;
+    const pastedList =
+      !onNewLine &&
+      $paste.parentOffset === 0 &&
+      $paste.depth >= 3 &&
+      ["listItem", "taskItem"].includes($paste.node(-1).type.name)
+        ? listToPaste(
+            buildTiptapContent(text, skillLabelFor, { styling: richText, isKnownModel }),
+            $paste.node(-2),
+            $paste.node(-1),
+          )
+        : undefined;
+    if (content === null && pastedList === undefined) return true;
     editor
       .chain()
       .command(({ tr }) => {
@@ -827,6 +892,20 @@ export function createPromptEditor(
       // Pasted chips and lines would split shown Markdown, so parse it first.
       .command(collapseShownMarkdownSource)
       .command(({ tr, commands }) => {
+        if (pastedList !== undefined) {
+          // Open edges join the first item to the caret's item and the last to the rest of it.
+          const $at = tr.selection.$from;
+          const listPos = $at.before(-2);
+          const list = tr.doc.type.schema.nodeFromJSON(pastedList);
+          tr.replaceSelection(Slice.maxOpen(Fragment.from(list)));
+          const last = list.lastChild;
+          if (list.type.name === "orderedList" && last !== null) {
+            const lastIndex = $at.index(-2) + list.childCount - 1;
+            renumberFollowingItems(tr, listPos, lastIndex, String(last.attrs.marker));
+          }
+          return true;
+        }
+        if (content === null) return true;
         const nodes = Array.isArray(content)
           ? content.map((json) => tr.doc.type.schema.nodeFromJSON(json))
           : [];
