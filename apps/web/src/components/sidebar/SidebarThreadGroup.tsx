@@ -1,13 +1,15 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  threadGroupPullRequestCount,
+  threadGroups,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
-import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -23,7 +25,7 @@ import {
 } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import type { ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
-import { T, part, plural, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
   ClockIcon,
@@ -79,14 +81,6 @@ interface Outline {
   readonly sharedWakeAt: string | null;
 }
 
-function hasVisiblePullRequest(thread: Thread) {
-  return (
-    resolveThreadCurrentPullRequestLink(thread.pullRequests) !== null ||
-    thread.linkedPullRequest != null ||
-    thread.branchPullRequest != null
-  );
-}
-
 // Lower is more urgent. A status left out, like offline, leaves the heading its count.
 const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
   input: 0,
@@ -94,11 +88,11 @@ const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
   request: 2,
   limited: 2,
   failed: 3,
-  preparing: 5,
-  working: 5,
-  waiting: 6,
+  preparing: 4,
+  working: 4,
+  waiting: 5,
 };
-const UNREAD_DONE_RANK = 4;
+const UNREAD_DONE_RANK = 6;
 
 /** The status of the member whose row status is most urgent, or null when none has one. */
 function resolveHeadingStatus(
@@ -276,7 +270,7 @@ export function SidebarThreadGroup(props: {
   const status = headingStatus
     ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
     : null;
-  const pullRequestCount = members.filter(hasVisiblePullRequest).length;
+  const pullRequestCount = threadGroupPullRequestCount(members);
   const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;
   const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
     id,
@@ -362,15 +356,7 @@ export function SidebarThreadGroup(props: {
           <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums">
             <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
             <span aria-hidden>{pullRequestLabel}</span>
-            <span className="sr-only">
-              {gt`${plural(
-                { count: pullRequestCount },
-                {
-                  one: part`${{ shown: pullRequestLabel }} thread with a pull request`,
-                  other: part`${{ shown: pullRequestLabel }} threads with a pull request`,
-                },
-              )}`}
-            </span>
+            <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
           </span>
         ) : null}
         <span
@@ -381,7 +367,13 @@ export function SidebarThreadGroup(props: {
         >
           {status ? (
             <>
-              <TopStatusIcon icon={status.icon} className={cn("size-3", status.className)} />
+              <TopStatusIcon
+                icon={status.icon}
+                className={cn(
+                  "size-3",
+                  status.icon === "waiting" ? "text-info-foreground" : status.className,
+                )}
+              />
               <span className="sr-only">{status.label}</span>
             </>
           ) : (

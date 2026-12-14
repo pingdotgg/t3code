@@ -23,6 +23,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import { handoffBudget } from "@t3tools/provider-core/server/handoffBudget";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -171,6 +172,7 @@ interface OpenPiOptions {
   readonly withOffers?: boolean;
   readonly initialNativeThreadId?: string;
   readonly backgroundCompaction?: Effect.Effect<boolean>;
+  readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly setup?: (fake: FakePi) => void;
 }
 
@@ -192,6 +194,9 @@ const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPi
     modelSelection: options.modelSelection ?? sel(options.model ?? "default"),
     runtimePolicy: { ...BASE_POLICY, ...options.runtimePolicy },
     backgroundCompaction: options.backgroundCompaction ?? Effect.succeed(false),
+    ...(options.promptSuggestions === undefined
+      ? {}
+      : { promptSuggestions: options.promptSuggestions }),
     ...(options.initialNativeThreadId === undefined
       ? {}
       : { initialNativeThreadId: options.initialNativeThreadId }),
@@ -2333,6 +2338,48 @@ describe("PiAdapterV2", () => {
     }),
   );
 
+  piTest(
+    "records turnTokenUsage summed over every assistant message of the turn",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      const assistantEnd = (usage: Record<string, number>) => ({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          provider: "anthropic",
+          model: "claude-haiku-4-5",
+          content: [],
+          usage,
+        },
+      });
+      // A tool call then the answer: two model requests in one turn.
+      yield* fake.emitAll(
+        pi.promptAck(),
+        pi.agentStart,
+        pi.assistantStart,
+        assistantEnd({ input: 10, cacheRead: 0, cacheWrite: 41_825, output: 130 }),
+        pi.assistantStart,
+        assistantEnd({ input: 8, cacheRead: 41_825, cacheWrite: 173, output: 46 }),
+        pi.agentEnd(),
+        pi.settled(),
+      );
+      const completed = yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.status === "completed",
+      );
+      assert.deepInclude(completed.providerTurn.turnTokenUsage, {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        inputTokens: 83_841,
+        cachedInputTokens: 41_825,
+        cacheCreationTokens: 41_998,
+        outputTokens: 176,
+      });
+    }),
+  );
+
   piEach(
     [false, true],
     "does not publish a whitespace-only text block (completes after a stream flush: %s)",
@@ -3321,6 +3368,71 @@ describe("PiAdapterV2", () => {
 
       yield* fake.emit(pi.settled());
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
+  piTest(
+    "predicts the next prompt in a guarded copy of the session after a completed turn",
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const sessionFile = `${dir}/live.jsonl`;
+      const live = [
+        JSON.stringify({ type: "session", version: 3, id: "s", cwd: dir }),
+        JSON.stringify(sessionMessage("u1", null, "user", 1)),
+        "",
+      ].join("\n");
+      yield* fs.writeFileString(sessionFile, live);
+      const fake = yield* makeFakePi({ initialSessionFile: sessionFile });
+      const forkFake = yield* makeFakePi({
+        onPrompt: (_record, emit) =>
+          Effect.forEach(
+            [pi.assistantEnd("  add tests for subtract\n"), pi.settled()],
+            (event) => emit(event),
+            { discard: true },
+          ),
+      });
+      const { harness, thread } = yield* openPi({
+        fake,
+        forkFake,
+        model: "openai/model-a",
+        promptSuggestions: Effect.succeed(true),
+      });
+      const turn = yield* thread.startTurn("Add a subtract function.");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitTurnEnd();
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(yield* harness.awaitEventOf("prompt_suggestion.updated"), {
+        type: "prompt_suggestion.updated",
+        driver: PI_PROVIDER,
+        threadId: THREAD_ID,
+        runId: turn.runId,
+        text: "add tests for subtract",
+      });
+      const copyArgs = forkFake.lastSpawn().args;
+      // Launched like the live Pi so the request can hit its cache; the guard blocks every tool.
+      assert.isFalse(copyArgs.includes("--no-tools") || copyArgs.includes("--no-extensions"));
+      const extensions = copyArgs.flatMap((arg, i) =>
+        copyArgs[i - 1] === "--extension" ? [arg] : [],
+      );
+      assert.lengthOf(extensions, 2);
+      // OpenAI keys its cache on the session id, so the copy's requests carry the live one.
+      assert.equal(
+        forkFake.lastSpawn().env["T3_PI_CACHE_SESSION_ID"],
+        "00000000-0000-4000-8000-000000000002",
+      );
+      assert.isTrue(extensions.some((arg) => arg.endsWith("suggestion-guard.ts")));
+      assert.notEqual(copyArgs[copyArgs.indexOf("--fork") + 1], sessionFile);
+      const copyRequests = forkFake.allRequests();
+      assert.isTrue(
+        copyRequests.some((r) => r["type"] === "set_model" && r["provider"] === "openai"),
+      );
+      assert.isTrue(
+        copyRequests.some(
+          (r) => r["type"] === "prompt" && r["message"] === PROMPT_SUGGESTION_INSTRUCTION,
+        ),
+      );
+      assert.equal(yield* fs.readFileString(sessionFile), live);
     }),
   );
 

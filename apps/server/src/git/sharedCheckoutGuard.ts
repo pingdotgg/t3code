@@ -107,7 +107,9 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   const snapshots = yield* Effect.forEach(
     [
       ...threadPaths.map((worktreePath) => threadManagement.getShellSnapshot({ worktreePath })),
-      ...[...projectIds].map((projectId) => threadManagement.getShellSnapshot({ projectId })),
+      ...[...projectIds].map((projectId) =>
+        threadManagement.getShellSnapshot({ projectId, activityCandidatesOnly: true }),
+      ),
     ],
     (snapshot) => snapshot.pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] }))),
     { concurrency: "unbounded" },
