@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -173,7 +174,10 @@ export function CoreScopeNotice<Msg>(
               h.span
                 .class("flex min-w-0 flex-1 items-baseline gap-2")
                 .children(
-                  h.span.class("min-w-0 truncate text-sm font-medium").children(choice.label),
+                  h.span
+                    .class("min-w-0 truncate text-sm font-medium")
+                    .attr("dir", textDirection(choice.label))
+                    .children(choice.label),
                   choice.secondary
                     ? h.span
                         .class("min-w-16 flex-1 truncate text-xs text-muted-foreground")

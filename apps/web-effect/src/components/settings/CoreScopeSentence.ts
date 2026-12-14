@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Component, Mount, type View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
@@ -215,7 +216,10 @@ const ChoiceLabel = <Msg>(h: Html.H<Msg>, m: M, choice: ScopeChoice<Msg>) => [
   h.span
     .class("min-w-0 flex-1")
     .children(
-      h.span.class("block truncate").children(choice.label),
+      h.span
+        .class("block truncate")
+        .attr("dir", textDirection(choice.label))
+        .children(choice.label),
       choice.secondary
         ? h.span.class("block truncate text-xs text-muted-foreground").children(choice.secondary)
         : null,
@@ -378,7 +382,10 @@ function ScopeMenu<Msg>(
           .class("max-w-72 min-w-0 shrink!")
           .children(
             options.icon,
-            h.span.class("min-w-0 truncate").children(options.label),
+            h.span
+              .class("min-w-0 truncate")
+              .attr("dir", textDirection(options.label))
+              .children(options.label),
             h.span
               .class("-mx-0.5 flex shrink-0 text-muted-foreground opacity-70")
               .children(Icons.chevronDown(h, 14)),
