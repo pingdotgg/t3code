@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
@@ -583,7 +584,10 @@ export const DataProjectActions = Html.component({
                           h.div
                             .class("min-w-0 flex-1")
                             .children(
-                              h.div.class("truncate font-medium").children(script.name),
+                              h.div
+                                .class("w-fit max-w-full truncate font-medium")
+                                .attr("dir", textDirection(script.name))
+                                .children(script.name),
                               h.div
                                 .class("truncate font-mono text-muted-foreground")
                                 .children(script.command),
@@ -612,7 +616,10 @@ export const DataProjectActions = Html.component({
                       h.span
                         .class("shrink-0 text-muted-foreground")
                         .children(ScriptIcon(h, script.icon, 16)),
-                      h.span.class("min-w-0 truncate").children(script.name),
+                      h.span
+                        .class("min-w-0 truncate")
+                        .attr("dir", textDirection(script.name))
+                        .children(script.name),
                       script.runOnWorktreeCreate
                         ? h.span.class(TAG).children(
                             m(
