@@ -64,7 +64,7 @@ function AssistantBody({ children, continuesBot }: { children: ReactNode; contin
       </div>
       <div
         data-bot-message-bubble=""
-        className="min-w-0 max-w-full overflow-x-auto rounded-2xl rounded-ss-md bg-muted/70 px-3.5 py-2.5 text-foreground ring-1 ring-inset ring-border/50 [overflow-wrap:anywhere]"
+        className="min-w-0 max-w-full overflow-x-auto rounded-2xl rounded-ss-md bg-foreground/4 px-3.5 py-2.5 text-foreground ring-1 ring-inset ring-border/60 dark:bg-foreground/6 [overflow-wrap:anywhere]"
       >
         {children}
       </div>

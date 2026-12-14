@@ -183,14 +183,15 @@ export function botUpsertInput(
   draft: BotDraft,
   selection: ModelSelection,
   selectedProjectId?: ProjectId,
+  savedAvatarColor: BotAvatarColor | null = null,
 ): BotUpsertInput {
   return {
     ...(draft.id ? { id: draft.id } : {}),
     name: draft.name.trim(),
     kind: draft.kind,
     ...(draft.avatar !== null ? { avatar: draft.avatar } : {}),
-    // Null clears a saved color on an existing bot; omitted keeps the stored one.
-    ...(draft.avatarColor !== null || draft.id !== null ? { avatarColor: draft.avatarColor } : {}),
+    // Omitted keeps the stored color; null clears it.
+    ...(draft.avatarColor !== savedAvatarColor ? { avatarColor: draft.avatarColor } : {}),
     instructions: draft.instructions,
     modelSelection: selection,
     runtimeMode: draft.runtimeMode,

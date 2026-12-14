@@ -1807,7 +1807,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
             />
             <TimelineMinimap
               items={minimapItems}
-              hasPersistentGutter={minimapHasPersistentGutter}
+              // Bot chats stay a clean bubble column; the rail still appears on hover there.
+              hasPersistentGutter={minimapHasPersistentGutter && !botConversation}
               hitStrip={minimapHitStrip}
               currentIndex={minimapCurrentIndex}
               atEnd={minimapAtEnd}

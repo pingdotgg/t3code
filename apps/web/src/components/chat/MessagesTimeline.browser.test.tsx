@@ -887,6 +887,34 @@ describe("MessagesTimeline messages", () => {
     expect(screen.container.querySelector("[data-bot-avatar]")).toBeNull();
   });
 
+  it("keeps the message rail hover-only beside a bot conversation", async () => {
+    const { innerWidth, innerHeight } = window;
+    onTestFinished(() => page.viewport(innerWidth, innerHeight));
+    // Wide enough for the side gutter that otherwise pins the rail open.
+    await page.viewport(1100, 900);
+    const props = baseProps();
+    const long = "lorem ipsum dolor sit amet ".repeat(400);
+    const entries: Entry[] = [
+      message("What changed?", {}, "question"),
+      message("Short reply.", { role: "assistant" }, "short"),
+      message("And the details?", {}, "details"),
+      message(long, { role: "assistant" }, "long"),
+    ];
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={entries} />,
+    );
+    const rail = () => screen.container.querySelector("[data-testid=timeline-minimap]");
+    await vi.waitFor(() => expect(rail()?.getAttribute("data-persistent-gutter")).toBe("true"));
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={entries}
+        botConversation={makeTestLocalBot(1, "Scout")}
+      />,
+    );
+    await vi.waitFor(() => expect(rail()?.getAttribute("data-persistent-gutter")).toBe("false"));
+  });
+
   it("renders sanitized raw HTML in assistant messages", async () => {
     await using screen = await renderTimeline([
       message(
