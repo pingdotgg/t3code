@@ -126,6 +126,50 @@ describe("AcpMcpStdioBridge", () => {
     ]);
   });
 
+  it("reports a failed tool call as one stderr line and a nonzero exit, not a thrown stack", async () => {
+    const originalEnvironment = process.env;
+    const originalExitCode = process.exitCode;
+    using _environment = {
+      [Symbol.dispose]: () => {
+        process.env = originalEnvironment;
+        process.exitCode = originalExitCode;
+      },
+    };
+    process.env = {
+      ...originalEnvironment,
+      T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
+      T3_ACP_MCP_AUTHORIZATION: "Bearer bridge-test",
+    };
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      const message = JSON.parse(String(init?.body)) as { id?: string; method: string };
+      if (message.method === "notifications/initialized") {
+        return new Response(null, { status: 202 });
+      }
+      return Response.json(
+        message.method === "initialize"
+          ? { jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-06-18" } }
+          : {
+              jsonrpc: "2.0",
+              id: message.id,
+              error: { code: -32602, message: "Tool 'memory_retain' not found" },
+            },
+      );
+    });
+    using _output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    using errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+
+    await expect(
+      runAcpMcpCliFastPath("acp-mcp-call", ["memory_retain", "{}"]),
+    ).resolves.toBeUndefined();
+
+    expect(process.exitCode).toBe(1);
+    expect(errors).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("Tool 'memory_retain' not found"),
+    );
+    expect(errors.mock.calls[0]?.[0]).toContain("tools of other MCP servers are not served here");
+  });
+
   it.effect("forwards requests and replays the session id and protocol version", () =>
     Effect.gen(function* () {
       const { input, written, requests, bridge } = makeHarness((request) => {

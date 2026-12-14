@@ -127,6 +127,7 @@ export interface ThreadRowItemContent {
   readonly tone?: { readonly foreground: string; readonly tertiary: string; readonly time: string };
   readonly environmentId: EnvironmentId;
   readonly title: string;
+  readonly titleColor?: string;
   readonly titleDimmed?: boolean;
   /** Draws the title at regular weight: the row is busy, or read with nothing new. */
   readonly recede?: boolean;
@@ -209,7 +210,7 @@ export function renderThreadRowToken(
           fontSize={16}
           lineHeight={TITLE_LINE_HEIGHT}
           fontWeight={content.recede === true ? "regular" : "medium"}
-          color={foreground}
+          color={content.titleColor ?? foreground}
           numberOfLines={token.form === "truncate" ? 1 : 2}
           ellipsizeMode="tail"
           {...(TITLE_TEXT_LAYOUT === undefined ? {} : { layout: TITLE_TEXT_LAYOUT })}
@@ -411,6 +412,7 @@ export function renderThreadRowToken(
 export function ThreadRowLines(props: {
   readonly content: ThreadRowItemContent;
   readonly layout: SidebarRowLayout;
+  readonly projectIconReplacement?: ReactNode;
   readonly error?: { readonly text: string; readonly color: string } | null;
   readonly status?: ReactNode;
   readonly topTrailing?: ReactNode;
@@ -426,7 +428,13 @@ export function ThreadRowLines(props: {
   const itemNode = (token: SidebarRowToken) => {
     if (nodes.has(token)) return nodes.get(token);
     const node =
-      token.id === "time" && status !== null ? status : renderThreadRowToken(token, content, theme);
+      token.id === "time" && status !== null
+        ? status
+        : token.id === "projectIcon" &&
+            props.projectIconReplacement !== undefined &&
+            content.project !== null
+          ? props.projectIconReplacement
+          : renderThreadRowToken(token, content, theme);
     nodes.set(token, node);
     return node;
   };

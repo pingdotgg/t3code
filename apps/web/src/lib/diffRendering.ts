@@ -173,11 +173,14 @@ function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
       .slice(hunk.additionLineIndex, hunk.additionLineIndex + hunk.additionCount)
       .map((line) => `${line.replace(GIT_IGNORED_WHITESPACE, "")}\n`)
       .join("");
-    const filtered = parseDiffFromFile(
-      { name: file.name, contents: oldContents },
-      { name: file.name, contents: newContents },
-      { context: Infinity },
-    ).hunks[0];
+    const filtered =
+      oldContents === newContents
+        ? undefined
+        : parseDiffFromFile(
+            { name: file.name, contents: oldContents },
+            { name: file.name, contents: newContents },
+            { context: Infinity },
+          ).hunks[0];
     const next = {
       ...hunk,
       additionLines: filtered?.additionLines ?? 0,
