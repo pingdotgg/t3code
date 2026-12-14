@@ -1,4 +1,6 @@
+import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { Activity, useState } from "react";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
@@ -7,23 +9,68 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
-import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import {
+  threadRouteTargetKey,
+  useShownThreadRouteTarget,
+} from "../hooks/useShownThreadRouteTarget";
+import { useThreadRouteTargetTab } from "../hooks/useThreadRouteTargetTab";
+import { useUiStateStore } from "../uiStateStore";
+import type { ThreadRouteTarget } from "../threadRoutes";
+
+const THREAD_LIST_TABS = ["projects", "no-project"] as const satisfies readonly ThreadListTab[];
+
+type ThreadTabViews = Partial<Record<ThreadListTab, ThreadRouteTarget>>;
+
+function tabShowing(views: ThreadTabViews, target: ThreadRouteTarget): ThreadListTab | undefined {
+  const key = threadRouteTargetKey(target);
+  return THREAD_LIST_TABS.find((tab) => threadRouteTargetKey(views[tab] ?? null) === key);
+}
+
+function showInTab(
+  views: ThreadTabViews,
+  tab: ThreadListTab,
+  target: ThreadRouteTarget,
+): ThreadTabViews {
+  const key = threadRouteTargetKey(target);
+  if (threadRouteTargetKey(views[tab] ?? null) === key) return views;
+  const next: ThreadTabViews = { [tab]: target };
+  for (const other of THREAD_LIST_TABS) {
+    const kept = views[other];
+    if (other !== tab && kept !== undefined && threadRouteTargetKey(kept) !== key) {
+      next[other] = kept;
+    }
+  }
+  return next;
+}
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+  // Each thread list tab keeps its own page mounted, so switching tabs shows it exactly as left.
+  const [views, setViews] = useState<ThreadTabViews>({});
+  const targetTab = useThreadRouteTargetTab(shownTarget);
+  const persistedTab = useUiStateStore((store) => store.sidebarThreadTab);
+  const shownTab =
+    shownTarget === null ? null : (targetTab ?? tabShowing(views, shownTarget) ?? persistedTab);
+  const nextViews =
+    shownTarget === null || shownTab === null ? views : showInTab(views, shownTab, shownTarget);
+  if (nextViews !== views) setViews(nextViews);
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (
         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
       ) : null}
-      {shownTarget ? (
-        <ThreadRouteView target={shownTarget} background={modalOpen} />
-      ) : modalOpen ? (
-        <SidebarInset className="h-dvh" />
-      ) : (
-        <Outlet />
-      )}
+      {THREAD_LIST_TABS.map((tab) => {
+        const target = nextViews[tab];
+        if (target === undefined) return null;
+        const shown = tab === shownTab;
+        return (
+          <Activity key={tab} mode={shown ? "visible" : "hidden"}>
+            <ThreadRouteView target={target} background={shown ? modalOpen : true} />
+          </Activity>
+        );
+      })}
+      {shownTarget ? null : modalOpen ? <SidebarInset className="h-dvh" /> : <Outlet />}
       {modalOpen ? <Outlet /> : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />
     </>
