@@ -47,7 +47,13 @@ export function createKeybindingsUpdateToastController(input: {
               )}`,
             )
           : issue?.message;
-      const key = message !== undefined ? `invalid:${message}` : "success";
+      const key = issue
+        ? `invalid:${JSON.stringify(
+            issues
+              .filter((entry) => entry.kind.startsWith("keybindings."))
+              .map((entry) => entry.message),
+          )}`
+        : "success";
       const alreadyWarned = key === lastInvalidKey;
       lastInvalidKey = issue ? key : null;
       // Every reconnect sends a snapshot: warn once per distinct problem, never a success toast.

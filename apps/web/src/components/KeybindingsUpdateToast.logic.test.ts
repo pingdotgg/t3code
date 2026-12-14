@@ -29,6 +29,17 @@ describe("keybindings update toast", () => {
     expect(controller.handle(event)).toBeNull();
   });
 
+  it("warns again when different shortcuts are skipped with the same count", () => {
+    const controller = createKeybindingsUpdateToastController({ now: () => 0 });
+    expect(
+      controller.handle(keybindingsUpdated(["Missing command", "Unknown old.b"])),
+    ).not.toBeNull();
+    expect(controller.handle(keybindingsUpdated(["Unknown new.c", "Unknown new.d"]))).toEqual({
+      _tag: "InvalidConfiguration",
+      message: "Skipped 2 invalid shortcuts in keybindings.json. Other shortcuts still work.",
+    });
+  });
+
   it("shows one warning when a save and the file watcher report the same issue", () => {
     let currentTime = 0;
     const controller = createKeybindingsUpdateToastController({ now: () => currentTime });
