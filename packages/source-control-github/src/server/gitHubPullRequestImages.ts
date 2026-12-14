@@ -55,7 +55,7 @@ export const preparePullRequestImages = Effect.fn("GitHub.preparePullRequestImag
     if (isWindowsDrivePath(path)) byPath.set(path.replaceAll("\\", "/"), i);
   }
   for (const { start, end, url } of destinations) {
-    const index = byPath.get(url) ?? byPath.get(safeDecodeURIComponent(url));
+    const index = byPath.get(safeDecodeURIComponent(url)) ?? byPath.get(url);
     if (index === undefined) continue;
     used.add(index);
     body += source.slice(offset, start) + urls[index];

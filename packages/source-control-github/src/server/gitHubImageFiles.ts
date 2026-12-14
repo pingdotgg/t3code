@@ -1,5 +1,6 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Use host paths and open flags that Effect FileSystem does not expose.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect FileSystem lacks no-follow opens and descriptor identity checks.
 import * as NodeFSP from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Validate paths with the same host semantics as the native file open.
 import * as NodePath from "node:path";
 
 import { imageMimeType, imageMimeTypeFromBytes } from "@t3tools/shared/image";
