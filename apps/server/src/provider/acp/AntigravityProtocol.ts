@@ -103,6 +103,12 @@ export function antigravityToolOutlivesPrompt(toolCall: AcpToolCallState): boole
   return antigravityCommandOutlivesPrompt(toolCall);
 }
 
+/**
+ * How long a running command that writes nothing holds a turn, the root's or a subagent's: agy
+ * sometimes loses a background command's end, and this still leaves long commands room.
+ */
+export const ANTIGRAVITY_SILENT_COMMAND_HOLD_MS = 30 * 60 * 1_000;
+
 /** A non-daemon command the agent awaits; unlike a schedule, it reports progress while it runs. */
 export function antigravityCommandOutlivesPrompt(toolCall: AcpToolCallState): boolean {
   if (isAntigravityScheduleToolCall(toolCall)) return false;

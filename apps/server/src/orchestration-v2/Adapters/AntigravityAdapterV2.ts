@@ -51,6 +51,7 @@ import {
   makeAntigravitySessionLogWatcher,
 } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
+  ANTIGRAVITY_SILENT_COMMAND_HOLD_MS,
   antigravityApprovalOptions,
   antigravitySwarmAddChildSessionId,
   antigravitySwarmAddModel,
@@ -749,10 +750,8 @@ export function makeAntigravityAcpAdapterFlavor(
     wakeOnDetachedRequest: true,
     replyEndsWithUsageUpdate: true,
     toolOutlivesPrompt: antigravityToolOutlivesPrompt,
-    // agy sometimes loses the terminal update or wake for a background command, which would
-    // hold the turn in Working forever. 30 minutes still leaves long commands room.
     postSettleCommandHold: {
-      timeout: "30 minutes",
+      timeout: Duration.millis(ANTIGRAVITY_SILENT_COMMAND_HOLD_MS),
       isCommand: antigravityCommandOutlivesPrompt,
     },
     // session/cancel ends the agent's running commands, so only Stop sends it once the prompt

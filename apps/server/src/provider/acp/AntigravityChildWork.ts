@@ -24,6 +24,7 @@ import {
   classifyAntigravityToolCall,
 } from "./AntigravitySchedule.ts";
 import {
+  ANTIGRAVITY_SILENT_COMMAND_HOLD_MS,
   boundAntigravityToolText,
   isCutAntigravityToolText,
   sanitizeAntigravityToolPayload,
@@ -1562,10 +1563,8 @@ async function hasUnreadWakingInboxMessage(
   return false;
 }
 
-async function readLastTranscriptLine(
-  profileRoot: string,
-  sessionId: string,
-): Promise<Schema.Schema.Type<typeof TranscriptLine> | undefined> {
+/** The transcript's whole lines within its last `byteCap` bytes; `whole` when they start at its top. */
+async function readTranscriptTail(profileRoot: string, sessionId: string, byteCap: number) {
   const transcript = await antigravityManagedPath(
     profileRoot,
     transcriptSegments(sessionId),
@@ -1578,29 +1577,60 @@ async function readLastTranscriptLine(
   );
   try {
     const stat = await handle.stat();
-    if (!stat.isFile() || stat.size === 0) return undefined;
-    for (const byteCap of [PENDING_REPLY_TAIL_BYTES, TRANSCRIPT_BYTE_CAP]) {
-      const start = Math.max(0, stat.size - byteCap);
-      const buffer = Buffer.alloc(stat.size - start);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
-      let end = bytesRead;
-      while (end > 0 && (buffer[end - 1] === 0x0a || buffer[end - 1] === 0x0d)) {
-        end -= 1;
-      }
-      if (end === 0) {
-        if (start === 0) return undefined;
-        continue;
-      }
-      const trimmed = buffer.subarray(0, end);
-      const lastNewline = trimmed.lastIndexOf(0x0a);
-      if (lastNewline === -1 && start > 0) continue;
-      const line = trimmed.toString("utf8", lastNewline + 1);
-      return Option.getOrUndefined(decodeTranscriptLine(line));
-    }
-    return undefined;
+    if (!stat.isFile()) return undefined;
+    const start = Math.max(0, stat.size - byteCap);
+    const buffer = Buffer.alloc(stat.size - start);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+    const lines = buffer.toString("utf8", 0, bytesRead).split("\n");
+    // The first line began before the window.
+    if (start > 0) lines.shift();
+    return {
+      lines: lines.map((line) => line.trim()).filter((line) => line.length > 0),
+      whole: start === 0,
+    };
   } finally {
     await handle.close();
   }
+}
+
+const TRANSCRIPT_TAIL_BYTE_CAPS = [PENDING_REPLY_TAIL_BYTES, TRANSCRIPT_BYTE_CAP];
+
+async function readLastTranscriptLine(
+  profileRoot: string,
+  sessionId: string,
+): Promise<TranscriptStep | undefined> {
+  for (const byteCap of TRANSCRIPT_TAIL_BYTE_CAPS) {
+    const tail = await readTranscriptTail(profileRoot, sessionId, byteCap);
+    if (tail === undefined) return undefined;
+    const last = tail.lines.at(-1);
+    if (last !== undefined) return Option.getOrUndefined(decodeTranscriptLine(last));
+    if (tail.whole) return undefined;
+  }
+  return undefined;
+}
+
+const TURN_START_STEP_TYPES = new Set(["SYSTEM_MESSAGE", "USER_INPUT"]);
+
+/**
+ * The steps since the conversation's last wake, as far back as the transcript's bounded tail
+ * reaches; undefined while its last line does not decode, as one agy is still writing.
+ */
+async function readTranscriptTurn(
+  profileRoot: string,
+  sessionId: string,
+): Promise<ReadonlyArray<TranscriptStep> | undefined> {
+  let steps: ReadonlyArray<TranscriptStep> = [];
+  for (const byteCap of TRANSCRIPT_TAIL_BYTE_CAPS) {
+    const tail = await readTranscriptTail(profileRoot, sessionId, byteCap);
+    if (tail === undefined) return [];
+    const decoded = tail.lines.map((line) => Option.getOrUndefined(decodeTranscriptLine(line)));
+    if (decoded.length > 0 && decoded.at(-1) === undefined) return undefined;
+    steps = decoded.filter(Predicate.isNotUndefined);
+    const turnStart = steps.findLastIndex((step) => TURN_START_STEP_TYPES.has(step.type));
+    if (turnStart !== -1) return steps.slice(turnStart + 1);
+    if (tail.whole) return steps;
+  }
+  return steps;
 }
 
 /**
@@ -1631,21 +1661,55 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
 );
 
 // A child that changed none of its files for this long is no longer at work, as a prompt silent
-// that long is stalled: one that crashed never reports, and a dead one keeps its record.
+// that long is stalled: one that crashed never reports, and a dead one keeps its record. A tool
+// writes nothing while it runs, so one still running holds it as long as a silent command.
 const CHILD_ACTIVITY_WINDOW_MS = 10 * 60 * 1_000;
-// A tool writes nothing while it runs, so a child's running tool holds it as long as a silent
-// running command holds the root's turn (the adapter's `postSettleCommandHold`).
-const CHILD_TOOL_SILENCE_MS = 30 * 60 * 1_000;
-const FINISHED_STEP_STATUSES = new Set(["DONE", "ERROR", "FAILED", "CANCELED", "CANCELLED"]);
+const FINISHED_STEP_STATUSES = new Set([
+  "DONE",
+  "ERROR",
+  "FAILED",
+  "CANCELED",
+  "CANCELLED",
+  "INVALID",
+]);
+const stepStatus = (step: TranscriptStep) => step.status?.trim().toUpperCase() ?? "";
 
 /**
- * The step is a tool call whose result is not in yet. A status this reader does not know, such
- * as a `schedule` step waiting on its timer, holds the child: a wrong hold ends with the bound.
+ * A tool of the turn has no result yet, or returned while its work still runs, as a command
+ * moved to the background or a `schedule` timer does: agy writes each result once, when its tool
+ * returns, and runs a reply's tools one after another. A status this reader does not know holds
+ * the child: a wrong hold ends with the bound.
  */
-function runsTool(step: TranscriptStep | undefined) {
-  if (step === undefined) return false;
-  if (step.type === "PLANNER_RESPONSE") return (step.tool_calls?.length ?? 0) > 0;
-  return !FINISHED_STEP_STATUSES.has(step.status?.trim().toUpperCase() ?? "");
+function turnRunsTool(turn: ReadonlyArray<TranscriptStep> | undefined) {
+  if (turn === undefined) return true;
+  let owed = 0;
+  for (const step of turn) {
+    if (step.type === "CHECKPOINT") continue;
+    if (step.type === "PLANNER_RESPONSE") {
+      const status = stepStatus(step);
+      // A reply that failed or was canceled runs none of its calls.
+      const failed = status !== "DONE" && FINISHED_STEP_STATUSES.has(status);
+      owed = failed ? 0 : (step.tool_calls?.length ?? 0);
+      continue;
+    }
+    if (NON_TOOL_RESULT_STEP_TYPES.has(step.type)) {
+      owed = 0;
+      continue;
+    }
+    owed = Math.max(0, owed - 1);
+    if (!FINISHED_STEP_STATUSES.has(stepStatus(step))) return true;
+  }
+  return owed > 0;
+}
+
+/** The turn ends in a reply that calls no tool: the child waits to be woken. */
+function closesTurn(turn: ReadonlyArray<TranscriptStep> | undefined) {
+  const last = turn?.at(-1);
+  return (
+    last?.type === "PLANNER_RESPONSE" &&
+    stepStatus(last) === "DONE" &&
+    (last.tool_calls?.length ?? 0) === 0
+  );
 }
 
 export type AntigravityDetachedChildren =
@@ -1713,13 +1777,11 @@ async function classicChildIsWorking(input: {
   const writtenAtMs = input.transcriptWrittenAtMs;
   if (writtenAtMs === undefined || writtenAtMs <= reportedAtMs) return false;
   if (input.toolRunning) return true;
-  if (input.nowMs - writtenAtMs > CHILD_ACTIVITY_WINDOW_MS) return false;
-  const last = await readLastTranscriptLine(profileRoot, childId);
-  return !(
-    last?.type === "PLANNER_RESPONSE" &&
-    last.status === "DONE" &&
-    (last.tool_calls === undefined || last.tool_calls.length === 0)
-  );
+  const silentMs = input.nowMs - writtenAtMs;
+  if (silentMs > ANTIGRAVITY_SILENT_COMMAND_HOLD_MS) return false;
+  const turn = await readTranscriptTurn(profileRoot, childId);
+  if (turnRunsTool(turn)) return true;
+  return silentMs <= CHILD_ACTIVITY_WINDOW_MS && !closesTurn(turn);
 }
 
 /**
@@ -1751,7 +1813,7 @@ export const listActiveDetachedAntigravityChildren = Effect.fn(
     ).filter(
       (child) =>
         within(child.activeAtMs, CHILD_ACTIVITY_WINDOW_MS) ||
-        within(child.transcriptWrittenAtMs, CHILD_TOOL_SILENCE_MS),
+        within(child.transcriptWrittenAtMs, ANTIGRAVITY_SILENT_COMMAND_HOLD_MS),
     );
     const swarmMembers =
       candidates.length === 0
@@ -1774,7 +1836,7 @@ export const listActiveDetachedAntigravityChildren = Effect.fn(
       if (quiet) {
         toolReads += 1;
         if (toolReads > MAX_DETACHED_CHILDREN) return { _tag: "bounded_unknown" };
-        if (!runsTool(await readLastTranscriptLine(profileRoot, child.childId))) continue;
+        if (!turnRunsTool(await readTranscriptTurn(profileRoot, child.childId))) continue;
       }
       live.push({
         ...child,

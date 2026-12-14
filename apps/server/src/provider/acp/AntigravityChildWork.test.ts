@@ -1266,12 +1266,13 @@ const detachedProfile = Effect.fn("detachedProfile")(function* () {
 const FINISHED = { step_index: 3, type: "PLANNER_RESPONSE", status: "DONE", content: "done" };
 const RUNNING_TOOL = { step_index: 4, type: "RUN_COMMAND", status: "RUNNING" };
 const FINISHED_TOOL = { step_index: 4, type: "RUN_COMMAND", status: "DONE" };
-const CALLING_TOOL = {
+const callingTools = (...names: ReadonlyArray<string>) => ({
   step_index: 2,
   type: "PLANNER_RESPONSE",
   status: "DONE",
-  tool_calls: [{ name: "run_command" }],
-};
+  tool_calls: names.map((name) => ({ name })),
+});
+const CALLING_TOOL = callingTools("run_command");
 
 it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
   it.effect("puts a reported child back at work for each later root message", () =>
@@ -1309,8 +1310,12 @@ it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
       expect((yield* profile.list)._tag).toBe("active");
 
       yield* TestClock.setTime(T0 + 120 * SECOND);
-      yield* profile.transcript(CHILD, [RUNNING_TOOL, FINISHED], T0 + 90 * SECOND);
+      yield* profile.transcript(CHILD, [FINISHED_TOOL, FINISHED], T0 + 90 * SECOND);
       expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+
+      // A command it moved to the background still runs after its closing reply.
+      yield* profile.transcript(CHILD, [RUNNING_TOOL, FINISHED], T0 + 90 * SECOND);
+      expect((yield* profile.list)._tag).toBe("active");
 
       // Its tool finished and its model went quiet for longer than the activity window.
       yield* profile.transcript(CHILD, [FINISHED, FINISHED_TOOL], T0 + 90 * SECOND);
@@ -1319,33 +1324,77 @@ it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
     }),
   );
 
-  it.effect("holds a quiet child while its own tool runs, as long as a silent command", () =>
+  it.effect("holds a quiet child while a tool of its turn runs, as long as a silent command", () =>
     Effect.gen(function* () {
       const profile = yield* detachedProfile();
       yield* profile.child(CHILD, "call_child");
-      yield* profile.transcript(CHILD, [CALLING_TOOL, RUNNING_TOOL], T0 + 60 * SECOND);
+      const quietTurn = (lines: ReadonlyArray<Record<string, unknown>>) =>
+        profile.transcript(CHILD, lines, T0 + 60 * SECOND);
       yield* TestClock.setTime(T0 + 60 * SECOND + 20 * 60 * SECOND);
       const active = {
         _tag: "active",
         children: [{ conversationId: CHILD, launchCallIds: ["call_child"] }],
       };
+      const none = { _tag: "none", recorded: true };
+
+      yield* quietTurn([CALLING_TOOL, RUNNING_TOOL]);
+      expect(yield* profile.list).toEqual(active);
+      yield* quietTurn([CALLING_TOOL]);
       expect(yield* profile.list).toEqual(active);
 
-      yield* profile.transcript(CHILD, [CALLING_TOOL], T0 + 60 * SECOND);
+      // A reply's tools run one after another, and each writes its result when it returns.
+      const batch = callingTools("view_file", "run_command");
+      const viewed = { step_index: 3, type: "VIEW_FILE", status: "DONE" };
+      yield* quietTurn([batch, viewed]);
       expect(yield* profile.list).toEqual(active);
+      yield* quietTurn([batch, viewed, FINISHED_TOOL]);
+      expect(yield* profile.list).toEqual(none);
 
-      // A `schedule` step waiting on its timer, in a status this reader does not know.
-      yield* profile.transcript(
-        CHILD,
-        [CALLING_TOOL, { step_index: 3, type: "SCHEDULE", status: "WAITING" }],
+      // A `schedule` timer returns at once, still running, and the child closes its turn.
+      const timer = { step_index: 3, type: "GENERIC", status: "RUNNING" };
+      const scheduled = [callingTools("schedule"), timer, FINISHED];
+      yield* quietTurn(scheduled);
+      expect(yield* profile.list).toEqual(active);
+      const fired = { step_index: 5, type: "SYSTEM_MESSAGE", status: "DONE" };
+      yield* quietTurn([...scheduled, fired, { ...FINISHED, step_index: 6 }]);
+      expect(yield* profile.list).toEqual(none);
+
+      yield* quietTurn([{ ...CALLING_TOOL, status: "CANCELED" }]);
+      expect(yield* profile.list).toEqual(none);
+      yield* quietTurn([batch, { step_index: 3, type: "ERROR_MESSAGE", status: "ERROR" }]);
+      expect(yield* profile.list).toEqual(none);
+      yield* quietTurn([CALLING_TOOL, { ...timer, status: "INVALID" }]);
+      expect(yield* profile.list).toEqual(none);
+      yield* quietTurn([CALLING_TOOL, { ...timer, status: "WAITING" }]);
+      expect(yield* profile.list).toEqual(active);
+      yield* profile.write(
+        [CHILD, ".system_generated", "logs", "transcript.jsonl"],
+        `${JSON.stringify(FINISHED_TOOL)}\n{"step_index":5,"ty`,
         T0 + 60 * SECOND,
       );
       expect(yield* profile.list).toEqual(active);
 
-      yield* profile.transcript(CHILD, [CALLING_TOOL, FINISHED_TOOL], T0 + 60 * SECOND);
-      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+      yield* quietTurn([CALLING_TOOL, RUNNING_TOOL]);
+      yield* TestClock.setTime(T0 + 60 * SECOND + 31 * 60 * SECOND);
+      expect(yield* profile.list).toEqual(none);
+    }),
+  );
 
-      yield* profile.transcript(CHILD, [CALLING_TOOL, RUNNING_TOOL], T0 + 60 * SECOND);
+  it.effect("treats more quiet children than it reads for a running tool as possibly at work", () =>
+    Effect.gen(function* () {
+      const profile = yield* detachedProfile();
+      yield* Effect.forEach(
+        Array.from({ length: 65 }, (_, index) => `child-${index}`),
+        (id) =>
+          Effect.andThen(
+            profile.child(id, `call_${id}`),
+            profile.transcript(id, [CALLING_TOOL, FINISHED_TOOL], T0 + 60 * SECOND),
+          ),
+        { concurrency: 16, discard: true },
+      );
+      yield* TestClock.setTime(T0 + 60 * SECOND + 15 * 60 * SECOND);
+      expect(yield* profile.list).toEqual({ _tag: "bounded_unknown" });
+
       yield* TestClock.setTime(T0 + 60 * SECOND + 31 * 60 * SECOND);
       expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
     }),
