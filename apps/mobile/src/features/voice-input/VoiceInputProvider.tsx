@@ -157,15 +157,29 @@ export const voiceInputAtom = Atom.make((get) => {
       return preferredMicrophoneInput(inputs, order);
     },
   });
+  const getTranscriber = () => {
+    const route = registry.get(voiceRouteAtom);
+    if (route) return route.transcriber;
+    const transcriber = registry.get(localVoiceTranscriberAtom);
+    return transcriber === "checking" ? null : transcriber;
+  };
   const session: VoiceInputSession = new VoiceInputSession({
     recorder,
     canStart: (rawAudio) =>
       rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),
-    getTranscriber: () => {
-      const route = registry.get(voiceRouteAtom);
-      if (route) return route.transcriber;
-      const transcriber = registry.get(localVoiceTranscriberAtom);
-      return transcriber === "checking" ? null : transcriber;
+    getTranscriber,
+    getNamingTranscriber: () => {
+      if (!registry.get(voiceInputAvailableAtom)) return null;
+      const transcriber = getTranscriber();
+      return (
+        transcriber && {
+          transcriber,
+          canSend: () =>
+            registry.get(rawAudioChoiceAtom) === true &&
+            registry.get(voiceInputAvailableAtom) &&
+            getTranscriber() === transcriber,
+        }
+      );
     },
     requestPermission: permission.requestPermission,
     configureRecording: async () => {

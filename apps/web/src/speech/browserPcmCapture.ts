@@ -66,7 +66,7 @@ export function createBrowserPcmCapture(
       if (!captureSignal) throw new Error(m(msg("Voice transcription is not prepared.")));
       signal = captureSignal;
       captureSignal.throwIfAborted();
-      if (recordingUri) URL.revokeObjectURL(recordingUri);
+      // The controller owns the previous URL until dictation or background naming releases it.
       recordingUri = null;
       chunks = [];
       const microphoneId = await input.getMicrophoneId();
@@ -174,6 +174,9 @@ export function createBrowserPcmCapture(
     deleteRecording: (uri: string) => {
       URL.revokeObjectURL(uri);
       if (recordingUri === uri) recordingUri = null;
+    },
+    recordingTranscriber: {
+      prepare: (options: VoiceTranscriptionOptions) => prepare(options, () => false),
     },
     transcriber: {
       prepare: async (options: VoiceTranscriptionOptions): Promise<PreparedVoiceTranscription> => {

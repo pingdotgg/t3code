@@ -504,7 +504,7 @@ export async function addVoiceRecording(input: {
   readonly signal: AbortSignal;
   readonly maxBytes: number;
   readonly existingCount: number;
-}): Promise<void> {
+}) {
   if (input.signal.aborted) return;
   const pcm = new Uint8Array(input.pcm);
   if (!pcm.length || pcm.length % 2) {
@@ -551,6 +551,7 @@ export async function addVoiceRecording(input: {
       thumbnailPath: "",
     },
   ]);
+  return { name, sizeBytes: wav.byteLength };
 }
 
 /** apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks. */

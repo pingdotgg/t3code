@@ -306,15 +306,27 @@ class GlobalVoiceSession {
         void this.controller?.appMovedToBackground();
       }
     });
+    const getTranscriber = () => {
+      const route = appAtomRegistry.get(voiceRouteAtom);
+      if (route !== null) return route.transcriber;
+      return isLocalAppleSpeechAvailable() ? appleTranscriber : null;
+    };
     this.controller = new VoiceInputController({
       resolve: mNow,
       recorder: this.recorder,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
-      getTranscriber: () => {
-        const route = appAtomRegistry.get(voiceRouteAtom);
-        if (route !== null) return route.transcriber;
-        return isLocalAppleSpeechAvailable() ? appleTranscriber : null;
+      getTranscriber,
+      getNamingTranscriber: () => {
+        if (!canStartVoice(false)) return null;
+        const transcriber = getTranscriber();
+        return (
+          transcriber && {
+            transcriber,
+            canSend: () =>
+              canStartVoice(true) && canStartVoice(false) && getTranscriber() === transcriber,
+          }
+        );
       },
       requestPermission: async () => {
         const voice = getNativeVoice();

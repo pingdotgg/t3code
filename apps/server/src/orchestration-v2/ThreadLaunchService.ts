@@ -750,6 +750,9 @@ const make = Effect.gen(function* () {
               },
               cwd,
               message: message.text,
+              ...(message.messageId && message.attachments.length > 0
+                ? { voiceNaming: { threadId, messageId: message.messageId } }
+                : {}),
               attachments: message.attachments,
               ...(message.context ? { context: message.context } : {}),
               modelSelection,
@@ -1964,6 +1967,7 @@ const make = Effect.gen(function* () {
           ? {}
           : {
               initialMessage: {
+                messageId: message.id,
                 text: message.text,
                 attachments: message.attachments,
                 ...(message.context ? { context: message.context } : {}),

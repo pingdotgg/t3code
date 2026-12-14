@@ -251,14 +251,39 @@ export class VoiceInputSession {
         const attach = target?.attachRecording;
         if (!target || !attach) return null;
         return async (uri, options) => {
-          await attach(uri, options);
+          const file = await attach(uri, options);
           if (!options.signal.aborted && this.pendingSubmission?.ownerKey === target.ownerKey) {
             const draft = target.readDraft();
             if (draft) this.pendingSubmission.text = draft.text;
           }
+          return file;
         };
       },
       getTranscriber: () => (key.grantId ? platform.transcriber : null),
+      getNamingTranscriber: () => {
+        if (!key.grantId || !hasAudioConsent()) return null;
+        const options = platformInput.getTranscriptionOptions();
+        const canSend = () => hasAudioConsent() && readRawAudioChoice() === true;
+        // A later dictation owns the live capture. Never feed its samples or errors into naming.
+        const batch = {
+          hasAudioConsent: canSend,
+          getTranscriptionOptions: () => options,
+          getMicrophoneId: chooseRecordingMicrophone,
+          onLevel: () => {},
+          onError: () => {},
+        };
+        const input = key.prepared
+          ? createBrowserVoiceInputPlatform({
+              ...batch,
+              prepared: key.prepared,
+              cloudProvider: key.cloudProvider,
+              cloudModel: key.cloudModel,
+              getStreamingEnabled: () => false,
+              onText: () => {},
+            })
+          : createAppleSpeechVoiceInputPlatform(batch);
+        return { transcriber: input.recordingTranscriber, canSend };
+      },
       requestPermission: async () => ({ granted: true, canAskAgain: true }),
       configureRecording: async () => undefined,
       releaseRecording: async () => platform.cancelRecording(),

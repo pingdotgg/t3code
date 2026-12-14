@@ -364,7 +364,7 @@ export function SettingsVoiceRouteScreen() {
           <SettingsSection>
             <SettingsSwitchRow
               label={gt`Raw audio`}
-              subtitle={gt`Attach a recording instead of transcribing it when the model supports audio.`}
+              subtitle={gt`Attach audio for supported models. If needed, your selected transcriber can help name the thread and branch.`}
               value={
                 AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true
               }

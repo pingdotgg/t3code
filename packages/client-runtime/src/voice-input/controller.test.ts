@@ -1,3 +1,4 @@
+import { pendingVoiceRecordings } from "./naming.ts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -81,6 +82,38 @@ function createHarness(
 
 describe("environment voice input", () => {
   beforeEach(() => resetVoiceInputGlobalsForTests());
+
+  it("retains a raw recording only for authorized naming after send", async () => {
+    const file = {
+      type: "file" as const,
+      name: "recording-1.wav",
+      mimeType: "audio/wav",
+      id: "uploaded",
+      sizeBytes: 250,
+    };
+    let allowed = true;
+    const transcribe = vi.fn(async () => "fix checkout");
+    const prepare = vi.fn(async () => preparedTranscription(transcribe));
+    const harness = createHarness({
+      getRecordingHandler: () => async () => file,
+      getNamingTranscriber: () => ({ transcriber: { prepare }, canSend: () => allowed }),
+    });
+    await harness.controller.start();
+    await harness.controller.stop();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(harness.deleted).toEqual([]);
+    expect(pendingVoiceRecordings([{ ...file, sizeBytes: 251 }])).toEqual([]);
+    const [recording] = pendingVoiceRecordings([file]);
+    const { signal } = new AbortController();
+    expect(await recording!.transcribe(signal)).toBe("fix checkout");
+    allowed = false;
+    expect(await recording!.transcribe(signal)).toBe("");
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(harness.commits).toEqual([]);
+    recording!.release();
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+    expect(pendingVoiceRecordings([file])).toEqual([]);
+  });
 
   it("attaches the stopped recording without sending audio to transcription or cleanup", async () => {
     const attach = vi.fn(async () => undefined);

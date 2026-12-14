@@ -796,7 +796,9 @@ export function VoiceScreen() {
         <ToggleRow
           title={m(msg("Raw audio"))}
           description={m(
-            msg("Attach a recording instead of transcribing it when the model supports audio."),
+            msg(
+              "Attach audio for supported models. If needed, your selected transcriber can help name the thread and branch.",
+            ),
           )}
           value={rawAudioEnabled === true}
           disabled={!preferencesLoaded}

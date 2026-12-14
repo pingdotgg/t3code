@@ -227,6 +227,9 @@ const make = Effect.gen(function* () {
       const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,
+        ...(input.kind.type === "initial" && context.attachments.length > 0
+          ? { voiceNaming: { threadId: input.threadId, messageId: input.kind.messageId } }
+          : {}),
         projectTitle: project.value.title,
         attachments: context.attachments,
         ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),

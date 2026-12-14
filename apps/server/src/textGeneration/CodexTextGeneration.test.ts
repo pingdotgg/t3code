@@ -1,4 +1,7 @@
 import {
+  AuthSessionId,
+  ThreadId,
+  MessageId,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   ProjectId,
   ProviderDriverKind,
@@ -22,6 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
 
@@ -30,6 +34,7 @@ import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
 import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
 import * as TextGeneration from "./TextGeneration.ts";
+import * as VoiceNaming from "./VoiceNaming.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
@@ -537,6 +542,40 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
   );
 });
 
+it.effect(
+  "shares one first-message transcription between branch and title in the sending session",
+  () =>
+    Effect.gen(function* () {
+      const naming = yield* VoiceNaming.VoiceNaming;
+      const session = AuthSessionId.make("sending-device");
+      const voiceNaming = { threadId: ThreadId.make("thread"), messageId: MessageId.make("first") };
+      const branch = { message: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, voiceNaming };
+      expect(yield* naming.enrich(branch)).toBe(branch.message);
+      yield* naming.offer(voiceNaming, session);
+      const waiting = yield* naming.enrich(branch).pipe(Effect.forkChild);
+      expect(yield* naming.exchange(voiceNaming, AuthSessionId.make("other-device"))).toBe(false);
+      expect(yield* naming.exchange(voiceNaming, session)).toBe(true);
+      expect(yield* naming.exchange(voiceNaming, session)).toBe(false);
+      expect(
+        yield* naming.exchange({ ...voiceNaming, transcript: "save coupon codes" }, session),
+      ).toBe(true);
+      expect(yield* Fiber.join(waiting)).toBe("save coupon codes");
+      expect(yield* naming.enrich({ message: "check checkout", voiceNaming })).toBe(
+        "check checkout\n\nsave coupon codes",
+      );
+      expect(yield* naming.enrich({ message: "", voiceNaming })).toBe("save coupon codes");
+
+      const failed = { ...voiceNaming, messageId: MessageId.make("failed") };
+      yield* naming.offer(failed, session);
+      const fallback = yield* naming
+        .enrich({ message: "keep this", voiceNaming: failed })
+        .pipe(Effect.forkChild);
+      expect(yield* naming.exchange(failed, session)).toBe(true);
+      expect(yield* naming.exchange({ ...failed, transcript: "" }, session)).toBe(true);
+      expect(yield* Fiber.join(fallback)).toBe("keep this");
+    }).pipe(Effect.provide(VoiceNaming.layer)),
+);
+
 const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
@@ -569,6 +608,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
+    const messages: string[] = [];
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
       const snapshot: ServerProvider = {
@@ -580,7 +620,18 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         auth: { status: "authenticated" },
         version: null,
         checkedAt: "1970-01-01T00:00:00Z",
-        models: [],
+        models:
+          instanceId === primary
+            ? [
+                {
+                  slug: selection.model,
+                  name: selection.model,
+                  isCustom: false,
+                  capabilities: null,
+                  supportsAudioInput: true,
+                },
+              ]
+            : [],
         slashCommands: [],
         skills: [],
         ...(primaryState === "pending" && instanceId === primary
@@ -655,6 +706,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           generateThreadTitle: (input) =>
             Effect.sync(() => {
               calls.push(input.modelSelection);
+              messages.push(input.message);
               return { title: "Generated title" };
             }),
         }),
@@ -663,6 +715,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     const service = yield* TextGeneration.make.pipe(
       Effect.provide(
         Layer.mergeAll(
+          Layer.mock(VoiceNaming.VoiceNaming)({ enrich: () => Effect.succeed("speech") }),
           Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
             listInstances: Effect.succeed(instances),
             getInstance: (id) =>
@@ -710,6 +763,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+    expect(messages).toEqual([calls[0]?.instanceId === primary ? "hello" : "speech"]);
     expect(calls).toEqual([
       primaryState === "ready" ||
       primaryState === "pending" ||
@@ -801,6 +855,7 @@ it.effect.each(["openrouter", "opencode"] as const)(
         TextGeneration.make.pipe(
           Effect.provide(
             Layer.mergeAll(
+              VoiceNaming.layer,
               Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
                 listInstances: Effect.succeed(instances),
                 getInstance: (id) =>

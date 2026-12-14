@@ -1809,7 +1809,7 @@ export function VoiceSettingsPanel() {
         <SettingsRow
           {...setting("voice-raw-audio")}
           devicePreference
-          description={gt`Attach a recording instead of transcribing it when the model supports audio.`}
+          description={gt`Attach audio for supported models. If needed, your selected transcriber can help name the thread and branch.`}
           control={
             <Switch
               aria-label={gt`Raw audio`}

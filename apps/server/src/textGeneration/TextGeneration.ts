@@ -20,6 +20,7 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import * as TextGenerators from "./TextGenerators.ts";
+import * as VoiceNaming from "./VoiceNaming.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 export type {
@@ -74,6 +75,7 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
+  const voiceNaming = yield* VoiceNaming.VoiceNaming;
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,
@@ -81,6 +83,7 @@ export const make = Effect.gen(function* () {
     invoke: (
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
+      supportsAudio: boolean,
     ) => Effect.Effect<A, TextGenerationError>,
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
@@ -89,6 +92,7 @@ export const make = Effect.gen(function* () {
       return yield* invoke(
         TextGenerationOperations.fromRunner("TextGenerator", textGenerator),
         selection,
+        false,
       );
     }
     const instances = yield* registry.listInstances;
@@ -166,10 +170,14 @@ export const make = Effect.gen(function* () {
           "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
+    const supportsAudio =
+      snapshots
+        .find((provider) => provider.instanceId === selection.instanceId)
+        ?.models.find((model) => model.slug === selection.model)?.supportsAudioInput === true;
     return yield* installationGate.execute(
       selection.instanceId,
       resolveInstance(registry, operation, selection.instanceId).pipe(
-        Effect.flatMap((service) => invoke(service, selection)),
+        Effect.flatMap((service) => invoke(service, selection, supportsAudio)),
       ),
     );
   });
@@ -195,7 +203,11 @@ export const make = Effect.gen(function* () {
         "generateBranchName",
         input.modelSelection,
         input.projectId,
-        (service, modelSelection) => service.generateBranchName({ ...input, modelSelection }),
+        (service, modelSelection, supportsAudio) =>
+          Effect.gen(function* () {
+            const message = supportsAudio ? input.message : yield* voiceNaming.enrich(input);
+            return yield* service.generateBranchName({ ...input, message, modelSelection });
+          }),
       );
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
@@ -222,7 +234,7 @@ export const make = Effect.gen(function* () {
         "generateThreadTitle",
         input.modelSelection,
         input.projectId,
-        (textGeneration, modelSelection) =>
+        (textGeneration, modelSelection, supportsAudio) =>
           Effect.gen(function* () {
             const linkedContext =
               input.linkedContext ??
@@ -234,6 +246,7 @@ export const make = Effect.gen(function* () {
               ));
             return yield* textGeneration.generateThreadTitle({
               ...input,
+              message: supportsAudio ? input.message : yield* voiceNaming.enrich(input),
               linkedContext,
               modelSelection,
             });
@@ -244,5 +257,5 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(TextGeneration, make).pipe(
-  Layer.provideMerge(TextGenerators.layer),
+  Layer.provideMerge(Layer.merge(TextGenerators.layer, VoiceNaming.layer)),
 );
