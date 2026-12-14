@@ -1250,4 +1250,17 @@ describe("resolveWorktreeSetupProgress", () => {
       }).isPreparingWorktree,
     ).toBe(false);
   });
+
+  it("reports worktree setup while a worktree launch prepares its run", () => {
+    expect(
+      resolveWorktreeSetupProgress({
+        threadId,
+        localPreparing: false,
+        runStatus: "preparing",
+        runWorkspacePreparation: { type: "worktree", baseRef: "main" },
+        latest: null,
+        held: null,
+      }).isPreparingWorktree,
+    ).toBe(true);
+  });
 });

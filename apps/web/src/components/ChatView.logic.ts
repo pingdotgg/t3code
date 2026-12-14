@@ -6,6 +6,7 @@ import { m, type MessageResolver } from "../i18n/messages";
 import {
   findProviderHandoffAtRewindBoundary,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type RunAttemptId,
 } from "@t3tools/contracts";
 import {
@@ -364,6 +365,7 @@ export function resolveWorktreeSetupProgress(input: {
   threadId: ThreadId;
   localPreparing: boolean;
   runStatus: NonNullable<Thread["latestRun"]>["status"] | undefined;
+  runWorkspacePreparation?: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
   latest: WorktreeSetupSnapshot | null | undefined;
   held: WorktreeSetupSnapshot | null;
 }) {
@@ -374,7 +376,10 @@ export function resolveWorktreeSetupProgress(input: {
     snapshot,
     isPreparingWorktree:
       input.localPreparing ||
-      input.runStatus === "preparing" ||
+      // Every first send defers its start; a root launch has no folder to prepare.
+      (input.runStatus === "preparing" &&
+        input.runWorkspacePreparation !== undefined &&
+        input.runWorkspacePreparation.type !== "root") ||
       (snapshot?.phase === "running" && !worktreeSetupAgentStarted(snapshot)),
   };
 }
