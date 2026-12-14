@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { Navigate, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
-import { BoxesIcon, ChevronRightIcon, FolderGit2Icon, PlusIcon, Trash2Icon } from "lucide-react";
+import { BoxesIcon, ChevronRightIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useId, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from "react";
 
 import { PageEmptyState } from "~/components/PageEmptyState";
@@ -32,6 +32,7 @@ import { Textarea } from "~/components/ui/textarea";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { AddProjectDialog } from "./AddProjectDialog";
+import { CrumbIcon } from "./Crumbs";
 import type { ProductEntry, ProjectEntry } from "./data";
 import { repositoryLabel, shortRepository } from "./repository";
 import {
@@ -54,10 +55,8 @@ const FOUND_FIELDS: ReadonlyMap<string, { owner: "product" | "project"; words: s
   ["project-checks", { owner: "project", words: "checks" }],
 ]);
 
-const PRODUCT_ICON = <BoxesIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
-const PROJECT_ICON = (
-  <FolderGit2Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-);
+const PRODUCT_ICON = <CrumbIcon tone="product" />;
+const PROJECT_ICON = <CrumbIcon tone="project" />;
 
 /** A text field that saves when you leave it, as T3 Code's settings fields do. Escape drops the draft. */
 function Field({
@@ -262,7 +261,7 @@ function ProjectFields({ project }: { readonly project: ProjectEntry }) {
         />
         <SettingsRow
           title="Repository"
-          description="Moorage Next makes its folder the first time you start work on it."
+          description="Moorage Next gets its code the first time you start work on it."
           control={
             <Field
               id="project-repository"

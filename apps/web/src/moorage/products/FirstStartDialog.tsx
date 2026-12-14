@@ -1,7 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { FolderGit2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { EnvironmentMachineIcon } from "~/components/EnvironmentMachineIcon";
@@ -28,6 +27,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { STATUS_LOOK } from "../shared/look";
+import { CrumbIcon } from "./Crumbs";
 import type { ProjectEntry } from "./data";
 import { shortRepository } from "./repository";
 import { chooseScope } from "./scope";
@@ -167,11 +167,11 @@ export function FirstStartDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Start work on {project.name}</DialogTitle>
+          <DialogTitle>Get the code of {project.name}</DialogTitle>
           <DialogDescription>
             {computerName === null
               ? "No computer is connected. Connect one first, then start again."
-              : `It isn't on a connected computer yet. Moorage Next makes its folder on ${computerName}; you don't have to pick one.`}
+              : `It isn't on a connected computer yet. Moorage Next puts it on ${computerName}; you don't have to pick a folder.`}
           </DialogDescription>
         </DialogHeader>
         {computerName === null ? null : (
@@ -184,9 +184,7 @@ export function FirstStartDialog({
                 options={projects.map((entry) => ({
                   value: entry.slug,
                   label: entry.name,
-                  icon: (
-                    <FolderGit2Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                  ),
+                  icon: <CrumbIcon tone="project" />,
                 }))}
                 onChange={setPicked}
               />
@@ -267,7 +265,7 @@ export function FirstStartDialog({
               aria-disabled={started}
               onClick={() => (started ? undefined : run())}
             >
-              Make the folder
+              Get the code
             </DialogAction>
           )}
         </DialogFooter>

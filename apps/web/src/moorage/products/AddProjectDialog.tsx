@@ -64,8 +64,8 @@ export function AddProjectDialog({
         <DialogHeader>
           <DialogTitle>Add project</DialogTitle>
           <DialogDescription>
-            A project is one repository. Moorage Next makes its folder the first time you start work
-            on it.
+            A project is one repository. Moorage Next gets its code the first time you start work on
+            it.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
