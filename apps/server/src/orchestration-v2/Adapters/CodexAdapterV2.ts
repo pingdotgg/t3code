@@ -692,6 +692,26 @@ class CodexAppServerRetiredError extends Schema.TaggedError<CodexAppServerRetire
   }
 }
 
+// Codex emits clock.sleep as a display item. Track it with other interruptible tools
+// so a turn ending without item/completed also clears the wait.
+function asCodexDynamicTool(
+  item:
+    | CodexSchema.V2ItemStartedNotification__ThreadItem
+    | CodexSchema.V2ItemCompletedNotification__ThreadItem,
+  phase: "started" | "completed",
+): CodexDynamicToolItem | undefined {
+  if (item.type === "dynamicToolCall" || item.type === "mcpToolCall") return item;
+  if (item.type !== "sleep") return undefined;
+  return {
+    type: "dynamicToolCall",
+    id: item.id,
+    namespace: "clock",
+    tool: "sleep",
+    arguments: { duration_ms: item.durationMs },
+    status: phase === "started" ? "inProgress" : "completed",
+  };
+}
+
 function codexMcpAppResourceUri(item: CodexDynamicToolItem): string | undefined {
   if (item.type !== "mcpToolCall") return undefined;
   const uri = item.mcpAppUi?.resourceUri ?? item.mcpAppResourceUri ?? item.appContext?.resourceUri;
@@ -6489,11 +6509,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
 
-            if (payload.item.type === "mcpToolCall" || payload.item.type === "dynamicToolCall") {
-              if (!codexItemStatus(payload.item.status).completed) {
-                yield* trackRunningDynamicTool(payload.turnId, payload.item);
+            const dynamicTool = asCodexDynamicTool(payload.item, "started");
+            if (dynamicTool !== undefined) {
+              if (!codexItemStatus(dynamicTool.status).completed) {
+                yield* trackRunningDynamicTool(payload.turnId, dynamicTool);
               }
-              const artifacts = yield* buildDynamicToolArtifacts(context, payload.item);
+              const artifacts = yield* buildDynamicToolArtifacts(context, dynamicTool);
               yield* emitProviderEvent({
                 type: "node.updated",
                 driver: CODEX_PROVIDER,
@@ -6683,14 +6704,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
 
-            if (payload.item.type === "mcpToolCall" || payload.item.type === "dynamicToolCall") {
-              yield* clearRunningDynamicTool(payload.turnId, payload.item.id);
-              const appResourceUri = codexMcpAppResourceUri(payload.item);
-              if (appResourceUri !== undefined && payload.item.type === "mcpToolCall") {
-                yield* captureMcpApp(context, payload.turnId, payload.item, appResourceUri);
+            const dynamicTool = asCodexDynamicTool(payload.item, "completed");
+            if (dynamicTool !== undefined) {
+              yield* clearRunningDynamicTool(payload.turnId, dynamicTool.id);
+              const appResourceUri = codexMcpAppResourceUri(dynamicTool);
+              if (appResourceUri !== undefined && dynamicTool.type === "mcpToolCall") {
+                yield* captureMcpApp(context, payload.turnId, dynamicTool, appResourceUri);
                 return;
               }
-              const artifacts = yield* buildDynamicToolArtifacts(context, payload.item);
+              const artifacts = yield* buildDynamicToolArtifacts(context, dynamicTool);
               yield* emitProviderEvent({
                 type: "node.updated",
                 driver: CODEX_PROVIDER,
