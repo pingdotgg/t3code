@@ -57,6 +57,8 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.projection(t, ({ runs }) => {
         assert.notEqual(runs[0]?.providerThreadId, runs[1]?.providerThreadId);
         assert.equal(runs[0]?.providerThreadId, runs[2]?.providerThreadId);
+        assert.equal(runs[0]?.providerThreadId, runs[3]?.providerThreadId);
+        assert.equal(runs[0]?.providerThreadId, runs[4]?.providerThreadId);
       }),
     );
   });
