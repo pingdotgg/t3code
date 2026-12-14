@@ -1,4 +1,5 @@
 import { useIsFocused } from "@react-navigation/native";
+import { ForkAudioSeek } from "./ForkAudioSeek"; // fork: audio-seek
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useAudioPlayerStatus } from "expo-audio";
@@ -211,8 +212,6 @@ function InlineAudio(
         if (isCurrentRequest()) setLoading(false);
       });
   };
-  const progress =
-    status.duration > 0 ? Math.min(1, Math.max(0, status.currentTime / status.duration)) : 0;
   const playing = playbackRequested || status.playing;
   const busy = loading || (playbackRequested && status.isBuffering);
   return (
@@ -242,13 +241,12 @@ function InlineAudio(
           />
         </Pressable>
         <View className="min-w-0 flex-1 gap-2">
-          <View
-            accessibilityRole="progressbar"
-            accessibilityValue={{ min: 0, max: status.duration || 0, now: status.currentTime }}
-            className="h-1 overflow-hidden rounded-full bg-subtle"
-          >
-            <View className="h-1 bg-foreground-muted" style={{ width: `${progress * 100}%` }} />
-          </View>
+          {/* fork: audio-seek */}
+          <ForkAudioSeek
+            duration={status.duration}
+            currentTime={status.currentTime}
+            onSeek={(seconds) => player.seekTo(seconds)}
+          />
           <Text className="text-xs text-foreground-muted" numberOfLines={1}>
             {error || status.error
               ? gt`Unavailable · tap play to retry`

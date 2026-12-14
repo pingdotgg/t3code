@@ -1,4 +1,5 @@
 import { ActiveNewTaskContext } from "../../state/active-new-task";
+import { rememberForkScratchMachine } from "./forkScratchMachine"; // fork: scratch-machine
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, useMessages } from "gt-react-native";
@@ -706,6 +707,7 @@ export function NewTaskFlowProvider(
         if (nextText !== text) setComposerDraftText(draftKey, nextText);
       }
       setProject(result.value);
+      rememberForkScratchMachine(environmentId); // fork: scratch-machine
       return true;
     }
     if (!isAtomCommandInterrupted(result)) {

@@ -1,4 +1,9 @@
 {
+  "5568ba36fcbce01b": "Audio spulen",
+  "bc79072e4112bad1": ["Sitzung mit diesem Bot starten (", ["command"], ")"],
+  "54b6fa64080d90ad": ["Meine Fragen durchgehen (", ["command"], ")"],
+  "2fe3db1249b07654": "Einmalig",
+  "3448f8cd7b4b3172": "Diesen Thread abschließen, wenn der Agent fertig ist. Der Agent erfährt, dass keine Rückfragen folgen.",
   "487cb8e319034ca3": "Zurückstellen",
   "a7f25913df74d3ed": "Dem Agenten antworten",
   "b83812dcaadadf38": "Zurückstellen aufheben",

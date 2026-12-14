@@ -9,6 +9,7 @@ import {
   decideForkLaunchBot,
   forkLaunchBotHold,
   forkLaunchBotThread,
+  forkQuestionsPrompt,
 } from "@t3tools/client-runtime/state/fork-bots";
 import {
   type EnvironmentId,
@@ -45,7 +46,6 @@ import { useEnvironmentQuery } from "./query";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells, threadEnvironment } from "./threads";
 import { useOrchestrationCommand } from "./use-orchestration-command";
-import { forkQuestionsPrompt } from "../components/chat/ForkQuestionsButton";
 import { resolveBotsSection } from "../components/Sidebar.forkBots.logic";
 
 const forkBotsEnvironment = createForkInboxAtoms(

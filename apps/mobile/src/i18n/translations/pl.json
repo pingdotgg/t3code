@@ -1,4 +1,9 @@
 {
+  "5568ba36fcbce01b": "Przewiń dźwięk",
+  "bc79072e4112bad1": ["Rozpocznij sesję z tym botem (", ["command"], ")"],
+  "54b6fa64080d90ad": ["Przejdź przez moje pytania (", ["command"], ")"],
+  "2fe3db1249b07654": "Jednorazowo",
+  "3448f8cd7b4b3172": "Zamknij ten wątek, gdy agent skończy. Agent wie, że nie będzie dalszych wiadomości.",
   "487cb8e319034ca3": "Odłóż",
   "a7f25913df74d3ed": "Odpowiedz agentowi",
   "b83812dcaadadf38": "Cofnij odłożenie",

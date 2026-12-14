@@ -1,4 +1,5 @@
 import { T, useGT, useMessages, Var } from "gt-react-native";
+import { ForkOneShotToggle, takeDraftOneShot } from "./forkComposer"; // fork: one-shot
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
@@ -706,7 +707,9 @@ export function NewTaskDraftScreen(props: {
     }
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
     flow.setSubmitting(true);
-    const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
+    const queued = await settlePromise(
+      () => enqueueThreadOutboxMessage(takeDraftOneShot(draftKey, message)), // fork: one-shot
+    );
     flow.setSubmitting(false);
     if (AsyncResult.isFailure(queued)) {
       const error = squashAtomCommandFailure(queued);
@@ -1028,6 +1031,7 @@ export function NewTaskDraftScreen(props: {
       ) : null}
       {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
       {flow.canChooseWorkspace ? workspaceControls : null}
+      <ForkOneShotToggle draftKey={flow.draftKey} disabled={isComposerInteractionLocked} />
     </View>
   );
 

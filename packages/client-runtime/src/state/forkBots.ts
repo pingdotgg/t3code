@@ -292,3 +292,8 @@ export function forkBotDraftClarificationMessage(
   // oxlint-disable-next-line t3code/no-untranslated-copy, t3code/no-em-dash-copy -- message sent to the bot thread, not UI copy
   return `Draft to ${recipient}${qualifierText} — do not send yet: ${clarification.trim()}`;
 }
+
+/** The composer's question button sends `/q`, a Claude Code skill; in a bot's thread, `/here` starts a session with the bot. */
+export function forkQuestionsPrompt(botId: string | null | undefined) {
+  return botId ? "/here" : "/q";
+}

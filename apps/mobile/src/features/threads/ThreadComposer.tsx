@@ -63,6 +63,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
+import { ForkQuestionsButton } from "./forkComposer"; // fork: questions-button
 import {
   ComposerAttachmentStrip,
   ComposerAttachmentThumbnail,
@@ -920,6 +921,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 onPickMedia={props.onPickDraftMedia}
                 onPickFiles={props.onPickDraftFiles}
               />
+              {/* fork: questions-button */}
+              {hasContent || queuedEdit !== null ? null : (
+                <ForkQuestionsButton
+                  botId={props.selectedThread.botId}
+                  draftKey={composerDraftKey}
+                  size={usesLargeControls ? "large" : "regular"}
+                  disabled={isSubmissionLocked || !canSendAfterDictation}
+                  send={() => void handleSend()}
+                />
+              )}
               <Animated.View
                 className="min-w-0 flex-1"
                 onLayout={compactEditor.onEditorLayout}

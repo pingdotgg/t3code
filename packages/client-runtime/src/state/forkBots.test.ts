@@ -8,6 +8,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
+import { forkQuestionsPrompt } from "./forkBots.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
 
 const now = DateTime.makeUnsafe("2026-11-23T00:00:00.000Z");
@@ -72,5 +73,13 @@ describe("thread.bot-set", () => {
     expect(set?.updatedAt).toEqual(now);
     const cleared = applyOrchestrationV2ProjectionEvent(set!, botSet(null));
     expect(cleared?.thread.botId).toBeNull();
+  });
+});
+
+describe("forkQuestionsPrompt", () => {
+  it("starts a session in a bot's thread, and works through questions anywhere else", () => {
+    expect(forkQuestionsPrompt("cfo")).toBe("/here");
+    expect(forkQuestionsPrompt(null)).toBe("/q");
+    expect(forkQuestionsPrompt(undefined)).toBe("/q");
   });
 });

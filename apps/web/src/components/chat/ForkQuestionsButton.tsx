@@ -1,17 +1,12 @@
+import { forkQuestionsPrompt } from "@t3tools/client-runtime/state/fork-bots";
 import { useGT } from "gt-react";
 import { DoorOpenIcon, MessageCircleQuestionIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
-/** Fork: the prompt the composer's question button sends, a Claude Code skill. */
-const FORK_QUESTIONS_PROMPT = "/q";
-/** Fork: in a bot's thread the button starts a session with the bot instead. */
-const FORK_BOT_SESSION_PROMPT = "/here";
-
-export function forkQuestionsPrompt(botId: string | null | undefined) {
-  return botId ? FORK_BOT_SESSION_PROMPT : FORK_QUESTIONS_PROMPT;
-}
+// ChatComposer imports it from here, so its fork hook stays one line.
+export { forkQuestionsPrompt };
 
 export function ForkQuestionsButton(props: {
   readonly bot: boolean;
@@ -19,7 +14,7 @@ export function ForkQuestionsButton(props: {
   readonly onSend: () => void;
 }) {
   const gt = useGT();
-  const command = props.bot ? FORK_BOT_SESSION_PROMPT : FORK_QUESTIONS_PROMPT;
+  const command = forkQuestionsPrompt(props.bot ? "bot" : null);
   const label = props.bot
     ? gt`Start a session with this bot (${{ command }})`
     : gt`Work through my questions (${{ command }})`;

@@ -1,4 +1,9 @@
 {
+  "5568ba36fcbce01b": "Spola i ljudet",
+  "bc79072e4112bad1": ["Starta en session med den här boten (", ["command"], ")"],
+  "54b6fa64080d90ad": ["Gå igenom mina frågor (", ["command"], ")"],
+  "2fe3db1249b07654": "Engångs",
+  "3448f8cd7b4b3172": "Avsluta tråden när agenten är klar. Agenten får veta att inga följdfrågor kommer.",
   "487cb8e319034ca3": "Skjut upp",
   "a7f25913df74d3ed": "Svara agenten",
   "b83812dcaadadf38": "Ångra uppskjutning",

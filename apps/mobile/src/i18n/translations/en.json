@@ -1,4 +1,9 @@
 {
+  "5568ba36fcbce01b": "Seek audio",
+  "bc79072e4112bad1": ["Start a session with this bot (", ["command"], ")"],
+  "54b6fa64080d90ad": ["Work through my questions (", ["command"], ")"],
+  "2fe3db1249b07654": "One-shot",
+  "3448f8cd7b4b3172": "Settle this thread when the agent finishes. The agent is told no follow-ups will come.",
   "487cb8e319034ca3": "Snooze",
   "a7f25913df74d3ed": "Reply to agent",
   "b83812dcaadadf38": "Unsnooze",

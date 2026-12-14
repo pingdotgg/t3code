@@ -1,4 +1,9 @@
 {
+  "5568ba36fcbce01b": "Buscar en el audio",
+  "bc79072e4112bad1": ["Iniciar una sesión con este bot (", ["command"], ")"],
+  "54b6fa64080d90ad": ["Revisar mis preguntas (", ["command"], ")"],
+  "2fe3db1249b07654": "De una vez",
+  "3448f8cd7b4b3172": "Cierra este hilo cuando el agente termine. Se avisa al agente de que no habrá más mensajes.",
   "487cb8e319034ca3": "Posponer",
   "a7f25913df74d3ed": "Responder al agente",
   "b83812dcaadadf38": "Dejar de posponer",

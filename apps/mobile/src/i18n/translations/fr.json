@@ -1,4 +1,9 @@
 {
+  "5568ba36fcbce01b": "Naviguer dans l'audio",
+  "bc79072e4112bad1": ["Démarrer une session avec ce bot (", ["command"], ")"],
+  "54b6fa64080d90ad": ["Parcourir mes questions (", ["command"], ")"],
+  "2fe3db1249b07654": "En une fois",
+  "3448f8cd7b4b3172": "Clôturer ce fil quand l'agent a terminé. L'agent est prévenu qu'aucune relance ne suivra.",
   "487cb8e319034ca3": "Reporter",
   "a7f25913df74d3ed": "Répondre à l’agent",
   "b83812dcaadadf38": "Annuler le report",

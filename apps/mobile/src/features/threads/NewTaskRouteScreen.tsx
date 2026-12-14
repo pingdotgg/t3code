@@ -1,4 +1,5 @@
 import { isDraftThreadRoute } from "./thread-route-state";
+import { useForkScratchMachine } from "./forkScratchMachine"; // fork: scratch-machine
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -236,12 +237,17 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const openScratch = useAtomCommand(projectEnvironment.openScratch, {
     reportFailure: false,
   });
+  const forkScratchMachine = useForkScratchMachine(
+    selectedEnvironmentId,
+    connectedEnvironments,
+    serverConfigs,
+  ); // fork: scratch-machine
   const scratchOption =
     reservedDestinationProject === null
       ? resolveNewTaskScratchOption({
           environments: connectedEnvironments,
           serverConfigs,
-          selectedEnvironmentId,
+          selectedEnvironmentId: forkScratchMachine, // fork: scratch-machine
         })
       : null;
   const canStartScratch = scratchOption?.ready === true;

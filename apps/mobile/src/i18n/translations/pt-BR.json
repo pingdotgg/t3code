@@ -1,4 +1,9 @@
 {
+  "5568ba36fcbce01b": "Buscar no áudio",
+  "bc79072e4112bad1": ["Iniciar uma sessão com este bot (", ["command"], ")"],
+  "54b6fa64080d90ad": ["Responder às minhas perguntas (", ["command"], ")"],
+  "2fe3db1249b07654": "De uma vez",
+  "3448f8cd7b4b3172": "Encerra esta conversa quando o agente terminar. O agente é avisado de que não haverá mensagens seguintes.",
   "487cb8e319034ca3": "Adiar",
   "a7f25913df74d3ed": "Responder ao agente",
   "b83812dcaadadf38": "Cancelar adiamento",
