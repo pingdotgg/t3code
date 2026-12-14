@@ -43,6 +43,7 @@ describe("V2 context window presentation", () => {
   it("prefers a completed compaction over usage reported before it", () => {
     const usageBeforeCompaction = decodeTokenUsage({
       usedTokens: 985_000,
+      autoCompactThreshold: 900_000,
       maxTokens: 1_000_000,
       updatedAt: "2026-06-19T23:55:00.000Z",
     });
@@ -52,6 +53,7 @@ describe("V2 context window presentation", () => {
     );
     expect(snapshot?.usedTokens).toBe(2_000);
     expect(snapshot?.maxTokens).toBe(1_000_000);
+    expect(snapshot?.autoCompactThreshold).toBe(900_000);
 
     // A report in the compaction's own millisecond is the provider's post-compaction usage.
     const reportedWithCompaction = decodeTokenUsage({
