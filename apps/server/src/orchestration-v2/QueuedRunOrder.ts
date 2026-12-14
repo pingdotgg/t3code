@@ -4,7 +4,7 @@ import type {
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Queue reads and cancels need the same synchronous digest.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Queue reads and cancels need the same synchronous digest.
 import * as NodeCrypto from "node:crypto";
 
 /** Identifies a queued message's full text, which bounded queue reads cannot return. */
