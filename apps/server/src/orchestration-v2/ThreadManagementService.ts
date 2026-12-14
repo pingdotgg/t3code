@@ -17,6 +17,7 @@ import {
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   MessageId,
+  type OrchestrationV2ProjectedTurnItem,
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
   OrchestrationV2ForceStopThreadError,
@@ -69,6 +70,7 @@ import * as Stream from "effect/Stream";
 import { makeAccountRouting } from "./accountRouting.ts";
 import { makeLocalRunRefusal } from "./cloudOnlyHost.ts";
 import { steerArrivesTooLate } from "./CommandPolicy.ts";
+import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -720,6 +722,13 @@ const make = Effect.gen(function* () {
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const commandOutput = yield* CommandOutputHub.CommandOutputHub;
+  const withLiveRows = (rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) =>
+    Effect.forEach(rows, (row) =>
+      commandOutput
+        .withLiveOutput(row.item)
+        .pipe(Effect.map((item) => (item === row.item ? row : { ...row, item }))),
+    );
   const layerScope = yield* Effect.scope;
   const agentScope = yield* AgentScope;
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
@@ -841,7 +850,7 @@ const make = Effect.gen(function* () {
         threadId: projection.thread.id,
         title: projection.thread.title,
         updatedAt: projection.updatedAt,
-        items: projection.visibleTurnItems,
+        items: yield* withLiveRows(projection.visibleTurnItems),
       };
       let sizeBytes = Buffer.byteLength(
         threadTranscriptHeader(yield* environment.getEnvironmentId, transcript),
@@ -2492,6 +2501,9 @@ const make = Effect.gen(function* () {
       function (threadId, options) {
         return ensureProjectionTranscript(threadId).pipe(
           Effect.andThen(orchestrator.getTimelinePage(threadId, options)),
+          Effect.flatMap((page) =>
+            withLiveRows(page.items).pipe(Effect.map((items) => ({ ...page, items }))),
+          ),
         );
       },
     ),
@@ -2515,6 +2527,9 @@ const make = Effect.gen(function* () {
     getTurnItem: Effect.fn("ThreadManagementService.getTurnItem")(function (input) {
       return ensureProjectionTranscript(input.threadId).pipe(
         Effect.andThen(orchestrator.getTurnItem(input)),
+        Effect.flatMap((item) =>
+          item === null ? Effect.succeed(null) : commandOutput.withLiveOutput(item),
+        ),
         Effect.map((item) => ({ item: item === null ? null : projectTurnItemForDetail(item) })),
       );
     }),
@@ -2603,6 +2618,10 @@ const layerThreadWorktreeRestoreNoop = Layer.succeed(ThreadWorktreeRestore, {
   }),
 });
 
+const layerCommandOutputPassThrough = Layer.mock(CommandOutputHub.CommandOutputHub)({
+  withLiveOutput: Effect.succeed,
+});
+
 const layerLegacyV1ThreadImporterNoop = Layer.succeed(
   LegacyV1ThreadImporter.LegacyV1ThreadImporter,
   LegacyV1ThreadImporter.LegacyV1ThreadImporter.of({
@@ -2623,6 +2642,7 @@ export const layer: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | CommandReceiptStore.CommandReceiptStoreV2
 > = Layer.effect(ThreadManagementService, make).pipe(
+  Layer.provide(layerCommandOutputPassThrough),
   Layer.provide(layerLegacyV1ThreadImporterNoop),
   Layer.provide(layerThreadWorktreeRestoreNoop),
   Layer.provide(ThreadCommandExecutor.layer),
@@ -2637,4 +2657,5 @@ export const layerWithLegacyImporter: Layer.Layer<
   | ProviderSessionManager.ProviderSessionManagerV2
   | ServerSettings.ServerSettingsService
   | CommandReceiptStore.CommandReceiptStoreV2
+  | CommandOutputHub.CommandOutputHub
 > = Layer.effect(ThreadManagementService, make).pipe(Layer.provide(ThreadCommandExecutor.layer));

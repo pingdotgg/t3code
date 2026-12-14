@@ -19,11 +19,12 @@ import {
   type ProjectId,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadShell,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   OrchestratorMcpFailure,
   ThreadId,
 } from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { defaultLaunchBase } from "../mcp/launchWorkspace.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -77,7 +78,7 @@ export const refuseHomeFolder = Effect.fn("FleetService.refuseHomeFolder")(funct
   },
   input: {
     readonly projectId: ProjectId;
-    readonly workspaceStrategy?: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+    readonly workspaceStrategy?: FleetInput<"threads.launch">["workspaceStrategy"];
   },
 ) {
   const project = yield* services.projects
@@ -94,6 +95,7 @@ export const refuseHomeFolder = Effect.fn("FleetService.refuseHomeFolder")(funct
       return yield* failure("invalid_request", "Threads never launch in Home's folder.");
     }
   }
+  return Option.getOrUndefined(project);
 });
 
 /**
@@ -149,6 +151,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const launches = yield* ThreadLaunchService.ThreadLaunchService;
+  const git = yield* GitVcsDriver.GitVcsDriver;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -323,7 +326,7 @@ const make = Effect.gen(function* () {
       if (projectId === undefined) {
         return yield* failure("invalid_request", "Pass projectId or scratch:true.");
       }
-      yield* refuseHomeFolder(
+      const project = yield* refuseHomeFolder(
         { projects, folders },
         { projectId, workspaceStrategy: input.workspaceStrategy },
       );
@@ -337,6 +340,20 @@ const make = Effect.gen(function* () {
       }
       const id = yield* commandId(actor, "launch");
       const messageId = MessageId.make(id);
+      const strategy = input.workspaceStrategy;
+      const workspaceStrategy =
+        strategy?.type === "worktree"
+          ? {
+              ...strategy,
+              baseRef:
+                strategy.baseRef ??
+                (project
+                  ? yield* defaultLaunchBase(project.workspaceRoot).pipe(
+                      Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+                    )
+                  : yield* failure("invalid_request", "The project was not found.")),
+            }
+          : (strategy ?? { type: "root" as const });
       const result = yield* launches
         .launch({
           commandId: id,
@@ -347,7 +364,7 @@ const make = Effect.gen(function* () {
           modelSelection,
           runtimeMode: input.runtimeMode ?? current.defaultRuntimeMode,
           interactionMode: input.interactionMode ?? "default",
-          workspaceStrategy: input.workspaceStrategy ?? { type: "root" },
+          workspaceStrategy,
           ...(input.message === undefined
             ? {}
             : {

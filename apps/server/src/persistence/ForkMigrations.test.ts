@@ -171,6 +171,7 @@ const expectedUpstreamAbove51: ReadonlyArray<readonly [number, string]> = [
   [134, "RefreshLinkLabelSearchText"],
   [135, "ScheduledTaskGateScript"],
   [136, "DropUnusedNodeAndTurnItemIndexes"],
+  [137, "EffectClaimIndex"],
 ];
 /** Upstream migrations newer than any fork-era ledger, which a moved ledger still runs. */
 const upstreamAfterForkEra = expectedUpstreamAbove51.filter(([id]) => id > 56);

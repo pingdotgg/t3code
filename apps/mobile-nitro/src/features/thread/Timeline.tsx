@@ -1691,6 +1691,7 @@ function HtmlRenderEntry(props: {
   const { threadRef } = useActions();
   return (
     <TimelineHtmlRender
+      key={props.entry.render.attachmentId}
       environmentId={threadRef.environmentId}
       threadId={threadRef.threadId}
       render={props.entry.render}

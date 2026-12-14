@@ -25,6 +25,8 @@ import type { AppSymbolName } from "./AppSymbol";
 import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-toolbar";
 import { useControlTheme } from "./useControlTheme";
 
+export const listSearchMode = "inline";
+
 function iosIcon(icon: AppSymbolName) {
   return typeof icon === "string" ? icon : icon.ios;
 }
@@ -157,7 +159,8 @@ export function AppBar(props: AppBarProps) {
       <NativeStackScreenOptions
         optionsVersion={[props.optionsVersion, compactSearch ? menu : undefined, locale]}
         options={{
-          headerShown: true,
+          // The Duo needs its bar to dismiss the keyboard, and iPad may place search there.
+          headerShown: !(props.hideBarWithBottomSearch && compactSearch && deviceType === "phone"),
           headerBackVisible:
             props.onClose === undefined &&
             splitBack === null &&

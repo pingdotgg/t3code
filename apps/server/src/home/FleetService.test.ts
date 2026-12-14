@@ -21,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -96,6 +97,7 @@ const setup = (
           isInHomeFolder: (candidate) =>
             Effect.succeed(candidate === "/home" || candidate.startsWith("/home/")),
         }),
+        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
         Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed(options.providers ?? []),

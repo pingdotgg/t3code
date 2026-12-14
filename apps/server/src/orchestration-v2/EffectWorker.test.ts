@@ -656,7 +656,7 @@ it.effect.each([3, 4])(
             } as unknown as OrchestrationV2ThreadProjection),
           dispatch: (command) =>
             Ref.update(events, (entries) => [...entries, command.type]).pipe(
-              Effect.as({} as never),
+              Effect.as({ sequence: 1, storedEvents: [] }),
             ),
           recoverDelegatedTask: () =>
             Ref.update(events, (entries) => [...entries, "recover-child"]),

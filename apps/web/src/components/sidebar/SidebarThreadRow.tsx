@@ -112,6 +112,7 @@ import {
   resolveSidebarRowStatus,
   cloudMachinePill,
   resolveSidebarV2TopStatus,
+  type SidebarThreadStatus,
   type SidebarV2TopStatusKind,
   type SidebarSection,
   resolveThreadLastVisitedAt,
@@ -679,7 +680,10 @@ const TOP_STATUS_ICONS = {
   woke: AlarmClockIcon,
 } as const;
 
-function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS | null; className: string }) {
+export function TopStatusIcon(props: {
+  icon: keyof typeof TOP_STATUS_ICONS | null;
+  className: string;
+}) {
   if (props.icon === null) return null;
   const Icon = TOP_STATUS_ICONS[props.icon];
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
@@ -756,6 +760,29 @@ const SIDEBAR_TOP_STATUS: Record<
   },
 };
 
+export function resolveThreadStatusPresentation(
+  resolve: MessageResolver,
+  input: {
+    readonly status: SidebarThreadStatus;
+    readonly goal: boolean;
+    readonly woke: boolean;
+    readonly unread: boolean;
+  },
+) {
+  const kind = resolveSidebarV2TopStatus({
+    status: input.status,
+    isUnread: input.unread,
+    isWoke: input.woke,
+  });
+  if (kind === null) return null;
+  const entry = SIDEBAR_TOP_STATUS[kind];
+  const label =
+    kind === "working" && input.goal
+      ? msg({ context: "thread status: working on a goal" })`Goal`
+      : entry.label;
+  return { ...entry, label: resolve(label) };
+}
+
 export const SidebarHomeRow = memo(function SidebarHomeRow(props: {
   threadRef: ScopedThreadRef;
   isActive: boolean;
@@ -776,16 +803,15 @@ export const SidebarHomeRow = memo(function SidebarHomeRow(props: {
           ...thread,
           lastVisitedAt: resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt),
         };
-  const topStatusKind =
+  const topStatus =
     homeThread === null
       ? null
-      : resolveSidebarV2TopStatus({
+      : resolveThreadStatusPresentation(messages, {
           status: resolveSidebarRowStatus(homeThread),
-          isUnread: hasUnseenCompletion(homeThread),
-          isWoke: false,
+          goal: homeThread.goal?.status === "active",
+          unread: hasUnseenCompletion(homeThread),
+          woke: false,
         });
-  const topStatusEntry = topStatusKind === null ? null : SIDEBAR_TOP_STATUS[topStatusKind];
-  const topStatus = topStatusEntry && { ...topStatusEntry, label: messages(topStatusEntry.label) };
   const activate = () => onActivate(threadRef);
   return (
     <li className="list-none">
@@ -1093,28 +1119,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       isActive: props.isActive,
       isSelected,
     });
-  const topStatusKind = resolveSidebarV2TopStatus({ status, isUnread, isWoke });
+  const runStatus = resolveThreadStatusPresentation(messages, {
+    status,
+    goal: thread.goal?.status === "active",
+    woke: isWoke,
+    unread: isUnread,
+  });
   const machineStatus = machinePill
-    ? { label: machinePill.label, icon: null, Icon: null, className: machinePill.colorClass }
+    ? { label: messages(machinePill.label), icon: null, className: machinePill.colorClass }
     : null;
-  // A native /goal keeps the agent going across turns until it is met.
-  const statusEntry =
-    topStatusKind === null
-      ? null
-      : topStatusKind === "working" && thread.goal?.status === "active"
-        ? {
-            ...SIDEBAR_TOP_STATUS.working,
-            label: msg({ context: "thread status: working on a goal" })`Goal`,
-          }
-        : SIDEBAR_TOP_STATUS[topStatusKind];
   // A cloud machine's state outranks Woke and Done; Asleep only fills an empty slot.
-  const topStatusEntry =
-    topStatusKind !== null && topStatusKind !== "woke" && topStatusKind !== "done"
-      ? statusEntry
-      : machineStatus !== null && machineKind !== "asleep"
+  const topStatus =
+    runStatus && runStatus.icon !== "woke" && runStatus.icon !== "done"
+      ? runStatus
+      : machineStatus && machineKind !== "asleep"
         ? machineStatus
-        : (statusEntry ?? machineStatus);
-  const topStatus = topStatusEntry && { ...topStatusEntry, label: messages(topStatusEntry.label) };
+        : (runStatus ?? machineStatus);
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1242,16 +1262,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onSnooze(threadRef, preset);
   };
   const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
-  // The React Compiler caches render results on their inputs, so a clock read
-  // here would stay frozen until `thread` changes and a queued-turn gate would
-  // never reopen. The gate's clock is state, reset with the thread.
+  // If the turn isn't queued even at zero message age, no clock reading
+  // could make it queued. Skip the clock reset and its extra render as the
+  // thread streams. Otherwise keep the clock in state so the compiler can't freeze it.
+  const snoozeGateKey = hasQueuedTurnStart(thread, { now: thread.latestUserMessageAt ?? "" })
+    ? thread
+    : null;
   const [snoozeGateClock, setSnoozeGateClock] = useState(() => ({
-    thread,
+    key: snoozeGateKey,
     now: new Date().toISOString(),
   }));
-  if (snoozeGateClock.thread !== thread) {
+  if (snoozeGateClock.key !== snoozeGateKey) {
     // oxlint-disable-next-line react/purity -- Reseeds the snooze gate clock only in the render-phase adjustment that runs when the thread changes.
-    setSnoozeGateClock({ thread, now: new Date().toISOString() });
+    setSnoozeGateClock({ key: snoozeGateKey, now: new Date().toISOString() });
   }
   const snoozeGateNow = snoozeGateClock.now;
   const snoozeGateExpiryMs = hasQueuedTurnStart(thread, { now: snoozeGateNow })
@@ -1265,7 +1288,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       : null;
   const snoozeGateOpened = useDeadlinePassed(snoozeGateOpensAt);
   if (snoozeGateOpened && snoozeGateOpensAt !== null) {
-    setSnoozeGateClock({ thread, now: new Date(snoozeGateOpensAt).toISOString() });
+    setSnoozeGateClock({ key: snoozeGateKey, now: new Date(snoozeGateOpensAt).toISOString() });
   }
   const showSnoozeButton =
     canTriageThread && props.snoozeSupported && canSnooze(thread, { now: snoozeGateNow });
