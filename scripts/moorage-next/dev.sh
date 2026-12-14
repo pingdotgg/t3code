@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Keeps a dev version of Moorage Next running, beside the installed one and apart from its data.
 #   dev.sh [branch or commit]   puts this checkout's branch (default: what it has now) on it
-#   dev.sh examples             throws the example projects and threads away and makes them again
+#   dev.sh examples             throws the example projects, threads and artifacts away and makes them again
 #   dev.sh pair                 prints a sign-in link for a new browser
 #   dev.sh stop                 stops it and takes it out of the start of the computer
 # See MOORAGE.md.

@@ -57,6 +57,26 @@ const edit = (path: string, oldText: string, newText: string) =>
 const run = (command: string, output: string, status: "completed" | "failed" = "completed") =>
   tool({ kind: "execute", title: command, rawInput: { command } }, result(output), status);
 
+/** Uses one of T3 Code's own tools for real. */
+const use = (name: string, input: Readonly<Record<string, unknown>>): Frames => {
+  const toolCallId = `example-${++toolCalls}`;
+  return [
+    update({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      status: "in_progress",
+      kind: "other",
+      title: name,
+      rawInput: input,
+      _meta: { serverId: "t3-code", toolName: name },
+    }),
+    {
+      ...update({ sessionUpdate: "tool_call_update", toolCallId }),
+      call: { tool: name, arguments: input },
+    },
+  ];
+};
+
 /** Waits for the person to allow one command. */
 const permit = (command: string, output: string): Frames => {
   const toolCallId = `example-${++toolCalls}`;
@@ -250,6 +270,43 @@ export const MOORAGE_CONVERSATIONS = [
       turn(
         say(
           "The map jumped back because it was drawn again after every photo. It keeps its place now.\n\n![The map keeps its place](docs/pictures/map.webp)",
+        ),
+      ),
+    ],
+  },
+  {
+    id: "wayfarer-page",
+    name: "Example: draws a page",
+    turns: [
+      turn(
+        run("npm run photos:path", "phone 4.1 MB\nserver 4.1 MB + 2.4 MB\nfriends 0.3 MB"),
+        use("html_render", {
+          path: "<workspace>/docs/photo-path.html",
+          title: "Where the photos go",
+          height: 420,
+        }),
+        say(
+          "A photo is stored twice on the server: once as it was taken, and once for every trip that shows it. The second one is not needed.",
+        ),
+      ),
+    ],
+  },
+  {
+    id: "wayfarer-helper",
+    name: "Example: a helper does a part",
+    turns: [
+      turn(
+        say("I let a helper read the change to the links while I look at the page itself."),
+        use("delegate_task", {
+          task: "Read the change to the share links and say what is wrong with it.",
+          title: "Read the share links",
+          role: "review",
+          target: { providerInstanceId: "devReplay", model: "wayfarer-review" },
+          mode: "wait",
+          timeoutMs: 45_000,
+        }),
+        say(
+          "The helper found two things in the links: the code is too short, and the end is not checked on the server. The page itself is fine.\n\nI would fix the check on the server first.",
         ),
       ),
     ],

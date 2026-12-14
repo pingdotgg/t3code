@@ -6,9 +6,11 @@
  * Each scenario is a "model"; each prompt plays the next recorded turn.
  * Unlike acp-replay-agent.ts, it does not assert the client's frames.
  */
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
+import * as NodeUtil from "node:util";
 
 import { MOORAGE_CONVERSATIONS } from "./dev-replay/moorageConversations.ts";
 
@@ -34,9 +36,20 @@ interface JsonRpcMessage {
   readonly error?: unknown;
 }
 
+/** A call of one of T3 Code's own tools, really made while the turn plays. */
+interface ToolCall {
+  readonly tool: string;
+  readonly arguments: Readonly<Record<string, unknown>>;
+}
+
 export interface ReplayTurn {
   /** Frames the agent sends: session updates and agent-to-client requests. */
-  readonly frames: ReadonlyArray<{ readonly frame: LogicalFrame; readonly afterMs?: number }>;
+  readonly frames: ReadonlyArray<{
+    readonly frame: LogicalFrame;
+    readonly afterMs?: number;
+    /** Its answer goes into this `tool_call_update`. */
+    readonly call?: ToolCall;
+  }>;
   readonly stopReason: string;
   /** Stays at work until it is stopped, or fails with an error. */
   readonly end?: "hold" | { readonly error: string };
@@ -170,6 +183,41 @@ function materialize(
   );
 }
 
+/** T3 Code's own MCP server, as a session is told to start it. */
+interface McpServer {
+  readonly name: string;
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly env: ReadonlyArray<{ readonly name: string; readonly value: string }>;
+}
+
+const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
+
+/** Calls a tool through the command T3 Code gives agents that can't speak MCP. */
+async function callTool(
+  server: McpServer | undefined,
+  { tool, arguments: input }: ToolCall,
+  signal: AbortSignal,
+): Promise<Record<string, unknown>> {
+  if (server === undefined) return { status: "failed" };
+  try {
+    const { stdout } = await execFile(
+      server.command,
+      [...server.args.slice(0, -1), "acp-mcp-call", tool, JSON.stringify(input)],
+      {
+        signal,
+        env: {
+          ...process.env,
+          ...Object.fromEntries(server.env.map(({ name, value }) => [name, value])),
+        },
+      },
+    );
+    return { status: "completed", rawOutput: JSON.parse(stdout) };
+  } catch (error) {
+    return { status: "failed", rawOutput: { error: String(error) } };
+  }
+}
+
 /** The tool call a permission answer rejected, if the user declined or cancelled. */
 function permissionRejectedToolCallId(request: LogicalFrame, answer: unknown): string | undefined {
   if (request.method !== "session/request_permission") return undefined;
@@ -200,7 +248,13 @@ function runAgent(): void {
 
   const sessions = new Map<
     string,
-    { cwd: string; model: string; promptCount: number; cancel: (() => void) | undefined }
+    {
+      cwd: string;
+      tools: McpServer | undefined;
+      model: string;
+      promptCount: number;
+      cancel: (() => void) | undefined;
+    }
   >();
   const pendingAgentRequests = new Map<string, (result: unknown) => void>();
   let nextAgentRequestId = 1;
@@ -261,6 +315,15 @@ function runAgent(): void {
         return;
       }
       const params = frame.params as { update: { sessionUpdate: string; content?: unknown } };
+      if (recorded.call !== undefined) {
+        const answer = await callTool(
+          session.tools,
+          materialize(recorded.call, live) as ToolCall,
+          signal,
+        );
+        if (signal.aborted) return;
+        params.update = { ...params.update, ...answer };
+      }
       const content = params.update.content as { type?: string; text?: string } | undefined;
       const text =
         (params.update.sessionUpdate === "agent_message_chunk" ||
@@ -305,7 +368,14 @@ function runAgent(): void {
         const sessionId =
           message.method === "session/load" ? String(params.sessionId) : NodeCrypto.randomUUID();
         const cwd = typeof params.cwd === "string" ? params.cwd : process.cwd();
-        sessions.set(sessionId, { cwd, model: SCENARIOS[0].id, promptCount: 0, cancel: undefined });
+        const servers = (params.mcpServers ?? []) as ReadonlyArray<McpServer>;
+        sessions.set(sessionId, {
+          cwd,
+          tools: servers.find(({ name }) => name === "t3-code"),
+          model: SCENARIOS[0].id,
+          promptCount: 0,
+          cancel: undefined,
+        });
         return {
           ...(message.method === "session/new" ? { sessionId } : {}),
           models: {

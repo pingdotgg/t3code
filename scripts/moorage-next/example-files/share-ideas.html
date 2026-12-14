@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <title>Share page, three ideas</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --foreground: light-dark(#1f2328, #e6e6e6);
+        --muted-foreground: light-dark(#667085, #a0a0a8);
+        --card: light-dark(#ffffff, #1d1d20);
+        --muted: light-dark(#f2f4f7, #29292d);
+        --border: light-dark(#dfe3e8, #38383d);
+        --accent: #0f766e;
+        --info: #3b82c4;
+        --ring: #3b82c4;
+        --radius: 10px;
+      }
+      body {
+        margin: 0;
+        padding: 20px;
+        font-family: system-ui, sans-serif;
+        line-height: 1.5;
+        color: var(--foreground);
+        background: light-dark(#fbfbfc, #161618);
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 4px;
+      }
+      p {
+        margin: 0;
+      }
+      .quiet {
+        color: var(--muted-foreground);
+        font-size: 14px;
+      }
+      .ideas {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+        gap: 14px;
+        margin: 18px 0;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        text-align: left;
+        cursor: pointer;
+        padding: 14px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--card);
+      }
+      button[aria-pressed="true"] {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 1px var(--accent);
+      }
+      button:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+      }
+      .phone {
+        height: 150px;
+        margin-bottom: 12px;
+        padding: 10px;
+        display: grid;
+        gap: 7px;
+        align-content: start;
+        border-radius: 8px;
+        background: var(--muted);
+      }
+      .phone i {
+        display: block;
+        height: 10px;
+        border-radius: 4px;
+        background: color-mix(in srgb, var(--foreground) 18%, transparent);
+      }
+      .phone .map {
+        height: 60px;
+        background: color-mix(in srgb, var(--info) 35%, transparent);
+      }
+      .phone .go {
+        width: 60%;
+        height: 16px;
+        background: var(--accent);
+      }
+      .phone .short {
+        width: 55%;
+      }
+      strong {
+        display: block;
+        margin-bottom: 2px;
+      }
+      #why {
+        padding: 14px;
+        border-radius: var(--radius);
+        background: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>What a friend sees first</h1>
+    <p class="quiet">Choose one to read why.</p>
+    <div class="ideas">
+      <button
+        type="button"
+        aria-pressed="true"
+        data-why="The days come first. Most friends open the link on the way and want to know where to be today."
+      >
+        <span class="phone"><i class="short"></i><i></i><i></i><i></i><i></i></span>
+        <strong>Days first</strong><span class="quiet">The list, then the map</span>
+      </button>
+      <button
+        type="button"
+        aria-pressed="false"
+        data-why="The map comes first. It looks best, but the days start below the first screen on a small phone."
+      >
+        <span class="phone"><i class="map"></i><i class="short"></i><i></i><i></i></span>
+        <strong>Map first</strong><span class="quiet">The map, then the list</span>
+      </button>
+      <button
+        type="button"
+        aria-pressed="false"
+        data-why="A short hello comes first. It says who shared the trip and until when, but it costs one more tap."
+      >
+        <span class="phone"><i></i><i class="short"></i><i class="go"></i></span>
+        <strong>A short hello</strong><span class="quiet">Who shared it, then the trip</span>
+      </button>
+    </div>
+    <p id="why" aria-live="polite"></p>
+    <script>
+      const ideas = [...document.querySelectorAll("[data-why]")];
+      const why = document.getElementById("why");
+      const choose = (idea) => {
+        for (const entry of ideas) entry.setAttribute("aria-pressed", String(entry === idea));
+        why.textContent = idea.dataset.why;
+      };
+      for (const idea of ideas) idea.addEventListener("click", () => choose(idea));
+      choose(ideas[0]);
+    </script>
+  </body>
+</html>
