@@ -182,12 +182,14 @@ export function threadGroupRows(
   return rows;
 }
 
-export function threadHasVisiblePullRequest(thread: GroupMember) {
-  return (
-    resolveThreadCurrentPullRequestLink(thread.pullRequests) !== null ||
-    thread.linkedPullRequest != null ||
-    thread.branchPullRequest != null
-  );
+export function threadGroupPullRequestCount(members: readonly GroupMember[]) {
+  let count = 0;
+  for (const thread of members) {
+    const visible = visibleThreadPullRequests(thread.pullRequests).length;
+    count +=
+      visible || (thread.linkedPullRequest != null || thread.branchPullRequest != null ? 1 : 0);
+  }
+  return count;
 }
 
 // Snoozed and Settled hold threads set aside, so their groups start collapsed.
@@ -227,12 +229,20 @@ export function toggleThreadGroupCollapse(
     : [...toggled, key].slice(-MAX_TOGGLED_THREAD_GROUPS);
 }
 
-type Listed = Grouped & { readonly archivedAt: string | null };
+type Listed = Grouped & {
+  readonly archivedAt: string | null;
+  readonly settledOverride: "settled" | "active" | null;
+};
 
-/** One group per id among the unarchived `threads`, by name. */
+/**
+ * The groups a thread can join: one per id among the unarchived `threads`, by name. A group
+ * whose members have all settled is left out; reopen it to add threads again.
+ */
 export function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
+  // A member that joined from an older client may lack the icon.
   return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
-    .map((members) => members[0]!.group!)
+    .filter((members) => members.some((thread) => thread.settledOverride !== "settled"))
+    .map((members) => (members.find((thread) => thread.group?.icon) ?? members[0]!).group!)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -245,7 +255,9 @@ export function createListedThreadGroupsCache() {
   let previousKey = "";
   return (threads: readonly Listed[]) => {
     const groups = listedThreadGroups(threads);
-    const key = groups.map((group) => `${group.id}\u0000${group.name}`).join("\n");
+    const key = groups
+      .map((group) => `${group.id}\u0000${group.name}\u0000${JSON.stringify(group.icon ?? null)}`)
+      .join("\n");
     if (key !== previousKey) {
       previous = groups;
       previousKey = key;
