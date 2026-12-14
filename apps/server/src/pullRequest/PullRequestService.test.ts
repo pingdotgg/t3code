@@ -4157,6 +4157,7 @@ it.effect("pauses anonymous Bitbucket reads and resumes background reads after c
     };
 
     expect(yield* Effect.flip(service.list({ state: "open" }))).toMatchObject(unauthenticated);
+    expect(yield* Effect.flip(service.list({ state: "open" }))).toMatchObject(unauthenticated);
     expect(
       yield* Effect.flip(
         service.activity({ projectId: "p1" as ProjectId, repository: "acme/web", number: 1 }),

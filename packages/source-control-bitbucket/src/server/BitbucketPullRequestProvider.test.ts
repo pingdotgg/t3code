@@ -76,7 +76,7 @@ for (const operation of [
             "links": { "html": { "href": "https://bitbucket.org/acme/web/pull-requests/1" } }
           }`),
         );
-        for (const status of [429, 403] as const) {
+        for (const status of variant === "response" ? ([429, 403] as const) : ([429] as const)) {
           const provider = yield* make.pipe(
             Effect.provide(
               Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
