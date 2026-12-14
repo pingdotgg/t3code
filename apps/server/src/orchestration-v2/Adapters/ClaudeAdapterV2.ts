@@ -36,6 +36,7 @@ import {
   claudeCopyOf,
   claudeCursorInTranscript,
   claudePreparedCompactionTail,
+  detachClaudeCompactionTasks,
   isUnusedClaudeCompaction,
 } from "./claudePreparedCompaction.ts";
 
@@ -17164,6 +17165,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (copy, exit) =>
                 Exit.isFailure(exit) ? discardPreparedCompaction(copy) : Effect.void,
             );
+            if (prepared.nativeThreadId === sourceNativeThreadId) return null;
+            if (source?.text.includes('"backgroundTaskId"')) {
+              const copy = yield* readTranscript(prepared.nativeThreadId);
+              const contents = copy && detachClaudeCompactionTasks(copy.text, sourceNativeThreadId);
+              if (!copy || contents === undefined) {
+                return yield* backgroundCompactionError(
+                  "Claude could not detach background tasks from the copy",
+                );
+              }
+              if (contents !== copy.text) yield* fileSystem.writeFileString(copy.path, contents);
+            }
             const compaction = yield* compactCopy(live, threadId, prepared.nativeThreadId).pipe(
               Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT),
             );
