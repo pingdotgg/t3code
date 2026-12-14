@@ -56,7 +56,9 @@ import {
   decodeThreadHistoryCursor,
   encodeThreadHistoryCursor,
   OLDER_THREAD_HISTORY_PAGE_POLICY,
+  projectedRowEncodedBytes,
   selectHistoryPageFromCursor,
+  THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
@@ -3915,6 +3917,252 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a fork reads older local history without indexing its parent", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const at = DateTime.makeUnsafe(Date.UTC(2026, 11, 11, 12));
+    const instanceId = ProviderInstanceId.make("codex");
+    const modelSelection = { instanceId, model: "gpt-5.5" };
+    const parentId = ThreadId.make("thread:fork-local-older:parent");
+    const forkId = ThreadId.make("thread:fork-local-older:fork");
+    const parentRunId = RunId.make("run:fork-local-older:parent");
+    const created = (threadId: ThreadId, isFork: boolean) =>
+      store.apply({
+        id: EventId.make(`event:${threadId}:created`),
+        type: "thread.created",
+        threadId,
+        occurredAt: at,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId: ProjectId.make("project:fork-local-older"),
+          title: threadId,
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: isFork
+            ? { parentThreadId: parentId, relationshipToParent: "fork", rootThreadId: parentId }
+            : { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: isFork ? { type: "run", threadId: parentId, runId: parentRunId } : null,
+          createdAt: at,
+          updatedAt: at,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+    const completedTurn = Effect.fn(function* (
+      threadId: ThreadId,
+      runId: RunId,
+      turn: number,
+      commands = 0,
+    ) {
+      const nodeId = NodeId.make(`node:${runId}`);
+      const userMessageId = MessageId.make(`message:${runId}:user`);
+      yield* store.apply({
+        id: EventId.make(`event:${runId}`),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: at,
+        payload: {
+          id: runId,
+          threadId,
+          ordinal: turn + 1,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId,
+          rootNodeId: nodeId,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: at,
+          startedAt: at,
+          completedAt: at,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      const item = (index: number) =>
+        ({
+          id: TurnItemId.make(`turn-item:${runId}:${index}`),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: turn * 1000 + index,
+          status: "completed",
+          title: null,
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+        }) as const;
+      yield* store.apply({
+        id: EventId.make(`event:${runId}:user`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: at,
+        payload: {
+          ...item(0),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: userMessageId,
+          inputIntent: "turn_start",
+          text: "Start",
+          attachments: [],
+        },
+      });
+      for (let index = 1; index <= commands; index++)
+        yield* store.apply({
+          id: EventId.make(`event:${runId}:command:${index}`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          occurredAt: at,
+          payload:
+            index === commands / 2
+              ? {
+                  ...item(index),
+                  type: "assistant_message",
+                  messageId: MessageId.make(`message:${runId}:progress`),
+                  text: "Checking",
+                  streaming: false,
+                }
+              : { ...item(index), type: "command_execution", input: `check ${index}` },
+        });
+      yield* store.apply({
+        id: EventId.make(`event:${runId}:reply`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: at,
+        payload: {
+          ...item(commands + 1),
+          type: "assistant_message",
+          messageId: MessageId.make(`message:${runId}:reply`),
+          text: "Done",
+          streaming: false,
+        },
+      });
+    });
+
+    yield* created(parentId, false);
+    yield* completedTurn(parentId, parentRunId, 0);
+    yield* created(forkId, true);
+    for (let turn = 0; turn < 60; turn++)
+      yield* completedTurn(
+        forkId,
+        RunId.make(`run:fork-local-older:${turn}`),
+        turn,
+        // The first turn holds more work than stays inline, so it folds into a group.
+        turn === 0 ? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT + 10 : 0,
+      );
+
+    const window = yield* store.getThreadSnapshotWindow(forkId, {
+      rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+      userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+    });
+    const recent = buildBoundedThreadProjection(window);
+    assert.isTrue(recent.projection.visibleTurnItems.every((row) => row.visibility === "local"));
+    // Any event on the fork, such as a recorded visit, drops a cached index.
+    const { thread } = yield* store.getThreadProjection(forkId);
+    yield* store.apply({
+      id: EventId.make("event:fork-local-older:visited"),
+      type: "thread.visited",
+      threadId: forkId,
+      occurredAt: at,
+      payload: { ...thread, lastVisitedAt: at },
+    });
+
+    const spans: Array<string> = [];
+    const tracer = Tracer.make({
+      span(options) {
+        spans.push(options.name);
+        return new Tracer.NativeSpan(options);
+      },
+    });
+    const older = yield* store
+      .getThreadHistoryPage(forkId, recent.historyCursor!)
+      .pipe(Effect.withTracer(tracer));
+    assert.isAbove(older.items.length, 0);
+    assert.isTrue(older.items.every((row) => row.visibility === "local"));
+    assert.notInclude(spans, "ProjectionStore.readTimelineIndex");
+
+    // Expanding the first turn's folded group reads only the fork's own rows too.
+    let cursor: string | null = recent.historyCursor!;
+    let group: (typeof older.items)[number] | undefined;
+    while (cursor !== null && group === undefined) {
+      const page: OrchestrationV2ThreadHistoryPage = yield* store.getThreadHistoryPage(
+        forkId,
+        cursor,
+        undefined,
+        false,
+        "deferred-turns",
+      );
+      group = page.items.find((row) => row.item.deferredWork?.deferredTurn === true);
+      cursor = page.nextCursor;
+    }
+    assert.isDefined(group);
+    assert.equal(group!.visibility, "local");
+    const { thread: visited } = yield* store.getThreadProjection(forkId);
+    yield* store.apply({
+      id: EventId.make("event:fork-local-older:visited-again"),
+      type: "thread.visited",
+      threadId: forkId,
+      occurredAt: at,
+      payload: { ...visited, lastVisitedAt: at },
+    });
+    spans.length = 0;
+    const expanded = yield* store
+      .getThreadHistoryPage(
+        forkId,
+        group!.item.deferredWork!.cursor,
+        String(group!.sourceItemId),
+        false,
+        "work",
+      )
+      .pipe(Effect.withTracer(tracer));
+    assert.isTrue(expanded.items.some((row) => row.item.type === "command_execution"));
+    assert.isTrue(expanded.items.every((row) => row.visibility === "local"));
+    assert.notInclude(spans, "ProjectionStore.readTimelineIndex");
+
+    // The same rows fit exactly before and after a jump warms the full index.
+    const sql = yield* SqlClient.SqlClient;
+    const reply = older.items.find((row) => row.item.type === "assistant_message")!;
+    const append = (bytes: number) => sql`
+      UPDATE orchestration_v2_projection_turn_items
+      SET payload_json = json_set(payload_json, '$.text', json_extract(payload_json, '$.text') || ${"x".repeat(bytes)})
+      WHERE turn_item_id = ${reply.sourceItemId}
+    `;
+    const read = (target?: string) =>
+      store
+        .getThreadHistoryPage(forkId, recent.historyCursor!, target)
+        .pipe(Effect.withTracer(tracer));
+    const used = older.items.reduce((sum, row) => sum + projectedRowEncodedBytes(row), 0);
+    yield* append(OLDER_THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes - used);
+    const exact = yield* read();
+    assert.lengthOf(exact.items, older.items.length);
+    assert.notInclude(spans, "ProjectionStore.readTimelineIndex");
+    yield* read(older.items[0]!.sourceItemId);
+    assert.include(spans, "ProjectionStore.readTimelineIndex");
+    assert.deepEqual((yield* read()).items, exact.items);
+    yield* append(1);
+    assert.lengthOf((yield* read()).items, older.items.length - 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.layer(layerTest)("ProjectionStoreV2", (it) => {
   // regression: #25157 streamed payloads are not re-parsed to read their indexed timestamps
   it.effect("indexes streamed payload timestamps without parsing the payload JSON", () =>
@@ -5259,6 +5507,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           userTurnLimit: 10,
           deferWork: true,
         });
+        // A superseded attempt folds the same work whether the retry has finished or is still live.
+        const turnWindow = yield* projectionStore.getThreadSnapshotWindow(threadId, {
+          rowLimit: sqlPageLimit,
+          userTurnLimit: 10,
+          deferWork: "turn",
+        });
+        assert.deepEqual(turnWindow.projection.turnItems, window.projection.turnItems);
         const oldWork = window.projection.visibleTurnItems.find((row) => row.item.deferredWork);
         assert.strictEqual(oldWork?.item.deferredWork?.itemCount, 987);
         // A jump to an entry reads the full index, which folds the same group.
@@ -5591,14 +5846,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       // whole history back in when there are too few prompts to bound the read.
       yield* moveFirstItemToRun("run:bounded-sql-history:999");
       // Put more than a window of folded work after the short runs. Two windows of raw
-      // rows now contain less than one page of visible history.
+      // rows now contain less than one page of visible history. Tie the first command
+      // with the prompt so a second fold by ordinal would also mark the prompt.
       yield* sql`
         INSERT INTO orchestration_v2_projection_turn_items (
           turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
         )
-        SELECT turn_item_id || ':work', thread_id, 'run:bounded-sql-history:1000', ordinal + 1000,
+        SELECT turn_item_id || ':work', thread_id, 'run:bounded-sql-history:1000', ordinal + 998,
           type, status, updated_at, json_set(payload_json, '$.id', turn_item_id || ':work',
-            '$.ordinal', ordinal + 1000, '$.runId', 'run:bounded-sql-history:1000')
+            '$.ordinal', ordinal + 998, '$.runId', 'run:bounded-sql-history:1000')
         FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${threadId} AND ordinal BETWEEN 2 AND 601
       `;
@@ -5607,7 +5863,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         [10, 999 - THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT],
       ] as const) {
         const turnFoldStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
-        yield* projectionStore
+        const foldedWindow = yield* projectionStore
           .getThreadSnapshotWindow(threadId, {
             rowLimit: sqlPageLimit,
             userTurnLimit,
@@ -5626,9 +5882,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const turnFoldPath = "file:/thread-window-turn-fold-steps?vfs=memdb";
         using copy = new NodeSqlite.DatabaseSync(turnFoldPath);
         yield* sql`VACUUM INTO ${turnFoldPath}`;
-        const [query, params] = candidateQuery!;
         if (userTurnLimit === 1) {
           // No ANALYZE: startup deletes sqlite_stat1, and only the stat-less plan walked every row.
+          const [query, params] = candidateQuery!;
           const plan = copy
             .prepare(`EXPLAIN QUERY PLAN ${query}`)
             .all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>))
@@ -5637,23 +5893,82 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             plan.some((detail) => detail.includes("turn_items_thread_ordinal_idx")),
             plan.join("\n"),
           );
+          const boundedRunsQuery = turnFoldStatements.find(([text]) =>
+            text.includes("SELECT payload_json FROM orchestration_v2_projection_runs"),
+          );
+          assert.isDefined(boundedRunsQuery);
+          const boundedRunsPlan = copy
+            .prepare(`EXPLAIN QUERY PLAN ${boundedRunsQuery![0]}`)
+            .all(...(boundedRunsQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
+            .map((row) => String(row.detail));
+          assert.include(boundedRunsPlan[0] ?? "", "INTEGER PRIMARY KEY (rowid=?)");
+          assert.isTrue(
+            boundedRunsPlan.some((detail) =>
+              detail.includes("orchestration_v2_projection_runs_thread_status_idx"),
+            ),
+            boundedRunsPlan.join("\n"),
+          );
+          const cohortNodesQuery = turnFoldStatements.find(([text]) =>
+            text.includes("WITH RECURSIVE retained(node_id)"),
+          );
+          assert.isDefined(cohortNodesQuery);
+          const cohortNodesPlan = copy
+            .prepare(`EXPLAIN QUERY PLAN ${cohortNodesQuery![0]}`)
+            .all(...(cohortNodesQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
+            .map((row) => String(row.detail));
+          assert.isTrue(
+            cohortNodesPlan.some((detail) =>
+              detail.includes("orchestration_v2_projection_runs_thread_status_idx"),
+            ),
+            cohortNodesPlan.join("\n"),
+          );
+          assert.isFalse(
+            cohortNodesPlan.some((detail) =>
+              detail.includes("orchestration_v2_projection_runs_thread_ordinal_idx"),
+            ),
+            cohortNodesPlan.join("\n"),
+          );
         }
-        const candidateSteps = () => {
-          const statement = copy.prepare(query);
-          statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
+        const stepsFor = ([text, values]: (typeof turnFoldStatements)[number]) => {
+          const statement = copy.prepare(text);
+          statement.all(...(values as ReadonlyArray<NodeSqlite.SQLInputValue>));
           return statement.stat("vmStep");
         };
-        const fullSteps = candidateSteps();
+        const fullSteps = stepsFor(candidateQuery!);
         assert.isAbove(fullSteps, 0);
         copy
           .prepare(
             "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN 2 AND ?",
           )
           .run(discardThrough);
-        assert.isAtMost(fullSteps, candidateSteps() * 1.1);
+        assert.isAtMost(fullSteps, stepsFor(candidateQuery!) * 1.1);
+
+        assert.deepEqual(
+          foldedWindow.projection.turnItems
+            .filter((item) => item.ordinal >= 1000)
+            .map((item) => [item.type, item.ordinal, item.deferredWork?.itemCount]),
+          [
+            ["user_message", 1000, undefined],
+            ["command_execution", 1000, 600],
+            ["command_execution", 1599, undefined],
+          ],
+        );
+        const retainedQuery = turnFoldStatements.find(([text]) =>
+          text.includes("retained AS MATERIALIZED"),
+        );
+        assert.isDefined(retainedQuery);
+        const foldedSteps = stepsFor(retainedQuery!);
+        // Filtering by ID costs 26 VM steps per hidden item. Sorting and grouping
+        // the same items again cost over 270.
+        const hidden = copy
+          .prepare(
+            "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN 1001 AND 1598",
+          )
+          .run();
+        assert.isAtMost(foldedSteps - stepsFor(retainedQuery!), 40 * Number(hidden.changes));
       }
       yield* sql`DELETE FROM orchestration_v2_projection_turn_items
-        WHERE thread_id = ${threadId} AND ordinal > 1000`;
+        WHERE thread_id = ${threadId} AND turn_item_id LIKE '%:work'`;
       yield* moveFirstItemToRun(sharedRunId);
       yield* sql`
         UPDATE orchestration_v2_projection_turn_items

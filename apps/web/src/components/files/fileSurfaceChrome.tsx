@@ -231,5 +231,5 @@ export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLE
     return;
   }
   event.preventDefault();
-  window.getSelection()?.selectAllChildren(event.currentTarget);
+  event.currentTarget.ownerDocument.getSelection()?.selectAllChildren(event.currentTarget);
 }

@@ -8,7 +8,7 @@ import {
   renderCodexInlineDirectivesAsMarkdown,
   splitCodexArtifactTemplateMarkdown,
 } from "./codexMarkdownDirectives.ts";
-import { parseMarkdownFileLink } from "./markdownLinks.ts";
+import { parseMarkdownFileLink, resolveMarkdownFileLinkTarget } from "./markdownLinks.ts";
 
 interface TestNode {
   readonly type: string;
@@ -41,6 +41,14 @@ function parseOrdinaryMarkdown(markdown: string): TestNode {
 }
 
 describe("remarkCodexDirectives", () => {
+  it("resolves a sandbox drive citation written with backslashes", () => {
+    const source = String.raw`:codex-file-citation{path="sandbox:C:\Users\test\report.md" line_range_start="7"}`;
+    const link = parse(source).children?.[0]?.children?.[0];
+    expect(resolveMarkdownFileLinkTarget(link?.url, "C:\\work")).toBe(
+      "C:\\Users\\test\\report.md:7",
+    );
+  });
+
   it("renders a file citation as a link without changing its source position", () => {
     const markdown = `Created ${FILE_CITATION}.`;
     const link = parse(markdown).children?.[0]?.children?.[1];
