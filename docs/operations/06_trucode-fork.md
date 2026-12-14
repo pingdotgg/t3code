@@ -53,6 +53,18 @@ Settings → Labs, under Bots, holds the switch and the endpoint:
 
   Then set the Kev URL to `http://127.0.0.1:8009`. The model name defaults to `kev-latest`.
 
+## Agents in Messaging
+
+The user's own agent threads can reach teammates over Messaging through three T3 MCP tools (`apps/server/src/mcp/toolkits/messaging/`):
+
+- `t3_messaging_contacts` finds people, DMs and channels by name. When several people match, it says `ambiguous` and the agent asks the user which one.
+- `t3_messaging_send` sends as the signed-in person, to a person (opening a DM if needed) or to a DM or channel they belong to. Messages are capped at 4,000 characters.
+- `t3_messaging_read` reads recent messages, optionally after a given message, and can wait up to 120 seconds for a reply.
+
+A message an agent sends carries the tag `["t3_agent", environmentId, threadId]`. Clients show "Sent by agent", and the author's own web app links the label to the thread.
+
+Bots never get these tools, whatever their policy allows. They are hidden from bot threads, hard-denied in `bots/toolPolicy.ts`, and refused by the handler for a bot's threads and helpers. A bot has its own Messaging identity and must not read its owner's conversations or speak as them. When Messaging isn't set up or signed in, each tool returns a `capability_denied` error saying so.
+
 ## Database migrations
 
 Upstream numbers its migrations one after another, and the migrator skips every id up to the highest one it has recorded. A fork migration that takes an upstream number silently drops upstream's migration with that number.

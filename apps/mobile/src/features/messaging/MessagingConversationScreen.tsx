@@ -454,6 +454,9 @@ function MessageRow(props: {
             {message.edited
               ? ` · ${gt({ context: "label on a message that was changed" })`edited`}`
               : ""}
+            {message.sentByAgent
+              ? ` · ${gt({ context: "label on a chat message an AI agent sent for a person" })`sent by agent`}`
+              : ""}
           </Text>
         </View>
         {message.content.length > 0 ? (
