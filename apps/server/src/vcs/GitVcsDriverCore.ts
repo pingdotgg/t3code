@@ -4562,11 +4562,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const totalsCwd = repositoryPaths?.worktreeRoot ?? cwd;
     const untrackedRootsKey = untrackedRoots.join("\0");
     const failedTotals = untrackedTotalsFailures.get(totalsCwd);
-    const failedRootsStillUntracked =
-      failedTotals !== undefined &&
-      untrackedRootsKeyIncludes(untrackedRootsKey, failedTotals.roots);
     // Keep the backoff when roots are only added; a removed root may now count.
-    if (failedTotals !== undefined && !failedRootsStillUntracked) {
+    if (
+      failedTotals !== undefined &&
+      !untrackedRootsKeyIncludes(untrackedRootsKey, failedTotals.roots)
+    ) {
       untrackedTotalsFailures.delete(totalsCwd);
     }
     let rootsGeneration = untrackedRootsGenerations.get(totalsCwd);
@@ -4616,10 +4616,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         (defaultBranch === null && (refName === "main" || refName === "master")));
     const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
     const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
+    const currentFailedTotals = options?.includeBranchChanges
+      ? untrackedTotalsFailures.get(totalsCwd)
+      : undefined;
     const untrackedTotalsBackingOff =
-      options?.includeBranchChanges &&
-      failedRootsStillUntracked &&
-      (yield* Clock.currentTimeMillis) < failedTotals.retryAt;
+      currentFailedTotals !== undefined &&
+      untrackedRootsKeyIncludes(untrackedRootsKey, currentFailedTotals.roots) &&
+      (yield* Clock.currentTimeMillis) < currentFailedTotals.retryAt;
     const [baseAheadCount, branchChanges] = yield* Effect.all(
       [
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
