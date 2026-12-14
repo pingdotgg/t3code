@@ -111,7 +111,7 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     );
   });
 
-  it.effect("holds the first follow-up sent during an interrupted continuation", () => {
+  it.effect("a later recovery cannot pass the first follow-up of an interrupted one", () => {
     const t1 = Thread.ref("restart-interrupted");
     return autoContinueStory(
       Story.runningTurn(t1, "first task"),
@@ -120,6 +120,26 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       Story.when(Thread.send(t1, "follow-up")),
       Story.emit(Provider.turnInterrupted(t1)),
       Story.runs(t1, ["cancelled", "interrupted", "queued:held"]),
+      Story.when(Thread.send(t1, "agent work", { createdBy: "agent", creationSource: "server" })),
+      Story.turnStarts(t1, "agent work"),
+      Story.advance("1 second"),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1, /Continue where/),
+      Story.when(Thread.queue(t1, "later message")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, [
+        "cancelled",
+        "interrupted",
+        "queued:held",
+        "cancelled",
+        "completed",
+        "queued:held",
+      ]),
+      Story.when(Thread.resumeQueue(t1)),
+      Story.turnStarts(t1, "follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "later message"),
+      Story.emit(Provider.turnCompleted(t1)),
     );
   });
 

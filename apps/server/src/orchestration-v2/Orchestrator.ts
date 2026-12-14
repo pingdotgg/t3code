@@ -1192,20 +1192,6 @@ function isUserPrompt(
   return message.createdBy === "user" && message.scheduledTaskId === undefined;
 }
 
-function hasManuallyHeldUserMessage(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
-) {
-  const held = new Set(
-    projection.runs.flatMap((run) =>
-      run.status === "queued" && run.queueHeld && !run.queueHoldOwner ? [run.userMessageId] : [],
-    ),
-  );
-  return (
-    held.size > 0 &&
-    projection.messages.some((message) => held.has(message.id) && isUserPrompt(message))
-  );
-}
-
 function restartQueueSource(
   run: OrchestrationV2Run | undefined,
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -3881,8 +3867,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.catchCause((cause) => Effect.logWarning("Failed to end a restart load", { cause })),
   );
 
-  // A later success releases unattended work. User messages require the specific
-  // restart continuation that recovered them, including any retries of that turn.
+  // A second restart can continue the same recovery or a different turn. Only
+  // follow the chain when a waiting message belongs to another source.
+  const messagesOutsideRestart = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    runs: ReadonlyArray<OrchestrationV2Run>,
+    source: RunId | undefined,
+  ) {
+    let other = runs.filter(
+      (run) =>
+        run.status === "queued" && run.queueHeld && run.queueHoldOwner?.reason !== "usage_limit",
+    );
+    const seen = new Set<RunId>();
+    while (source !== undefined && !seen.has(source)) {
+      seen.add(source);
+      other = other.filter((run) => run.queueHoldOwner?.runId !== source);
+      if (!other.some(hasRestartHold)) break;
+      source = (yield* projectionStore.getRun(threadId, source))?.restartContinuationOfRunId;
+    }
+    return new Set(other.map((run) => run.userMessageId));
+  });
+
+  // A later success releases unattended work. User messages require their own recovery.
   const releaseCompletedHolds = Effect.fn("Orchestrator.releaseCompletedHolds")(function* (
     threadId: ThreadId,
     completedRunId: RunId,
@@ -3906,34 +3912,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       worktreeSetupPending(projection)
     )
       return;
-    const recovered = new Set<RunId>();
     // A retry can be pending under an earlier run when a different turn finishes.
     const restartSettled =
       held.some(hasRestartHold) &&
       !(yield* effectOutbox.hasUnsettledEffect(threadId, "provider-runtime.continue"));
-    if (restartSettled) {
-      // A turn that lost background work still needs its separate continuation.
-      let source = latest.restartCancelledBackgroundWork?.length
-        ? latest.restartContinuationOfRunId
-        : restartQueueSource(latest, held);
-      while (source !== undefined && !recovered.has(source)) {
-        recovered.add(source);
-        if (source === latest.id) break;
-        source = (yield* projectionStore.getRun(threadId, source))?.restartContinuationOfRunId;
-      }
-    }
+    // A turn that lost background work still needs its separate continuation.
+    const source = latest.restartCancelledBackgroundWork?.length
+      ? latest.restartContinuationOfRunId
+      : restartQueueSource(latest, held);
     const candidates = held.filter(
       (run) => run.queueHoldOwner === undefined || (restartSettled && hasRestartHold(run)),
     );
-    const wasRecovered = (run: OrchestrationV2Run) =>
-      run.queueHoldOwner !== undefined && recovered.has(run.queueHoldOwner.runId);
     // Only unmatched holds need a message read to tell unattended work from user input.
-    const messages = yield* projectionStore.getMessagesById(
-      threadId,
-      candidates.flatMap((run) => (wasRecovered(run) ? [] : [run.userMessageId])),
-    );
+    const other = yield* messagesOutsideRestart(threadId, candidates, source);
+    const messages = yield* projectionStore.getMessagesById(threadId, [...other]);
     const released = candidates.filter((run) => {
-      if (wasRecovered(run)) return true;
+      if (!other.has(run.userMessageId)) return true;
       const message = messages.get(run.userMessageId);
       return message !== undefined && !isUserPrompt(message);
     });
@@ -9240,9 +9234,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.runs.some(
           (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
         );
-      // A user send must wait behind earlier messages paused by Stop.
+      // A send cannot pass a user message paused by Stop or an earlier failed recovery.
+      const otherHolds =
+        userPrompt && restartHoldOfRunId !== undefined
+          ? yield* messagesOutsideRestart(
+              command.threadId,
+              projection.runs,
+              restartHoldOfRunId,
+            ).pipe(mapDispatchError(command))
+          : undefined;
       const inheritsRestartHold =
-        restartHoldOfRunId !== undefined && !(userPrompt && hasManuallyHeldUserMessage(projection));
+        restartHoldOfRunId !== undefined &&
+        (!otherHolds?.size ||
+          !projection.messages.some(
+            (message) => otherHolds.has(message.id) && isUserPrompt(message),
+          ));
       const releasedOwner =
         userPrompt && queuedRunStop === undefined
           ? (activeRecovery?.queueHoldOwner ??
