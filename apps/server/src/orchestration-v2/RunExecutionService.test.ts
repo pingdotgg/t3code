@@ -5409,3 +5409,96 @@ it.effect("drops a child's held text once the child is handed to another run", (
     assert.deepEqual(yield* Ref.get(staleWrites), []);
   }),
 );
+
+it.effect("releases the event consumer and browser focus when turn startup is interrupted", () =>
+  Effect.gen(function* () {
+    const contextEntered = yield* Deferred.make<void>();
+    const subscriptionClosed = yield* Ref.make(false);
+    const providerStarts = yield* Ref.make(0);
+    const threadId = ThreadId.make("thread:run-execution-stop-during-context");
+    const providerInstanceId = ProviderInstanceId.make("codex");
+    const attemptId = RunAttemptId.make("attempt:run-execution-stop-during-context");
+    const layer = RunExecutionService.layer.pipe(
+      Layer.provideMerge(PreviewAgentActivity.layer),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(McpAppModelContext.McpAppModelContext)({
+            forThread: () =>
+              Deferred.succeed(contextEntered, undefined).pipe(Effect.andThen(Effect.never)),
+          }),
+          Layer.mock(CheckpointService.CheckpointServiceV2)({
+            captureBaseline: () => Effect.void,
+          }),
+          layerTurnItemPositionsTest,
+          mockEventSink({}),
+          IdAllocator.layer,
+          ThreadCommandExecutor.layer,
+          Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
+            ingestNormalized: () => Effect.succeed([]),
+          }),
+          ServerSettings.layerTest(),
+        ),
+      ),
+    );
+
+    yield* Effect.gen(function* () {
+      const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
+      const previewActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
+      const session = {
+        events: Stream.ensuring(Stream.never, Ref.set(subscriptionClosed, true)),
+        startTurn: () => Ref.update(providerStarts, (count) => count + 1),
+      } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+
+      const startFiber = yield* runExecution
+        .startRootRun({
+          commandId: CommandId.make("command:run-execution-stop-during-context"),
+          appThread: rootAppThread(threadId),
+          providerSessionId: ProviderSessionId.make("session:run-execution-stop-during-context"),
+          session,
+          run: {
+            id: RunId.make("run:run-execution-stop-during-context"),
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+          } as OrchestrationV2Run,
+          rootNode: {
+            id: NodeId.make("node:run-execution-stop-during-context"),
+          } as OrchestrationV2ExecutionNode,
+          checkpointScope: {
+            id: CheckpointScopeId.make("checkpoint-scope:run-execution-stop-during-context"),
+          } as OrchestrationV2CheckpointScope,
+          providerThread: {
+            id: ProviderThreadId.make("provider-thread:run-execution-stop-during-context"),
+            driver,
+          } as OrchestrationV2ProviderThread,
+          attempt: { id: attemptId, providerTurnId: null } as OrchestrationV2RunAttempt,
+          attemptId,
+          providerTurnOrdinal: 1,
+          message: {
+            messageId: MessageId.make("message:run-execution-stop-during-context"),
+            text: "first",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+          modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: process.cwd(),
+          },
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+
+      yield* Deferred.await(contextEntered);
+      assert.isTrue(yield* previewActivity.active(threadId));
+      assert.isFalse(yield* Ref.get(subscriptionClosed));
+
+      yield* Fiber.interrupt(startFiber);
+
+      assert.isFalse(yield* previewActivity.active(threadId));
+      assert.isTrue(yield* Ref.get(subscriptionClosed));
+      assert.equal(yield* Ref.get(providerStarts), 0);
+    }).pipe(Effect.provide(layer));
+  }),
+);
