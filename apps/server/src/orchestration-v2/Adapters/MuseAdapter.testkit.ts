@@ -27,7 +27,7 @@ import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
 import { materializeReplayTranscriptWorkspace } from "@t3tools/provider-testing/replayTranscript";
-import { makeMuseAdapterV2 } from "@t3tools/provider-muse/server";
+import { makeMuseAdapter } from "@t3tools/provider-muse/server";
 
 export const MUSE_PROVIDER_KIND = "muse";
 export const MUSE_MSP_REPLAY_PROTOCOL = "muse.msp-jsonl";
@@ -411,13 +411,13 @@ const DEFAULT_MUSE_SETTINGS = Schema.decodeSync(MuseSettings)({ enabled: true })
 
 export function layer(input: {
   readonly scenario: string;
-  readonly createHost: NonNullable<Parameters<typeof makeMuseAdapterV2>[0]["createHost"]>;
+  readonly createHost: NonNullable<Parameters<typeof makeMuseAdapter>[0]["createHost"]>;
   readonly environment?: NodeJS.ProcessEnv;
 }) {
   return ProviderAdapterRegistry.layerFromAdaptersEffect(
     Effect.gen(function* () {
       return [
-        yield* makeMuseAdapterV2({
+        yield* makeMuseAdapter({
           instanceId: ProviderInstanceId.make(MUSE_PROVIDER_KIND),
           settings: DEFAULT_MUSE_SETTINGS,
           environment: input.environment ?? {},

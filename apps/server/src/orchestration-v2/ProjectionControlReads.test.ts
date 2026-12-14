@@ -199,7 +199,7 @@ const { layerAll: layerPersistence } = makePersistenceLayers();
 function makeControlSession(
   now: DateTime.Utc,
   calls: Array<string>,
-): ProviderAdapter.ProviderAdapterV2SessionRuntime {
+): ProviderAdapter.ProviderAdapterSessionRuntime {
   const unsupported = () => Effect.die("Unexpected session call in ProjectionControlReads");
   return {
     instanceId: providerInstanceId,

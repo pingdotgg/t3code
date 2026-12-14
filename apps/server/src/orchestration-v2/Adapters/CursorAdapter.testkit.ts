@@ -26,7 +26,7 @@ import {
   CURSOR_DEFAULT_INSTANCE_ID,
   cursorSdkModelSelection,
   makeCursorAgentOptions,
-  makeCursorAdapterV2,
+  makeCursorAdapter,
 } from "@t3tools/provider-cursor/testing";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { RuntimePolicyV2Override } from "../RuntimePolicy.ts";
@@ -558,7 +558,7 @@ export function layer(
   ).pipe(Layer.provide(NodeServices.layer));
   return ProviderAdapterRegistry.layerFromAdaptersEffect(
     Effect.gen(function* () {
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* makeCursorAdapter({
         instanceId: CURSOR_DEFAULT_INSTANCE_ID,
         environment: yield* HostProcess.Environment,
       });
@@ -654,7 +654,7 @@ function recordingRuntimePolicy(input: {
   readonly cwd: string;
   readonly interactionMode: "default" | "plan";
   readonly override?: Pick<RuntimePolicyV2Override, "approvalPolicy" | "sandboxPolicy">;
-}): ProviderAdapter.ProviderAdapterV2RuntimePolicy {
+}): ProviderAdapter.ProviderAdapterRuntimePolicy {
   return {
     runtimeMode: "full-access",
     interactionMode: input.interactionMode,
