@@ -581,11 +581,13 @@ const make = Effect.gen(function* () {
             }
             const worktreePath =
               input.worktreePath === project.workspaceRoot ? null : input.worktreePath;
-            if (projection.thread.worktreePath === worktreePath) {
-              return yield* failure(
-                "invalid_request",
-                "This thread is already using the target checkout.",
-              );
+            if ((projection.thread.worktreePath ?? project.workspaceRoot) === input.worktreePath) {
+              return {
+                worktreePath,
+                branch: target.refName,
+                continuation: { status: "skipped" as const },
+                note: "This thread is already using the target checkout. The current turn remains running; continue the task here without queuing a continuation.",
+              };
             }
             const ids = yield* handoffIds(scope);
             const bound = yield* threadManagement

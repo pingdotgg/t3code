@@ -45,7 +45,7 @@ const WorktreeHandoffTool = Tool.make("t3_worktree_handoff", {
 
 const WorktreeExistingHandoffTool = Tool.make("t3_worktree_handoff_existing", {
   description:
-    "Move THIS running thread to an existing registered checkout of its project, or back to the project checkout. Preserve its files and branch; no checkout creation or setup. Call last in your turn: it ends this provider session. continuationPrompt resumes the same thread there automatically. Use only after obtaining any required shared-checkout lease.",
+    "Move THIS running thread to an existing registered checkout of its project, or back to the project checkout. Preserve its files and branch; no checkout creation or setup. A different checkout ends this provider session, so call last in your turn; continuationPrompt resumes the same thread there automatically. If already in the target checkout, keep working in the current turn; no continuation is queued. Use only after obtaining any required shared-checkout lease.",
   parameters: WorktreeMcpExistingHandoffInput,
   success: WorktreeMcpExistingHandoffResult,
   failure: WorktreeToolFailure,

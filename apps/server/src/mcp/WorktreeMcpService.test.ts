@@ -543,6 +543,44 @@ describe("t3_worktree_handoff", () => {
 });
 
 describe("t3_worktree_handoff_existing", () => {
+  it.effect.each(
+    ["project", "explicit-project", "worktree"].flatMap((checkout) =>
+      [undefined, "Continue the export fix."].map((continuationPrompt) => ({
+        checkout,
+        continuationPrompt,
+      })),
+    ),
+  )("keeps the current turn in $checkout with continuation $continuationPrompt", (input) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const projectRoot = yield* fs.makeTempDirectoryScoped({ prefix: "handoff-noop-" });
+      const target = input.checkout === "worktree" ? `${projectRoot}/worktree` : projectRoot;
+      yield* fs.makeDirectory(target, { recursive: true });
+      const harness = makeHarness({
+        workspaceRoot: projectRoot,
+        thread: { worktreePath: input.checkout === "project" ? null : target },
+        git: {
+          listWorktrees: () => Effect.succeed({ worktrees: [{ path: target, refName: "dev" }] }),
+        },
+      });
+      const service = yield* resolveService(harness);
+      const result = yield* service.handoffExisting(harness.scope, {
+        worktreePath: target,
+        ...(input.continuationPrompt === undefined
+          ? {}
+          : { continuationPrompt: input.continuationPrompt }),
+      });
+      expect(result).toMatchObject({
+        worktreePath: target === projectRoot ? null : target,
+        branch: "dev",
+        continuation: { status: "skipped" },
+      });
+      expect(harness.dispatch).not.toHaveBeenCalled();
+      expect(harness.createWorktree).not.toHaveBeenCalled();
+      expect(harness.runForThread).not.toHaveBeenCalled();
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("moves to a detached checkout and back without touching either checkout", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
