@@ -2663,6 +2663,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
+  const clock = yield* Clock.Clock;
 
   /** Fills a usage-limit failure's reset, and names ChatGPT's connected-app cap when that was the stop. */
   const limitedFailure = Effect.fn("CodexAdapterV2.limitedFailure")(function* (
@@ -3571,7 +3572,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             subagent: null,
             startedAt: input.startedAt,
             itemPositions: new Map(),
-            toolSteps: makeToolStepTracker(),
+            toolSteps: makeToolStepTracker(clock),
             nextItemOrdinal: firstCodexItemOrdinal(input.turnInput.providerTurnOrdinal),
             fileChangeKindsByItem: new Map(),
             messagePhases: new Map(),
@@ -4276,7 +4277,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               subagent,
               startedAt: turn.startedAt,
               itemPositions: new Map(),
-              toolSteps: makeToolStepTracker(),
+              toolSteps: makeToolStepTracker(clock),
               nextItemOrdinal: firstCodexItemOrdinal(providerTurnOrdinal),
               fileChangeKindsByItem: new Map(),
               messagePhases: new Map(),
@@ -6606,6 +6607,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (context === undefined) {
               return;
             }
+            if (
+              payload.item.type === "agentMessage" ||
+              payload.item.type === "reasoning" ||
+              payload.item.type === "userMessage"
+            ) {
+              context.toolSteps.noteOutput();
+            }
 
             if (payload.item.type === "contextCompaction") {
               yield* emitCompactionItem(
@@ -8831,7 +8839,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             subagent: null,
             startedAt: now,
             itemPositions: new Map(),
-            toolSteps: makeToolStepTracker(),
+            toolSteps: makeToolStepTracker(clock),
             nextItemOrdinal: firstCodexItemOrdinal(turnInput.providerTurnOrdinal),
             fileChangeKindsByItem: new Map(),
             messagePhases: new Map(),

@@ -6149,6 +6149,120 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  it.effect.each([
+    {
+      label: "commands Codex runs one after another share a step",
+      reasoningBetween: false,
+      expected: [["command-a", "command-b", "command-c"]],
+    },
+    {
+      label: "commands the model starts with reasoning stay apart",
+      reasoningBetween: true,
+      expected: [["command-a"], ["command-b"], ["command-c"]],
+    },
+  ])("groups Codex tool calls into model steps when $label", ({ reasoningBetween, expected }) =>
+    Effect.gen(function* () {
+      const nativeThreadId = "tool-steps-thread";
+      const nativeTurnId = "tool-steps-turn";
+      const itemEvent = (
+        method: "item/started" | "item/completed",
+        item: Record<string, unknown>,
+      ): CodexReplay.CodexAppServerReplayEntry => ({
+        type: "emit_inbound",
+        label: `${String(item.id)} ${method}`,
+        frame: {
+          method,
+          params: {
+            threadId: nativeThreadId,
+            turnId: nativeTurnId,
+            item,
+            ...(method === "item/started"
+              ? { startedAtMs: 1782622441000 }
+              : { completedAtMs: 1782622441009 }),
+          },
+        },
+      });
+      const command = (id: string, status: "inProgress" | "failed") => ({
+        type: "commandExecution",
+        id,
+        command: "list-mcp-servers",
+        cwd: "/workspace",
+        processId: null,
+        source: "agent",
+        commandActions: [{ type: "unknown", command: "list-mcp-servers" }],
+        status,
+        aggregatedOutput: status === "failed" ? "this provider does not manage mcp servers." : null,
+        exitCode: status === "failed" ? 1 : null,
+        durationMs: status === "failed" ? 9 : null,
+      });
+      const transcript = makeCodexReplayTranscript({
+        scenario: "codex-tool-steps",
+        entries: [
+          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "List servers." }),
+          ...["command-a", "command-b", "command-c"].flatMap((id, index) => {
+            const reasoning = {
+              type: "reasoning",
+              id: `reasoning-${index}`,
+              summary: [],
+              content: [],
+            };
+            return [
+              ...(reasoningBetween && index > 0
+                ? [itemEvent("item/started", reasoning), itemEvent("item/completed", reasoning)]
+                : []),
+              itemEvent("item/started", command(id, "inProgress")),
+              itemEvent("item/completed", command(id, "failed")),
+            ];
+          }),
+          {
+            type: "emit_inbound",
+            label: "complete",
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            },
+          },
+        ],
+      });
+      const harness = yield* makeCodexReplayHarness(transcript);
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("tool-steps-attempt"),
+          text: "List servers.",
+        }),
+      );
+      yield* harness.firstTerminal;
+      const callsByStep = new Map<string | null | undefined, Set<string | null | undefined>>();
+      for (const event of harness.events) {
+        if (event.type !== "turn_item.updated" || event.turnItem.type !== "command_execution") {
+          continue;
+        }
+        const step = callsByStep.get(event.turnItem.providerStepId) ?? new Set();
+        step.add(event.turnItem.nativeItemRef?.nativeId);
+        callsByStep.set(event.turnItem.providerStepId, step);
+      }
+      assert.deepEqual(
+        [...callsByStep.values()].map((ids) => [...ids]),
+        expected,
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("compacts Codex with the native RPC and completes the compaction turn", () =>
     Effect.gen(function* () {
       const nativeThreadId = "compact-thread";

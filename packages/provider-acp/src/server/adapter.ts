@@ -2556,6 +2556,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   options: AcpAdapterV2Options,
 ) {
   const random = yield* SecureRandom.SecureRandom;
+  const clock = yield* Clock.Clock;
   const fileSystem = yield* FileSystem.FileSystem;
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const agentScope = yield* AgentScope;
@@ -4110,7 +4111,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   dirty: false,
                 }
               : { ...closed, emitted: false, dirty: false };
-          if (closed === undefined) stream.nextSegment += 1;
+          if (closed === undefined) {
+            stream.nextSegment += 1;
+            context.toolSteps.noteOutput();
+          }
           stream.current = segment;
           return segment;
         });
@@ -11226,7 +11230,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               stoppedToolCallIds: new Set(),
               toolUpdatesSkipped: new Map(),
               toolStartedAt: new Map(),
-              toolSteps: makeToolStepTracker(),
+              toolSteps: makeToolStepTracker(clock),
               subagents: new Map(),
               subagentsBySessionId: new Map(),
               pendingSubagentNotifications: new Map(),

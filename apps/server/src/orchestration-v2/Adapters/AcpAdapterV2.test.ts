@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   MessageId,
   ProviderSessionId,
+  RunAttemptId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
@@ -107,6 +108,7 @@ import {
 } from "@t3tools/provider-acp/server/adapter";
 
 import { appendUserInputAttachmentPaths } from "../../provider/userInputAttachments.ts";
+import { makeRunLoopGuardState, stepRunLoopGuard } from "../RunLoopGuard.ts";
 
 import { makeGrokAcpAdapterFlavor } from "@t3tools/provider-grok/testing";
 import {
@@ -4168,107 +4170,6 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "groups parallel ACP tool calls into one model step and starts another after they settle",
-    () =>
-      Effect.gen(function* () {
-        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
-        let handler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
-        const instanceId = ProviderInstanceId.make("acp-tool-steps");
-        const adapter = yield* makeAcpAdapterV2({
-          instanceId,
-          selfInvocation: yield* resolveSelfInvocation(),
-          flavor: {
-            driver: ACP_TEST_DRIVER,
-            capabilities: AcpProviderCapabilitiesV2,
-            makeRuntime: makeMockRuntime({
-              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
-              mockAgentPath: yield* bundledMockAgentPath,
-              wrapRuntime: (runtime) => ({
-                ...runtime,
-                handleSessionUpdate: (next) =>
-                  Effect.sync(() => {
-                    handler = next;
-                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(next))),
-                prompt: () =>
-                  Effect.gen(function* () {
-                    assert.isDefined(handler);
-                    const start = (id: string) =>
-                      ({
-                        sessionUpdate: "tool_call",
-                        toolCallId: id,
-                        kind: "execute",
-                        title: "Run command",
-                        status: "in_progress",
-                        rawInput: { command: id },
-                      }) satisfies EffectAcpSchema.SessionUpdate;
-                    const fail = (id: string) =>
-                      ({
-                        sessionUpdate: "tool_call_update",
-                        toolCallId: id,
-                        status: "failed",
-                      }) satisfies EffectAcpSchema.SessionUpdate;
-                    for (const update of [
-                      start("a"),
-                      start("b"),
-                      start("c"),
-                      fail("a"),
-                      fail("b"),
-                      fail("c"),
-                      start("d"),
-                      fail("d"),
-                    ]) {
-                      yield* handler!({ sessionId: "mock-session-1", update });
-                    }
-                    return { stopReason: "end_turn" as const };
-                  }),
-              }),
-            }),
-          },
-        });
-        const threadId = ThreadId.make("thread-acp-tool-steps");
-        const modelSelection = { instanceId, model: "default" };
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: process.cwd(),
-        });
-        const runtime = yield* adapter.openSession({
-          threadId,
-          providerSessionId: ProviderSessionId.make("session-acp-tool-steps"),
-          modelSelection,
-          runtimePolicy,
-        });
-        const providerThread = yield* runtime.ensureThread({
-          threadId,
-          modelSelection,
-          runtimePolicy,
-        });
-        yield* runtime.startTurn(
-          makeTurnInput({
-            threadId,
-            providerThread,
-            instanceId,
-            runtimePolicy,
-            now: yield* DateTime.now,
-          }),
-        );
-        const events = yield* runtime.events.pipe(
-          Stream.takeUntil((event) => event.type === "turn.terminal"),
-          Stream.runCollect,
-        );
-        const steps = new Map<string, string | undefined>();
-        for (const event of events) {
-          if (event.type === "turn_item.updated" && event.turnItem.type === "command_execution") {
-            steps.set(event.turnItem.input, event.turnItem.providerStepId);
-          }
-        }
-        assert.isString(steps.get("a"));
-        assert.deepEqual([steps.get("b"), steps.get("c")], [steps.get("a"), steps.get("a")]);
-        assert.notStrictEqual(steps.get("d"), steps.get("a"));
-      }).pipe(Effect.provide(layerTest)),
-  );
-
   const textChunk = (
     sessionUpdate: "agent_message_chunk" | "agent_thought_chunk",
     messageId: string | undefined,
@@ -4424,6 +4325,109 @@ describe("AcpAdapterV2", () => {
         assert.equal(new Set(snapshots.map((item) => DateTime.formatIso(item.startedAt!))).size, 1);
         assert.equal(snapshots.at(-1)?.status, "completed");
       }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  const failingCall = (id: string): ReadonlyArray<ScriptedTextStep> => [
+    {
+      sessionUpdate: "tool_call",
+      toolCallId: id,
+      kind: "execute",
+      title: "Run command",
+      status: "in_progress",
+      rawInput: { command: "list-mcp-servers" },
+    },
+    { advance: "9 millis" },
+    {
+      sessionUpdate: "tool_call_update",
+      toolCallId: id,
+      status: "failed",
+      rawOutput: "this provider does not manage mcp servers.",
+    },
+  ];
+
+  it.effect.each([
+    {
+      label: "parallel calls that overlap share a step",
+      steps: [
+        ...["a", "b", "c"].map((id) => failingCall(id)[0]!),
+        ...["a", "b", "c"].map((id) => failingCall(id)[2]!),
+      ],
+      expected: { steps: [["a", "b", "c"]], breaker: null },
+    },
+    {
+      label: "fast siblings the provider runs one after another share a step",
+      steps: [
+        thought("thought-1", "Listing servers"),
+        ...failingCall("a"),
+        { advance: "5 millis" },
+        ...failingCall("b"),
+        { advance: "2 millis" },
+        ...failingCall("c"),
+      ],
+      expected: { steps: [["a", "b", "c"]], breaker: null },
+    },
+    {
+      label: "steps the model starts with a thought stay apart",
+      steps: [
+        ...failingCall("a"),
+        thought("thought-1", "Retry"),
+        ...failingCall("b"),
+        thought("thought-2", "Retry"),
+        ...failingCall("c"),
+      ],
+      expected: { steps: [["a"], ["b"], ["c"]], breaker: "thrash_circuit_breaker" },
+    },
+    {
+      label: "tool-only steps a model reply apart stay apart",
+      steps: [
+        ...failingCall("a"),
+        { advance: "1 second" },
+        ...failingCall("b"),
+        { advance: "1 second" },
+        ...failingCall("c"),
+      ],
+      expected: { steps: [["a"], ["b"], ["c"]], breaker: "thrash_circuit_breaker" },
+    },
+  ] satisfies ReadonlyArray<{
+    readonly label: string;
+    readonly steps: ReadonlyArray<ScriptedTextStep>;
+    readonly expected: {
+      readonly steps: ReadonlyArray<ReadonlyArray<string>>;
+      readonly breaker: string | null;
+    };
+  }>)("groups ACP tool calls into model steps when $label", ({ steps, expected }) =>
+    Effect.gen(function* () {
+      const events = yield* runScriptedTextTurn(steps);
+      const calls = events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+          ? [event.turnItem]
+          : [],
+      );
+      const callsByStep = new Map<string | null | undefined, Set<string | null | undefined>>();
+      for (const call of calls) {
+        const step = callsByStep.get(call.providerStepId) ?? new Set();
+        step.add(call.nativeItemRef?.nativeId);
+        callsByStep.set(call.providerStepId, step);
+      }
+      const { threadId, runId, providerThreadId } = calls[0]!;
+      assert(runId !== null && providerThreadId !== null);
+      const guard = makeRunLoopGuardState({ role: "scheduled" });
+      let breaker: string | null = null;
+      for (const event of events) {
+        breaker ??=
+          stepRunLoopGuard(guard, {
+            event,
+            attemptId: RunAttemptId.make("attempt:acp-tool-steps"),
+            rootThreadId: threadId,
+            rootRunId: runId,
+            rootProviderThreadId: providerThreadId,
+          })?.code ?? null;
+      }
+      assert.deepEqual(
+        { steps: [...callsByStep.values()].map((ids) => [...ids]), breaker },
+        expected,
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
