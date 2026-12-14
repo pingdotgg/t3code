@@ -1,0 +1,3 @@
+## 2026-12-14 — Windows stall diagnostics guard catches more broken wirings
+
+- For people who work on T3.CodeShip: the workflow test that keeps the Windows stall sampler and diagnostics in every Windows test job of the changed-files and full-suite workflows now also fails when anything else in the job names the stall report script (a step running it early would stop sampling before the tests) and when a matrix axis multiplies a job under one name. Outside the step that starts the sampler, a job's expressions may read only named `github` properties other than the token, and no secrets, so forms that carry the whole context, such as `toJSON(github)`, fail it too.
