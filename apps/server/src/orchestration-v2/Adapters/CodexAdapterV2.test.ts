@@ -642,6 +642,7 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
   options: {
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
+    readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapterV2.CodexAdapterV2Options["compatibility"];
     readonly onUsageLimits?: CodexAdapterV2.CodexAdapterV2Options["onUsageLimits"];
     readonly models?: CodexAdapterV2.CodexAdapterV2Options["models"];
@@ -668,7 +669,14 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
     instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
     environment: {},
-    clientFactory: { open: () => Effect.succeed(fake.client) },
+    clientFactory: {
+      open: () =>
+        Effect.succeed(
+          options.windowsShellThreads === undefined
+            ? fake.client
+            : { ...fake.client, windowsShellThreads: options.windowsShellThreads },
+        ),
+    },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.models === undefined ? {} : { models: options.models }),
@@ -721,6 +729,22 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
 });
 
 describe("CodexAdapterV2 session lifecycle & initialize", () => {
+  it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
+    Effect.gen(function* () {
+      const workers = yield* Ref.make<ReadonlyArray<string>>([]);
+      const { thread, nativeThreadId, hasPendingBackgroundWork } = yield* openCodexHarness({
+        windowsShellThreads: Ref.get(workers),
+      });
+      yield* thread.turn("start a worker");
+      yield* Ref.set(workers, ["another-runtime"]);
+      assert.isFalse(yield* hasPendingBackgroundWork);
+      yield* Ref.set(workers, [nativeThreadId()]);
+      assert.isTrue(yield* hasPendingBackgroundWork);
+      yield* Ref.set(workers, []);
+      assert.isFalse(yield* hasPendingBackgroundWork);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("retires the shared session when the idle app-server process exits", () =>
     Effect.gen(function* () {
       const { harness, thread, controller } = yield* openCodexHarness({
