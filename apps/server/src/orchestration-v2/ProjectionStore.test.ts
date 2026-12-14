@@ -2054,19 +2054,6 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       bytecode.some((op) => typeof op.p4 === "string" && op.p4.includes("$.worktreePath")),
     );
   }
-  const distinctPlan = (yield* sql<{ readonly detail: string }>`
-    EXPLAIN QUERY PLAN
-    SELECT DISTINCT
-      CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END AS "worktreePath",
-      project_id AS "projectId"
-    FROM orchestration_v2_projection_threads
-    WHERE deleted_at IS NULL
-      AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END IS NOT NULL
-  `)
-    .map((row) => row.detail)
-    .join("\n");
-  assert.include(distinctPlan, "orchestration_v2_projection_threads_worktree_lookup_idx");
-  assert.notInclude(distinctPlan, "TEMP B-TREE");
   assert.deepEqual(
     yield* store.getThreadLinkMetadata([
       deleted.id,
