@@ -1399,6 +1399,7 @@ function SkillPackageGroup({
   const t = useUiTranslation();
   const [bindings, setBindings] = useState(false);
   const managed = group.rows.flatMap((row) => (row.kind === "managed" ? [row.skill] : []));
+  const checkableManaged = managed.filter((skill) => skillCanCheckUpdates(skill, data.sources));
   if (group.rows.length === 1) return children;
   return (
     <>
@@ -1443,14 +1444,15 @@ function SkillPackageGroup({
                 <MenuPopup align="end">
                   <MenuItem
                     disabled={
-                      !canManage ||
-                      managed.length > 200 ||
-                      managed.some((skill) => !skillCanCheckUpdates(skill, data.sources))
+                      !canManage || checkableManaged.length === 0 || checkableManaged.length > 200
                     }
                     onClick={() =>
                       void mutate({
                         type: "batch",
-                        operations: managed.map((skill) => ({ type: "check", id: skill.id })),
+                        operations: checkableManaged.map((skill) => ({
+                          type: "check",
+                          id: skill.id,
+                        })),
                       })
                     }
                   >
@@ -2672,8 +2674,8 @@ function EnvironmentSkills({
   const configurationFeedback = skillConfigurationFeedback(data);
   const selectableRows = rows.filter((row) => row.kind === "managed" || !row.skill.external);
   const selectedManaged = data.skills.filter((skill) => selected.includes(skill.id));
-  const selectedSourceDisabled = selectedManaged.some(
-    (skill) => !skillCanCheckUpdates(skill, data.sources),
+  const selectedCheckable = selectedManaged.filter((skill) =>
+    skillCanCheckUpdates(skill, data.sources),
   );
   const selectedDiscovered = data.discovered.filter(
     (skill) => selected.includes(skill.identity ?? skill.path) && !skill.external,
@@ -2941,10 +2943,10 @@ function EnvironmentSkills({
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={!canManage || selectedSourceDisabled}
+                      disabled={!canManage || selectedCheckable.length === 0}
                       onClick={() =>
                         void batch(
-                          selectedManaged.map((skill) => ({ type: "check", id: skill.id })),
+                          selectedCheckable.map((skill) => ({ type: "check", id: skill.id })),
                         )
                       }
                     >

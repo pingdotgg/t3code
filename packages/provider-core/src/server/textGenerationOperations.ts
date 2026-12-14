@@ -94,13 +94,8 @@ export const timeoutResponse =
         );
   };
 
-const invalidStructuredOutputErrors = new WeakSet<TextGenerationError>();
-
 function isInvalidStructuredOutputError(error: TextGenerationError): boolean {
-  return (
-    invalidStructuredOutputErrors.has(error) ||
-    error.detail.endsWith("returned invalid structured output.")
-  );
+  return error.detail.endsWith("returned invalid structured output.");
 }
 
 export const decodeJsonReply = <S extends Schema.Top>(
@@ -110,15 +105,14 @@ export const decodeJsonReply = <S extends Schema.Top>(
 ) => {
   const decodeOutput = Schema.decodeEffect(fromLenientJson(request.outputSchema));
   return decodeOutput(extractJsonObject(text)).pipe(
-    Effect.mapError((cause) => {
-      const error = new TextGenerationError({
-        operation: request.operation,
-        detail: `${provider} returned invalid structured output.`,
-        cause,
-      });
-      invalidStructuredOutputErrors.add(error);
-      return error;
-    }),
+    Effect.mapError(
+      (cause) =>
+        new TextGenerationError({
+          operation: request.operation,
+          detail: `${provider} returned invalid structured output.`,
+          cause,
+        }),
+    ),
   );
 };
 

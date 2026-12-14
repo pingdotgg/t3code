@@ -287,6 +287,13 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
   const requestOidcJson = Effect.fn("MeituanOidcService.requestOidcJson")(function* (
     request: HttpClientRequest.HttpClientRequest,
   ) {
+    const requestPathname = (() => {
+      try {
+        return new URL(request.url).pathname;
+      } catch {
+        return "unknown";
+      }
+    })();
     const outcome = yield* http.execute(request).pipe(
       Effect.flatMap((response) =>
         Effect.gen(function* () {
@@ -301,13 +308,34 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
       Effect.timeout("10 seconds"),
       Effect.result,
     );
-    if (outcome._tag === "Success") return outcome.success;
+    if (outcome._tag === "Success") {
+      if (outcome.success.status >= 500) {
+        yield* Effect.logWarning("Meituan OIDC request returned server error", {
+          path: requestPathname,
+          status: outcome.success.status,
+        });
+      }
+      return outcome.success;
+    }
     if (
       HttpClientError.isHttpClientError(outcome.failure) &&
       outcome.failure.reason._tag === "StatusCodeError"
     ) {
-      return { status: outcome.failure.reason.response.status, envelope: null };
+      const status = outcome.failure.reason.response.status;
+      if (status >= 500) {
+        yield* Effect.logWarning("Meituan OIDC request returned server error", {
+          path: requestPathname,
+          status,
+        });
+      }
+      return { status, envelope: null };
     }
+    yield* Effect.logWarning("Meituan OIDC request failed", {
+      path: requestPathname,
+      reason: HttpClientError.isHttpClientError(outcome.failure)
+        ? outcome.failure.reason._tag
+        : outcome.failure._tag,
+    });
     return null;
   });
 
