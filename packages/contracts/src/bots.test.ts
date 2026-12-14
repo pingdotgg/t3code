@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import {
+  BOT_AVATAR_IDS,
   BOT_KILL_SWITCH_SYSTEMS,
   Bot,
   BotAuditListResult,
@@ -24,6 +25,20 @@ import {
 import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "./settings.ts";
 
 const decodeUpsert = Schema.decodeUnknownSync(BotUpsertInput);
+
+// Older clients and hosts decode bots with this exact list; a new id fails their whole bots.list.
+it("keeps the mascot ids older clients can decode", () => {
+  expect(BOT_AVATAR_IDS).toStrictEqual([
+    "pip",
+    "ember",
+    "moss",
+    "nova",
+    "bolt",
+    "coral",
+    "frost",
+    "terry",
+  ]);
+});
 const decodeBot = Schema.decodeUnknownSync(Bot);
 const decodeAuditPage = Schema.decodeSync(BotAuditListResult);
 const encodeAuditPage = Schema.encodeSync(BotAuditListResult);
@@ -73,6 +88,30 @@ describe("bots contract", () => {
       updatedAt: "2026-12-09T00:00:00.000Z",
     });
     expect(bot.rulesRev).toBe(1);
+  });
+
+  it("decodes an older stored bot without a character, and keeps a character it stores", () => {
+    const stored = {
+      ...upsert,
+      id: "bot-1",
+      owner: "owner",
+      avatar: "pip",
+      rulesRev: 1,
+      createdAt: AT,
+      updatedAt: AT,
+    };
+    expect(decodeBot(stored).avatarCharacter).toBeUndefined();
+    expect(decodeBot({ ...stored, avatarCharacter: "sprout-2" }).avatarCharacter).toBe("sprout-2");
+  });
+
+  it("accepts only short lowercase character ids, and null to clear one", () => {
+    expect(decodeUpsert({ ...upsert, avatarCharacter: null }).avatarCharacter).toBeNull();
+    expect(decodeUpsert({ ...upsert, avatarCharacter: "a".repeat(32) }).avatarCharacter).toBe(
+      "a".repeat(32),
+    );
+    for (const avatarCharacter of ["a".repeat(33), "Sprout", "sp rout", "../x", ""]) {
+      expect(() => decodeUpsert({ ...upsert, avatarCharacter })).toThrow();
+    }
   });
 
   it("turns bots on by default, in full access", () => {

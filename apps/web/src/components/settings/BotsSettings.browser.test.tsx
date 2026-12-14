@@ -18,6 +18,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { botUpsertInput, EMPTY_BOT_DRAFT } from "../bots/botEditor.logic";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { BotsSection } from "./BotsSettings";
 
@@ -68,6 +69,7 @@ const providers: ReadonlyArray<ServerProvider> = [
 
 const state = vi.hoisted(() => ({
   bots: [] as Bot[],
+  providers: [] as ReadonlyArray<ServerProvider>,
   upsert: vi.fn(),
   setEnabled: vi.fn(),
   remove: vi.fn(),
@@ -112,7 +114,7 @@ vi.mock(import("../../state/server"), async (original) => ({
   ...(await original()),
   serverEnvironment: {
     ...(await original()).serverEnvironment,
-    providersValueAtom: (() => Atom.make(providers)) as never,
+    providersValueAtom: (() => Atom.make(state.providers)) as never,
   },
 }));
 vi.mock(import("../../state/entities"), async (original) => ({
@@ -176,6 +178,7 @@ const skillsResult = {
 
 function setup() {
   state.bots = [bot];
+  state.providers = providers;
   state.upsert.mockReset().mockResolvedValue(success({ bot }));
   state.setEnabled.mockReset().mockResolvedValue(success({ bot }));
   state.remove.mockReset().mockResolvedValue(success({ id: bot.id }));
@@ -207,6 +210,18 @@ const DEFAULT_ALLOW_GLOBS = [
   "mcp__t3-code__bot_routines",
 ];
 
+const personalBot: Bot = {
+  ...bot,
+  kind: "personal",
+  name: "Scribe",
+  instructions: "Write things down.",
+  brainPath: "/bots/scribe",
+  workspaceStrategy: { type: "existing_worktree", worktreePath: "/bots/scribe" },
+  runtimeMode: "full-access",
+  toolPolicy: { mcpServers: [], allow: DEFAULT_ALLOW_GLOBS, deny: [] },
+  wake: { mentions: true, directMessages: true, routines: true },
+};
+
 describe("BotsSection", () => {
   it("lists bots and toggles one off", async () => {
     setup();
@@ -220,13 +235,107 @@ describe("BotsSection", () => {
     });
   });
 
-  it("creates a bot with a dedicated brain folder by default and one glob per line", async () => {
+  it("sends the full editor defaults from the simple flow, including every wake and ability", async () => {
     setup();
     await using _ = await render(<BotsSection />);
     await userEvent.click(page.getByRole("button", { name: "New bot" }));
-    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Scribe");
-    await userEvent.fill(page.getByRole("textbox", { name: "Instructions" }), "Write things down.");
-    await userEvent.click(page.getByRole("button", { name: "Advanced (admins and developers)" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), personalBot.name);
+    await userEvent.click(page.getByRole("button", { name: "Ember" }));
+    await userEvent.click(page.getByRole("button", { name: "Summarize notes" }));
+    const instructions =
+      "Turn my meeting notes into a short summary. List who agreed to do what and when.";
+    await expect
+      .element(page.getByRole("textbox", { name: "What do you want it to do?" }))
+      .toHaveValue(instructions);
+    await userEvent.click(page.getByRole("button", { name: "Create bot" }));
+    const input = botUpsertInput(
+      {
+        ...EMPTY_BOT_DRAFT,
+        name: personalBot.name,
+        avatar: "ember",
+        avatarCharacter: "ember",
+        instructions,
+      },
+      bot.modelSelection,
+    );
+    expect(state.upsert.mock.calls).toStrictEqual([[{ environmentId, input }]]);
+    expect(input).toStrictEqual({
+      name: personalBot.name,
+      avatar: "ember",
+      avatarCharacter: "ember",
+      kind: "personal",
+      instructions,
+      modelSelection: bot.modelSelection,
+      runtimeMode: "full-access",
+      toolPolicy: { mcpServers: [], allow: DEFAULT_ALLOW_GLOBS, deny: [] },
+      wake: { mentions: true, directMessages: true, routines: true },
+      enabled: true,
+    });
+    expect(state.setBehaviours).not.toHaveBeenCalled();
+  });
+
+  it("keeps an unfenced default provider owner-only and blocks it for team bots", async () => {
+    setup();
+    state.providers = providers.map((provider) => ({ ...provider, supportsBotToolPolicy: false }));
+    await using _ = await render(<BotsSection />);
+    await userEvent.click(page.getByRole("button", { name: "New bot" }));
+    const create = page.getByRole("button", { name: "Create bot" });
+    const ownerNote = page.getByText(
+      "This provider can't limit the bot's tools, so only you can use this bot.",
+    );
+    await expect.element(ownerNote).toBeVisible();
+    await expect.element(create).toBeEnabled();
+    await userEvent.click(page.getByRole("button", { name: "Team", exact: true }));
+    await expect.element(create).toBeDisabled();
+    await expect.element(ownerNote).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Just me" }));
+    await expect.element(create).toBeEnabled();
+    await expect.element(ownerNote).toBeVisible();
+  });
+
+  it("round-trips settings without resetting a worktree, wake choices or stored gateway secret", async () => {
+    setup();
+    const gateway = {
+      name: "company",
+      mcpUrl: "https://company.example/mcp",
+      tokenUrl: "https://company.example/token",
+      clientId: "helper",
+      subjectTokenType: "email",
+      extraParams: [
+        { name: "audience", value: "a=b " },
+        { name: "resource", value: "two" },
+      ],
+      ownerEmail: "owner@example.com",
+    };
+    const input = {
+      id: bot.id,
+      name: bot.name,
+      kind: bot.kind,
+      avatar: "moss",
+      instructions: bot.instructions,
+      modelSelection: bot.modelSelection,
+      runtimeMode: bot.runtimeMode,
+      projectId,
+      workspaceStrategy: { type: "existing_worktree", worktreePath: "/projects/helper" },
+      toolPolicy: { mcpServers: [], allow: ["Read", "mcp__company__*"], deny: ["Bash"] },
+      wake: { mentions: false, directMessages: true, routines: false },
+      enabled: false,
+      gateway,
+    } as const;
+    state.bots = [{ ...bot, ...input, gateway: { ...gateway, clientSecretSet: true } }];
+    await using _ = await render(<BotsSection />);
+    await userEvent.click(page.getByRole("button", { name: "Edit Helper" }));
+    await userEvent.click(page.getByRole("button", { name: "Save" }));
+    expect(state.upsert.mock.calls).toStrictEqual([[{ environmentId, input }]]);
+  });
+
+  it("edits the default abilities and saves one tool glob per line", async () => {
+    setup();
+    state.bots = [personalBot];
+    await using _ = await render(<BotsSection />);
+    await userEvent.click(page.getByRole("button", { name: "Edit Scribe" }));
+    await userEvent.click(page.getByRole("button", { name: "What it can use" }));
+    await userEvent.click(page.getByRole("button", { name: "Advanced" }));
     await expect
       .element(page.getByRole("textbox", { name: "Allowed tools" }))
       .toHaveValue(DEFAULT_ALLOW_GLOBS.join("\n"));
@@ -247,6 +356,7 @@ describe("BotsSection", () => {
     expect(state.upsert).toHaveBeenCalledWith({
       environmentId,
       input: {
+        id: bot.id,
         name: "Scribe",
         kind: "personal",
         instructions: "Write things down.",
@@ -263,19 +373,22 @@ describe("BotsSection", () => {
     });
   });
 
-  it("can attach a project when creating a coding bot", async () => {
+  it("can attach a project to a bot with a dedicated folder", async () => {
     setup();
+    state.bots = [personalBot];
     await using _ = await render(<BotsSection />);
-    await userEvent.click(page.getByRole("button", { name: "New bot" }));
+    await userEvent.click(page.getByRole("button", { name: "Edit Scribe" }));
     await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Coder");
+    await userEvent.click(page.getByRole("button", { name: "Where it runs" }));
     await userEvent.click(page.getByRole("button", { name: "Attached project" }));
     await userEvent.click(page.getByRole("button", { name: "Save" }));
     expect(state.upsert).toHaveBeenCalledWith({
       environmentId,
       input: {
+        id: bot.id,
         name: "Coder",
         kind: "personal",
-        instructions: "",
+        instructions: personalBot.instructions,
         modelSelection: { instanceId, model: "claude-sonnet-5" },
         runtimeMode: "full-access",
         projectId,
@@ -298,23 +411,27 @@ describe("BotsSection", () => {
     await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Fox");
     const emberButton = page.getByRole("button", { name: "Ember" });
     await userEvent.click(emberButton);
+    await userEvent.click(page.getByRole("button", { name: "Mint", exact: true }));
     await expect.element(emberButton).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(page.getByRole("button", { name: "Save" }));
+    await userEvent.click(page.getByRole("button", { name: "Create bot" }));
     expect(state.upsert).toHaveBeenCalledWith({
       environmentId,
       input: expect.objectContaining({
         name: "Fox",
         avatar: "ember",
+        avatarColor: "mint",
       }),
     });
   });
 
   it("changes an ability without losing custom allowed globs", async () => {
     setup();
+    state.bots = [personalBot];
     await using _ = await render(<BotsSection />);
-    await userEvent.click(page.getByRole("button", { name: "New bot" }));
-    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Researcher");
-    await userEvent.click(page.getByRole("button", { name: "Advanced (admins and developers)" }));
+    await userEvent.click(page.getByRole("button", { name: "Edit Scribe" }));
+    for (const name of ["What it can use", "When it wakes up", "Advanced"]) {
+      await userEvent.click(page.getByRole("button", { name }));
+    }
     await userEvent.fill(
       page.getByRole("textbox", { name: "Allowed tools" }),
       "mcp__custom__search\nmcp__t3-code__preview_*",

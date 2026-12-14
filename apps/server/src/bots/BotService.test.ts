@@ -374,25 +374,50 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
         world,
         Effect.gen(function* () {
           const bots = yield* BotService.BotService;
-          const { bot } = yield* bots.upsert(botInput({ avatar: "ember" }));
+          const input = botInput({ avatar: "ember", avatarColor: "honey" });
+          const { bot } = yield* bots.upsert(input);
           assert.strictEqual(bot.rulesRev, 1);
-          assert.strictEqual(bot.avatar, "ember");
-          const edited = yield* bots.upsert(botInput({ id: bot.id, instructions: "Be kind." }));
+          const edit = botInput({ id: bot.id, instructions: "Be kind." });
+          const edited = yield* bots.upsert(edit);
           assert.strictEqual(edited.bot.rulesRev, 2);
           assert.strictEqual(edited.bot.avatar, "ember");
-          const renamed = yield* bots.upsert(
-            botInput({ id: bot.id, name: "Renamed", avatar: "moss", instructions: "Be kind." }),
-          );
-          assert.strictEqual(renamed.bot.rulesRev, 2);
+          const rename = { ...edit, name: "Renamed", avatar: "moss" as const };
+          assert.strictEqual((yield* bots.upsert(rename)).bot.rulesRev, 2);
           const { bots: listed } = yield* bots.list();
           assert.deepStrictEqual(
-            listed.map((entry) => [entry.name, entry.avatar]),
-            [["Renamed", "moss"]],
+            listed.map((entry) => [entry.name, entry.avatar, entry.avatarColor]),
+            [["Renamed", "moss", "honey"]],
           );
-          const audit = yield* auditRows(bot.id);
-          assert.isFalse(JSON.stringify(audit).includes("Be kind"));
+          const reset = yield* bots.upsert({ ...rename, avatarColor: null });
+          assert.isUndefined(reset.bot.avatarColor);
+          assert.notInclude(JSON.stringify(yield* auditRows(bot.id)), "Be kind");
           yield* bots.delete({ id: bot.id });
           assert.lengthOf((yield* bots.list()).bots, 0);
+        }),
+      );
+    }),
+  );
+
+  it.effect("stores a bot's character, keeps it when left out, and clears it on null", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const { bot } = yield* bots.upsert(
+            botInput({ avatar: "pip", avatarCharacter: "sprout-2" }),
+          );
+          assert.strictEqual(bot.avatarCharacter, "sprout-2");
+          const kept = yield* bots.upsert(botInput({ id: bot.id, name: "Renamed" }));
+          assert.strictEqual(kept.bot.avatarCharacter, "sprout-2");
+          assert.deepStrictEqual(
+            (yield* bots.list()).bots.map((entry) => [entry.avatar, entry.avatarCharacter]),
+            [["pip", "sprout-2"]],
+          );
+          const cleared = yield* bots.upsert(botInput({ id: bot.id, avatarCharacter: null }));
+          assert.isUndefined(cleared.bot.avatarCharacter);
+          assert.isUndefined((yield* bots.list()).bots[0]?.avatarCharacter);
         }),
       );
     }),

@@ -70,8 +70,8 @@ export function BotMessageTimelinePill({
             Could not message{" "}
             <BotAvatar
               seed={avatarSeed}
-              avatar={targetBot?.avatar}
-              enabled={targetEnabled}
+              bot={targetBot}
+              environmentId={environmentId}
               state={targetEnabled ? "idle" : "off"}
               animated={false}
               size="xs"
@@ -108,8 +108,8 @@ export function BotMessageTimelinePill({
       Messaged{" "}
       <BotAvatar
         seed={avatarSeed}
-        avatar={targetBot?.avatar}
-        enabled={targetEnabled}
+        bot={targetBot}
+        environmentId={environmentId}
         state={!targetEnabled ? "off" : working ? "working" : "idle"}
         animated={working}
         size="xs"

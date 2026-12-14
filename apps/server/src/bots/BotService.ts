@@ -191,6 +191,8 @@ interface BotRow {
   readonly name: string;
   readonly kind: string;
   readonly avatar: string | null;
+  readonly avatar_color: string | null;
+  readonly avatar_character: string | null;
   readonly owner: string;
   readonly instructions: string;
   readonly rules_rev: number;
@@ -328,6 +330,8 @@ const make = Effect.gen(function* () {
       name: row.name,
       kind: row.kind,
       ...(row.avatar === null ? {} : { avatar: row.avatar }),
+      ...(row.avatar_color === null ? {} : { avatarColor: row.avatar_color }),
+      ...(row.avatar_character === null ? {} : { avatarCharacter: row.avatar_character }),
       owner: row.owner,
       instructions: row.instructions,
       rulesRev: row.rules_rev,
@@ -550,13 +554,18 @@ const make = Effect.gen(function* () {
         (clientSecret !== undefined && clientSecret !== "") ||
         (yield* encodeJson(existing.toolPolicy).pipe(Effect.orDie)) !== toolPolicyJson);
     const rulesRev = existing === undefined ? 1 : existing.rulesRev + (rulesChanged ? 1 : 0);
-    // Left out keeps the stored mascot, so clients that predate avatars don't wipe it.
-    const avatar = input.avatar ?? existing?.avatar;
+    const {
+      avatar = existing?.avatar,
+      avatarColor = existing?.avatarColor,
+      avatarCharacter = existing?.avatarCharacter,
+    } = input;
     const bot = yield* decodeBot({
       id,
       name: input.name,
       kind: input.kind,
       ...(avatar === undefined ? {} : { avatar }),
+      ...(avatarColor == null ? {} : { avatarColor }),
+      ...(avatarCharacter == null ? {} : { avatarCharacter }),
       owner: existing?.owner ?? LOCAL_OWNER,
       instructions: input.instructions,
       rulesRev,
@@ -587,23 +596,22 @@ const make = Effect.gen(function* () {
     }
     if (rulesChanged || !bot.enabled) yield* gateways.forget(id);
     const saveBot = sql`
-      INSERT INTO bot (bot_id, name, kind, avatar, owner, instructions, rules_rev,
-        model_selection_json, runtime_mode, project_id, workspace_strategy_json, tool_policy_json,
-        wake_json, enabled, created_at, updated_at, gateway_json)
-      VALUES (${bot.id}, ${bot.name}, ${bot.kind}, ${bot.avatar ?? null}, ${bot.owner},
-        ${bot.instructions},
-        ${bot.rulesRev}, ${modelSelectionJson}, ${bot.runtimeMode},
+      INSERT INTO bot (bot_id, name, kind, avatar, avatar_color, avatar_character, owner,
+        instructions, rules_rev, model_selection_json, runtime_mode, project_id,
+        workspace_strategy_json, tool_policy_json, wake_json, enabled, created_at, updated_at,
+        gateway_json)
+      VALUES (${bot.id}, ${bot.name}, ${bot.kind}, ${bot.avatar ?? null}, ${bot.avatarColor ?? null},
+        ${bot.avatarCharacter ?? null}, ${bot.owner}, ${bot.instructions}, ${bot.rulesRev}, ${modelSelectionJson}, ${bot.runtimeMode},
         ${bot.projectId}, ${workspaceStrategyJson}, ${toolPolicyJson}, ${wakeJson},
-        ${bot.enabled ? 1 : 0},
-        ${bot.createdAt}, ${bot.updatedAt}, ${gatewayJson})
+        ${bot.enabled ? 1 : 0}, ${bot.createdAt}, ${bot.updatedAt}, ${gatewayJson})
       ON CONFLICT (bot_id) DO UPDATE SET name = excluded.name, kind = excluded.kind,
-        avatar = excluded.avatar, instructions = excluded.instructions, rules_rev = excluded.rules_rev,
-        model_selection_json = excluded.model_selection_json,
-        runtime_mode = excluded.runtime_mode, project_id = excluded.project_id,
-        workspace_strategy_json = excluded.workspace_strategy_json,
+        avatar = excluded.avatar, avatar_color = excluded.avatar_color,
+        avatar_character = excluded.avatar_character,
+        instructions = excluded.instructions, rules_rev = excluded.rules_rev,
+        model_selection_json = excluded.model_selection_json, runtime_mode = excluded.runtime_mode,
+        project_id = excluded.project_id, workspace_strategy_json = excluded.workspace_strategy_json,
         tool_policy_json = excluded.tool_policy_json, wake_json = excluded.wake_json,
-        enabled = excluded.enabled, updated_at = excluded.updated_at,
-        gateway_json = excluded.gateway_json
+        enabled = excluded.enabled, updated_at = excluded.updated_at, gateway_json = excluded.gateway_json
     `;
     const seedBehaviours = sql`
       INSERT INTO bot_behaviour (bot_id, behaviours_json)

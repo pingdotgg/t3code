@@ -29,6 +29,8 @@ const helper: Bot = {
   name: "Helper",
   kind: "team",
   avatar: "moss",
+  avatarColor: "sky",
+  avatarCharacter: "sprout",
   owner: "owner",
   instructions: "Answer IT questions.",
   rulesRev: 3,
@@ -159,10 +161,24 @@ const layer = (store: Store) =>
                   projectId: _projectId,
                   workspaceStrategy: _workspaceStrategy,
                   id: _id,
+                  avatarColor,
+                  avatarCharacter,
                   ...fields
                 } = input;
-                const { gateway: _helperGateway, ...base } = helper;
-                const bot: Bot = { ...base, ...fields, id, rulesRev: 1 };
+                const {
+                  gateway: _helperGateway,
+                  avatarColor: _color,
+                  avatarCharacter: _character,
+                  ...base
+                } = helper;
+                const bot: Bot = {
+                  ...base,
+                  ...fields,
+                  ...(avatarColor == null ? {} : { avatarColor }),
+                  ...(avatarCharacter == null ? {} : { avatarCharacter }),
+                  id,
+                  rulesRev: 1,
+                };
                 store.bots.set(id, bot);
                 store.brains.set(id, new Map());
                 return { bot };
@@ -288,6 +304,8 @@ it.effect(
       });
       assert.deepStrictEqual(Object.keys(bundle.bot).toSorted(), [
         "avatar",
+        "avatarCharacter",
+        "avatarColor",
         "behaviours",
         "instructions",
         "kind",
@@ -362,6 +380,8 @@ it.effect("imports a bundle as a new bot that stays off, with its brain, skills 
     const { bot, leftOut } = yield* importOf(target, withExtras);
     assert.isFalse(bot.enabled);
     assert.strictEqual(bot.name, "Helper");
+    assert.strictEqual(bot.avatarColor, "sky");
+    assert.strictEqual(bot.avatarCharacter, "sprout");
     assert.deepStrictEqual(bot.modelSelection, {
       instanceId: "claude-work",
       model: "claude-haiku-4-5",
@@ -392,6 +412,20 @@ it.effect("imports a bundle as a new bot that stays off, with its brain, skills 
       { path: "brain:askers/ff/MEMORY.md", kind: "private_memory" },
       { path: "routine:Unknown", kind: "not_supported" },
     ]);
+  }),
+);
+
+it.effect("imports an older bundle made before bots had a color or character", () =>
+  Effect.gen(function* () {
+    const { bundle } = yield* exportOf(newStore());
+    const { avatarColor: _color, avatarCharacter: _character, ...olderBot } = bundle.bot;
+    const older = decodeBundle({ ...bundle, bot: olderBot });
+    const target = newStore();
+    target.bots.clear();
+    const { bot } = yield* importOf(target, older);
+    assert.strictEqual(bot.avatar, "moss");
+    assert.isUndefined(bot.avatarColor);
+    assert.isUndefined(bot.avatarCharacter);
   }),
 );
 

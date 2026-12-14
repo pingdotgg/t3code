@@ -364,6 +364,10 @@ it.effect(
                 name: input.name,
                 kind: input.kind,
                 ...(input.avatar === undefined ? {} : { avatar: input.avatar }),
+                ...(input.avatarColor == null ? {} : { avatarColor: input.avatarColor }),
+                ...(input.avatarCharacter == null
+                  ? {}
+                  : { avatarCharacter: input.avatarCharacter }),
                 instructions: input.instructions,
                 modelSelection: input.modelSelection,
                 runtimeMode: input.runtimeMode,
@@ -383,6 +387,8 @@ it.effect(
         name: "Scout",
         instructions: "Track competitor launches and summarize weekly.",
         avatar: "ember",
+        avatarColor: "peach",
+        avatarCharacter: "sprout",
       }).pipe(Effect.provide(layer));
 
       expect(upserted).toHaveLength(1);
@@ -392,6 +398,7 @@ it.effect(
       expect(saved.modelSelection).toEqual(CLAUDE_MODEL);
       expect(saved.kind).toBe("personal");
       expect(saved.avatar).toBe("ember");
+      expect(saved.avatarCharacter).toBe("sprout");
       expect(saved.runtimeMode).toBe("full-access");
       expect(saved.enabled).toBe(true);
       expect(saved.wake).toEqual({ mentions: true, directMessages: true, routines: true });
@@ -405,6 +412,8 @@ it.effect(
           name: "Scout",
           kind: "personal",
           avatar: "ember",
+          avatarColor: "peach",
+          avatarCharacter: "sprout",
           enabled: true,
           brainPath: "/tmp/bots/scout",
           browserProfileId: BrowserProfileId.make("bot-scout"),

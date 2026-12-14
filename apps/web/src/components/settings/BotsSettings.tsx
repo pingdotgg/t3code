@@ -20,7 +20,8 @@ import { botsEnvironment } from "../../state/bots";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { BotEditorForm, botToDraft, EMPTY_BOT_DRAFT, type BotDraft } from "../bots/BotEditorForm";
+import { BotEditorForm } from "../bots/BotEditorForm";
+import { botToDraft, EMPTY_BOT_DRAFT, type BotDraft } from "../bots/botEditor.logic";
 import { BotAvatar, buildBotRouteParams } from "../bots/botPresentation";
 import { Badge } from "../ui/badge";
 import { BotSkillsPanel } from "./BotSkillsPanel";
@@ -128,13 +129,7 @@ function BotsSectionBody({ environmentId }: { readonly environmentId: Environmen
             key={bot.id}
             title={
               <span className="flex items-center gap-2">
-                <BotAvatar
-                  seed={bot.id}
-                  avatar={bot.avatar}
-                  state={bot.enabled ? "idle" : "off"}
-                  enabled={bot.enabled}
-                  size="xs"
-                />
+                <BotAvatar seed={bot.id} bot={bot} environmentId={environmentId} size="xs" />
                 <span>{bot.name}</span>
                 <Badge variant="outline">{bot.kind === "team" ? gt`Team` : gt`Personal`}</Badge>
               </span>

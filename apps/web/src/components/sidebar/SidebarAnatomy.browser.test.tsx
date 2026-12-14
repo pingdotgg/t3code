@@ -17,6 +17,7 @@ import {
   createSidebarTestRegistry,
   makeTestLocalBot,
   makeTestRelayBot,
+  makeTestThreadShell,
   makeTestStatus,
   ME_PUBKEY,
   OPS_BOT_PUBKEY,
@@ -90,7 +91,10 @@ describe("SidebarAnatomy (Stream S1)", () => {
   it("keeps Zone 2 switcher and Zone 3 search at identical top/height across Code, Messaging, and Bots (D-01, D-02, D-07)", async () => {
     // Even when signed out (so MessagingSignInPrompt appears), fixed chrome must not jump; signed-out
     // Messaging has nothing to search, so its Zone 3 is gone rather than disabled.
+    const thread = makeTestThreadShell(1, "Drafting the weekly report");
     using env = setup({
+      threads: [thread],
+      localBots: [{ ...makeTestLocalBot(1, "Local Reviewer"), latestThreadId: thread.id }],
       status: {
         url: "wss://relay.example/",
         pubkey: ME_PUBKEY,
@@ -152,6 +156,12 @@ describe("SidebarAnatomy (Stream S1)", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /^Bots/ }));
     const botsBox = measure();
+    const reviewer = screen.getByRole("link", { name: /Local Reviewer/ }).element();
+    expect(reviewer.textContent).toBe("Local ReviewerDrafting the weekly report");
+    expect(reviewer.querySelector("[data-bot-avatar]")).not.toBeNull();
+    expect(
+      reviewer.querySelector("[data-provider-accent-color], img, svg:not([data-bot-avatar] *)"),
+    ).toBeNull();
 
     expect(messagingSwitcher).toEqual({
       switcherTop: codeBox.switcherTop,
