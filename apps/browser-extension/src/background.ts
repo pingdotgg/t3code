@@ -73,6 +73,11 @@ api.alarms?.onAlarm.addListener(wake);
 // A tab that finished loading may be a pairing page; started for it, the worker's startup scan
 // finds the page. Safari stops an idle worker and wakes it only for listeners added here.
 api.tabs.onUpdated.addListener(wake);
+// Safari unloads an idle non-persistent background page, and its socket to each environment
+// with it; an extension API call on a timer from here is what keeps the page loaded. Calls made
+// while answering the socket do not count.
+// oxlint-disable-next-line effecttsgo/global-timers -- runs before any Effect runtime, by design.
+setInterval(() => void api.runtime.getPlatformInfo().catch(() => undefined), 20_000);
 
 const Main = RpcServer.layer(PopupRpcs).pipe(
   Layer.provide(RpcServer.layerProtocolSocketServer),
