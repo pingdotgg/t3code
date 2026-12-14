@@ -15,7 +15,7 @@ import {
   pullRequestWatchTaskId,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Haptics from "expo-haptics";
-import { T, useGT, useMessages, plural, part } from "gt-react-native";
+import { T, Var, useGT, useMessages, plural, part } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -38,11 +38,18 @@ import {
   pullRequestStatus,
 } from "../pull-requests/pullRequestStatus";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { AgentElapsed } from "./ThreadAgentsSheet";
+import { useSubagentElapsed } from "./ThreadAgentsSheet";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
 import { CommandCodeText } from "./thread-work-log";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+
+function AgentElapsed({ subagent }: { subagent: Parameters<typeof useSubagentElapsed>[0] }) {
+  const elapsed = useSubagentElapsed(subagent, true);
+  return elapsed ? (
+    <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">{elapsed}</Text>
+  ) : null;
+}
 
 type BackgroundWorkTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -184,7 +191,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                           {status}
                         </Text>
                       ) : null}
-                      {agent?.startedAt ? <AgentElapsed subagent={agent} tickSeconds /> : null}
+                      {agent?.startedAt ? <AgentElapsed subagent={agent} /> : null}
                     </View>
                     {progress && progress !== title ? (
                       <Text numberOfLines={1} className="text-xs text-foreground-muted">
@@ -203,16 +210,29 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                 const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
                 const title =
                   command && (!pending?.description || command === item.label) ? null : item.label;
+                const actionLabel =
+                  title ?? gt({ context: "noun, a running shell command" })`Command`;
                 return (
                   <View key={item.taskId} className="gap-1.5">
-                    {title ? (
+                    {title || item.needsUserAction ? (
                       <View className="flex-row items-center gap-2">
-                        <Text className="min-w-0 flex-1 font-t3-medium text-sm" numberOfLines={2}>
-                          {title}
-                        </Text>
-                        {execution?.startedAt ? (
-                          <AgentElapsed subagent={execution} tickSeconds />
+                        {item.needsUserAction ? (
+                          <SymbolView
+                            name="user.exclamation"
+                            size={15}
+                            tintColorClassName="accent-foreground"
+                          />
                         ) : null}
+                        <Text className="min-w-0 flex-1 font-t3-medium text-sm" numberOfLines={2}>
+                          {item.needsUserAction ? (
+                            <T>
+                              Waiting on you · <Var>{actionLabel}</Var>
+                            </T>
+                          ) : (
+                            title
+                          )}
+                        </Text>
+                        {execution?.startedAt ? <AgentElapsed subagent={execution} /> : null}
                       </View>
                     ) : null}
                     {command || execution ? (

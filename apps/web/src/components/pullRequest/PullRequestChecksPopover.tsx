@@ -150,6 +150,7 @@ export function PullRequestChecksPopover({
   threadRef = null,
   variant = "icon",
   align = "start",
+  label,
   className,
   render,
 }: {
@@ -159,8 +160,10 @@ export function PullRequestChecksPopover({
   environmentId?: EnvironmentId;
   reference?: PullRequestRef;
   threadRef?: ScopedThreadRef | null;
-  variant?: "icon" | "count";
   align?: "start" | "end";
+  variant?: "icon" | "count" | "summary";
+  /** Words beside the icon, for a list row that states its status instead of only showing it. */
+  label?: React.ReactNode;
   className?: string;
   render?: React.ReactElement;
 }) {
@@ -168,9 +171,14 @@ export function PullRequestChecksPopover({
   const resolve = useMessages();
   const [side, setSide] = useState<"top" | "bottom">("bottom");
   const presentation = pullRequestChecksStatePresentation(checksState, resolve);
-  const countLabel = checks === undefined ? null : pullRequestChecksCountLabel(checks, resolve);
   const summary =
     checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
+  const variantLabel =
+    variant === "count" && checks !== undefined
+      ? pullRequestChecksCountLabel(checks, resolve)
+      : variant === "summary"
+        ? summary
+        : null;
   return (
     <Popover
       onOpenChange={(open, details) => {
@@ -181,28 +189,56 @@ export function PullRequestChecksPopover({
       }}
     >
       <PopoverTrigger
-        nativeButton={variant === "count"}
+        nativeButton={variant !== "icon"}
+        // A labelled trigger is named by its visible words, then the checks summary below.
         aria-label={
-          variant === "count"
+          variant !== "icon"
             ? gt`Open checks: ${{ summary: summary ?? presentation.label }}`
-            : gt`Checks: ${{ summary: presentation.label }}`
+            : label === undefined
+              ? gt`Checks: ${{ summary: presentation.label }}`
+              : undefined
         }
         render={
-          variant === "count" ? (
+          variant !== "icon" ? (
             (render ?? <Button variant="ghost" size="sm" className={className} />)
           ) : (
             <span
               role="button"
               tabIndex={0}
-              className={cn("inline-flex shrink-0 cursor-pointer items-center", className)}
+              className={cn(
+                "inline-flex shrink-0 cursor-pointer items-center",
+                // A labelled trigger truncates before the row time beside it is cut off.
+                label !== undefined && "min-w-0 shrink gap-1",
+                className,
+              )}
             />
           )
         }
         onClick={(event) => event.stopPropagation()}
       >
-        <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />
-        {variant === "count" && countLabel !== null ? (
-          <span className="min-w-0 truncate tabular-nums">{countLabel}</span>
+        {variant === "summary" &&
+        checksState === "pending" &&
+        !stale &&
+        checks !== undefined &&
+        !checks.some((check) => check.status === "action-required") ? (
+          <PullRequestCheckStatusIcon status="pending" />
+        ) : (
+          <presentation.Icon
+            aria-hidden
+            className={cn(
+              label === undefined || variant !== "icon" ? "size-3.5" : "size-3 shrink-0",
+              presentation.toneClassName,
+            )}
+          />
+        )}
+        {label !== undefined && variant === "icon" ? (
+          <>
+            {label}
+            <span className="sr-only">{gt`Checks: ${{ summary: presentation.label }}`}</span>
+          </>
+        ) : null}
+        {variantLabel !== null ? (
+          <span className="min-w-0 truncate tabular-nums">{variantLabel}</span>
         ) : null}
       </PopoverTrigger>
       <PopoverPopup
