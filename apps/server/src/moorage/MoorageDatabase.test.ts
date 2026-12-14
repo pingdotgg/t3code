@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import * as MoorageDatabase from "./MoorageDatabase.ts";
+import { layerPlatform } from "./artifacts/artifacts.testkit.ts";
+
+it.effect("refuses storage that a newer release changed", () =>
+  Effect.gen(function* () {
+    const opened = <A, E>(
+      use: (sql: MoorageDatabase.MoorageDatabase["Service"]["sql"]) => Effect.Effect<A, E>,
+    ) =>
+      Effect.flatMap(MoorageDatabase.MoorageDatabase, ({ sql }) => use(sql)).pipe(
+        Effect.provide(MoorageDatabase.layer, { local: true }),
+      );
+    yield* opened(
+      (sql) => sql`INSERT INTO moorage_migrations (migration_id, name) VALUES (99, 'Later')`,
+    );
+    const refused = yield* opened((sql) => sql`SELECT 1`).pipe(Effect.flip);
+    assert.deepInclude(refused, { _tag: "MoorageDatabaseNewerError", found: 99 });
+  }).pipe(Effect.provide(layerPlatform)),
+);

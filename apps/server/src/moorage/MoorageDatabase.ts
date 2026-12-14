@@ -1,0 +1,69 @@
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Migrator from "effect/sql/Migrator";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ServerConfig from "../config.ts";
+import { makeLayerFromPath, makeLayerSetup } from "../persistence/Sqlite.ts";
+import Migration0001 from "./migrations/001_Artifacts.ts";
+
+const MIGRATIONS = { "1_Artifacts": Migration0001 };
+const LATEST_MIGRATION = Object.keys(MIGRATIONS).length;
+
+/** Not T3 Code's table name: its own checks read that one and would take our steps for its. */
+const MIGRATIONS_TABLE = "moorage_migrations";
+
+/** An older release is running on storage a newer one changed. It must not write to it. */
+export class MoorageDatabaseNewerError extends Schema.TaggedError<MoorageDatabaseNewerError>()(
+  "MoorageDatabaseNewerError",
+  { found: Schema.Number, known: Schema.Number },
+) {
+  override get message(): string {
+    return `moorage.sqlite was written by a newer release (step ${this.found}, this one knows ${this.known}). Nothing in it was changed.`;
+  }
+}
+
+/**
+ * Moorage Next's own database, beside T3 Code's. T3 Code numbers its steps itself and skips its
+ * migrator once its own head is reached, so ours live in a file of their own.
+ */
+export class MoorageDatabase extends Context.Service<
+  MoorageDatabase,
+  { readonly sql: SqlClient.SqlClient }
+>()("t3/moorage/MoorageDatabase") {}
+
+const migrate = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* Migrator.make({})({ loader: Migrator.fromRecord(MIGRATIONS), table: MIGRATIONS_TABLE });
+  const [row] = yield* sql<{ readonly found: number }>`
+    SELECT MAX(migration_id) AS found FROM ${sql(MIGRATIONS_TABLE)}
+  `;
+  const found = row?.found ?? 0;
+  if (found > LATEST_MIGRATION) {
+    return yield* new MoorageDatabaseNewerError({ found, known: LATEST_MIGRATION });
+  }
+}).pipe(Effect.withSpan("MoorageDatabase.migrate"));
+
+const layerOver = <E, R>(client: Layer.Layer<SqlClient.SqlClient, E, R>) =>
+  Layer.effect(
+    MoorageDatabase,
+    Effect.map(SqlClient.SqlClient, (sql) => MoorageDatabase.of({ sql })),
+  ).pipe(Layer.provide(client));
+
+const layerSetup = makeLayerSetup(migrate);
+
+export const layerMemory = layerOver(
+  Layer.provideMerge(layerSetup, NodeSqliteClient.layer({ filename: ":memory:" })),
+);
+
+export const layer = Layer.unwrap(
+  Effect.gen(function* () {
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
+    return layerOver(makeLayerFromPath(() => layerSetup)(path.join(stateDir, "moorage.sqlite")));
+  }),
+);
