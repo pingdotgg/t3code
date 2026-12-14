@@ -183,6 +183,30 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       }),
   );
 
+  it.effect("reads the built-in skills agy bundles in the instance's profile", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      // agy 1.5.30 ships these here and advertises them in available_commands_update.
+      yield* writeSkill(
+        path.join(
+          input.profileDirectory,
+          "antigravity-acp",
+          "builtin",
+          "skills",
+          "antigravity_guide",
+        ),
+        "---\nname: antigravity-guide\ndescription: Guide to Antigravity.\n---\n",
+      );
+
+      const skills = yield* discoverAntigravitySkills(input);
+      assert.deepEqual(
+        skills.map((skill) => skill.name),
+        ["antigravity-guide"],
+      );
+    }),
+  );
+
   it.effect("keeps a skill whose plain description contains ': ', as agy does", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
