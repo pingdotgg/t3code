@@ -36,6 +36,7 @@ import {
   claudeCopyOf,
   claudeCursorInTranscript,
   claudePreparedCompactionTail,
+  detachClaudeCompactionTasks,
   isUnusedClaudeCompaction,
 } from "./claudePreparedCompaction.ts";
 
@@ -17045,20 +17046,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (opened) => opened.close.pipe(Effect.ignore),
           );
           yield* query.offer(makeClaudeUserMessage({ text: "/compact" }));
+          const initial = {
+            compacted: false,
+            afterTokenCount: undefined as number | undefined,
+            tokensAtCut: undefined as number | undefined,
+            boundary: false,
+            notified: false,
+            settled: false,
+          };
           const result = yield* query.messages.pipe(
-            Stream.takeUntil((message) => message.type === "result"),
-            Stream.runFold(
-              () => ({
-                compacted: false,
-                afterTokenCount: undefined as number | undefined,
-                tokensAtCut: undefined as number | undefined,
-              }),
+            Stream.scan(
+              () => initial,
               (state, message) => {
                 if (message.type === "result") {
-                  return {
-                    ...state,
-                    compacted: message.subtype === "success" && !message.is_error,
-                  };
+                  const compacted = message.subtype === "success" && !message.is_error;
+                  // A copy that inherits a background job first answers its task notification
+                  // in a turn of its own; /compact runs only after that turn's result.
+                  const notificationTurn = state.notified && !state.boundary && compacted;
+                  return { ...state, compacted, notified: false, settled: !notificationTurn };
+                }
+                if (message.type === "system" && message.subtype === "task_notification") {
+                  return { ...state, notified: true };
                 }
                 if (message.type === "system" && message.subtype === "compact_boundary") {
                   const count = (tokens: unknown) =>
@@ -17066,7 +17074,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       ? Math.round(tokens)
                       : undefined;
                   return {
+                    ...state,
                     compacted: false,
+                    boundary: true,
                     afterTokenCount: count(message.compact_metadata.post_tokens),
                     // The copy before /compact is the source at the cut.
                     tokensAtCut: count(message.compact_metadata.pre_tokens),
@@ -17075,8 +17085,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 return state;
               },
             ),
+            Stream.takeUntil((state) => state.settled),
+            Stream.runLast,
           );
-          return { ...result, exited: query.exited };
+          const { compacted, afterTokenCount, tokensAtCut } = Option.getOrElse(
+            result,
+            () => initial,
+          );
+          return { compacted, afterTokenCount, tokensAtCut, exited: query.exited };
         }, scopedInSession);
 
         const prepareCompaction = Effect.fn("ClaudeAdapterV2.prepareCompaction")(
@@ -17149,6 +17165,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (copy, exit) =>
                 Exit.isFailure(exit) ? discardPreparedCompaction(copy) : Effect.void,
             );
+            if (prepared.nativeThreadId === sourceNativeThreadId) return null;
+            if (source?.text.includes('"backgroundTaskId"')) {
+              const copy = yield* readTranscript(prepared.nativeThreadId);
+              const contents = copy && detachClaudeCompactionTasks(copy.text, sourceNativeThreadId);
+              if (!copy || contents === undefined) {
+                return yield* backgroundCompactionError(
+                  "Claude could not detach background tasks from the copy",
+                );
+              }
+              if (contents !== copy.text) yield* fileSystem.writeFileString(copy.path, contents);
+            }
             const compaction = yield* compactCopy(live, threadId, prepared.nativeThreadId).pipe(
               Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT),
             );

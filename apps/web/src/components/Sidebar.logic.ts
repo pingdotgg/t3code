@@ -1225,7 +1225,7 @@ export function groupSidebarThreadsByProject<
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
-export type SidebarV2TopStatusKind =
+export type SidebarTopStatusKind =
   | "approval"
   | "done"
   | "failed"
@@ -1522,7 +1522,7 @@ export function sortLogicalProjectsForSidebar<
   );
 }
 
-export function sortSidebarV2ProjectGroups<
+export function sortSidebarProjectGroups<
   TProject extends LogicalSidebarProject,
   TThread extends ScopedSidebarThread &
     Pick<SidebarThreadSummary, "environmentId" | "id" | "lineage">,
