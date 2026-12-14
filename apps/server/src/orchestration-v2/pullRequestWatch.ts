@@ -6,6 +6,8 @@ import type {
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
 export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
@@ -51,29 +53,33 @@ function isReviewAcknowledgement(remark: PullRequestComment): boolean {
   );
 }
 
-// Compare queue entries and validation drafts, ignoring position and ETA.
-// Unrecognized messages and every ejection still reach the agent.
-function queueEntry(comment: PullRequestComment): string | undefined {
+// Keep validation details and conditions in the comparison, including fields added by Mergify.
+const decodeQueuePayload = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.StructWithRest(
+      Schema.Struct({
+        version: Schema.Literal(1),
+        state: Schema.Literals(["queued", "checking", "paused", "frozen", "bisecting", "dequeued"]),
+        queued_at: Schema.String.check(
+          Schema.makeFilter((value) => Number.isFinite(Date.parse(value))),
+        ),
+      }),
+      [Schema.Record(Schema.String, Schema.Unknown)],
+    ),
+  ),
+);
+
+// A departure is actionable queue progress with no active entry. Invalid messages are ordinary replies.
+function queueEntry(comment: PullRequestComment): string | null | undefined {
   const raw = comment.body
     .split("-*- Mergify Payload -*-")[1]
     ?.split("-*- Mergify Payload End -*-")[0];
   if (!raw) return undefined;
-  try {
-    const data = JSON.parse(raw) as {
-      state?: string;
-      queued_at?: string;
-      estimated_time_of_merge?: unknown;
-      position?: unknown;
-    };
-    if (data.state === "queued" && data.queued_at && Number.isFinite(Date.parse(data.queued_at))) {
-      delete data.estimated_time_of_merge;
-      delete data.position;
-      return JSON.stringify([comment.id, data]);
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
+  const decoded = decodeQueuePayload(raw);
+  if (Option.isNone(decoded)) return undefined;
+  if (decoded.value.state === "dequeued") return null;
+  const { estimated_time_of_merge: _eta, position: _position, ...entry } = decoded.value;
+  return JSON.stringify([comment.id, entry]);
 }
 
 export function evaluatePullRequestWatch(
@@ -276,18 +282,15 @@ export function evaluatePullRequestWatch(
   const latestQueue = queueUpdates.toSorted(
     (a, b) => Date.parse(activeAt(b)) - Date.parse(activeAt(a)),
   )[0];
-  if (latestQueue) mergeQueueEntry = queueEntry(latestQueue);
-  const admitted = checks.some(
-    (check) =>
-      check.name === "Mergify Merge Queue" &&
-      check.status === "pending" &&
-      /^(?:running merge queue checks\b|(?:(?:the|your) pull request is )?queued\b)/i.test(
-        check.description ?? "",
-      ),
-  );
+  const transition = latestQueue && queueEntry(latestQueue);
+  if (latestQueue) mergeQueueEntry = transition ?? undefined;
+  // GitHub CheckRuns have no description. Require both an active queue comment and a live check.
+  const admitted =
+    mergeQueueEntry !== undefined &&
+    checks.some((check) => check.name === "Mergify Merge Queue" && check.status === "pending");
   let mergeProtections = headMoved ? undefined : watch.mergeProtections;
   const transitions = new Set<PullRequestComment>();
-  if (latestQueue && mergeQueueEntry) transitions.add(latestQueue);
+  if (latestQueue && transition !== undefined) transitions.add(latestQueue);
   const actionable = fresh.filter((remark) => {
     if (isReviewAcknowledgement(remark)) return false;
     if (!mergify(remark)) return true;
