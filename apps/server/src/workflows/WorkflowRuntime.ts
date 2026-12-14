@@ -356,12 +356,17 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   let engineScope: Scope.Closeable | undefined;
   let running: ReadonlyArray<WorkflowDefinition> = [];
   let imported = false;
-  const snapshot = (source: string, files: ReadonlyArray<string>) =>
+  // Node can keep resolving imports through a symlink's old target after it moves.
+  const resolvedDirectory = fileSystem
+    .realPath(directory)
+    .pipe(Effect.orElseSucceed(() => directory));
+  const snapshot = (root: string, source: string, files: ReadonlyArray<string>) =>
     Effect.map(
       Effect.forEach(files, (file) =>
         fileSystem.readFileString(file).pipe(Effect.option, Effect.map(Option.getOrNull)),
       ),
       (contents) => ({
+        root,
         fingerprint: JSON.stringify([source, ...files.map((file, at) => [file, contents[at]])]),
         // Missing imports still trigger a reload when created, but aren't files to list yet.
         files,
@@ -534,19 +539,20 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         );
       }
     }
+    const root = yield* resolvedDirectory;
     for (const name of present) {
-      const file = path.join(directory, name);
+      const file = path.join(root, name);
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
       if (Option.isNone(source)) continue;
       const previous = seen.get(name);
       if (
-        previous &&
-        previous.fingerprint === (yield* snapshot(source.value, previous.files)).fingerprint
+        previous?.root === root &&
+        previous.fingerprint === (yield* snapshot(root, source.value, previous.files)).fingerprint
       )
         continue;
       changed = true;
       const loaded = yield* load(file, name);
-      seen.set(name, yield* snapshot(source.value, loaded.helpers));
+      seen.set(name, yield* snapshot(root, source.value, loaded.helpers));
       if (loaded.definitions === undefined) {
         broken.set(name, loaded.problem);
         pending.delete(name);
@@ -811,9 +817,10 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const save = Effect.fn("WorkflowRuntime.save")(function* (name: string, source: string) {
     const no = refused(name);
     if (no !== undefined) return refusal([no]);
-    const file = path.join(directory, name);
+    const root = yield* resolvedDirectory;
+    const file = path.join(root, name);
     // Beside the real file, so what it imports resolves the same way. The dot keeps it out.
-    const draft = path.join(directory, `.${name}.check-${loads + 1}${path.extname(name)}`);
+    const draft = path.join(root, `.${name}.check-${loads + 1}${path.extname(name)}`);
     const checked = yield* fileSystem.writeFileString(draft, source).pipe(
       Effect.andThen(load(draft, name)),
       Effect.ensuring(Effect.ignore(fileSystem.remove(draft))),
@@ -847,14 +854,27 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     return yield* taken(name);
   });
 
+  const submodulesOf = (name: string) => {
+    const loaded = seen.get(name);
+    if (!loaded) return [];
+    return loaded.present.flatMap((file) => {
+      const relative = path.relative(loaded.root, file);
+      if (
+        path.isAbsolute(relative) ||
+        relative.startsWith(`..${path.sep}`) ||
+        !relative.includes(path.sep)
+      ) {
+        return [];
+      }
+      return [relative.replaceAll(path.sep, "/")];
+    });
+  };
+
   return Context.make(Workflows.Workflows, service).pipe(
     Context.add(
       WorkflowDefinitions,
       WorkflowDefinitions.of({
         read: Effect.gen(function* () {
-          const root = yield* fileSystem
-            .realPath(directory)
-            .pipe(Effect.orElseSucceed(() => directory));
           const files = yield* Effect.forEach(
             yield* Effect.orElseSucceed(names, () => []),
             (name) =>
@@ -862,17 +882,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
                 Effect.orElseSucceed(() => ""),
                 Effect.map((source) => {
                   const problem = broken.get(name);
-                  const submodules = (seen.get(name)?.present ?? []).flatMap((file) => {
-                    const relative = path.relative(root, file);
-                    if (
-                      path.isAbsolute(relative) ||
-                      relative.startsWith(`..${path.sep}`) ||
-                      !relative.includes(path.sep)
-                    ) {
-                      return [];
-                    }
-                    return [relative.replaceAll(path.sep, "/")];
-                  });
+                  const submodules = submodulesOf(name);
                   return {
                     name,
                     source,
