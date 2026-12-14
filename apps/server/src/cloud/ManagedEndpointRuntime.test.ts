@@ -400,6 +400,39 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
+  it.effect("restarts a connector that keeps spinning the CPU while /ready stays healthy", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeTransportSpawner();
+      let cpuSeconds = 0;
+      const httpClient = HttpClient.make((request) => {
+        const response = request.url.endsWith("/metrics")
+          ? new Response(`process_cpu_seconds_total ${(cpuSeconds += 120)}\n`)
+          : Response.json({ readyConnections: 4 });
+        return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+      });
+      const runtime = yield* buildCloudManagedEndpointRuntime(
+        fixture.spawner,
+        layerRelayClientAvailable,
+        httpClient,
+      );
+      yield* runtime.applyConfig(tunnelConfig);
+      expect(yield* Queue.take(fixture.started)).toBe(0);
+      yield* fixture.observe(
+        runtime,
+        0,
+        "INF Starting metrics server on 127.0.0.1:20241/metrics\n",
+      );
+
+      for (let minute = 1; minute <= 5; minute++) {
+        yield* TestClock.adjust(Duration.minutes(1));
+        expect(fixture.killed).toEqual([]);
+      }
+      yield* TestClock.adjust(Duration.minutes(1));
+      expect(fixture.killed).toContain(800);
+      expect(yield* Queue.take(fixture.started)).toBe(1);
+    }),
+  );
+
   it.effect("restarts a relay client that ignores SIGTERM within a bounded time", () => {
     // cloudflared on a half-open HTTP/2 socket keeps running after SIGTERM; only SIGKILL stops it.
     const exits: Array<Deferred.Deferred<ChildProcessSpawner.ExitCode>> = [];

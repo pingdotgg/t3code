@@ -119,6 +119,11 @@ const CONNECTOR_READINESS_INTERVAL = Duration.seconds(30);
 const CONNECTOR_READINESS_REQUEST_TIMEOUT = Duration.seconds(5);
 const CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART = 6;
 const CONNECTOR_NOT_READY_CHECKS_MAX = 60;
+// cloudflared can spin while /ready stays 200. An idle connector uses well under 1% of a core.
+const CONNECTOR_CPU_INTERVAL = Duration.minutes(1);
+const CONNECTOR_CPU_CORES_THRESHOLD = 1;
+const CONNECTOR_HIGH_CPU_CHECKS_BEFORE_RESTART = 5;
+const CONNECTOR_CPU_SECONDS = /^process_cpu_seconds_total (\S+)$/mu;
 // cloudflared stuck on a dead HTTP/2 socket can ignore SIGTERM for minutes.
 const RELAY_CLIENT_FORCE_KILL_AFTER = Duration.seconds(5);
 const RELAY_CLIENT_METRICS_LINE = /\bStarting metrics server on (127\.0\.0\.1:\d+)\/metrics\b/u;
@@ -655,6 +660,46 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  const watchConnectorCpu = Effect.fnUntraced(function* (connector: ActiveConnector) {
+    const metricsUrl = `http://${yield* Deferred.await(connector.metricsAddress)}`;
+    const readText = (path: string) =>
+      httpClient.get(metricsUrl + path).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap((response) => response.text),
+        Effect.scoped,
+        Effect.withTracerEnabled(false),
+        Effect.timeoutOption(CONNECTOR_READINESS_REQUEST_TIMEOUT),
+        Effect.map(Option.getOrNull),
+        Effect.orElseSucceed(() => null),
+      );
+    let previous: { cpuSeconds: number; timeMillis: number } | null = null;
+    let highCpuChecks = 0;
+    while (true) {
+      yield* Effect.sleep(CONNECTOR_CPU_INTERVAL);
+      const metrics = yield* readText("/metrics");
+      const cpuSeconds = Number(metrics?.match(CONNECTOR_CPU_SECONDS)?.[1]);
+      if (!Number.isFinite(cpuSeconds)) continue;
+      const timeMillis = yield* Clock.currentTimeMillis;
+      const cpuCores =
+        previous && timeMillis > previous.timeMillis
+          ? (cpuSeconds - previous.cpuSeconds) / ((timeMillis - previous.timeMillis) / 1000)
+          : 0;
+      previous = { cpuSeconds, timeMillis };
+      highCpuChecks = cpuCores >= CONNECTOR_CPU_CORES_THRESHOLD ? highCpuChecks + 1 : 0;
+      if (highCpuChecks < CONNECTOR_HIGH_CPU_CHECKS_BEFORE_RESTART) continue;
+      yield* Effect.logWarning("Relay client is spinning the CPU; restarting it", {
+        pid: Number(connector.child.pid),
+        cpuCores: Number(cpuCores.toFixed(2)),
+        tunnelId: connector.config.tunnelId,
+        tunnelName: connector.config.tunnelName,
+        goroutines: yield* readText("/debug/pprof/goroutine?debug=2"),
+      });
+      return yield* connector.child
+        .kill({ forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER })
+        .pipe(Effect.ignore);
+    }
+  });
+
   // QUIC also failing is an outage, not proof that the hint is stale.
   const keepSuspectHint = Ref.update(savedHintRef, (hint) => (hint === "suspect" ? "saved" : hint));
 
@@ -1037,6 +1082,7 @@ export const make = Effect.gen(function* () {
                   connectorScope,
                 );
                 yield* Effect.forkIn(restore(watchConnectorReadiness(connector)), connectorScope);
+                yield* Effect.forkIn(restore(watchConnectorCpu(connector)), connectorScope);
               }),
         ),
       ),
