@@ -13,6 +13,11 @@ on:
         description: "Optional explicit semver (e.g. 0.1.25). Leave blank to auto-increment."
         required: false
         type: string
+      skip_macos:
+        description: "Skip macOS arm64 build when GitHub macOS runners are unavailable."
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: t4-release
@@ -31,6 +36,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
       ref: ${{ steps.meta.outputs.ref }}
+      matrix: ${{ steps.meta.outputs.matrix }}
     steps:
       - name: Checkout
         shell: bash
@@ -50,6 +56,7 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          SKIP_MACOS: ${{ inputs.skip_macos }}
           RUN_NUMBER: ${{ github.run_number }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
@@ -69,10 +76,16 @@ jobs:
               console.log(\`\${major}.\${minor}.\${patch + run}\`);
             " "$base_version" "$RUN_NUMBER")"
           fi
+          if [[ "${SKIP_MACOS:-false}" == "true" ]]; then
+            matrix='[{"label":"Windows x64","runner":"ubuntu-24.04","platform":"win","target":"nsis","arch":"x64","rust_target":"x86_64-pc-windows-msvc"},{"label":"Linux x64","runner":"ubuntu-24.04","platform":"linux","target":"AppImage","arch":"x64","rust_target":"x86_64-unknown-linux-gnu"}]'
+          else
+            matrix='[{"label":"macOS arm64","runner":"macos-15","platform":"mac","target":"dmg","arch":"arm64","rust_target":"aarch64-apple-darwin"},{"label":"Windows x64","runner":"ubuntu-24.04","platform":"win","target":"nsis","arch":"x64","rust_target":"x86_64-pc-windows-msvc"},{"label":"Linux x64","runner":"ubuntu-24.04","platform":"linux","target":"AppImage","arch":"x64","rust_target":"x86_64-unknown-linux-gnu"}]'
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
           echo "ref=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
-          echo "Resolved T4 release version: $version (tag v$version)"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "Resolved T4 release version: $version (tag v$version, skip_macos=${SKIP_MACOS:-false})"
 
   build_bundle:
     name: Build JS bundle
@@ -140,25 +153,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - label: macOS arm64
-            runner: macos-15
-            platform: mac
-            target: dmg
-            arch: arm64
-            rust_target: aarch64-apple-darwin
-          - label: Windows x64
-            runner: ubuntu-24.04
-            platform: win
-            target: nsis
-            arch: x64
-            rust_target: x86_64-pc-windows-msvc
-          - label: Linux x64
-            runner: ubuntu-24.04
-            platform: linux
-            target: AppImage
-            arch: x64
-            rust_target: x86_64-unknown-linux-gnu
+        include: ${{ fromJson(needs.prepare.outputs.matrix) }}
     steps:
       - name: Checkout
         shell: bash
@@ -289,8 +284,8 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [prepare, build_desktop]
-    if: needs.prepare.result == 'success' && needs.build_desktop.result == 'success'
+    needs: [prepare, build_bundle, build_desktop]
+    if: always() && needs.prepare.result == 'success' && needs.build_bundle.result == 'success' && (needs.build_desktop.result == 'success' || needs.build_desktop.result == 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -308,12 +303,15 @@ jobs:
         run: |
           set -euo pipefail
           ls -la release-assets
-          for manifest in latest-mac.yml latest.yml latest-linux.yml; do
+          for manifest in latest.yml latest-linux.yml; do
             if [[ ! -f "release-assets/$manifest" ]]; then
               echo "::error::Missing updater manifest: $manifest"
               exit 1
             fi
           done
+          if [[ ! -f "release-assets/latest-mac.yml" ]]; then
+            echo "::warning::Publishing without macOS assets (latest-mac.yml absent)."
+          fi
 
       - name: Publish release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
