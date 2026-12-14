@@ -113,6 +113,7 @@ describe("toolOutputIndicatesFailure", () => {
       "exit code: 0",
       "Exited with exit code 0",
       "Command exited with code 0.",
+      "exit with code\n2\n",
       "243:  // A backend started while another server holds this home's lock can only exit with code 78.",
       "cannot find path",
       "is not recognized",
