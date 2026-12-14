@@ -422,7 +422,7 @@ function RemoteSubagentRow(props: {
             <span data-privacy="title" className="block font-medium">
               {title}
             </span>
-            <span className="block text-muted-foreground">
+            <span data-privacy="project" className="block text-muted-foreground">
               {opener?.mode === "linked"
                 ? gt`Read the thread on ${{ label: remoteChild.label }}`
                 : gt`Open on ${{ label: remoteChild.label }}`}

@@ -134,7 +134,8 @@ already-open toast, popover or tab masks and unmasks with the rest of the page.
 
 Two non-DOM surfaces cannot be masked by CSS and stay explicit: document/window titles (including
 popped-out thread windows in `ThreadPopoutHost`) omit project and thread titles while the mode is
-on, and a system `Notification` body swaps in neutral copy instead of the thread title. The app
-shell, composer, command palette, tool calls, diffs, terminals, browser panes and keyboard shortcuts
-stay fully usable, and searches still match the real underlying text. Other OS windows, detached
-previews and native mobile are outside the mode's scope.
+on, and a system `Notification` body swaps in neutral copy instead of the thread title. Native HTML
+`title` attributes also bypass CSS filters, so `MiddleTruncate` omits `title` on `data-privacy`
+values while privacy mode is on. The app shell, composer, command palette, tool calls, diffs,
+terminals, browser panes and keyboard shortcuts stay fully usable, and searches still match the real
+underlying text. Other OS windows, detached previews and native mobile are outside the mode's scope.

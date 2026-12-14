@@ -265,13 +265,19 @@ function relationshipThreadTitle(input: {
 }
 
 /** The full title, since the row truncates it, with what a click does. */
-function LineageTooltipContent(props: { readonly title: string; readonly hint: string }) {
+function LineageTooltipContent(props: {
+  readonly title: string;
+  readonly hint: string;
+  readonly hintDataPrivacy?: "project" | "title" | undefined;
+}) {
   return (
     <>
       <span data-privacy="title" className="block font-medium">
         {props.title}
       </span>
-      <span className="block text-muted-foreground">{props.hint}</span>
+      <span data-privacy={props.hintDataPrivacy} className="block text-muted-foreground">
+        {props.hint}
+      </span>
     </>
   );
 }
@@ -403,6 +409,7 @@ function RemoteSubagentRow(props: {
                 ? gt`Read the thread on ${{ label: remoteChild.label }}`
                 : t("Open on {name}", { name: remoteChild.label })
             }
+            hintDataPrivacy="project"
           />
         </TooltipPopup>
       </Tooltip>
@@ -508,6 +515,7 @@ function DelegatedFromRow(props: {
                   })
                 : t("Open parent agent on {name}", { name: environment.label })
             }
+            hintDataPrivacy={environment !== null || label ? "project" : undefined}
           />
         </TooltipPopup>
       </Tooltip>

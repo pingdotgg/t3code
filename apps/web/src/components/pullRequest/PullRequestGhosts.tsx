@@ -20,6 +20,7 @@ import {
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
+import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import { RelativeTime } from "~/components/RelativeTime";
 
 import { Button, InlineButton } from "../ui/button";
@@ -280,7 +281,10 @@ export function PullRequestDetailGhost({
                 <span className="inline-flex min-w-0 max-w-[40%] shrink-0 items-center gap-1">
                   {seed ? (
                     <code className="flex min-w-0">
-                      <MiddleTruncate value={seed.baseBranch} />
+                      <MiddleTruncate
+                        data-privacy={isSensitiveBranchName(seed.baseBranch) ? "title" : undefined}
+                        value={seed.baseBranch}
+                      />
                     </code>
                   ) : (
                     <GhostBar className="h-3 w-12" />
@@ -292,6 +296,7 @@ export function PullRequestDetailGhost({
                   <PullRequestCopyableCode
                     key={seed.headBranch}
                     value={seed.headBranch}
+                    dataPrivacy={isSensitiveBranchName(seed.headBranch) ? "title" : undefined}
                     target={{
                       target: "branch name",
                       unavailableMessage: msg(

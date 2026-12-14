@@ -1,7 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
+import { setPrivacyModeEnabled } from "../privacy/privacyMode";
 import { BranchPicker, BranchPickerRefItem } from "./BranchPicker";
 import { ComboboxTrigger } from "./ui/combobox";
 import "../index.css";
@@ -59,6 +60,23 @@ it("updates current branch badges when the ref names stay the same", async () =>
       .element()
       .querySelector('[data-privacy="title"]')?.textContent,
   ).toBe("feature");
+  const featureTruncate = page
+    .getByRole("option", { name: /feature/ })
+    .element()
+    .querySelector<HTMLElement>('[data-privacy="title"]');
+  const mainTruncate = page
+    .getByRole("option", { name: /main/ })
+    .element()
+    .querySelector<HTMLElement>('[title="main"]');
+  expect(featureTruncate?.getAttribute("title")).toBe("feature");
+  expect(mainTruncate?.getAttribute("title")).toBe("main");
+
+  using _resetPrivacy = { [Symbol.dispose]: () => setPrivacyModeEnabled(false) };
+  await act(() => setPrivacyModeEnabled(true));
+  expect(featureTruncate?.hasAttribute("title")).toBe(false);
+  expect(mainTruncate?.getAttribute("title")).toBe("main");
+  await act(() => setPrivacyModeEnabled(false));
+  expect(featureTruncate?.getAttribute("title")).toBe("feature");
 
   await screen.rerender(picker("feature"));
   await expect

@@ -986,7 +986,9 @@ export function BranchToolbarBranchSelector({
               </span>
             }
             description={
-              <span className="truncate text-muted-foreground text-xs">{prReference}</span>
+              <span data-privacy="title" className="truncate text-muted-foreground text-xs">
+                {prReference}
+              </span>
             }
           />
         </ComboboxItem>
