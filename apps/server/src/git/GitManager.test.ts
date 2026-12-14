@@ -3449,6 +3449,62 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("commit_push_pr tells the commit writer which model and harness made the change", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:commit-thread-model");
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/thread-model"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "thread-model.txt"), "model\n");
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      let commitPrompt = "";
+      const writer = fromRunner("test", (request) => {
+        if (request.prompt.includes("commit")) commitPrompt ||= request.prompt;
+        return decodeJsonReply(
+          request,
+          "test",
+          '{"subject":"Add thread model","body":"","title":"Thread model"}',
+        );
+      });
+      const { manager } = yield* makeManager({
+        serverSettings: {
+          textGenerationModelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "gpt-6.1-terra",
+          },
+        },
+        textGeneration: {
+          generateCommitMessage: writer.generateCommitMessage,
+          generatePrContent: writer.generatePrContent,
+        },
+        providers: [claudeWorkProvider],
+        seed: seedPrThread({
+          threadId,
+          worktreePath: repoDir,
+          runs: [
+            {
+              modelSelection: {
+                instanceId: claudeWorkProvider.instanceId,
+                model: "claude-opus-5-5",
+              },
+              text: "Add the thread model file",
+            },
+          ],
+        }),
+      });
+      yield* manager.runStackedAction({
+        actionId: "test-action-id",
+        cwd: repoDir,
+        action: "commit_push_pr",
+        threadId,
+      });
+
+      expect(commitPrompt).not.toBe("");
+      expect(commitPrompt).toContain('- model "claude-opus-5-5", harness Claude\n');
+    }),
+  );
+
   it.effect.each(["commit"] as const)(
     "creates a PR against the default branch with a legacy %s base setting",
     (kind) =>
