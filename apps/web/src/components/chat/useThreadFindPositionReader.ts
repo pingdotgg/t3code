@@ -1,5 +1,6 @@
 import { useLayoutEffect } from "react";
 import type { RunId } from "@t3tools/contracts";
+import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { TimelineEntry } from "../../session-logic";
 import {
   timelineTurnFoldRunIdsByEntryId,
@@ -21,6 +22,7 @@ export function useThreadFindPositionReader({
   runningRunId,
   isWorking,
   runlessWorkActive,
+  toolCallVisibility,
   rows,
   contentInsetEndAdjustment,
 }: {
@@ -33,6 +35,7 @@ export function useThreadFindPositionReader({
   readonly runningRunId: RunId | null;
   readonly isWorking: boolean;
   readonly runlessWorkActive: boolean;
+  readonly toolCallVisibility: ToolCallVisibility;
   readonly rows: MessagesTimelineRow[];
   readonly contentInsetEndAdjustment: number;
 }) {
@@ -49,6 +52,7 @@ export function useThreadFindPositionReader({
           runningRunId,
           isWorking,
           runlessWorkActive,
+          toolCallVisibility,
         });
       const entryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
       return readThreadFindPosition(
@@ -56,11 +60,15 @@ export function useThreadFindPositionReader({
         query,
         (rowId) => {
           const rowIndex = rows.findIndex((row) => row.id === rowId);
+          // Folds keep some plans and replies visible below them, so the earliest entry wins.
+          const earlier = (a: TimelineEntry | undefined, b: TimelineEntry) =>
+            a && timelineEntries.indexOf(a) < timelineEntries.indexOf(b) ? a : b;
+          let folded: TimelineEntry | undefined;
           for (const row of rows.slice(Math.max(0, rowIndex))) {
             if (row.kind !== "turn-fold" && row.kind !== "attempt-fold") {
-              const entry = entryById.get(row.kind === "assistant-meta" ? row.message.id : row.id);
+              const entry = entryById.get(row.id);
               if (entry && (entry.kind === "message" || entry.kind === "proposed-plan"))
-                return entry.id;
+                return earlier(folded, entry).id;
               continue;
             }
             const entry = timelineEntries.find((entry) => {
@@ -74,14 +82,14 @@ export function useThreadFindPositionReader({
                       : null;
               return (
                 runId === row.runId &&
-                (entry.kind !== "message" || entry.message.role === "assistant") &&
+                (entry.kind === "proposed-plan" ||
+                  (entry.kind === "message" && entry.message.role === "assistant")) &&
                 (row.kind !== "attempt-fold" || entry.attempt?.id === row.attemptId)
               );
             });
-            if (entry && (entry.kind === "message" || entry.kind === "proposed-plan"))
-              return entry.id;
+            if (entry) folded = earlier(folded, entry);
           }
-          return undefined;
+          return folded?.id;
         },
         contentInsetEndAdjustment,
       );
@@ -99,5 +107,6 @@ export function useThreadFindPositionReader({
     runningRunId,
     timelineEntries,
     timelineViewportElement,
+    toolCallVisibility,
   ]);
 }

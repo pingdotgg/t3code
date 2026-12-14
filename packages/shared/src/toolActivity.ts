@@ -1,4 +1,14 @@
-import type { ToolLifecycleItemType } from "@t3tools/contracts";
+import type { OrchestrationV2Notification, ToolLifecycleItemType } from "@t3tools/contracts";
+
+export function truncatedCommandNotificationPrefix(
+  notification: Pick<OrchestrationV2Notification, "source" | "summary">,
+): string | undefined {
+  if (notification.source.kind !== "command") return undefined;
+  // Match the single-command summary written by backgroundWorkNotification.
+  return /^Command "(.+)…" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?$/u.exec(
+    notification.summary,
+  )?.[1];
+}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -44,25 +54,51 @@ export function dynamicToolSurface(toolName: string | null | undefined, input: u
     : undefined;
 }
 
-export function dynamicToolTitle(
+export type DynamicToolTitle =
+  | { readonly kind: "title"; readonly title: string }
+  | { readonly kind: "computer-use" }
+  | { readonly kind: "run-javascript" }
+  | { readonly kind: "skill"; readonly name: string };
+
+export function describeDynamicToolTitle(
   toolName: string | null | undefined,
   input: unknown,
   retainedTitle?: string | null,
-): string | undefined {
+): DynamicToolTitle | undefined {
   if (isJavaScriptReplTool(toolName)) {
     const title = asTrimmedString(retainedTitle);
     const meaningfulTitle =
       title && title.toLowerCase() !== "js" && title.toLowerCase() !== toolName?.toLowerCase()
         ? title
         : undefined;
-    return (
-      asTrimmedString(asRecord(input)?.title) ??
-      meaningfulTitle ??
-      (dynamicToolSurface(toolName, input) === "computer" ? "Computer use" : "Run JavaScript")
-    );
+    const shown = asTrimmedString(asRecord(input)?.title) ?? meaningfulTitle;
+    if (shown) return { kind: "title", title: shown };
+    return dynamicToolSurface(toolName, input) === "computer"
+      ? { kind: "computer-use" }
+      : { kind: "run-javascript" };
   }
   const skill = claudeSkillInvocation(toolName, input);
-  return skill === undefined ? undefined : `Skill: ${skill.name}`;
+  return skill === undefined ? undefined : { kind: "skill", name: skill.name };
+}
+
+export function dynamicToolTitle(
+  toolName: string | null | undefined,
+  input: unknown,
+  retainedTitle?: string | null,
+): string | undefined {
+  const title = describeDynamicToolTitle(toolName, input, retainedTitle);
+  switch (title?.kind) {
+    case undefined:
+      return undefined;
+    case "title":
+      return title.title;
+    case "computer-use":
+      return "Computer use";
+    case "run-javascript":
+      return "Run JavaScript";
+    case "skill":
+      return `Skill: ${title.name}`;
+  }
 }
 
 function recordHasKeys(
@@ -163,8 +199,8 @@ function collectPaths(value: unknown, paths: string[], seen: Set<string>, depth:
     return;
   }
   for (const key of PATH_KEYS) {
-    const candidate = asTrimmedString(record[key]);
-    if (!candidate || seen.has(candidate)) {
+    const candidate = record[key];
+    if (typeof candidate !== "string" || !candidate.trim() || seen.has(candidate)) {
       continue;
     }
     seen.add(candidate);
@@ -194,7 +230,10 @@ function extractPrimaryPath(data: Record<string, unknown> | undefined): string |
   return collectToolFilePaths(data)[0];
 }
 
-/** Preserve the first nonempty rawInput; later ACP updates often resend an empty object. */
+/**
+ * A null field clears it (ACP v2) and a nonempty rawInput replaces the previous one.
+ * An empty rawInput keeps the previous one; later ACP updates often resend an empty object.
+ */
 export function mergeToolActivityData(
   previous: unknown,
   next: unknown,
@@ -204,15 +243,18 @@ export function mergeToolActivityData(
   if (!nextRecord) {
     return previousRecord;
   }
-  if (!previousRecord) {
-    return nextRecord;
+  const merged = { ...previousRecord, ...nextRecord };
+  for (const [key, value] of Object.entries(merged)) {
+    if (value === null) {
+      delete merged[key];
+    }
+  }
+  if (!previousRecord || nextRecord.rawInput === null) {
+    return merged;
   }
   const previousInput = asRecord(previousRecord.rawInput);
   const nextInput = asRecord(nextRecord.rawInput);
-  const rawInput = recordHasKeys(nextInput)
-    ? { ...previousInput, ...nextInput }
-    : (previousInput ?? nextInput);
-  const merged = { ...previousRecord, ...nextRecord };
+  const rawInput = recordHasKeys(nextInput) ? nextInput : (previousInput ?? nextInput);
   if (recordHasKeys(rawInput)) {
     merged.rawInput = rawInput;
   } else {
@@ -358,13 +400,19 @@ function searchTargetName(value: string | undefined): string | undefined {
   return value.split(/[\\/]/u).findLast((part) => part.length > 0 && part !== ".");
 }
 
+export function searchToolLabelParts(data: Record<string, unknown> | undefined) {
+  const input = searchInputRecord(data);
+  return {
+    query: firstInputString(input, SEARCH_QUERY_KEYS),
+    glob: firstInputString(input, SEARCH_GLOB_KEYS),
+    target: searchTargetName(firstInputString(input, SEARCH_TARGET_KEYS)),
+  };
+}
+
 export function formatSearchToolLabel(
   data: Record<string, unknown> | undefined,
 ): string | undefined {
-  const input = searchInputRecord(data);
-  const query = firstInputString(input, SEARCH_QUERY_KEYS);
-  const glob = firstInputString(input, SEARCH_GLOB_KEYS);
-  const target = searchTargetName(firstInputString(input, SEARCH_TARGET_KEYS));
+  const { query, glob, target } = searchToolLabelParts(data);
   if (query && target) {
     return `Searched ${query} in ${target}`;
   }

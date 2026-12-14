@@ -2,19 +2,10 @@ import { OrchestrationV2ThreadShellJson } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { yieldToHostTimer } from "./hostYield.ts";
 import { StoredOrchestrationShellSnapshot } from "./orchestrationCache.ts";
 
 const ROWS_PER_CHUNK = 32;
-
-// Effect's own yield resumes through `setImmediate` where the host defines it and a
-// zero-delay timer otherwise. React Native's `setImmediate` is a microtask shim, so
-// nothing from the host runs before the fiber resumes. A timer yields on every host;
-// a browser can pass a yield that its timer clamping and throttling do not slow.
-const yieldToHostTimer = Effect.callback<void>((resume) => {
-  // @effect-diagnostics-next-line globalTimersInEffect:off - A host timer, not Effect.sleep, is the point.
-  const timer = setTimeout(() => resume(Effect.void), 0);
-  return Effect.sync(() => clearTimeout(timer));
-});
 
 const encodeThreadChunk = Schema.encodeEffect(Schema.Array(OrchestrationV2ThreadShellJson));
 const EncodedRows = Schema.Array(Schema.Unknown);
@@ -39,9 +30,13 @@ const encodeEnvelope = Schema.encodeEffect(
  * `yieldToHost` defaults to a zero-delay timer.
  */
 export function makeStoredShellSnapshotEncoder(
-  options: { readonly yieldToHost?: Effect.Effect<void> } = {},
+  options: {
+    readonly rowsPerChunk?: number;
+    readonly yieldToHost?: Effect.Effect<void>;
+  } = {},
 ) {
   const yieldToHost = options.yieldToHost ?? yieldToHostTimer;
+  const rowsPerChunk = options.rowsPerChunk ?? ROWS_PER_CHUNK;
   const encodedRows = new WeakMap<OrchestrationV2ThreadShellJson, unknown>();
 
   return Effect.fnUntraced(function* (stored: typeof StoredOrchestrationShellSnapshot.Type) {
@@ -65,7 +60,7 @@ export function makeStoredShellSnapshotEncoder(
         for (const row of rows) {
           if (encodedRows.has(row)) continue;
           misses.push(row);
-          if (misses.length === ROWS_PER_CHUNK) {
+          if (misses.length >= rowsPerChunk) {
             yield* encodeMisses(misses);
             misses = [];
           }

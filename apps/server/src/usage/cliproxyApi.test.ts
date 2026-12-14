@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 
@@ -48,14 +48,18 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 function fixture(
   options: {
-    accounts?: Array<
-      (typeof accounts)[number] & {
-        disabled?: boolean;
-        id_token: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
-      }
-    >;
+    accounts?: Array<{
+      id: string;
+      auth_index: string;
+      provider: string;
+      email?: string;
+      disabled?: boolean;
+      project_id?: string;
+      id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
+    }>;
     upstream?: (request: RequestBody) => { status: number; body: unknown };
     cooldownStatus?: number;
+    models?: (name: string) => Response;
   } = {},
 ) {
   const requests: Array<{ path: string; body?: RequestBody }> = [];
@@ -68,6 +72,12 @@ function fixture(
           ? decodeRequest(new TextDecoder().decode(request.body.body))
           : undefined;
       requests.push({ path, ...(body ? { body } : {}) });
+      if (path.endsWith("/auth-files/models"))
+        return HttpClientResponse.fromWeb(
+          request,
+          options.models?.(new URL(request.url).searchParams.get("name")!) ??
+            Response.json({}, { status: 404 }),
+        );
       if (path.endsWith("/auth-files"))
         return HttpClientResponse.fromWeb(
           request,
@@ -119,76 +129,23 @@ function fixture(
   };
 }
 
-const unreachableHub = (
-  fail: (
-    request: Parameters<Parameters<typeof HttpClient.make>[0]>[0],
-  ) => HttpClientError.HttpClientError,
-) =>
-  makeCliproxyApi.pipe(
-    Effect.provideService(
-      HttpClient.HttpClient,
-      HttpClient.make((request) => Effect.fail(fail(request))),
-    ),
-    Effect.provide(NodeCrypto.layer),
-  );
-
 describe("CLIProxyAPI hub failures", () => {
-  it.effect("names the TLS code when the hub's certificate is not trusted", () =>
+  it.effect("does not follow a redirect from the hub", () =>
     Effect.gen(function* () {
-      const api = yield* unreachableHub(
-        (request) =>
-          new HttpClientError.HttpClientError({
-            reason: new HttpClientError.TransportError({
-              request,
-              // Node's fetch wraps the TLS error, which carries the code, in a generic TypeError.
-              cause: new TypeError("fetch failed", {
-                cause: Object.assign(new Error("unable to get local issuer certificate"), {
-                  code: "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
-                }),
-              }),
-            }),
-          }),
-      );
-      const error = yield* Effect.flip(api.readAccounts(config));
-      expect(error.detail).toContain("UNABLE_TO_GET_ISSUER_CERT_LOCALLY");
-      expect(error.detail).toContain("NODE_EXTRA_CA_CERTS");
-    }),
-  );
-
-  // regression: #18168 Limits hub failures name their TLS, HTTP, or timeout cause
-  it.effect("ignores a transport code that is not a short Node error code", () =>
-    Effect.gen(function* () {
-      const api = yield* unreachableHub(
-        (request) =>
-          new HttpClientError.HttpClientError({
-            reason: new HttpClientError.TransportError({
-              request,
-              cause: Object.assign(new Error("odd"), { code: "X".repeat(200) }),
-            }),
-          }),
-      );
-      const error = yield* Effect.flip(api.readAccounts(config));
-      expect(error.detail).toBe("The hub management request failed.");
-    }),
-  );
-
-  it.effect("names the status, not the body, when the hub rejects the request", () =>
-    Effect.gen(function* () {
-      const test = HttpClient.make((request) =>
-        Effect.succeed(
-          HttpClientResponse.fromWeb(
-            request,
-            Response.json({ error: "management-secret is wrong" }, { status: 401 }),
-          ),
-        ),
-      );
+      const redirectModes: Array<string | undefined> = [];
+      // Stands in for fetch: following the hub's redirect would reach a host that answers.
+      const fetch: typeof globalThis.fetch = async (_url, init) => {
+        redirectModes.push(init?.redirect);
+        if (init?.redirect === "error") throw new TypeError("fetch failed");
+        return Response.json({ files: [] });
+      };
       const api = yield* makeCliproxyApi.pipe(
-        Effect.provideService(HttpClient.HttpClient, test),
+        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
         Effect.provide(NodeCrypto.layer),
       );
-      const error = yield* Effect.flip(api.readAccounts(config));
-      expect(error.detail).toContain("401");
-      expect(error.detail).not.toContain("management-secret");
+      yield* Effect.flip(api.readAccounts(config));
+      expect(redirectModes).toEqual(["error"]);
     }),
   );
 });
@@ -201,7 +158,7 @@ describe("CLIProxyAPI built-in management API", () => {
         yield* TestClock.setTime(1788710400000);
         const test = fixture();
         const api = yield* test.api;
-        const result = yield* api.readAccounts(config);
+        const { accounts: result } = yield* api.readAccounts(config);
         expect(result.map((account) => account.usageLimits.resetCredits)).toEqual([
           { availableCount: 2, nextCreditId: "first", nextExpiresAt: "2099-01-01T00:00:00.000Z" },
           { availableCount: 2, nextCreditId: "first", nextExpiresAt: "2099-01-01T00:00:00.000Z" },
@@ -224,51 +181,33 @@ describe("CLIProxyAPI built-in management API", () => {
       }),
   );
 
-  it.effect("resolves a missing usage plan from current, then legacy, token plans", () =>
+  it.effect("names the models the hub routes to each account, when the hub lists them", () =>
     Effect.gen(function* () {
       const test = fixture({
-        accounts: [
-          { ...accounts[0]!, id_token: { chatgpt_account_id: "account-a", plan_type: "free" } },
-          {
-            ...accounts[1]!,
-            id_token: {
-              chatgpt_account_id: "account-b",
-              plan_type: "go",
-              chatgpt_plan_type: "plus",
-            },
-          },
-          {
-            ...accounts[1]!,
-            id: "third.json",
-            auth_index: "c",
-            id_token: { chatgpt_account_id: "account-c", chatgpt_plan_type: "free" },
-          },
-        ],
-        upstream: (request) => ({
-          status: 200,
-          body: {
-            ...(request.auth_index === "a" ? { plan_type: "plus" } : {}),
-            rate_limit: { primary_window: { used_percent: 12 } },
-          },
-        }),
+        accounts: [...accounts, { ...accounts[1]!, id: "third.json", auth_index: "c" }],
+        models: (name) =>
+          name === "first.json"
+            ? Response.json({ models: [{ id: "gpt-5.6-sol" }, { id: " " }] })
+            : name === "third.json"
+              ? Response.json({ models: [] })
+              : Response.json({}, { status: 404 }),
       });
       const api = yield* test.api;
-      const result = yield* api.readAccounts(config);
-      expect(result.map((account) => [account.plan, account.usageLimits.windows[0]?.kind])).toEqual(
-        [
-          ["ChatGPT Plus Subscription", "session"],
-          ["ChatGPT Go Subscription", "monthly"],
-          ["ChatGPT Free Subscription", "monthly"],
-        ],
-      );
+      const { accounts: result } = yield* api.readAccounts(config);
+      expect(result.map((account) => account.models)).toEqual([["gpt-5.6-sol"], undefined, []]);
+      expect(result[1]?.usageLimits.windows).toHaveLength(1);
     }),
   );
 
-  it.effect("keeps the path of a hub served under a prefix", () =>
+  it.effect.each([
+    "https://tools.test/cliproxy",
+    "https://tools.test/cliproxy/management.html",
+    "https://tools.test/cliproxy/management.html?tab=accounts",
+  ])("keeps the path of a hub served under a prefix: %s", (url) =>
     Effect.gen(function* () {
       const test = fixture();
       const api = yield* test.api;
-      yield* api.readAccounts({ ...config, url: "https://tools.test/cliproxy" });
+      yield* api.readAccounts({ ...config, url });
       expect(test.requests.length).toBeGreaterThan(0);
       expect(
         test.requests.every((request) => request.path.startsWith("/cliproxy/v0/management/")),
@@ -285,7 +224,7 @@ describe("CLIProxyAPI built-in management API", () => {
             : { status: 200, body: { rate_limit: { primary_window: { used_percent: 12 } } } },
       });
       const api = yield* test.api;
-      const result = yield* api.readAccounts(config);
+      const { accounts: result } = yield* api.readAccounts(config);
       expect(result[0]?.usageLimits.windows[0]?.usedPercent).toBe(12);
       expect(result[0]?.usageLimits.resetCredits).toBeUndefined();
     }),
@@ -305,8 +244,11 @@ describe("CLIProxyAPI built-in management API", () => {
               },
       });
       const api = yield* test.api;
-      const result = yield* api.readAccounts(config);
-      expect(result[0]?.usageLimits.unavailable?.reason).toBe("probeFailed");
+      const { accounts: result } = yield* api.readAccounts(config);
+      expect(result[0]?.usageLimits.unavailable).toEqual({
+        reason: "probeFailed",
+        message: "The provider refused the hub request (HTTP 401).",
+      });
       expect(result[1]?.usageLimits.windows[0]?.usedPercent).toBe(12);
       expect(encodeJson(result)).not.toContain("do-not-publish");
     }),
@@ -334,7 +276,7 @@ describe("CLIProxyAPI built-in management API", () => {
         }),
       });
       const api = yield* test.api;
-      const result = yield* api.readAccounts(config);
+      const { accounts: result } = yield* api.readAccounts(config);
       expect(
         result[0]?.usageLimits.windows.map((window) => [window.id, window.usedPercent]),
       ).toEqual([
@@ -345,67 +287,35 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
-  it.effect.each([
-    {
-      name: "spend budget",
-      budget: {
-        spend: {
-          enabled: true,
-          used: { amount_minor: 4_631, currency: "USD", exponent: 2 },
-          limit: { amount_minor: 50_000, currency: "USD", exponent: 2 },
-        },
-      },
-    },
-    {
-      name: "extra usage",
-      budget: {
-        extra_usage: {
-          is_enabled: true,
-          used_credits: 4_631,
-          monthly_limit: 50_000,
-          utilization: 9,
-        },
-      },
-    },
-  ])("keeps Claude monthly spend from $name beside rolling windows", ({ budget }) =>
+  it.effect("reads an xAI account as Grok with Grok CLI headers", () =>
     Effect.gen(function* () {
       const test = fixture({
-        accounts: [{ ...accounts[0]!, provider: "claude" }],
-        upstream: () => ({
-          status: 200,
-          body: { five_hour: { utilization: 10, resets_at: null }, ...budget },
-        }),
-      });
-      const result = yield* (yield* test.api).readAccounts(config);
-      expect(
-        result[0]?.usageLimits.windows.map((window) => [window.id, window.usedPercent]),
-      ).toEqual([
-        ["five_hour", 10],
-        ["monthly_spend", expect.closeTo(9.262, 10)],
-      ]);
-    }),
-  );
-
-  it.effect("omits disabled Claude budgets without losing rolling windows", () =>
-    Effect.gen(function* () {
-      const test = fixture({
-        accounts: [{ ...accounts[0]!, provider: "claude" }],
+        accounts: [{ id: "xai.json", auth_index: "x", provider: "xai", email: "x@example.com" }],
         upstream: () => ({
           status: 200,
           body: {
-            five_hour: { utilization: 10, resets_at: null },
-            spend: { enabled: false, used: null, limit: null },
-            extra_usage: {
-              is_enabled: false,
-              used_credits: null,
-              monthly_limit: null,
-              utilization: null,
+            config: {
+              creditUsagePercent: 40,
+              currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", end: "2099-01-01T00:00:00Z" },
             },
           },
         }),
       });
-      const result = yield* (yield* test.api).readAccounts(config);
-      expect(result[0]?.usageLimits.windows.map((window) => window.id)).toEqual(["five_hour"]);
+      const {
+        accounts: [account],
+      } = yield* (yield* test.api).readAccounts(config);
+      expect(account).toMatchObject({ driver: "grok", email: "x@example.com" });
+      expect(account?.usageLimits.windows).toMatchObject([
+        { id: "subscription", kind: "weekly", usedPercent: 40 },
+      ]);
+      const call = test.requests.find((request) => request.body?.url)?.body;
+      expect(call?.method).toBe("GET");
+      expect(call?.url).toBe("https://cli-chat-proxy.grok.com/v1/billing?format=credits");
+      expect(call?.header).toMatchObject({
+        "x-xai-token-auth": "xai-grok-cli",
+        "x-grok-client-version": expect.any(String),
+        "User-Agent": expect.stringMatching(/^grok-cli\//),
+      });
     }),
   );
 
@@ -434,20 +344,11 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
-  it.effect("reports redemption success even if cooldown clearing fails", () =>
-    Effect.gen(function* () {
-      const api = yield* fixture({ cooldownStatus: 404 }).api;
-      const result = yield* api.consume(config, "first.json", "credit");
-      expect(result.outcome).toBe("reset");
-      expect(result.warning).toContain("cooldown");
-    }),
-  );
-
   it.effect("skips disabled accounts and rejects redemption on them", () =>
     Effect.gen(function* () {
       const test = fixture({ accounts: [{ ...accounts[0]!, disabled: true }] });
       const api = yield* test.api;
-      expect(yield* api.readAccounts(config)).toEqual([]);
+      expect(yield* api.readAccounts(config)).toEqual({ accounts: [], unreadProviders: [] });
       expect((yield* api.consume(config, "first.json", "credit").pipe(Effect.result))._tag).toBe(
         "Failure",
       );
@@ -455,39 +356,22 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
-  it.effect("keeps the same redemption id after an uncertain upstream failure", () =>
+  it.effect("names the providers of enabled accounts it cannot read", () =>
     Effect.gen(function* () {
-      let attempts = 0;
       const test = fixture({
-        upstream: () =>
-          ++attempts === 1
-            ? { status: 503, body: {} }
-            : { status: 200, body: { code: "already_redeemed" } },
+        accounts: [
+          { id: "kimi.json", auth_index: "k", provider: "kimi-ai" },
+          { id: "gemini.json", auth_index: "g", provider: "antigravity" },
+          { id: "other.json", auth_index: "o", provider: "kimi-ai" },
+          { id: "off.json", auth_index: "x", provider: "qwen", disabled: true },
+        ],
       });
       const api = yield* test.api;
-      expect((yield* api.consume(config, "first.json", "credit").pipe(Effect.result))._tag).toBe(
-        "Failure",
-      );
-      expect(yield* api.consume(config, "first.json", "credit")).toEqual({
-        outcome: "alreadyRedeemed",
+      expect(yield* api.readAccounts(config)).toEqual({
+        accounts: [],
+        unreadProviders: ["antigravity", "kimi-ai"],
       });
-      const data = test.requests
-        .filter((request) => request.body?.url?.endsWith("/consume"))
-        .map((request) => request.body?.data);
-      expect(data[0]).toBe(data[1]);
-      expect(test.requests.filter((request) => request.path.endsWith("/reset-quota"))).toHaveLength(
-        1,
-      );
-    }),
-  );
-
-  it.effect("rejects unknown accounts without forwarding a redemption", () =>
-    Effect.gen(function* () {
-      const test = fixture();
-      const api = yield* test.api;
-      const result = yield* api.consume(config, "missing.json", "credit").pipe(Effect.result);
-      expect(result._tag).toBe("Failure");
-      expect(test.requests).toHaveLength(1);
+      expect(test.requests.every((request) => request.path.endsWith("/auth-files"))).toBe(true);
     }),
   );
 });

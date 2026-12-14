@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -37,6 +38,9 @@ const updateWriter = Effect.fn("TaskCache.manageWriter")(function* (
           "--backend",
           "cloudflare",
           "--no-input",
+          // Alchemy logs its upgrade notice to stdout, which would corrupt the JSON output.
+          "--log-level",
+          "error",
         ],
         { cwd: `${import.meta.dirname}/..`, stderr: "inherit" },
       ),
@@ -67,6 +71,10 @@ const command = Command.make("task-cache").pipe(
 );
 
 Command.run(command, { version: "1.0.0" }).pipe(
-  Effect.provide(WriterRegistry.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+  Effect.provide(
+    WriterRegistry.layer.pipe(
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  ),
   NodeRuntime.runMain,
 );

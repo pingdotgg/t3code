@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
@@ -12,7 +13,7 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
-import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
+import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
 import {
   type AcpReplayTranscript,
   AcpReplayTranscriptDecodeError,
@@ -32,11 +33,19 @@ const REPLAY_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({
   authMethodId: "replay",
 });
 
-function layerAcpRegistryProviderAdapterRegistryReplay(
+export function layerAcpRegistryProviderAdapterRegistryReplay(
   transcript: AcpReplayTranscript,
-  options: { readonly replayGate?: ProviderReplayGate } = {},
+  options: {
+    readonly replayGate?: ProviderReplayGate;
+    /** The server always supplies these; the adapter follows ACP v2 work state only with them. */
+    readonly continuationRequests?: Parameters<
+      typeof makeAcpRegistryAdapterV2
+    >[0]["continuationRequests"];
+  } = {},
 ) {
-  const layerHost = TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer));
+  const layerHost = TestProviderHost.layer().pipe(
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
 
   return ProviderAdapterRegistry.layerFromAdaptersEffect(
     Effect.gen(function* () {
@@ -45,7 +54,7 @@ function layerAcpRegistryProviderAdapterRegistryReplay(
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const replayGate = options.replayGate;
       const replayDir = yield* fileSystem
-        .makeTempDirectory({
+        .makeTempDirectoryScoped({
           prefix: `t3-orchestration-v2-acp-registry-replay-${transcript.scenario}-`,
         })
         .pipe(Effect.orDie);
@@ -58,6 +67,9 @@ function layerAcpRegistryProviderAdapterRegistryReplay(
         settings: REPLAY_SETTINGS,
         environment: {},
         selfInvocation: yield* resolveSelfInvocation(),
+        ...(options.continuationRequests === undefined
+          ? {}
+          : { continuationRequests: options.continuationRequests }),
         makeRuntime: makeAcpReplayRuntime({
           transcript,
           statusPath,
@@ -74,12 +86,11 @@ function layerAcpRegistryProviderAdapterRegistryReplay(
     Layer.provide(
       Layer.mergeAll(
         layerHost,
-        NodeServices.layer,
         IdAllocator.layer,
         Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
           resolve: () => Effect.die("ACP registry resolver must not run during replay"),
         }),
-      ),
+      ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),
     // Held inbound lines must not outlive the scenario and wedge teardown.
     Layer.merge(

@@ -2,6 +2,8 @@ import { PRIMARY_LOCAL_ENVIRONMENT_ID, type DesktopEnvironmentBootstrap } from "
 import * as Schema from "effect/Schema";
 
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
+import { msg } from "gt-react";
+import { m } from "../../i18n/messages";
 
 const PrimaryEnvironmentTargetSource = Schema.Literals([
   "configured",
@@ -64,7 +66,7 @@ export class PrimaryEnvironmentDisabledError extends Schema.TaggedError<PrimaryE
   {},
 ) {
   override get message(): string {
-    return "The local environment is disabled.";
+    return m(msg("The local environment is disabled."));
   }
 }
 
@@ -236,8 +238,9 @@ function resolveWindowOriginPrimaryTarget(): PrimaryEnvironmentTarget {
   };
 }
 
-function resolveDesktopPrimaryTarget(): PrimaryEnvironmentTarget | null {
-  const desktopBootstrap = getDesktopLocalEnvironmentBootstrap();
+function resolveDesktopPrimaryTarget(
+  desktopBootstrap: DesktopEnvironmentBootstrap | null = getDesktopLocalEnvironmentBootstrap(),
+): PrimaryEnvironmentTarget | null {
   if (!desktopBootstrap) {
     return null;
   }
@@ -290,12 +293,14 @@ export function resolvePrimaryEnvironmentHttpUrl(
 }
 
 /** Null only for desktop with its local environment disabled; other hosts fall back to page origin. */
-export function readPrimaryEnvironmentTarget(): PrimaryEnvironmentTarget | null {
+export function readPrimaryEnvironmentTarget(
+  desktopBootstrap?: DesktopEnvironmentBootstrap | null,
+): PrimaryEnvironmentTarget | null {
   if (isLocalEnvironmentDisabled()) {
     return null;
   }
   return (
-    resolveDesktopPrimaryTarget() ??
+    resolveDesktopPrimaryTarget(desktopBootstrap) ??
     resolveConfiguredPrimaryTarget() ??
     resolveWindowOriginPrimaryTarget()
   );

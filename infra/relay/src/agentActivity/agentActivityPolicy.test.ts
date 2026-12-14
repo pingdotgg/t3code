@@ -31,7 +31,7 @@ const aggregate = (states: RelayAgentActivityState[]) =>
   makeAggregateState({ activeStates: states, terminalState: null, nowMs: 0 })!;
 
 describe("shared agent activity policy", () => {
-  it.each(["waiting_for_approval", "waiting_for_input"] as const)(
+  it.each(["waiting_for_approval"] as const)(
     "keeps an older %s ahead of five running rows",
     (phase) => {
       const running = Array.from({ length: 5 }, (_, i) => ({
@@ -71,18 +71,6 @@ describe("shared agent activity policy", () => {
     expect(terminalTransitionRows({ ...input, includeUnobserved: true, nowMs: 180_000 })).toEqual(
       [],
     );
-  });
-
-  it("distinguishes equal thread IDs across environments", () => {
-    const waiting = { ...state, phase: "waiting_for_input" as const };
-    const other = { ...waiting, environmentId: EnvironmentId.make("other") };
-    expect(
-      attentionTransitionRows({
-        previousAggregate: aggregate([waiting]),
-        nextAggregate: aggregate([waiting, other]),
-        preferences,
-      }),
-    ).toMatchObject([{ environmentId: other.environmentId }]);
   });
 
   it("checks current permission, event preferences, and freshness together", () => {

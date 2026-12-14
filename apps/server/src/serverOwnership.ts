@@ -1,11 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off - The ownership lock is a native SQLite handle held for the server's lifetime.
+// oxlint-disable effecttsgo/node-builtin-import -- The ownership lock is a native SQLite handle held for the server's lifetime.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Crypto from "effect/Crypto";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -26,7 +26,12 @@ import {
   SERVICE_STATE_FILE,
   compareExactServiceVersions,
   serviceStateActiveVersion,
+  serviceStateHasPendingUpdate,
 } from "./cloud/serviceProtocol.ts";
+import {
+  legacyOwnerStartedBeforeRecord,
+  legacyOwnerStartTimeCommand,
+} from "./legacyServerOwner.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import {
   clearPersistedServerRuntimeState,
@@ -59,6 +64,17 @@ export class OlderBootServiceError extends Schema.TaggedError<OlderBootServiceEr
   }
 }
 
+export class BootServiceUpdatingError extends Schema.TaggedError<BootServiceUpdatingError>()(
+  "BootServiceUpdatingError",
+  { baseDir: Schema.String },
+) {
+  override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_STATE_DIR_OWNED;
+
+  override get message(): string {
+    return `The T3 Code background service for ${this.baseDir} is updating. Wait for the update to finish or roll back, then retry.`;
+  }
+}
+
 export class ServerOwnershipError extends Schema.TaggedError<ServerOwnershipError>()(
   "ServerOwnershipError",
   { stateDir: Schema.String, cause: Schema.Defect() },
@@ -80,38 +96,29 @@ const legacyOwnerIsLive = Effect.fn("legacyOwnerIsLive")(function* (
   if (!isProcessAlive(state.pid)) return false;
   const recordedAt = Date.parse(state.startedAt);
   if (!Number.isFinite(recordedAt)) return true;
-  const windows = (yield* HostProcess.Platform) === "win32";
+  const platform = yield* HostProcess.Platform;
   const runner = yield* ProcessRunner.ProcessRunner;
   const result = yield* runner
     .run({
-      command: windows ? "powershell.exe" : "ps",
-      args: windows
-        ? [
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            `(Get-Process -Id ${state.pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`,
-          ]
-        : ["-p", String(state.pid), "-o", "lstart="],
-      env: { LC_ALL: "C", TZ: "UTC" },
+      ...legacyOwnerStartTimeCommand(state.pid, platform, yield* HostProcess.Environment),
       timeout: Duration.seconds(2),
       maxOutputBytes: 16_384,
     })
     .pipe(Effect.option);
-  if (Option.isNone(result) || result.value.code !== 0) return true;
-  const output = result.value.stdout.trim();
-  const startedAt = Date.parse(windows ? output : `${output} UTC`);
-  // ps reports whole seconds. Unknown identity stays conservative.
-  return !Number.isFinite(startedAt) || startedAt <= recordedAt + 1_000;
+  return legacyOwnerStartedBeforeRecord(
+    Option.isSome(result) && result.value.code === 0 ? result.value.stdout : undefined,
+    recordedAt,
+    platform,
+  );
 });
 
-// Pre-lock services become invisible when another server replaces their runtime
-// record. Unreadable configuration or an unavailable manager allows startup.
-const olderBootServiceHome = Effect.fn("olderBootServiceHome")(
+// Unreadable configuration or an unavailable manager allows startup.
+const bootServiceForStateDir = Effect.fn("bootServiceForStateDir")(
   function* (stateDir: string) {
+    const env = yield* HostProcess.Environment;
     if (
       (yield* ServiceLauncherHostProcess).connected &&
-      (yield* HostProcess.Environment)[SERVICE_LAUNCHER_CONTEXT_ENV] !== undefined
+      env[SERVICE_LAUNCHER_CONTEXT_ENV] !== undefined
     ) {
       return undefined;
     }
@@ -127,19 +134,33 @@ const olderBootServiceHome = Effect.fn("olderBootServiceHome")(
         ? NodePath.join(homeDir, "Library", "LaunchAgents", BOOT_SERVICE_PLIST_FILE)
         : NodePath.join(homeDir, ".config", "systemd", "user", BOOT_SERVICE_UNIT_FILE);
     const baseDir = bootServiceBaseDirOf(yield* fs.readFileString(unitPath));
+    if (baseDir === undefined) return undefined;
+    const serviceDir = NodePath.join(baseDir, "userdata");
     if (
-      baseDir === undefined ||
-      (yield* fs.realPath(NodePath.join(baseDir, "userdata"))) !== (yield* fs.realPath(stateDir))
+      serviceDir !== stateDir &&
+      (yield* fs.realPath(serviceDir)) !== (yield* fs.realPath(stateDir))
     ) {
       return undefined;
     }
-    const runtimeDir = NodePath.join(baseDir, "runtime");
-    const version = serviceStateActiveVersion(
-      yield* fs.readFileString(NodePath.join(runtimeDir, SERVICE_STATE_FILE)),
-    );
-    if (version === undefined) return undefined;
+    if (!(yield* fs.exists(NodePath.join(baseDir, "runtime", SERVICE_STATE_FILE)))) {
+      return undefined;
+    }
+    // An SSH session without a login shell may not have the user bus in its environment.
+    const userManagerEnv =
+      platform === "linux" &&
+      !env.XDG_RUNTIME_DIR &&
+      uid !== undefined &&
+      !(uid === 0 && env.SUDO_USER)
+        ? { XDG_RUNTIME_DIR: `/run/user/${uid}` }
+        : undefined;
     const run = (command: string, args: ReadonlyArray<string>) =>
-      runner.run({ command, args, timeout: Duration.seconds(5), maxOutputBytes: 65_536 });
+      runner.run({
+        command,
+        args,
+        env: userManagerEnv,
+        timeout: Duration.seconds(5),
+        maxOutputBytes: 65_536,
+      });
     let loaded: boolean;
     if (platform === "darwin") {
       loaded =
@@ -156,77 +177,133 @@ const olderBootServiceHome = Effect.fn("olderBootServiceHome")(
       }
     } else {
       const active = yield* run("systemctl", ["--user", "is-active", BOOT_SERVICE_UNIT_FILE]);
-      // A unit waiting out its Restart= delay is activating, with exit code 3.
-      loaded = active.code === 0 || (active.code === 3 && active.stdout.trim() === "activating");
+      // A restarting unit is activating. A stopping launcher can still be finishing its backup.
+      loaded =
+        active.code === 0 ||
+        (active.code === 3 && ["activating", "deactivating"].includes(active.stdout.trim()));
       if (!loaded) {
         const enabled = yield* run("systemctl", ["--user", "is-enabled", BOOT_SERVICE_UNIT_FILE]);
         if (enabled.code !== 0 || enabled.stdout.trim() !== "enabled") return undefined;
       }
     }
-    // A deferred update names the staged runtime, not the loaded service's runtime.
-    if (loaded && (yield* fs.exists(NodePath.join(runtimeDir, SERVICE_RESTART_PENDING_FILE)))) {
-      return baseDir;
-    }
-    // Stable 0.1.0 shipped the ownership lock. Earlier lock-aware prereleases
-    // are conservatively refused because older runtimes expose no capability marker.
-    return compareExactServiceVersions(version, "0.1.0") < 0 ? baseDir : undefined;
+    return { baseDir, loaded };
   },
   Effect.orElseSucceed(() => undefined),
 );
 
+const checkBootService = Effect.fn("checkBootService")(
+  function* (service: { readonly baseDir: string; readonly loaded: boolean } | undefined) {
+    if (service === undefined) return;
+    const { baseDir, loaded } = service;
+    const fs = yield* FileSystem.FileSystem;
+    const runtimeDir = NodePath.join(baseDir, "runtime");
+    const state = yield* fs.readFileString(NodePath.join(runtimeDir, SERVICE_STATE_FILE));
+    const version = serviceStateActiveVersion(state);
+    if (version === undefined) return;
+    // Even a protocol-4 launcher can crash before discarding its backup after exit 78.
+    // A failed retry would restore that backup over writes made between children.
+    if (loaded && serviceStateHasPendingUpdate(state)) {
+      return yield* new BootServiceUpdatingError({ baseDir });
+    }
+    // A deferred update names the staged runtime, so the loaded service may still predate
+    // the ownership lock. Only stable 0.1.0 and later are known to support it.
+    if (
+      compareExactServiceVersions(version, "0.1.0") < 0 ||
+      (loaded && (yield* fs.exists(NodePath.join(runtimeDir, SERVICE_RESTART_PENDING_FILE))))
+    ) {
+      return yield* new OlderBootServiceError({ baseDir });
+    }
+  },
+  Effect.catchTags({ PlatformError: () => Effect.void }),
+);
+
+const ownershipLockPath = (stateDir: string) => NodePath.join(stateDir, "server-owner.sqlite");
+
 /**
- * Hold an exclusive lock on the state directory until the scope closes. The
- * lock is an exclusive transaction on `server-owner.sqlite`, which never holds
- * data and must never be unlinked: the OS releases it when the process exits,
- * even on SIGKILL, so a crashed owner never blocks the next start.
+ * The lock is an exclusive transaction on `server-owner.sqlite`, which never
+ * holds data and must never be unlinked: the OS releases it when the process
+ * exits, even on SIGKILL, so a crashed owner never blocks the next start.
  */
+const openOwnershipLock = (stateDir: string) =>
+  Effect.try({
+    try: () => {
+      const lockPath = ownershipLockPath(stateDir);
+      NodeFS.mkdirSync(stateDir, { recursive: true });
+      let before = NodeFS.statSync(lockPath, { bigint: true, throwIfNoEntry: false });
+      if (before === undefined) {
+        NodeFS.closeSync(NodeFS.openSync(lockPath, "a", 0o644));
+        before = NodeFS.statSync(lockPath, { bigint: true });
+      }
+      const db = new NodeSqlite.DatabaseSync(lockPath);
+      try {
+        // An idle service launcher probes this lock for a moment; wait out that probe.
+        db.exec("PRAGMA busy_timeout = 250; BEGIN EXCLUSIVE;");
+        const identity = NodeFS.statSync(lockPath, { bigint: true });
+        return {
+          db,
+          identity,
+          replacedDuringAcquire: before.dev !== identity.dev || before.ino !== identity.ino,
+        };
+      } catch (cause) {
+        db.close();
+        throw cause;
+      }
+    },
+    catch: (cause) =>
+      isSqliteBusy(cause)
+        ? new ServerAlreadyRunningError({ stateDir })
+        : new ServerOwnershipError({ stateDir, cause }),
+  });
+
+/** Whether a running server holds the ownership lock. Read-only, so it never creates the lock file. */
+export const isServerOwnershipHeld = (statePath: string): boolean => {
+  let db: NodeSqlite.DatabaseSync | undefined;
+  try {
+    db = new NodeSqlite.DatabaseSync(ownershipLockPath(NodePath.dirname(statePath)), {
+      readOnly: true,
+      timeout: 0,
+    });
+    db.prepare("SELECT 1 FROM sqlite_schema").get();
+    return false;
+  } catch (cause) {
+    return isSqliteBusy(cause);
+  } finally {
+    db?.close();
+  }
+};
+
+/** Hold only the ownership lock until the scope closes, without claiming the runtime state. */
+export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(function* (
+  statePath: string,
+) {
+  yield* Effect.acquireRelease(openOwnershipLock(NodePath.dirname(statePath)), ({ db }) =>
+    Effect.sync(() => db.close()),
+  );
+});
+
+/** Hold an exclusive lock on the state directory until the scope closes. */
 export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(function* (
   statePath: string,
 ) {
   const stateDir = NodePath.dirname(statePath);
-  const crypto = yield* Crypto.Crypto;
-  const ownerId = yield* crypto
-    .randomUUIDv4()
+  const random = yield* SecureRandom.SecureRandom;
+  const ownerId = yield* random
+    .uuidV4()
     .pipe(Effect.mapError((cause) => new ServerOwnershipError({ stateDir, cause })));
-  const lockPath = NodePath.join(stateDir, "server-owner.sqlite");
-  const lock = yield* Effect.acquireRelease(
-    Effect.try({
-      try: () => {
-        NodeFS.mkdirSync(stateDir, { recursive: true });
-        let before = NodeFS.statSync(lockPath, { bigint: true, throwIfNoEntry: false });
-        if (before === undefined) {
-          NodeFS.closeSync(NodeFS.openSync(lockPath, "a", 0o644));
-          before = NodeFS.statSync(lockPath, { bigint: true });
-        }
-        const db = new NodeSqlite.DatabaseSync(lockPath);
-        try {
-          db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;");
-          const identity = NodeFS.statSync(lockPath, { bigint: true });
-          return {
-            db,
-            identity,
-            replacedDuringAcquire: before.dev !== identity.dev || before.ino !== identity.ino,
-          };
-        } catch (cause) {
-          db.close();
-          throw cause;
-        }
-      },
-      catch: (cause) =>
-        isSqliteBusy(cause)
-          ? new ServerAlreadyRunningError({ stateDir })
-          : new ServerOwnershipError({ stateDir, cause }),
-    }),
-    ({ db }) =>
-      readPersistedServerRuntimeState(statePath).pipe(
-        Effect.flatMap((state) =>
-          Option.isSome(state) && state.value.ownerId === ownerId
-            ? clearPersistedServerRuntimeState(statePath)
-            : Effect.void,
-        ),
-        Effect.ignore({ log: true }),
-        Effect.ensuring(Effect.sync(() => db.close())),
+  const lockPath = ownershipLockPath(stateDir);
+  // A slow service-manager probe under the lock can make the launcher's own trial exit 78.
+  const service = yield* bootServiceForStateDir(stateDir);
+  yield* checkBootService(service);
+  const lock = yield* Effect.acquireRelease(openOwnershipLock(stateDir), ({ db }) =>
+    readPersistedServerRuntimeState(statePath).pipe(
+      Effect.flatMap((state) =>
+        Option.isSome(state) && state.value.ownerId === ownerId
+          ? clearPersistedServerRuntimeState(statePath)
+          : Effect.void,
       ),
+      Effect.ignore({ log: true }),
+      Effect.ensuring(Effect.sync(() => db.close())),
+    ),
   );
 
   const previous = yield* readPersistedServerRuntimeState(statePath).pipe(
@@ -239,10 +316,8 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
   ) {
     return yield* new ServerAlreadyRunningError({ stateDir });
   }
-  const olderServiceHome = yield* olderBootServiceHome(stateDir);
-  if (olderServiceHome !== undefined) {
-    return yield* new OlderBootServiceError({ baseDir: olderServiceHome });
-  }
+  // Recheck under the lock. A launcher can mark an update pending while we wait for its child.
+  yield* checkBootService(service);
 
   yield* Effect.gen(function* () {
     let lost = lock.replacedDuringAcquire;
@@ -250,13 +325,14 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
     while (!lost) {
       yield* Effect.sleep("5 seconds");
       // Closing another descriptor for this inode releases SQLite's POSIX locks. Stat by path only.
-      const current = yield* Effect.sync(() => {
-        try {
-          return NodeFS.statSync(lockPath, { bigint: true, throwIfNoEntry: false });
-        } catch (cause) {
-          return cause instanceof Error && "code" in cause ? String(cause.code) : "unknown";
-        }
-      });
+      // Off the event loop: a synchronous stat freezes the server until the volume answers.
+      const current = yield* Effect.promise(() =>
+        NodeFS.promises.stat(lockPath, { bigint: true }).catch((cause: unknown) => {
+          const code = cause instanceof Error && "code" in cause ? String(cause.code) : "unknown";
+          // ENOTDIR: a file replaced the state directory, so the lock is gone too.
+          return code === "ENOENT" || code === "ENOTDIR" ? undefined : code;
+        }),
+      );
       if (typeof current === "string") {
         if (!statWarningLogged) {
           yield* Effect.logWarning(

@@ -69,6 +69,12 @@ interface TrackedRenderer {
   readonly removeListeners: () => void;
 }
 
+const MAX_TAB_ID_LENGTH = 256;
+
+// Preview tab ids start with the environment and thread and end with the tab, so keep both ends.
+const boundTabId = (tabId: string): string =>
+  tabId.length <= MAX_TAB_ID_LENGTH ? tabId : `${tabId.slice(0, 127)}…${tabId.slice(-128)}`;
+
 const nonnegative = (value: number): number | null =>
   Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
 
@@ -169,7 +175,7 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
       if (!accepting || webContents.isDestroyed()) return;
       const boundedIdentity: RendererIdentity = {
         surface: identity.surface,
-        ...(identity.tabId === undefined ? {} : { tabId: identity.tabId.slice(0, 128) }),
+        ...(identity.tabId === undefined ? {} : { tabId: boundTabId(identity.tabId) }),
       };
       const existing = active.get(webContents.id);
       if (existing !== undefined) {
@@ -273,7 +279,11 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
     accepting = false;
     for (const renderer of active.values()) renderer.removeListeners();
     active.clear();
-  }).pipe(Effect.andThen(Fiber.interrupt(writerFiber)), Effect.asVoid);
+  }).pipe(
+    Effect.andThen(Fiber.interrupt(writerFiber)),
+    Effect.asVoid,
+    Effect.withSpan("desktop.rendererHistory.shutdown"),
+  );
   yield* Effect.addFinalizer(() => shutdown);
 
   return DesktopRendererHistory.of({ register, recordMetrics, shutdown });

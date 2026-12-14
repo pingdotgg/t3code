@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
@@ -37,7 +38,7 @@ const ScheduledTaskFixedTimeSchedule = Schema.Struct({
   weekdays: Schema.optional(
     Schema.Array(
       Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })).annotate({
-        description: "Weekday. 0 is Sunday, 6 is Saturday.",
+        description: "0 is Sunday.",
       }),
     ).annotate({
       description: "Default: every day.",
@@ -79,7 +80,7 @@ const ScheduledTaskWebhookSignatureFields = {
   }),
   encoding: Schema.Literals(["hex", "base64"]),
   prefix: Schema.String.annotate({
-    description: "Text before the digest, such as 'sha256='. Empty for none.",
+    description: "Text before the digest, e.g. 'sha256='. Empty for none.",
   }),
 };
 
@@ -94,17 +95,30 @@ export const MAX_WEBHOOK_DELIVERY_AGE_MINUTES = 24 * 60;
 const WebhookMaxDeliveryAgeMinutes = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }),
 ).annotate({
-  description: "Skip requests held offline over this many minutes. Omit to run all.",
+  description: "Skip requests held offline longer than this. Omit to run all.",
 });
 
 export function isWebhookDedupeTemplate(template: string): boolean {
-  const placeholders = /\{\{\s*(?:(?:body|headers|query)(?:\.[^{}.\s]+)*|request)\s*\}\}/g;
+  const placeholders = /\{\{([^{}]*)\}\}/g;
   const matches = [...template.matchAll(placeholders)];
   const remainder = template.replace(placeholders, "");
-  return matches.length > 0 && !remainder.includes("{{") && !remainder.includes("}}");
+  return (
+    matches.length > 0 &&
+    matches.every(([, expression]) =>
+      /^(?:(?:body|headers|query)(?:\.\s*[^.\s][^.]*)*|request)$/.test(expression!.trim()),
+    ) &&
+    !remainder.includes("{{") &&
+    !remainder.includes("}}")
+  );
 }
 
-const WebhookDedupeTemplate = Schema.String.check(Schema.makeFilter(isWebhookDedupeTemplate));
+const WebhookDedupeTemplate = Schema.String.check(
+  Schema.makeFilter(
+    (value) =>
+      isWebhookDedupeTemplate(value) ||
+      "Expected at least one request placeholder ({{body.<path>}}, {{headers.<name>}}, {{query.<name>}} or {{request}}), such as {{body.id}}.",
+  ),
+);
 
 const ScheduledTaskWebhookDedupe = Schema.Struct({
   replayKey: Schema.optional(WebhookDedupeTemplate),
@@ -113,7 +127,7 @@ const ScheduledTaskWebhookDedupe = Schema.Struct({
     Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 3600 })),
   ),
 }).annotate({
-  description: "Replay and coalesce key templates. Window in seconds, default 120.",
+  description: "Key templates such as {{body.id}}. Window in seconds, default 120.",
 });
 
 export const MAX_WEBHOOK_FILTERS = 16;
@@ -217,12 +231,36 @@ export type ScheduledTaskUpsertSchedule = typeof ScheduledTaskUpsertSchedule.Typ
 export const ScheduledTaskRunStatus = Schema.Literals(["never", "running", "succeeded", "failed"]);
 export type ScheduledTaskRunStatus = typeof ScheduledTaskRunStatus.Type;
 
+export const ScheduledTaskSendMode = Schema.Literals(["queue", "auto"]);
+export type ScheduledTaskSendMode = typeof ScheduledTaskSendMode.Type;
+
 export const ScheduledTaskWebhookEndpoint = Schema.Struct({
   path: TrimmedNonEmptyString,
   url: Schema.NullOr(TrimmedNonEmptyString),
   hasSecret: Schema.Boolean,
 });
 export type ScheduledTaskWebhookEndpoint = typeof ScheduledTaskWebhookEndpoint.Type;
+
+/**
+ * Where runs go. One-thread modes launch their thread on the first run and keep it; `fresh_session`
+ * starts each later run in a new provider session there.
+ */
+export const ScheduledTaskThreadMode = Schema.Literals(["new_thread", "continue", "fresh_session"]);
+export type ScheduledTaskThreadMode = typeof ScheduledTaskThreadMode.Type;
+
+/** Servers before thread modes omit it; their bound tasks continue the conversation. */
+export function scheduledTaskThreadMode(
+  task: Pick<ScheduledTask, "threadId" | "threadMode">,
+): ScheduledTaskThreadMode {
+  return task.threadMode ?? (task.threadId === null ? "new_thread" : "continue");
+}
+
+/** The mode a run sends with. Only a continuing conversation has a turn to join; the rest queue. */
+export function scheduledTaskEffectiveSendMode(
+  task: Pick<ScheduledTask, "threadId" | "threadMode" | "sendMode">,
+): ScheduledTaskSendMode {
+  return scheduledTaskThreadMode(task) === "continue" ? task.sendMode : "queue";
+}
 
 export const ScheduledTask = Schema.Struct({
   id: ScheduledTaskId,
@@ -232,6 +270,11 @@ export const ScheduledTask = Schema.Struct({
   schedule: ScheduledTaskSchedule,
   projectId: ProjectId,
   threadId: Schema.NullOr(ThreadId),
+  threadMode: Schema.optional(ScheduledTaskThreadMode),
+  // Older servers omit it; they always queue.
+  sendMode: ScheduledTaskSendMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("queue" as const)),
+  ),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
@@ -244,25 +287,38 @@ export const ScheduledTask = Schema.Struct({
   lastRunAt: Schema.NullOr(IsoDateTime),
   lastRunStatus: ScheduledTaskRunStatus,
   lastRunError: Schema.NullOr(Schema.String),
+  /** The last run's message still waits in the thread queue, so the agent has not read it. */
+  lastRunQueued: Schema.optional(Schema.Boolean),
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /** Shell command run before each scheduled run; the run starts only if it exits 0. */
+  gateScript: Schema.optional(TrimmedNonEmptyString),
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 
+/** The last run's status, or `queued` while its accepted message still waits behind a turn. */
+export const reportedScheduledRunStatus = (
+  task: Pick<ScheduledTask, "lastRunStatus" | "lastRunQueued">,
+): ScheduledTaskRunStatus | "queued" =>
+  task.lastRunStatus === "succeeded" && task.lastRunQueued === true ? "queued" : task.lastRunStatus;
+
 export const ScheduledTaskListInput = Schema.Struct({});
 export type ScheduledTaskListInput = typeof ScheduledTaskListInput.Type;
 
 export const ScheduledTaskListResult = Schema.Struct({
   tasks: ForwardCompatibleArray(ScheduledTask),
+  /** The server's IANA zone for fixed-time schedules. Absent from older servers. */
+  timeZone: Schema.optional(TrimmedNonEmptyString),
 });
 export type ScheduledTaskListResult = typeof ScheduledTaskListResult.Type;
 
 export const ScheduledTaskUpsertInput = Schema.Struct({
   id: Schema.optional(ScheduledTaskId),
   requireExisting: Schema.optional(Schema.Boolean).annotate({
-    description: "Reject the save if the task no longer exists, for edits from a client form.",
+    description:
+      "Reject the save if the task no longer exists, for edits based on an earlier read.",
   }),
   commandId: Schema.optional(CommandId),
   title: TrimmedNonEmptyString,
@@ -270,11 +326,19 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   enabled: Schema.Boolean,
   schedule: ScheduledTaskUpsertSchedule,
   projectId: ProjectId,
+  /** Omitted or null: keep the stored thread, which a first run may have bound since the form opened. */
   threadId: Schema.optional(Schema.NullOr(ThreadId)),
+  /** True with no `threadId`: the user cleared the thread, so the next run starts one. */
+  unbindThread: Schema.optional(Schema.Boolean),
+  /** Omitted: keep the stored mode, or derive it from `threadId` for a new or rebound task. */
+  threadMode: Schema.optional(ScheduledTaskThreadMode),
+  sendMode: Schema.optional(ScheduledTaskSendMode),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  /** Omitted: keep the stored command, or none for a new task. Null clears it. */
+  gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
 });

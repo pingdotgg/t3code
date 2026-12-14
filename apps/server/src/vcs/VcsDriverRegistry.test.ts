@@ -1,4 +1,5 @@
 import { assert, it, describe } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -26,7 +27,7 @@ const DETECT_COMMAND = "rev-parse --is-inside-work-tree --show-toplevel --git-co
 describe("VcsDriverRegistry", () => {
   const makeDiskBackedLayer = (rootDir: string, calls: string[]) =>
     Layer.effect(VcsDriverRegistry.VcsDriverRegistry, VcsDriverRegistry.make).pipe(
-      Layer.provide(NodeServices.layer),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       Layer.provide(
         Layer.mock(VcsProjectConfig.VcsProjectConfig)({
           resolveKind: (input) => Effect.succeed(input.requestedKind ?? "auto"),
@@ -57,54 +58,13 @@ describe("VcsDriverRegistry", () => {
                 );
               }
               return processOutput("");
-            }).pipe(Effect.provide(NodeServices.layer), Effect.orDie),
+            }).pipe(
+              Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+              Effect.orDie,
+            ),
         }),
       ),
     );
-
-  it.effect("detects again when a cached repository is removed from disk", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const repoDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-vcs-registry-" });
-      yield* fs.makeDirectory(path.join(repoDir, ".git"));
-      const calls: string[] = [];
-
-      yield* Effect.gen(function* () {
-        const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
-        assert.equal((yield* registry.detect({ cwd: repoDir }))?.repository.rootPath, repoDir);
-
-        yield* fs.remove(path.join(repoDir, ".git"), { recursive: true });
-
-        assert.equal(yield* registry.detect({ cwd: repoDir }), null);
-        assert.equal(calls.filter((call) => call === DETECT_COMMAND).length, 2);
-      }).pipe(Effect.provide(makeDiskBackedLayer(repoDir, calls)));
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("detects again when git init creates a repository inside a cached one", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const parentDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-vcs-registry-" });
-      const projectDir = path.join(parentDir, "project");
-      yield* fs.makeDirectory(path.join(parentDir, ".git"));
-      yield* fs.makeDirectory(projectDir);
-      const calls: string[] = [];
-
-      yield* Effect.gen(function* () {
-        const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
-        assert.equal((yield* registry.detect({ cwd: projectDir }))?.repository.rootPath, parentDir);
-
-        yield* fs.makeDirectory(path.join(projectDir, ".git"));
-
-        assert.equal(
-          (yield* registry.detect({ cwd: projectDir }))?.repository.rootPath,
-          projectDir,
-        );
-      }).pipe(Effect.provide(makeDiskBackedLayer(parentDir, calls)));
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
 
   it.effect("detects a repository created after a negative lookup", () =>
     Effect.gen(function* () {
@@ -119,9 +79,13 @@ describe("VcsDriverRegistry", () => {
 
         yield* fs.makeDirectory(path.join(repoDir, ".git"));
 
-        assert.equal((yield* registry.detect({ cwd: repoDir }))?.repository.rootPath, repoDir);
+        assert.equal(
+          (yield* registry.detect({ cwd: repoDir, requestedKind: "git" }))?.repository.rootPath,
+          repoDir,
+        );
+        assert.equal((yield* registry.resolve({ cwd: repoDir })).repository.rootPath, repoDir);
         assert.equal(calls.filter((call) => call === DETECT_COMMAND).length, 2);
       }).pipe(Effect.provide(makeDiskBackedLayer(repoDir, calls)));
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

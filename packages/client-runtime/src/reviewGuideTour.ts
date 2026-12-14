@@ -1,5 +1,76 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type { PullRequestReviewGuideExcerpt, PullRequestReviewGuideStop } from "@t3tools/contracts";
+import type {
+  PullRequestReviewGuideExcerpt,
+  PullRequestReviewGuideResult,
+  PullRequestReviewGuideStop,
+} from "@t3tools/contracts";
+import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { mFallback, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
+
+/** The saved guide, whether one is being written, and whether it predates the current head. */
+export function reviewGuideState(data: PullRequestReviewGuideResult | null) {
+  const guide = data?.guide ?? null;
+  return {
+    guide,
+    running: data?.run?._tag === "Running",
+    stale: guide !== null && data?.currentHeadSha != null && guide.headSha !== data.currentHeadSha,
+    failure:
+      data?.run?._tag === "Failed" && data.run.headSha === data.currentHeadSha
+        ? data.run.detail
+        : null,
+  };
+}
+
+export type GuideDiffFocus = {
+  readonly side: "old" | "new";
+  readonly endSide?: "old" | "new";
+  readonly start: number;
+  readonly end: number;
+};
+
+type FocusableDiffRow = {
+  readonly kind: string;
+  readonly fileId?: string | undefined;
+  readonly oldLineNumber?: number | null | undefined;
+  readonly newLineNumber?: number | null | undefined;
+};
+
+/** The line rows of `fileId` a guide excerpt covers, for a diff opened at the excerpt. */
+export function guideFocusedRows<Row extends FocusableDiffRow>(
+  rows: readonly Row[],
+  fileId: string | undefined,
+  focus: GuideDiffFocus | undefined,
+): Row[] {
+  if (!fileId || !focus) return [];
+  if (focus.endSide && focus.endSide !== focus.side) {
+    const start = rows.findIndex(
+      (row) =>
+        row.fileId === fileId &&
+        (focus.side === "old" ? row.oldLineNumber : row.newLineNumber) === focus.start,
+    );
+    const end = rows.findIndex(
+      (row) =>
+        row.fileId === fileId &&
+        (focus.endSide === "old" ? row.oldLineNumber : row.newLineNumber) === focus.end,
+    );
+    return start < 0 || end < 0
+      ? []
+      : rows
+          .slice(Math.min(start, end), Math.max(start, end) + 1)
+          .filter((row) => row.fileId === fileId && row.kind === "line");
+  }
+  return rows.filter((row) => {
+    const line = focus.side === "old" ? row.oldLineNumber : row.newLineNumber;
+    return (
+      row.fileId === fileId &&
+      row.kind === "line" &&
+      line != null &&
+      line >= focus.start &&
+      line <= focus.end
+    );
+  });
+}
 
 export function stepTourPosition(current: number, delta: 1 | -1, stopCount: number): number {
   return Math.max(Math.min(current + delta, stopCount - 1), 0);
@@ -14,10 +85,18 @@ export function stopFilePaths(stop: PullRequestReviewGuideStop): ReadonlyArray<s
   ];
 }
 
-export function stopSubline(stop: PullRequestReviewGuideStop): string {
+export function stopSubline(stop: PullRequestReviewGuideStop, resolve: M = mFallback): string {
   const count = stopFilePaths(stop).length;
-  if (count === 0) return "Context, no code";
-  return count === 1 ? "1 file" : `${count} files`;
+  if (count === 0) return resolve(msg("Context, no code"));
+  return resolve(
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ count }} file`,
+        other: part`${{ count }} files`,
+      },
+    )}`,
+  );
 }
 
 function noteMarker(index: number): string {
@@ -123,11 +202,9 @@ export function rowsToPatch(
   rows: ReadonlyArray<DiffRow>,
 ): string {
   if (rows.length === 0) return "";
-  const lines = [
-    `diff --git a/${previousPath} b/${path}`,
-    `--- a/${previousPath}`,
-    `+++ b/${path}`,
-  ];
+  const oldName = quoteGitPatchPath(`a/${previousPath}`);
+  const newName = quoteGitPatchPath(`b/${path}`);
+  const lines = [`diff --git ${oldName} ${newName}`, `--- ${oldName}`, `+++ ${newName}`];
   let start = 0;
   while (start < rows.length) {
     let end = start;
@@ -140,7 +217,10 @@ export function rowsToPatch(
     const oldStart = oldCount === 0 ? Math.max(head.oldAt - 1, 0) : head.oldAt;
     const newStart = newCount === 0 ? Math.max(head.newAt - 1, 0) : head.newAt;
     lines.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`);
-    for (const row of group) lines.push(`${ROW_PREFIX[row.kind]}${row.text.replace(/\r?\n$/, "")}`);
+    for (const row of group) {
+      lines.push(`${ROW_PREFIX[row.kind]}${row.text.replace(/\n$/, "")}`);
+      if (!row.text.endsWith("\n")) lines.push("\\ No newline at end of file");
+    }
     start = end + 1;
   }
   return `${lines.join("\n")}\n`;
@@ -165,10 +245,11 @@ export function excerptExpansionOldContents(
     oldBefore >= prefix.length
       ? [...Array.from({ length: oldBefore - prefix.length }, () => "\n"), ...prefix]
       : prefix.slice(prefix.length - oldBefore);
-  const oldRows = rows
-    .filter((row) => row.oldLine !== null)
-    .map((row) => (row.text.endsWith("\n") ? row.text : `${row.text}\n`));
-  return [...oldPrefix, ...oldRows, ...newLines.slice(before + newCount)].join("");
+  const oldRows = rows.filter((row) => row.oldLine !== null).map((row) => row.text);
+  const suffix = newLines.slice(before + newCount);
+  // Synthetic context still needs its own line after an old EOF row.
+  if (suffix.length > 0 && oldRows.at(-1)?.endsWith("\n") === false) oldRows.push("\n");
+  return [...oldPrefix, ...oldRows, ...suffix].join("");
 }
 
 export function letterStopNotes(stop: PullRequestReviewGuideStop) {

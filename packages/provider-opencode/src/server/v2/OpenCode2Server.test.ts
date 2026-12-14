@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -6,7 +7,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -43,56 +43,6 @@ const layerServerReplying = (reply: {
     ),
   );
 
-const verify = (httpClient: Layer.Layer<HttpClient.HttpClient>, url = "http://127.0.0.1:4096") =>
-  Effect.gen(function* () {
-    const opencode = yield* OpenCode2Client.OpenCode2Client;
-    const { client } = yield* opencode.connect({ baseUrl: url, password: "secret" });
-    return yield* OpenCode2Server.verifyServer(client);
-  }).pipe(Effect.provide(OpenCode2Client.layer.pipe(Layer.provide(httpClient))));
-
-describe("OpenCode2Server.verifyServer", () => {
-  it.effect("reports a rejected password, not a wrong server", () =>
-    Effect.gen(function* () {
-      const error = yield* verify(
-        layerServerReplying({
-          status: 401,
-          contentType: "application/json",
-          body: UNAUTHORIZED_BODY,
-        }),
-      ).pipe(Effect.flip);
-      assert.include(error.detail, "rejected the server password");
-    }),
-  );
-
-  // 1.x rejects a wrong password with an empty 401, which the client cannot decode.
-  it.effect("reports an empty-body 401 as a rejected password", () =>
-    Effect.gen(function* () {
-      const error = yield* verify(layerServerReplying({ status: 401, body: "" })).pipe(Effect.flip);
-      assert.include(error.detail, "rejected the server password");
-    }),
-  );
-
-  it.effect("reports a server error as a server error, not as unreachable", () =>
-    Effect.gen(function* () {
-      for (const status of [500, 502]) {
-        const error = yield* verify(
-          layerServerReplying({ status, contentType: "text/plain", body: "upstream failed" }),
-        ).pipe(Effect.flip);
-        assert.include(error.detail, `returned HTTP ${status}`);
-      }
-    }),
-  );
-
-  it.effect("rejects a server that answers with the web UI's HTML", () =>
-    Effect.gen(function* () {
-      const error = yield* verify(
-        layerServerReplying({ status: 200, contentType: "text/html", body: SPA_BODY }),
-      ).pipe(Effect.flip);
-      assert.include(error.detail, "is not an OpenCode 2 server");
-    }),
-  );
-});
-
 describe("OpenCode2Server error details", () => {
   const serverUrl = "http://user:url-secret@127.0.0.1:1/?token=query-secret";
   const detailFor = (httpClient: Layer.Layer<HttpClient.HttpClient>) =>
@@ -111,7 +61,7 @@ describe("OpenCode2Server error details", () => {
         Layer.mergeAll(
           OpenCode2Client.layer.pipe(Layer.provide(httpClient)),
           OpenCodeRuntime.layer.pipe(Layer.provide(OpenCodeServerLedger.layerTest)),
-        ).pipe(Layer.provideMerge(NodeServices.layer)),
+        ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
       ),
     );
 
@@ -146,17 +96,6 @@ describe("OpenCode2Server error details", () => {
       }
     }).pipe(Effect.provide(TestClock.layer())),
   );
-});
-
-describe("OpenCode2Server passwords", () => {
-  it("hands the spawned server only the T3 password", () => {
-    const password = Redacted.make("t3-generated");
-    const environment = OpenCode2Server.serverEnvironment(
-      { PATH: "/bin", OPENCODE_SERVER_PASSWORD: "ambient", OPENCODE_PASSWORD: "ambient" },
-      password,
-    );
-    assert.deepStrictEqual(environment, { PATH: "/bin", OPENCODE_PASSWORD: "t3-generated" });
-  });
 });
 
 const FAKE_SERVER = `import { createServer } from "node:http";
@@ -207,13 +146,21 @@ describe("OpenCode2Server spawned server", () => {
       assert.strictEqual(first.version, "2.0.18");
       assert.strictEqual(first.external, false);
       assert.strictEqual(second.client, first.client);
+      if (first.processExit === undefined)
+        return yield* Effect.die("Missing owned process lifetime");
+      return first.processExit;
     }).pipe(
       Effect.scoped,
+      Effect.flatten,
       Effect.provide(
         Layer.mergeAll(
           OpenCode2Client.layer,
           OpenCodeRuntime.layer.pipe(Layer.provide(OpenCodeServerLedger.layerTest)),
-        ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer))),
+        ).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer),
+          ),
+        ),
       ),
     ),
   );

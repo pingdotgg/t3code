@@ -1,43 +1,263 @@
-// Definitions, footnotes, raw HTML, container directives and display math can tie blocks together.
-const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:\[[^\]\n]+\]:|<[A-Za-z!?/]|:::|\$\$)|\[\^/m;
-const FENCE_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
+import { githubHeadingSlug } from "./markdownFragments";
+
+// Footnotes, container directives and display math can tie blocks together.
+const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?::::|\$\$|\\\[)|\[\^/m;
+// So can a raw HTML block, which is only code when a fence holds it.
+const HTML_BLOCK_PATTERN = /^ {0,3}<[A-Za-z!?/]/m;
+// Link definitions apply document-wide, even inside quotes or list items and with multiline labels.
+const REFERENCE_DEFINITION_PATTERN =
+  /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/m;
+// A backtick fence's info string cannot contain a backtick, so "```a``` is inline" is a code span.
+const FENCE_PATTERN = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/;
+// Raw HTML that closes or scopes a paragraph in wordsHast can stay open past the next blank line.
+const UNCLOSED_HTML_PATTERN =
+  /<(?:address|applet|article|aside|blockquote|button|caption|center|d[dlt]|details|dialog|dir|div|fieldset|fig(?:caption|ure)|footer|form|h[1-6]|header|hgroup|hr|li|listing|main|marquee|menu|nav|object|ol|p|plaintext|pre|search|section|summary|t[dh]|table|template|ul|xmp)(?![\w:-])/i;
+const BLANK_LINE_PATTERN = /^[ \t]*$/;
 // After a blank line these still continue the previous block: a list item or indented content.
 const CONTINUATION_PATTERN = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
+// Claude insight fences render as one callout, so they stay in one block until the closing rule.
+const INSIGHT_OPEN_PATTERN = /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u;
+const INSIGHT_CLOSE_PATTERN = /^( {0,3})(`?)─{3,}\2[ \t]*$/u;
+// An ATX heading, also inside a list item or blockquote; group 1 is its text.
+const ATX_HEADING_PATTERN =
+  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+// Setext headings may span a paragraph and containers, so leave their parsing to the renderer.
+const SETEXT_UNDERLINE_PATTERN =
+  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:=+|-+)[ \t]*$/;
 
-/**
- * Cuts Markdown at blank lines that close every open block, so each piece renders exactly as it
- * would inside the whole text. Returns null when the text uses syntax that spans blocks.
- */
-export function splitMarkdownBlocks(text: string): string[] | null {
-  if (text.includes("\r") || DOCUMENT_WIDE_SYNTAX.test(text)) return null;
-  const blocks: string[] = [];
+// The finished blocks of a streamed reply, so the next chunk only rescans from the last block start.
+interface StreamBlockCheckpoint {
+  readonly prefix: string;
+  readonly finishedBlocks: ReadonlyArray<string>;
+  readonly headingKeys: ReadonlySet<string>;
+  readonly hadFormattedHeading: boolean;
+  readonly mayHaveHtml: boolean;
+}
+
+const MAX_CACHED_STREAMS = 8;
+const MAX_CACHED_PREFIX_CHARS = 512_000;
+const streamCheckpoints: Array<StreamBlockCheckpoint> = [];
+let cachedPrefixChars = 0;
+
+function saveStreamCheckpoint(replacedIndex: number, next: StreamBlockCheckpoint) {
+  if (replacedIndex !== -1) {
+    cachedPrefixChars -= streamCheckpoints.splice(replacedIndex, 1)[0]!.prefix.length;
+  }
+  if (next.prefix.length > MAX_CACHED_PREFIX_CHARS) return;
+  while (
+    streamCheckpoints.length >= MAX_CACHED_STREAMS ||
+    cachedPrefixChars + next.prefix.length > MAX_CACHED_PREFIX_CHARS
+  ) {
+    cachedPrefixChars -= streamCheckpoints.shift()!.prefix.length;
+  }
+  streamCheckpoints.push(next);
+  cachedPrefixChars += next.prefix.length;
+}
+
+// An odd run of backslashes escapes one backtick of an opening run; a closing run is never escaped.
+function stripCodeSpans(line: string): string {
+  const runEndByLength = new Map<number, number>();
+  const spanEndByOpen = new Map<number, number>();
+  for (const { 0: ticks, index } of Array.from(line.matchAll(/`+/g)).reverse()) {
+    let slashes = 0;
+    while (line[index - slashes - 1] === "\\") slashes++;
+    const open = index + (slashes % 2);
+    const spanEnd = runEndByLength.get(index + ticks.length - open);
+    if (spanEnd !== undefined) spanEndByOpen.set(open, spanEnd);
+    runEndByLength.set(ticks.length, index + ticks.length);
+  }
+  let kept = "";
+  let from = 0;
+  for (const [open, spanEnd] of Array.from(spanEndByOpen).reverse()) {
+    if (open < from) continue;
+    kept += line.slice(from, open);
+    from = spanEnd;
+  }
+  return kept + line.slice(from);
+}
+
+interface ScanResult {
+  readonly blocks: string[];
+  readonly checkpoint: StreamBlockCheckpoint | null;
+}
+
+function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): ScanResult | null {
+  const startOffset = base?.prefix.length ?? 0;
+  const source = startOffset === 0 ? text : text.slice(startOffset);
+  // remark-parse strips a leading BOM before recognizing the first heading.
+  if (
+    (startOffset === 0 && source.startsWith("\ufeff")) ||
+    source.includes("\r") ||
+    DOCUMENT_WIDE_SYNTAX.test(source) ||
+    REFERENCE_DEFINITION_PATTERN.test(source)
+  ) {
+    return null;
+  }
+
+  const blocks = base ? [...base.finishedBlocks] : [];
   let blockStart = 0;
   let lineStart = 0;
   let fence: string | null = null;
+  let fenceIndent = 0;
   let afterBlankLine = false;
-  for (const line of text.split("\n")) {
+  let insightIndent: string | null = null;
+  const headingKeys = base ? new Set(base.headingKeys) : new Set<string>();
+  let hadFormattedHeading = base?.hadFormattedHeading ?? false;
+  let checkpointStart = 0;
+  let checkpointHadFormattedHeading = hadFormattedHeading;
+  // Whether a "<" sits outside code fences, where it may be raw HTML.
+  let mayHaveHtml = base?.mayHaveHtml ?? false;
+  let checkpointMayHaveHtml = mayHaveHtml;
+  const keysSinceCheckpoint: Array<string> = [];
+
+  const needsWholeHeading = (headingText: string | undefined) => {
+    if (headingText === undefined) return false;
+    // Simple code and bold identifiers keep the same slug because it drops backticks and stars.
+    const remainingSyntax = headingText.replace(/`[\w.-]+`|\*\*[a-zA-Z0-9.-]+\*\*/g, "x");
+    if (remainingSyntax !== headingText) hadFormattedHeading = true;
+    if (/[`*_~[\]<&\\!$]|:(?!\s|$)/.test(remainingSyntax)) return true;
+    const key = githubHeadingSlug(headingText);
+    if (!key) return false;
+    if (headingKeys.has(key)) return true;
+    headingKeys.add(key);
+    keysSinceCheckpoint.push(key);
+    return false;
+  };
+  const headingNeedsWholeDocument = (line: string, mayUnderline = true) =>
+    (mayUnderline && SETEXT_UNDERLINE_PATTERN.test(line)) ||
+    needsWholeHeading(ATX_HEADING_PATTERN.exec(line)?.[1]);
+  // Only a line right after paragraph text can underline it; elsewhere "---" is a thematic break.
+  let afterContentLine = false;
+  // A code span can wrap lines, so raw HTML a line's spans seem to hide is rechecked per paragraph.
+  let paragraphStart = 0;
+  let paragraphHasHtml = false;
+  for (const line of source.split("\n")) {
     const opener = FENCE_PATTERN.exec(line)?.[1];
+    // An insight's fences are left to the renderer, which quotes them.
+    const isFencedCode = fence !== null && insightIndent === null;
+    const mayUnderline = afterContentLine;
+    afterContentLine = false;
     if (fence !== null) {
+      // A line left of an indented fence may end the list item holding it, which isn't tracked.
+      if (/\S/.test(line.slice(0, fenceIndent))) {
+        const rest = source.slice(lineStart);
+        if (HTML_BLOCK_PATTERN.test(rest)) return null;
+        mayHaveHtml ||= rest.includes("<");
+        for (const restLine of rest.split("\n")) {
+          if (headingNeedsWholeDocument(restLine)) return null;
+        }
+        break;
+      }
       if (
         opener &&
         opener[0] === fence[0] &&
         opener.length >= fence.length &&
-        line.trim() === opener
+        BLANK_LINE_PATTERN.test(line.slice(line.indexOf(opener) + opener.length))
       ) {
         fence = null;
       }
-    } else if (line.trim() === "") {
+    } else if (insightIndent !== null && INSIGHT_CLOSE_PATTERN.exec(line)?.[1] === insightIndent) {
+      insightIndent = null;
+      afterBlankLine = false;
+    } else if (BLANK_LINE_PATTERN.test(line)) {
       afterBlankLine = true;
     } else {
-      if (afterBlankLine && lineStart > blockStart && !CONTINUATION_PATTERN.test(line)) {
-        blocks.push(text.slice(blockStart, lineStart));
+      if (
+        afterBlankLine &&
+        insightIndent === null &&
+        lineStart > blockStart &&
+        !CONTINUATION_PATTERN.test(line) &&
+        // A block starting with a BOM would treat it as the document's leading one.
+        !line.startsWith("\ufeff")
+      ) {
+        blocks.push(source.slice(blockStart, lineStart));
         blockStart = lineStart;
+        checkpointStart = lineStart;
+        keysSinceCheckpoint.length = 0;
+        checkpointHadFormattedHeading = hadFormattedHeading;
+        checkpointMayHaveHtml = mayHaveHtml;
       }
+      if (headingNeedsWholeDocument(line, mayUnderline)) return null;
+      if (UNCLOSED_HTML_PATTERN.test(line)) {
+        if (UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line))) return null;
+        paragraphHasHtml = true;
+      }
+      afterContentLine = opener === undefined;
       afterBlankLine = false;
+      const insightOpener = INSIGHT_OPEN_PATTERN.exec(line)?.[1];
+      if (insightIndent === null) insightIndent = insightOpener ?? null;
+      // The renderer skips an opener that isn't a quote's first line and may open this one instead.
+      else if (insightOpener !== undefined && insightOpener !== insightIndent) return null;
       fence = opener ?? null;
+      if (opener) fenceIndent = line.indexOf(opener);
+    }
+    if (!isFencedCode && line.includes("<")) {
+      if (HTML_BLOCK_PATTERN.test(line)) return null;
+      mayHaveHtml = true;
+    }
+    if (!afterContentLine) {
+      if (
+        paragraphHasHtml &&
+        UNCLOSED_HTML_PATTERN.test(stripCodeSpans(source.slice(paragraphStart, lineStart)))
+      )
+        return null;
+      paragraphHasHtml = false;
+      paragraphStart = lineStart + line.length + 1;
     }
     lineStart += line.length + 1;
   }
-  blocks.push(text.slice(blockStart));
-  return blocks;
+  // Raw HTML can supply its own ids, which renumber the slugs the formatted headings were given.
+  if (hadFormattedHeading && mayHaveHtml) return null;
+  blocks.push(source.slice(blockStart));
+
+  let checkpoint: StreamBlockCheckpoint | null = base;
+  if (checkpointStart > 0) {
+    for (const key of keysSinceCheckpoint) {
+      headingKeys.delete(key);
+    }
+    const newBlockStart = startOffset + checkpointStart;
+    checkpoint = {
+      prefix: text.slice(0, newBlockStart),
+      finishedBlocks: blocks.slice(0, -1),
+      headingKeys,
+      hadFormattedHeading: checkpointHadFormattedHeading,
+      mayHaveHtml: checkpointMayHaveHtml,
+    };
+  }
+  return { blocks, checkpoint };
+}
+
+// The cut is only valid while the line after it still starts a new block, which streaming can undo.
+function findMatchingCheckpoint(text: string): number {
+  for (let index = streamCheckpoints.length - 1; index >= 0; index--) {
+    const { prefix } = streamCheckpoints[index]!;
+    if (text.length > prefix.length && text.startsWith(prefix)) {
+      const firstNewline = text.indexOf("\n", prefix.length);
+      const firstLine = text.slice(prefix.length, firstNewline === -1 ? undefined : firstNewline);
+      if (
+        !BLANK_LINE_PATTERN.test(firstLine) &&
+        !CONTINUATION_PATTERN.test(firstLine) &&
+        !firstLine.startsWith("\ufeff")
+      ) {
+        return index;
+      }
+    }
+  }
+  return -1;
+}
+
+/**
+ * Cuts Markdown at blank lines that close every open block, so each piece renders exactly as it
+ * would inside the whole text. Returns null when the text uses syntax that spans blocks, such as
+ * headings with the same slug, whose ids are numbered across the whole text.
+ */
+export function splitMarkdownBlocks(text: string): string[] | null {
+  const matchIndex = findMatchingCheckpoint(text);
+  const matched = matchIndex === -1 ? null : streamCheckpoints[matchIndex]!;
+  const result = scanMarkdownBlocks(text, matched);
+  if (result === null) return null;
+  if (result.checkpoint !== null && result.checkpoint !== matched) {
+    saveStreamCheckpoint(matchIndex, result.checkpoint);
+  }
+  return result.blocks;
 }

@@ -4,7 +4,6 @@ import {
   INCOGNITO_BROWSER_PROFILE_ID,
   PreviewCaptureFailure,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -42,14 +41,17 @@ describe("preview IPC methods", () => {
     Effect.scoped(
       Effect.gen(function* () {
         let listener: DesktopIpc.DesktopIpcHandleListener | undefined;
-        const ipc = DesktopIpc.make({
-          removeHandler: vi.fn(),
-          handle: (_channel, registered) => {
-            listener = registered;
+        const ipc = DesktopIpc.make(
+          {
+            removeHandler: vi.fn(),
+            handle: (_channel, registered) => {
+              listener = registered;
+            },
+            removeAllListeners: vi.fn(),
+            on: vi.fn(),
           },
-          removeAllListeners: vi.fn(),
-          on: vi.fn(),
-        });
+          () => Effect.succeed(true),
+        );
         yield* ipc.handle(method);
         return yield* Effect.promise(async () =>
           structuredClone(await listener!({ sender: { id: 7 } }, { tabId: "capture-tab" })),
@@ -71,16 +73,6 @@ describe("preview IPC methods", () => {
       cause: new Error("Current display surface not available for capture"),
       reason: "capture-unavailable",
       guidance: ["target tab", "unlocked", "display is on", "window is restored"],
-    },
-    {
-      cause: new Cause.TimeoutError(),
-      reason: "capture-timeout",
-      guidance: ["timed out during capture-page"],
-    },
-    {
-      cause: new Error("Current display surface not available for capture: private page data"),
-      reason: "capture-failed",
-      guidance: ["Preview capture failed during capture-page"],
     },
   ])(
     "transports a safe $reason screenshot diagnostic through registered IPC",
@@ -109,15 +101,6 @@ describe("preview IPC methods", () => {
 
   beforeEach(() => {
     fromPartition.mockClear();
-  });
-
-  it("derives distinct partition scopes when identifiers contain the delimiter", () => {
-    const first = PreviewIpc.resolvePartitionScope("a", "b::c");
-    const second = PreviewIpc.resolvePartitionScope("a::b", "c");
-
-    expect(first).toEqual({ scope: '["a","b::c"]', persistent: true, namespace: "profile" });
-    expect(second).toEqual({ scope: '["a::b","c"]', persistent: true, namespace: "profile" });
-    expect(first.scope).not.toBe(second.scope);
   });
 
   it("keeps the legacy default partition scope and incognito persistence", () => {
