@@ -1211,21 +1211,24 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("issues URLs the contracts accept for images in deeply nested folders", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-deep-" });
-      const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(200)));
-      yield* fileSystem.makeDirectory(directory, { recursive: true });
-      const filePath = path.join(directory, "diagram.png");
-      yield* fileSystem.writeFileString(filePath, "png bytes");
-      const input = yield* decodeCreateUrlInput({
-        resource: { _tag: "workspace-file", threadId: "thread-1", path: filePath },
-      });
-      const result = yield* issueAssetUrl({ ...input, workspaceRoot: root });
-      yield* decodeCreateUrlResult(result);
-    }).pipe(Effect.provide(layerTest)),
+  // A 3,200-character path exceeds macOS's 1,024-character PATH_MAX.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "darwin")(
+    "issues URLs the contracts accept for images in deeply nested folders",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-deep-" });
+        const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(200)));
+        yield* fileSystem.makeDirectory(directory, { recursive: true });
+        const filePath = path.join(directory, "diagram.png");
+        yield* fileSystem.writeFileString(filePath, "png bytes");
+        const input = yield* decodeCreateUrlInput({
+          resource: { _tag: "workspace-file", threadId: "thread-1", path: filePath },
+        });
+        const result = yield* issueAssetUrl({ ...input, workspaceRoot: root });
+        yield* decodeCreateUrlResult(result);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("issues exact workspace URLs for every non-HTML preview", () =>
