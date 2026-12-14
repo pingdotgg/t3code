@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2Run, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -12,6 +12,13 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 const EVENT_PREFIX = "native-history-sync:v1";
+const ACTIVE_RUN_STATUSES: ReadonlyArray<OrchestrationV2Run["status"]> = [
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+  "queued",
+];
 // A helper process that never answers must not hold a fiber for the life of the server.
 const READ_TIMEOUT = "15 seconds";
 
@@ -45,13 +52,14 @@ const make = Effect.gen(function* () {
         providerThreadIds: [active],
         providerTurnThreadIds: [active],
         latestProviderTurnOnly: true,
-        runStatuses: ["preparing", "starting", "running", "waiting", "queued"],
+        runStatuses: ACTIVE_RUN_STATUSES,
+        includeLatestRun: true,
       },
     );
     const providerThread = providerThreads[0];
     const turn = providerTurns[0];
     if (
-      runs.length > 0 ||
+      runs.some((run) => ACTIVE_RUN_STATUSES.includes(run.status)) ||
       providerThread === undefined ||
       providerThread.appThreadId !== threadId ||
       providerThread.ownerNodeId !== null ||
@@ -61,7 +69,11 @@ const make = Effect.gen(function* () {
       turn.nativeTurnRef?.nativeId == null
     )
       return;
-    return { providerThread, afterNativeTurnId: turn.nativeTurnRef.nativeId };
+    return {
+      providerThread,
+      afterNativeTurnId: turn.nativeTurnRef.nativeId,
+      lastRunOrdinal: Math.max(0, ...runs.map((run) => run.ordinal)),
+    };
   });
 
   const sync = Effect.fn("NativeHistorySync.sync")(
@@ -96,13 +108,14 @@ const make = Effect.gen(function* () {
           );
           const added = outside.filter((message) => !existing.has(message.id));
           if (added.length === 0) return 0;
-          const ordinal = yield* projections.getNextTurnItemOrdinal(threadId);
           yield* eventSink.write({
+            // They happened after the last run, and run-less items otherwise sort ahead of every run.
+            runlessTurnItemsAfterRun: current.lastRunOrdinal,
             events: added.flatMap((message, index) =>
               ImportedHistory.importedMessageEvents({
                 prefix: EVENT_PREFIX,
                 threadId,
-                index: ordinal - 1 + index,
+                index,
                 messageId: message.id,
                 message: {
                   role: message.role,

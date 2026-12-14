@@ -650,17 +650,51 @@ it.effect("appends an exchange made outside T3 once, after the last T3 turn", ()
     const threadId = yield* seedOwner(candidate(CODEX_MODEL_SELECTION, "continued-outside"));
     const { thread } = yield* projections.getThreadRecords(threadId, []);
     const driver = ProviderDriverKind.make("codex");
-    const local = (text: string, index: number) =>
-      ImportedHistory.importedMessageEvents({
-        prefix: "local",
-        threadId,
-        index,
-        message: { role: index === 1 ? "assistant" : "user", text, createdAt: timestamp },
-      });
+    // Items of a run sort by that run, and run-less ones ahead of every run.
+    const ran = (ordinal: number, texts: ReadonlyArray<string>) => {
+      const runId = RunId.make(`${threadId}:run:${ordinal}`);
+      return [
+        {
+          id: EventId.make(runId),
+          type: "run.updated" as const,
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal,
+            providerInstanceId: thread.providerInstanceId,
+            modelSelection: thread.modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make(`${runId}:prompt`),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "completed" as const,
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        ...texts.flatMap((text, index) =>
+          ImportedHistory.importedMessageEvents({
+            prefix: `local:${ordinal}`,
+            threadId,
+            index,
+            messageId: MessageId.make(`${runId}:${index}`),
+            message: { role: index === 1 ? "assistant" : "user", text, createdAt: timestamp },
+          }).map((event) =>
+            event.type === "turn-item.updated"
+              ? { ...event, payload: { ...event.payload, runId } }
+              : event,
+          ),
+        ),
+      ];
+    };
     yield* sink.write({
       events: [
-        ...local("Again", 0),
-        ...local("T3 reply", 1),
+        ...ran(1, ["Again", "T3 reply"]),
         {
           id: EventId.make("completed-in-t3"),
           type: "provider-turn.updated",
@@ -714,7 +748,7 @@ it.effect("appends an exchange made outside T3 once, after the last T3 turn", ()
     const once = sync(threadId);
     expect((yield* Effect.all([once, once], { concurrency: 2 })).sort()).toEqual([0, 2]);
     expect(yield* once).toBe(0);
-    yield* sink.write({ events: local("Back in T3", 4) });
+    yield* sink.write({ events: ran(2, ["Back in T3"]) });
     const page = yield* projections.getTimelinePage(threadId, { view: "messages", limit: 10 });
     expect(page.items.map(({ item }) => ("text" in item ? item.text : null))).toEqual([
       "Again",

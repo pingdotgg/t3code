@@ -131,6 +131,11 @@ export interface EventSinkV2Shape {
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly moveTurnItemToEnd?: OrchestrationV2TurnItem["id"];
+    /**
+     * Places the batch's run-less turn items after the items of the run with this ordinal.
+     * Without it they go ahead of the thread's first run, where imported history belongs.
+     */
+    readonly runlessTurnItemsAfterRun?: number;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeWithEffects: (input: {
     /**
@@ -534,6 +539,7 @@ const layerBase: Layer.Layer<
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
       keepStoredContextUsage = false,
+      runlessTurnItemsAfterRun?: number,
     ) => {
       const runOrdinals = new Map(
         events.flatMap((event) =>
@@ -553,7 +559,9 @@ const layerBase: Layer.Layer<
             if (event.type !== "turn-item.updated") return event;
             const payload = yield* turnItemPositions.normalize(
               event.payload,
-              event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
+              event.payload.runId === null
+                ? runlessTurnItemsAfterRun
+                : runOrdinals.get(event.payload.runId),
               event.payload.id === moveTurnItemToEnd,
             );
             return { ...event, payload };
@@ -692,7 +700,10 @@ const layerBase: Layer.Layer<
 
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
-        Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemToEnd" | "skipUnchangedNode">,
+        Pick<
+          Parameters<EventSinkV2Shape["write"]>[0],
+          "moveTurnItemToEnd" | "skipUnchangedNode" | "runlessTurnItemsAfterRun"
+        >,
     ) {
       yield* Effect.annotateCurrentSpan({
         "orchestration_v2.command_id": input.commandId ?? null,
@@ -791,6 +802,7 @@ const layerBase: Layer.Layer<
               : events,
             input.moveTurnItemToEnd,
             input.keepStoredContextUsage,
+            input.runlessTurnItemsAfterRun,
           );
           const committed = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
