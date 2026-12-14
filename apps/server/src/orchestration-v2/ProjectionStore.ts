@@ -6396,6 +6396,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
     );
 
+    // Only threads with a usage-limit failure can resume. Match migration 099's partial
+    // index so both recovery queries skip unrelated threads before reading their JSON.
+    const usageLimitThreadIds = (threadId?: ThreadId) => sql`
+      SELECT thread_id FROM orchestration_v2_projection_turn_items
+      WHERE type = 'error' AND status = 'failed'
+        AND CASE WHEN json_valid(payload_json) THEN
+          json_extract(payload_json, '$.failure.class') = 'usage_limit'
+          ELSE 0 END
+        ${threadId === undefined ? sql`` : sql`AND thread_id = ${threadId}`}
+    `;
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -6443,18 +6454,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE t.deleted_at IS NULL
             AND ${options.threadId === undefined ? sql`1` : sql`t.thread_id = ${options.threadId}`}
             AND t.provider_instance_id = r.provider_instance_id
-            -- The sweep runs every scheduler tick. Without this list the latest-run
-            -- lookup above sorts every run of every thread, tens of milliseconds
-            -- for one long thread; only threads with a usage-limit failure qualify.
-            AND t.thread_id IN (
-              SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
-              -- Spelled as in 099_BackgroundRecoveryIndexes so the partial index serves it.
-              WHERE failure.type = 'error' AND failure.status = 'failed'
-                AND ${options.threadId === undefined ? sql`1` : sql`failure.thread_id = ${options.threadId}`}
-                AND CASE WHEN json_valid(failure.payload_json) THEN
-                  json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
-                  ELSE 0 END
-            )
+            AND t.thread_id IN (${usageLimitThreadIds(options.threadId)})
             AND t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND json_valid(item.payload_json)
@@ -6552,6 +6552,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               json_extract(payload_json, '$.snoozedUntil') AS snoozed_until
             FROM orchestration_v2_projection_threads
             WHERE deleted_at IS NULL
+              AND thread_id IN (${usageLimitThreadIds()})
               AND json_extract(payload_json, '$.limitRecovery.autoResume') = 1
           )
         `;

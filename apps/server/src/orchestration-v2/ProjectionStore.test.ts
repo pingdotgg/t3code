@@ -9525,7 +9525,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           (row) => row.id === threadId,
         ),
       );
-      assert.strictEqual(yield* store.getLimitRecoveryWakeAt(now), DateTime.toEpochMillis(reset));
+      const wake = traceSqlStatements();
+      assert.strictEqual(
+        yield* store.getLimitRecoveryWakeAt(now).pipe(Effect.withTracer(wake.tracer)),
+        DateTime.toEpochMillis(reset),
+      );
+      const wakePlan = (yield* queryPlan(wake.statements[0])).join("\n");
+      assert.include(wakePlan, "orchestration_v2_projection_turn_items_usage_limit_idx");
+      assert.include(wakePlan, "SEARCH orchestration_v2_projection_threads");
       assert.isNull(yield* store.getLimitRecoveryWakeAt(reset));
       const due = (yield* store.getLimitRecoveryCandidates({
         ...recoveryOptions,
