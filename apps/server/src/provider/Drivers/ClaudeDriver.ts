@@ -160,11 +160,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         ? configDir
         : undefined,
     );
-    const resetCreditsCacheFile = ClaudeResetCredits.claudeResetCreditsCacheFile(
-      path,
-      stateDir,
-      configDir,
-    );
     const stampInstanceIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
@@ -315,16 +310,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               catalog,
               scopedLimitNames,
               // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
-              (version, overageIncluded) =>
+              (version) =>
                 usageAccess.pipe(
                   Effect.flatMap((allowed) =>
                     allowed
-                      ? ClaudeResetCredits.readClaudeAccountUsage(
-                          configDir,
-                          version,
-                          overageIncluded,
-                          resetCreditsCacheFile,
-                        )
+                      ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
                       : Effect.undefined,
                   ),
                   Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -398,17 +388,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         checkedAt: capabilities.usageCheckedAt ?? checkedAt,
       });
       // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
-      const accountUsage =
+      const resetCredits =
         usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
-          ? yield* ClaudeResetCredits.readClaudeAccountUsage(
-              configDir,
-              version,
-              (yield* Ref.get(scopedLimitNames)).overageIncluded,
-              resetCreditsCacheFile,
-            )
+          ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
           : undefined;
       return {
-        usageLimits: ClaudeResetCredits.withClaudeAccountUsage(usageLimits, accountUsage),
+        usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
         ...(auth ? { auth } : {}),
       };
     }).pipe(
@@ -418,10 +403,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.provideService(Path.Path, path),
     );
 
-    const invalidateUsageCache = Cache.invalidateAll(capabilitiesProbeCache).pipe(
-      Effect.andThen(ClaudeResetCredits.forgetClaudeResetCredits(resetCreditsCacheFile)),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-    );
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<ClaudeSettings>>({
       resolveMaintenance,
@@ -435,7 +416,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         ),
       checkProvider,
       checkUsageLimits,
-      invalidateUsageCache,
+      invalidateUsageCache: Cache.invalidateAll(capabilitiesProbeCache),
       awaitEnrichmentOnRefresh: true,
       enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(
@@ -520,13 +501,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             cause,
           }),
       ),
-      // A failed claim may still have spent the reset.
-      Effect.tapError(() => invalidateUsageCache),
       Effect.tap((outcome) =>
         ResetCreditCoordinator.refreshAfterRedemption({
           outcome,
           getSnapshot: snapshot.getSnapshot,
-          refresh: invalidateUsageCache.pipe(Effect.andThen(snapshot.refresh)),
+          refresh: Cache.invalidateAll(capabilitiesProbeCache).pipe(
+            Effect.andThen(snapshot.refresh),
+          ),
         }).pipe(
           Effect.filterOrFail(
             (confirmed) => confirmed,
@@ -553,7 +534,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       accentColor,
       enabled,
       snapshot,
-      invalidateCaches: invalidateUsageCache,
+      invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache),
       workspaceRescans: Stream.fromQueue(workspaceRescans),
       // Unreadable settings report no limit; the thread's own notice covers a refused mode.
       runtimeModeLimitsForCwd: (cwd: string) =>

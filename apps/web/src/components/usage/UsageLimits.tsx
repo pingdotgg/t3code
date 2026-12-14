@@ -6,9 +6,7 @@ import {
   ServerProvider,
   ServerProviderResetCredits,
   ServerProviderUsageWindow,
-  UsageProviderKind,
 } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
@@ -16,7 +14,6 @@ import {
   paceOf,
   paceRemainingPercent,
   remainingPercent,
-  sharedUsage,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
@@ -26,8 +23,6 @@ import { Fragment, useLayoutEffect, useState } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { observeResize } from "../../lib/observeResize";
-import { cn } from "../../lib/utils";
-import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -42,14 +37,10 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { UsageLimitsPooled } from "./UsageLimitsPooled";
-import {
-  usageShareSummary,
-  formatResetsIn,
-  resetCreditChoices,
-} from "@t3tools/shared/usageLimitsCopy";
+import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
 
 const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
   ahead: {
@@ -70,7 +61,7 @@ export function barColor(driver: ServerProvider["driver"]): string {
   return presentation?.color ?? "var(--foreground)";
 }
 
-export function PaceIcon({ pace }: { readonly pace: LimitPace }) {
+function PaceIcon({ pace }: { readonly pace: LimitPace }) {
   const Icon = PACE[pace].icon;
   const m = useMessages();
   return (
@@ -114,7 +105,7 @@ function paceMarkStyles(timeLeft: number | null) {
  * Pace mark styles for the bar given the returned ref. Below 6px there is no room for the gap
  * and tick, so the bar draws neither, as the mobile bars do.
  */
-export function usePaceMark(timeLeft: number | null) {
+function usePaceMark(timeLeft: number | null) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const [roomy, setRoomy] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the bar DOM width before paint and remeasures through a ResizeObserver
@@ -130,12 +121,10 @@ export function usePaceMark(timeLeft: number | null) {
 function WindowBar({
   color,
   window,
-  shared,
   now,
 }: {
   readonly color: string;
   readonly window: ServerProviderUsageWindow;
-  readonly shared: ReturnType<typeof sharedUsage>;
   readonly now: number;
 }) {
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
@@ -144,8 +133,6 @@ function WindowBar({
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
-  // The shared part is the end of what is used, or sits right after what is left.
-  const solid = showUsed ? displayed - (shared?.percent ?? 0) : displayed;
   const timeLeft = paceRemainingPercent(window, now);
   const [barRef, paceMark] = usePaceMark(
     timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
@@ -199,11 +186,6 @@ function WindowBar({
                 <T>The line is where even spending would be.</T>
               </span>
             ) : null}
-            {shared ? (
-              <span className="text-muted-foreground">
-                {gt`${{ labels: shared.labels.join(", ") }} used ${{ percent: shared.percent }}% of this, shown lighter.`}
-              </span>
-            ) : null}
             {resetsAt ? (
               <span className="text-muted-foreground">
                 {resetsIn
@@ -218,24 +200,10 @@ function WindowBar({
       {/* Clip both layers so the gap exposes even a translucent composer surface. */}
       <div className="absolute inset-0" style={paceMark?.gap}>
         <div className="absolute inset-x-0 inset-y-1.5 rounded-full bg-muted" />
-        {solid > 0 ? (
+        {displayed > 0 ? (
           <div
-            className={cn(
-              "absolute inset-y-1.5 left-0",
-              shared ? "rounded-l-full" : "rounded-full",
-              // A window drawing from a shared limit takes the tint of its part of that limit.
-              window.share && "opacity-40",
-            )}
-            style={{ width: `${solid}%`, backgroundColor: color }}
-          />
-        ) : null}
-        {shared ? (
-          <div
-            className={cn(
-              "absolute inset-y-1.5 opacity-40",
-              solid > 0 ? "rounded-r-full" : "rounded-full",
-            )}
-            style={{ left: `${solid}%`, width: `${shared.percent}%`, backgroundColor: color }}
+            className="absolute inset-y-1.5 left-0 rounded-full"
+            style={{ width: `${displayed}%`, backgroundColor: color }}
           />
         ) : null}
       </div>
@@ -277,7 +245,6 @@ export function LimitWindows({
     >
       {windows.map((window) => {
         const pace = paceOf(window, now);
-        const shareSummary = usageShareSummary(window.share, windows, m);
         const resetsIn = formatResetsIn(window, now, m);
         return (
           <Fragment key={window.id}>
@@ -289,21 +256,11 @@ export function LimitWindows({
                   : gt`${{ remaining: remainingPercent(window) }}% left`}
               </span>
             </span>
-            <WindowBar
-              color={color}
-              window={window}
-              shared={sharedUsage(window, windows)}
-              now={now}
-            />
+            <WindowBar color={color} window={window} now={now} />
             <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
               {pace ? <PaceIcon pace={pace} /> : null}
               <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
             </span>
-            {shareSummary ? (
-              <span className="col-span-full -mt-1 text-2xs text-muted-foreground">
-                {shareSummary}
-              </span>
-            ) : null}
           </Fragment>
         );
       })}
@@ -318,7 +275,7 @@ const OUTCOME_TEXT: Record<ProviderConsumeResetCreditOutcome, string> = {
   alreadyRedeemed: msg("That credit was already redeemed."),
 };
 
-export function useResetCredit(environmentId: EnvironmentId) {
+function useResetCredit(environmentId: EnvironmentId, ledgerLabel: string | undefined) {
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const consume = useAtomCommand(serverEnvironment.consumeResetCredit, { reportFailure: false });
   const m = useMessages();
@@ -330,16 +287,38 @@ export function useResetCredit(environmentId: EnvironmentId) {
 
   const redeem = async () => {
     setConfirming(false);
-    if (!choice || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    if (
+      !confirming ||
+      busy ||
+      !choice ||
+      !readEnvironmentScope(environmentId, AuthProvidersManageScope)
+    )
+      return;
     setBusy(true);
     setStatus(null);
     const result = await consume({ environmentId, input: choice.input });
     setBusy(false);
-    if (result._tag === "Success") {
-      setStatus(result.value.warning ?? m(OUTCOME_TEXT[result.value.outcome]));
+    const message =
+      result._tag === "Success"
+        ? (result.value.warning ?? m(OUTCOME_TEXT[result.value.outcome]))
+        : resetCreditFailureText(result, m);
+    // The ledger can lose the whole credit column before the server returns. Chat keeps its snapshot.
+    if (!ledgerLabel) {
+      setStatus(message);
       return;
     }
-    setStatus(resetCreditFailureText(result, m));
+    toastManager.add({
+      title: ledgerLabel,
+      description: message,
+      type:
+        result._tag === "Failure"
+          ? "error"
+          : result.value.warning
+            ? "warning"
+            : result.value.outcome === "reset"
+              ? "success"
+              : "info",
+    });
   };
 
   const confirm = (next: ResetCreditChoice) => {
@@ -353,15 +332,17 @@ export function useResetCredit(environmentId: EnvironmentId) {
 
 /** Require confirmation because redemption spends credits. Mount outside popovers, which stack above
  * dialogs and unmount on close. */
-export function ResetCreditDialog({
+function ResetCreditDialog({
   open,
   onOpenChange,
+  accountLabel,
   choice,
   onConfirm,
   disabled = false,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  readonly accountLabel: string | undefined;
   readonly choice: ResetCreditChoice | null;
   readonly onConfirm: () => void;
   readonly disabled?: boolean;
@@ -373,7 +354,12 @@ export function ResetCreditDialog({
           <AlertDialogTitle>
             <T>Use a reset credit?</T>
           </AlertDialogTitle>
-          <AlertDialogDescription>{choice?.confirmDescription}</AlertDialogDescription>
+          <AlertDialogDescription>
+            {accountLabel && (
+              <span className="mb-1 block font-medium text-foreground">{accountLabel}</span>
+            )}
+            {choice?.confirmDescription}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogClose render={<Button variant="outline" />}>
@@ -391,22 +377,24 @@ export function ResetCreditDialog({
 export function ResetCredits({
   environmentId,
   input,
+  ledgerLabel,
   credits,
   now,
 }: {
   readonly environmentId: EnvironmentId;
   readonly input: ProviderConsumeResetCreditInput;
+  readonly ledgerLabel?: string;
   readonly credits: ServerProviderResetCredits;
   readonly now: number;
 }) {
   const { canManageProviders, choice, confirming, setConfirming, confirm, busy, status, redeem } =
-    useResetCredit(environmentId);
+    useResetCredit(environmentId, ledgerLabel);
   const gt = useGT();
   const m = useMessages();
   if (credits.availableCount === 0 && status === null) return null;
   return (
     <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-      {resetCreditChoices(credits, input, now, false, m).map((choice) => (
+      {resetCreditChoices(credits, input, now, Boolean(ledgerLabel), m).map((choice) => (
         <div key={choice.key} className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="tabular-nums">{choice.summary}</span>
           {choice.availableCount > 0 ? (
@@ -425,53 +413,11 @@ export function ResetCredits({
       <ResetCreditDialog
         open={confirming}
         onOpenChange={setConfirming}
+        accountLabel={ledgerLabel}
         choice={choice}
         onConfirm={() => void redeem()}
         disabled={!canManageProviders}
       />
     </div>
   );
-}
-
-/** Advance now only on explicit refresh to avoid page repaints from ticking. */
-export function UsageLimitsSection({
-  selectedEnvironmentIds,
-  hiddenProviders,
-  now,
-}: {
-  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
-  readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
-  readonly now: number;
-}) {
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const hiddenDrivers = new Set<ServerProvider["driver"]>(
-    [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
-  );
-  const isVisible = (driver: ServerProvider["driver"]) => !hiddenDrivers.has(driver);
-  const selected = new Map(
-    [...presentations].flatMap(([id, presentation]) => {
-      if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
-      const config = presentation.serverConfig;
-      if (hiddenDrivers.size === 0 || config === null) return [[id, presentation] as const];
-      return [
-        [
-          id,
-          {
-            ...presentation,
-            serverConfig: {
-              ...config,
-              providers: config.providers.filter((provider) => isVisible(provider.driver)),
-              usageLimitSources: config.usageLimitSources?.flatMap((source) => {
-                const accounts = source.accounts.filter((account) => isVisible(account.driver));
-                return accounts.length === 0 && source.accounts.length > 0
-                  ? []
-                  : [{ ...source, accounts }];
-              }),
-            },
-          },
-        ] as const,
-      ];
-    }),
-  );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
 }

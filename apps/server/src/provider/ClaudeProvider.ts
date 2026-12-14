@@ -5,6 +5,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type ServerProviderSlashCommand,
+  type ServerProviderResetCredits,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -65,7 +66,6 @@ import {
   claudeUsageResponseToLimits,
   recordClaudeUsageResponse,
 } from "./claudeUsageLimits.ts";
-import { type ClaudeAccountUsage, withClaudeAccountUsage } from "./claudeResetCredits.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   CLAUDE_EFFORT_LEVELS,
@@ -767,10 +767,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   modelCatalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
   /** Shared with the adapter so turn events reuse the scoped-bucket names this probe saw. */
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
-  resolveAccountUsage?: (
-    version: string,
-    overageIncluded: string | undefined,
-  ) => Effect.Effect<ClaudeAccountUsage | undefined>,
+  resolveResetCredits?: (version: string) => Effect.Effect<ServerProviderResetCredits | undefined>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -979,15 +976,12 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
           response: capabilities.usage,
           checkedAt: usageCheckedAt,
         }).limits;
-  const accountUsage =
-    resolveAccountUsage &&
+  const resetCredits =
+    resolveResetCredits &&
     capabilities.subscriptionType &&
     !usageLimits.unavailable &&
     parsedVersion
-      ? yield* resolveAccountUsage(
-          parsedVersion,
-          scopedLimitNames ? (yield* Ref.get(scopedLimitNames)).overageIncluded : undefined,
-        )
+      ? yield* resolveResetCredits(parsedVersion)
       : undefined;
   const provider = buildServerProvider({
     presentation: CLAUDE_PRESENTATION,
@@ -1008,7 +1002,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         ...(authMetadata ? authMetadata : {}),
       },
       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
-      usageLimits: withClaudeAccountUsage(usageLimits, accountUsage),
+      usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
     },
   });
   // Claude Code lists gateway models only while its one gateway cache holds this base URL, and

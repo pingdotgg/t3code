@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { usageLimitLedger } from "./usageLimitLedger.ts";
 import {
   type LimitAccount,
   collectProviderUsageLimits,
@@ -22,11 +23,8 @@ import {
   paceRemainingPercent,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
-  resetCreditsForWindow,
-  sharedUsage,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
-import { usageShareSummary } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -201,22 +199,6 @@ describe("pace", () => {
   });
 });
 
-describe("shares", () => {
-  it("labels a scoped window's allowance and lightens what it used of the shared window", () => {
-    const weekly = { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 38 } as const;
-    const share = { ofWindowId: "seven_day", usedPercent: 8.4, allowancePercent: 50 };
-    const fable = { ...weekly, id: "seven_day_fable", label: "Weekly · Fable", share };
-    expect(usageShareSummary(fable.share, [weekly, fable])).toBe("Up to 50% of your weekly limit");
-    expect(usageShareSummary(fable.share, [fable])).toBeNull();
-    expect(sharedUsage(weekly, [weekly, fable])).toEqual({
-      percent: 8,
-      labels: ["Weekly · Fable"],
-    });
-    expect(sharedUsage({ ...weekly, usedPercent: 5 }, [weekly, fable])?.percent).toBe(5);
-    expect(sharedUsage(fable, [weekly, fable])).toBeNull();
-  });
-});
-
 describe("pools", () => {
   const checkedAt = "2026-09-03T11:00:00.000Z";
   const weekly = {
@@ -288,6 +270,16 @@ describe("pools", () => {
       ],
     });
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
+    expect(
+      accounts[0]?.readings?.map((reading) => [reading.label, reading.windows[0]?.usedPercent]),
+    ).toEqual([
+      ["Desktop", 55],
+      ["Laptop", 40],
+    ]);
+    const ledger = usageLimitLedger(collectLimitPools(accounts, now)[0]!, now);
+    expect(ledger.rows).toHaveLength(1);
+    expect(ledger.columns[0]?.remaining).toBe(45);
+    expect(ledger.columns[0]?.steps).toHaveLength(1);
   });
 
   it("merges OpenCode Go limits from machines with the same API key", () => {
@@ -399,7 +391,11 @@ describe("pools", () => {
     const [account] = collectLimitAccounts(input);
     expect(account?.limits.windows[0]?.usedPercent).toBe(55);
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
-    expect(account?.redeem).toEqual({ environmentId: "env-a", input: { instanceId: "claude" } });
+    expect(account?.redeem).toMatchObject({
+      environmentId: "env-a",
+      label: "Laptop",
+      input: { instanceId: "claude" },
+    });
     expect(account?.environments).toEqual([{ environmentId: "env-a", label: "Laptop" }]);
   });
 
@@ -429,7 +425,29 @@ describe("pools", () => {
     ]);
     const [account] = collectLimitAccounts(input);
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
-    expect(account?.redeem).toEqual({ environmentId: "env-b", input: { instanceId: "codex" } });
+    expect(account?.redeem).toMatchObject({
+      environmentId: "env-b",
+      label: "Desktop",
+      input: { instanceId: "codex" },
+    });
+  });
+
+  it("invalidates a reset confirmation on refresh only when the login is unidentified", () => {
+    const read = (at: string, email?: string) => {
+      const login = provider({
+        auth: { status: "authenticated", email },
+        usageLimits: { checkedAt: at, windows: [window], resetCredits: { availableCount: 1 } },
+      });
+      const [account] = collectLimitAccounts(
+        new Map([
+          [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [login] } }],
+        ]),
+      );
+      return account!.redeem;
+    };
+    const later = "2026-09-03T11:30:00.000Z";
+    expect(read(checkedAt)).not.toEqual(read(later));
+    expect(read(checkedAt, "same@example.com")).toEqual(read(later, "same@example.com"));
   });
 
   it("keeps one email in two workspaces apart while merging each workspace's duplicates", () => {
@@ -721,17 +739,20 @@ describe("pools", () => {
                 usageLimitSources: [
                   {
                     ...source,
-                    accounts: [
-                      ["pro", "ChatGPT Pro 200 Subscription", 100],
-                      ["plus", "ChatGPT Plus Subscription", 0],
-                    ].map(([id, plan, usedPercent]) => ({
-                      id: String(id),
+                    accounts: (
+                      [
+                        ["pro", "ChatGPT Pro 200 Subscription", 100, weekly.resetsAt],
+                        ["plus", "ChatGPT Plus Subscription", 0, weekly.resetsAt],
+                        ["expired", "Business", 0, checkedAt],
+                      ] as const
+                    ).map(([id, plan, usedPercent, resetsAt]) => ({
+                      id,
                       email: `${id}@example.com`,
                       driver: ProviderDriverKind.make("codex"),
-                      plan: String(plan),
+                      plan,
                       usageLimits: {
                         checkedAt,
-                        windows: [{ ...weekly, id: "secondary", usedPercent: Number(usedPercent) }],
+                        windows: [{ ...weekly, id: "secondary", usedPercent, resetsAt }],
                       },
                     })),
                   },
@@ -744,8 +765,10 @@ describe("pools", () => {
       now,
     );
     const [pooledWeekly] = pool?.windows ?? [];
-    // Pro 20x holds 20 of the pool's 21 capacity parts.
+    // The expired plan stays visible without changing the 20:1 split between current plans.
+    expect(pooledWeekly?.members).toHaveLength(3);
     expect(pooledWeekly?.remainingPercent).toBe(5);
+    expect(usageLimitLedger(pool!, now).columns[0]).toMatchObject({ current: 2, remaining: 5 });
     expect(
       pooledWeekly?.resets.map(({ member, restoresPercent }) => [
         member.account.email,
@@ -970,6 +993,32 @@ describe("pooled account columns", () => {
     },
   );
 
+  it("separates spent and locked balances when the week unlocks before the session refills", () => {
+    const paused = account("paused", [
+      { ...window, usedPercent: 30, resetsAt: "2026-09-03T15:00:00Z" },
+      { ...weekly, usedPercent: 100 },
+    ]);
+    const other = account("ready", [
+      { ...window, usedPercent: 50, resetsAt: "2026-09-03T16:00:00Z" },
+      { ...weekly, usedPercent: 25, resetsAt: "2026-09-05T00:00:00Z" },
+    ]);
+    const pool = collectLimitPools([paused, other], now)[0]!;
+    const ledger = usageLimitLedger(pool, now);
+    expect(ledger.ready).toBe(1);
+    expect(ledger.rows.find((row) => row.account.key === "paused")?.cells[0]).toMatchObject({
+      remaining: 70,
+      locked: true,
+      unlock: Date.parse(weekly.resetsAt),
+    });
+    const session = ledger.columns[0]!;
+    expect(session).toMatchObject({ remaining: 25, locked: 35, used: 40 });
+    expect(session.steps.map((step) => [step.after, step.used, step.ready])).toEqual([
+      [60, 40, 2],
+      [75, 25, 2],
+      [100, 0, 2],
+    ]);
+  });
+
   it("excludes weekly-blocked sessions from the pool without changing snapshots or model allowances", () => {
     const blocked = account("blocked", [
       window,
@@ -993,18 +1042,19 @@ describe("pooled account columns", () => {
   });
 
   it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {
-    const firstId = unnamed ? "alpha" : "gemini";
+    const firstId = unnamed ? "alpha" : "zeta";
     const firstLabel = unnamed ? "Antigravity" : "Gemini Models";
-    const secondId = unnamed ? "beta" : "3p";
+    const secondId = "beta";
     const secondLabel = unnamed ? "Antigravity" : "Claude and GPT models";
     const antigravity = ProviderDriverKind.make("antigravity");
     const interleaved = [
       {
         id: `${firstId}-weekly`,
         kind: "weekly" as const,
-        label: `${firstLabel} · Weekly`,
+        label: unnamed ? "Antigravity weekly" : "Weekly",
         usedPercent: 55,
         windowDurationMins: 10_080,
+        resetsAt: "2026-09-03T12:00:00.000Z",
       },
       {
         id: `${secondId}-5h`,
@@ -1023,7 +1073,7 @@ describe("pooled account columns", () => {
       {
         id: `${secondId}-weekly`,
         kind: "weekly" as const,
-        label: `${secondLabel} · Weekly`,
+        label: unnamed ? "Antigravity weekly" : "Claude and GPT weekly",
         usedPercent: 25,
         windowDurationMins: 10_080,
       },
@@ -1051,6 +1101,9 @@ describe("pooled account columns", () => {
       `${secondId}-5h`,
       `${secondId}-weekly`,
     ]);
+    const ledger = usageLimitLedger(pool!, now);
+    expect(ledger.ready).toBe(1);
+    expect(ledger.columns.map((column) => column.ready)).toEqual([0, 0, 1, 1]);
 
     const agyInstance = provider({
       driver: antigravity,
@@ -1250,51 +1303,5 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
-  });
-});
-
-describe("reset credits per window", () => {
-  const option = (
-    creditId: string,
-    availableCount: number,
-    clearsWindowIds?: string[],
-    scope?: string,
-  ) => ({
-    creditId,
-    label: creditId,
-    description: creditId,
-    availableCount,
-    ...(clearsWindowIds ? { clearsWindowIds } : {}),
-    ...(scope ? { scope } : {}),
-  });
-  const credits = {
-    availableCount: 4,
-    nextCreditId: "fable",
-    options: [
-      option("fable", 2, ["seven_day_fable"], "Fable"),
-      option("weekly", 1, ["seven_day"]),
-      option("full", 1, ["five_hour", "seven_day"]),
-    ],
-  };
-
-  it("counts each reset only on the windows it clears", () => {
-    expect(resetCreditsForWindow(credits, "seven_day")).toEqual({ count: 2, scope: undefined });
-    expect(resetCreditsForWindow(credits, "five_hour")).toEqual({ count: 1, scope: undefined });
-    expect(resetCreditsForWindow(credits, "seven_day_fable")).toEqual({
-      count: 2,
-      scope: "Fable",
-    });
-  });
-
-  it("counts resets without clears details against every window", () => {
-    expect(
-      resetCreditsForWindow({ availableCount: 2, nextCreditId: "grant_a" }, "seven_day"),
-    ).toEqual({ count: 2, scope: undefined });
-    expect(
-      resetCreditsForWindow(
-        { availableCount: 1, options: [option("grant_a", 1)] },
-        "seven_day_fable",
-      ),
-    ).toEqual({ count: 1, scope: undefined });
   });
 });
