@@ -1,10 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -232,4 +235,315 @@ it.effect("completes PKCE loopback callback login and stores Meituan OIDC root t
       ),
     ),
   ),
+);
+
+it.effect(
+  "cools down root session refresh for 5 minutes after 401 and resets on expiry or updated disk credentials",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const storagePath = path.join(dir, "product_f29616e499.json");
+      yield* fs.writeFileString(
+        storagePath,
+        JSON.stringify({
+          access_token: "root-expired",
+          refresh_token: "refresh-1",
+          token_exchange_attestation: "att-1",
+        }),
+      );
+
+      yield* TestClock.setTime(1_000_000);
+      let refreshCount = 0;
+      let refreshMode: "fail-401" | "succeed" = "fail-401";
+
+      const rawHttp = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const parsed = new URL(request.url);
+          if (parsed.pathname === "/websso/auth/token-exchange") {
+            const body =
+              request.body._tag === "Uint8Array"
+                ? JSON.parse(new TextDecoder().decode(request.body.body))
+                : {};
+            if (body.access_token === "root-fresh") {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(
+                  JSON.stringify({ code: 200, data: { access_token: "exchanged-ok" } }),
+                  {
+                    status: 200,
+                    headers: { "content-type": "application/json" },
+                  },
+                ),
+              );
+            }
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                JSON.stringify({ code: 80002, msg: "换票凭证不存在或失效", data: null }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              ),
+            );
+          }
+          if (parsed.pathname === "/websso/token/get") {
+            refreshCount += 1;
+            if (refreshMode === "fail-401") {
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(JSON.stringify({ code: 401, msg: "unauthorized" }), {
+                  status: 401,
+                  headers: { "content-type": "application/json" },
+                }),
+              );
+            }
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                JSON.stringify({
+                  code: 200,
+                  data: {
+                    access_token: "root-fresh",
+                    refresh_token: "refresh-fresh",
+                    token_exchange_attestation: "att-fresh",
+                  },
+                }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              ),
+            );
+          }
+          return HttpClientResponse.fromWeb(request, new Response("not found", { status: 404 }));
+        }),
+      );
+      const oidcHttp = HttpClient.filterStatusOk(rawHttp);
+
+      const oidc = yield* makeMeituanOidcService({
+        origin: "https://ssosv.test",
+        storagePath,
+      }).pipe(Effect.provideService(HttpClient.HttpClient, oidcHttp));
+
+      const firstAccounts = yield* readMeituanOidcAccounts({
+        http: rawHttp,
+        oidc,
+        catpawBaseUrl: "https://catpaw.test",
+        fridayBaseUrl: "https://friday.test",
+      });
+      expect(firstAccounts.every((account) => account.status === "needs_auth")).toBe(true);
+      expect(refreshCount).toBe(1);
+
+      yield* TestClock.adjust("4 minutes");
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW)).toBeNull();
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY)).toBeNull();
+      expect(refreshCount).toBe(1);
+
+      refreshMode = "succeed";
+      yield* TestClock.adjust("1 minute");
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW)).toBe("exchanged-ok");
+      expect(refreshCount).toBe(2);
+
+      // Trigger another 401 cooldown, then overwrite disk credentials to confirm immediate reset.
+      yield* fs.writeFileString(
+        storagePath,
+        JSON.stringify({
+          access_token: "root-expired-2",
+          refresh_token: "refresh-2",
+          token_exchange_attestation: "att-2",
+        }),
+      );
+      refreshMode = "fail-401";
+      expect(
+        yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY, { forceRefresh: true }),
+      ).toBeNull();
+      expect(refreshCount).toBe(3);
+
+      yield* TestClock.adjust("1 minute");
+      expect(
+        yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY, { forceRefresh: true }),
+      ).toBeNull();
+      expect(refreshCount).toBe(3);
+
+      refreshMode = "succeed";
+      yield* fs.writeFileString(
+        storagePath,
+        JSON.stringify({
+          access_token: "root-updated-on-disk",
+          refresh_token: "refresh-3",
+          token_exchange_attestation: "att-3",
+        }),
+      );
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY, { forceRefresh: true })).toBe(
+        "exchanged-ok",
+      );
+      expect(refreshCount).toBe(4);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          FetchHttpClient.layer,
+          ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer)),
+          ServerSettings.ServerSettingsService.layerTest(),
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "fetchWithMtcurl skips node/npm probes when ~/.local/share/mtcurl-oidc exists and caches fallback npm probes",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const makeProcessOutput = (stdout: string): ProcessRunner.ProcessRunOutput => ({
+        code: ChildProcessSpawner.ExitCode(0),
+        timedOut: false,
+        stdout,
+        stderr: "",
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        stdoutInvalidUtf8: false,
+        stderrInvalidUtf8: false,
+      });
+
+      const runWithFakeHome = (withLocalSdk: boolean) =>
+        Effect.gen(function* () {
+          const home = yield* fs.makeTempDirectoryScoped();
+          const localBin = path.join(home, ".local", "bin");
+          const mtcurlPath = path.join(localBin, "mtcurl");
+          yield* fs.makeDirectory(localBin, { recursive: true });
+          yield* fs.writeFileString(mtcurlPath, "#!/bin/sh\n");
+          yield* fs.chmod(mtcurlPath, 0o755);
+
+          const nvmBin = path.join(home, ".nvm", "versions", "node", "v22.0.0", "bin");
+          const nvmNode = path.join(nvmBin, "node");
+          const nvmNpm = path.join(nvmBin, "npm");
+          const nvmNpmReal = path.join(
+            home,
+            ".nvm",
+            "versions",
+            "node",
+            "v22.0.0",
+            "lib",
+            "node_modules",
+            "npm",
+            "bin",
+            "npm-cli.js",
+          );
+          yield* fs.makeDirectory(nvmBin, { recursive: true });
+          yield* fs.makeDirectory(path.dirname(nvmNpmReal), { recursive: true });
+          yield* fs.writeFileString(nvmNode, "#!/bin/sh\n");
+          yield* fs.chmod(nvmNode, 0o755);
+          yield* fs.writeFileString(nvmNpmReal, "// npm\n");
+          yield* fs.chmod(nvmNpmReal, 0o755);
+          yield* fs.symlink(nvmNpmReal, nvmNpm);
+
+          const localSdkDir = path.join(home, ".local", "share", "mtcurl-oidc");
+          const globalNpmLib = path.join(home, "global-npm");
+          if (withLocalSdk) {
+            const pkgDir = path.join(localSdkDir, "node_modules", "@mtfe", "sso-web-oidc-cli");
+            yield* fs.makeDirectory(pkgDir, { recursive: true });
+            yield* fs.writeFileString(path.join(pkgDir, "package.json"), "{}");
+          } else {
+            const pkgDir = path.join(globalNpmLib, "node_modules", "@mtfe", "sso-web-oidc-cli");
+            yield* fs.makeDirectory(pkgDir, { recursive: true });
+            yield* fs.writeFileString(path.join(pkgDir, "package.json"), "{}");
+          }
+
+          const spawned: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> =
+            [];
+          const fakeRunner: ProcessRunner.ProcessRunner["Service"] = {
+            run: (input) =>
+              Effect.sync(() => {
+                spawned.push({ command: input.command, args: input.args });
+                if (input.command === mtcurlPath) {
+                  return makeProcessOutput(
+                    JSON.stringify({ status_code: 200, body: { ok: true } }),
+                  );
+                }
+                if (input.args[0] === "--version") {
+                  return makeProcessOutput("v18.0.0");
+                }
+                if (input.args[0] === "root" && input.args[1] === "-g") {
+                  return makeProcessOutput(path.join(globalNpmLib, "node_modules"));
+                }
+                return makeProcessOutput("");
+              }),
+          };
+
+          const hostEnvLayer = Layer.mergeAll(
+            Layer.succeed(HostProcess.HomeDirectory, home),
+            Layer.succeed(HostProcess.Environment, { PATH: "" }),
+            Layer.succeed(HostProcess.Platform, "darwin"),
+            Layer.succeed(ProcessRunner.ProcessRunner, fakeRunner),
+          );
+
+          const result = yield* Effect.gen(function* () {
+            const oidc = yield* makeMeituanOidcService({
+              origin: "https://ssosv.test",
+              storagePath: path.join(home, "product_f29616e499.json"),
+            });
+            const fetchInput = {
+              url: "https://catpaw.test/api/quota",
+              clientId: MEITUAN_OIDC_AUDIENCE_CATPAW,
+              appName: "catpaw-console",
+              baseUrl: "https://catpaw.test",
+            };
+            const first = yield* oidc.fetchWithMtcurl(fetchInput);
+            yield* TestClock.adjust("4 minutes");
+            const second = yield* oidc.fetchWithMtcurl(fetchInput);
+            yield* TestClock.adjust("1 minute");
+            const third = yield* oidc.fetchWithMtcurl(fetchInput);
+            return { first, second, third };
+          }).pipe(Effect.provide(hostEnvLayer));
+
+          return { result, spawned, localSdkDir, globalNpmLib, mtcurlPath };
+        });
+
+      yield* TestClock.setTime(2_000_000);
+
+      const localCase = yield* runWithFakeHome(true);
+      expect(localCase.result.first?.status).toBe(200);
+      expect(localCase.result.second?.status).toBe(200);
+      expect(localCase.result.third?.status).toBe(200);
+      expect(
+        localCase.spawned.filter(
+          (entry) => entry.args[0] === "--version" || entry.args[0] === "root",
+        ),
+      ).toHaveLength(0);
+      const localMtcurlCalls = localCase.spawned.filter(
+        (entry) => entry.command === localCase.mtcurlPath,
+      );
+      expect(localMtcurlCalls).toHaveLength(3);
+      expect(localMtcurlCalls[0]?.args).toContain(localCase.localSdkDir);
+
+      const fallbackCase = yield* runWithFakeHome(false);
+      expect(fallbackCase.result.first?.status).toBe(200);
+      expect(fallbackCase.result.second?.status).toBe(200);
+      expect(fallbackCase.result.third?.status).toBe(200);
+      const nodeVersionCalls = fallbackCase.spawned.filter(
+        (entry) => entry.args[0] === "--version",
+      );
+      const npmRootCalls = fallbackCase.spawned.filter(
+        (entry) => entry.args[0] === "root" && entry.args[1] === "-g",
+      );
+      // 1st call probes once, 2nd call within 5m TTL hits cache, 3rd call after 5m TTL re-probes once.
+      expect(nodeVersionCalls).toHaveLength(2);
+      expect(npmRootCalls).toHaveLength(2);
+      const fallbackMtcurlCalls = fallbackCase.spawned.filter(
+        (entry) => entry.command === fallbackCase.mtcurlPath,
+      );
+      expect(fallbackMtcurlCalls).toHaveLength(3);
+      expect(fallbackMtcurlCalls[1]?.args).toContain(fallbackCase.globalNpmLib);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          FetchHttpClient.layer,
+          ServerSettings.ServerSettingsService.layerTest(),
+        ),
+      ),
+    ),
 );

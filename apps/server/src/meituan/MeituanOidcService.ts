@@ -17,7 +17,13 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as Settings from "../serverSettings.ts";
@@ -34,6 +40,8 @@ export const MEITUAN_OIDC_LOGIN_URL = `${MEITUAN_OIDC_ORIGIN}/`;
 const MEITUAN_OIDC_SDK_VERSION = "web-sdk-oidc-cli";
 const MEITUAN_OIDC_CALLBACK_PORTS = [9152, 19152, 19153, 19154] as const;
 const AUDIENCE_TOKEN_TTL_MS = 25 * 60_000;
+const ROOT_REFRESH_FAILURE_COOLDOWN_MS = 5 * 60_000;
+const MTCURL_SDK_DIR_CACHE_TTL_MS = 5 * 60_000;
 const KEEPALIVE_INTERVAL = "6 hours" as const;
 const MAX_OIDC_RESPONSE_BYTES = 256 * 1024;
 const TOKEN_EXCHANGE_RETRY_CODES = new Set([401, 80002]);
@@ -128,6 +136,14 @@ function fixedOidcParams(): URLSearchParams {
   });
 }
 
+function rootCredentialFingerprint(
+  accessToken: string,
+  refreshToken: string,
+  attestation: string,
+): string {
+  return `${accessToken}\0${refreshToken}\0${attestation}`;
+}
+
 function renderCallbackHtml(ok: boolean, message: string): string {
   const title = ok ? "Meituan OIDC Sign-in Complete" : "Meituan OIDC Sign-in Failed";
   const escaped = message.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -213,6 +229,13 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
 
   const rootLock = yield* Semaphore.make(1);
   const audienceCache = new Map<string, { readonly token: string; readonly expiresAtMs: number }>();
+  let failedRootRefresh: { readonly fingerprint: string; readonly failedAtMs: number } | null =
+    null;
+  let cachedMtcurlSdkDir: { readonly dir: string | null; readonly checkedAtMs: number } | null =
+    null;
+
+  const oidcSdkPackagePath = (dir: string) =>
+    path.join(dir, "node_modules", "@mtfe", "sso-web-oidc-cli", "package.json");
 
   const readStored = Effect.fn("MeituanOidcService.readStored")(function* () {
     const content = yield* fs.readFileString(storagePath).pipe(Effect.orElseSucceed(() => ""));
@@ -235,6 +258,7 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
       Effect.andThen(fs.rename(tempPath, storagePath)),
       Effect.onError(() => fs.remove(tempPath).pipe(Effect.ignore)),
     );
+    failedRootRefresh = null;
   });
 
   const readBoundedBody = (response: HttpClientResponse.HttpClientResponse) =>
@@ -259,7 +283,14 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
       Effect.timeout("10 seconds"),
       Effect.result,
     );
-    return outcome._tag === "Success" ? outcome.success : null;
+    if (outcome._tag === "Success") return outcome.success;
+    if (
+      HttpClientError.isHttpClientError(outcome.failure) &&
+      outcome.failure.reason._tag === "StatusCodeError"
+    ) {
+      return { status: outcome.failure.reason.response.status, envelope: null };
+    }
+    return null;
   });
 
   const refreshRootSessionUnlocked = Effect.fn("MeituanOidcService.refreshRootSessionUnlocked")(
@@ -272,6 +303,19 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
       // Another concurrent caller already rotated the root session while we waited on rootLock.
       if (staleAccessToken && accessToken && accessToken !== staleAccessToken) {
         return true;
+      }
+
+      const fingerprint = rootCredentialFingerprint(accessToken, refreshToken, attestation);
+      const checkNowMs = yield* Clock.currentTimeMillis;
+      if (failedRootRefresh !== null) {
+        if (failedRootRefresh.fingerprint !== fingerprint) {
+          failedRootRefresh = null;
+        } else if (
+          checkNowMs >= failedRootRefresh.failedAtMs &&
+          checkNowMs - failedRootRefresh.failedAtMs < ROOT_REFRESH_FAILURE_COOLDOWN_MS
+        ) {
+          return false;
+        }
       }
 
       const params = fixedOidcParams();
@@ -299,6 +343,15 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
       }
 
       const res = yield* requestOidcJson(request);
+      if (
+        res !== null &&
+        (res.status === 401 ||
+          res.status === 403 ||
+          (res.envelope?.code !== undefined && TOKEN_EXCHANGE_RETRY_CODES.has(res.envelope.code)))
+      ) {
+        failedRootRefresh = { fingerprint, failedAtMs: yield* Clock.currentTimeMillis };
+        return false;
+      }
       if (!res || res.status !== 200 || !res.envelope || !isSuccessCode(res.envelope.code)) {
         return false;
       }
@@ -324,6 +377,7 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
         yield* saveStored(merged).pipe(Effect.ignoreCause({ log: true }));
         audienceCache.clear();
       }
+      failedRootRefresh = null;
       return true;
     },
   );
@@ -542,7 +596,29 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
 
   const detectMtcurlOidcSdkDir = Effect.fn("MeituanOidcService.detectMtcurlOidcSdkDir")(
     function* () {
-      const candidates: Array<string> = [path.join(home, ".local", "share", "mtcurl-oidc")];
+      const nowMs = yield* Clock.currentTimeMillis;
+      if (
+        cachedMtcurlSdkDir !== null &&
+        nowMs >= cachedMtcurlSdkDir.checkedAtMs &&
+        nowMs - cachedMtcurlSdkDir.checkedAtMs < MTCURL_SDK_DIR_CACHE_TTL_MS
+      ) {
+        if (cachedMtcurlSdkDir.dir === null) return null;
+        const cachedExists = yield* fs
+          .exists(oidcSdkPackagePath(cachedMtcurlSdkDir.dir))
+          .pipe(Effect.orElseSucceed(() => false));
+        if (cachedExists) return cachedMtcurlSdkDir.dir;
+      }
+
+      const localSdkDir = path.join(home, ".local", "share", "mtcurl-oidc");
+      const localExists = yield* fs
+        .exists(oidcSdkPackagePath(localSdkDir))
+        .pipe(Effect.orElseSucceed(() => false));
+      if (localExists) {
+        cachedMtcurlSdkDir = { dir: localSdkDir, checkedAtMs: yield* Clock.currentTimeMillis };
+        return localSdkDir;
+      }
+
+      const candidates: Array<string> = [];
       const nodeVersion = (node: string, env?: NodeJS.ProcessEnv) =>
         runner
           .run({
@@ -575,18 +651,18 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
       if (npmRoot) {
         candidates.push(path.dirname(npmRoot));
       }
+      let detected: string | null = null;
       for (const candidate of new Set(candidates)) {
-        const pkgPath = path.join(
-          candidate,
-          "node_modules",
-          "@mtfe",
-          "sso-web-oidc-cli",
-          "package.json",
-        );
-        const exists = yield* fs.exists(pkgPath).pipe(Effect.orElseSucceed(() => false));
-        if (exists) return candidate;
+        const exists = yield* fs
+          .exists(oidcSdkPackagePath(candidate))
+          .pipe(Effect.orElseSucceed(() => false));
+        if (exists) {
+          detected = candidate;
+          break;
+        }
       }
-      return null;
+      cachedMtcurlSdkDir = { dir: detected, checkedAtMs: yield* Clock.currentTimeMillis };
+      return detected;
     },
   );
 
