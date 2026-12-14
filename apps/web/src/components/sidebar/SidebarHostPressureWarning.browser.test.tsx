@@ -119,10 +119,8 @@ describe("SidebarHostPressureWarning", () => {
     using _shell = { [Symbol.dispose]: () => (state.shell = null) };
     state.shell = { title: "Big build", handoff: null, runtime: null };
     setup({ cups: { memory: "severe" } });
-    await using screen = await render(<SidebarHostPressureWarning />);
-    await act(() =>
-      screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
-    );
+    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
+    await screen.getByRole("button", { name: "cups is low on memory" }).click();
     await page.getByRole("button", { name: "Move", exact: true }).click();
     expect(state.openHandoff).toHaveBeenCalledWith({
       environmentId: "cups",

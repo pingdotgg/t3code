@@ -25,8 +25,7 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
-import { useNavigation } from "nitro-ui-navigation";
-import type { StackNavigationProp } from "nitro-ui-navigation";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
