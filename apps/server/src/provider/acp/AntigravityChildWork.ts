@@ -758,6 +758,8 @@ export function transcriptToSubagentEntries(
     readonly childPrefix?: string | undefined;
     readonly childLabel?: string | undefined;
     readonly finalize?: boolean | undefined;
+    /** `contents` is a tail whose earlier steps were cut off. */
+    readonly truncated?: boolean | undefined;
   },
 ): ReadonlyArray<AcpSubagentTranscriptEntry> {
   const steps = contents.split("\n").flatMap((line) => {
@@ -769,12 +771,18 @@ export function transcriptToSubagentEntries(
   const finalize = options.finalize === true;
   const launchPrompt = options.prompt.trim();
   const entries: Array<AcpSubagentTranscriptEntry> = [];
+  let headCutOff = options.truncated === true;
 
   for (let index = 0; index < steps.length; index += 1) {
     const step = steps[index]!;
     const createdAt = parseTranscriptTimestamp(step.created_at);
 
     if (step.type === "CHECKPOINT") continue;
+
+    // Results at the head of a tail belong to a planner step that was cut off, so a failed one
+    // is that step's failed tool call and not an error of its own.
+    if (headCutOff && !NON_TOOL_RESULT_STEP_TYPES.has(step.type)) continue;
+    headCutOff = false;
 
     if (step.type === "SYSTEM_MESSAGE") {
       if (
@@ -1128,6 +1136,7 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
             childPrefix: `${child.conversationId}:`,
             childLabel: multiChild ? launch?.role || child.conversationId : undefined,
             finalize: input.finalize,
+            truncated: raw.truncated,
           }).map((entry) => ({ ...entry, childKey: child.conversationId }));
           return { entries, model: latestPlannerModel(raw.contents) };
         }),
@@ -1402,6 +1411,38 @@ function instructedSinceReport(
       message.sender === rootSessionId &&
       messageTime(message, Number.NEGATIVE_INFINITY) > lastReport,
   );
+}
+
+const MAX_DESCENDANT_DEPTH = 4;
+
+/**
+ * A reported child may only have sent an interim update while subagents it launched (recorded under
+ * its own `subagents/`) still work; agy kills that whole tree when the root runtime recycles.
+ */
+async function hasDescendantAtWork(
+  profileRoot: string,
+  parentId: string,
+  depth = 0,
+): Promise<boolean> {
+  if (depth >= MAX_DESCENDANT_DEPTH) return false;
+  const childIds = await listDetachedChildIds(profileRoot, parentId);
+  if (childIds === undefined || childIds.length === 0) return false;
+  let parent: ParentInbox | undefined;
+  for (const childId of childIds) {
+    const record = await readDetachedSubagent(profileRoot, parentId, childId);
+    if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
+    parent ??= await readParentInbox(profileRoot, parentId).catch(() => undefined);
+    if (parent === undefined) return false;
+    const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
+    if (childInbox === undefined) continue;
+    const working =
+      instructedSinceReport(parent.reported, childId, childInbox, parentId) ||
+      (await hasDescendantAtWork(profileRoot, childId, depth + 1));
+    if (working && !(await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function swarmRoleLabel(descriptorRole: string | undefined): string | undefined {
@@ -1938,7 +1979,10 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
             } catch {
               continue;
             }
-            if (!instructedSinceReport(reported, childId, childMessages, input.rootSessionId)) {
+            if (
+              !instructedSinceReport(reported, childId, childMessages, input.rootSessionId) &&
+              !(await hasDescendantAtWork(profileRoot, childId).catch(() => false))
+            ) {
               continue;
             }
           }
@@ -2013,7 +2057,10 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       parent ??= await readParentInbox(profileRoot, input.rootSessionId);
       const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
       if (childInbox === undefined) continue;
-      if (!instructedSinceReport(parent.reported, childId, childInbox, input.rootSessionId)) {
+      if (
+        !instructedSinceReport(parent.reported, childId, childInbox, input.rootSessionId) &&
+        !(await hasDescendantAtWork(profileRoot, childId).catch(() => false))
+      ) {
         continue;
       }
       if (await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt)) continue;
