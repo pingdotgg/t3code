@@ -1827,9 +1827,11 @@ const make = Effect.gen(function* () {
                     projectId: project.project.id,
                     projectTitle: project.project.title,
                     message:
-                      error.accessHint === undefined
-                        ? `${project.repository} could not be read.`
-                        : `${project.repository} could not be read. ${error.accessHint}`,
+                      error.reason === "rate-limited" && error.retryAt !== undefined
+                        ? `Reads of ${project.repository} are paused due to a rate limit. ${SourceControlRateLimit.retryHint(error.retryAt)}`
+                        : error.accessHint === undefined
+                          ? `${project.repository} could not be read.`
+                          : `${project.repository} could not be read. ${error.accessHint}`,
                     ...(error.reason === "failed" ? {} : { reason: error.reason }),
                   },
                 ],
