@@ -413,10 +413,29 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
         },
       ],
       tasks: [
-        { title: "Make a folder for each thread", done: true },
-        { title: "Find work that is nowhere else", done: true },
-        { title: "Show the folders that were kept, and why", done: true },
-        { title: "Delete a folder a week after its work landed", done: false },
+        { title: "Make a folder for each thread", state: "done" },
+        {
+          title: "Find work that is nowhere else",
+          state: "done",
+          what: "Ask Git for changed files, new files, and commits that are on no other computer.",
+          who: "Claude",
+          finishedHoursAgo: 9,
+        },
+        {
+          title: "Show the folders that were kept, and why",
+          state: "done",
+          who: "Claude",
+          finishedHoursAgo: 1,
+          proves: 3,
+        },
+        {
+          title: "Delete a folder a week after its work landed",
+          state: "in-progress",
+          what: "Look once an hour for folders whose work landed more than a week ago, and delete those with nothing unsaved in them.",
+          who: "Claude",
+          proves: 2,
+          note: "When Git doesn’t answer, the folder stays.",
+        },
       ],
       requirementLinks: {
         1: { checkedBy: [1] },
@@ -428,6 +447,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       approach:
         "Moorage Next keeps a list of the folders it made. Once an hour it looks at those whose work landed more than a week ago, and asks Git what in them exists nowhere else. A folder goes only when the answer is nothing. Any doubt, such as an answer that doesn't come, keeps the folder.",
       related: ["moorage-next:13", "moorage-next:17"],
+      goal: "folders-stay-small",
       findings: ["A folder keeps its old name when its thread is renamed"],
       threads: [
         { title: "Folders that clean themselves up", agent: "Claude", state: "working" },
@@ -619,9 +639,9 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       foundIn: 2,
       proof: { 1: { kind: "pull-request", number: 23 }, 2: { kind: "commit", id: "6b0d9ea" } },
       tasks: [
-        { title: "Give the desktop app a folder of its own", done: true },
-        { title: "Refuse a folder that belongs to T3 Code", done: true },
-        { title: "Check it on a computer that has both apps", done: true },
+        { title: "Give the desktop app a folder of its own", state: "done" },
+        { title: "Refuse a folder that belongs to T3 Code", state: "done" },
+        { title: "Check it on a computer that has both apps", state: "done" },
       ],
       requirementLinks: { 1: { checkedBy: [1] }, 2: { checkedBy: [2] } },
       approach:
@@ -699,7 +719,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       ],
       acceptance: [
         "Given a Story with a spec, When a person accepts it, Then they have seen the lines they agree to.",
-        "Given an answer that changed, When a person opens Activity, Then it shows both answers and why.",
+        "Given an answer that changed, When a person opens History, Then it shows both answers and why.",
       ],
     },
     record: {
@@ -750,7 +770,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       purpose: "A person can see that something works without trying it out.",
       problem: "“Done” only says that an agent thinks so.",
       requirements: [
-        "Each line under Acceptance names its proof, or says that there is none yet.",
+        "Each line under Finished when names its proof, or says that there is none yet.",
         "A picture opens in its place.",
         "A proof that no longer holds is taken away.",
       ],
@@ -765,10 +785,16 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       feature: 20,
       proof: { 1: { kind: "commit", id: "b7e410d" }, 2: { kind: "commit", id: "b7e410d" } },
       tasks: [
-        { title: "Show commits and pull requests as proof", done: true },
-        { title: "Show pictures in their place", done: true },
-        { title: "Say when there is no proof yet", done: true },
-        { title: "Take away a proof whose commit was undone", done: false },
+        { title: "Show commits and pull requests as proof", state: "done" },
+        { title: "Show pictures in their place", state: "done" },
+        { title: "Say when there is no proof yet", state: "done" },
+        {
+          title: "Take away a proof whose commit was undone",
+          state: "in-progress",
+          what: "When a commit is no longer on the main branch, the lines it proved go back to not proved.",
+          who: "Codex",
+          proves: 3,
+        },
       ],
       requirementLinks: { 1: { checkedBy: [2] }, 2: { checkedBy: [1] }, 3: { checkedBy: [3] } },
       approach:
@@ -836,7 +862,7 @@ export const MOORAGE_NEXT_ITEMS: ReadonlyArray<SampleItem> = [
       problem: "The reason for a decision stays in a thread that nobody finds again.",
       requirements: ["A decision keeps the words it was made with."],
       acceptance: [
-        "Given an item that was rejected, When a person opens Activity, Then it shows who rejected it and their words.",
+        "Given an item that was rejected, When a person opens History, Then it shows who rejected it and their words.",
       ],
     },
     record: {
@@ -1642,6 +1668,28 @@ export const MOORAGE_NEXT_GOALS: ReadonlyArray<Goal> = [
       readings: weekly(8, 20, 22, 31, 30, 38, 36, 45, 52, 58, 66),
     },
     events: [{ kind: "set", by: "Robin", hoursAgo: 1610, thread: "What we care about" }],
+  },
+  {
+    key: "folders-stay-small",
+    name: "Old folders don't fill the disk",
+    why: "A full disk stops every thread on that computer at once.",
+    measure: {
+      kind: "number",
+      target: 40,
+      good: "under",
+      unit: " GB",
+      source: "by adding up the folders of finished threads every night",
+      readings: weekly(7, 118, 126, 121, 112, 104, 97, 88, 79, 71, 62),
+    },
+    events: [
+      {
+        kind: "note",
+        by: "Claude",
+        hoursAgo: 340,
+        words: "Most of what is left are folders with unsaved work. Nobody has decided about them.",
+      },
+      { kind: "set", by: "Robin", hoursAgo: 1600, thread: "What we care about" },
+    ],
   },
   {
     key: "nothing-waits",

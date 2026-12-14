@@ -1,23 +1,27 @@
+/* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import type { ReactNode } from "react";
 
 import { Badge } from "~/components/ui/badge";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
-import { KIND_LABEL, itemsUnder, progressUnder } from "../panel/workItem";
+import {
+  KIND_LABEL,
+  isFinished,
+  itemKey,
+  itemsUnder,
+  notStarted,
+  progressUnder,
+  provedLines,
+} from "../panel/workItem";
 import type { WorkRowView } from "../products/model";
 import { KIND_ICON, STATUS_LOOK, itemStatus } from "./look";
 
 const shortAge = (hours: number) => (hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`);
 
 function progressOf(row: WorkRowView) {
-  if (row.kind === "feature") {
-    const under = itemsUnder(row);
-    return under.length === 0 ? null : progressUnder(under);
-  }
-  const { proof = {}, spec = [] } = row.record;
-  const lines = (row.detail?.acceptance.length ?? 0) + spec.length;
-  if (lines === 0 || row.state === "proposed" || row.state === "accepted") return null;
-  return `${Object.keys(proof).length + spec.filter((line) => line.proof).length} of ${lines} proved`;
+  if (row.kind === "feature") return progressUnder(itemsUnder(row));
+  const { proved, of } = provedLines(row);
+  return of === 0 || notStarted(row) ? null : `${proved} of ${of} proved`;
 }
 
 /** A status as a word on its colour. */
@@ -50,6 +54,7 @@ export function WorkItemRow({
   return (
     <button
       type="button"
+      data-work-item={itemKey(row)}
       aria-current={selected ? "true" : undefined}
       onClick={() => onOpen(row)}
       className={cn(
@@ -80,7 +85,7 @@ export function WorkItemRow({
         </span>
         <span
           className={cn(
-            "mt-1 flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-xs",
+            "mt-1 flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-sm sm:text-xs",
             selected ? "text-accent-foreground" : "text-muted-foreground",
           )}
         >
@@ -89,15 +94,28 @@ export function WorkItemRow({
             <StatusBadge row={row} />
           </span>
           <span className="shrink-0">{KIND_LABEL[row.kind]}</span>
+          {row.priority === "p0" && !isFinished(row) ? (
+            <span className="shrink-0 font-medium text-foreground @max-[18rem]/item-row:hidden">
+              Urgent
+            </span>
+          ) : null}
           {showProject ? (
             <span className="min-w-0 truncate @max-[18rem]/item-row:hidden">
               {row.project.name}
             </span>
           ) : null}
+          {/* Without room for all of it, it wraps out of sight instead of being cut. */}
           {progress ? (
-            <span className="shrink-0 @max-[26rem]/item-row:hidden">{progress}</span>
+            <span className="flex h-lh min-w-0 flex-1 flex-wrap overflow-hidden before:h-lh">
+              <span>{progress}</span>
+            </span>
           ) : null}
-          <span className="ml-auto shrink-0 pl-1 tabular-nums">
+          <span
+            className={cn(
+              "ml-auto pl-1 tabular-nums @max-[15rem]/item-row:hidden",
+              aside ? "min-w-0 truncate" : "shrink-0",
+            )}
+          >
             {aside ?? shortAge(row.hoursAgo)}
           </span>
         </span>

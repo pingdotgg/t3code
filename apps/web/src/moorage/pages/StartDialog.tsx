@@ -219,10 +219,6 @@ export function StartDialog({
 }: {
   readonly pending: Pending | null;
   readonly onClose: () => void;
-  /** Not used any more: the lists to pick from are gone. The page still passes these. */
-  readonly rows?: ReadonlyArray<WorkRowView>;
-  readonly milestones?: ReadonlyArray<MilestoneEntry>;
-  readonly onPick?: (next: Pending) => void;
 }) {
   return (
     <Dialog open={pending !== null} onOpenChange={(next) => (next ? undefined : onClose())}>

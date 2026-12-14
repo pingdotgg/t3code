@@ -12,7 +12,21 @@ export interface SamplePicture {
 export type Proof =
   | { readonly kind: "commit"; readonly id: string }
   | { readonly kind: "pull-request"; readonly number: number }
-  | { readonly kind: "picture"; readonly picture: SamplePicture };
+  | { readonly kind: "picture"; readonly picture: SamplePicture }
+  /** Named as a person would say what it tries. */
+  | { readonly kind: "test"; readonly name: string };
+
+/** One step of a Story or Bug. Beyond its title and state, it says only what somebody wrote down. */
+export interface WorkTask {
+  readonly title: string;
+  readonly state: "to-do" | "in-progress" | "done";
+  readonly what?: string;
+  readonly who?: string;
+  readonly finishedHoursAgo?: number;
+  /** The acceptance line it proves. */
+  readonly proves?: number;
+  readonly note?: string;
+}
 
 export interface RequirementLinks {
   /** The acceptance lines that check it. */
@@ -63,7 +77,7 @@ export interface WorkRecord {
   readonly spec?: ReadonlyArray<SpecLine>;
   /** Why a Proposed item will need a spec it doesn't have yet. */
   readonly needsSpec?: string;
-  readonly tasks?: ReadonlyArray<{ readonly title: string; readonly done: boolean }>;
+  readonly tasks?: ReadonlyArray<WorkTask>;
   readonly requirementLinks?: Readonly<Record<number, RequirementLinks>>;
   readonly included?: ReadonlyArray<string>;
   readonly notIncluded?: ReadonlyArray<string>;
@@ -236,6 +250,7 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
     },
     included: ["Seeing a trip in any browser", "Links that end by themselves"],
     notIncluded: ["Changing a trip without an account"],
+    goal: "shared-trips-are-seen",
     related: ["wayfarer-app:133"],
     threads: [{ title: "Sharing without accounts", agent: "Claude", state: "waiting" }],
     events: [
@@ -251,6 +266,7 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
   },
   121: {
     feature: 120,
+    goal: "shared-trips-are-seen",
     proof: { 1: { kind: "pull-request", number: 81 } },
     events: [
       { kind: "done", by: "Robin", hoursAgo: 70, words: "My mother opened it at once." },
@@ -293,6 +309,7 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
   },
   125: {
     feature: 120,
+    goal: "shared-trips-are-seen",
     proof: { 1: { kind: "picture", picture: SHARED_TRIP } },
     pullRequests: [
       { number: 83, title: "Shared trips on small phones", state: "merged", checks: "passing" },
@@ -316,7 +333,7 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
     },
     proof: {
       1: { kind: "picture", picture: SHARED_TRIP },
-      2: { kind: "commit", id: "7be91f4" },
+      2: { kind: "test", name: "A link made eight days ago doesn’t open" },
     },
     spec: [
       {
@@ -345,10 +362,27 @@ export const APP_RECORDS: Readonly<Record<number, WorkRecord>> = {
       { text: "Deleting the trip ends its link." },
     ],
     tasks: [
-      { title: "Make and copy the link", done: true },
-      { title: "End the link after a week", done: true },
-      { title: "Let the owner switch it off", done: false },
-      { title: "Write the page for a link that has ended", done: false },
+      {
+        title: "Make a link that ends after a week",
+        state: "done",
+        what: "Every trip can have one link that nobody can guess.",
+        who: "Claude",
+        finishedHoursAgo: 20,
+        proves: 2,
+      },
+      {
+        title: "Switch a link off",
+        state: "in-progress",
+        what: "You can stop a link before the week is over. Friends then see “This link doesn’t work”.",
+        who: "Claude",
+        proves: 3,
+      },
+      {
+        title: "Add the Share button",
+        state: "to-do",
+        what: "The button sits at the top of the trip, beside Edit.",
+        note: "On a phone it goes into the trip’s menu, where there is room for its name.",
+      },
     ],
     requirementLinks: {
       1: { checkedBy: [1] },
@@ -450,9 +484,22 @@ export const API_RECORDS: Readonly<Record<number, WorkRecord>> = {
     picture: PHOTO_TWICE,
     proof: { 1: { kind: "commit", id: "e02a9b1" } },
     tasks: [
-      { title: "Recognise a photo that is already there", done: true },
-      { title: "Take out the copies made so far", done: false },
-      { title: "Tell the app the photo arrived", done: false },
+      {
+        title: "Recognise a photo that is already there",
+        state: "done",
+        who: "Codex",
+        finishedHoursAgo: 7,
+        proves: 1,
+      },
+      {
+        title: "Take out the copies made so far",
+        state: "in-progress",
+        what: "Go through every trip once and keep one of each photo. Captions on a copy move to the photo that stays.",
+        who: "Codex",
+        proves: 2,
+        note: "Try it on a copy of the photos first. A photo that is taken out can’t be brought back.",
+      },
+      { title: "Tell the app the photo arrived", state: "to-do" },
     ],
     requirementLinks: { 1: { checkedBy: [1] }, 2: { checkedBy: [2] } },
     approach:

@@ -25,8 +25,6 @@ import { openWorkItemBeside } from "./MoorageSurfaceContent";
 import { pretend } from "./pretend";
 import { itemKey, itemName } from "./workItem";
 
-export { milestoneRows };
-
 const openThread = (row: WorkRowView) => pretend(`The thread of ${itemName(row)}`);
 
 function Progress({ work: { done, merged, total } }: { readonly work: MilestoneWork }) {
@@ -155,9 +153,6 @@ export function MilestoneView({
   readonly project: ProjectEntry;
   readonly milestoneKey: string;
   readonly threadRef: ScopedThreadRef;
-  /** Not used any more: the boxes that chose one state are gone. The panel still passes both. */
-  readonly group?: string | null;
-  readonly onGroup?: (group: string | null) => void;
   /** The open item beside it, as `project:number`. */
   readonly selected?: string | null;
   /** Given where the Milestone is the page itself, which asks the question and has no tab to close. */

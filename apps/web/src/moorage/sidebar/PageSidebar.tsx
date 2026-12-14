@@ -106,8 +106,6 @@ export function PageSidebarChoices<Value extends string>({
   readonly value: Value | null;
   readonly options: ReadonlyArray<PageSidebarChoice<Value>>;
   readonly onChange: (value: Value) => void;
-  /** Does nothing: names take one line. Goes once no page passes it. */
-  readonly wrap?: boolean;
 }) {
   return (
     <PageSidebarSection {...(title ? { title } : {})}>
