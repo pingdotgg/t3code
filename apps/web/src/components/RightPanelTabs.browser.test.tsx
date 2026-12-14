@@ -152,7 +152,11 @@ describe("add surface launcher", () => {
     );
 
     await userEvent.click(page.getByRole("button", { name: "Add panel surface" }));
-    await expect.element(page.getByRole("menu")).toBeVisible();
+    const menu = page.getByRole("menu");
+    await expect.element(menu).toBeVisible();
+    await vi.waitFor(() => {
+      expect(menu.element().contains(document.activeElement)).toBe(true);
+    });
     await userEvent.keyboard("b");
     await vi.waitFor(() => {
       expect(onAddBrowser).toHaveBeenCalledTimes(1);
