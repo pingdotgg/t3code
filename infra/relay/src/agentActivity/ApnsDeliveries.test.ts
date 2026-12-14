@@ -863,86 +863,6 @@ describe("ApnsDeliveries", () => {
     );
   });
 
-  it.effect.each([
-    {
-      name: "thread resumed",
-      states: [{ ...state, phase: "running", updatedAt: "1970-01-01T00:00:02.000Z" }],
-    },
-    { name: "thread removed", states: [] },
-    {
-      name: "another thread now running",
-      states: [
-        { ...state, phase: "completed", updatedAt: "1970-01-01T00:00:01.000Z" },
-        { ...state, threadId: "thread-b", updatedAt: "1970-01-01T00:00:02.000Z" },
-      ],
-    },
-  ] as const)("skips a queued Done update that is no longer current ($name)", (testCase) => {
-    const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
-    let executeCount = 0;
-    const completedAt = "1970-01-01T00:00:01.000Z";
-    const completedAggregate: RelayAgentActivityAggregateState = {
-      ...aggregate,
-      activeCount: 0,
-      updatedAt: completedAt,
-      activities: [
-        {
-          ...aggregate.activities[0]!,
-          phase: "completed",
-          status: "Done",
-          updatedAt: completedAt,
-        },
-      ],
-    };
-    const payload = makeApnsDeliveryJobPayload({
-      kind: "live_activity_update",
-      userId: target.user_id,
-      deviceId: target.device_id,
-      token: target.activity_push_token ?? "activity-token",
-      aggregate: completedAggregate,
-      alert: { title: "Thread", body: "Done: Project" },
-      createdAt: completedAt,
-      expiresAt: "1970-01-01T00:10:00.000Z",
-      jobId: "job-update-superseded-by-running",
-    });
-    const signed = signApnsDeliveryJob({
-      secret: config.apnsDeliveryJobSigningSecret,
-      payload,
-    });
-    const execute = (request: HttpClientRequest.HttpClientRequest) =>
-      Effect.sync(() => {
-        executeCount += 1;
-        return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
-      });
-
-    return Effect.gen(function* () {
-      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
-      const result = yield* deliveries.processSignedJob(yield* signed);
-
-      expect(result).toMatchObject({
-        kind: "live_activity_update",
-        ok: true,
-        apnsStatus: null,
-        apnsReason: "Stale APNs delivery job skipped.",
-      });
-      expect(executeCount).toBe(0);
-      expect(attempts).toMatchObject([
-        {
-          sourceJobId: "job-update-superseded-by-running",
-          apnsReason: "Stale agent activity state skipped.",
-        },
-      ]);
-    }).pipe(
-      Effect.provide(
-        layerFor({
-          attempts,
-          activityStates: testCase.states as ReadonlyArray<RelayAgentActivityState>,
-          config: signingConfig,
-          execute,
-        }),
-      ),
-    );
-  });
-
   const running = (threadId: string, updatedAt = state.updatedAt): RelayAgentActivityState => ({
     ...state,
     threadId: threadId as RelayAgentActivityState["threadId"],
@@ -1013,34 +933,22 @@ describe("ApnsDeliveries", () => {
       shows: null,
     },
     {
-      name: "a Done shows only its own thread beside an earlier finish",
+      name: "a Done while another thread is running",
       job: doneJob(finished("thread", "1970-01-01T00:05:00.000Z")),
       states: [
+        running("thread-b", "1970-01-01T00:05:30.000Z"),
         finished("thread", "1970-01-01T00:05:00.000Z"),
-        finished("thread-earlier", "1970-01-01T00:01:00.000Z"),
-      ],
-      shows: ["thread"],
-    },
-    {
-      name: "a late Done beside a finish that preceded its publish",
-      at: "1970-01-01T00:20:00.000Z",
-      job: doneJob(finished("thread", "1970-01-01T00:04:00.000Z")),
-      states: [
-        finished("thread-earlier", "1970-01-01T00:15:00.000Z"),
-        finished("thread", "1970-01-01T00:04:00.000Z"),
-      ],
-      shows: ["thread"],
-    },
-    {
-      name: "a late Done beside a finish after its publish",
-      at: "1970-01-01T00:20:00.000Z",
-      job: doneJob(finished("thread", "1970-01-01T00:04:00.000Z")),
-      // The job is created 30 seconds before `at`.
-      states: [
-        finished("thread-later", "1970-01-01T00:19:45.000Z"),
-        finished("thread", "1970-01-01T00:04:00.000Z"),
       ],
       shows: null,
+    },
+    {
+      name: "a Done beside a finish stamped later by a fast clock",
+      job: doneJob(finished("thread", "1970-01-01T00:05:00.000Z")),
+      states: [
+        finished("thread-fast-clock", "1970-01-01T00:07:00.000Z"),
+        finished("thread", "1970-01-01T00:05:00.000Z"),
+      ],
+      shows: ["thread"],
     },
     {
       name: "a shown thread lost its slot to a hidden thread updated before the job",

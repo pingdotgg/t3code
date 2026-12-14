@@ -218,7 +218,6 @@ const rowKey = (row: { readonly environmentId: string; readonly threadId: string
 // or null when newer work superseded it (that publish queued its own job and alert).
 function currentAggregateForJob(input: {
   readonly job: RelayAgentActivityAggregateState;
-  readonly createdAt: string;
   readonly currentStates: ReadonlyArray<RelayAgentActivityState>;
   readonly nowMs: number;
 }): RelayAgentActivityAggregateState | null {
@@ -236,17 +235,12 @@ function currentAggregateForJob(input: {
       ? isRecentTerminalState(state, nowMs)
       : !isExpiredAgentActivityState(state, nowMs),
   );
-  const shownKeys = new Set(job.activities.map(rowKey));
-  const newerUnshown = (since: string) =>
-    liveStates.some(
-      (state) => !shownKeys.has(rowKey(state)) && state.updatedAt.localeCompare(since) > 0,
-    );
-  // A Done names only its own thread and may arrive late; active work or a later finish supersedes it.
+  // A Done names only its own thread, so only live work supersedes it. Finish times come from
+  // different machines' clocks, so they cannot order one Done against another.
   if (job.activeCount === 0) {
-    const since =
-      input.createdAt.localeCompare(job.updatedAt) > 0 ? input.createdAt : job.updatedAt;
-    return liveStates.some((state) => !isTerminalPhase(state)) || newerUnshown(since) ? null : job;
+    return liveStates.some((state) => !isTerminalPhase(state)) ? null : job;
   }
+  const shownKeys = new Set(job.activities.map(rowKey));
   const current = makeAggregateState({
     activeStates: input.currentStates,
     terminalState: null,
@@ -267,7 +261,10 @@ function currentAggregateForJob(input: {
       !isTerminalPhase(row) &&
       activityPhasePriority(row.phase) < lowestShownPriority,
   );
-  if (outranked || newerUnshown(job.updatedAt)) return null;
+  const newerUnshown = liveStates.some(
+    (state) => !shownKeys.has(rowKey(state)) && state.updatedAt.localeCompare(job.updatedAt) > 0,
+  );
+  if (outranked || newerUnshown) return null;
   const currentKeys = new Set(current.activities.map(rowKey));
   if (
     current.activeCount === job.activeCount &&
@@ -505,7 +502,6 @@ interface SendLiveActivityDeliveryInputBase {
   readonly target: LiveActivityDeliveryTarget;
   readonly token: string;
   readonly sourceJobId: string;
-  readonly createdAt: string;
 }
 
 export type SendLiveActivityDeliveryInput =
@@ -649,7 +645,6 @@ const make = Effect.gen(function* () {
   const resolveCurrentAggregate = Effect.fnUntraced(function* (input: {
     readonly userId: string;
     readonly aggregate: RelayAgentActivityAggregateState;
-    readonly createdAt: string;
   }) {
     // Sample the clock after the read so rows that expired while it ran count as expired.
     return yield* activityRows.listForUser({ userId: input.userId }).pipe(
@@ -657,7 +652,6 @@ const make = Effect.gen(function* () {
       Effect.map(([currentStates, now]) =>
         currentAggregateForJob({
           job: input.aggregate,
-          createdAt: input.createdAt,
           currentStates,
           nowMs: now.epochMilliseconds,
         }),
@@ -767,7 +761,6 @@ const make = Effect.gen(function* () {
       aggregate = yield* resolveCurrentAggregate({
         userId: input.target.user_id,
         aggregate,
-        createdAt: input.createdAt,
       });
       if (aggregate === null) {
         yield* attempts.completeSourceJob({
@@ -1044,7 +1037,6 @@ const make = Effect.gen(function* () {
             },
             token: payload.target.token,
             sourceJobId: payload.jobId,
-            createdAt: payload.createdAt,
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
@@ -1059,7 +1051,6 @@ const make = Effect.gen(function* () {
             },
             token: payload.target.token,
             sourceJobId: payload.jobId,
-            createdAt: payload.createdAt,
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
