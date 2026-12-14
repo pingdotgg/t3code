@@ -86,6 +86,7 @@ const COPILOT_INIT = defaultAcpInitializeResult({
   agentInfo: { name: "Copilot", version: "1.0.114" },
   agentCapabilities: { loadSession: true },
 });
+const STEERING_INIT = defaultAcpInitializeResult({ _meta: { steering: { supported: true } } });
 const AGY_INIT = defaultAcpInitializeResult({
   protocolVersion: 1,
   agentInfo: { name: "Antigravity ACP Server", version: "1.5.9" },
@@ -937,9 +938,7 @@ describe("AcpRegistryAdapterV2", () => {
       const reg = yield* openRegistryHarness({
         settings: "example-agent",
         runtime: {
-          initializeResult: defaultAcpInitializeResult({
-            _meta: { steering: { supported: true } },
-          }),
+          initializeResult: STEERING_INIT,
           onPrompt: () =>
             Deferred.succeed(started, undefined).pipe(
               Effect.andThen(Deferred.await(finish)),
@@ -969,11 +968,43 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("projects a v1 agent's late steering reply once without sending another prompt", () =>
+    Effect.gen(function* () {
+      const finish = yield* Deferred.make<void>();
+      const reply = yield* Deferred.make<void>();
+      const reg = yield* openRegistryHarness({
+        settings: "example-agent",
+        runtime: {
+          initializeResult: STEERING_INIT,
+          onPrompt: () => Deferred.await(finish).pipe(Effect.as(END_TURN)),
+          onRequest: () =>
+            Deferred.succeed(finish, undefined).pipe(
+              Effect.andThen(Deferred.await(reply)),
+              Effect.as({ outcome: "startedNewTurn" }),
+            ),
+        },
+      });
+      const turn = yield* reg.thread.startTurn("First prompt");
+      const steer = yield* turn.steer("What changed?").pipe(Effect.forkScoped);
+      yield* turn.awaitTerminal();
+      yield* Deferred.succeed(reply, undefined);
+      yield* Fiber.join(steer);
+      yield* emit(reg.controller(), u.chunk("Only the tests."));
+      yield* reg.awaitMarker("reply received");
+      assert.lengthOf(reg.offers, 1);
+      yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
+      const cont = yield* reg.thread.startTurn("continue", reg.continuation);
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* cont.awaitTerminal()).status, "completed");
+      assert.equal(reg.harness.assistantText(cont), "Only the tests.");
+      assert.lengthOf(reg.controller().prompts(), 1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("leaves a late steer to the host only on explicit refusal", () =>
     Effect.gen(function* () {
       for (const [supported, response, error] of [
         [false, undefined, "ProviderAdapterSteerRunUnsupportedError"],
-        [true, { outcome: "startedNewTurn" }, undefined],
         [
           true,
           { outcome: "promptRequired", reason: "noRunningTurn" },
@@ -992,10 +1023,29 @@ describe("AcpRegistryAdapterV2", () => {
         assert.equal(reg.harness.capabilities.turns.supportsActiveSteering, supported);
         const turn = yield* reg.thread.startTurn("Run the tests");
         const steer = turn.steer("Skip the build");
-        if (error === undefined) yield* steer;
-        else assert.equal((yield* Effect.flip(steer))._tag, error);
+        assert.equal((yield* Effect.flip(steer))._tag, error);
         assert.equal(reg.controller().requests().length, supported ? 1 : 0);
       }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not treat an unanswered steering request as a refusal", () =>
+    Effect.gen(function* () {
+      const sent = yield* Deferred.make<void>();
+      const reg = yield* openRegistryHarness({
+        settings: "example-agent",
+        runtime: {
+          initializeResult: STEERING_INIT,
+          onPrompt: () => Effect.never,
+          onRequest: () => Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never)),
+        },
+      });
+      const turn = yield* reg.thread.startTurn("First prompt");
+      const steer = yield* turn.steer("Correction").pipe(Effect.flip, Effect.forkScoped);
+      yield* Deferred.await(sent);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal((yield* Fiber.join(steer))._tag, "ProviderAdapterSteerRunError");
+      assert.equal(reg.controller().cancels(), 0);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -2386,7 +2436,10 @@ describe("AcpRegistryAdapterV2", () => {
         continuationEnabled: false,
         runtime: (index) => ({
           sessionId: index === 0 ? "copilot-session" : "replacement-session",
-          initializeResult: COPILOT_INIT,
+          initializeResult:
+            index === 0
+              ? { ...COPILOT_INIT, _meta: { steering: { supported: true } } }
+              : COPILOT_INIT,
           onLoadSession: (id) => {
             loadedSessionIds.push(id);
             return Effect.succeed(startResult(id, COPILOT_INIT));
@@ -2395,8 +2448,13 @@ describe("AcpRegistryAdapterV2", () => {
             ++promptCalls === 1 ? Effect.fail(acpRequestError(error)) : Effect.succeed(END_TURN),
         }),
       });
+      assert.isTrue(reg.harness.session.providerSession.capabilities.turns.supportsActiveSteering);
       assert.equal((yield* reg.thread.turn("first")).terminal.status, "failed");
       assert.equal((yield* reg.thread.turn("second")).terminal.status, "completed");
+      assert.equal(
+        reg.harness.session.providerSession.capabilities.turns.supportsActiveSteering,
+        !restarts,
+      );
       assert.equal(reg.spawnCount(), restarts ? 2 : 1);
       assert.deepEqual(loadedSessionIds, restarts ? ["copilot-session"] : []);
     }).pipe(Effect.provide(layerTest)),

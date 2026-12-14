@@ -87,12 +87,14 @@ const STEERING_METHOD = "_session/steering";
 const registrySteering = {
   supported: (initialize) => advertisesSteering(initialize._meta),
   send: Effect.fn("AcpRegistrySteering.send")(function* (runtime, sessionId, text, images) {
-    const result = yield* runtime.request(STEERING_METHOD, {
-      sessionId,
-      prompt: [...(text ? [{ type: "text", text }] : []), ...images],
-      // Keep the normal prompt lifecycle if the turn ends before delivery.
-      _meta: { steering: { idleBehavior: "promptRequired" } },
-    });
+    const result = yield* runtime
+      .request(STEERING_METHOD, {
+        sessionId,
+        prompt: [...(text ? [{ type: "text", text }] : []), ...images],
+        // Keep the normal prompt lifecycle if the turn ends before delivery.
+        _meta: { steering: { idleBehavior: "promptRequired" } },
+      })
+      .pipe(Effect.timeoutOption("10 seconds"), Effect.map(Option.getOrUndefined));
     if (promptRequired(result)) return false as const;
     // Older agents can start a turn themselves. Resending would duplicate the message.
     if (acceptedSteer(result)) return undefined;
@@ -297,6 +299,12 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   // the unquoted "T3 Code (Beta).exe" path). Both take T3's MCP endpoint over ACP HTTP.
   const useHttpMcpServers =
     copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
+  // A v1 agent ignoring idleBehavior can start a turn after the original prompt settles.
+  // Its reply needs a continuation with a quiet-window end. V2 reports its own work state.
+  const continuesLateOutput = (initialize: EffectAcpSchema.InitializeResponse) =>
+    isAntigravityCli ||
+    isHermes(initialize) ||
+    (initialize.protocolVersion === 1 && registrySteering.supported(initialize));
   const flavor: AcpAdapterV2Flavor = {
     driver: ACP_REGISTRY_PROVIDER,
     steering: registrySteering,
@@ -351,10 +359,8 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     // prompt response follows, so the continuation ends on the deferred-finalize debounce.
     // Hermes is not in the public registry and may run through a wrapper, so only its
     // initialize reply identifies it. agy does the same and is known by its command.
-    enablePostSettleContinuation: (initializeResult) =>
-      isAntigravityCli || isHermes(initializeResult),
-    deferFinalizeForBackgroundWork: (initializeResult) =>
-      isAntigravityCli || isHermes(initializeResult),
+    enablePostSettleContinuation: continuesLateOutput,
+    deferFinalizeForBackgroundWork: continuesLateOutput,
     ...(isDevin
       ? {
           clientCapabilitiesMeta: {

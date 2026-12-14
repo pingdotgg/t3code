@@ -1263,7 +1263,7 @@ function negotiatedCapabilities(
     },
     turns: {
       ...base.turns,
-      supportsActiveSteering: base.turns.supportsActiveSteering || supportsActiveSteering,
+      supportsActiveSteering,
     },
     tools: {
       ...base.tools,
@@ -3063,6 +3063,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         };
         let pendingStopCloseTurn: ActiveAcpTurn | null = null;
         let followsAgentWorkState = false;
+        let steersWithPrompt = false;
+        let activeSteering: AcpAdapterV2Flavor["steering"];
+        let refreshSteeringCapability: Effect.Effect<void> = Effect.void;
+        const supportsActiveSteering = () =>
+          flavor.capabilities.turns.supportsActiveSteering ||
+          steersWithPrompt ||
+          activeSteering !== undefined;
         let postSettleContinuationEnabled = false;
         let defersFinalizeForBackgroundWork = false;
         let agentWork: Extract<
@@ -3154,6 +3161,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const setActiveSessionSetup = Effect.fnUntraced(function* (
           setup: AcpSessionRuntime.AcpSessionRuntimeStartResult,
         ) {
+          steersWithPrompt = flavor.steersWithPrompt?.(setup.initializeResult) === true;
+          activeSteering =
+            flavor.steering?.supported?.(setup.initializeResult) === false
+              ? undefined
+              : flavor.steering;
           followsAgentWorkState =
             flavor.followAgentWorkState === true &&
             continuationRequests !== undefined &&
@@ -3171,6 +3183,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           agentRequests.clear();
           nativeChildren.clear();
           yield* Ref.set(activeSessionSetup, setup);
+          yield* refreshSteeringCapability;
           yield* resetPublishedCatalogKey;
         });
         const activeSelection = yield* Ref.make<ModelSelection | null>(null);
@@ -10707,17 +10720,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         yield* setActiveSessionSetup(started);
         rememberTerminalEnvironment(started.sessionId, yield* readMcpContext(input.threadId));
         yield* runtime.drainEvents;
-        const steersWithPrompt = flavor.steersWithPrompt?.(started.initializeResult) === true;
-        const steering =
-          flavor.steering?.supported?.(started.initializeResult) === false
-            ? undefined
-            : flavor.steering;
         const capabilities = negotiatedCapabilities(
           yield* readCapabilities,
           started,
           flavor.modelOptionArrivesLate === true,
           flavor.forkFromTurn?.supported(started.initializeResult) === true,
-          steersWithPrompt || steering !== undefined,
+          supportsActiveSteering(),
         );
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
         const canResumeSession =
@@ -11120,6 +11128,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           updatedAt: createdAt,
           lastError: null,
         };
+        refreshSteeringCapability = Effect.gen(function* () {
+          const supported = supportsActiveSteering();
+          if (providerSession.capabilities.turns.supportsActiveSteering === supported) return;
+          const updatedAt = yield* DateTime.now;
+          const { capabilities } = providerSession;
+          providerSession = {
+            ...providerSession,
+            capabilities: {
+              ...capabilities,
+              turns: { ...capabilities.turns, supportsActiveSteering: supported },
+            },
+            updatedAt,
+          };
+          yield* emitProviderEvent({ type: "provider_session.updated", driver, providerSession });
+        });
         // Config options can first offer a model after setup, e.g. when a
         // session/load response arrives after replay idle. Upgrade-only: a
         // later partial config update must not revoke the switch mid-session.
@@ -11634,11 +11657,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* options.testHooks?.onDeferredFinalizeScheduled?.(debounce) ?? Effect.void;
         });
 
-        const canDetachOpenPromptCommands =
-          flavor.postSettleCommandHold !== undefined && steersWithPrompt;
-        const ignoreDetachableCommand = canDetachOpenPromptCommands
-          ? isDetachableOpenPromptCommand
-          : undefined;
+        const detachableCommandFilter = () =>
+          flavor.postSettleCommandHold !== undefined && steersWithPrompt
+            ? isDetachableOpenPromptCommand
+            : undefined;
 
         const retireFinishedSilentPrompt = Effect.fn("AcpAdapterV2.retireFinishedSilentPrompt")(
           function* (
@@ -11667,6 +11689,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 if (yield* Deferred.isDone(context.promptWireSettled)) return "skipped" as const;
                 const checkPromptOutcome = context.inactivityOutcomeCheck;
                 if (checkPromptOutcome === undefined) return "skipped" as const;
+                const ignoreDetachableCommand = detachableCommandFilter();
                 yield* reconcileOutlivingSubagents(context);
                 if (!stillCurrent()) return "skipped" as const;
                 if (hasDeferredBackgroundWork(context, ignoreDetachableCommand)) {
@@ -11704,11 +11727,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 if (yield* promptInactivityPaused(context, ignoreDetachableCommand)) {
                   return "skipped" as const;
                 }
-                const detachableCommands = canDetachOpenPromptCommands
-                  ? [...context.tools.values()].filter(isDetachableOpenPromptCommand)
-                  : [];
+                const detachableCommands =
+                  ignoreDetachableCommand !== undefined
+                    ? [...context.tools.values()].filter(ignoreDetachableCommand)
+                    : [];
                 const hasPriorDetachedCommands =
-                  canDetachOpenPromptCommands &&
+                  ignoreDetachableCommand !== undefined &&
                   (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId));
                 if (detachableCommands.length > 0 || hasPriorDetachedCommands) {
                   context.unsettledReplyVerifyFiber = undefined;
@@ -11783,6 +11807,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return;
           }
           if (yield* Deferred.isDone(context.promptWireSettled)) return;
+          const ignoreDetachableCommand = detachableCommandFilter();
           if (hasDeferredBackgroundWork(context, ignoreDetachableCommand)) return;
           if (yield* promptInactivityPaused(context, ignoreDetachableCommand)) return;
           const verifyGeneration = context.unsettledReplyVerifyGeneration;
@@ -13722,6 +13747,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           steerTurn: Effect.fn("AcpAdapterV2.steerTurn")(
             function* (turnInput) {
               if (steersWithPrompt) return yield* steerWithPrompt(turnInput);
+              const steering = activeSteering;
               // A text-only steer leaves attachments to the orchestrator's restart.
               if (
                 steering === undefined ||
