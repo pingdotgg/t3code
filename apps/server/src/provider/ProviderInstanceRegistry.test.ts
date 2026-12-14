@@ -361,7 +361,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const readerSnapshot = yield* (yield* registry.getInstance(reader))!.snapshot.getSnapshot;
       const writerSnapshot = yield* (yield* registry.getInstance(writer))!.snapshot.getSnapshot;
       expect(readerSnapshot.investigatesCheckout).toBe(true);
-      expect(writerSnapshot.investigatesCheckout).toBeUndefined();
+      expect(writerSnapshot.investigatesCheckout).toBe(false);
     }).pipe(Effect.provide(layerTest)),
   );
 

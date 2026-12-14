@@ -94,7 +94,7 @@ const withLivePresentation = (
   const restamp = <S extends ServerProvider>(snapshot: S): S => {
     const next: { -readonly [K in keyof S]: S[K] } = {
       ...snapshot,
-      ...(instance.investigatesCheckout === true ? { investigatesCheckout: true } : {}),
+      investigatesCheckout: instance.investigatesCheckout === true,
     };
     for (const key of ["displayName", "accentColor"] as const) {
       const value = current[key];
