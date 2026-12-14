@@ -92,6 +92,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as EventStore from "./EventStore.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -3016,7 +3017,7 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
 });
 
 it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
-  it.effect("deleting a thread deletes nested and archived subagent threads", () =>
+  it.effect("archives and restores eligible descendants before deleting the nested threads", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -3024,6 +3025,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const parentId = ThreadId.make("runtime-delete-nested-parent");
       const childId = ThreadId.make("runtime-delete-nested-child");
       const grandchildId = ThreadId.make("runtime-delete-nested-grandchild");
+      const laterId = ThreadId.make("nested-later");
+      const limitedId = ThreadId.make("nested-limited");
+      const belowLimitId = ThreadId.make("nested-below-limit");
       const otherId = ThreadId.make("runtime-delete-nested-other");
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -3034,7 +3038,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         projectId: ProjectId.make("runtime-delete-nested-project"),
         title: "Parent",
         modelSelection,
-        runtimeMode: "full-access",
+        runtimeMode: "approval-required",
         interactionMode: "default",
         branch: null,
         worktreePath: null,
@@ -3049,6 +3053,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ...parent,
           id,
           creationSource: "provider" as const,
+          runtimeMode: id === limitedId ? ("full-access" as const) : parent.runtimeMode,
           archivedAt: archived ? now : null,
           lineage: {
             parentThreadId,
@@ -3061,10 +3066,34 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         events: [
           subagentOf(childId, parentId, true),
           subagentOf(grandchildId, childId, false),
+          subagentOf(laterId, parentId, false),
+          subagentOf(limitedId, parentId, false),
+          subagentOf(belowLimitId, limitedId, false),
           // A sibling's subagent in the same family stays.
           subagentOf(otherId, ThreadId.make("runtime-delete-nested-sibling"), false),
         ],
       });
+
+      const change = (type: "thread.archive" | "thread.unarchive", threadId: ThreadId) =>
+        orchestrator
+          .dispatch({ type, commandId: CommandId.make(`${type}:${threadId}`), threadId })
+          .pipe(Effect.provideService(DispatchModeLimit, parent));
+      const archivedAt = (threadId: ThreadId) =>
+        orchestrator.getThreadProjection(threadId).pipe(Effect.map((p) => p.thread.archivedAt));
+      yield* change("thread.archive", parentId);
+      assert.isNotNull(yield* archivedAt(grandchildId));
+      assert.isNotNull(yield* archivedAt(laterId));
+      assert.isNull(yield* archivedAt(limitedId));
+      assert.isNull(yield* archivedAt(belowLimitId));
+      assert.isNull(yield* archivedAt(otherId));
+
+      // Same clock tick as the parent. Only the grandchild still belongs to its archive.
+      yield* change("thread.unarchive", laterId);
+      yield* change("thread.archive", laterId);
+      yield* change("thread.unarchive", parentId);
+      assert.isNull(yield* archivedAt(grandchildId));
+      assert.isNotNull(yield* archivedAt(childId));
+      assert.isNotNull(yield* archivedAt(laterId));
 
       yield* orchestrator.dispatch({
         type: "thread.delete",

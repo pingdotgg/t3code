@@ -2166,27 +2166,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   /**
-   * Deleting a thread also takes its side chats and the subagents working for it, nested ones too.
+   * Archive, restore and delete lock the same family. Each action decides which members follow.
    * Found by lineage, not the parent's subagent records, which a provider can report after the
    * child. Parents come before their children.
    */
-  const liveDeletionCascadeIds = Effect.fn("Orchestrator.liveDeletionCascadeIds")(function* (
-    threadId: ThreadId,
-  ) {
+  const liveCascadeIds = Effect.fn("Orchestrator.liveCascadeIds")(function* (threadId: ThreadId) {
     const sideChatIds = yield* liveSideChatIds(threadId);
     const nested = yield* projectionStore
       .listLiveNestedThreads(threadId)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    const children = Map.groupBy(nested, (child) => child.parentThreadId);
     const visited = new Set([threadId, ...sideChatIds]);
-    const queue = [threadId, ...sideChatIds];
-    for (let index = 0; index < queue.length; index += 1) {
-      for (const child of nested) {
-        if (child.parentThreadId !== queue[index] || visited.has(child.threadId)) continue;
+    for (const id of visited) {
+      for (const child of children.get(id) ?? []) {
         visited.add(child.threadId);
-        queue.push(child.threadId);
       }
     }
-    return queue.slice(1);
+    return Array.from(visited).slice(1);
   });
 
   const getProjectionWithPendingEvents =
@@ -4875,17 +4871,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-    origin: "direct" | "side-chat" | "auto-settle" = "direct",
+    origin:
+      | "direct"
+      | "auto-settle"
+      | { thread: OrchestrationV2AppThread; owner: ThreadId; attached: boolean } = "direct",
   ) {
-    const thread = yield* projectionStore.getThread(command.threadId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new OrchestratorProjectionError({
-            threadId: command.threadId,
-            cause,
-          }),
-      ),
-    );
+    const thread =
+      typeof origin === "object"
+        ? origin.thread
+        : yield* projectionStore.getThread(command.threadId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorProjectionError({
+                  threadId: command.threadId,
+                  cause,
+                }),
+            ),
+          );
     if (thread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -5009,8 +5011,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is already archived.`,
       });
     }
+    // Only idle subagents follow their parent. Never cancel their work or erase terminal
+    // history as a side effect of archiving another thread.
+    const idleSubagent =
+      typeof origin === "object" && thread.lineage.relationshipToParent === "subagent";
     const archive =
-      command.type === "thread.archive"
+      command.type === "thread.archive" && !idleSubagent
         ? yield* loadProjectionForCommand(
             command,
             ["runs", "attempts", "nodes", "runtimeRequests", "subagents", "turnItems"],
@@ -5024,7 +5030,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )
         : undefined;
     if (archive && hasRunningDelegatedTasks(archive.subagents)) {
-      if (origin === "side-chat") return;
+      if (typeof origin === "object") return "busy" as const;
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -5292,7 +5298,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.runtime-mode.set" ||
       command.type === "thread.model-selection.set" ||
       command.type === "provider.switch" ||
-      command.type === "thread.archive" ||
+      (command.type === "thread.archive" && (!idleSubagent || origin.attached)) ||
       command.type === "thread.settle" ||
       workspaceSessionsDetach;
     const providerContext = needsProviderState
@@ -5361,7 +5367,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         session.status !== "error",
     );
     if (
-      command.type !== "thread.archive" &&
+      (command.type !== "thread.archive" || idleSubagent) &&
       command.type !== "thread.settle" &&
       liveSessions.length > 0
     ) {
@@ -5390,6 +5396,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(mapDispatchError(command));
       for (const session of liveSessions) {
         if (yield* sessionHasBackgroundWork(session, providerThreads)) {
+          if (idleSubagent) return "busy" as const;
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
@@ -5566,13 +5573,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             archivedAt: now,
+            archivedByThreadId: typeof origin === "object" ? origin.owner : thread.id,
             titleRegeneration: null,
             guestShare: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
           };
         case "thread.unarchive":
-          return { ...thread, archivedAt: null, updatedAt: now };
+          return { ...thread, archivedAt: null, archivedByThreadId: undefined, updatedAt: now };
         case "thread.settle": {
           const wasPinned = thread.pinnedAt != null;
           const alreadySettled =
@@ -6487,7 +6495,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
     }
-    if (command.type === "thread.archive" || command.type === "thread.settle") {
+    if (archive || command.type === "thread.settle") {
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
     }
 
@@ -6560,7 +6568,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
-    if (command.type === "thread.archive") {
+    if (archive) {
       yield* Ref.update(effects, (existing) => [
         ...existing,
         {
@@ -18066,30 +18074,64 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       case "thread.archive":
       case "thread.unarchive": {
-        const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
         yield* dispatchThreadMutation(command, events, effects);
-        // Unarchive restores the side chats this parent's archive took, not ones archived before it.
-        for (const threadId of cascadeIds) {
-          const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
+        if (cascadeIds.length === 0) break;
+        const parent = yield* projectionStore
+          .getThread(command.threadId)
+          .pipe(mapDispatchError(command));
+        const limit = narrowToCeiling(yield* DispatchModeLimit, runtimeModeCeiling);
+        const candidates = yield* projectionStore
+          .getArchiveCandidates(cascadeIds, command.type)
+          .pipe(mapDispatchError(command));
+        // The closest ancestor taking part owns each change. Pass through an independent
+        // subagent archive without claiming it. Skipped branches have no entry.
+        const owners = new Map([[parent.id, parent.id]]);
+        for (const { thread: child, busy, attached } of candidates) {
+          if (child.lineage.parentThreadId === null) continue;
+          const threadId = child.id;
+          const owner = owners.get(child.lineage.parentThreadId);
+          if (owner === undefined || (limit && exceededDispatchModeLimit(limit, child))) continue;
+          const sideChat = child.lineage.sideChat === true;
+          const sameProject = child.projectId === parent.projectId;
+          if (!sideChat && !sameProject) continue;
+          if (
+            !sideChat &&
+            command.type === "thread.archive" &&
+            (busy || child.guestShare != null || child.limitRecovery?.autoResume)
+          )
+            continue;
+
+          // Older versions archived side chats inline with no ownership marker.
           const follows =
+            child.archivedByThreadId === owner ||
+            (sideChat &&
+              parent.archivedByThreadId === undefined &&
+              child.archivedByThreadId === undefined &&
+              parent.archivedAt !== null &&
+              child.archivedAt !== null &&
+              DateTime.toEpochMillis(child.archivedAt) >=
+                DateTime.toEpochMillis(parent.archivedAt));
+          if (
             command.type === "thread.archive"
-              ? sideChatArchivedAt === null
-              : sideChatArchivedAt !== null &&
-                parentArchivedAt !== null &&
-                DateTime.toEpochMillis(sideChatArchivedAt) >=
-                  DateTime.toEpochMillis(parentArchivedAt);
-          if (!follows) continue;
-          yield* dispatchThreadMutation(
+              ? child.archivedAt !== null
+              : child.archivedAt === null || !follows
+          ) {
+            if (!sideChat) owners.set(threadId, follows ? threadId : owner);
+            continue;
+          }
+          const result = yield* dispatchThreadMutation(
             {
               ...command,
-              commandId: CommandId.make(`${command.commandId}:side-chat:${threadId}`),
+              commandId: CommandId.make(
+                `${command.commandId}:${sideChat ? "side-chat" : "subagent"}:${threadId}`,
+              ),
               threadId,
             },
             events,
             effects,
-            // A busy side chat stays active without blocking its parent's archive.
-            "side-chat",
+            { thread: child, owner, attached },
           );
+          if (result !== "busy" && sameProject) owners.set(threadId, threadId);
         }
         break;
       }
@@ -18520,8 +18562,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   /**
-   * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
-   * subagents for a delete, side chats for an archive or unarchive.
+   * `cascadeIds` are locked side chats and subagents, ancestors first.
    */
   const dispatchCommandWithReceipt = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
     command: DispatchCommand,
@@ -18933,10 +18974,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       const cascade = threadDispatch.withLock(
         command.threadId,
-        (command.type === "thread.delete"
-          ? liveDeletionCascadeIds(command.threadId)
-          : liveSideChatIds(command.threadId)
-        ).pipe(
+        liveCascadeIds(command.threadId).pipe(
           Effect.flatMap((cascadeIds) =>
             // reduceRight takes the first id's lock first, so ancestors lock before descendants.
             cascadeIds.reduceRight(

@@ -745,6 +745,13 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<{ readonly threadId: ThreadId; readonly parentThreadId: ThreadId }>,
     ProjectionStoreV2Error
   >;
+  readonly getArchiveCandidates: (
+    threadIds: ReadonlyArray<ThreadId>,
+    action: "thread.archive" | "thread.unarchive",
+  ) => Effect.Effect<
+    ReadonlyArray<{ thread: OrchestrationV2AppThread; busy: boolean; attached: boolean }>,
+    ProjectionStoreV2Error
+  >;
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -12040,6 +12047,45 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ELSE 0 END
     `;
 
+    // Read the locked family in ancestor order. A native task can be live without a run,
+    // and either side of a delegation can report work before the other.
+    const getArchiveCandidates = Effect.fn("ProjectionStore.getArchiveCandidates")(function* (
+      threadIds: ReadonlyArray<ThreadId>,
+      action: "thread.archive" | "thread.unarchive",
+    ) {
+      const rows = yield* sql<PayloadRow & { busy: number; attached: number }>`
+          SELECT t.payload_json,
+            ${
+              action === "thread.archive"
+                ? sql`
+              (${mayBeLiveSql}
+                OR EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_subagents task
+                  WHERE (task.thread_id = t.thread_id OR task.child_thread_id = t.thread_id)
+                    AND task.status IN ('pending', 'running', 'waiting')
+                )
+              ) AS busy,
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_provider_session_bindings binding
+                WHERE binding.thread_id = t.thread_id
+              ) AS attached
+            `
+                : sql`0 AS busy, 0 AS attached`
+            }
+          FROM json_each(${encodeIdList(threadIds)}) ids
+          CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = ids.value
+          WHERE t.deleted_at IS NULL
+          ORDER BY ids.key
+        `;
+      return yield* Effect.forEach(rows, (row) =>
+        Effect.map(decodeThreadPayload(row.payload_json), (thread) => ({
+          thread,
+          busy: row.busy === 1,
+          attached: row.attached === 1,
+        })),
+      );
+    }, Effect.mapError(shellSnapshotReadError));
+
     const getAgentAwarenessSnapshot = Effect.fn("ProjectionStore.getAgentAwarenessSnapshot")(
       function* (
         threadId?: ThreadId,
@@ -12545,6 +12591,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
+      getArchiveCandidates: readOnReader(getArchiveCandidates),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),

@@ -81,7 +81,7 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web, deskt
 | **Snooze**  | Defer until later    | Hides until wake time (thread keeps working in the background). Wakes early on approvals, questions, errors, or new messages.                  |
 | **Archive** | Out of the way       | Leaves sidebar and search; lives in **Settings → Archive**. Refuses new messages (including from agents and scheduled tasks) until unarchived. |
 
-Archiving or deleting a thread also affects its subagents, including nested ones and those in side chats that follow the parent. Forks stay independent. The action skips subagents you moved to another project and any subagents under a moved subagent or side chat. Restoring the parent brings back only the subagents archived with it. Subagents you archived separately stay archived.
+Archiving a thread also archives its idle subagents, including nested ones and those in side chats that follow the parent. Forks stay independent. The action skips busy subagents, subagents in another project and their descendants. Restoring the parent brings back only the subagents archived with it. Subagents you archived separately stay archived.
 
 > Tip: If a scheduled task targets a thread, settle it instead of archiving—archiving causes scheduled runs to fail.
 
