@@ -112,9 +112,10 @@ interface TextTree {
 }
 
 // Any character or line-boundary pattern that could trigger CommonMark, GFM autolinks/tables,
-// file-path autolinking, HTML/entities, Codex directives, insights, or line-whitespace trimming.
+// file-path autolinking, HTML/entities, Codex directives, insights, skill mentions (`\p{Sc}`),
+// or line-whitespace trimming.
 const PLAIN_TEXT_DISQUALIFIER =
-  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|!@★]|(?:^|\n)(?: |[#>=+-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/i;
+  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|!@★\p{Sc}]|(?:^|\n)(?: |[#>=+-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
 
 function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean): string[] | null {
   if (PLAIN_TEXT_DISQUALIFIER.test(markdown)) return null;
@@ -159,10 +160,8 @@ function markdownThreadFindText(
     theme: "dark" | "light" | undefined;
   },
 ): string[] {
-  if (skills.length === 0) {
-    const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
-    if (fast !== null) return fast;
-  }
+  const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
+  if (fast !== null) return fast;
   const processor = userMessage
     ? userProcessor
     : lineBreaks
