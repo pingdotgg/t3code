@@ -538,6 +538,7 @@ export const ProjectFileFailure = Schema.Literals([
   "binary_file",
   "content_changed",
   "checkout_changed",
+  "checkout_busy",
   "operation_failed",
 ]);
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;
@@ -731,11 +732,13 @@ export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileEr
       ...props,
       message:
         decodedProjectErrorMessage(props) ??
-        (props.failure === "checkout_changed"
-          ? "The checkout changed or could not be verified. No copy was created."
-          : props.failure === "content_changed"
-            ? `File '${props.relativePath}' changed. Review the current file before saving.`
-            : `Failed to write workspace file '${props.relativePath}' in '${props.cwd}'.`),
+        (props.failure === "checkout_busy"
+          ? "Could not confirm that the file is idle. Try again or save a copy."
+          : props.failure === "checkout_changed"
+            ? "The checkout changed or could not be verified. No copy was created."
+            : props.failure === "content_changed"
+              ? `File '${props.relativePath}' changed. Review the current file before saving.`
+              : `Failed to write workspace file '${props.relativePath}' in '${props.cwd}'.`),
     } as any);
   }
 }

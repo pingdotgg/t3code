@@ -44,7 +44,7 @@ import {
   isFileExchangeUnsupported,
 } from "./fileExchange.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
-import { withGitCheckoutLease, withWorkspaceLease } from "./workspaceLease.ts";
+import { tryReserveCheckout, withGitCheckoutLease, withWorkspaceLease } from "./workspaceLease.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 
@@ -140,7 +140,19 @@ export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileC
   }
 }
 
+export class WorkspaceFileBusyError extends Schema.TaggedError<WorkspaceFileBusyError>()(
+  "WorkspaceFileBusyError",
+  { resolvedPath: Schema.String },
+) {
+  override get message(): string {
+    return "Could not confirm that the file is idle. Try again or save a copy.";
+  }
+}
+
+type FileWriteGuard = (resolvedPath: string) => Effect.Effect<boolean>;
+
 export const WorkspaceFileSystemError = Schema.Union([
+  WorkspaceFileBusyError,
   WorkspaceFileSystemOperationError,
   WorkspaceFilePathEscapeError,
   WorkspacePathNotFileError,
@@ -171,6 +183,7 @@ export class WorkspaceFileSystem extends Context.Service<
     /** Writes inside a known workspace only. */
     readonly writeFile: (
       input: ProjectWriteFileInput,
+      canReplace?: FileWriteGuard,
     ) => Effect.Effect<
       ProjectWriteFileResult,
       | WorkspaceFileSystemError
@@ -1233,6 +1246,7 @@ export const make = Effect.gen(function* () {
   const writeResolved = Effect.fn("WorkspaceFileSystem.writeResolved")(function* (
     input: ProjectWriteFileInput,
     realTargetPath: string,
+    canReplace: FileWriteGuard | undefined,
   ) {
     const writeError = (cause: unknown) =>
       new WorkspaceFileSystemOperationError({
@@ -1249,8 +1263,24 @@ export const make = Effect.gen(function* () {
         checkCheckout?: () => Promise<boolean>,
       ) => Effect.Effect<boolean | undefined, WorkspaceFileSystemOperationError>,
     ) {
+      // Run the last activity check after the file and checkout leases. The
+      // reservation keeps a new turn from starting until native I/O finishes.
+      const commit = (current?: () => Promise<boolean>) =>
+        input.exchange && canReplace
+          ? Effect.scoped(
+              Effect.gen(function* () {
+                if (
+                  !(yield* tryReserveCheckout(path, realTargetPath)) ||
+                  !(yield* canReplace(realTargetPath))
+                ) {
+                  return yield* new WorkspaceFileBusyError({ resolvedPath: realTargetPath });
+                }
+                return yield* write(current);
+              }),
+            )
+          : write(current);
       const expected = input.exchange?.checkout ?? input.create?.checkout;
-      if (!expected) return yield* write();
+      if (!expected) return yield* commit();
       const tree = yield* Effect.tryPromise({
         try: () => fileWorktree(realTargetPath),
         catch: writeError,
@@ -1267,7 +1297,7 @@ export const make = Effect.gen(function* () {
             : expected.repository !== actual.repository || expected.branch !== actual.branch
         )
           return;
-        return yield* write(checkout.current);
+        return yield* commit(checkout.current);
       });
       return yield* tree ? withGitCheckoutLease(tree.root, guarded) : guarded;
     });
@@ -1378,11 +1408,14 @@ export const make = Effect.gen(function* () {
 
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
-  )(function* (input) {
+  )(function* (input, canReplace) {
     const target = yield* resolveWriteTarget(input, input.create !== undefined);
     // Keep creation and subsequent saves in order, including through symlinks.
     // External editors do not take either lease.
-    yield* withWorkspaceLease(target.realTargetPath, writeResolved(input, target.realTargetPath));
+    yield* withWorkspaceLease(
+      target.realTargetPath,
+      writeResolved(input, target.realTargetPath, canReplace),
+    );
     return { relativePath: target.relativePath };
   });
 

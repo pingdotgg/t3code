@@ -21,6 +21,7 @@ import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import * as Exchange from "./fileExchange.ts";
+import { withTurnStartReservation } from "./workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { vi } from "vite-plus/test";
@@ -786,11 +787,12 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             throw new Error("Expected the nested checkout");
           expect(checkout.branch).toBe("work");
           const { contents, expectedContentSha256 } = conditionalSave;
-          const save = files.writeFile({
+          const edit = {
             cwd,
             relativePath,
             exchange: { checkout, update: { contents, expectedContentSha256 } },
-          });
+          };
+          const save = files.writeFile(edit, () => Effect.succeed(true));
           const copy = files.writeFile({
             cwd,
             relativePath: "nested/copy",
@@ -806,6 +808,13 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect((yield* save.pipe(Effect.flip))._tag).toBe("WorkspaceFileChangedError");
           expect(yield* fs.readFileString(`${cwd}/${relativePath}`)).toBe("original");
           yield* git("-C", "nested", "switch", "work");
+          const starting = yield* withTurnStartReservation(fs, yield* Path.Path, cwd, save).pipe(
+            Effect.flip,
+          );
+          expect(starting._tag).toBe("WorkspaceFileBusyError");
+          const busy = yield* files.writeFile(edit, () => Effect.succeed(false)).pipe(Effect.flip);
+          expect(busy._tag).toBe("WorkspaceFileBusyError");
+          expect(yield* fs.readFileString(`${cwd}/${relativePath}`)).toBe("original");
           yield* copy;
           expect(yield* fs.readFileString(`${cwd}/nested/copy`)).toBe(contents);
           yield* save;

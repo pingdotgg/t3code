@@ -277,7 +277,7 @@ import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
-import { makeCheckoutGuard } from "./git/sharedCheckoutGuard.ts";
+import { makeCheckoutGuard, makeFileWriteGuard } from "./git/sharedCheckoutGuard.ts";
 import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
@@ -1197,6 +1197,8 @@ function projectFileFailureContext(
       return { failure: "path_not_file", resolvedPath: error.resolvedPath };
     case "WorkspaceBinaryFileError":
       return { failure: "binary_file", resolvedPath: error.resolvedPath };
+    case "WorkspaceFileBusyError":
+      return { failure: "checkout_busy", resolvedPath: error.resolvedPath };
     case "WorkspaceFileChangedError":
       return {
         failure: error.checkoutChanged ? "checkout_changed" : "content_changed",
@@ -2579,6 +2581,7 @@ export const layerWsRpc = (
       });
 
       const checkCheckout = yield* makeCheckoutGuard(threadManagement.getShellSnapshot);
+      const canReplaceFile = yield* makeFileWriteGuard(threadManagement.getShellSnapshot);
 
       const refreshGitStatus = (cwd: string) =>
         vcsStatusBroadcaster
@@ -4062,7 +4065,7 @@ export const layerWsRpc = (
             ),
           ),
         [WS_METHODS.projectsWriteFile]: (input) =>
-          workspaceFileSystem.writeFile(input).pipe(
+          workspaceFileSystem.writeFile(input, canReplaceFile).pipe(
             Effect.tap(() => vcsStatusBroadcaster.refreshAfterWrite(input.cwd)),
             Effect.mapError(
               (cause) =>

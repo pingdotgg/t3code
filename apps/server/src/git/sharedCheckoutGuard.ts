@@ -78,6 +78,42 @@ type GetShellSnapshot = (
   ProjectionStoreV2Error | OrchestratorV2Error
 >;
 
+// A replacement affects one file, including in a plain folder. A branch change
+// affects the whole checkout, even a sibling of the running agent's folder.
+export const makeFileWriteGuard = Effect.fn("sharedCheckoutGuard.makeFileWriteGuard")(function* (
+  read: GetShellSnapshot,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const projects = yield* ProjectService.ProjectService;
+  return Effect.fn("sharedCheckoutGuard.canReplaceFile")(
+    function* (target: string) {
+      const shell = yield* read({ withUnfinishedWork: true });
+      const roots = new Set<string>();
+      const projectIds = new Set<ProjectId>();
+      for (const thread of [...shell.threads, ...shell.archivedThreads]) {
+        if (!usesCheckout(thread)) continue;
+        if (thread.worktreePath === null) projectIds.add(thread.projectId);
+        else roots.add(thread.worktreePath);
+      }
+      if (projectIds.size > 0) {
+        for (const project of (yield* projects.snapshot).projects) {
+          if (!projectIds.delete(project.id)) continue;
+          roots.add(project.workspaceRoot);
+          for (const folder of project.trackedFolders ?? []) roots.add(folder.path);
+        }
+        if (projectIds.size > 0) return false;
+      }
+      for (const root of roots) {
+        if (isStrictlyInside(target, root)) return false;
+        const physical = yield* fs.realPath(root).pipe(Effect.orElseSucceed(() => root));
+        if (isStrictlyInside(target, physical)) return false;
+      }
+      return true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+});
+
 // Auto-pull also runs below the orchestration runtime, with direct access to the same snapshots.
 export const makeCheckoutGuard = Effect.fn("sharedCheckoutGuard.make")(function* (
   read: GetShellSnapshot,

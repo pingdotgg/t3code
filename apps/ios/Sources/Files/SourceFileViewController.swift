@@ -2474,6 +2474,13 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             operation = .idle
             if expected != nil { cleanupBlocked(nil) }
             else if let edit { reviewDamage(damage, draft: edit) }
+        } catch let error as RPCError where error.detail["failure"] == "checkout_busy" {
+            operation = .idle
+            updateControls()
+            if let edit {
+                offerCopies(edit, from: self, damage: repair,
+                            reason: String(localized: "Couldn’t confirm the checkout is idle. Try again or save a copy."))
+            }
         } catch let error as RPCError where error.detail["operation"] == "exchange-file" {
             exchangeUnavailable = true
             operation = .idle
