@@ -38,10 +38,36 @@ export function goalOfItem(
   return product && goal && { goal, product };
 }
 
-export const amount = (measure: NumberMeasure, value: number) => `${value}${measure.unit}`;
+const written = (value: number) => value.toLocaleString("en", { maximumFractionDigits: 6 });
+
+export const amount = (measure: NumberMeasure, value: number) => `${written(value)}${measure.unit}`;
+
+/** A unit short enough to stand behind every number: "%", " s". */
+export const hasShortUnit = ({ unit }: NumberMeasure) => unit.length <= 3;
 
 export const targetOf = (measure: NumberMeasure) =>
   `${measure.good} ${amount(measure, measure.target)}`;
+
+export interface TargetStep {
+  /** When it began to count. */
+  readonly hoursAgo: number;
+  readonly value: number;
+}
+
+/** The targets that counted in the last `start` hours, oldest first. */
+export function targetSteps({ events }: Goal, { target }: NumberMeasure, start: number) {
+  const steps: TargetStep[] = [];
+  let value = target;
+  for (const event of events.toSorted((left, right) => left.hoursAgo - right.hoursAgo)) {
+    if (!event.target || event.hoursAgo >= start) continue;
+    steps.unshift({ hoursAgo: event.hoursAgo, value });
+    const was = Number(/-?\d[\d,]*(\.\d+)?/.exec(event.target.was)?.[0].replaceAll(",", ""));
+    // Without the number before it, the line starts at the change.
+    if (Number.isNaN(was)) return steps;
+    value = was;
+  }
+  return [{ hoursAgo: start, value }, ...steps];
+}
 
 export const meets = (measure: NumberMeasure, value: number) =>
   measure.good === "under" ? value < measure.target : value > measure.target;
@@ -76,25 +102,44 @@ export function statusOf({ measure }: Goal): GoalStatus {
   }
 }
 
-/** "Now 1.4 s, target under 1 s". */
-export const nowAndTarget = (measure: NumberMeasure) =>
-  `Now ${amount(measure, latest(measure).value)}, target ${targetOf(measure)}`;
+/** Hours as an age that stays exact for the first two weeks. */
+export function ago(hours: number) {
+  return hours < 14 * 24 ? timeAgo(hours) : `${Math.round(hours / (7 * 24))} weeks ago`;
+}
 
 /** Which way it went since the reading closest to a month before the last one. */
-export function sinceLastMonth(measure: NumberMeasure): string | null {
+export function sinceLastMonth(measure: NumberMeasure) {
   const now = latest(measure);
-  const distance = (hoursAgo: number) => Math.abs(hoursAgo - now.hoursAgo - MONTH);
+  const age = (reading: { readonly hoursAgo: number }) => reading.hoursAgo - now.hoursAgo;
   const then = measure.readings.reduce((best, reading) =>
-    distance(reading.hoursAgo) < distance(best.hoursAgo) ? reading : best,
+    Math.abs(age(reading) - MONTH) < Math.abs(age(best) - MONTH) ? reading : best,
   );
   if (then === now) return null;
-  if (then.value === now.value) return "The same as a month ago";
+  const when = Math.abs(age(then) - MONTH) <= 5 * 24 ? "a month ago" : ago(age(then));
+  if (then.value === now.value) return { way: "same", when, value: then.value } as const;
   const better = measure.good === "under" ? now.value < then.value : now.value > then.value;
-  return `${better ? "Better" : "Worse"} than a month ago, when it was ${amount(measure, then.value)}`;
+  return { way: better ? "better" : "worse", when, value: then.value } as const;
+}
+
+/** How it goes and which way, such as "Off track" with ", but better than a month ago". */
+export function headlineOf(goal: Goal) {
+  const status = statusOf(goal);
+  const since = goal.measure.kind === "number" ? sinceLastMonth(goal.measure) : null;
+  if (!since) return { status, trend: "" };
+  if (since.way === "same") return { status, trend: `, the same as ${since.when}` };
+  const agrees = (status === "on-track") === (since.way === "better");
+  return { status, trend: `, ${agrees ? "and" : "but"} ${since.way} than ${since.when}` };
 }
 
 export const measuredWhen = (measure: NumberMeasure) =>
   `Measured ${timeAgo(latest(measure).hoursAgo)}, ${measure.source}`;
+
+export const dateOf = (hoursAgo: number) =>
+  new Date(Date.now() - hoursAgo * 3_600_000).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
 
 /** When finished work reached the main branch. */
 const landedHoursAgo = ({ record, hoursAgo }: WorkRowView) =>
@@ -105,19 +150,38 @@ const landedHoursAgo = ({ record, hoursAgo }: WorkRowView) =>
 export interface FinishedWork {
   readonly row: WorkRowView;
   readonly landed: number;
-  /** Ties the mark in the chart to the line in the list. */
-  readonly number: number;
+  /** Ties the mark in the chart to the line in the list. Older work is not in the chart. */
+  readonly number: number | null;
 }
+
+/** A line needs two readings. */
+export const hasChart = (measure: GoalMeasure): measure is NumberMeasure =>
+  measure.kind === "number" && measure.readings.length > 1;
 
 /** The work of these Projects that points to a Goal, open and finished. */
 export function workTowards(goal: Goal, projects: ReadonlyArray<ProjectEntry>) {
   const rows = workOf(projects).allRows.filter((row) => row.record.goal === goal.key);
-  const finished: ReadonlyArray<FinishedWork> = rows
+  const finished = rows
     .filter((row) => !isOpenWork(row) && row.state !== "rejected")
     .map((row) => ({ row, landed: landedHoursAgo(row) }))
-    .toSorted((left, right) => right.landed - left.landed)
-    .map((entry, index) => ({ ...entry, number: index + 1 }));
-  return { open: rows.filter(isOpenWork), finished: finished.toReversed() };
+    .toSorted((left, right) => right.landed - left.landed);
+  const start = hasChart(goal.measure) ? goal.measure.readings[0]!.hoursAgo : -1;
+  const older = finished.filter((work) => work.landed > start).length;
+  return {
+    /** What is being built comes first. */
+    open: rows
+      .filter(isOpenWork)
+      .toSorted(
+        (left, right) =>
+          Number(right.state === "in_progress") - Number(left.state === "in_progress"),
+      ),
+    finished: finished
+      .map((work, index): FinishedWork => ({
+        ...work,
+        number: index < older ? null : index - older + 1,
+      }))
+      .toReversed(),
+  };
 }
 
 /** A Goal's work in the order it lists it, for the arrows of an opened item. */
@@ -127,62 +191,54 @@ export function goalRows({ goal, product }: GoalView, { project }: WorkScope) {
 }
 
 /** What was measured before and after work landed. It says nothing about the cause. */
-export function changeAfter(measure: GoalMeasure, landed: number): string | null {
-  if (measure.kind !== "number") return null;
+export function changeAfter(measure: NumberMeasure, landed: number): string {
   const before = measure.readings.findLast((reading) => reading.hoursAgo > landed);
   const after = measure.readings.find((reading) => reading.hoursAgo <= landed);
+  const show = (value: number) => (hasShortUnit(measure) ? amount(measure, value) : written(value));
   if (!after) return "Not measured since";
-  if (!before) return `${amount(measure, after.value)} after it`;
+  if (!before) return `${show(after.value)} after`;
   return before.value === after.value
-    ? `${amount(measure, after.value)} before and after`
-    : `${amount(measure, before.value)} before, ${amount(measure, after.value)} after`;
+    ? `${show(after.value)} before and after`
+    : `${show(before.value)} before, ${show(after.value)} after`;
 }
 
-export type GoalAction = "new-story" | "set-measure" | "check" | "bring-back";
+/** Who is building an item, where somebody is. */
+export const builderOf = ({ state, record }: WorkRowView) =>
+  state === "in_progress"
+    ? record.events?.find((event) => event.kind === "started")?.by
+    : undefined;
+
+/** What the Goal's other Projects do for it: only an item being built is being worked on. */
+export function elsewhere({ goal, product }: GoalView, { project }: Pick<WorkScope, "project">) {
+  if (!project) return [];
+  return product.projects
+    .filter((entry) => entry.slug !== project.slug)
+    .flatMap((entry) => {
+      const { open } = workTowards(goal, [entry]);
+      const building = open.filter((row) => row.state === "in_progress");
+      if (building.length > 0)
+        return [`${entry.name} is working on ${listed(building.map(itemName))}.`];
+      const ready = open.filter((row) => row.state === "accepted");
+      if (ready.length > 0) return [`${entry.name} has ${listed(ready.map(itemName))} ready.`];
+      return open.length > 0 ? [`${entry.name} has ${listed(open.map(itemName))} proposed.`] : [];
+    });
+}
+
+export type GoalAction = "new-story" | "set-measure" | "check";
 
 /** What a Goal needs from the person now, or null when it needs nothing. */
-export function goalNextStep(
-  { goal, product }: GoalView,
+export function goalNeeds(
+  entry: GoalView,
   open: ReadonlyArray<WorkRowView>,
   scope: Pick<WorkScope, "project">,
-): { readonly sentence: string; readonly action: GoalAction | null } | null {
-  if (goal.retired) {
-    const retired = goal.events.find((event) => event.kind === "retired");
-    return {
-      sentence: retired
-        ? `Retired ${timeAgo(retired.hoursAgo)} by ${retired.by}${retired.words ? `: ${retired.words}` : ""}`
-        : "Retired",
-      action: "bring-back",
-    };
-  }
-  if (goal.measure.kind === "missing")
-    return { sentence: goal.measure.needs, action: "set-measure" };
-  if (goal.measure.kind === "by-hand") {
-    const check = goal.measure.checks[0]!;
-    return {
-      sentence: `Last checked ${timeAgo(check.hoursAgo)}: ${check.good ? "good" : "not good"}`,
-      action: "check",
-    };
-  }
-  if (statusOf(goal) === "on-track") return null;
-  if (open.length === 0) {
-    const elsewhere = product.projects
-      .filter((project) => workTowards(goal, [project]).open.length > 0)
-      .map((project) => project.name);
-    return {
-      sentence:
-        elsewhere.length > 0 && scope.project
-          ? `Nobody in ${scope.project.name} is working on this. ${listed(elsewhere)} ${elsewhere.length === 1 ? "is" : "are"}.`
-          : "Nobody is working on this",
-      action: "new-story",
-    };
-  }
-  const building = open.filter((row) => row.state === "in_progress").map(itemName);
-  return {
-    sentence:
-      building.length > 0
-        ? `${listed(building)} ${building.length === 1 ? "is" : "are"} being built`
-        : `${listed(open.map(itemName))} ${open.length === 1 ? "is" : "are"} open, and nothing is being built now`,
-    action: null,
-  };
+): { readonly sentence: string; readonly action: GoalAction } | null {
+  const { goal } = entry;
+  if (goal.retired) return null;
+  const { measure } = goal;
+  if (measure.kind === "missing") return { sentence: measure.needs, action: "set-measure" };
+  if (measure.kind === "by-hand" && measure.checks[0]!.hoursAgo > MONTH)
+    return { sentence: "Nobody has checked this for a month", action: "check" };
+  if (statusOf(goal) !== "on-track" && open.length === 0 && elsewhere(entry, scope).length === 0)
+    return { sentence: "Nobody is working on this", action: "new-story" };
+  return null;
 }
