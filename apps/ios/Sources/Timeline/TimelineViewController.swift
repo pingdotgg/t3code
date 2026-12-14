@@ -536,6 +536,11 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
                   let prompt = items[(changedRun ? previousCount - 1 : previousCount)...].last(where: {
                       $0.kind == .user && $0.runId == activeRun && $0.steer == nil
                   }) {
+            // The keyboard can still be animating the old bottom offset. Adding
+            // that translation to the new one puts the question above the screen.
+            if !list.isTracking && !list.isDecelerating {
+                list.layer.removeAnimation(forKey: "bounds.origin")
+            }
             question = .item(prompt.id)
         }
         let answersChanged = filter.mode == .zen && (changedRun ||
