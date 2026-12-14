@@ -155,45 +155,57 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       (!composerHasAttachments &&
         !draftThread?.promotedTo &&
         environmentById.get(balancedId)?.connection.phase !== "connected"));
-  const loadBalancingCandidates = automaticEnvironment
-    ? logicalProjectEnvironments
-        .filter((candidate) => {
-          const environment = environmentById.get(candidate.environmentId);
-          return (
-            environment?.connection.phase === "connected" &&
-            (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
-            readsEveryThread(
-              candidate.environmentId,
-              referencedThreadContexts,
-              linkedEnvironments,
-            ) &&
-            providersByEnvironment
-              .get(candidate.environmentId)
-              ?.some(
-                (provider) =>
-                  (activeProviderInstanceId === null ||
-                    provider.instanceId === activeProviderInstanceId) &&
-                  provider.driver === selectedProvider &&
-                  (environment.serverConfig?.settings
-                    ? resolveProjectProviderInstanceEnabled(
-                        environment.serverConfig.settings,
-                        candidate.projectId,
-                        provider.instanceId,
-                      )
-                    : provider.enabled) &&
-                  provider.installed &&
-                  provider.status !== "error" &&
-                  provider.auth.status !== "unauthenticated" &&
-                  provider.availability !== "unavailable",
-              )
+  const candidatesWith = (links: ReadonlyMap<EnvironmentId, ReadonlySet<EnvironmentId>>) =>
+    automaticEnvironment
+      ? logicalProjectEnvironments
+          .filter((candidate) => {
+            const environment = environmentById.get(candidate.environmentId);
+            return (
+              environment?.connection.phase === "connected" &&
+              (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
+              readsEveryThread(candidate.environmentId, referencedThreadContexts, links) &&
+              providersByEnvironment
+                .get(candidate.environmentId)
+                ?.some(
+                  (provider) =>
+                    (activeProviderInstanceId === null ||
+                      provider.instanceId === activeProviderInstanceId) &&
+                    provider.driver === selectedProvider &&
+                    (environment.serverConfig?.settings
+                      ? resolveProjectProviderInstanceEnabled(
+                          environment.serverConfig.settings,
+                          candidate.projectId,
+                          provider.instanceId,
+                        )
+                      : provider.enabled) &&
+                    provider.installed &&
+                    provider.status !== "error" &&
+                    provider.auth.status !== "unauthenticated" &&
+                    provider.availability !== "unavailable",
+                )
+            );
+          })
+          .toSorted((a, b) => {
+            if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+            return a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId);
+          })
+          .map((candidate) => candidate.environmentId)
+      : [];
+  const loadBalancingCandidates = candidatesWith(linkedEnvironments);
+  // Links removed elsewhere are not pushed, so a send rereads the links it relies on.
+  const readFreshLinks = async (environmentIds: ReadonlyArray<EnvironmentId>) =>
+    new Map(
+      await Promise.all(
+        environmentIds.map(async (environmentId) => {
+          const cached = linkedEnvironments.get(environmentId) ?? new Set<EnvironmentId>();
+          const relies = referencedThreadContexts.some(
+            (record) => record.environmentId !== environmentId,
           );
-        })
-        .toSorted((a, b) => {
-          if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
-          return a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId);
-        })
-        .map((candidate) => candidate.environmentId)
-    : [];
+          const fresh = relies ? await readLinkedEnvironmentIds(environmentId) : null;
+          return [environmentId, fresh ?? cached] as const;
+        }),
+      ),
+    );
   const loadBalancing = useLoadBalancedEnvironment(
     needsLoadBalancing ? loadBalancingCandidates : [],
     loadBalancingSettings.loadBalancingWeights,
@@ -206,7 +218,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       mountedRoutingScope.current = null;
     };
   }, [draftId, activeProjectKey]);
-  const readRouting = useStableCallback(() => ({ input, loadBalancingCandidates }));
+  const readRouting = useStableCallback(() => ({ input, candidatesWith }));
   const readWorktreeBase = async (projectRef: ScopedProjectRef, branch: string | null) => {
     const cwd = readProject(projectRef)?.workspaceRoot;
     if (!cwd) return null;
@@ -252,10 +264,9 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       if (referencedThreadContexts.every((record) => record.environmentId === pinnedId)) {
         return null;
       }
-      return readLinkedEnvironmentIds(pinnedId).then((links) => {
-        const readable = links ?? linkedEnvironments.get(pinnedId);
+      return readFreshLinks([pinnedId]).then((links) => {
         const strandedThread = referencedThreadContexts.find(
-          (record) => record.environmentId !== pinnedId && !readable?.has(record.environmentId),
+          (record) => !readsEveryThread(pinnedId, [record], links),
         );
         if (!strandedThread) return true;
         toastManager.add(
@@ -274,7 +285,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const scope = mountedRoutingScope.current;
     if (!originalDraft || !scope) return null;
     const composerDraft = useComposerDraftStore.getState().getComposerDraft(draftId);
-    const readCurrentRouting = () => {
+    const readCurrentRouting = (
+      candidates: ReadonlyArray<EnvironmentId>,
+      links: ReadonlyMap<EnvironmentId, ReadonlySet<EnvironmentId>>,
+    ) => {
       const current = readRouting();
       const latestDraft = getDraftSession(draftId);
       const draftMatches =
@@ -298,14 +312,19 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         current.input.activeProviderInstanceId === activeProviderInstanceId &&
         current.input.loadBalancingSettings.loadBalancingWeights ===
           loadBalancingSettings.loadBalancingWeights &&
-        current.loadBalancingCandidates.join("\n") === loadBalancingCandidates.join("\n") &&
+        current.candidatesWith(links).join("\n") === candidates.join("\n") &&
         draftMatches &&
         useComposerDraftStore.getState().getComposerDraft(draftId) === composerDraft
         ? current
         : null;
     };
-    return loadBalancing.refreshSelection(loadBalancingCandidates).then(async (environmentId) => {
-      const current = readCurrentRouting();
+    const send = async () => {
+      const links = await readFreshLinks(
+        logicalProjectEnvironments.map((candidate) => candidate.environmentId),
+      );
+      const candidates = candidatesWith(links);
+      const environmentId = await loadBalancing.refreshSelection(candidates);
+      const current = readCurrentRouting(candidates, links);
       if (!current) return false;
       const target = current.input.logicalProjectEnvironments.find(
         (candidate) => candidate.environmentId === environmentId,
@@ -316,8 +335,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           ...loadBalancingSendWarning({
             pending: false,
             threadContexts: referencedThreadContexts,
-            candidateEnvironmentIds: loadBalancingCandidates,
-            linkedEnvironments,
+            candidateEnvironmentIds: candidates,
+            linkedEnvironments: links,
           }),
         });
         return false;
@@ -333,7 +352,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             ? null
             : originalDraft.branch;
       if (
-        !readCurrentRouting()?.input.logicalProjectEnvironments.some(
+        !readCurrentRouting(candidates, links)?.input.logicalProjectEnvironments.some(
           (candidate) =>
             candidate.environmentId === environmentId && candidate.projectId === target.projectId,
         )
@@ -352,7 +371,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         }),
       );
       return true;
-    });
+    };
+    return send();
   };
   const environmentChangeScope = `${draftId ?? ""}:${activeProjectKey ?? ""}`;
   // The busy state belongs to the request that set it, so an older request settling late

@@ -438,6 +438,32 @@ it.each([
   },
 );
 
+it.each([
+  { linked: false, candidates: ["machine-b"] },
+  { linked: true, candidates: ["machine-a", "machine-b"] },
+])(
+  "rereads links before Auto balance admits a machine for another machine's thread (linked: $linked)",
+  async ({ linked, candidates }) => {
+    const { a, b, input } = setup();
+    // The cached names still list B, which would admit A alongside the thread's owner.
+    resources.cachedLinks = new Map([[a, new Set([b])]]);
+    resources.readLinks.mockResolvedValue(new Set(linked ? [b] : []));
+    resources.refreshSelection.mockResolvedValue(null);
+    const onPrepared = vi.fn<(ready: boolean | null) => void>();
+    const withThread = {
+      ...input,
+      referencedThreadContexts: [
+        threadContextRecord(scopeThreadRef(b, ThreadId.make("thread-on-b")), "On B"),
+      ],
+    };
+    await using screen = await render(<Harness input={withThread} onPrepared={onPrepared} />);
+    await screen.getByRole("button", { name: "Send" }).click();
+    await vi.waitFor(() => expect(onPrepared).toHaveBeenCalled());
+    expect(resources.readLinks).toHaveBeenCalledWith(a);
+    expect(resources.refreshSelection).toHaveBeenCalledWith(candidates);
+  },
+);
+
 function fanoutSetup() {
   const routing = setup();
   const { a, b, draftId, input, store } = routing;
