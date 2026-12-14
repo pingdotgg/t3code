@@ -2959,12 +2959,50 @@ it.effect("linked row Stop interrupts the child result's own turn and preserves 
         threadId,
         messageId: delivery.messageId,
       });
+      // The result's own turn answers for the run that delegated it, so its approval is that run's.
+      const answering = (yield* peer()).runs[1]!;
+      const approval = (status: "pending" | "resolved") =>
+        a.sink.write({
+          commandId: CommandId.make(`command:answer-approval:${status}`),
+          events: [
+            {
+              id: EventId.make(`event:answer-approval:${status}`),
+              type: "runtime-request.updated",
+              threadId,
+              runId: answering.id,
+              occurredAt: now,
+              payload: {
+                id: RuntimeRequestId.make("request:answer-approval"),
+                nodeId: answering.rootNodeId!,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "command",
+                status,
+                responseCapability: {
+                  type: "live",
+                  providerSessionId: ProviderSessionId.make("session:box"),
+                },
+                createdAt: now,
+                resolvedAt: status === "resolved" ? now : null,
+              },
+            },
+          ],
+        });
+      yield* approval("pending");
+      expect(
+        yield* a.threads.waitForThread({
+          projectId: boxProject,
+          threadId,
+          runId: run.id,
+          untilDelegatedWorkSettled: true,
+          whileProgress: ThreadManagement.linkedTaskProgress(run.id),
+          timeoutMs: 1_000,
+        }),
+      ).toMatchObject({ timedOut: false, run: { id: answering.id }, pendingRequest: "approval" });
+      yield* approval("resolved");
       yield* send("Then check the logs.", "queue");
-      expect((yield* peer()).runs.map((r) => r.status)).toEqual([
-        "completed",
-        "starting",
-        "queued",
-      ]);
+      const before = (yield* peer()).runs;
+      expect(before.map((r) => r.status)).toEqual(["completed", "starting", "queued"]);
       yield* a.threads.dispatch({
         type: "subagent.stop",
         commandId: CommandId.make("command:stop-review"),
@@ -2973,8 +3011,11 @@ it.effect("linked row Stop interrupts the child result's own turn and preserves 
         subagentId: started,
       });
       yield* stoppedThere(a, started, null);
+      // The later send keeps its run and stays unheld; the queue may already be starting it.
       const { runs } = yield* peer();
-      expect(runs.map((r) => r.status)).toEqual(["completed", "interrupted", "queued"]);
+      expect(runs.map((r) => r.id)).toEqual(before.map((r) => r.id));
+      expect(runs.slice(0, 2).map((r) => r.status)).toEqual(["completed", "interrupted"]);
+      expect(["queued", "starting"]).toContain(runs[2]?.status);
       expect(runs[2]?.queueHeld).not.toBe(true);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
