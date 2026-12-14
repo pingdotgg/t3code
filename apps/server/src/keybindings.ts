@@ -1,4 +1,5 @@
 import {
+  KeybindingCommand,
   KeybindingRule,
   KeybindingsConfigError,
   KeybindingShortcut,
@@ -194,6 +195,7 @@ function encodeWhenAst(node: KeybindingWhenNode): string {
 
 const RawKeybindingsEntries = fromLenientJson(Schema.Array(Schema.Unknown));
 const RawKeybindingsEntriesPrettyJson = fromJsonStringPretty(Schema.Array(Schema.Unknown));
+const isKeybindingCommand = Schema.is(KeybindingCommand);
 const decodeKeybindingRuleExit = Schema.decodeUnknownExit(KeybindingRule);
 const decodeResolvedKeybindingFromConfigExit = Schema.decodeExit(ResolvedKeybindingFromConfig);
 const decodeRawKeybindingsEntriesExit = Schema.decodeUnknownExit(RawKeybindingsEntries);
@@ -376,7 +378,14 @@ const make = Effect.gen(function* () {
     for (const [index, entry] of decodedEntries.value.entries()) {
       const decodedRule = decodeKeybindingRuleExit(entry);
       if (decodedRule._tag === "Failure") {
-        const detail = Cause.pretty(decodedRule.cause);
+        const command = Predicate.hasProperty(entry, "command") ? entry.command : undefined;
+        const position = `keybindings.json entry ${index + 1}`;
+        const detail =
+          typeof command !== "string" || command.trim() === ""
+            ? `Missing or invalid command in ${position}. This shortcut was skipped.`
+            : !isKeybindingCommand(command)
+              ? `Unknown command ${JSON.stringify(command.slice(0, 80))} in ${position}. This shortcut was skipped.`
+              : Cause.pretty(decodedRule.cause);
         issues.push(invalidEntryIssue(index, detail));
         yield* Effect.logWarning("ignoring invalid keybinding entry", {
           path: keybindingsConfigPath,
