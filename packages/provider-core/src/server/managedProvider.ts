@@ -107,6 +107,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   /** While usage reads probeFailed, the interval reruns only `checkUsageLimits`, not the full check. */
   readonly recoverUsageOnInterval?: boolean;
   readonly invalidateUsageCache?: Effect.Effect<void>;
+  /** The provider publishes identity and limits together from one authoritative snapshot. */
+  readonly enrichmentOwnsUsageLimits?: boolean;
   readonly enrichSnapshot?: (input: {
     readonly settings: Settings;
     readonly snapshot: ServerProvider;
@@ -182,15 +184,17 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         return [null, state] as const;
       }
       // Enrichment must not revert usage updates newer than its input snapshot.
-      const merged = withUsageLimits(
-        state.usageAuthLabel === undefined
-          ? nextSnapshot
-          : {
-              ...nextSnapshot,
-              auth: { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
-            },
-        state.snapshot.usageLimits,
-      );
+      const merged = input.enrichmentOwnsUsageLimits
+        ? nextSnapshot
+        : withUsageLimits(
+            state.usageAuthLabel === undefined
+              ? nextSnapshot
+              : {
+                  ...nextSnapshot,
+                  auth: { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
+                },
+            state.snapshot.usageLimits,
+          );
       if (state.published && Equal.equals(state.snapshot, merged)) {
         return [null, state] as const;
       }
@@ -353,15 +357,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
             (probedSnapshot.auth.workspaceId !== undefined &&
               probedSnapshot.auth.workspaceId !== previous.workspaceId);
-          const usageLimits = switchedAccount
-            ? probedSnapshot.usageLimits
-            : probedSnapshot.usageLimits === undefined &&
-                state.snapshot.usageLimits !== usageBeforeProbe
-              ? state.snapshot.usageLimits
-              : resolveUsageLimitsAfterProbe({
-                  published: state.snapshot.usageLimits,
-                  probed: probedSnapshot.usageLimits,
-                });
+          const usageLimits =
+            input.enrichmentOwnsUsageLimits || switchedAccount
+              ? probedSnapshot.usageLimits
+              : probedSnapshot.usageLimits === undefined &&
+                  state.snapshot.usageLimits !== usageBeforeProbe
+                ? state.snapshot.usageLimits
+                : resolveUsageLimitsAfterProbe({
+                    published: state.snapshot.usageLimits,
+                    probed: probedSnapshot.usageLimits,
+                  });
           const workspaceId =
             usageLimits === probedSnapshot.usageLimits
               ? undefined
@@ -729,6 +734,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     Effect.updateContext(Context.omit(Tracer.ParentSpan)<never>),
     Effect.forkScoped,
   );
+
+  // A sign-in or usage update can arrive before the first health check starts.
+  if (input.enrichmentOwnsUsageLimits) {
+    yield* restartSnapshotEnrichment(initialSettings, initialSnapshot, 0);
+  }
 
   // Probes spawn provider CLIs; starting them during server startup slows the first client load.
   yield* (host.awaitServerReady ?? Effect.void).pipe(
