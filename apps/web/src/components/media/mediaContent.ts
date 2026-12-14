@@ -49,7 +49,6 @@ function readDataUrlBlob(src: string, m: M): Blob {
 }
 
 async function fetchMediaBlob(src: string): Promise<Blob> {
-  const m = await getMessages();
   const response = await fetch(src).catch(() => null);
   if (response?.ok) return response.blob();
   // An <img> can show media that fetch() may not read (CORS, CSP, cookies); desktop reads it natively.
@@ -59,6 +58,8 @@ async function fetchMediaBlob(src: string): Promise<Blob> {
   if (native && native.status >= 200 && native.status < 300) {
     return new Blob([new Uint8Array(native.data)], { type: native.mimeType });
   }
+  // After the reads: the language can change while they wait on the network.
+  const m = await getMessages();
   const status = native?.status ?? response?.status;
   if (status !== undefined)
     throw new Error(m(msg`The file could not be fetched (HTTP ${{ status }}).`));
@@ -100,7 +101,6 @@ export async function downloadMedia(src: string, name: string): Promise<void> {
 }
 
 export async function readMediaPng(src: string): Promise<Blob> {
-  const m = await getMessages();
   const blob = await readMediaBlob(src);
   if (blob.type.split(";", 1)[0] === "image/png") return blob;
 
@@ -112,12 +112,13 @@ export async function readMediaPng(src: string): Promise<Blob> {
       await image.decode();
     } catch (cause) {
       throw new Error(
-        m(msg("The browser could not decode this image for copying. Try saving it instead.")),
-        {
-          cause,
-        },
+        (await getMessages())(
+          msg("The browser could not decode this image for copying. Try saving it instead."),
+        ),
+        { cause },
       );
     }
+    const m = await getMessages();
     const { naturalWidth: width, naturalHeight: height } = image;
     if (width <= 0 || height <= 0 || width * height > 64_000_000) {
       throw new Error(
