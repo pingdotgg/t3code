@@ -270,6 +270,7 @@ export function makeMemory(seed?: SettingsDataMemorySeed) {
               projectId: input.projectId,
               threadId: input.unbindThread ? null : (input.threadId ?? existing?.threadId ?? null),
               ...(input.threadMode ? { threadMode: input.threadMode } : {}),
+              sendMode: input.sendMode ?? existing?.sendMode ?? "queue",
               workspaceStrategy: input.workspaceStrategy,
               modelSelection: input.modelSelection,
               runtimeMode: input.runtimeMode,

@@ -12,6 +12,10 @@ import {
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import {
+  SCHEDULED_TASK_SEND_MODE_COPY,
+  SCHEDULED_TASK_SEND_MODES,
+} from "@t3tools/client-runtime/scheduled-task-send-mode";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -509,6 +513,8 @@ function ScheduledTaskEditor(props: {
   const automaticBaseRefLoading =
     automaticBaseRefCwd !== null && !automaticBaseRefs.loaded && automaticBaseRefs.error === null;
 
+  const deliveryLabel = m(msg({ context: "how a scheduled task sends its prompt" })`Delivery`);
+  const deliveryMode = m(SCHEDULED_TASK_SEND_MODE_COPY[draft.sendMode].label);
   const destinationLabel = useScheduledTaskDestinationLabel(environmentId, draft.threadId);
   const boundThread = useScheduledTaskThread(environmentId, draft.threadId);
   // Bound runs use the thread's current model, so the locked row shows that one.
@@ -666,6 +672,10 @@ function ScheduledTaskEditor(props: {
       threadId: currentDraft.threadId,
       ...(currentDraft.threadId === null && savedThreadId !== null ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: currentDraft.threadMode } : {}),
+      // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
+      ...(currentDraft.sendMode === (task?.sendMode ?? "queue")
+        ? {}
+        : { sendMode: currentDraft.sendMode }),
       workspaceStrategy:
         currentDraft.workspace === "root"
           ? { type: "root" }
@@ -913,6 +923,31 @@ function ScheduledTaskEditor(props: {
                     } else if (id === "continue" || id === "fresh_session") {
                       updateDraft((current) => ({ ...current, threadMode: id }));
                     }
+                  }}
+                />
+              }
+            />
+          ) : null}
+          {draft.threadMode === "continue" &&
+          config?.environment.capabilities.scheduledTaskSendMode === true ? (
+            <ValueRow
+              key="send-mode"
+              label={deliveryLabel}
+              value={deliveryMode}
+              chevron="down"
+              disabled={disabled}
+              menu={
+                <MenuOverlay
+                  accessibilityTitle={`${deliveryLabel}, ${deliveryMode}`}
+                  items={SCHEDULED_TASK_SEND_MODES.map((mode) => ({
+                    id: mode,
+                    title: m(SCHEDULED_TASK_SEND_MODE_COPY[mode].label),
+                    group: "send-mode",
+                    on: draft.sendMode === mode,
+                  }))}
+                  onSelect={(id) => {
+                    const mode = SCHEDULED_TASK_SEND_MODES.find((candidate) => candidate === id);
+                    if (mode) updateDraft((current) => ({ ...current, sendMode: mode }));
                   }}
                 />
               }
