@@ -14,7 +14,10 @@ module.exports = function rebrandProductName() {
           program.traverse({
             StringLiteral(path) {
               const next = swap(path.node.value);
-              if (next !== path.node.value) ((path.node.value = next), delete path.node.extra);
+              if (next !== path.node.value) {
+                path.node.value = next;
+                delete path.node.extra;
+              }
             },
             TemplateElement(path) {
               const { raw, cooked } = path.node.value;
@@ -27,7 +30,10 @@ module.exports = function rebrandProductName() {
             },
             JSXText(path) {
               const next = swap(path.node.value);
-              if (next !== path.node.value) ((path.node.value = next), delete path.node.extra);
+              if (next !== path.node.value) {
+                path.node.value = next;
+                delete path.node.extra;
+              }
             },
           });
         },

@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date -- Release script run by plain Node in CI, with no Effect runtime.
 // Writes the SideStore (AltStore format) source for a release's .ipa. Users add
 //   https://github.com/<repo>/releases/latest/download/sidestore-source.json
 // once; SideStore then installs and updates J4 Code from each release.

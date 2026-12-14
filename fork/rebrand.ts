@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Release build script run by plain Node before and after the build, with no Effect runtime.
 // Rebrands a checkout as "J4 Code" for fork releases (TRADEMARK.md forbids shipping T3 branding).
 //   source: before building (icons, product name, bundle id, wordmark, DMG art)
 //   dist:   after `build:desktop:bundle`; translation keys are hashes, so built text can change
