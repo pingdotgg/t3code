@@ -373,6 +373,7 @@ it.effect("a restart does not resend an interval run with an accepted receipt", 
 const restartAfterInterruptedFixedTimeRun = (options: {
   readonly accepted: boolean;
   readonly slotAlreadyCompleted?: boolean;
+  readonly restartBeforeSlot?: boolean;
 }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -413,7 +414,11 @@ const restartAfterInterruptedFixedTimeRun = (options: {
       `;
     }
 
-    yield* TestClock.setTime(DateTime.toEpochMillis(startedAt) + 60_000);
+    yield* TestClock.setTime(
+      options.restartBeforeSlot
+        ? DateTime.toEpochMillis(slot) - 2_000
+        : DateTime.toEpochMillis(startedAt) + 60_000,
+    );
     const launches = yield* Ref.make<ReadonlyArray<string>>([]);
     yield* Effect.scoped(
       Effect.gen(function* () {
@@ -463,6 +468,20 @@ it.effect(
       });
       assert.deepEqual(launches, ["Run task"]);
       assert.equal(row?.last_run_status, "succeeded");
+      assert.equal(row?.next_run_at, nextSlotIso);
+      assert.equal(row?.run_count, 1);
+    }),
+);
+
+it.effect.each([false, true])(
+  "a restart just before the same fixed-time slot only retries an unsent run (accepted: %s)",
+  (accepted) =>
+    Effect.gen(function* () {
+      const { launches, row, nextSlotIso } = yield* restartAfterInterruptedFixedTimeRun({
+        accepted,
+        restartBeforeSlot: true,
+      });
+      assert.deepEqual(launches, accepted ? [] : ["Run task"]);
       assert.equal(row?.next_run_at, nextSlotIso);
       assert.equal(row?.run_count, 1);
     }),
