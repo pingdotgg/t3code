@@ -8,7 +8,7 @@ import {
 import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
 import { ThreadId, type EnvironmentId, type OrchestrationV2Subagent } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { T, useGT, useMessages, select } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
@@ -31,7 +31,7 @@ import {
   workflowRail,
   type WorkflowRailTone,
 } from "./threadAgentsPresentation";
-import { useVisibleSecondClock } from "./use-visible-second-clock";
+import { useVisibleElapsedClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
 
 const RAIL_ICON = {
@@ -317,8 +317,12 @@ function WorkflowElapsed(props: { readonly timing: ElapsedTiming }) {
 type ElapsedTiming = Parameters<typeof deriveSubagentElapsedMs>[0];
 
 function useElapsedLabel(timing: ElapsedTiming): string | null {
-  const nowMs = useVisibleSecondClock(isActiveSubagentStatus(timing.status));
+  const running = isActiveSubagentStatus(timing.status);
+  const nowMs = useVisibleElapsedClock(
+    running && timing.startedAt ? Date.parse(timing.startedAt) : null,
+  );
   const messages = useMessages();
   const elapsedMs = deriveSubagentElapsedMs(timing, nowMs);
-  return elapsedMs === null || elapsedMs === 0 ? null : formatDuration(elapsedMs, messages);
+  if (elapsedMs === null || (!running && elapsedMs === 0)) return null;
+  return running ? formatLiveDuration(elapsedMs, messages) : formatDuration(elapsedMs, messages);
 }
