@@ -1455,6 +1455,7 @@ export function PullRequestDetailHeader(
                     ),
                   )
                   .ref(EditTitleInput)
+                  .attr("dir", textDirection(model.editingTitle) ?? "auto")
                   .on(
                     "keydown",
                     ({ key, composing }) =>

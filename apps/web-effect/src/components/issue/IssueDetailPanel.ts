@@ -1394,6 +1394,7 @@ export const IssueDetailPanel = Html.component({
                         onUpdate: (value) => Msg.UpdatedTitleDraft({ value }),
                       })
                         .attr("aria-label", m(msg("Issue title")))
+                        .attr("dir", textDirection(model.editingTitle) ?? "auto")
                         .on("keydown", ({ key }) =>
                           key === "Escape" ? Msg.PressedCancelTitle() : undefined,
                         ),
