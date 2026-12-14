@@ -3904,6 +3904,14 @@ export const layer = Layer.effect(
             AND timeout_seconds = ${condition.timeout_seconds}
         )
     `;
+    // After the task's check, a gate's skip guards on the row the check left and records its answer.
+    const gateSkip = (task: ScheduledTask, checked: CheckedOccurrence | undefined) =>
+      checked === undefined
+        ? { unmoved: occurrenceUnmoved(task), details: {} }
+        : {
+            unmoved: occurrenceAsChecked(task, checked.condition),
+            details: { startedAt: checked.startedAt, check: checked.check },
+          };
 
     // Nothing ran, so the run columns stay. Other machines learn of the skip from its record,
     // so the schedule moves on only together with it, and only while `unmoved` still holds.
@@ -4026,10 +4034,7 @@ export const layer = Layer.effect(
       const shortage = liveShortage ?? (yield* memoryAdmission.shortage);
       if (shortage === null) return false;
       const now = yield* localNow;
-      const unmoved =
-        checked === undefined
-          ? occurrenceUnmoved(task)
-          : occurrenceAsChecked(task, checked.condition);
+      const { unmoved, details } = gateSkip(task, checked);
       const skipped = yield* recordQuietSkip(task, fire, unmoved, {
         reason: "memory",
         next:
@@ -4038,7 +4043,7 @@ export const layer = Layer.effect(
             : nextRunAt(task, now),
         now,
         memory: shortage,
-        ...(checked === undefined ? {} : { startedAt: checked.startedAt, check: checked.check }),
+        ...details,
       });
       if (skipped) {
         yield* Effect.logWarning("Skipping a schedule task run: this machine's memory is short", {
@@ -4152,16 +4157,13 @@ export const layer = Layer.effect(
           Date.parse(retryAt) < Date.parse(following)
             ? retryAt
             : following;
-        const unmoved =
-          checked === undefined
-            ? occurrenceUnmoved(task)
-            : occurrenceAsChecked(task, checked.condition);
+        const { unmoved, details } = gateSkip(task, checked);
         const skipped = yield* recordQuietSkip(task, fire, unmoved, {
           reason: decision.allowed ? "older_retry" : "repo_capacity",
           repoWaitKey: decision.repoKey,
           next,
           now,
-          ...(checked === undefined ? {} : { startedAt: checked.startedAt, check: checked.check }),
+          ...details,
         });
         if (skipped) {
           yield* Effect.logInfo(
@@ -4422,24 +4424,19 @@ export const layer = Layer.effect(
         if (block === null) return false;
         const now = yield* localNow;
         const following = nextRunAt(current, now);
-        const asChecked =
-          checked === undefined
-            ? occurrenceUnmoved(task)
-            : occurrenceAsChecked(task, checked.condition);
+        const gate = gateSkip(task, checked);
         const unmoved = fire.localFixedTime
-          ? sql`${asChecked}
+          ? sql`${gate.unmoved}
           AND COALESCE(incarnation_id, created_at) = ${fire.localFixedTime.incarnation}
           AND updated_at = ${current.updatedAt}`
-          : asChecked;
-        const checkDetails =
-          checked === undefined ? {} : { startedAt: checked.startedAt, check: checked.check };
+          : gate.unmoved;
         if ("autoRouteUnavailable" in block) {
           const skipped = yield* recordQuietSkip(task, fire, unmoved, {
             reason: "auto_route_unavailable",
             error: block.autoRouteUnavailable,
             next: following,
             now,
-            ...checkDetails,
+            ...gate.details,
           });
           if (skipped) yield* notifyChanged;
           return true;
@@ -4473,7 +4470,7 @@ export const layer = Layer.effect(
             : {}),
           next: waitsForRoom ? block.until : following,
           now,
-          ...checkDetails,
+          ...gate.details,
           usageLimit: {
             driver: block.driver,
             until: block.until,
