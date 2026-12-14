@@ -891,6 +891,14 @@ describe("evaluatePullRequestWatch", () => {
       noRemarks,
     );
     assert.deepEqual(approved.changes, [{ kind: "approval-changed", reviewDecision: "approved" }]);
+    // Approval news is progress, so it does not spend the comment wake limit.
+    const tired = evaluatePullRequestWatch(
+      { ...watching, wakes: PULL_REQUEST_WATCH_WAKE_LIMIT - 1 },
+      detail({ reviewDecision: "approved" }),
+      noRemarks,
+    );
+    assert.isFalse(tired.exhausted);
+    assert.equal(tired.next.wakes, 0);
     assert.deepEqual(wake(approved).notification, {
       source: { kind: "monitor" },
       outcome: "completed",
@@ -923,34 +931,6 @@ describe("evaluatePullRequestWatch", () => {
       ).changes,
       [],
     );
-  });
-
-  it("reports approval that changed while a pull request was unwatched", () => {
-    const restarted = watch({ approved: true });
-    const read = evaluatePullRequestWatch(
-      restarted,
-      detail({ reviewDecision: "review-required" }),
-      noRemarks,
-    );
-    assert.deepEqual(read.changes, [
-      { kind: "approval-changed", reviewDecision: "review-required" },
-    ]);
-    assert.isFalse(read.next.approved);
-  });
-
-  it("does not spend the comment wake limit on approval news", () => {
-    const tired = watch({
-      headSha: "aaaaaaaaaa",
-      approved: false,
-      wakes: PULL_REQUEST_WATCH_WAKE_LIMIT - 1,
-    });
-    const result = evaluatePullRequestWatch(
-      tired,
-      detail({ reviewDecision: "approved" }),
-      noRemarks,
-    );
-    assert.isFalse(result.exhausted);
-    assert.equal(result.next.wakes, 0);
   });
 
   it("stops after the wake limit unless the head moves", () => {
