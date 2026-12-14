@@ -636,6 +636,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta popout pop out detach floating standalone thread window")],
     desktopOnly: true,
   },
+  {
+    id: "live-voice",
+    title: msg("Live voice"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta voice mode talk conversation speak local model llama hands free")],
+  },
 
   {
     id: "tool-call-visibility",

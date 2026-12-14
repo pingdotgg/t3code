@@ -1,0 +1,305 @@
+import { getEnvironmentVoiceLiveUrl } from "@t3tools/client-runtime/voice-input";
+import {
+  VOICE_LIVE_INPUT_SAMPLE_RATE,
+  VOICE_LIVE_OUTPUT_SAMPLE_RATE,
+  VoiceLiveEvent,
+  type ThreadId,
+  type VoiceLiveCommand,
+} from "@t3tools/contracts";
+import { encodeSpeechPcm16, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
+import * as Schema from "effect/Schema";
+import { msg } from "gt-react";
+
+import { m } from "~/i18n/messages";
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { runEnvironmentSpeech } from "../speech/runEnvironmentSpeech";
+
+export type LiveVoicePhase =
+  | "connecting"
+  | "listening"
+  | "hearing"
+  | "thinking"
+  | "speaking"
+  | "working"
+  | "error";
+
+export type LiveVoiceSnapshot = {
+  readonly threadId: ThreadId;
+  readonly phase: LiveVoicePhase;
+  /** The reply being spoken, as it streams; cleared when the next reply starts. */
+  readonly caption: string;
+  readonly task: string | null;
+  readonly error: string | null;
+};
+
+const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(VoiceLiveEvent));
+
+// 100 ms frames at 16 kHz. The worklet runs on the audio thread, so it only slices and posts.
+const FRAME_SAMPLES = VOICE_LIVE_INPUT_SAMPLE_RATE / 10;
+const TAP_WORKLET = `class Tap extends AudioWorkletProcessor {
+  constructor() { super(); this.frame = new Float32Array(${FRAME_SAMPLES}); this.length = 0; }
+  process(inputs) {
+    const channel = inputs[0] && inputs[0][0];
+    if (channel) for (let i = 0; i < channel.length; i++) {
+      this.frame[this.length++] = channel[i];
+      if (this.length === this.frame.length) { this.port.postMessage(this.frame.slice()); this.length = 0; }
+    }
+    return true;
+  }
+}
+registerProcessor("live-voice-tap", Tap);`;
+
+// Energy turn detection: speech after two loud frames, end of turn after 700 ms of quiet.
+// The reply plays through the speakers, so the bar to talk over it sits higher.
+const SPEECH_RMS = 0.02;
+const SPEECH_RMS_WHILE_SPEAKING = 0.06;
+const SPEECH_START_FRAMES = 2;
+const TURN_END_FRAMES = 7;
+const PRE_ROLL_FRAMES = 3;
+
+function rms(frame: Float32Array): number {
+  let sum = 0;
+  for (const sample of frame) sum += sample * sample;
+  return Math.sqrt(sum / frame.length);
+}
+
+class LiveVoiceSession {
+  private readonly listeners: () => void;
+  private socket: WebSocket | null = null;
+  private stream: MediaStream | null = null;
+  private input: AudioContext | null = null;
+  private output: AudioContext | null = null;
+  private readonly sources = new Set<AudioBufferSourceNode>();
+  private playUntil = 0;
+  private ready = false;
+  private talking = false;
+  private awaitingReply = false;
+  private replyOpen = false;
+  private loudFrames = 0;
+  private quietFrames = 0;
+  private preRoll: Float32Array[] = [];
+  private stopped = false;
+  snapshot: LiveVoiceSnapshot;
+
+  constructor(threadId: ThreadId, onChange: () => void) {
+    this.listeners = onChange;
+    this.snapshot = { threadId, phase: "connecting", caption: "", task: null, error: null };
+  }
+
+  async start(prepared: PreparedConnection): Promise<void> {
+    try {
+      const url = await runEnvironmentSpeech(getEnvironmentVoiceLiveUrl(prepared));
+      if (this.stopped) return;
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      if (this.stopped) return this.stop();
+      this.output = new AudioContext({ sampleRate: VOICE_LIVE_OUTPUT_SAMPLE_RATE });
+      this.input = new AudioContext({ sampleRate: VOICE_LIVE_INPUT_SAMPLE_RATE });
+      const module = URL.createObjectURL(new Blob([TAP_WORKLET], { type: "text/javascript" }));
+      try {
+        await this.input.audioWorklet.addModule(module);
+      } finally {
+        URL.revokeObjectURL(module);
+      }
+      if (this.stopped) return this.stop();
+      const tap = new AudioWorkletNode(this.input, "live-voice-tap");
+      tap.port.onmessage = (event: MessageEvent<Float32Array>) => this.handleFrame(event.data);
+      this.input.createMediaStreamSource(this.stream).connect(tap);
+      this.connect(url);
+    } catch (error) {
+      this.fail(
+        error instanceof DOMException && error.name === "NotAllowedError"
+          ? m(msg("Allow microphone access to use live voice."))
+          : m(msg("Could not start live voice.")),
+      );
+    }
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.socket?.close();
+    this.socket = null;
+    this.stopPlayback();
+    for (const track of this.stream?.getTracks() ?? []) track.stop();
+    this.stream = null;
+    void this.input?.close();
+    void this.output?.close();
+    this.input = null;
+    this.output = null;
+  }
+
+  private connect(url: string): void {
+    const socket = new WebSocket(url);
+    socket.binaryType = "arraybuffer";
+    this.socket = socket;
+    socket.addEventListener("open", () =>
+      this.send({ type: "start", threadId: this.snapshot.threadId }),
+    );
+    socket.addEventListener("message", (event: MessageEvent<string | ArrayBuffer>) => {
+      if (typeof event.data === "string") this.handleEvent(event.data);
+      else this.play(event.data);
+    });
+    socket.addEventListener("close", () => {
+      if (!this.stopped) this.fail(m(msg("Live voice disconnected.")));
+    });
+  }
+
+  private send(command: VoiceLiveCommand | Uint8Array<ArrayBuffer>): void {
+    if (this.socket?.readyState !== WebSocket.OPEN) return;
+    this.socket.send(command instanceof Uint8Array ? command : JSON.stringify(command));
+  }
+
+  private handleEvent(data: string): void {
+    let event: VoiceLiveEvent;
+    try {
+      event = decodeEvent(data);
+    } catch {
+      return this.fail(m(msg("Live voice sent an invalid response.")));
+    }
+    switch (event.type) {
+      case "ready":
+        this.ready = true;
+        break;
+      case "say":
+        if (!this.replyOpen) {
+          this.replyOpen = true;
+          this.update({ caption: "" });
+        }
+        this.update({ caption: this.snapshot.caption + event.delta });
+        return;
+      case "reply-done":
+        this.replyOpen = false;
+        this.awaitingReply = false;
+        break;
+      case "task":
+        this.update({ task: event.status === "working" ? event.task : null });
+        return;
+      case "error":
+        return this.fail(event.message);
+    }
+    this.publish();
+  }
+
+  private handleFrame(frame: Float32Array): void {
+    if (!this.ready || this.stopped) return;
+    const loud = rms(frame) >= (this.sources.size > 0 ? SPEECH_RMS_WHILE_SPEAKING : SPEECH_RMS);
+    if (!this.talking) {
+      this.preRoll = [...this.preRoll, frame].slice(-PRE_ROLL_FRAMES);
+      this.loudFrames = loud ? this.loudFrames + 1 : 0;
+      if (this.loudFrames < SPEECH_START_FRAMES) return;
+      if (this.sources.size > 0 || this.awaitingReply) {
+        this.stopPlayback();
+        this.replyOpen = false;
+        this.awaitingReply = false;
+        this.send({ type: "interrupt" });
+      }
+      this.talking = true;
+      this.quietFrames = 0;
+      for (const buffered of this.preRoll) this.send(encodeSpeechPcm16(buffered));
+      this.preRoll = [];
+      this.publish();
+      return;
+    }
+    this.send(encodeSpeechPcm16(frame));
+    this.quietFrames = loud ? 0 : this.quietFrames + 1;
+    if (this.quietFrames < TURN_END_FRAMES) return;
+    this.talking = false;
+    this.loudFrames = 0;
+    this.awaitingReply = true;
+    this.send({ type: "commit" });
+    this.publish();
+  }
+
+  private play(data: ArrayBuffer): void {
+    const output = this.output;
+    if (!output || this.stopped || this.talking) return;
+    const pcm = new Float32Array(speechPcm16ToFloat32(new Uint8Array(data)).buffer);
+    if (pcm.length === 0) return;
+    const buffer = output.createBuffer(1, pcm.length, VOICE_LIVE_OUTPUT_SAMPLE_RATE);
+    buffer.copyToChannel(pcm, 0);
+    const source = output.createBufferSource();
+    source.buffer = buffer;
+    source.connect(output.destination);
+    const startAt = Math.max(output.currentTime, this.playUntil);
+    source.start(startAt);
+    this.playUntil = startAt + buffer.duration;
+    const wasSilent = this.sources.size === 0;
+    this.sources.add(source);
+    source.addEventListener("ended", () => {
+      this.sources.delete(source);
+      if (this.sources.size === 0) this.publish();
+    });
+    if (wasSilent) this.publish();
+  }
+
+  private stopPlayback(): void {
+    for (const source of this.sources) source.stop();
+    this.sources.clear();
+    this.playUntil = 0;
+  }
+
+  private fail(message: string): void {
+    if (this.stopped) return;
+    this.stop();
+    this.snapshot = { ...this.snapshot, phase: "error", error: message, task: null };
+    this.listeners();
+  }
+
+  private update(patch: Partial<Pick<LiveVoiceSnapshot, "caption" | "task">>): void {
+    this.snapshot = { ...this.snapshot, ...patch };
+    this.publish();
+  }
+
+  private publish(): void {
+    if (this.snapshot.phase === "error") return;
+    const phase: LiveVoicePhase = !this.ready
+      ? "connecting"
+      : this.talking
+        ? "hearing"
+        : this.sources.size > 0
+          ? "speaking"
+          : this.snapshot.task !== null
+            ? "working"
+            : this.awaitingReply
+              ? "thinking"
+              : "listening";
+    this.snapshot = { ...this.snapshot, phase };
+    this.listeners();
+  }
+}
+
+/** One live voice conversation at a time, app-wide, like read aloud. */
+function createLiveVoiceController() {
+  let session: LiveVoiceSession | null = null;
+  let snapshot: LiveVoiceSnapshot | null = null;
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    snapshot = session?.snapshot ?? null;
+    for (const listener of listeners) listener();
+  };
+  const stop = () => {
+    session?.stop();
+    session = null;
+    notify();
+  };
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getSnapshot: () => snapshot,
+    start: (prepared: PreparedConnection, threadId: ThreadId) => {
+      stop();
+      const next = new LiveVoiceSession(threadId, () => {
+        if (session === next) notify();
+      });
+      session = next;
+      notify();
+      void next.start(prepared);
+    },
+    stop,
+  };
+}
+
+export const liveVoiceController = createLiveVoiceController();

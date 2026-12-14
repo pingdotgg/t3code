@@ -13,6 +13,7 @@ import {
   SPEECH_STREAM_PATH,
   SPEECH_SYNTHESIS_AUDIO_PATH,
   SpeechSynthesisError,
+  VOICE_LIVE_PATH,
 } from "@t3tools/contracts";
 import type {
   CloudSpeechModelId,
@@ -230,7 +231,7 @@ export const transcribeCloudPcm = (
   );
 };
 
-export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) => {
+const getEnvironmentMediaSocketUrl = (prepared: PreparedConnection, path: string) => {
   let endpoint = prepared.httpBaseUrl;
   return request({
     group: "auth",
@@ -243,13 +244,19 @@ export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) => {
     run: ({ client, headers }) => client.webSocketTicketFor({ headers, params: { use: "media" } }),
   }).pipe(
     Effect.map(({ ticket }) => {
-      const url = new URL(SPEECH_STREAM_PATH, endpoint);
+      const url = new URL(path, endpoint);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       url.searchParams.set("wsTicket", Redacted.value(ticket));
       return url.toString();
     }),
   );
 };
+
+export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) =>
+  getEnvironmentMediaSocketUrl(prepared, SPEECH_STREAM_PATH);
+
+export const getEnvironmentVoiceLiveUrl = (prepared: PreparedConnection) =>
+  getEnvironmentMediaSocketUrl(prepared, VOICE_LIVE_PATH);
 
 export const getEnvironmentSpeechModels = (
   prepared: PreparedConnection,

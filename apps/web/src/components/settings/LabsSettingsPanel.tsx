@@ -122,6 +122,7 @@ function LabsSettings() {
         <BoringSidebarRow />
         <ThreadGroupsRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
+        <LiveVoiceRow />
         {/* Clerk is only mounted when this build has Cue Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
@@ -227,6 +228,27 @@ function ThreadPopoutWindowsRow() {
             updateSettings({ threadPopoutWindowsEnabled: Boolean(checked) })
           }
           aria-label={gt`Thread pop-out windows`}
+        />
+      }
+    />
+  );
+}
+
+function LiveVoiceRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("live-voice")}
+      devicePreference
+      description={gt`Talk with a local voice model that hands real work to the chat's agent. Needs llama.cpp installed on the machine running the chat.`}
+      control={
+        <Switch
+          checked={settings.localLiveVoiceEnabled}
+          onCheckedChange={(checked) => updateSettings({ localLiveVoiceEnabled: Boolean(checked) })}
+          aria-label={gt`Live voice`}
         />
       }
     />

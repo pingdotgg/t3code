@@ -160,6 +160,7 @@ import {
   useRetainedContextPayloads,
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
+import { LiveVoiceBar, LiveVoiceButton } from "./LiveVoice";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
@@ -4707,6 +4708,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       keepFullHistory={props.keepFullHistory}
       onToggleKeepFullHistory={props.onToggleKeepFullHistory}
     >
+      <LiveVoiceButton
+        thread={typeof composerDraftTarget === "string" ? null : composerDraftTarget}
+      />
       {speechControls}
       <VoiceInputSetup
         environmentId={speechInput.transcriptionEnvironmentId}
@@ -4812,6 +4816,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
           <ReadAloudBar />
+          <LiveVoiceBar />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">

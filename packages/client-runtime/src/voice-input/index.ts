@@ -29,6 +29,7 @@ export {
   transcribeCloudPcm,
   getEnvironmentSpeechStatus,
   getEnvironmentSpeechStreamUrl,
+  getEnvironmentVoiceLiveUrl,
   getSpeechModelDownloadOutcome,
   /** @public */
   installEnvironmentSpeechModel,
