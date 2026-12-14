@@ -38,6 +38,9 @@ const collapsesSpaces = (element: Element | null) =>
 
 // A text node's shown text: line breaks read as spaces, and collapsed space runs as one space.
 function shownText(value: string, collapse: boolean, afterSpace: boolean) {
+  if (!collapse && !value.includes("\r\n")) {
+    return { text: value.replace(/\n/g, " "), domOffsets: null };
+  }
   let text = "";
   const domOffsets: number[] = [];
   let space = afterSpace;
@@ -70,10 +73,12 @@ function shownText(value: string, collapse: boolean, afterSpace: boolean) {
 export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun[] {
   const runs: FindRun[] = [];
   let text = "";
+  let afterSpace = false;
   let nodes: FindRunNode[] = [];
   const flush = () => {
     if (nodes.length > 0) runs.push({ text, nodes });
     text = "";
+    afterSpace = false;
     nodes = [];
   };
   const visit = (node: Node, inPre = false) => {
@@ -89,21 +94,19 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun
     if (node.nodeType === 3) {
       const value = node.nodeValue ?? "";
       const start = text.length;
-      const afterSpace = text.endsWith(" ");
+      const canCollapse = collapseSpaces && !inPre;
       const collapse =
-        collapseSpaces &&
-        !inPre &&
+        canCollapse &&
         (/[\t\r\f]|[ \n]{2}/.test(value) ||
           (afterSpace && COLLAPSIBLE_SPACE.test(value[0] ?? ""))) &&
         collapsesSpaces(node.parentElement);
-      if (inPre || (!collapse && !value.includes("\r\n"))) {
-        text += inPre ? value : value.replace(/\n/g, " ");
-        nodes.push({ node, start, end: text.length, domOffsets: null });
-      } else {
-        const shown = shownText(value, collapse, afterSpace);
-        text += shown.text;
-        nodes.push({ node, start, end: text.length, domOffsets: shown.domOffsets });
-      }
+      const shown = inPre
+        ? { text: value, domOffsets: null }
+        : shownText(value, collapse, afterSpace);
+      // Checking the accumulated text would make V8 flatten the whole run for each token.
+      if (canCollapse && shown.text.length > 0) afterSpace = shown.text.endsWith(" ");
+      text += shown.text;
+      nodes.push({ node, start, end: text.length, domOffsets: shown.domOffsets });
     }
     for (const child of node.childNodes) visit(child, inPre || tag === "pre");
     if (block) flush();

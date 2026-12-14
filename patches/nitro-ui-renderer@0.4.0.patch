@@ -747,7 +747,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index e892cf6d8e4b98fafdd0e05ec71d2e8945362d39..201772f46fc6268a22e9777e5bcdbc2514469c03 100644
+index e892cf6d8e4b98fafdd0e05ec71d2e8945362d39..b1cdeb5f516a39728e50046b716607bf10069cc4 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,88 @@
@@ -944,7 +944,7 @@ index e892cf6d8e4b98fafdd0e05ec71d2e8945362d39..201772f46fc6268a22e9777e5bcdbc25
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -179,15 +282,279 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -179,17 +282,288 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = nil
        onApplied = nil
        renderableIds.removeAll()
@@ -1169,24 +1169,31 @@ index e892cf6d8e4b98fafdd0e05ec71d2e8945362d39..201772f46fc6268a22e9777e5bcdbc25
 +
 +  private func restore(_ anchor: Anchor?) {
 +    guard let anchor else { return }
-     layoutIfNeeded()
++    layoutIfNeeded()
 +    if case .end = anchor {
 +      followEnd()
 +      return
 +    }
-+    guard case let .item(itemId, offsetFromViewport) = anchor,
-+      let indexPath = diffableDataSource.indexPath(for: itemId) else { return }
-+    guard let attributes = collectionViewLayout.layoutAttributesForItem(at: indexPath) else { return }
-+    let edge = isHorizontal ? attributes.frame.minX : attributes.frame.minY
-+    let target = edge - offsetFromViewport
 +    let current = isHorizontal ? contentOffset.x : contentOffset.y
++    var target = current
++    if case let .item(itemId, offsetFromViewport) = anchor,
++      let indexPath = diffableDataSource.indexPath(for: itemId),
++      let attributes = collectionViewLayout.layoutAttributesForItem(at: indexPath)
++    {
++      let edge = isHorizontal ? attributes.frame.minX : attributes.frame.minY
++      target = edge - offsetFromViewport
++    }
++    // Collapsing a section can remove the anchor or leave its old offset past the new end.
++    if !anchorsToEnd, !isHorizontal, !isTracking, !isDragging, !isDecelerating {
++      target = min(endOffset, max(-adjustedContentInset.top, target))
++    }
 +    guard abs(target - current) > 0.5 else { return }
 +    var offset = contentOffset
 +    if isHorizontal { offset.x = target } else { offset.y = target }
 +    contentOffset = offset
-+    layoutIfNeeded()
-+  }
-+
+     layoutIfNeeded()
+   }
+ 
 +  func recordMeasuredSize(_ size: CGSize, forItemId itemId: String) {
 +    guard crossAxisSize > 0, size.width.isFinite, size.height.isFinite else { return }
 +    measuredSizes[itemId] = size
@@ -1221,10 +1228,12 @@ index e892cf6d8e4b98fafdd0e05ec71d2e8945362d39..201772f46fc6268a22e9777e5bcdbc25
 +      }
 +    }
 +    return estimate
-   }
- 
++  }
++
    func updateContentLayout(crossAxisChanged: Bool) {
-@@ -205,13 +572,41 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+     if crossAxisChanged {
+       for visibleCell in visibleCells {
+@@ -205,13 +579,41 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1267,7 +1276,7 @@ index e892cf6d8e4b98fafdd0e05ec71d2e8945362d39..201772f46fc6268a22e9777e5bcdbc25
      }
    }
  
-@@ -221,9 +616,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -221,9 +623,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1281,7 +1290,7 @@ index e892cf6d8e4b98fafdd0e05ec71d2e8945362d39..201772f46fc6268a22e9777e5bcdbc25
      }
      let completion = onApplied
      onApplied = nil
-@@ -261,14 +660,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -261,14 +667,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }

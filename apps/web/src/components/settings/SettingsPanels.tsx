@@ -37,7 +37,7 @@ import {
   managedUpdatesDenial,
   managedUpdatesMessage,
 } from "@t3tools/client-runtime/contract-labels";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
@@ -54,6 +54,7 @@ import {
   getDesktopUpdateInstallConfirmationMessage,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
+  manualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
 } from "../../components/desktopUpdate.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -354,9 +355,27 @@ function AboutVersionSection() {
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
   const description =
-    action === "download" || action === "install"
-      ? gt`Update available.`
-      : (disabledReason ?? gt`Current version of the application.`);
+    updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
+      <>
+        {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
+        {messages(manualUpdateGuidance)}{" "}
+        <Button
+          size="xs"
+          variant="link"
+          onClick={() =>
+            void ensureLocalApi().shell.openExternal(desktopDownloadPage(updateState.channel))
+          }
+        >
+          <T>Open downloads</T>
+        </Button>
+      </>
+    ) : updateState?.enabled === false && disabledReason === null ? (
+      messages(manualUpdateGuidance)
+    ) : action === "download" || action === "install" ? (
+      gt`Update available.`
+    ) : (
+      (disabledReason ?? gt`Current version of the application.`)
+    );
 
   return (
     <>
@@ -1953,7 +1972,7 @@ function PromptSuggestionsRow() {
       serverScoped
       {...setting("prompt-suggestions")}
       settingKeys={["promptSuggestionsEnabled"]}
-      description={gt`Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.`}
+      description={gt`Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.`}
       resetAction={
         mixed ||
         settings.promptSuggestionsEnabled !== DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled ? (

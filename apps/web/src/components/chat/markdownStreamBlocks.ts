@@ -67,10 +67,14 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   let afterBlankLine = false;
   let insightIndent: string | null = null;
   const headingKeys = new Set<string>();
+  const mayHaveHtml = text.includes("<");
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
-    // Inline syntax and path/directive colons need the renderer before their slug is known.
-    if (/[`*_~[\]<&\\!$]|:(?!\s|$)/.test(headingText)) return true;
+    // Simple code and bold identifiers keep the same slug because it drops backticks and stars.
+    // Raw HTML can supply its own ids, so keep those documents on the whole-message path.
+    const remainingSyntax = headingText.replace(/`[\w.-]+`|\*\*[a-zA-Z0-9.-]+\*\*/g, "x");
+    if (mayHaveHtml && remainingSyntax !== headingText) return true;
+    if (/[`*_~[\]<&\\!$]|:(?!\s|$)/.test(remainingSyntax)) return true;
     const key = githubHeadingSlug(headingText);
     if (!key) return false;
     if (headingKeys.has(key)) return true;

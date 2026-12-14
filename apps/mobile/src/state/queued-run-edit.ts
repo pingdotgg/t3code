@@ -1,3 +1,4 @@
+import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import type {
   ChatAttachment,
   MessageId,
@@ -162,20 +163,22 @@ export function beginQueuedRunEdit(
   // The composer moves off the thread draft, so a paste or pick still running for it is dropped.
   abortComposerDraftOperations(threadKey);
   const draftKey = queuedEditDraftKey(threadKey, edit.runId);
-  const originalText = restoreTrailingTokenSpace(
-    stripAttachmentOnlyBootstrapPrompt(edit.originalText),
-    (text) => [
-      ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
-      ...collectComposerModelMentions(text).filter((mention) =>
-        /\s/u.test(text[mention.end] ?? ""),
-      ),
-    ],
-  );
+  const draftText = stripAttachmentOnlyBootstrapPrompt(edit.originalText);
+  const withoutVoice = withoutVoiceReferences(draftText, edit.context, edit.existingAttachments);
+  const originalText = restoreTrailingTokenSpace(withoutVoice, (text) => [
+    ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
+    ...collectComposerModelMentions(text).filter((mention) => /\s/u.test(text[mention.end] ?? "")),
+  ]);
   clearComposerDraft(draftKey);
   setComposerDraftText(draftKey, originalText);
   if (edit.modelSelection && !edit.followsThreadSelection)
     updateComposerDraftSettings(draftKey, { modelSelection: edit.modelSelection });
-  setComposerDraftContext(draftKey, edit.context);
+  setComposerDraftContext(
+    draftKey,
+    withoutVoice === draftText
+      ? edit.context
+      : referencedComposerContext(originalText, edit.context),
+  );
   queuedRunEdits.begin(
     threadKey,
     { ...edit, originalText },
