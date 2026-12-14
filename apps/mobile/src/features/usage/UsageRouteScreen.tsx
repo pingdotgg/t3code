@@ -313,7 +313,10 @@ function UsageScreen(props: {
             ) : undefined
           }
         >
-          <View className="w-full gap-4 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
+          <View
+            className={showingLimits ? "w-full gap-1 self-center" : "w-full gap-4 self-center"}
+            style={{ maxWidth: MAX_CONTENT_WIDTH }}
+          >
             {wide ? (
               <View className="flex-row items-center gap-3">
                 {showingLimits ? (

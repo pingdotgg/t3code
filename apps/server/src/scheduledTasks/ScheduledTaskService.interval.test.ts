@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import { ScheduledTaskUpsertInput } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -342,4 +343,65 @@ it.effect.each([
         expect(yield* Queue.take(gateCwds)).toBe(expected);
       }).pipe(Effect.provide(gatedLayer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a gate that fails after the clock steps back does not reopen its slot", () =>
+  Effect.gen(function* () {
+    const slot = DateTime.makeZonedUnsafe(
+      { year: 2026, month: 7, day: 1, hour: 9, minute: 0, second: 0, millisecond: 0 },
+      { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+    );
+    const slotMs = DateTime.toEpochMillis(slot);
+    yield* TestClock.setTime(slotMs - 60_000);
+    const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const gatedLayer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          dependencies,
+          // Capture the poll pass so the test drives the tick directly.
+          Layer.mock(Scheduler.Scheduler)({
+            register: (name, work) =>
+              name !== "scheduled-tasks"
+                ? Effect.void
+                : Effect.context<Effect.Services<typeof work>>().pipe(
+                    Effect.flatMap((context) =>
+                      Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
+                    ),
+                  ),
+          }),
+          // The host clock drops to before the slot while the gate runs.
+          Layer.mock(ProcessRunner.ProcessRunner)({
+            run: () =>
+              TestClock.setTime(slotMs - 30_000).pipe(
+                Effect.as({ code: 1, timedOut: false } as never),
+              ),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          gateScript: "test -f ready",
+          workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo" },
+          schedule: { type: "fixed_time", timeOfDay: "09:00" },
+        }),
+      );
+      const skipped = yield* Effect.forkChild(
+        service.subscribeList().pipe(
+          Stream.filter(({ tasks }) => tasks[0]?.updatedAt !== task.updatedAt),
+          Stream.runHead,
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.setTime(slotMs + 142);
+      yield* Effect.flatten(Ref.get(runDueWork));
+      yield* Fiber.join(skipped);
+      expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(
+        DateTime.formatIso(DateTime.toUtc(DateTime.add(slot, { days: 1 }))),
+      );
+    }).pipe(Effect.provide(gatedLayer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
