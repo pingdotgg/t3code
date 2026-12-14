@@ -52,9 +52,10 @@ Fork patches are in the mobile app, `packages/client-runtime`, and one small des
 - Only a Mac without a signed fork build needs this; the others update themselves.
 - Stop the running app by the PID from `launchctl list | grep application.com.t3tools.t3code`. Never kill by name or path.
 - Before the new build migrates the database, copy `~/.t3/userdata/statev2.sqlite` (with `-wal` and `-shm` if they exist) with `cp -c`. Move the old `.app` aside instead of deleting it. Unpack the release zip with `ditto -x -k`.
+- LaunchServices follows a moved bundle, so `open` can start the old copy you set aside while `ps` still shows the `/Applications` path. Before launching, run `lsregister -u` on every set-aside `.app` and `lsregister -f` on the new one (`lsregister` is in `/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/`).
 - Never start the app with `open` from an SSH session. That process cannot use the login Keychain: saved connections disappear and adding a machine fails with "Desktop secure storage is unavailable in this system context". Start it in the GUI session instead, for example by loading a one-shot LaunchAgent that runs `open -a` with `launchctl bootstrap gui/$(id -u) <plist>`, or ask the user to open it.
 - On a Mac that never ran T3 Code, write `{"serverExposureMode":"network-accessible"}` to `~/.t3/userdata/desktop-settings.json` before the first launch, so other machines can reach port 3773.
-- Check the result: `security find-generic-password -s "t3code Safe Storage"` finds the item, `ElectronSafeStorage` spans in `~/.t3/userdata/logs/desktop.trace.ndjson` succeed, and `t3 environment list` on the other machines shows it as reachable.
+- Check the result: the `txt` line of `lsof -p <app pid>` is the executable inside `/Applications`, `security find-generic-password -s "t3code Safe Storage"` finds the item, `ElectronSafeStorage` spans in `~/.t3/userdata/logs/desktop.trace.ndjson` succeed, and `t3 environment list` on the other machines shows it as reachable.
 
 ## Linking machines
 
