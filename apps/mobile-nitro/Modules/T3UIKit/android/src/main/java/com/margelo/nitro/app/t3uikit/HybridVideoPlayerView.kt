@@ -149,14 +149,19 @@ private constructor(
 private class ResumableVideoView(context: Context) : VideoView(context) {
   private var resumeAt: Int? = null
   private var focusDeferred = false
+  // The same instance VideoView uses, so a null listener names the same focus owner.
+  private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
   override fun onWindowVisibilityChanged(visibility: Int) {
-    if (visibility != VISIBLE && resumeAt == null) {
-      resumeAt = currentPosition
+    val hiding = visibility != VISIBLE && resumeAt == null
+    if (hiding) resumeAt = currentPosition
+    super.onWindowVisibilityChanged(visibility)
+    if (hiding) {
+      // Release only abandons focus while the request type is set, so give it up ourselves.
       focusDeferred = true
       setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE)
+      @Suppress("DEPRECATION") audioManager.abandonAudioFocus(null)
     }
-    super.onWindowVisibilityChanged(visibility)
   }
 
   fun takeResumePosition(): Int? = resumeAt.also { resumeAt = null }
@@ -170,11 +175,7 @@ private class ResumableVideoView(context: Context) : VideoView(context) {
     if (focusDeferred) {
       restoreAudioFocusRequest()
       @Suppress("DEPRECATION")
-      (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).requestAudioFocus(
-        null,
-        AudioManager.STREAM_MUSIC,
-        AudioManager.AUDIOFOCUS_GAIN,
-      )
+      audioManager.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
     }
     super.start()
   }
