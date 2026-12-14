@@ -907,6 +907,28 @@ describe("EnvironmentThreads", () => {
         expect((yield* SubscriptionRef.get(harness.threadState)).history.loading).toBe(false);
       }),
     );
+    it.effect("a failed earlier page shows no request URL or cursor", () =>
+      Effect.gen(function* () {
+        const cursor = "eyJ2IjoxLCJzZXEiOjE2NjR9";
+        const harness = yield* makeHarness({
+          cached: cachedItem(command("tail", "completed", 0, 1)),
+          cachedHistory: { historyCursor: cursor, hasMoreHistory: true },
+          historyHttpClient: HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(null, { status: 503 })),
+            ),
+          ),
+        });
+        const result = yield* harness.loadEarlier();
+        const shown = (yield* SubscriptionRef.get(harness.threadState)).history.error ?? "";
+        expect(result._tag).toBe("error");
+        for (const text of [shown, result._tag === "error" ? result.message : ""]) {
+          expect(text).not.toContain("/api/orchestration/threads/");
+          expect(text).not.toContain(cursor);
+          expect(text).not.toMatch(/^Remote environment endpoint/);
+        }
+      }),
+    );
     const boundary = (fields: object, id = "boundary", ordinal = 2) => ({
       ...command(id, "completed", 0, ordinal),
       ...fields,

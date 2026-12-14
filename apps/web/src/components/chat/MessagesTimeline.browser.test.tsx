@@ -361,6 +361,8 @@ describe("MessagesTimeline work rows", () => {
       }),
       message("Still working.", { role: "assistant", runId }, "last"),
     ];
+    const initialInset = 500;
+    const shrunkInset = 275;
     const timeline = (inset: number) => (
       <div style={{ height: 748, width: 900, display: "flex", flexDirection: "column" }}>
         <MessagesTimeline
@@ -373,7 +375,7 @@ describe("MessagesTimeline work rows", () => {
         />
       </div>
     );
-    await using screen = await render(timeline(500));
+    await using screen = await render(timeline(initialInset));
     const viewport = props.listRef.current!.getScrollableNode()!;
     const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
     await vi.waitFor(() => {
@@ -382,14 +384,17 @@ describe("MessagesTimeline work rows", () => {
       expect(distance()).toBeLessThanOrEqual(1);
     });
     const shortfalls: number[] = [];
-    // The initial pin's scroll event can still be queued; it may dispatch after the rerender
-    // grows the content but before Legend's ResizeObserver pins the end, so skip it.
+    // Scroll events dispatch a frame late, so one can read the content after the revealed reply
+    // grew it but before Legend pins the end. Skip the two positions that were the end when set:
+    // the initial pin, and the browser's clamp when the shrinking inset shortens the content.
     const settledScrollTop = viewport.scrollTop;
+    const clampedScrollTop = settledScrollTop - (initialInset - shrunkInset);
     viewport.addEventListener("scroll", () => {
-      if (viewport.scrollTop !== settledScrollTop) shortfalls.push(distance());
+      const top = viewport.scrollTop;
+      if (top !== settledScrollTop && top !== clampedScrollTop) shortfalls.push(distance());
     });
 
-    await screen.rerender(timeline(275));
+    await screen.rerender(timeline(shrunkInset));
     await vi.waitFor(() => {
       expect(viewport.textContent).toContain("Previous result.");
       expect(shortfalls.length).toBeGreaterThan(0);
