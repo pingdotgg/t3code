@@ -757,8 +757,17 @@ layer("GitHubPullRequestApi.layer", (it) => {
         "42": 40,
         "51": 50,
         "52": 50,
+        "61": 60,
+        "71": 70,
+        "72": 70,
       };
-      const runJobs: Record<string, Array<{ id: number; conclusion: string }>> = {
+      const runStatus: Record<string, string> = {
+        "60": "in_progress",
+      };
+      const runJobs: Record<
+        string,
+        Array<{ id: number; status?: string; conclusion: string | null }>
+      > = {
         "10": [
           { id: 11, conclusion: "failure" },
           { id: 12, conclusion: "cancelled" },
@@ -772,6 +781,11 @@ layer("GitHubPullRequestApi.layer", (it) => {
         "50": [
           { id: 51, conclusion: "failure" },
           { id: 52, conclusion: "failure" },
+        ],
+        "70": [
+          { id: 71, status: "completed", conclusion: "failure" },
+          { id: 72, status: "completed", conclusion: "failure" },
+          { id: 73, status: "in_progress", conclusion: null },
         ],
       };
       mockedExecute.mockImplementation((call) => {
@@ -818,6 +832,10 @@ layer("GitHubPullRequestApi.layer", (it) => {
           const total = run[1] === "50" ? 150 : jobs.length;
           return Effect.succeed(output(encodeJson({ total_count: total, jobs })));
         }
+        const workflowRun = /actions\/runs\/(\d+)$/.exec(call.path);
+        if (workflowRun && runStatus[workflowRun[1]!]) {
+          return Effect.succeed(output(encodeJson({ status: runStatus[workflowRun[1]!] })));
+        }
         return Effect.succeed(output("{}"));
       });
       const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
@@ -860,6 +878,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
           { name: "job 42", url: "https://github.com/octo/repo/actions/runs/40/jobs/42" },
           job(51, 50),
           job(52, 50),
+          job(61, 60),
+          job(71, 70),
+          job(72, 70),
         ],
       });
       expect(reruns.map(({ name, rerun }) => [name, rerun])).toEqual([
@@ -871,7 +892,11 @@ layer("GitHubPullRequestApi.layer", (it) => {
         ["job 42", false],
         ["job 51", true],
         ["job 52", false],
+        ["job 61", false],
+        ["job 71", false],
+        ["job 72", false],
       ]);
+      expect(reruns.slice(-3).every((item) => item.detail?.includes("already running"))).toBe(true);
       expect(
         mockedExecute.mock.calls.flatMap(([call]) =>
           call.kind === "rest" && call.method === "POST" ? [call.path] : [],

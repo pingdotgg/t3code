@@ -4,12 +4,14 @@ import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -318,6 +320,14 @@ it.effect(
         }),
       );
       const oidcHttp = HttpClient.filterStatusOk(rawHttp);
+      const spans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
 
       const oidc = yield* makeMeituanOidcService({
         origin: "https://ssosv.test",
@@ -329,19 +339,31 @@ it.effect(
         oidc,
         catpawBaseUrl: "https://catpaw.test",
         fridayBaseUrl: "https://friday.test",
-      });
+      }).pipe(Effect.withTracer(tracer));
       expect(firstAccounts.every((account) => account.status === "needs_auth")).toBe(true);
       expect(refreshCount).toBe(1);
+      expect(
+        spans.filter((span) => span.status._tag === "Ended" && Exit.isFailure(span.status.exit)),
+      ).toEqual([]);
 
       yield* TestClock.adjust("4 minutes");
       expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW)).toBeNull();
       expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY)).toBeNull();
       expect(refreshCount).toBe(1);
 
+      // A second consecutive 401 on the same credentials backs off to 10 minutes.
+      yield* TestClock.adjust("1 minute");
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW)).toBeNull();
+      expect(refreshCount).toBe(2);
+
+      yield* TestClock.adjust("9 minutes");
+      expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW)).toBeNull();
+      expect(refreshCount).toBe(2);
+
       refreshMode = "succeed";
       yield* TestClock.adjust("1 minute");
       expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_CATPAW)).toBe("exchanged-ok");
-      expect(refreshCount).toBe(2);
+      expect(refreshCount).toBe(3);
 
       // Trigger another 401 cooldown, then overwrite disk credentials to confirm immediate reset.
       yield* fs.writeFileString(
@@ -356,13 +378,13 @@ it.effect(
       expect(
         yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY, { forceRefresh: true }),
       ).toBeNull();
-      expect(refreshCount).toBe(3);
+      expect(refreshCount).toBe(4);
 
       yield* TestClock.adjust("1 minute");
       expect(
         yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY, { forceRefresh: true }),
       ).toBeNull();
-      expect(refreshCount).toBe(3);
+      expect(refreshCount).toBe(4);
 
       refreshMode = "succeed";
       yield* fs.writeFileString(
@@ -376,7 +398,7 @@ it.effect(
       expect(yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY, { forceRefresh: true })).toBe(
         "exchanged-ok",
       );
-      expect(refreshCount).toBe(4);
+      expect(refreshCount).toBe(5);
 
       // Removing stored credentials clears any recorded failure cooldown even if the same tokens return.
       const sameCreds = JSON.stringify({
@@ -389,13 +411,13 @@ it.effect(
       expect(
         yield* oidc.tokenExchange(MEITUAN_OIDC_AUDIENCE_FRIDAY, { forceRefresh: true }),
       ).toBeNull();
-      expect(refreshCount).toBe(5);
+      expect(refreshCount).toBe(6);
       yield* fs.remove(storagePath);
       expect(yield* oidc.refreshRootSession).toBe(false);
       yield* fs.writeFileString(storagePath, sameCreds);
       refreshMode = "succeed";
       expect(yield* oidc.refreshRootSession).toBe(true);
-      expect(refreshCount).toBe(6);
+      expect(refreshCount).toBe(7);
     }).pipe(
       Effect.scoped,
       Effect.provide(

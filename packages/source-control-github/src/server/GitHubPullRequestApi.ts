@@ -878,14 +878,30 @@ export class GitHubPullRequestApi extends Context.Service<
 const CHECK_LOG_MAX_BYTES = 16 * 1024 * 1024;
 const NOT_A_JOB = "This check is not a GitHub Actions job, so GitHub cannot re-run it.";
 const decodeActionsJob = Schema.decodeEffect(
-  Schema.fromJsonString(Schema.Struct({ run_id: Schema.Number })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      run_id: Schema.Number,
+      status: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
+  ),
+);
+const decodeActionsRun = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      status: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
+  ),
 );
 const decodeRunJobs = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
       total_count: Schema.Number,
       jobs: Schema.Array(
-        Schema.Struct({ id: Schema.Number, conclusion: Schema.NullOr(Schema.String) }),
+        Schema.Struct({
+          id: Schema.Number,
+          status: Schema.optional(Schema.NullOr(Schema.String)),
+          conclusion: Schema.NullOr(Schema.String),
+        }),
       ),
     }),
   ),
@@ -914,13 +930,22 @@ const decodeCheckRunAnnotations = Schema.decodeEffect(
   ),
 );
 const FAILED_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "startup_failure"]);
+const ACTIVE_WORKFLOW_STATUSES = new Set([
+  "queued",
+  "in_progress",
+  "waiting",
+  "requested",
+  "pending",
+]);
 const ONE_JOB_AT_A_TIME =
   "GitHub re-runs one job of a run at a time. Re-run this one after the other finishes.";
+const RUN_ALREADY_RUNNING = "The workflow run containing this job is already running.";
 
 interface LocatedCheckJob {
   readonly check: ProviderCheckReference;
   readonly jobId: string | null;
   readonly runId: number | null;
+  readonly runActive: boolean;
   readonly detail: string | null;
 }
 
@@ -3178,18 +3203,49 @@ export const make = Effect.gen(function* () {
         (check): Effect.Effect<LocatedCheckJob, GitHubPullRequestApiError> => {
           const jobId = gitHubActionsJobId(check.url);
           if (jobId === null)
-            return Effect.succeed({ check, jobId, runId: null, detail: NOT_A_JOB });
+            return Effect.succeed({
+              check,
+              jobId,
+              runId: null,
+              runActive: false,
+              detail: NOT_A_JOB,
+            });
           return api
             .rest({ host: input.host, operation: "readCheckJob", path: `${root}/jobs/${jobId}` })
             .pipe(
               Effect.flatMap((response) => decodeActionsJob(response.body)),
-              Effect.map((job) => ({ check, jobId, runId: job.run_id, detail: null })),
+              Effect.map((job) => ({
+                check,
+                jobId,
+                runId: job.run_id,
+                runActive: ACTIVE_WORKFLOW_STATUSES.has(job.status ?? ""),
+                detail: null,
+              })),
               Effect.catchTags({
                 GitHubApiNotFoundError: (error) =>
-                  Effect.succeed({ check, jobId, runId: null, detail: error.withinRepository }),
+                  Effect.succeed({
+                    check,
+                    jobId,
+                    runId: null,
+                    runActive: false,
+                    detail: error.withinRepository,
+                  }),
                 GitHubApiResponseError: (error) =>
-                  Effect.succeed({ check, jobId, runId: null, detail: error.message }),
-                SchemaError: () => Effect.succeed({ check, jobId, runId: null, detail: NOT_A_JOB }),
+                  Effect.succeed({
+                    check,
+                    jobId,
+                    runId: null,
+                    runActive: false,
+                    detail: error.message,
+                  }),
+                SchemaError: () =>
+                  Effect.succeed({
+                    check,
+                    jobId,
+                    runId: null,
+                    runActive: false,
+                    detail: NOT_A_JOB,
+                  }),
               }),
             );
         },
@@ -3209,7 +3265,23 @@ export const make = Effect.gen(function* () {
             GitHubApiResponseError: (error) => Effect.succeed(error.message),
           }),
         );
-      const failedJobsOf = (runId: number) =>
+      const runIsActive = (runId: number) =>
+        api
+          .rest({
+            host: input.host,
+            operation: "readWorkflowRun",
+            path: `${root}/runs/${runId}`,
+          })
+          .pipe(
+            Effect.flatMap((response) => decodeActionsRun(response.body)),
+            Effect.map((run) => ACTIVE_WORKFLOW_STATUSES.has(run.status ?? "")),
+            Effect.catchTags({
+              GitHubApiNotFoundError: () => Effect.succeed(false),
+              GitHubApiResponseError: () => Effect.succeed(false),
+              SchemaError: () => Effect.succeed(false),
+            }),
+          );
+      const inspectRunJobs = (runId: number) =>
         api
           .rest({
             host: input.host,
@@ -3219,19 +3291,25 @@ export const make = Effect.gen(function* () {
           .pipe(
             Effect.flatMap((response) => decodeRunJobs(response.body)),
             // Jobs past the first page are unseen, so such a run counts as unknown.
-            Effect.map(({ total_count, jobs }) =>
-              total_count > jobs.length
-                ? new Set<string>()
-                : new Set(
-                    jobs
-                      .filter((job) => FAILED_CONCLUSIONS.has(job.conclusion ?? ""))
-                      .map((job) => String(job.id)),
-                  ),
-            ),
+            Effect.map(({ total_count, jobs }) => ({
+              active: jobs.some((job) => ACTIVE_WORKFLOW_STATUSES.has(job.status ?? "")),
+              complete: total_count <= jobs.length,
+              failed:
+                total_count > jobs.length
+                  ? new Set<string>()
+                  : new Set(
+                      jobs
+                        .filter((job) => FAILED_CONCLUSIONS.has(job.conclusion ?? ""))
+                        .map((job) => String(job.id)),
+                    ),
+            })),
             Effect.catchTags({
-              GitHubApiNotFoundError: () => Effect.succeed(new Set<string>()),
-              GitHubApiResponseError: () => Effect.succeed(new Set<string>()),
-              SchemaError: () => Effect.succeed(new Set<string>()),
+              GitHubApiNotFoundError: () =>
+                Effect.succeed({ active: false, complete: false, failed: new Set<string>() }),
+              GitHubApiResponseError: () =>
+                Effect.succeed({ active: false, complete: false, failed: new Set<string>() }),
+              SchemaError: () =>
+                Effect.succeed({ active: false, complete: false, failed: new Set<string>() }),
             }),
           );
       const outcomes = new Map<string | null, string | null>();
@@ -3241,14 +3319,28 @@ export const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const [first, ...rest] = jobs;
             if (first === undefined) return;
+            if (jobs.some((job) => job.runActive)) {
+              for (const job of jobs) outcomes.set(job.jobId, RUN_ALREADY_RUNNING);
+              return;
+            }
             if (rest.length > 0) {
               // Re-running a run's failed jobs fits only when they are exactly the selection.
-              const failed = yield* failedJobsOf(runId);
-              if (failed.size === jobs.length && jobs.every((job) => failed.has(job.jobId ?? ""))) {
+              const runJobs = yield* inspectRunJobs(runId);
+              if (runJobs.active || (!runJobs.complete && (yield* runIsActive(runId)))) {
+                for (const job of jobs) outcomes.set(job.jobId, RUN_ALREADY_RUNNING);
+                return;
+              }
+              if (
+                runJobs.failed.size === jobs.length &&
+                jobs.every((job) => runJobs.failed.has(job.jobId ?? ""))
+              ) {
                 const detail = yield* post(`${root}/runs/${runId}/rerun-failed-jobs`);
                 for (const job of jobs) outcomes.set(job.jobId, detail);
                 return;
               }
+            } else if (yield* runIsActive(runId)) {
+              outcomes.set(first.jobId, RUN_ALREADY_RUNNING);
+              return;
             }
             outcomes.set(first.jobId, yield* post(`${root}/jobs/${first.jobId}/rerun`));
             for (const job of rest) outcomes.set(job.jobId, ONE_JOB_AT_A_TIME);

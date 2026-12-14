@@ -5,6 +5,7 @@ import {
   ProviderInstanceId,
   TextGeneratorConfig,
 } from "@t3tools/contracts";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -628,4 +629,56 @@ it.effect("checks unsaved settings, keeping the saved key behind a redaction mar
     expect(refused.detail).toContain("policy");
     expect(seen).toHaveLength(requestsBefore);
   }),
+);
+
+it.effect(
+  "accepts lenient JSON and drops malformed structured predicted messages without failing",
+  () =>
+    Effect.gen(function* () {
+      const replies = [
+        Response.json({
+          choices: [{ finish_reason: "stop", message: { content: '{"text": "Run tests",}' } }],
+        }),
+        Response.json({
+          choices: [{ finish_reason: "stop", message: { content: "{}" } }],
+        }),
+        Response.json({
+          choices: [{ finish_reason: "stop", message: { content: "No suggestion available." } }],
+        }),
+        Response.json({ error: { message: "Gateway error" } }, { status: 500 }),
+      ];
+      const upstream = vi.fn<typeof fetch>(async () => replies.shift()!);
+      const generators = yield* TextGenerators.TextGenerators.pipe(
+        Effect.provide(layer({ apiKey: "secret" })),
+      );
+      const run = yield* generators.runner(ID);
+      const operations = TextGenerationOperations.fromRunner("TextGenerator", run!);
+      const input = {
+        cwd: "/unused",
+        messages: [{ role: "user", text: "Fix the bug" }] as const,
+        modelSelection: { instanceId: ID, model: "some/model" },
+      };
+
+      expect(
+        yield* operations
+          .generatePredictedMessage(input)
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      ).toEqual({ text: "Run tests" });
+      expect(
+        yield* operations
+          .generatePredictedMessage(input)
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      ).toEqual({ text: null });
+      expect(
+        yield* operations
+          .generatePredictedMessage(input)
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      ).toEqual({ text: null });
+      const failure = yield* Effect.flip(
+        operations
+          .generatePredictedMessage(input)
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+      );
+      expect(failure.detail).toContain("HTTP 500");
+    }),
 );
