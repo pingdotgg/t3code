@@ -432,6 +432,24 @@ describe("pools", () => {
     });
   });
 
+  it("invalidates a reset confirmation on refresh only when the login is unidentified", () => {
+    const read = (at: string, email?: string) => {
+      const login = provider({
+        auth: { status: "authenticated", email },
+        usageLimits: { checkedAt: at, windows: [window], resetCredits: { availableCount: 1 } },
+      });
+      const [account] = collectLimitAccounts(
+        new Map([
+          [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [login] } }],
+        ]),
+      );
+      return account!.redeem;
+    };
+    const later = "2026-09-03T11:30:00.000Z";
+    expect(read(checkedAt)).not.toEqual(read(later));
+    expect(read(checkedAt, "same@example.com")).toEqual(read(later, "same@example.com"));
+  });
+
   it("keeps one email in two workspaces apart while merging each workspace's duplicates", () => {
     const login = (instanceId: string, workspaceId: string, usedPercent: number) =>
       provider({

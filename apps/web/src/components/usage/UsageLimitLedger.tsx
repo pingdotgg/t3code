@@ -121,7 +121,7 @@ function LimitValue({
       {locked && (
         <div className="flex flex-wrap gap-x-3 text-muted-foreground">
           <span>{timing}</span>
-          <span>{refill}</span>
+          {refill && <span>{refill}</span>}
         </div>
       )}
       {cell.late && <span className="text-muted-foreground">{gt`Reset later than usual`}</span>}

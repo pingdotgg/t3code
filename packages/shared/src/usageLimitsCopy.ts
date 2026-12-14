@@ -483,6 +483,7 @@ export function ledgerCellTimes(
   const unlock = Number.isFinite(cell.unlock)
     ? resolve(msg`Unlocks ${{ time: time(cell.unlock) }}`)
     : resolve(msg("Unlock time unknown"));
+  if (cell.at === null && cell.window.usedPercent === 0) return [unlock] as const;
   const refill = cell.at === null ? time(null) : resolve(msg`Refills ${{ time: time(cell.at) }}`);
   return [unlock, refill] as const;
 }

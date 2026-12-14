@@ -278,11 +278,15 @@ function limitAccountKeyResolver(presentations: LimitPresentations) {
   );
 }
 
-const nativeRowKey = (
+function nativeLimitKeys(
   resolveKey: ReturnType<typeof accountKeyResolver>,
   environmentId: EnvironmentId,
   provider: ServerProvider,
-) => resolveKey(nativeReport(provider)) ?? `${environmentId}:${provider.instanceId}`;
+) {
+  const instance = `${environmentId}:${provider.instanceId}`;
+  const login = resolveKey(nativeReport(provider));
+  return { instance, login, row: login ?? instance };
+}
 
 const hubRowKey = (
   resolveKey: ReturnType<typeof accountKeyResolver>,
@@ -460,11 +464,20 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
-      const identity = nativeRowKey(resolveKey, environmentId, provider);
+      const keys = nativeLimitKeys(resolveKey, environmentId, provider);
+      // Without a stable login, a new provider or limits probe needs a fresh confirmation.
+      const identity =
+        keys.login ??
+        JSON.stringify([
+          provider.auth.profileId,
+          provider.auth.workspaceId,
+          provider.checkedAt,
+          provider.usageLimits.checkedAt,
+        ]);
       merge(
-        identity,
+        keys.row,
         {
-          key: `${environmentId}:${provider.instanceId}`,
+          key: keys.instance,
           driver: provider.driver,
           displayName: provider.displayName?.trim() || null,
           email: provider.auth.email,
@@ -548,7 +561,7 @@ export function unshownFailedHubAccounts(
   for (const [environmentId, presentation] of presentations) {
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (provider.usageLimits && limitsNotice(provider.usageLimits) === null) {
-        shownRows.add(nativeRowKey(resolveKey, environmentId, provider));
+        shownRows.add(nativeLimitKeys(resolveKey, environmentId, provider).row);
       }
     }
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {

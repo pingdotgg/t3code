@@ -166,14 +166,14 @@ export function ThreadDetailsUsage({
             instanceId={providerInstanceId}
             providers={providers}
           />
-        ) : notice && quotas.length === 0 ? (
+        ) : (notice || resolved?.kind === "stale") && quotas.length === 0 ? (
           <UsageRow
             label={gt({ context: "usage limits row label" })`Limits`}
             fill={null}
             tone={null}
-            value={gt`Unavailable`}
-            description={[notice]}
-            tooltip={<span className="text-foreground">{notice}</span>}
+            value={notice ? gt`Unavailable` : gt`Refresh needed`}
+            description={notice ? [notice] : []}
+            tooltip={notice ? <span className="text-foreground">{notice}</span> : null}
             opensUsage
           />
         ) : null}
@@ -183,7 +183,11 @@ export function ThreadDetailsUsage({
           const label =
             (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
             (driver ? (providerClients.get(driver)?.label ?? driver) : gt`Usage limits`);
-          const count = pool?.columns.length ?? 1;
+          const count = new Set(
+            group.flatMap(({ window }) =>
+              "members" in window ? window.members.map(({ account }) => account.key) : [],
+            ),
+          ).size;
           const [weekly] = weeklyLimits;
           const summary = weekly ? [weekly] : limits.length > 3 ? limits.slice(0, 2) : limits;
           const overflow = (weekly ? weeklyLimits : limits).length - summary.length;
@@ -415,10 +419,7 @@ function limitReading(
   showUsed: boolean,
 ) {
   const pool = "members" in window ? window : null;
-  const weeklyMembers =
-    pool?.kind === "weekly" && pool.columns.length > 1
-      ? pool.columns.filter((column) => column.window !== null)
-      : null;
+  const weeklyMembers = pool?.kind === "weekly" && pool.columns.length > 1 ? pool.members : null;
   let left = pool ? pool.remainingPercent : remainingPercent(window);
   if (weeklyMembers) {
     // The Usage page weights some plans by capacity. Here each reporting account counts once.
