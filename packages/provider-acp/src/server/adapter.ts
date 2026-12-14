@@ -36,6 +36,7 @@ import {
   isRuntimeModeAbove,
   parseGoalCommand,
   type TurnTokenUsage,
+  isOrchestrationV2WorkActive,
 } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope, AgentScopeThreadId } from "@t3tools/shared/AgentScope";
@@ -107,6 +108,7 @@ import {
   parseSessionUpdateEvent,
   sessionUpdateIsReplay,
   toolCallOutputChange,
+  toolCallOutputSize,
   unreadToolCallUpdate,
   withTrackedChangedPaths,
   withUnknownChangedPaths,
@@ -2763,30 +2765,33 @@ const emptySnapshotState = (): SnapshotMessageState => ({
 const ACP_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 const TOOL_UPDATE_PERSIST_EVERY = 10;
 
-// Agents can resend whole calls while streaming arguments.
+// Agents can resend whole calls while streaming arguments. "append" only grows a running tool's output.
 function toolUpdateDelivery(
   context: Pick<ActiveAcpTurn, "toolUpdatesSkipped">,
   key: string,
   previous: AcpToolCallState | undefined,
   next: AcpToolCallState,
   reportedStatus: AcpToolCallState["status"],
-): "emit" | "coalesce" | "skip" {
+): "emit" | "append" | "skip" {
   const skipped = context.toolUpdatesSkipped.get(key) ?? 0;
-  const change =
+  if (
     previous === undefined ||
     previous.status !== next.status ||
     previous.kind !== next.kind ||
     previous.title !== next.title ||
     reportedStatus === "completed" ||
     reportedStatus === "failed"
-      ? "replace"
-      : toolCallOutputChange(previous, next);
+  ) {
+    context.toolUpdatesSkipped.delete(key);
+    return "emit";
+  }
+  const change = toolCallOutputChange(previous, next);
   if (change === "unchanged" && skipped + 1 < TOOL_UPDATE_PERSIST_EVERY) {
     context.toolUpdatesSkipped.set(key, skipped + 1);
     return "skip";
   }
   context.toolUpdatesSkipped.delete(key);
-  return change === "append" && toolStatus(next.status) === "running" ? "coalesce" : "emit";
+  return change === "append" && toolStatus(next.status) === "running" ? "append" : "emit";
 }
 
 export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
@@ -3740,37 +3745,51 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           });
 
-        type ToolUpdate = Extract<
-          ProviderAdapter.ProviderAdapterV2Event,
-          { type: "turn_item.updated" }
-        >;
-        // Running tool snapshots carry all output so far, so appends coalesce per item.
-        // Any direct emit of the same item supersedes its pending flush.
-        const pendingToolOutput = new Map<OrchestrationV2TurnItem["id"], { latest: ToolUpdate }>();
-        const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) => {
-          if (event.type === "turn_item.updated") pendingToolOutput.delete(event.turnItem.id);
-          return Queue.offer(events, event).pipe(Effect.asVoid);
-        };
-        // Per-chunk path, so avoid creating a span for each notification.
+        const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+          Queue.offer(events, event).pipe(Effect.asVoid);
+        // Each running tool snapshot carries all output so far and is stored as its own row.
+        // Command appends stream to CommandOutputHub; other tools store one when output doubles.
+        const toolOutputStored = new Map<OrchestrationV2TurnItem["id"], number>();
+        const commandOutputStreamed = new Map<OrchestrationV2TurnItem["id"], string>();
         const publishToolItem = Effect.fnUntraced(function* (
-          delivery: "emit" | "coalesce",
-          event: ToolUpdate,
+          delivery: "emit" | "append",
+          toolCall: AcpToolCallState,
+          event: Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }>,
         ) {
-          if (delivery === "emit") return yield* emitProviderEvent(event);
-          const id = event.turnItem.id;
-          const pending = pendingToolOutput.get(id);
-          if (pending !== undefined) {
-            pending.latest = event;
-            return;
+          const item = event.turnItem;
+          const size = toolCallOutputSize(toolCall);
+          if (delivery === "append" && item.type === "command_execution") {
+            const output = item.output ?? "";
+            const streamed = commandOutputStreamed.get(item.id);
+            commandOutputStreamed.set(item.id, output);
+            // The hub's tail replaces the stored output, so its first chunk carries all of it.
+            if (streamed !== undefined && output.startsWith(streamed)) {
+              if (output.length === streamed.length) return;
+              return yield* emitProviderEvent({
+                type: "command_output.delta",
+                driver,
+                threadId: item.threadId,
+                itemId: item.id,
+                chunk: output.slice(streamed.length),
+              });
+            }
+            return yield* emitProviderEvent({
+              type: "command_output.delta",
+              driver,
+              threadId: item.threadId,
+              itemId: item.id,
+              chunk: output,
+              replace: true,
+            });
           }
-          const batch = { latest: event };
-          pendingToolOutput.set(id, batch);
-          yield* Effect.sync(() => {
-            if (pendingToolOutput.get(id) !== batch) return;
-            pendingToolOutput.delete(id);
-            // Check and enqueue together so a terminal item cannot overtake this flush.
-            Queue.offerUnsafe(events, batch.latest);
-          }).pipe(Effect.delay(ACP_TEXT_FLUSH_INTERVAL), Effect.forkIn(sessionScope));
+          if (delivery === "append" && size < 2 * (toolOutputStored.get(item.id) ?? 0)) return;
+          if (isOrchestrationV2WorkActive(item.status)) {
+            toolOutputStored.set(item.id, size);
+          } else {
+            toolOutputStored.delete(item.id);
+            commandOutputStreamed.delete(item.id);
+          }
+          yield* emitProviderEvent(event);
         });
         const withModelContextWindow = Effect.fnUntraced(function* (
           sessionId: string,
@@ -5040,7 +5059,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const startedAt = context.toolStartedAt.get(key) ?? now;
           context.toolStartedAt.set(key, startedAt);
           const ordinal = resolveSubagentChildOrdinal(subagent, key);
-          yield* publishToolItem(delivery, {
+          yield* publishToolItem(delivery, merged, {
             type: "turn_item.updated",
             driver,
             turnItem: {
@@ -7351,7 +7370,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               input,
               ...(output === undefined ? {} : { output }),
             };
-            yield* publishToolItem(delivery, { type: "turn_item.updated", driver, turnItem });
+            yield* publishToolItem(delivery, toolCall, {
+              type: "turn_item.updated",
+              driver,
+              turnItem,
+            });
             yield* rearmDeferredFinalize(context);
             return;
           } else {
@@ -7376,7 +7399,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               inputVariant,
             });
           }
-          yield* publishToolItem(delivery, { type: "turn_item.updated", driver, turnItem });
+          yield* publishToolItem(delivery, toolCall, {
+            type: "turn_item.updated",
+            driver,
+            turnItem,
+          });
           if (
             projectedStatus === undefined &&
             flavor.subagentsOutlivingPrompt !== undefined &&

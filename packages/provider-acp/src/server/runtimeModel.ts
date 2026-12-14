@@ -1109,6 +1109,21 @@ export function toolCallOutputChange(
   return JSON.stringify(from) === JSON.stringify(to) ? "unchanged" : "replace";
 }
 
+/** Length of the output that streams in; the measure for checkpointing running snapshots. */
+export function toolCallOutputSize(state: AcpToolCallState): number {
+  const raw = state.data.rawOutput;
+  const rawSize =
+    typeof raw === "string"
+      ? raw.length
+      : isRecord(raw)
+        ? STREAMED_OUTPUT_FIELDS.reduce((sum, field) => {
+            const value = raw[field];
+            return sum + (typeof value === "string" ? value.length : 0);
+          }, 0)
+        : 0;
+  return toolCallContentTexts(state).length + rawSize;
+}
+
 export function decideToolCallUpdateEmission(
   input: AcpToolCallEmitDecisionInput,
 ): AcpToolCallEmitDecision {

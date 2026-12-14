@@ -1787,13 +1787,17 @@ describe("AcpAdapterV2", () => {
               ...streamedWrite("root-write"),
               ...streamedWrite("child-write", "child-a"),
               u.tc("stdout", "Read report", "other", "in_progress"),
-              ...Array.from({ length: chunks }, () => u.tcc("stdout", "abcd")),
+              u.tc("shell", "Run build", "execute", "in_progress"),
             );
-            yield* TestClock.adjust("1 second");
+            for (let i = 0; i < chunks; i++) {
+              yield* emit(ctrl, u.tcc("stdout", "abcd"), u.tcc("shell", "abcd"));
+              yield* TestClock.adjust("100 millis");
+            }
             yield* emit(
               ctrl,
               u.tcc("stdout", "tail"),
               u.done("stdout"),
+              u.done("shell"),
               ...Array.from({ length: 5 }, (_, i) =>
                 u.tcu("ticker", {
                   title: "Watch ticks",
@@ -1827,12 +1831,26 @@ describe("AcpAdapterV2", () => {
       yield* acp.thread.turn("write");
       yield* TestClock.adjust("1 second");
       const items = acp.items();
+      const full = "abcd".repeat(chunks);
       const output = items.filter((i) => i.nativeItemRef?.nativeId === "stdout");
-      assert.isAtMost(output.length, 4);
-      assert.equal(output.at(-2)?.status, "running");
-      assert.include(encodeJson(output.at(-2)), "abcd".repeat(chunks));
+      // Running snapshots are stored only when output doubles, so bytes stay near the final size.
+      assert.isAtMost(output.length, Math.log2(full.length) + 3);
+      assert.isAtMost(
+        output.reduce((sum, i) => sum + encodeJson(i).length, 0),
+        40 * full.length,
+      );
       assert.equal(output.at(-1)?.status, "completed");
-      assert.include(encodeJson(output.at(-1)), "abcd".repeat(chunks) + "tail");
+      assert.include(encodeJson(output.at(-1)), full + "tail");
+      const shell = items.filter((i) => i.nativeItemRef?.nativeId === "shell");
+      // Start and first output are stored; appends after that go only to the live channel.
+      assert.deepEqual(
+        shell.map((i) => i.status),
+        ["running", "running", "completed"],
+      );
+      assert.include(encodeJson(shell.at(-1)), full);
+      const deltas = acp.eventsOf("command_output.delta").filter((d) => d.itemId === shell[0]?.id);
+      assert.equal(deltas.map((d) => d.chunk).join(""), full);
+      assert.equal(deltas[0]?.replace, true);
       for (const id of ["root-write", "child-write"]) {
         const writes = items.filter((i) => i.nativeItemRef?.nativeId?.endsWith(id));
         assert.isAtLeast(writes.length, chunks / 10, id);
