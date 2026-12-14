@@ -60,6 +60,8 @@ const mocks = vi.hoisted(() => ({
   draft: "",
   appleSpeech: false,
   storedDraft: "" as string | null,
+  renders: 0,
+  onLevel: undefined as ((level: number) => void) | undefined,
 }));
 
 vi.mock("../components/sidebar/mainAppLocation", () => ({
@@ -190,6 +192,7 @@ function mockPlatform(
   input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "prepared">,
 ) {
   mocks.platforms.push(environmentId);
+  mocks.onLevel = input.onLevel;
   return {
     recorder: {
       uri: `blob:${environmentId}`,
@@ -302,6 +305,7 @@ function Probe(props: {
   });
   useLayoutEffect(() => {
     mocks.voice = value;
+    mocks.renders++;
   });
   return props.showWizard ? (
     <VoiceInputSetup
@@ -722,6 +726,19 @@ it("keeps a raw recording when the transcription connection changes", async () =
   }
 });
 
+it("does not re-render the recording editor for microphone levels", async () => {
+  setup({ destination: THREAD_ENV });
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  const renders = mocks.renders;
+  expect(mocks.onLevel).toBeDefined();
+  await act(() => {
+    for (let tick = 0; tick < 5; tick++) mocks.onLevel?.(tick / 5);
+  });
+  expect(mocks.renders).toBe(renders);
+});
+
 it("retries the saved dictation after switching to an audio model", async () => {
   setup({ destination: "env-a" });
   mocks.transcripts = [new Error("Offline"), "recovered"];
@@ -768,4 +785,26 @@ it("cancels a persistent recording immediately on owner switch when the stored d
   await screen.rerender(<Probe ownerKey="thread-b" persistent />);
   await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
   expect(mocks.transcribeCalls).toEqual([]);
+});
+
+it("keeps a raw recording in its thread draft while a question prompt takes the composer", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    // ChatComposer switches the owner to the question and turns raw audio off while a prompt is open.
+    await using screen = await render(<Probe ownerKey="thread-draft" persistent acceptsAudio />);
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    await screen.rerender(<Probe ownerKey="question:request-1:q1" persistent />);
+    expect(mocks.committed).not.toHaveBeenCalled();
+    await screen.rerender(<Probe ownerKey="thread-draft" persistent acceptsAudio />);
+    expect(mocks.voice.state.phase).toBe("recording");
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await act(() => mocks.voice.stop());
+    await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
+    expect(mocks.transcribeCalls).toEqual([]);
+  } finally {
+    localStorage.removeItem(key);
+  }
 });
