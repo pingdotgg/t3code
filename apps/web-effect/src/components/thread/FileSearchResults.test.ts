@@ -5,7 +5,7 @@ import { fileSearchMatcher, fileSearchRanges } from "./FileSearchResults.ts";
 const marks = (pattern: string, lines: ReadonlyArray<string>) => {
   const matcher = fileSearchMatcher(pattern, lines);
   return lines.flatMap((line) =>
-    fileSearchRanges(line, matcher).map((range) => line.slice(range.start, range.end)),
+    fileSearchRanges(line, matcher).map((range) => line.trim().slice(range.start, range.end)),
   );
 };
 
@@ -31,4 +31,10 @@ it("highlights the way ripgrep reads Unicode in the pattern", () => {
   );
   // Valid only without the `u` flag, as ripgrep accepts it.
   assert.deepStrictEqual(marks("a\\-b", ["a-b"]), ["a-b"]);
+});
+
+it("highlights matches anchored to the line's indentation, in the trimmed preview, as apps/web (#55549)", () => {
+  assert.deepStrictEqual(marks("^ {2}TODO", ["  TODO: check"]), ["TODO"]);
+  assert.deepStrictEqual(marks("\\W", [`${" ".repeat(20)}foo();`]), ["(", ")", ";"]);
+  assert.deepStrictEqual(marks("TODO", [`  TODO${"x".repeat(995)}`]), ["TODO"]);
 });

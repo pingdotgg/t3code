@@ -56,15 +56,28 @@ export function fileSearchMatcher(
   }
 }
 
+const visibleLine = (line: string) => {
+  const trimmedStart = line.trimStart();
+  return { text: trimmedStart.trimEnd(), offset: line.length - trimmedStart.length };
+};
+
+/**
+ * Ranges in the trimmed preview's coordinates. Matching the original line keeps anchors like
+ * `^ {2}` working; a line only over the limit because of indentation matches its visible text.
+ */
 export function fileSearchRanges(
-  text: string,
+  line: string,
   matcher: RegExp | undefined,
 ): ReadonlyArray<SearchRange> {
+  const { text, offset } = visibleLine(line);
   if (!matcher || text.length > MAX_HIGHLIGHTED_LINE_CHARS) return [];
+  const [source, shift] = line.length > MAX_HIGHLIGHTED_LINE_CHARS ? [text, 0] : [line, offset];
   const ranges: Array<SearchRange> = [];
-  for (const match of text.matchAll(matcher)) {
-    if (match[0].length === 0) continue;
-    ranges.push({ start: match.index, end: match.index + match[0].length });
+  for (const match of source.matchAll(matcher)) {
+    const start = Math.max(0, match.index - shift);
+    const end = Math.min(text.length, match.index + match[0].length - shift);
+    if (start >= end) continue;
+    ranges.push({ start, end });
     if (ranges.length === MAX_HIGHLIGHTS_PER_LINE) break;
   }
   return ranges;
@@ -75,8 +88,9 @@ export function hasFileSearchLines(results: ReadonlyArray<OrchestrationV2FileSea
   return results.some((result) => result.line !== undefined || Boolean(result.preview?.trim()));
 }
 
-function matchedLine<Msg>(h: Html.H<Msg>, text: string, matcher: RegExp | undefined) {
-  const ranges = fileSearchRanges(text, matcher);
+function matchedLine<Msg>(h: Html.H<Msg>, line: string, matcher: RegExp | undefined) {
+  const { text } = visibleLine(line);
+  const ranges = fileSearchRanges(line, matcher);
   if (ranges.length === 0) return text;
   return splitSearchText(text, ranges).map((part) =>
     part.highlighted
@@ -114,9 +128,7 @@ export function FileSearchResults<Msg>(
   }
   const matcher = fileSearchMatcher(
     options.pattern,
-    options.results.flatMap((result) =>
-      result.line === undefined ? [] : [result.preview?.trim() ?? ""],
-    ),
+    options.results.flatMap((result) => (result.line === undefined ? [] : [result.preview ?? ""])),
   );
   return h.div
     .attr("data-file-search-results", "")
@@ -169,7 +181,7 @@ export function FileSearchResults<Msg>(
                         .children(String(result.line)),
                       h.span
                         .class("line-clamp-3 break-words whitespace-pre-wrap text-muted-foreground")
-                        .children(matchedLine(h, result.preview?.trim() ?? "", matcher)),
+                        .children(matchedLine(h, result.preview ?? "", matcher)),
                     ),
                 ),
               ),
