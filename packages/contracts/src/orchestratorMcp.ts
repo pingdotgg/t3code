@@ -1023,6 +1023,9 @@ const RequestSecretFields = Schema.Array(
     secret: Schema.optional(Schema.Boolean).annotate({
       description: "false shows the typed value, e.g. an email.",
     }),
+    optional: Schema.optional(Schema.Boolean).annotate({
+      description: "true: may be left empty, then missing from `files`.",
+    }),
   }),
 )
   .check(Schema.isMinLength(1), Schema.isMaxLength(8))
