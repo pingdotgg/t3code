@@ -129,7 +129,7 @@ function cronNextDeadlineMs(expression: string, exactTiming: boolean, anchorMs: 
  * `max(createdAtMs, referenceTimeMs)`, the prompt's last progress, so an unfired cron stays due
  * at a fixed time and still stalls; a one-shot timer anchors to its creation only.
  */
-export function classifyAntigravityScheduleArgs(
+function classifyAntigravityScheduleArgs(
   args: unknown,
   createdAtMs: number | undefined,
   referenceTimeMs: number | undefined,
