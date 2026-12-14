@@ -7,14 +7,17 @@ import AutoSettleDisabledAt from "./Migrations/054_ProjectionThreadsAutoSettleDi
 import DropUnusedNodeAndTurnItemIndexes from "./Migrations/136_DropUnusedNodeAndTurnItemIndexes.ts";
 import EffectClaimIndex from "./Migrations/137_EffectClaimIndex.ts";
 import ActiveShellIndexDelegatedFrom from "./Migrations/138_ActiveShellIndexDelegatedFrom.ts";
+import LimitRecoveryWakeIndex from "./Migrations/140_LimitRecoveryWakeIndex.ts";
 
 type MigrationRow = { readonly id: number; readonly name: string };
 
-// Drafts of the remote launch table ran it at 136, 137 or 138, ids main later gave these.
+// Drafts of the remote launch table ran it at 136, 137, 138 or 140, ids main later gave these.
+// No draft shipped it at 139 or 141, so those histories stay refused.
 const draftLaunchIds = new Map([
   [136, { name: "DropUnusedNodeAndTurnItemIndexes", migration: DropUnusedNodeAndTurnItemIndexes }],
   [137, { name: "EffectClaimIndex", migration: EffectClaimIndex }],
   [138, { name: "ActiveShellIndexDelegatedFrom", migration: ActiveShellIndexDelegatedFrom }],
+  [140, { name: "LimitRecoveryWakeIndex", migration: LimitRecoveryWakeIndex }],
 ]);
 
 // Only known preview histories can move. Unexpected later migrations still block startup.
@@ -89,7 +92,7 @@ export const reconcileV2PreviewMigration = Effect.fn("reconcileV2PreviewMigratio
       const draft = draftLaunchIds.get(previewId);
       if (draft !== undefined) {
         // Apply main's migration for the draft's id atomically with the history correction.
-        // The idempotent 140 then keeps the existing launch rows.
+        // The idempotent 142 then keeps the existing launch rows.
         yield* draft.migration;
         yield* sql`UPDATE effect_sql_migrations SET name = ${draft.name}
           WHERE migration_id = ${previewId} AND name = 'PeerDelegationLaunches'`;
