@@ -163,12 +163,12 @@ const decodeClaudeAutoMemorySettings = Schema.decodeUnknownEffect(
 );
 
 /**
- * The managed or user `autoMemoryDirectory`, as configured and as its real path; empty when unset.
- * Checkout settings files are skipped: Claude Code ignores the key in project settings and may
- * ignore a root `settings.local.json`, so a repository cannot point rollback deletes elsewhere.
+ * The `autoMemoryDirectory` Claude Code writes notes to for `cwd`, as configured and as its real
+ * path; empty when unset. Project settings are never read (Claude Code ignores the key there), and
+ * a local file only in `cwd` itself, so a root file Claude Code may ignore cannot pick deletes.
  */
 export const resolveClaudeAutoMemoryDirectory = Effect.fn("resolveClaudeAutoMemoryDirectory")(
-  function* (input: { readonly configDir: string; readonly home: string }) {
+  function* (input: { readonly configDir: string; readonly cwd: string; readonly home: string }) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const readSettings = (filePath: string) =>
@@ -191,8 +191,13 @@ export const resolveClaudeAutoMemoryDirectory = Effect.fn("resolveClaudeAutoMemo
       Effect.map((resolved) => resolved.effective.autoMemoryDirectory),
       Effect.orElseSucceed(() => undefined),
     );
+    const local =
+      (yield* claudeLocalSettingsDirectory(input.cwd)) === input.cwd
+        ? yield* readSettings(path.join(input.cwd, ".claude", "settings.local.json"))
+        : undefined;
     const configured =
       managed ??
+      local?.autoMemoryDirectory ??
       (yield* readSettings(path.join(input.configDir, "settings.json")))?.autoMemoryDirectory;
     const expanded = expandHomePath(configured?.trim() ?? "", input.home);
     if (!path.isAbsolute(expanded)) return [];

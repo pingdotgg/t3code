@@ -15242,6 +15242,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const claudeAutoMemoryDirs = Effect.fnUntraced(function* (projectsDir: string) {
           return yield* resolveClaudeAutoMemoryDirectory({
             configDir: path.dirname(projectsDir),
+            cwd: session.cwd,
             home: yield* HostProcess.HomeDirectory,
           }).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
