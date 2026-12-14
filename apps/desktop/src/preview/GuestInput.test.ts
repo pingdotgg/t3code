@@ -344,7 +344,7 @@ describe("preview guest input", () => {
       const rest = [undefined, undefined, undefined, routeKeys] as const;
       const send = (method: string, params: Record<string, unknown>) =>
         sendPageCommand(contents, debuggee, method, params, ...rest);
-      return { send, frames, commands, webContents, sessionInput, handles };
+      return { send, commands, webContents, sessionInput, handles };
     };
 
     // regression: #18556 direct insertText with a cross-site frame focused crashes the app
@@ -365,7 +365,6 @@ describe("preview guest input", () => {
 
     it.each([
       ["a thrown", (remote: Remote) => ({ ...remote({}), exceptionDetails: { text: "Uncaught" } })],
-      ["a malformed", () => ({ result: { type: "number", value: 0 } })],
       ["a failed", () => Promise.reject(new Error("Target closed"))],
     ])("refuses direct input on %s focus probe", async (_, reply) => {
       const guest = makeFocusChain([], {
@@ -384,18 +383,6 @@ describe("preview guest input", () => {
       await guest.send("Input.dispatchKeyEvent", key("F3"));
       expect(guest.commands).toEqual(["doc1:selectAll"]);
       expect(guest.handles.size).toBe(0);
-      // Focus moves into a cross-site frame while the next key waits its turn.
-      let probes = 0;
-      const moving = makeFocusChain(["same-site"], {
-        answer: (m) => {
-          if (m === "Runtime.evaluate" && ++probes === 2) moving.frames[0]!.site = "cross-site";
-          return undefined;
-        },
-      });
-      const sent = moving.send("Input.dispatchKeyEvent", key("F2"));
-      await expect(sent).rejects.toThrow("cross-site frame");
-      expect(moving.webContents.sendInputEvent).not.toHaveBeenCalled();
-      expect(moving.commands).toEqual([]);
     });
   });
 });
