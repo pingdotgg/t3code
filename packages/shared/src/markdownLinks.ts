@@ -1085,7 +1085,9 @@ export function markdownWithInertLinkLabels(text: string, canOpen: (href: string
       PARAGRAPH_INTERRUPTION_PATTERN.test(firstLine) ||
       SETEXT_UNDERLINE_PATTERN.test(firstLine);
     result += text.slice(cursor, start);
-    result += startsBlock ? `&#${label.charCodeAt(0)};${label.slice(1)}` : label;
+    const inline = startsBlock ? `&#${label.charCodeAt(0)};${label.slice(1)}` : label;
+    // An unescaped bang would turn the next link into an image.
+    result += text[end] === "[" ? inline.replace(/(?<!\\)((?:\\\\)*)!$/, "$1&#33;") : inline;
     cursor = end;
   });
   return cursor === 0 ? text : result + text.slice(cursor);

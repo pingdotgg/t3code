@@ -8,16 +8,25 @@ import { parseEnrichedMarkdown } from "./parseEnrichedMarkdown.test-support";
 const render = (markdown: string) =>
   markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
 
-it.each(["# Heading", "> Quote", "- Task", "1. Chapter", "---", "~~~"])(
+it.each(["# Heading", "> Quote", "- Task", "1. Chapter", "---", "~~~", "/tmp/notes.md"])(
   "keeps the inert link label %j in a paragraph",
   async (label) => {
-    const markdown = markdownWithInertLinkLabels(`[${label}](obsidian://open)`, () => false);
-    const tree = await parseEnrichedMarkdown(render(markdown));
+    const markdown = render(`[${label}](obsidian://open)`);
+    const tree = await parseEnrichedMarkdown(markdownWithInertLinkLabels(markdown, () => false));
     expect(tree.children).toMatchObject([
       { type: "Paragraph", children: [{ type: "Text", content: label }] },
     ]);
   },
 );
+
+it("keeps the link after an inert exclamation mark", async () => {
+  const markdown = render("[Ready!]()[Read](README.md)");
+  const tree = await parseEnrichedMarkdown(markdownWithInertLinkLabels(markdown, () => false));
+  expect(tree.children?.[0]?.children).toMatchObject([
+    { type: "Text", content: "Ready!" },
+    { type: "Link", attributes: { url: "README.md" } },
+  ]);
+});
 
 describe("bare URLs next to CJK text", () => {
   it.each([

@@ -1,4 +1,5 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
+import { markdownWithInertLinkLabels } from "@t3tools/shared/markdownLinks";
 import {
   markdownForNativeRendering,
   markdownWithFileEmbeds,
@@ -233,7 +234,7 @@ function codeBlockElement(
 }
 
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
-  const { renderImage, resolveImageSource, fileEmbedLabel } = props;
+  const { renderImage, resolveImageSource, fileEmbedLabel, canOpenLink } = props;
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
   const mathEnabled = mathRenderingEnabled && !props.userMessage;
@@ -271,11 +272,16 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [gt],
   );
   const { markdown, fileHrefs } = useMemo(() => {
+    // Keep link wrappers until after file detection so paths inside labels stay inert.
+    const finish = (text: string) =>
+      markdownWithTextDirection(
+        canOpenLink ? markdownWithInertLinkLabels(text, canOpenLink) : text,
+        mathEnabled,
+      );
     if (!fileEmbedLabel) {
       return {
-        markdown: markdownWithTextDirection(
+        markdown: finish(
           markdownForNativeRendering(props.markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
-          mathEnabled,
         ),
         fileHrefs: new Set<string>(),
       };
@@ -287,9 +293,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
     return {
       ...files,
-      markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), mathEnabled),
+      markdown: finish(markdownWithTableBreaks(files.markdown)),
     };
-  }, [props.markdown, fileEmbedLabel, mathEnabled]);
+  }, [props.markdown, fileEmbedLabel, canOpenLink, mathEnabled]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];

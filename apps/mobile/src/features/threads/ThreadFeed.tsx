@@ -140,7 +140,6 @@ import {
 } from "@t3tools/shared/codexMarkdownDirectives";
 import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import { imageMimeType } from "@t3tools/shared/image";
-import { markdownWithInertLinkLabels } from "@t3tools/shared/markdownLinks";
 import { videoMimeType } from "@t3tools/shared/video";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { textDirection } from "@t3tools/shared/textDirection";
@@ -1366,6 +1365,7 @@ function ThreadMediaVisibility(props: {
 type MarkdownLinkReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
 
 interface MarkdownLinkHandlers {
+  readonly canOpenLink: (href: string) => boolean;
   readonly onLinkPress: (href: string, reply?: MarkdownLinkReply) => void;
   readonly fileContextMenu: (href: string) => MarkdownFileContextMenu | undefined;
   readonly onFileContextMenuAction: (
@@ -1445,13 +1445,6 @@ function ArtifactTemplateCard(props: {
         />
       ) : null}
     </View>
-  );
-}
-
-function messageMarkdown(text: string) {
-  return markdownWithInertLinkLabels(
-    text,
-    (href) => resolveMarkdownLinkPresentation(href).href !== null,
   );
 }
 
@@ -1644,10 +1637,8 @@ function AssistantMarkdownBlocks(props: {
       }
       if (segment.markdown.trim().length === 0) return null;
       const markdownProps = {
-        markdown: messageMarkdown(
-          renderCodexInlineDirectivesAsMarkdown(
-            withReferenceDefinitions(segment.markdown, definitions),
-          ),
+        markdown: renderCodexInlineDirectivesAsMarkdown(
+          withReferenceDefinitions(segment.markdown, definitions),
         ),
         skills: props.skills,
         models: props.models,
@@ -3203,7 +3194,7 @@ function UserMessageContent(props: UserMessageContentProps) {
 }
 
 function UserMessageMarkdownContent(props: UserMessageContentProps) {
-  const text = useMemo(() => messageMarkdown(props.text), [props.text]);
+  const text = props.text;
   const models = useModelMentions(props.environmentId, text);
   const messages = useMessages();
   const segments = parseReviewCommentMessageSegments(text, messages);
@@ -3888,6 +3879,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     workspaceRoot: props.workspaceRoot ?? null,
   });
   const markdownLinkHandlers: MarkdownLinkHandlers = {
+    canOpenLink: (href) => resolveMarkdownLinkPresentation(href).href !== null,
     fileEmbedLabel: (href, standalone) =>
       markdownFileEmbedLabel(
         href,
