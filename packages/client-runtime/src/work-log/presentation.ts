@@ -912,6 +912,14 @@ function summarizedSteps(
   return steps.length > 0 ? steps : entries;
 }
 
+// Like T3 tool groups, a Claude tool's past-tense line counts only the calls that finished.
+function completedClaudeCalls(entries: ReadonlyArray<WorkLogPresentationEntry>): number {
+  return entries.filter(
+    (entry) =>
+      entry.toolLifecycleStatus === "completed" && !workEntryDisplayIndicatesToolFailure(entry),
+  ).length;
+}
+
 export function summarizeToolGroup(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
   resolve: M = mSource,
@@ -966,7 +974,7 @@ export function summarizeToolGroup(
       ? summarizeT3ToolCalls(group.t3Action, group.entries.map(t3ToolSummaryCall), resolve)
       : {
           label:
-            claudeToolGroupLabel(group.claudeTool, group.entries.length, resolve) ??
+            claudeToolGroupLabel(group.claudeTool, completedClaudeCalls(group.entries), resolve) ??
             toolGroupActionLabel(
               group.action,
               toolGroupActionCount(group.action, group.entries),
