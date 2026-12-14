@@ -190,7 +190,14 @@ import {
   resolveActiveThreadRouteRef,
   resolveThreadRouteTarget,
 } from "../threadRoutes";
-import { canOpenThreadInSplit, useSplitViewStore } from "../splitViewStore";
+import {
+  flattenSplitPanes,
+  isSplitPaneThread,
+  paneCurrentTarget,
+  useSplitViewStore,
+} from "../splitViewStore";
+import { openTargetBeside } from "./split/openInSplit";
+import { appSectionForPaneTarget } from "./split/paneTargets";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { cn } from "~/lib/utils";
@@ -1004,12 +1011,6 @@ const SIDEBAR_DRAG_LABEL_HEIGHT = 24;
 const threadSearchResultId = (index: number) => `sidebar-thread-search-result-${index}`;
 
 // Continuations that outlive a render read the open thread from the router.
-/** The thread page on screen, which split panes sit beside; null away from one. */
-function readMainView(router: AnyRouter): { readonly threadKey: string | null } | null {
-  const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
-  return target === null ? null : { threadKey: readRouteThreadKey(router) };
-}
-
 function readRouteThreadKey(router: AnyRouter): string | null {
   const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
   const draft =
@@ -1134,9 +1135,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return "code";
     },
   });
-  const hasSplitThreadPanes = useSplitViewStore((store) => store.paneKeys.length > 0);
+  const splitColumns = useSplitViewStore((store) => store.columns);
   const openWorkspaceSections = new Set<AppSection>([routeSection]);
-  if (hasSplitThreadPanes) openWorkspaceSections.add("code");
+  for (const pane of flattenSplitPanes(splitColumns)) {
+    const target = paneCurrentTarget(pane);
+    if (target !== null) openWorkspaceSections.add(appSectionForPaneTarget(target));
+  }
 
   const sidebarMode = useSidebarModeStore((store) => store.mode);
   const threadSearchQuery = useSidebarModeStore((store) => store.byMode.code.searchQuery);
@@ -1820,14 +1824,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       rangeSelectTo(threadKey, orderedThreadKeysRef.current, openThreadKey);
       return;
     }
-    // Alt-click keeps the main view and opens the thread in a column beside it.
-    if (
-      event.altKey &&
-      canOpenThreadInSplit(threadRef, threadByKeyRef.current.get(threadKey), readMainView(router))
-    ) {
-      event.preventDefault();
-      useSplitViewStore.getState().openPane(threadRef);
-      return;
+    // Alt-click keeps the current view and opens the thread in a split pane beside it.
+    const clickedThread = threadByKeyRef.current.get(threadKey);
+    if (event.altKey && clickedThread && isSplitPaneThread(clickedThread)) {
+      if (
+        openTargetBeside({
+          kind: "thread",
+          environmentId: threadRef.environmentId,
+          threadId: threadRef.threadId,
+        })
+      ) {
+        event.preventDefault();
+        return;
+      }
     }
     // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
     if (isTrailingDoubleClick(event.detail) && routeThreadKey === threadKey) {

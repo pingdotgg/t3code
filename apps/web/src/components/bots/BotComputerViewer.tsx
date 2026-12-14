@@ -103,7 +103,10 @@ export function BotComputerViewer({
   }, [url, controlling]);
 
   return (
-    <div className="relative aspect-video w-full overflow-hidden rounded-lg border bg-black">
+    <div
+      data-bot-computer-viewer=""
+      className="relative aspect-video w-full overflow-hidden rounded-lg border bg-black"
+    >
       <div ref={containerRef} className="size-full" />
       {hello === null ? (
         <div className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-white/80">

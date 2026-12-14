@@ -63,6 +63,13 @@ import { formatRelativeTime } from "~/timestampFormat";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useUiStateStore } from "~/uiStateStore";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
+import {
+  handleSplitAltClick,
+  handleSplitAuxClick,
+  openTargetBeside,
+  showSplitContextMenu,
+} from "../split/openInSplit";
+import type { PaneTarget } from "../split/paneTargets";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -461,7 +468,32 @@ function SidebarBotRow({
           to="/bots/$environmentId/$botId"
           params={buildBotRouteParams(environmentId, bot.id)}
           data-sidebar-row={`bot:${environmentId}:${bot.id}`}
-          onClick={onSelect}
+          onClick={(event) => {
+            const splitTarget: PaneTarget = {
+              kind: "bot-hub",
+              scope: "local",
+              environmentId,
+              botId: bot.id,
+            };
+            if (handleSplitAltClick(event, splitTarget)) return;
+            onSelect();
+          }}
+          onAuxClick={(event) => {
+            handleSplitAuxClick(event, {
+              kind: "bot-hub",
+              scope: "local",
+              environmentId,
+              botId: bot.id,
+            });
+          }}
+          onContextMenu={(event) => {
+            void showSplitContextMenu(event, {
+              kind: "bot-hub",
+              scope: "local",
+              environmentId,
+              botId: bot.id,
+            });
+          }}
           className="block w-full text-left outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <div
@@ -815,7 +847,7 @@ function OrgRelayBotsSection({
   );
   if (liveTeamBots.length === 0) return null;
 
-  const openDm = async (bot: TeamRelayBot) => {
+  const openDm = async (bot: TeamRelayBot, beside = false) => {
     if (!canMessage) return;
     onSelect();
     const result = await chatAction({
@@ -825,9 +857,14 @@ function OrgRelayBotsSection({
     if (result._tag !== "Success") return;
     const groupId = result.value.groupId;
     if (groupId) {
+      const conversationKey = teamRelayConversationKey({ _tag: "group", groupId });
+      if (beside) {
+        openTargetBeside({ kind: "messaging-chat", environmentId, conversationKey });
+        return;
+      }
       void navigate({
         to: "/messaging/chat",
-        search: { c: teamRelayConversationKey({ _tag: "group", groupId }) },
+        search: { c: conversationKey },
       });
     }
   };
@@ -846,7 +883,23 @@ function OrgRelayBotsSection({
               type="button"
               data-sidebar-row={`org-bot:${bot.pubkey}`}
               disabled={!canMessage}
-              onClick={() => void openDm(bot)}
+              onClick={(event) => {
+                if (event.altKey) {
+                  event.preventDefault();
+                  void openDm(bot, true);
+                  return;
+                }
+                void openDm(bot);
+              }}
+              onAuxClick={(event) => {
+                if (event.button === 1) {
+                  event.preventDefault();
+                  void openDm(bot, true);
+                }
+              }}
+              onContextMenu={(event) => {
+                void showSplitContextMenu(event, { kind: "bot-org", tab: "bots" });
+              }}
               className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               <BotAvatar seed={bot.pubkey} size="xs" />

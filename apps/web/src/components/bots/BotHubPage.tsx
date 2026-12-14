@@ -42,7 +42,7 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useContext, useState } from "react";
 
 import { isBrowserSettingsReadError } from "~/browser/openFileInPreview";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
@@ -96,6 +96,7 @@ import { hasActiveFamilySubagents } from "../chat/threadSubagentsPanel.logic";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { BotSkillsPanel } from "../settings/BotSkillsPanel";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
+import { WorkspacePaneContext } from "../split/splitViewContext";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -159,21 +160,28 @@ export function BotHubPage({
   environmentId,
   botId,
   drawerSection,
+  embedded = false,
+  onDrawerSectionChange,
 }: {
   readonly environmentId: EnvironmentId;
   readonly botId: BotId;
   readonly drawerSection: BotDrawerSection | null;
+  readonly embedded?: boolean;
+  readonly onDrawerSectionChange?: (next: BotDrawerSection | null) => void;
 }) {
   const gt = useGT();
+  const pane = useContext(WorkspacePaneContext);
   const botsQuery = useEnvironmentQuery(botsEnvironment.list({ environmentId, input: {} }));
   const bot = botsQuery.data?.bots.find((entry) => entry.id === botId) ?? null;
 
   if (botsQuery.data === null && botsQuery.isPending) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-          <Skeleton className="h-5 w-40" />
-        </WorkspacePageHeader>
+        {!embedded ? (
+          <WorkspacePageHeader electron={isElectron} className="relative bg-background">
+            <Skeleton className="h-5 w-40" />
+          </WorkspacePageHeader>
+        ) : null}
         <div className="grid gap-3 p-6">
           <Skeleton className="h-10 w-full" />
           <Skeleton className="h-32 w-full" />
@@ -185,28 +193,43 @@ export function BotHubPage({
   if (bot === null) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-          <WorkspaceBreadcrumb ariaLabel={gt`Bots breadcrumb`}>
-            <WorkspaceBreadcrumbItem current>
-              <h1 className="truncate">
-                <T>Bots</T>
-              </h1>
-            </WorkspaceBreadcrumbItem>
-          </WorkspaceBreadcrumb>
-        </WorkspacePageHeader>
+        {!embedded ? (
+          <WorkspacePageHeader electron={isElectron} className="relative bg-background">
+            <WorkspaceBreadcrumb ariaLabel={gt`Bots breadcrumb`}>
+              <WorkspaceBreadcrumbItem current>
+                <h1 className="truncate">
+                  <T>Bots</T>
+                </h1>
+              </WorkspaceBreadcrumbItem>
+            </WorkspaceBreadcrumb>
+          </WorkspacePageHeader>
+        ) : null}
         <Empty className="flex-1">
           <EmptyHeader>
             <EmptyTitle>
               <T>Bot not found</T>
             </EmptyTitle>
             <EmptyDescription>
-              {botsQuery.error ?? gt`This bot may have been deleted or belongs to another server.`}
+              {botsQuery.error ?? gt`This bot is no longer available.`}
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button size="sm" variant="outline" render={<Link to="/bots" />}>
-              <T>Back to Bots</T>
-            </Button>
+            {pane?.isSplit ? (
+              <div className="flex items-center gap-2">
+                {pane.canGoBackInPane ? (
+                  <Button size="sm" variant="outline" onClick={pane.onGoBackInPane}>
+                    <T>Back</T>
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="outline" onClick={pane.onClosePane}>
+                  <T>Close pane</T>
+                </Button>
+              </div>
+            ) : (
+              <Button size="sm" variant="outline" render={<Link to="/bots" />}>
+                <T>Back to Bots</T>
+              </Button>
+            )}
           </EmptyContent>
         </Empty>
       </div>
@@ -219,6 +242,7 @@ export function BotHubPage({
       environmentId={environmentId}
       bot={bot}
       drawerSection={drawerSection}
+      onDrawerSectionChange={onDrawerSectionChange}
     />
   );
 }
@@ -227,10 +251,12 @@ function BotHubBody({
   environmentId,
   bot,
   drawerSection,
+  onDrawerSectionChange,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
   readonly drawerSection: BotDrawerSection | null;
+  readonly onDrawerSectionChange?: ((next: BotDrawerSection | null) => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -256,6 +282,10 @@ function BotHubBody({
   >(null);
 
   const setDrawerSection = (next: BotDrawerSection | null) => {
+    if (onDrawerSectionChange) {
+      onDrawerSectionChange(next);
+      return;
+    }
     void navigate({
       to: "/bots/$environmentId/$botId",
       params: buildBotRouteParams(environmentId, bot.id),

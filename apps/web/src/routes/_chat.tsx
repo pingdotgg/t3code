@@ -1,31 +1,73 @@
-import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { Outlet, createFileRoute, redirect, useLocation } from "@tanstack/react-router";
 
-import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
-import { isAppModalPage } from "../components/sidebar/mainAppLocation";
-import { SidebarInset } from "../components/ui/sidebar";
-import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
+import { isAppModalPage } from "../components/sidebar/mainAppLocation";
+import {
+  hrefToPaneTarget,
+  isModalLikePaneTarget,
+  paneTargetKey,
+} from "../components/split/paneTargets";
+import { WorkspaceSplitHost } from "../components/split/WorkspaceSplitHost";
+import { useTeamRelayChatEnvironmentId } from "../components/teamRelay/teamRelayAvailability";
+import { SidebarInset } from "../components/ui/sidebar";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import { selectFocusedTarget, useSplitViewStore } from "../splitViewStore";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { resolveThreadRouteTarget } from "../threadRoutes";
 
 function ChatRouteLayout() {
-  // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+  const location = useLocation();
+  const columns = useSplitViewStore((state) => state.columns);
+  const focusedPaneId = useSplitViewStore((state) => state.focusedPaneId);
+  const hydratedFromStorage = useSplitViewStore((state) => state.hydratedFromStorage);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const relayEnvironmentId = useTeamRelayChatEnvironmentId();
+  const defaultEnvironmentId = relayEnvironmentId ?? primaryEnvironmentId;
+
+  const focusedTarget = selectFocusedTarget({ columns, focusedPaneId });
+  const routeHref = location.searchStr
+    ? `${location.pathname}${location.searchStr}`
+    : location.pathname;
+  const routePaneTarget = hrefToPaneTarget(routeHref, { defaultEnvironmentId });
+
+  const modalRenderedInline =
+    modalOpen &&
+    focusedTarget !== null &&
+    isModalLikePaneTarget(focusedTarget) &&
+    routePaneTarget !== null &&
+    paneTargetKey(focusedTarget) === paneTargetKey(routePaneTarget);
+  const showModalOverlay = modalOpen && !modalRenderedInline;
+
+  const useSplitHost =
+    routePaneTarget !== null ||
+    (showModalOverlay && (shownTarget !== null || columns.length > 0)) ||
+    (location.pathname === "/" && hydratedFromStorage && columns.length > 0);
+
+  const activeServerThreadRef =
+    focusedTarget?.kind === "thread"
+      ? scopeThreadRef(focusedTarget.environmentId, focusedTarget.threadId)
+      : shownTarget?.kind === "server"
+        ? shownTarget.threadRef
+        : null;
+
   return (
     <>
-      {shownTarget?.kind === "server" && !modalOpen ? (
-        <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
+      {activeServerThreadRef !== null && !showModalOverlay ? (
+        <ThreadLinkPrompt threadRef={activeServerThreadRef} />
       ) : null}
-      {shownTarget ? (
-        <ThreadRouteView target={shownTarget} background={modalOpen} />
-      ) : modalOpen ? (
+      {useSplitHost ? (
+        <WorkspaceSplitHost background={showModalOverlay} />
+      ) : showModalOverlay ? (
         <SidebarInset className="h-dvh" />
       ) : (
         <Outlet />
       )}
-      {modalOpen ? <Outlet /> : null}
-      <GlobalVoiceInputIndicator hidden={modalOpen} />
+      {showModalOverlay ? <Outlet /> : null}
+      <GlobalVoiceInputIndicator hidden={showModalOverlay} />
     </>
   );
 }

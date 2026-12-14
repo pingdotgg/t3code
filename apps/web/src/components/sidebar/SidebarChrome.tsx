@@ -13,6 +13,18 @@ import {
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
+import {
+  canPaneGoBack,
+  canPaneGoForward,
+  selectFocusedPane,
+  useSplitViewStore,
+} from "../../splitViewStore";
+import {
+  handleSplitAltClick,
+  handleSplitAuxClick,
+  showSplitContextMenu,
+} from "../split/openInSplit";
+import type { PaneTarget } from "../split/paneTargets";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
@@ -134,7 +146,12 @@ function HistoryNavigationButton({
   onBackdrop: boolean;
 }) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const enabled = useCanNavigateHistory(direction);
+  const browserEnabled = useCanNavigateHistory(direction);
+  const paneEnabled = useSplitViewStore((state) => {
+    const focused = selectFocusedPane(state);
+    return direction === "back" ? canPaneGoBack(focused) : canPaneGoForward(focused);
+  });
+  const enabled = paneEnabled || browserEnabled;
   const gt = useGT();
   const label = direction === "back" ? gt`Go back` : gt`Go forward`;
   const shortcutLabel = shortcutLabelForCommand(
@@ -152,7 +169,13 @@ function HistoryNavigationButton({
             onBackdrop && "relative top-auto translate-y-0",
           )}
           disabled={!enabled}
-          onClick={() => navigateHistory(direction)}
+          onClick={() => {
+            const moved =
+              direction === "back"
+                ? useSplitViewStore.getState().goBack()
+                : useSplitViewStore.getState().goForward();
+            if (!moved) navigateHistory(direction);
+          }}
           size="icon-sm"
           variant={onBackdrop ? "media-navigation" : "ghost"}
         />
@@ -206,17 +229,32 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarUtilityItem({
   icon,
   label,
+  splitTarget,
   onClick,
 }: {
   icon: ReactNode;
   label: string;
+  splitTarget: PaneTarget;
   onClick: () => void;
 }) {
   return (
     <SidebarMenuItem className="shrink-0">
       <SharedTooltipTrigger
         render={
-          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
+          <SidebarMenuButton
+            aria-label={label}
+            onClick={(event) => {
+              if (handleSplitAltClick(event, splitTarget)) return;
+              onClick();
+            }}
+            onAuxClick={(event) => {
+              handleSplitAuxClick(event, splitTarget);
+            }}
+            onContextMenu={(event) => {
+              void showSplitContextMenu(event, splitTarget);
+            }}
+            size="icon"
+          >
             {icon}
           </SidebarMenuButton>
         }
@@ -286,12 +324,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           <SidebarUtilityItem
             icon={<SettingsIcon />}
             label={gt`Settings`}
+            splitTarget={{ kind: "settings", section: "general" }}
             onClick={handleSettingsClick}
           />
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
               label={gt`Pull requests`}
+              splitTarget={{ kind: "utility", page: "pull-requests" }}
               onClick={handlePullRequestsClick}
             />
           ) : null}
@@ -299,6 +339,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             <SidebarUtilityItem
               icon={<IssueGlyph.issue />}
               label={gt({ context: "sidebar link to the list of issues" })`Issues`}
+              splitTarget={{ kind: "utility", page: "issues" }}
               onClick={handleIssuesClick}
             />
           ) : null}
@@ -306,6 +347,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}
               label={gt`Usage`}
+              splitTarget={{ kind: "utility", page: "usage" }}
               onClick={handleUsageClick}
             />
           ) : null}

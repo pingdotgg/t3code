@@ -1,5 +1,7 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
+import { paneTargetKey } from "./components/split/paneTargets";
+import { findPaneByTargetKey, useSplitViewStore } from "./splitViewStore";
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
@@ -23,10 +25,20 @@ export interface ReopenOwnerState {
 
 export function planNextReopen(
   entries: readonly ClosedViewEntry[],
-  ownerState: (entry: ClosedViewEntry) => ReopenOwnerState,
+  ownerState: (entry: Exclude<ClosedViewEntry, { kind: "split-pane" }>) => ReopenOwnerState,
 ): { drop: ClosedViewEntry[]; restore: ClosedViewEntry | null } {
   const drop: ClosedViewEntry[] = [];
   for (const entry of entries) {
+    if (entry.kind === "split-pane") {
+      const alreadyOpen =
+        findPaneByTargetKey(useSplitViewStore.getState().columns, paneTargetKey(entry.target)) !==
+        null;
+      if (alreadyOpen) {
+        drop.push(entry);
+        continue;
+      }
+      return { drop, restore: entry };
+    }
     const owner = ownerState(entry);
     if (!owner.environmentKnown) {
       if (!owner.catalogReady) break;
@@ -94,6 +106,10 @@ export async function reopenClosedView(
     workspaceAvailable: boolean;
   },
 ): Promise<boolean> {
+  if (view.kind === "split-pane") {
+    useSplitViewStore.getState().restoreClosedPane(view);
+    return true;
+  }
   const panels = useRightPanelStore.getState();
   const ref = view.threadRef;
 

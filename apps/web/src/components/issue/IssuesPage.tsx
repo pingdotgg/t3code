@@ -210,7 +210,7 @@ function hostOptionsFor(
   ];
 }
 
-export function IssuesPage() {
+export function IssuesPage({ embedded = false }: { readonly embedded?: boolean } = {}) {
   const gt = useGT();
   const resolve = useMessages();
   const navigate = useNavigate({ from: "/issues" });
@@ -730,245 +730,257 @@ export function IssuesPage() {
     </div>
   );
 
+  const content = (
+    <div className="relative flex min-h-0 flex-1">
+      <div className="@container/issue-list flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
+        <WorkspacePageHeader
+          electron={isElectron}
+          reserveNativeControls={!rightPanelState.isOpen}
+          className="relative bg-background"
+        >
+          <WorkspaceBreadcrumb ariaLabel={gt`Issues breadcrumb`}>
+            <WorkspaceBreadcrumbItem current>
+              <h1 className="truncate">
+                <T context="page title, list of issues">Issues</T>
+              </h1>
+            </WorkspaceBreadcrumbItem>
+          </WorkspaceBreadcrumb>
+          <div className="min-w-0 flex-1" />
+          <div
+            className="flex items-center gap-1 [-webkit-app-region:no-drag]"
+            data-workspace-titlebar-controls
+          >
+            <PanelLayoutControls
+              showTerminalControl={false}
+              showThreadPanelControl={false}
+              terminalAvailable={false}
+              terminalOpen={false}
+              terminalShortcutLabel={null}
+              threadPanelOpen={false}
+              threadPanelPresentation="inline"
+              threadPanelShortcutLabel={null}
+              onToggleThreadPanel={() => undefined}
+              rightPanelAvailable={panelSurface !== null}
+              rightPanelOpen={rightPanelState.isOpen}
+              rightPanelShortcutLabel={shortcutLabelForCommand(keybindings, "rightPanel.toggle")}
+              rightPanelUnavailableLabel={gt`Select an issue first`}
+              onToggleTerminal={() => undefined}
+              onToggleRightPanel={toggleRightPanel}
+            />
+          </div>
+        </WorkspacePageHeader>
+
+        <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
+          <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1">
+                <PullRequestSearchInput
+                  value={search.q ?? ""}
+                  label={gt`Search issues`}
+                  placeholder={gt`Search issues`}
+                  busy={
+                    (search.q ?? "") !== debouncedQuery ||
+                    (debouncedQuery.length > 0 && list.isPending)
+                  }
+                  onChange={(q) => updateSearch({ q: q || undefined })}
+                  onSubmit={(q) => updateSearch({ q: q || undefined })}
+                />
+              </div>
+              <PullRequestCompactFilterMenu
+                label={gt`Sort issues`}
+                triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
+                triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
+                outlined
+                value={search.order ?? "updated"}
+                options={resolveFilterOptions(SORT_OPTIONS, resolve)}
+                onChange={(order) =>
+                  updateSearch({ order: order === "created" ? "created" : undefined })
+                }
+              />
+              <IssueFiltersMenu
+                state={search.status}
+                stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
+                onState={(status) => updateSearch({ status })}
+                involvement={search.who}
+                involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
+                onInvolvement={(who) => updateSearch({ who })}
+                scopes={filterScopes}
+                labels={search.label ?? []}
+                onLabels={(label) => updateSearch({ label })}
+                assignee={search.assignee}
+                onAssignee={(assignee) => updateSearch({ assignee })}
+                projects={filterProjects}
+                hiddenProjects={hiddenProjects}
+                onHiddenProjects={(hideProjects) => updateSearch({ hideProjects })}
+              />
+              <SavedViewsMenu
+                kind={ISSUE_SAVED_VIEWS}
+                preferences={search}
+                onApply={(view) =>
+                  // Explicit clears replace the old list scope; the selected issue stays open.
+                  updateSearch({
+                    who: view.who,
+                    status: view.status,
+                    hideProjects: view.hideProjects,
+                    host: view.host,
+                    q: view.q,
+                    label: view.label,
+                    assignee: view.assignee,
+                    order: view.order,
+                  })
+                }
+              />
+              {hostOptions.length > 1 ? (
+                <FilterMenu
+                  label={gt`Filter by tracker`}
+                  value={search.host ?? ""}
+                  options={hostOptions}
+                  onChange={(host) => updateSearch({ host: host || undefined })}
+                />
+              ) : null}
+              <Button
+                size="icon"
+                variant="outline"
+                aria-label={gt`Refresh issues`}
+                onClick={list.refresh}
+                disabled={list.isPending}
+              >
+                <RefreshIcon size="md" refreshing={list.isPending} />
+              </Button>
+            </div>
+            {listBody}
+          </WorkspacePageContainer>
+        </div>
+      </div>
+
+      {presence.present &&
+      renderedSurface &&
+      panelEnvironmentId !== null &&
+      rightPanelRef !== null ? (
+        <RightPanelTabs
+          ref={rightPanelTabsRef}
+          mode="inline"
+          open={rightPanelState.isOpen}
+          keybindings={keybindings}
+          getShortcutContext={getShortcutContext}
+          widthStorageKey="t3code:issue-panel-width"
+          defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
+          surfaces={presence.value?.surfaces ?? []}
+          environmentId={panelEnvironmentId}
+          activeSurfaceId={renderedSurface.id}
+          pendingSurfaceIds={EMPTY_SET}
+          previewSessions={EMPTY_RECORD}
+          desktopByTabId={EMPTY_RECORD}
+          terminalLabelsById={EMPTY_MAP}
+          onActivate={(surface) => {
+            useRightPanelStore.getState().activateSurface(rightPanelRef, surface.id);
+            selectSurfaceInUrl(surface);
+          }}
+          onCloseSurface={(surface) => closeSurfaces([surface])}
+          onCloseSelectedSurfaces={closeSurfaces}
+          onCloseOtherSurfaces={(surface) => {
+            useRightPanelStore.getState().closeOtherSurfaces(rightPanelRef, surface.id);
+            selectSurfaceInUrl(surface);
+          }}
+          onCloseSurfacesToRight={(surface) => {
+            useRightPanelStore.getState().closeSurfacesToRight(rightPanelRef, surface.id);
+            selectSurfaceInUrl(
+              selectActiveRightPanelSurface(
+                useRightPanelStore.getState().byThreadKey,
+                rightPanelRef,
+              ),
+            );
+          }}
+          onCloseAllSurfaces={() => {
+            useRightPanelStore.getState().closeAllSurfaces(rightPanelRef);
+            selectSurfaceInUrl(null);
+          }}
+          onMoveSurfaces={(surfaceIds, targetId) =>
+            useRightPanelStore.getState().moveSurfaces(rightPanelRef, surfaceIds, targetId)
+          }
+          onCopyFilePath={() => undefined}
+          onAddBrowser={() => undefined}
+          onAddBrowserInProfile={() => undefined}
+          onAddTerminal={() => undefined}
+          onAddDiff={() => undefined}
+          onAddFiles={() => undefined}
+          onAddPullRequest={() => undefined}
+          onAddPullRequests={() => undefined}
+          onAddDevice={() => undefined}
+          browserAvailable={false}
+          terminalAvailable={false}
+          diffAvailable={false}
+          filesAvailable={false}
+          pullRequestAvailable={false}
+          pullRequestsAvailable={false}
+          deviceAvailable={false}
+        >
+          <PullRequestMarkdownPanelContext value={rightPanelRef}>
+            {renderedSurface.kind === "issue" ? (
+              <IssueDetailPanel
+                key={`${panelEnvironmentId}:${renderedSurface.id}`}
+                environmentId={panelEnvironmentId}
+                listEntry={panelListEntry}
+                reference={issuePanelReference({
+                  projectId: renderedSurface.projectId as ProjectId,
+                  tracker: renderedSurface.tracker as IssueTrackerKind,
+                  host: renderedSurface.host,
+                  scope: renderedSurface.scope,
+                  key: renderedSurface.key,
+                })}
+                onSelectPullRequest={(reference) => {
+                  useRightPanelStore.getState().openPullRequest(rightPanelRef, {
+                    projectId: reference.projectId,
+                    repository: reference.repository,
+                    number: reference.number,
+                    ...(reference.host === undefined ? {} : { host: reference.host }),
+                    environmentId: panelEnvironmentId,
+                  });
+                }}
+                onSelectIssue={({ host, ...reference }) =>
+                  selectEntry({
+                    ...reference,
+                    ...(host === undefined ? {} : { host }),
+                    environmentId: panelEnvironmentId,
+                  })
+                }
+              />
+            ) : (
+              <PullRequestDetailPanel
+                key={renderedSurface.id}
+                getShortcutContext={getShortcutContext}
+                shortcutsEnabled={panelSurface?.id === renderedSurface.id}
+                environmentId={panelEnvironmentId}
+                reference={{
+                  projectId: (renderedSurface as PullRequestSurface).projectId as ProjectId,
+                  repository: (renderedSurface as PullRequestSurface).repository,
+                  number: (renderedSurface as PullRequestSurface).number,
+                  ...((renderedSurface as PullRequestSurface).host
+                    ? { host: (renderedSurface as PullRequestSurface).host }
+                    : {}),
+                }}
+              />
+            )}
+          </PullRequestMarkdownPanelContext>
+        </RightPanelTabs>
+      ) : null}
+    </div>
+  );
+
+  if (embedded) {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+        {content}
+      </div>
+    );
+  }
+
   return (
     <SidebarInset
       {...workspaceAreaProps("issues", 1)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <div className="relative flex min-h-0 flex-1">
-        <div className="@container/issue-list flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-          <WorkspacePageHeader
-            electron={isElectron}
-            reserveNativeControls={!rightPanelState.isOpen}
-            className="relative bg-background"
-          >
-            <WorkspaceBreadcrumb ariaLabel={gt`Issues breadcrumb`}>
-              <WorkspaceBreadcrumbItem current>
-                <h1 className="truncate">
-                  <T context="page title, list of issues">Issues</T>
-                </h1>
-              </WorkspaceBreadcrumbItem>
-            </WorkspaceBreadcrumb>
-            <div className="min-w-0 flex-1" />
-            <div
-              className="flex items-center gap-1 [-webkit-app-region:no-drag]"
-              data-workspace-titlebar-controls
-            >
-              <PanelLayoutControls
-                showTerminalControl={false}
-                showThreadPanelControl={false}
-                terminalAvailable={false}
-                terminalOpen={false}
-                terminalShortcutLabel={null}
-                threadPanelOpen={false}
-                threadPanelPresentation="inline"
-                threadPanelShortcutLabel={null}
-                onToggleThreadPanel={() => undefined}
-                rightPanelAvailable={panelSurface !== null}
-                rightPanelOpen={rightPanelState.isOpen}
-                rightPanelShortcutLabel={shortcutLabelForCommand(keybindings, "rightPanel.toggle")}
-                rightPanelUnavailableLabel={gt`Select an issue first`}
-                onToggleTerminal={() => undefined}
-                onToggleRightPanel={toggleRightPanel}
-              />
-            </div>
-          </WorkspacePageHeader>
-
-          <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-            <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1">
-                  <PullRequestSearchInput
-                    value={search.q ?? ""}
-                    label={gt`Search issues`}
-                    placeholder={gt`Search issues`}
-                    busy={
-                      (search.q ?? "") !== debouncedQuery ||
-                      (debouncedQuery.length > 0 && list.isPending)
-                    }
-                    onChange={(q) => updateSearch({ q: q || undefined })}
-                    onSubmit={(q) => updateSearch({ q: q || undefined })}
-                  />
-                </div>
-                <PullRequestCompactFilterMenu
-                  label={gt`Sort issues`}
-                  triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
-                  triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
-                  outlined
-                  value={search.order ?? "updated"}
-                  options={resolveFilterOptions(SORT_OPTIONS, resolve)}
-                  onChange={(order) =>
-                    updateSearch({ order: order === "created" ? "created" : undefined })
-                  }
-                />
-                <IssueFiltersMenu
-                  state={search.status}
-                  stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
-                  onState={(status) => updateSearch({ status })}
-                  involvement={search.who}
-                  involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
-                  onInvolvement={(who) => updateSearch({ who })}
-                  scopes={filterScopes}
-                  labels={search.label ?? []}
-                  onLabels={(label) => updateSearch({ label })}
-                  assignee={search.assignee}
-                  onAssignee={(assignee) => updateSearch({ assignee })}
-                  projects={filterProjects}
-                  hiddenProjects={hiddenProjects}
-                  onHiddenProjects={(hideProjects) => updateSearch({ hideProjects })}
-                />
-                <SavedViewsMenu
-                  kind={ISSUE_SAVED_VIEWS}
-                  preferences={search}
-                  onApply={(view) =>
-                    // Explicit clears replace the old list scope; the selected issue stays open.
-                    updateSearch({
-                      who: view.who,
-                      status: view.status,
-                      hideProjects: view.hideProjects,
-                      host: view.host,
-                      q: view.q,
-                      label: view.label,
-                      assignee: view.assignee,
-                      order: view.order,
-                    })
-                  }
-                />
-                {hostOptions.length > 1 ? (
-                  <FilterMenu
-                    label={gt`Filter by tracker`}
-                    value={search.host ?? ""}
-                    options={hostOptions}
-                    onChange={(host) => updateSearch({ host: host || undefined })}
-                  />
-                ) : null}
-                <Button
-                  size="icon"
-                  variant="outline"
-                  aria-label={gt`Refresh issues`}
-                  onClick={list.refresh}
-                  disabled={list.isPending}
-                >
-                  <RefreshIcon size="md" refreshing={list.isPending} />
-                </Button>
-              </div>
-              {listBody}
-            </WorkspacePageContainer>
-          </div>
-        </div>
-
-        {presence.present &&
-        renderedSurface &&
-        panelEnvironmentId !== null &&
-        rightPanelRef !== null ? (
-          <RightPanelTabs
-            ref={rightPanelTabsRef}
-            mode="inline"
-            open={rightPanelState.isOpen}
-            keybindings={keybindings}
-            getShortcutContext={getShortcutContext}
-            widthStorageKey="t3code:issue-panel-width"
-            defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
-            surfaces={presence.value?.surfaces ?? []}
-            environmentId={panelEnvironmentId}
-            activeSurfaceId={renderedSurface.id}
-            pendingSurfaceIds={EMPTY_SET}
-            previewSessions={EMPTY_RECORD}
-            desktopByTabId={EMPTY_RECORD}
-            terminalLabelsById={EMPTY_MAP}
-            onActivate={(surface) => {
-              useRightPanelStore.getState().activateSurface(rightPanelRef, surface.id);
-              selectSurfaceInUrl(surface);
-            }}
-            onCloseSurface={(surface) => closeSurfaces([surface])}
-            onCloseSelectedSurfaces={closeSurfaces}
-            onCloseOtherSurfaces={(surface) => {
-              useRightPanelStore.getState().closeOtherSurfaces(rightPanelRef, surface.id);
-              selectSurfaceInUrl(surface);
-            }}
-            onCloseSurfacesToRight={(surface) => {
-              useRightPanelStore.getState().closeSurfacesToRight(rightPanelRef, surface.id);
-              selectSurfaceInUrl(
-                selectActiveRightPanelSurface(
-                  useRightPanelStore.getState().byThreadKey,
-                  rightPanelRef,
-                ),
-              );
-            }}
-            onCloseAllSurfaces={() => {
-              useRightPanelStore.getState().closeAllSurfaces(rightPanelRef);
-              selectSurfaceInUrl(null);
-            }}
-            onMoveSurfaces={(surfaceIds, targetId) =>
-              useRightPanelStore.getState().moveSurfaces(rightPanelRef, surfaceIds, targetId)
-            }
-            onCopyFilePath={() => undefined}
-            onAddBrowser={() => undefined}
-            onAddBrowserInProfile={() => undefined}
-            onAddTerminal={() => undefined}
-            onAddDiff={() => undefined}
-            onAddFiles={() => undefined}
-            onAddPullRequest={() => undefined}
-            onAddPullRequests={() => undefined}
-            onAddDevice={() => undefined}
-            browserAvailable={false}
-            terminalAvailable={false}
-            diffAvailable={false}
-            filesAvailable={false}
-            pullRequestAvailable={false}
-            pullRequestsAvailable={false}
-            deviceAvailable={false}
-          >
-            <PullRequestMarkdownPanelContext value={rightPanelRef}>
-              {renderedSurface.kind === "issue" ? (
-                <IssueDetailPanel
-                  key={`${panelEnvironmentId}:${renderedSurface.id}`}
-                  environmentId={panelEnvironmentId}
-                  listEntry={panelListEntry}
-                  reference={issuePanelReference({
-                    projectId: renderedSurface.projectId as ProjectId,
-                    tracker: renderedSurface.tracker as IssueTrackerKind,
-                    host: renderedSurface.host,
-                    scope: renderedSurface.scope,
-                    key: renderedSurface.key,
-                  })}
-                  onSelectPullRequest={(reference) => {
-                    useRightPanelStore.getState().openPullRequest(rightPanelRef, {
-                      projectId: reference.projectId,
-                      repository: reference.repository,
-                      number: reference.number,
-                      ...(reference.host === undefined ? {} : { host: reference.host }),
-                      environmentId: panelEnvironmentId,
-                    });
-                  }}
-                  onSelectIssue={({ host, ...reference }) =>
-                    selectEntry({
-                      ...reference,
-                      ...(host === undefined ? {} : { host }),
-                      environmentId: panelEnvironmentId,
-                    })
-                  }
-                />
-              ) : (
-                <PullRequestDetailPanel
-                  key={renderedSurface.id}
-                  getShortcutContext={getShortcutContext}
-                  shortcutsEnabled={panelSurface?.id === renderedSurface.id}
-                  environmentId={panelEnvironmentId}
-                  reference={{
-                    projectId: (renderedSurface as PullRequestSurface).projectId as ProjectId,
-                    repository: (renderedSurface as PullRequestSurface).repository,
-                    number: (renderedSurface as PullRequestSurface).number,
-                    ...((renderedSurface as PullRequestSurface).host
-                      ? { host: (renderedSurface as PullRequestSurface).host }
-                      : {}),
-                  }}
-                />
-              )}
-            </PullRequestMarkdownPanelContext>
-          </RightPanelTabs>
-        ) : null}
-      </div>
+      {content}
     </SidebarInset>
   );
 }
