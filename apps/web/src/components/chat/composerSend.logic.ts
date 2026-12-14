@@ -37,12 +37,26 @@ export function referencedThreadContexts(draft: {
   return draft.threadContexts.filter((record) => referenced.has(record.contextId));
 }
 
+/** An agent reads threads on its own machine and on the machines it links to. */
+export function readsEveryThread(
+  environmentId: EnvironmentId,
+  threadContexts: ReadonlyArray<ThreadContextRecord>,
+  linkedEnvironments: ReadonlyMap<EnvironmentId, ReadonlySet<EnvironmentId>>,
+) {
+  return threadContexts.every(
+    (record) =>
+      record.environmentId === environmentId ||
+      linkedEnvironments.get(environmentId)?.has(record.environmentId) === true,
+  );
+}
+
 /** Why a send waits for the user to pick a machine when no machine was chosen automatically. */
 export function loadBalancingSendWarning(
   input: {
     readonly pending: boolean;
     readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
     readonly candidateEnvironmentIds: ReadonlyArray<EnvironmentId>;
+    readonly linkedEnvironments: ReadonlyMap<EnvironmentId, ReadonlySet<EnvironmentId>>;
   },
   resolve: MessageResolver = m,
 ) {
@@ -57,7 +71,7 @@ export function loadBalancingSendWarning(
   const noMachineReadsEveryThread =
     input.threadContexts.length > 0 &&
     !input.candidateEnvironmentIds.some((environmentId) =>
-      input.threadContexts.every((record) => record.environmentId === environmentId),
+      readsEveryThread(environmentId, input.threadContexts, input.linkedEnvironments),
     );
   return {
     title: resolve(msg("Choose a machine to continue")),

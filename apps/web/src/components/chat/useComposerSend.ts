@@ -142,7 +142,7 @@ import {
   environmentFileAttachmentBytes,
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useLinkedEnvironments, useLinkedEnvironmentsByEnvironment } from "../../state/peerLinks";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -407,6 +407,11 @@ export function useComposerSend(input: ComposerSendInput) {
     linkCheckoutPullRequest,
   } = input;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
+  const candidateLinkedEnvironments = useLinkedEnvironmentsByEnvironment(
+    needsLoadBalancing
+      ? logicalProjectEnvironments.map((candidate) => candidate.environmentId)
+      : [],
+  );
   const handleNewThread = useNewThreadHandler();
   const navigate = useNavigate();
   const clientSettingsHydrated = useClientSettingsHydrated();
@@ -559,6 +564,7 @@ export function useComposerSend(input: ComposerSendInput) {
           candidateEnvironmentIds: logicalProjectEnvironments.map(
             (candidate) => candidate.environmentId,
           ),
+          linkedEnvironments: candidateLinkedEnvironments,
         }),
       });
       return;

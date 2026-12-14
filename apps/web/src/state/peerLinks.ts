@@ -11,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthAccessReadScope, AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent } from "react";
 
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -69,6 +69,32 @@ export function useLinkedEnvironments(
     links: offered ? (links.data?.links ?? []) : [],
     environments: identities,
   });
+}
+
+const NO_LINKS: ReadonlySet<EnvironmentId> = new Set();
+
+const linkedEnvironmentIdsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): ReadonlySet<EnvironmentId> => {
+    if (!get(offersLinkedEnvironmentsAtom(environmentId))) return NO_LINKS;
+    const names = get(peerLinkEnvironment.names({ environmentId, input: {} }));
+    const links = AsyncResult.getOrElse(names, () => null)?.links ?? [];
+    return new Set(links.map((link) => link.environmentId));
+  }).pipe(Atom.withLabel(`peer-links:linked-ids:${environmentId}`)),
+);
+
+const linkedEnvironmentIdListsAtom = environmentAtomList(
+  "peer-links:linked-ids",
+  linkedEnvironmentIdsAtom,
+);
+
+/** The machines each of `environmentIds` links to, as `useLinkedEnvironments` reads them. */
+export function useLinkedEnvironmentsByEnvironment(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlyMap<EnvironmentId, ReadonlySet<EnvironmentId>> {
+  const lists = useAtomValue(linkedEnvironmentIdListsAtom(environmentIdsKey(environmentIds)));
+  return new Map(
+    environmentIds.map((environmentId, index) => [environmentId, lists[index] ?? NO_LINKS]),
+  );
 }
 
 export function usePeerLinkHosts() {

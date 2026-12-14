@@ -38,7 +38,8 @@ import { readProject, readProjects, subscribeProjects, useProjects } from "../..
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { DraftSessionState } from "../../composerDraftStore";
-import { loadBalancingSendWarning } from "./composerSend.logic";
+import { loadBalancingSendWarning, readsEveryThread } from "./composerSend.logic";
+import { useLinkedEnvironmentsByEnvironment } from "../../state/peerLinks";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -136,6 +137,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
   const { openScratchProject } = useScratchProject();
   const balancedId = draftThread?.loadBalancedEnvironmentId;
+  const linkedEnvironments = useLinkedEnvironmentsByEnvironment(
+    automaticEnvironment
+      ? logicalProjectEnvironments.map((candidate) => candidate.environmentId)
+      : [],
+  );
   const needsLoadBalancing =
     automaticEnvironment &&
     (!balancedId ||
@@ -149,8 +155,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           return (
             environment?.connection.phase === "connected" &&
             (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
-            referencedThreadContexts.every(
-              (record) => record.environmentId === candidate.environmentId,
+            readsEveryThread(
+              candidate.environmentId,
+              referencedThreadContexts,
+              linkedEnvironments,
             ) &&
             providersByEnvironment
               .get(candidate.environmentId)
@@ -228,10 +236,24 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       !automaticEnvironment ||
       !draftId ||
       !draftThread?.loadBalancedEnvironmentId ||
-      draftThread.promotedTo ||
-      composerHasAttachments
+      draftThread.promotedTo
     )
       return null;
+    if (composerHasAttachments) {
+      // Attachments pin the draft to its machine, which must still read every attached thread.
+      const pinnedId = draftThread.loadBalancedEnvironmentId;
+      if (readsEveryThread(pinnedId, referencedThreadContexts, linkedEnvironments)) return null;
+      toastManager.add({
+        type: "warning",
+        ...loadBalancingSendWarning({
+          pending: false,
+          threadContexts: referencedThreadContexts,
+          candidateEnvironmentIds: [pinnedId],
+          linkedEnvironments,
+        }),
+      });
+      return Promise.resolve(false);
+    }
     const originalDraft = getDraftSession(draftId);
     const scope = mountedRoutingScope.current;
     if (!originalDraft || !scope) return null;
@@ -279,6 +301,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             pending: false,
             threadContexts: referencedThreadContexts,
             candidateEnvironmentIds: loadBalancingCandidates,
+            linkedEnvironments,
           }),
         });
         return false;
