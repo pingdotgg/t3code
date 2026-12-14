@@ -29,6 +29,7 @@ import {
   composerSettingsAtom,
   environmentThreadDetails,
   environmentThreadShells,
+  releaseComposerPick,
   threadEnvironment,
 } from "./threads.ts";
 
@@ -165,8 +166,12 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
   if (answers === null || request.responseCapability === "not_resumable") {
     return Promise.resolve(undefined);
   }
-  const pick = appAtomRegistry.get(composerSettingsAtom(ref)).modelSelection;
+  const settingsPick = appAtomRegistry.get(composerSettingsAtom(ref)).modelSelection;
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  const pick =
+    settingsPick && thread && settingsPick.instanceId !== thread.modelSelection.instanceId
+      ? settingsPick
+      : undefined;
   return whileResponding(request.requestId, () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, {
       environmentId: ref.environmentId,
@@ -174,10 +179,11 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
         threadId: ref.threadId,
         requestId: request.requestId,
         answers,
-        ...(pick && thread && pick.instanceId !== thread.modelSelection.instanceId
-          ? { modelSelection: pick }
-          : {}),
+        ...(pick ? { modelSelection: pick } : {}),
       },
+    }).then((result) => {
+      if (result._tag === "Success" && pick !== undefined) releaseComposerPick(ref, pick);
+      return result;
     }),
   );
 }

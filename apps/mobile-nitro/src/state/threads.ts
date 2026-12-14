@@ -257,6 +257,13 @@ function updateComposerSettings(
   appAtomRegistry.set(atom, patch(appAtomRegistry.get(atom)));
 }
 
+/** Clears a pick the server has taken, unless a newer pick replaced it meanwhile. */
+export function releaseComposerPick(ref: ThreadRef, pick: ModelSelection) {
+  updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
+    current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
+  );
+}
+
 /**
  * Sets the thread's model, as apps/mobile's selectThreadModel does: a pick on the thread's own
  * provider instance is saved on the thread at once; one on another instance replaces the live
@@ -389,11 +396,7 @@ export function sendMessage(
       ? send()
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   ).then((result) => {
-    if (result._tag === "Success" && pick !== undefined) {
-      updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-        current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-      );
-    }
+    if (result._tag === "Success" && pick !== undefined) releaseComposerPick(input, pick);
     return result;
   });
 }
