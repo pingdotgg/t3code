@@ -9458,7 +9458,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             for (const state of imageTurns.values()) {
               if (state.running.size > 0 || state.saved.size > 0) return true;
             }
-            for (const subagent of (yield* Ref.get(subagentThreads)).values()) {
+            const registeredSubagents = yield* Ref.get(subagentThreads);
+            for (const subagent of registeredSubagents.values()) {
               if (subagent.task.status === "running") {
                 return true;
               }
@@ -9466,7 +9467,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             // Start-Process can finish while its worker still belongs to the app-server's kill job.
             if (client.windowsShellThreads !== undefined) {
               const threads = yield* client.windowsShellThreads;
-              return threads.some((id) => appThreadByNativeThread.has(id));
+              return threads.some(
+                (id) => appThreadByNativeThread.has(id) || registeredSubagents.has(id),
+              );
             }
             return false;
           }),

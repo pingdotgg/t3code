@@ -4812,9 +4812,11 @@ describe("CodexAdapterV2 subagents, rollback, fork & unconfirmed Stop", () => {
     () =>
       Effect.gen(function* () {
         const finishChild = yield* Deferred.make<void>();
+        const workers = yield* Ref.make<ReadonlyArray<string>>([childThreadId]);
         const { harness, thread, continuationRequests, continuationSignal } =
           yield* openCodexHarness({
             scenario: "codex-late-child-wake",
+            windowsShellThreads: Ref.get(workers),
             client: {
               onTurnStart: ({ threadId, turnId, controller }) =>
                 Effect.gen(function* () {
@@ -4853,6 +4855,10 @@ describe("CodexAdapterV2 subagents, rollback, fork & unconfirmed Stop", () => {
         assert.equal(harness.subagents().at(-1)?.result, "NATIVE_CHILD_DONE");
         assert.include(continuationRequests[0]?.detail, "NATIVE_CHILD_DONE");
         assert.equal(continuationRequests[0]?.delivery, "message_text");
+        const pending = harness.session.hasPendingBackgroundWork!;
+        assert.isTrue(yield* pending);
+        yield* Ref.set(workers, []);
+        assert.isFalse(yield* pending);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
