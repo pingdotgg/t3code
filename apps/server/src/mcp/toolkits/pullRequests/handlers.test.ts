@@ -833,19 +833,22 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           thread: branchThread,
           pullRequests: {
             detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            // A read from before the detail refresh may be stale, so the answer must not wait on it.
             activity: () =>
-              Effect.sync(() => ({
-                ...activity,
-                comments: [
-                  { ...edited, kind: "issue-comment" as const, path: null, reviewState: null },
-                ],
-                commentCount: 1,
-                reviewThreads: activity.reviewThreads.map((thread) => ({
-                  ...thread,
-                  comments: [edited],
-                })),
-                reviewThreadsTruncated,
-              })),
+              asked.length === 0
+                ? Effect.never
+                : Effect.sync(() => ({
+                    ...activity,
+                    comments: [
+                      { ...edited, kind: "issue-comment" as const, path: null, reviewState: null },
+                    ],
+                    commentCount: 1,
+                    reviewThreads: activity.reviewThreads.map((thread) => ({
+                      ...thread,
+                      comments: [edited],
+                    })),
+                    reviewThreadsTruncated,
+                  })),
           },
         });
         const compact = yield* harness.call("pull_request_read", {});

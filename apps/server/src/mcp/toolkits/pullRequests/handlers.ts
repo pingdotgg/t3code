@@ -836,8 +836,10 @@ const make = Effect.gen(function* () {
   ) {
     const wants = (section: PullRequestReadSection) => sections.includes(section);
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
-    // Detail first: when the checkout's own push left its cached head behind, the read that
-    // refreshes it also clears the activity and diff read after it.
+    // Warms the conversation cache while the detail loads; the read below decides the result.
+    yield* pullRequests.activity(ref, "conversation").pipe(Effect.ignore, Effect.forkScoped);
+    // Detail before the reads used below: when the checkout's own push left its cached head
+    // behind, refreshing it also clears the activity and diff, including the read started above.
     const detail = yield* git
       .pullRequestDetail({ cwd, reference: ref })
       .pipe(Effect.mapError(forgeFailure));
@@ -946,7 +948,7 @@ const make = Effect.gen(function* () {
         : {}),
     };
     return result;
-  });
+  }, Effect.scoped);
 
   const linkToThread = Effect.fn("PullRequestsToolkit.linkToThread")(function* (
     thread: OrchestrationV2ThreadShell,
