@@ -4846,7 +4846,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         (file) =>
           fileSystem.lstat(path.resolve(root, file)).pipe(
             Effect.as(false),
-            Effect.orElseSucceed(() => true),
+            // Only a missing path has vanished; any other error, such as EACCES, fails the commit.
+            Effect.catchIf(
+              ({ reason }) =>
+                reason._tag === "NotFound" ||
+                (reason._tag === "BadResource" &&
+                  typeof reason.cause === "object" &&
+                  reason.cause !== null &&
+                  "code" in reason.cause &&
+                  reason.cause.code === "ENOTDIR"),
+              () => Effect.succeed(true),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new GitCommandError({
+                  operation: "GitVcsDriver.commit.selectedPaths",
+                  command: "git add",
+                  cwd,
+                  detail: `Could not read the selected path ${file}.`,
+                  cause,
+                }),
+            ),
           ),
         { concurrency: 16 },
       );

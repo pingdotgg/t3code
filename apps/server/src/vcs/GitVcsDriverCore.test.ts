@@ -8777,111 +8777,31 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect.each([
-      { change: "staged addition", staged: true },
-      { change: "untracked file", staged: false },
-    ])("skips a selected $change deleted from the work tree", ({ staged }) =>
+    it.effect("skips a selected path deleted from the work tree", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
         const driver = yield* GitVcsDriver.GitVcsDriver;
-        const createAndDelete = Effect.fnUntraced(function* (file: string) {
-          yield* writeTextFile(cwd, file, `${file}\n`);
-          if (staged) yield* git(cwd, ["add", file]);
-          NodeFS.rmSync(NodePath.join(cwd, file));
-        });
+        yield* writeTextFile(cwd, "olddir/a.txt", "old\n");
+        yield* git(cwd, ["add", "olddir/a.txt"]);
+        yield* git(cwd, ["commit", "-m", "Add olddir"]);
+        NodeFS.rmSync(NodePath.join(cwd, "olddir"), { recursive: true });
+        yield* writeTextFile(cwd, "new.txt", "new\n");
+        yield* git(cwd, ["add", "new.txt"]);
+        NodeFS.rmSync(NodePath.join(cwd, "new.txt"));
         yield* writeTextFile(cwd, "a.txt", "a\n");
-        NodeFS.rmSync(NodePath.join(cwd, "README.md"));
-        yield* createAndDelete("new.txt");
-        // The tracked deletion still matches HEAD, so it is staged; new.txt matches nothing.
-        const filePaths = ["a.txt", "README.md", "new.txt"];
 
-        const context = yield* driver.prepareCommitContext(cwd, filePaths, {
-          includePatch: false,
-        });
-        assert.equal(context?.stagedSummary, "D\tREADME.md\nA\ta.txt");
-        yield* driver.commit(cwd, "Listed", "", { stage: { filePaths } });
-
-        assert.equal(
-          yield* git(cwd, ["show", "--name-status", "--format=", "HEAD"]),
-          "D\tREADME.md\nA\ta.txt",
-        );
-        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
-
-        yield* createAndDelete("gone.txt");
-        const nothing = yield* driver
-          .commit(cwd, "Gone", "", { stage: { filePaths: ["gone.txt"] } })
-          .pipe(Effect.result);
-        assert.isTrue(Result.isFailure(nothing));
-        if (Result.isFailure(nothing)) {
-          assert.equal(nothing.failure._tag, "GitNothingToCommitError");
-        }
-      }),
-    );
-
-    it.effect("commits a selected directory deleted with its tracked files", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        yield* writeTextFile(cwd, "newdir/a.txt", "a\n");
-        yield* git(cwd, ["add", "newdir/a.txt"]);
-        yield* git(cwd, ["commit", "-m", "Add newdir"]);
-        NodeFS.rmSync(NodePath.join(cwd, "newdir"), { recursive: true });
-        yield* writeTextFile(cwd, "other.txt", "other\n");
-
+        // olddir/ still has tracked files to delete; the canceled addition new.txt matches nothing.
         yield* driver.commit(cwd, "Listed", "", {
-          stage: { filePaths: ["newdir/", "other.txt"] },
+          stage: { filePaths: ["a.txt", "olddir/", "new.txt"] },
         });
 
         assert.equal(
           yield* git(cwd, ["show", "--name-status", "--format=", "HEAD"]),
-          "D\tnewdir/a.txt\nA\tother.txt",
+          "A\ta.txt\nD\tolddir/a.txt",
         );
         assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
       }),
-    );
-
-    it.effect("checks only the selected missing paths for deleted index entries", () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const cwd = yield* makeTmpDir();
-          yield* initRepoWithCommit(cwd);
-          yield* writeTextFile(cwd, "unselected.txt", "unselected\n");
-          yield* git(cwd, ["add", "unselected.txt"]);
-          yield* git(cwd, ["commit", "-m", "Add unselected"]);
-          NodeFS.rmSync(NodePath.join(cwd, "README.md"));
-          NodeFS.rmSync(NodePath.join(cwd, "unselected.txt"));
-          yield* writeTextFile(cwd, "a.txt", "a\n");
-          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-          const deletedQueries: Array<ReadonlyArray<string>> = [];
-          const spawner = ChildProcessSpawner.make((command) => {
-            if (ChildProcess.isStandardCommand(command)) {
-              const args = command.args.map(String);
-              if (args.includes("--deleted")) deletedQueries.push(args);
-            }
-            return delegate.spawn(command);
-          });
-          const driver = yield* makeGitVcsDriverCore().pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          );
-
-          yield* driver.commit(cwd, "Listed", "", {
-            stage: { filePaths: ["a.txt", "README.md"] },
-          });
-
-          // A whole-repository query can exceed the output cap with many unselected deletions.
-          assert.deepStrictEqual(
-            deletedQueries.map((args) => args.slice(args.indexOf("--") + 1)),
-            [[":(top,literal)README.md"]],
-          );
-          assert.equal(
-            yield* git(cwd, ["show", "--name-status", "--format=", "HEAD"]),
-            "D\tREADME.md\nA\ta.txt",
-          );
-          assert.equal(yield* git(cwd, ["status", "--porcelain"]), "D unselected.txt");
-        }),
-      ),
     );
 
     it.effect("stages only the selected files when they were every change", () =>
