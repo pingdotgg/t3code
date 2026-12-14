@@ -401,17 +401,15 @@ const stopAt = (label, id) =>
 const THEIRS_STOP = stopAt("runs Theirs", 2);
 const mineStop = (id) =>
   `it("runs Mine", () => runMigrations({ toCodeShipMigrationInclusive: ${id}, toMigrationInclusive: 1 }));`;
+/** Lines a test keeps around its stop points, so git follows the file by its content. */
+const KEEPS = [
+  'it("keeps one", () => {});',
+  'it("keeps two", () => {});',
+  'it("keeps three", () => {});',
+];
 /** The shared Migrations.test.ts, with a stop at the fork's first migration and room between `top` and `bottom`. */
 const sharedTest = ({ top = [], bottom = [] } = {}) =>
-  [
-    ...top,
-    stopAt("runs ForkFirst", 1),
-    'it("keeps one", () => {});',
-    'it("keeps two", () => {});',
-    'it("keeps three", () => {});',
-    ...bottom,
-    "",
-  ].join("\n");
+  [...top, stopAt("runs ForkFirst", 1), ...KEEPS, ...bottom, ""].join("\n");
 
 /** Seeds main with a migration in each registry, and the shared test. */
 function seedBothRegistries({ root, git }) {
@@ -503,9 +501,7 @@ const bTest = (own, afterA, more = []) =>
   [
     `import migration from "./${own}.ts";`,
     stopAt("runs after A", afterA),
-    'it("keeps one", () => {});',
-    'it("keeps two", () => {});',
-    'it("keeps three", () => {});',
+    ...KEEPS,
     ...more,
     "",
   ].join("\n");
@@ -523,6 +519,7 @@ test("a lander moves each stop point once across renumberings in both registries
       fs.writeFileSync(path.join(dir, FORK_DIR, "003_B.test.ts"), bTest("003_B", 2));
       commitMigrations(git, dir, [...FORK_FIRST, [2, "A"]], [[2, "A"]], "a", FORK, upstream);
       fs.writeFileSync(path.join(dir, FORK_DIR, "003_B.ts"), 'export default "B";\n');
+      fs.writeFileSync(path.join(dir, FORK_DIR, "003_B.fixture.ts"), `${stopAt("runs B", 3)}\n`);
       const fork = [...FORK_FIRST, [2, "A"], [3, "B"]];
       commitMigrations(
         git,
@@ -575,6 +572,7 @@ test("a lander moves each stop point once across renumberings in both registries
     );
     assert.equal(show(`${FORK_DIR}/003_A.test.ts`), migrationTest("A", 1, 3, "003_A", FORK).trim());
     assert.equal(show(`${FORK_DIR}/004_B.test.ts`), bTest("004_B", 3).trim());
+    assert.equal(show(`${FORK_DIR}/004_B.fixture.ts`), stopAt("runs B", 4));
     assert.equal(
       show("apps/server/src/persistence/Migrations/003_UpMine.test.ts"),
       migrationTest("UpMine", 1, 3, "003_UpMine").trim(),
@@ -589,6 +587,82 @@ test("a lander moves each stop point once across renumberings in both registries
     );
     assert.equal(git(swaps, "rev-parse", "HEAD"), before);
     assert.equal(git(swaps, "status", "--porcelain"), "");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const FLOW = "apps/server/src/flow/Flöw.test.ts";
+const RENAMED = "apps/server/src/flow/Renamed.test.ts";
+const SNAPSHOT = "apps/server/src/flow/flow.snapshot";
+const runUpTo = (id) => `runMigrations({ toCodeShipMigrationInclusive: ${id} });`;
+/** A test outside the registries, named outside ASCII, that imports the fork's A by its file and runs up to it. */
+const flowTest = (ownA, afterA, more = []) =>
+  [
+    `import a from "../persistence/CodeShipMigrations/${ownA}.ts";`,
+    runUpTo(afterA),
+    ...KEEPS,
+    ...more,
+    "",
+  ].join("\n");
+
+test("a lander moves a stop point once in a file renamed between renumberings, and refuses one a later commit adds at an old number there", async () => {
+  const repo = setup();
+  const { root, origin, git, clone } = repo;
+  try {
+    seedBothRegistries(repo);
+    /** A branch that registers the fork's A with a test that runs it, renames that test, then registers the fork's B. */
+    const branch = (name) => {
+      const dir = clone(name);
+      fs.mkdirSync(path.join(dir, path.dirname(FLOW)), { recursive: true });
+      fs.writeFileSync(path.join(dir, FLOW), flowTest("002_A", 2));
+      // Not text: its bytes stay as they are, whatever path they hold.
+      fs.writeFileSync(
+        path.join(dir, SNAPSHOT),
+        Buffer.concat([Buffer.from([0, 0xff]), Buffer.from(`/${FORK.folder}/002_A.ts`)]),
+      );
+      commitMigrations(git, dir, [...FORK_FIRST, [2, "A"]], [[2, "A"]], "a", FORK);
+      git(dir, "mv", FLOW, RENAMED);
+      git(dir, "commit", "-qm", "rename");
+      commitMigrations(git, dir, [...FORK_FIRST, [2, "A"], [3, "B"]], [[3, "B"]], "b", FORK);
+      return dir;
+    };
+    const renamed = branch("renamed");
+    const snapshot = git(renamed, "rev-parse", `HEAD:${SNAPSHOT}`);
+    // Applied without stopping, so its run up to B keeps B's old number, below A's and alike but for it.
+    const appended = branch("appended");
+    fs.writeFileSync(path.join(appended, RENAMED), flowTest("002_A", 2, [runUpTo(3)]));
+    git(appended, "commit", "-qam", "test b");
+    pushTheirs(repo);
+
+    const reports = [];
+    const result = await land({
+      cwd: renamed,
+      remote: origin,
+      check: () => assert.fail("checked before the relaunch"),
+      report: (text) => reports.push(text),
+    });
+    assert.equal(result.status, "rebased");
+    assert.deepEqual(reports, [
+      "renumbered CodeShip migration 2 -> 3",
+      "renumbered CodeShip migration 3 -> 4",
+    ]);
+    const show = (file) => git(renamed, "show", `HEAD:${file}`);
+    assert.equal(
+      show(MIGRATIONS_FILE),
+      migrationsSource([[1, "First"]], [...FORK_FIRST, [2, "Theirs"], [3, "A"], [4, "B"]]).trim(),
+    );
+    assert.equal(show(RENAMED), flowTest("003_A", 3).trim());
+    assert.equal(show(`${FORK_DIR}/004_B.test.ts`), migrationTest("B", 3, 4, "004_B", FORK).trim());
+    assert.equal(git(renamed, "rev-parse", `HEAD:${SNAPSHOT}`), snapshot);
+
+    const before = git(appended, "rev-parse", "HEAD");
+    await assert.rejects(
+      () => land({ cwd: appended, remote: origin, check: () => assert.fail("checked") }),
+      (error) => error.landingStatus === "conflict" && error.conflictFiles.includes(RENAMED),
+    );
+    assert.equal(git(appended, "rev-parse", "HEAD"), before);
+    assert.equal(git(appended, "status", "--porcelain"), "");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

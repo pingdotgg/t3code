@@ -1648,6 +1648,8 @@ const MIGRATION_REGISTRIES = [
 }));
 // Both registries' stop keys end with it; git's -G takes a regex dialect of its own, so this stays a plain string.
 const STOP_POINT_TEXT = "MigrationInclusive: ";
+// Unquoted, a name outside ASCII reads back as the file's path.
+const UNQUOTED_PATHS = [["core.quotePath", "false"]];
 
 const migrationName = (id, name) => `${String(id).padStart(3, "0")}_${name}`;
 
@@ -1726,27 +1728,25 @@ function appendedMigrations(stages, state) {
   return appendMigrations(stages[0].stdout, additions) === stages[2].stdout ? additions : null;
 }
 
-/** The lines `git diff <revs>` adds to TypeScript files that name a stop point, with their file and line number. */
-function addedStopPoints(cwd, revs) {
+/** The lines `git diff <args>` adds to TypeScript files that name a stop point, with their file and line number. */
+function addedStopPoints(cwd, args) {
   const diff = git(
     cwd,
     [
       "diff",
       "-U0",
-      "--no-renames",
       "--no-relative",
       "--no-prefix",
       "--no-color",
       "--no-ext-diff",
       "--no-textconv",
       `-G${STOP_POINT_TEXT}`,
-      ...revs,
+      ...args,
       "--",
       "*.ts",
       `:(exclude)${MIGRATIONS_FILE}`,
     ],
-    // Unquoted, a name outside ASCII reads back as the file's path.
-    { config: [["core.quotePath", "false"]] },
+    { config: UNQUOTED_PATHS },
   ).stdout;
   const added = [];
   let file = null;
@@ -1785,15 +1785,15 @@ const byNeighbor = (stem) => `./${stem}.`;
 const isNeighbor = (registry, file) => path.posix.dirname(file) === registry.dir;
 
 /**
- * The files at `rev`, or in the worktree without one, that name a migration file by one of the old `stems`.
+ * The text files at `rev`, or in the worktree without one, that name a migration file by one of the old `stems`.
  * Migrations.ts is left out: the renumbering writes its imports.
  */
 function stemReferences(cwd, registry, stems, rev) {
   if (stems.length === 0) return [];
   const search = (patterns, pathspec) => {
-    const args = ["grep", "-l", "-F", ...patterns.flatMap((pattern) => ["-e", pattern])];
+    const args = ["grep", "-l", "-I", "-F", ...patterns.flatMap((pattern) => ["-e", pattern])];
     const where = [...(rev ? [rev] : []), "--", pathspec, `:(exclude)${MIGRATIONS_FILE}`];
-    const found = git(cwd, [...args, ...where], { allowFailure: true });
+    const found = git(cwd, [...args, ...where], { config: UNQUOTED_PATHS, allowFailure: true });
     // git grep exits 1 when nothing matches.
     if (!found.ok && found.status !== 1) throw new Error(`git grep failed: ${found.stderr}`);
     return found.stdout
@@ -1870,7 +1870,11 @@ function renumberMigrations(cwd, state, since) {
       final.set(name, id);
     }
   }
-  const stopPoints = Map.groupBy(addedStopPoints(cwd, ["--cached", since]), ({ file }) => file);
+  // A file renamed since then keeps the lines that stop already moved; read as new, they would move twice.
+  const stopPoints = Map.groupBy(
+    addedStopPoints(cwd, ["--find-renames", "--cached", since]),
+    ({ file }) => file,
+  );
   for (const [from, to] of renames) git(cwd, ["mv", from, to]);
   const renamedTo = new Map(renames);
   const edits = new Map();
@@ -1907,11 +1911,13 @@ function renumberMigrations(cwd, state, since) {
  * What a finished rebase that renumbered got wrong. Git follows a renamed migration's file by its content, so a later
  * commit's change can land in a look-alike main file, or keep the old number: the branch then changes a path it never
  * changed. A commit after the last stop applies unrewritten, so a stop point it adds, or a path it imports, can still
- * name an old number: each line the branch added with a stop point at a renumbered migration must reach it moved.
+ * name an old number: each file must hold the branch's lines at renumbered stop points moved, in their order.
  */
 function staleMigrations(cwd, state, { forkPoint, tip, base }) {
   const paths = (from, to) =>
-    git(cwd, ["diff", "--name-only", "--no-renames", from, to]).stdout.split("\n").filter(Boolean);
+    git(cwd, ["diff", "--name-only", "--no-renames", from, to], { config: UNQUOTED_PATHS })
+      .stdout.split("\n")
+      .filter(Boolean);
   const renamed = (file) => {
     const registry = MIGRATION_REGISTRIES.find(({ dir }) => path.posix.dirname(file) === dir);
     const match = registry && /^(\d+)_(\w+)(\..+)$/.exec(path.posix.basename(file));
@@ -1927,17 +1933,17 @@ function staleMigrations(cwd, state, { forkPoint, tip, base }) {
     MIGRATION_REGISTRIES.some((registry) =>
       [...text.matchAll(registry.stopPoint)].some(([, n]) => moved.get(registry).has(Number(n))),
     );
-  // Whole lines, not ids: two stop points in one file that each moved wrong would otherwise even out.
-  const tally = (added) => {
-    const counts = new Map();
+  // Whole lines in order, not ids or counts: two stop points that each moved wrong would otherwise even out.
+  const byFile = (added) => {
+    const lines = new Map();
     for (const { file, text } of added.filter(({ text }) => namesMoved(text))) {
-      const at = `${file}\0${text}`;
-      counts.set(at, (counts.get(at) ?? 0) + 1);
+      lines.set(file, `${lines.get(file) ?? ""}${text}\n`);
     }
-    return counts;
+    return lines;
   };
-  const expected = tally(
-    addedStopPoints(cwd, [forkPoint, tip]).map(({ file, text }) => {
+  // Without renames, a file the branch renamed counts whole on both sides, whatever git would pair it with.
+  const expected = byFile(
+    addedStopPoints(cwd, ["--no-renames", forkPoint, tip]).map(({ file, text }) => {
       const to = renamed(file);
       return {
         file: to,
@@ -1948,9 +1954,9 @@ function staleMigrations(cwd, state, { forkPoint, tip, base }) {
       };
     }),
   );
-  const actual = tally(addedStopPoints(cwd, [base, "HEAD"]));
-  for (const at of new Set([...expected.keys(), ...actual.keys()])) {
-    if (expected.get(at) !== actual.get(at)) stale.add(at.split("\0")[0]);
+  const actual = byFile(addedStopPoints(cwd, ["--no-renames", base, "HEAD"]));
+  for (const file of new Set([...expected.keys(), ...actual.keys()])) {
+    if (expected.get(file) !== actual.get(file)) stale.add(file);
   }
   for (const [registry, { stems }] of state) {
     for (const file of stemReferences(cwd, registry, [...stems.keys()], "HEAD")) stale.add(file);
