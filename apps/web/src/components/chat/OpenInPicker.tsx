@@ -30,6 +30,7 @@ import {
   MenuItem,
   MenuItemLabel,
   MenuPopup,
+  MenuSeparator,
   MenuShortcut,
   MenuSub,
   MenuSubTrigger,
@@ -40,6 +41,11 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { type EditorIconOption, editorIconOptions } from "../editorIcons";
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { m } from "~/i18n/messages";
+import { ensureLocalApi } from "~/localApi";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import { shellEnvironment } from "~/state/shell";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
@@ -83,6 +89,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   enableShortcut = true,
   displayMode = "toolbar",
   fileManagerAction = "open",
+  repositoryPage = null,
 }: {
   environmentId: EnvironmentId;
   keybindings: ResolvedKeybindingsConfig;
@@ -94,6 +101,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   enableShortcut?: boolean;
   displayMode?: "toolbar" | "panel";
   fileManagerAction?: FileManagerAction;
+  repositoryPage?: { readonly provider: string; readonly url: string } | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -175,6 +183,8 @@ export const OpenInPicker = memo(function OpenInPicker({
           : gt`Open from a computer to edit on this machine`
         : null;
 
+  const repositoryHost =
+    repositoryPage === null ? null : getSourceControlPresentationForKind(repositoryPage.provider);
   const editorItems = (
     <>
       {unavailableReason !== null ? (
@@ -219,6 +229,30 @@ export const OpenInPicker = memo(function OpenInPicker({
                 : gt`Opens over SSH. Needs your key on this machine`}
             </MenuItem>
           )}
+        </>
+      )}
+      {repositoryPage !== null && repositoryHost !== null && (
+        <>
+          <MenuSeparator />
+          <MenuItem
+            density={presentation === "menu" ? "touch" : "default"}
+            onClick={() => {
+              ensureLocalApi()
+                .shell.openExternal(repositoryPage.url)
+                .catch((error: unknown) =>
+                  toastManager.add(
+                    stackedThreadToast({
+                      type: "error",
+                      title: gt`Unable to open in browser`,
+                      description: thrownErrorMessage(error, m) ?? String(error),
+                    }),
+                  ),
+                );
+            }}
+          >
+            <repositoryHost.Icon aria-hidden="true" className="text-foreground" />
+            <MenuItemLabel>{gt`Open on ${{ host: repositoryHost.providerName }}`}</MenuItemLabel>
+          </MenuItem>
         </>
       )}
     </>

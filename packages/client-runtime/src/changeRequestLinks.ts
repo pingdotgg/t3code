@@ -6,7 +6,10 @@ import type {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
-import type { ChangeRequestLink } from "@t3tools/source-control-core/shared/definition";
+import {
+  type ChangeRequestLink,
+  remoteWebOrigin,
+} from "@t3tools/source-control-core/shared/definition";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 
@@ -223,4 +226,32 @@ export function projectCommitUrl(
       ...(identity.webUrl !== undefined ? { webUrl: identity.webUrl } : {}),
     }) ?? null
   );
+}
+
+/** The browser page of the repository the project pushes to: its `origin`, else its primary remote. */
+export function projectRepositoryPage(
+  identity: RepositoryIdentity | null | undefined,
+): { readonly provider: SourceControlProviderKind; readonly url: string } | null {
+  if (!identity) return null;
+  const origin = identity.origin?.remoteUrl === undefined ? undefined : identity.origin;
+  const remoteUrl = (origin?.remoteUrl ?? identity.locator.remoteUrl).trim();
+  const provider =
+    origin === undefined
+      ? identity.provider
+      : sourceControlClients.recognizeRemote(remoteUrl)?.kind;
+  if (provider === undefined || provider === "unknown") return null;
+  const [host, ...path] = (origin?.canonicalKey ?? identity.canonicalKey).split("/");
+  if (!host || path.length === 0) return null;
+  try {
+    const url = new URL(
+      (origin === undefined ? identity.webUrl : undefined) ??
+        `${remoteWebOrigin(host, remoteUrl)}/${path.join("/")}`,
+    );
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    url.username = "";
+    url.password = "";
+    return { provider, url: url.href };
+  } catch {
+    return null;
+  }
 }
