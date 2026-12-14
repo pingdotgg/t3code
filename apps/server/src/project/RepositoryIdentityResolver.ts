@@ -469,10 +469,16 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   );
 
   // Stamped before git runs; `git remote add` rewrites it, and a worktree's `.git` file has none.
-  const configStamp = ({ rootPath, isBare }: RepositoryIdentityCacheKey) =>
-    statStamp(fileSystem, path.join(rootPath, isBare ? "" : ".git", "config")).pipe(
-      Effect.map((stamp) => (stamp?.startsWith("File:") ? stamp : undefined)),
+  // `git config --worktree` writes `config.worktree` instead when worktreeConfig is on.
+  const configStamp = ({ rootPath, isBare }: RepositoryIdentityCacheKey) => {
+    const gitDir = path.join(rootPath, isBare ? "" : ".git");
+    return Effect.zipWith(
+      statStamp(fileSystem, path.join(gitDir, "config")),
+      statStamp(fileSystem, path.join(gitDir, "config.worktree")),
+      (config, worktreeConfig) =>
+        config?.startsWith("File:") && worktreeConfig ? `${config}|${worktreeConfig}` : undefined,
     );
+  };
 
   const repositoryIdentityCache = yield* Cache.makeWith(
     (cacheKey: RepositoryIdentityCacheKey) =>

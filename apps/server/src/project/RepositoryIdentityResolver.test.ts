@@ -202,6 +202,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         });
 
         yield* git(gitDir, ["init"]);
+        yield* git(gitDir, ["config", "extensions.worktreeConfig", "true"]);
 
         const runner = yield* ProcessRunner.ProcessRunner;
         const runs: Array<ReadonlyArray<string>> = [];
@@ -248,7 +249,12 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         expect(yield* resolver.resolve(gitDir)).toBeNull();
         expect(runs.length).toBe(runCount);
 
-        yield* git(gitDir, ["remote", "add", "origin", "git@github.com:T3Tools/t3code.git"]);
+        yield* git(gitDir, [
+          "config",
+          "--worktree",
+          "remote.origin.url",
+          "git@github.com:T3Tools/t3code.git",
+        ]);
         yield* git(nonGitDir, ["init"]);
         yield* git(nonGitDir, ["remote", "add", "origin", "git@github.com:T3Tools/other.git"]);
         expect((yield* resolver.resolve(gitDir))?.canonicalKey).toBe("github.com/t3tools/t3code");
