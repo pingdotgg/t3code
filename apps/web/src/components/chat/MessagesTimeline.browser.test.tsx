@@ -273,9 +273,8 @@ async function click(element: HTMLElement) {
   await act(async () => element.click());
 }
 
-/** For tests of opening at the live end, which this setting replaces by default. */
-function openThreadsAtEnd(): Disposable {
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, openThreadsAtLastUserMessage: false });
+function openThreadsAtLastUserMessage(): Disposable {
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, openThreadsAtLastUserMessage: true });
   return { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
 }
 
@@ -344,7 +343,6 @@ it("opens Edit on the first destination prompt and only offers a conversation re
 
 describe("MessagesTimeline work rows", () => {
   it("stays at the end when a shorter question reveals an unmeasured earlier reply", async () => {
-    using _settings = openThreadsAtEnd();
     setup();
     const props = baseProps();
     const runId = RunId.make("active");
@@ -461,7 +459,6 @@ describe("MessagesTimeline work rows", () => {
   );
 
   it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
-    using _settings = openThreadsAtEnd();
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");
     const container = document.createElement("div");
@@ -498,7 +495,6 @@ describe("MessagesTimeline work rows", () => {
   });
 
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
-    using _settings = openThreadsAtEnd();
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");
     const container = document.createElement("div");
@@ -1040,7 +1036,6 @@ describe("MessagesTimeline messages", () => {
   });
 
   it("opens a working parent thread at its end without landing short", async () => {
-    using _settings = openThreadsAtEnd();
     setup();
     const props = baseProps();
     const parent = Array.from({ length: 30 }, (_, index) =>
@@ -1086,6 +1081,7 @@ describe("MessagesTimeline messages", () => {
   });
 
   it("opens at the last user message and lets go of the end when the reply overflows", async () => {
+    using _settings = openThreadsAtLastUserMessage();
     const props = baseProps();
     const onIsAtEndChange = vi.fn();
     await using screen = await renderElement(
@@ -1147,7 +1143,6 @@ describe("MessagesTimeline messages", () => {
 
   const disclosureModes = ["inline", "delayed"];
   it.each(disclosureModes)("keeps the scroll position when toggling %s output", async (mode) => {
-    using _settings = openThreadsAtEnd();
     const inline = mode === "inline" || mode === "at-end";
     setup();
     environmentQuery.data =
@@ -1483,7 +1478,6 @@ describe("MessagesTimeline citations", () => {
   });
 
   it("shows Scroll to end after a text selection drag scrolls the timeline up", async () => {
-    using _settings = openThreadsAtEnd();
     setup();
     const routeThreadKey = `environment-local:thread-select-${Math.random().toString(36).slice(2)}`;
     const entries = Array.from({ length: 16 }, (_, index) => [

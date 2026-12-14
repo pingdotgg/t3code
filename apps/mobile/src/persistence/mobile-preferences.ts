@@ -183,7 +183,7 @@ export interface Preferences {
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
-  /** Unset means on: a thread opens at its last user message instead of its end. */
+  /** Unset means off; on, a thread opens at its last user message instead of its end. */
   readonly openThreadsAtLastUserMessage?: boolean;
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;

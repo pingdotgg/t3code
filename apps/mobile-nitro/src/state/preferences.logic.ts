@@ -359,7 +359,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   notificationsOnlyWhenNeeded: false,
   streamingHapticsEnabled: false,
   resizeImageAttachments: true,
-  openThreadsAtLastUserMessage: true,
+  openThreadsAtLastUserMessage: false,
   usageLimitsShowUsed: false,
 };
 
