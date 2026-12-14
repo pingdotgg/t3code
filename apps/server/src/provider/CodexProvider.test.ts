@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { CodexSettings } from "@t3tools/contracts";
+import * as CodexSchema from "effect-codex-app-server/schema";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -24,6 +25,7 @@ import {
 } from "./CodexProvider.ts";
 
 const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
+const decodeAccount = Schema.decodeEffect(CodexSchema.V2GetAccountResponse);
 
 function makeFakeCodexAppServers() {
   const helpers: Array<{
@@ -208,6 +210,30 @@ it.effect("closing the provider stops a probed Codex during or after the probe",
     yield* Scope.close(duringProbe, Exit.void);
     assert.strictEqual(helpers[1]!.closed, true);
   }).pipe(Effect.provide(NodeServices.layer), Effect.provideService(HostProcess.Platform, "linux")),
+);
+
+it.effect("keeps the signed-in Codex workspace when the limits probe fails", () =>
+  Effect.gen(function* () {
+    const account = yield* decodeAccount({
+      account: { type: "chatgpt", email: "same@example.com", planType: "business" },
+      requiresOpenaiAuth: true,
+      workspaceRouting: { chatgptAccountId: "org-b" },
+    });
+    const provider = yield* checkCodexProviderStatus(
+      defaultCodexSettings,
+      () =>
+        Effect.succeed({
+          account,
+          nativeUsage: true,
+          rateLimits: { failure: "Usage unavailable" },
+          version: "0.177.4",
+          models: [],
+          skills: [],
+        }),
+      {},
+    );
+    assert.strictEqual(provider.auth.workspaceId, "org-b");
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it("maps current Codex model capability fields", () => {

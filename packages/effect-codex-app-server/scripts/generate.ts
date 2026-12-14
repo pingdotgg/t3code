@@ -769,6 +769,20 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
       }
     }
 
+    // Codex returns the selected workspace even when the published schema omits routing.
+    const properties = topLevelSchema.properties;
+    if (file.exportName === "V2GetAccountResponse" && isJsonSchemaNode(properties)) {
+      topLevelSchema.properties = {
+        workspaceRouting: {
+          anyOf: [
+            { type: "object", properties: { chatgptAccountId: { type: "string" } } },
+            { type: "null" },
+          ],
+        },
+        ...properties,
+      };
+    }
+
     aggregateSchemas[file.exportName] = pipe(
       rewriteExternalRefs(
         topLevelSchema,

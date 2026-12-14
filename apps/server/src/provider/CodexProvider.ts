@@ -246,9 +246,13 @@ export function codexPlanLabel(planType: string | null | undefined): string | un
   }
 }
 
-function codexAccountEmail(account: CodexSchema.V2GetAccountResponse["account"]) {
-  if (!account || account.type !== "chatgpt") return undefined;
-  return account.email;
+function codexAccountIdentity({ account, workspaceRouting }: CodexSchema.V2GetAccountResponse) {
+  if (account?.type !== "chatgpt") return undefined;
+  const workspaceId = workspaceRouting?.chatgptAccountId?.trim();
+  return {
+    ...(account.email ? { email: account.email } : {}),
+    ...(workspaceId ? { workspaceId } : {}),
+  };
 }
 
 export function codexDefaultReasoningEffortOverride(model: string): "medium" | undefined {
@@ -1011,8 +1015,7 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
         if (!accountResponse.account && accountResponse.requiresOpenaiAuth) {
           return undefined;
         }
-        const email = codexAccountEmail(accountResponse.account);
-        const baseAuth = email ? { email } : undefined;
+        const baseAuth = codexAccountIdentity(accountResponse);
         if (configResponse === undefined) {
           return {
             usageLimits: makeUnavailableUsageLimits({
@@ -1050,7 +1053,7 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
             checkedAt,
           }),
           auth: {
-            ...(email ? { email } : {}),
+            ...baseAuth,
             ...(workspaceId ? { workspaceId } : {}),
             ...(label ? { label } : {}),
           },
@@ -1151,14 +1154,13 @@ function accountProbeStatus(
     account.account,
     rateLimits && "snapshot" in rateLimits ? rateLimits.snapshot.planType : undefined,
   );
-  const authEmail = codexAccountEmail(account.account);
   const workspaceId =
     rateLimits && "accountId" in rateLimits ? rateLimits.accountId?.trim() : undefined;
   const auth = {
     status: account.account ? ("authenticated" as const) : ("unknown" as const),
     ...(account.account?.type ? { type: account.account?.type } : {}),
     ...(authLabel ? { label: authLabel } : {}),
-    ...(authEmail ? { email: authEmail } : {}),
+    ...codexAccountIdentity(account),
     ...(workspaceId ? { workspaceId } : {}),
   } satisfies ServerProvider["auth"];
 

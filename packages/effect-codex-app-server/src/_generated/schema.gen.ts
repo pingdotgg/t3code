@@ -52585,10 +52585,17 @@ export const V2GetAccountRateLimitsResponse = Schema.Struct({
 export type V2GetAccountResponse = {
   readonly account?: V2GetAccountResponse__Account | null;
   readonly requiresOpenaiAuth: boolean;
+  readonly workspaceRouting?: { readonly chatgptAccountId?: string } | null;
 };
 export const V2GetAccountResponse = Schema.Struct({
   account: Schema.optionalKey(Schema.Union([V2GetAccountResponse__Account, Schema.Null])),
   requiresOpenaiAuth: Schema.Boolean,
+  workspaceRouting: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({ chatgptAccountId: Schema.optionalKey(Schema.String) }),
+      Schema.Null,
+    ]),
+  ),
 }).annotate({ title: "GetAccountResponse" });
 
 export type V2GetAccountResponse__WorkspaceRouting = {
