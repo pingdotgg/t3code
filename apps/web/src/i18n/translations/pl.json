@@ -25136,5 +25136,9 @@
   "a1cf50ddc345b7f3": "Przeszukaj zarchiwizowane wątki",
   "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
   "17465962a6b31078": "Brak pasujących zarchiwizowanych wątków",
-  "bf48d23c0e9359d6": "Spróbuj innego tytułu, projektu albo środowiska."
+  "bf48d23c0e9359d6": "Spróbuj innego tytułu, projektu albo środowiska.",
+  "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
+  "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
+  "bfd4ecb7c3b3287e": "Otwórz stronę pobierania",
+  "f463760dbdf1e4fa": ["Zaktualizuj ręcznie T3 Code do wersji ", ["version"], " na tym komputerze."]
 }
