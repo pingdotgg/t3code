@@ -261,6 +261,11 @@ export const PullRequestReviewCapabilities = Schema.Struct({
    * server that predates it, means one line.
    */
   rangeComment: Schema.optional(Schema.Boolean),
+  /**
+   * The host places an inline comment by its line and side alone, and refuses one outside the
+   * diff, so callers need not read the patch to place it.
+   */
+  checksLines: Schema.optional(Schema.Boolean),
   reply: Schema.Boolean,
   resolve: Schema.Boolean,
   verdicts: ForwardCompatibleArray(PullRequestReviewVerdict),
