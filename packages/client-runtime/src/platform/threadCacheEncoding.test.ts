@@ -11,11 +11,11 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
 
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import {
@@ -96,22 +96,35 @@ const stored = (projection: OrchestrationV2ThreadProjection) => ({
 });
 
 describe("cooperative thread cache encoding", () => {
-  it.effect("finishing a cleared save leaves its replacement and other environments writable", () =>
+  it.effect("a cleared save no longer writes and does not drop the save that replaced it", () =>
     Effect.gen(function* () {
       const order = makeThreadCacheWriteOrder();
-      const other = yield* order.beginSave("other", v2ThreadId);
-      const save = order.beginSave(environmentId, v2ThreadId);
-      const oldScope = yield* Scope.make();
-      const old = yield* save.pipe(Scope.provide(oldScope));
+      const startSave = Effect.fn(function* (environment: string) {
+        const started = yield* Deferred.make<() => boolean>();
+        const finish = yield* Deferred.make<void>();
+        const fiber = yield* order
+          .save(environment, v2ThreadId, (isLatest) =>
+            Deferred.succeed(started, isLatest).pipe(Effect.andThen(Deferred.await(finish))),
+          )
+          .pipe(Effect.forkChild);
+        const isLatest = yield* Deferred.await(started);
+        return {
+          isLatest,
+          end: Deferred.succeed(finish, undefined).pipe(Effect.andThen(Fiber.join(fiber))),
+        };
+      });
+      const other = yield* startSave("other");
+      const old = yield* startSave(environmentId);
       order.clearEnvironment(environmentId);
-      const currentScope = yield* Scope.make();
-      const current = yield* save.pipe(Scope.provide(currentScope));
-      expect(old()).toBe(false);
-      yield* Scope.close(oldScope, Exit.void);
-      expect(current()).toBe(true);
-      yield* Scope.close(currentScope, Exit.void);
-      expect(current()).toBe(false);
-      expect(other()).toBe(true);
+      expect(old.isLatest()).toBe(false);
+      const current = yield* startSave(environmentId);
+      yield* old.end;
+      expect(current.isLatest()).toBe(true);
+      order.removeThread(environmentId, v2ThreadId);
+      expect(current.isLatest()).toBe(false);
+      expect(other.isLatest()).toBe(true);
+      yield* current.end;
+      yield* other.end;
     }),
   );
 

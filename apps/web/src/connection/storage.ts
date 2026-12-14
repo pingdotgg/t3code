@@ -1040,20 +1040,22 @@ export const layer = Layer.effectContext(
         function* (environmentId, snapshot) {
           const threadId = snapshot.projection.thread.id;
           const key = threadCacheKey(environmentId, threadId);
-          const isLatest = yield* threadWriteOrder.beginSave(environmentId, threadId);
-          const encoded = yield* encodeStoredThreadSnapshot({
-            environmentId,
-            threadId,
-            snapshot,
-          }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
-          if (!isLatest()) return;
-          // An older copy of a thread now too large to keep would paint stale on reopen.
-          yield* Option.match(encoded, {
-            onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key),
-            onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
-          });
+          yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
+            Effect.gen(function* () {
+              const encoded = yield* encodeStoredThreadSnapshot({
+                environmentId,
+                threadId,
+                snapshot,
+              }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+              if (!isLatest()) return;
+              // An older copy of a thread now too large to keep would paint stale on reopen.
+              yield* Option.match(encoded, {
+                onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key),
+                onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
+              });
+            }),
+          );
         },
-        Effect.scoped,
         Effect.mapError((cause) =>
           cause._tag === "ConnectionPersistenceError"
             ? cause

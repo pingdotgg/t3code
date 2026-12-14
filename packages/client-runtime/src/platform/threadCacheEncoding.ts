@@ -113,33 +113,46 @@ interface EncodedRow {
 }
 
 /**
- * Thread saves yield while encoding. Only the latest save can write, and its
- * ticket lives in the save's scope so finishing never re-enables an older save.
+ * Thread saves yield while encoding, so they can finish after a later save, a
+ * removal, or an environment clear. Those supersede any save still in flight
+ * for the thread or environment; only in-flight saves are tracked.
  */
 export function makeThreadCacheWriteOrder() {
-  const tickets = new Map<string, Map<string, symbol>>();
-  const removeThread = (environmentId: string, threadId: string) => {
-    const threads = tickets.get(environmentId);
-    if (threads?.delete(threadId) && threads.size === 0) tickets.delete(environmentId);
+  const inFlight = new Map<string, { readonly environmentId: string; current: boolean }>();
+  const threadKey = (environmentId: string, threadId: string) =>
+    `${environmentId}\u0000${threadId}`;
+  const supersede = (key: string) => {
+    const save = inFlight.get(key);
+    if (save === undefined) return;
+    save.current = false;
+    inFlight.delete(key);
   };
   return {
-    beginSave: (environmentId: string, threadId: string) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          const threads = tickets.get(environmentId) ?? new Map<string, symbol>();
-          const ticket = Symbol();
-          threads.set(threadId, ticket);
-          tickets.set(environmentId, threads);
-          return () => tickets.get(environmentId)?.get(threadId) === ticket;
-        }),
-        (isLatest) =>
-          Effect.sync(() => {
-            if (isLatest()) removeThread(environmentId, threadId);
-          }),
-      ),
-    removeThread,
+    save: <A, E, R>(
+      environmentId: string,
+      threadId: string,
+      run: (isLatest: () => boolean) => Effect.Effect<A, E, R>,
+    ) =>
+      Effect.suspend(() => {
+        const key = threadKey(environmentId, threadId);
+        supersede(key);
+        const save = { environmentId, current: true };
+        inFlight.set(key, save);
+        return run(() => save.current).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (inFlight.get(key) === save) inFlight.delete(key);
+            }),
+          ),
+        );
+      }),
+    removeThread: (environmentId: string, threadId: string) => {
+      supersede(threadKey(environmentId, threadId));
+    },
     clearEnvironment: (environmentId: string) => {
-      tickets.delete(environmentId);
+      for (const [key, save] of inFlight) {
+        if (save.environmentId === environmentId) supersede(key);
+      }
     },
   };
 }
