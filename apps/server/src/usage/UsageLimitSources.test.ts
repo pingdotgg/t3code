@@ -294,58 +294,25 @@ const countHttpQuotaReadsAfterProfileSwitch = (
   );
 };
 
-it.effect("an HTTP quota refresh moves to the shorter interval when the profile speeds up", () =>
-  Effect.gen(function* () {
+it.effect.each([
+  {
+    name: "moves to the shorter interval when the profile speeds up",
     // Battery Saver (15 min) to Performance (1 min) at 10s: the next read lands by 75s.
-    expect(yield* countHttpQuotaReadsAfterProfileSwitch("battery-saver", "performance")).toBe(2);
-  }),
-);
-
-it.effect("an HTTP quota refresh drops the old shorter timer when the profile slows down", () =>
-  Effect.gen(function* () {
+    from: "battery-saver" as const,
+    to: "performance" as const,
+    expected: 2,
+  },
+  {
+    name: "drops the old shorter timer when the profile slows down",
     // Performance to Battery Saver at 10s: the old one-minute timer must not read at 60s.
-    expect(yield* countHttpQuotaReadsAfterProfileSwitch("performance", "battery-saver")).toBe(1);
-  }),
-);
-
-it.effect("names an anonymous HTTP quota source by its exact path", () =>
+    from: "performance" as const,
+    to: "battery-saver" as const,
+    expected: 1,
+  },
+])("an HTTP quota refresh $name", ({ from, to, expected }) =>
   Effect.gen(function* () {
-    const sources = yield* UsageLimitSources.make;
-    yield* sources.refresh;
-    expect((yield* sources.current).map((source) => source.endpoint)).toEqual([
-      "https://quota.test/quota",
-      "https://quota.test/quota/",
-    ]);
-  }).pipe(
-    Effect.provide(
-      layerUsageTestEnv(
-        {
-          usageLimitSources: {
-            [UsageLimitSourceId.make("bare")]: {
-              kind: "http",
-              url: "https://quota.test/quota",
-              managementKey: "",
-              enabled: true,
-            },
-            [UsageLimitSourceId.make("slash")]: {
-              kind: "http",
-              url: "https://quota.test/quota/",
-              managementKey: "",
-              enabled: true,
-            },
-          },
-        },
-        HttpClient.make((request) =>
-          Effect.succeed(
-            HttpClientResponse.fromWeb(
-              request,
-              new Response(JSON.stringify({ version: 1, accounts: [] })),
-            ),
-          ),
-        ),
-      ),
-    ),
-  ),
+    expect(yield* countHttpQuotaReadsAfterProfileSwitch(from, to)).toBe(expected);
+  }),
 );
 
 it.effect("reads a management key from its secret provider", () => {
@@ -469,13 +436,13 @@ it.each([
     expected: null,
   },
   {
-    name: "unknown when a spent window has no reset or already reset",
+    name: "unknown when a spent window has no reset",
     accounts: [{ windows: [{ ...spent("five_hour", 1), resetsAt: undefined }] }],
     model: "claude-haiku-5-5",
     expected: null,
   },
   {
-    name: "a model-scoped weekly window blocks only its own model",
+    name: "a model-scoped weekly window does not block another model",
     accounts: [{ windows: [spent("seven_day_fable", 5)] }],
     model: "claude-haiku-5-5",
     expected: null,

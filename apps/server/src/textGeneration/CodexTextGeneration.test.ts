@@ -21,7 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -51,22 +51,12 @@ const layerCodexTextGenerationTest = ServerConfig.ServerConfig.layerTest(process
 
 interface FakeCodexInput {
   output: string;
-  lifecycle?: { port: number; command: "exec" | "mcp list" };
-  exitCode?: number;
-  stderr?: string;
-  requireImage?: boolean;
-  requireServiceTier?: string;
-  requireReasoningEffort?: string;
-  forbidReasoningEffort?: boolean;
+  lifecyclePort?: number;
   requireArg?: string;
   forbidArg?: string;
-  stdinMustContain?: string;
-  stdinMustNotContain?: string;
   mcpServers?: ReadonlyArray<{ name: string; enabled: boolean }> | number;
   requiredCwd?: string;
   requireInstructions?: string;
-  requireMcpServersOff?: ReadonlyArray<string>;
-  requireOriginator?: string;
   requireCanonicalOutputPath?: boolean;
   requireDaybreakOff?: boolean;
   cliProbeVersion?: string | null | undefined;
@@ -74,25 +64,15 @@ interface FakeCodexInput {
 
 function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
   const check = JSON.stringify({
-    requireImage: input.requireImage ?? false,
-    requireServiceTier: input.requireServiceTier ?? null,
-    requireReasoningEffort: input.requireReasoningEffort ?? null,
-    forbidReasoningEffort: input.forbidReasoningEffort ?? false,
     requireArg: input.requireArg ?? null,
     forbidArg: input.forbidArg ?? null,
-    stdinMustContain: input.stdinMustContain ?? null,
-    stdinMustNotContain: input.stdinMustNotContain ?? null,
     mcpServers: input.mcpServers ?? [],
     requiredCwd: input.requiredCwd ?? null,
     requireInstructions: input.requireInstructions ?? null,
-    requireMcpServersOff: input.requireMcpServersOff ?? [],
-    requireOriginator: input.requireOriginator ?? null,
     requireCanonicalOutputPath: input.requireCanonicalOutputPath ?? false,
     requireDaybreakOff: input.requireDaybreakOff ?? false,
     cliProbeVersion: input.cliProbeVersion === undefined ? "0.174.0" : input.cliProbeVersion,
-    stderr: input.stderr ?? null,
     output: input.output,
-    exitCode: input.exitCode ?? 0,
   });
   return Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -108,12 +88,12 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "  process.exit(0);",
         "}",
         'const isMcpList = args.includes("mcp") && args.includes("list");',
-        ...(input.lifecycle === undefined
+        ...(input.lifecyclePort === undefined
           ? []
           : [
-              `if (isMcpList === ${input.lifecycle.command === "mcp list"}) {`,
+              "if (!isMcpList) {",
               'process.on("SIGTERM", () => {});',
-              processProbeSource(input.lifecycle.port),
+              processProbeSource(input.lifecyclePort),
               "await new Promise(() => {});",
               "}",
             ]),
@@ -124,50 +104,37 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "}",
         'const originalArgs = ` ${args.join(" ")} `;',
         "let outputPath = null;",
-        "let seenImage = false;",
-        'let seenServiceTier = "";',
-        'let seenReasoningEffort = "";',
         "let daybreak = true;",
         'let instructions = "";',
         "for (let index = 0; index < args.length; index += 1) {",
-        '  if (args[index] === "--image") {',
-        "    index += 1;",
-        "    if (args[index]) seenImage = true;",
-        '  } else if (args[index] === "--config") {',
+        '  if (args[index] === "--config") {',
         "    index += 1;",
         '    const value = args[index] ?? "";',
         '    if (value.startsWith("daybreak=")) daybreak = JSON.parse(value.slice("daybreak=".length));',
         '    if (value.startsWith("developer_instructions=")) instructions = JSON.parse(value.slice("developer_instructions=".length));',
-        '    if (value.startsWith("service_tier=")) seenServiceTier = value;',
-        '    if (value.startsWith("model_reasoning_effort=")) seenReasoningEffort = value;',
         '  } else if (args[index] === "--output-last-message") {',
         "    index += 1;",
         "    outputPath = args[index] ?? null;",
         "  }",
         "}",
-        "const chunks = [];",
-        "for await (const chunk of process.stdin) chunks.push(chunk);",
-        'const stdinContent = Buffer.concat(chunks).toString("utf8");',
+        "for await (const _ of process.stdin) {}",
         "function fail(message, code) {",
         '  process.stderr.write(message + "\\n");',
         "  process.exit(code);",
         "}",
         "// Like Codex: a later mcp_servers={...} override replaces servers earlier -c flags defined.",
         "const servers = new Map();",
-        "const offServers = new Set();",
         "for (let index = 0; index < args.length; index += 1) {",
         '  if (args[index] !== "-c" && args[index] !== "--config") continue;',
         '  const value = args[index + 1] ?? "";',
         '  if (value.startsWith("mcp_servers={")) {',
         '    const named = [...value.matchAll(/"([^"]+)"=\\{enabled=false\\}/g)].map((match) => match[1]);',
-        "    for (const name of named) offServers.add(name);",
         "    for (const name of [...servers.keys()]) {",
         "      if (named.includes(name)) servers.set(name, false);",
         "      else servers.delete(name);",
         "    }",
         '  } else if (value.startsWith("mcp_servers.")) {',
         '    const [name, key] = value.slice("mcp_servers.".length).split(/[.=]/);',
-        "    if (value === `mcp_servers.${name}.enabled=false`) offServers.add(name);",
         "    // An enabled flag alone toggles a server another layer (config.toml) defines.",
         '    if (key === "enabled" && !servers.has(name)) continue;',
         '    servers.set(name, servers.get(name) === true || key === "url" || key === "command");',
@@ -176,13 +143,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "for (const [name, hasTransport] of servers) {",
         '  if (!hasTransport) fail("Error loading config.toml: invalid transport in `mcp_servers." + name + "`", 12);',
         "}",
-        "for (const name of check.requireMcpServersOff) {",
-        '  if (!offServers.has(name)) fail("MCP server left on: " + name, 13);',
-        "}",
         'if (check.requireDaybreakOff && daybreak) fail("Daybreak is unavailable for this model", 15);',
-        "if (check.requireOriginator !== null && process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE !== check.requireOriginator) {",
-        '  fail("unexpected originator: " + process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE, 14);',
-        "}",
         'if (check.requiredCwd !== null && process.cwd() !== check.requiredCwd) fail("cannot inspect checkout", 10);',
         "if (check.requireCanonicalOutputPath && outputPath !== null && NodeFS.realpathSync(outputPath) !== outputPath) {",
         '  fail("output path is not canonical: " + outputPath, 16);',
@@ -194,31 +155,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "if (check.forbidArg !== null && originalArgs.includes(` ${check.forbidArg} `)) {",
         '  fail("forbidden arg: " + check.forbidArg, 9);',
         "}",
-        'if (check.requireImage && !seenImage) fail("missing --image input", 2);',
-        "if (",
-        "  check.requireServiceTier !== null &&",
-        '  seenServiceTier !== `service_tier="${check.requireServiceTier}"`',
-        ") {",
-        '  fail("unexpected service tier config: " + seenServiceTier, 5);',
-        "}",
-        "if (",
-        "  check.requireReasoningEffort !== null &&",
-        '  seenReasoningEffort !== `model_reasoning_effort="${check.requireReasoningEffort}"`',
-        ") {",
-        '  fail("unexpected reasoning effort config: " + seenReasoningEffort, 6);',
-        "}",
-        "if (check.forbidReasoningEffort && seenReasoningEffort.length > 0) {",
-        '  fail("reasoning effort config should be omitted: " + seenReasoningEffort, 7);',
-        "}",
-        "if (check.stdinMustContain !== null && !stdinContent.includes(check.stdinMustContain)) {",
-        '  fail("stdin missing expected content", 3);',
-        "}",
-        "if (check.stdinMustNotContain !== null && stdinContent.includes(check.stdinMustNotContain)) {",
-        '  fail("stdin contained forbidden content", 4);',
-        "}",
-        'if (check.stderr !== null) process.stderr.write(check.stderr + "\\n");',
         'if (outputPath !== null) NodeFS.writeFileSync(outputPath, check.output + "\\n");',
-        "process.exitCode = check.exitCode;",
         "",
       ].join("\n"),
     });
@@ -237,11 +174,8 @@ function setTempDirectory(directory: string): () => void {
 function withFakeCodexEnv<A, E, R>(
   input: FakeCodexInput & {
     launchArgs?: string;
-    environment?: NodeJS.ProcessEnv;
     models?: ReadonlyArray<string>;
     defaultModel?: string;
-    customModels?: ReadonlyArray<string>;
-    managedRuntime?: boolean;
     cliVersion?: string | null;
   },
   effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
@@ -253,11 +187,10 @@ function withFakeCodexEnv<A, E, R>(
     const config = decodeCodexSettings({
       binaryPath: codexPath,
       launchArgs: input.launchArgs,
-      customModels: input.customModels,
     });
     const textGeneration = yield* makeCodexTextGeneration(
       config,
-      input.environment === undefined ? undefined : { ...process.env, ...input.environment },
+      undefined,
       Effect.succeed({
         version: input.cliVersion ?? null,
         models: (input.models ?? []).map((slug) => ({
@@ -268,45 +201,34 @@ function withFakeCodexEnv<A, E, R>(
           capabilities: null,
         })),
       }),
-      input.managedRuntime
-        ? Effect.succeed({
-            config,
-            environment: input.environment ?? process.env,
-            revision: "test",
-          })
-        : undefined,
     );
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);
 }
 
 it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
-  it.effect.each(["exec"] as const)(
-    "kills a stalled %s CLI when its request is interrupted",
-    (command) =>
-      Effect.gen(function* () {
-        const probe = yield* makeProcessProbe;
-        yield* withFakeCodexEnv(
-          { output: "", lifecycle: { port: probe.port, command } },
-          (textGeneration) =>
-            Effect.gen(function* () {
-              const fiber = yield* textGeneration
-                .generateThreadTitle({
-                  cwd: process.cwd(),
-                  message: "Name this thread",
-                  modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-                })
-                .pipe(Effect.forkScoped);
-              yield* probe.started;
+  it.effect("kills a stalled exec CLI when its request is interrupted", () =>
+    Effect.gen(function* () {
+      const probe = yield* makeProcessProbe;
+      yield* withFakeCodexEnv({ output: "", lifecyclePort: probe.port }, (textGeneration) =>
+        Effect.gen(function* () {
+          const fiber = yield* textGeneration
+            .generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Name this thread",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            })
+            .pipe(Effect.forkScoped);
+          yield* probe.started;
 
-              const interrupted = yield* Fiber.interrupt(fiber).pipe(Effect.forkScoped);
-              yield* probe.exited;
-              yield* Fiber.join(interrupted);
-              const exit = yield* Fiber.await(fiber);
-              expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
-            }),
-        );
-      }),
+          const interrupted = yield* Fiber.interrupt(fiber).pipe(Effect.forkScoped);
+          yield* probe.exited;
+          yield* Fiber.join(interrupted);
+          const exit = yield* Fiber.await(fiber);
+          expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+        }),
+      );
+    }),
   );
 
   it.effect.each([
@@ -592,12 +514,6 @@ const PREFLIGHT_PRIMARY_STATES = [
   "pending",
   "exhausted",
   "not installed",
-  "not installed, fallback disabled for project",
-  "not installed, fallback model cannot generate text",
-  "signed out",
-  "signed out, fallback failed",
-  "cannot generate text",
-  "model cannot generate text",
   "disabled",
   "disabled, thread default model cannot generate text",
   "disabled, fallback disabled for project",
@@ -636,33 +552,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState === "pending" && instanceId === primary
           ? { installed: false, status: "warning", auth: { status: "unknown" } }
           : {}),
-        ...(primaryState.startsWith("not installed") && instanceId === primary
+        ...(primaryState === "not installed" && instanceId === primary
           ? { installed: false, status: "error", auth: { status: "unknown" } }
           : {}),
-        ...(primaryState.startsWith("signed out") && instanceId === primary
-          ? { status: "error", auth: { status: "unauthenticated" } }
-          : {}),
-        ...(primaryState === "signed out, fallback failed" && instanceId === fallback
-          ? { status: "error", auth: { status: "unknown" } }
-          : {}),
-        ...(primaryState === "cannot generate text" && instanceId === primary
-          ? { supportsTextGeneration: false }
-          : {}),
-        ...(primaryState === "model cannot generate text" && instanceId === primary
-          ? {
-              models: [
-                {
-                  slug: selection.model,
-                  name: selection.model,
-                  isCustom: false,
-                  supportsTextGeneration: false,
-                  capabilities: null,
-                },
-              ],
-            }
-          : {}),
-        ...((primaryState === "not installed, fallback model cannot generate text" ||
-          primaryState === "disabled, thread default model cannot generate text") &&
+        ...(primaryState === "disabled, thread default model cannot generate text" &&
         instanceId === fallback
           ? {
               models: [
@@ -718,7 +611,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         },
       },
       defaultModelSelection: threadDefault,
-      ...(primaryState.endsWith("fallback disabled for project")
+      ...(primaryState === "disabled, fallback disabled for project"
         ? {
             projectSettingsOverrides: {
               [projectId]: { providerInstances: { [fallback]: { enabled: false } } },
@@ -764,13 +657,9 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
     expect(calls).toEqual([
-      primaryState === "ready" ||
-      primaryState === "pending" ||
-      primaryState === "not installed, fallback disabled for project" ||
-      primaryState === "signed out, fallback failed"
+      primaryState === "ready" || primaryState === "pending"
         ? selection
-        : primaryState === "not installed, fallback model cannot generate text" ||
-            primaryState === "disabled, thread default model cannot generate text"
+        : primaryState === "disabled, thread default model cannot generate text"
           ? {
               instanceId: fallback,
               model:

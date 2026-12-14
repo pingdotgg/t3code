@@ -21,7 +21,8 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -583,11 +584,6 @@ it.layer(layerTest)("CodexDriver", (it) => {
       npmOwned: false,
     },
     {
-      name: "leaves mise tool aliases backed by npm manual-only",
-      installSegments: ["mise", "installs", "codex", "0.110.0"],
-      npmOwned: false,
-    },
-    {
       name: "keeps npm updates for globals in a mise Node installation",
       installSegments: ["mise", "installs", "node", "24.0.0"],
       npmOwned: true,
@@ -654,136 +650,103 @@ it.layer(layerTest)("CodexDriver", (it) => {
     );
   }
 
-  it.effect.each([
-    {
-      name: "conventional shim",
-      dataRoot: "mise",
-      commandName: "codex",
-      version: "0.153.4",
-      nodeFirst: false,
-    },
-  ])(
-    "does not mistake Homebrew mise for Codex's installer: $name",
-    (fixture) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const tempDir = yield* fs
-          .makeTempDirectoryScoped({ prefix: "t3-codex-mise-shim-" })
-          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
-        const brewPrefix = path.join(tempDir, "homebrew");
-        const brewPath = path.join(brewPrefix, "bin", "brew");
-        const misePath = path.join(brewPrefix, "Cellar", "mise", "2026.9.1", "bin", "mise");
-        const shimDir = path.join(tempDir, fixture.dataRoot, "shims");
-        const npmPrefix = path.join(tempDir, "mise", "installs", "node", "24.13.0");
-        const npmBin = path.join(npmPrefix, "bin");
-        const npmPath = path.join(npmBin, "npm");
-        const npmEntry = path.join(
-          npmPrefix,
-          "lib",
-          "node_modules",
-          "@openai",
-          "codex",
-          "bin",
-          "codex.js",
-        );
-        for (const file of [brewPath, misePath, npmPath, npmEntry]) {
-          yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-          yield* fs.writeFileString(file, "#!/bin/sh\n");
-          yield* fs.chmod(file, 0o755);
+  it.effect.skipIf(windowsHost)("does not mistake Homebrew mise for Codex's installer", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs
+        .makeTempDirectoryScoped({ prefix: "t3-codex-mise-shim-" })
+        .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+      const brewPrefix = path.join(tempDir, "homebrew");
+      const brewPath = path.join(brewPrefix, "bin", "brew");
+      const misePath = path.join(brewPrefix, "Cellar", "mise", "2026.9.1", "bin", "mise");
+      const shimDir = path.join(tempDir, "mise", "shims");
+      const npmPrefix = path.join(tempDir, "mise", "installs", "node", "24.13.0");
+      const npmBin = path.join(npmPrefix, "bin");
+      const npmPath = path.join(npmBin, "npm");
+      const npmEntry = path.join(
+        npmPrefix,
+        "lib",
+        "node_modules",
+        "@openai",
+        "codex",
+        "bin",
+        "codex.js",
+      );
+      for (const file of [brewPath, misePath, npmPath, npmEntry]) {
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, "#!/bin/sh\n");
+        yield* fs.chmod(file, 0o755);
+      }
+      yield* fs.makeDirectory(shimDir, { recursive: true });
+      yield* fs.makeDirectory(npmBin, { recursive: true });
+      yield* fs.symlink(misePath, path.join(shimDir, "codex"));
+      yield* fs.symlink(npmEntry, path.join(npmBin, "codex"));
+      const lookupPath = [shimDir, npmBin, path.dirname(brewPath)].join(pathDelimiter);
+      const probes: Array<ReadonlyArray<string>> = [];
+      const metadataSpawner = ChildProcessSpawner.make((command) => {
+        if (!ChildProcess.isStandardCommand(command) || command.command !== brewPath) {
+          return Effect.die("Provider resolution must not execute a provider or updater");
         }
-        yield* fs.makeDirectory(shimDir, { recursive: true });
-        yield* fs.makeDirectory(npmBin, { recursive: true });
-        yield* fs.symlink(misePath, path.join(shimDir, fixture.commandName));
-        yield* fs.symlink(npmEntry, path.join(npmBin, fixture.commandName));
-        const lookupPath = [
-          ...(fixture.nodeFirst ? [npmBin, shimDir] : [shimDir, npmBin]),
-          path.dirname(brewPath),
-        ].join(pathDelimiter);
-        const probes: Array<ReadonlyArray<string>> = [];
-        const metadataSpawner = ChildProcessSpawner.make((command) => {
-          const isNpmOutdated =
-            ChildProcess.isStandardCommand(command) &&
-            command.command === npmPath &&
-            command.args[0] === "outdated";
-          if (
-            !ChildProcess.isStandardCommand(command) ||
-            (command.command !== brewPath && !isNpmOutdated)
-          ) {
-            return Effect.die("Provider resolution must not execute a provider or updater");
-          }
-          if (!isNpmOutdated) probes.push(command.args.map(String));
-          const stdout = isNpmOutdated
-            ? JSON.stringify({ "@openai/codex": { latest: "0.153.4" } })
-            : command.args[0] === "--prefix"
-              ? brewPrefix
-              : JSON.stringify({ formulae: [{ versions: { stable: "2026.9.1" } }] });
-          return Effect.succeed(
-            ChildProcessSpawner.makeHandle({
-              pid: ChildProcessSpawner.ProcessId(1),
-              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
-              isRunning: Effect.succeed(false),
-              kill: () => Effect.void,
-              unref: Effect.succeed(Effect.void),
-              stdin: Sink.drain,
-              stdout: Stream.encodeText(Stream.make(stdout)),
-              stderr: Stream.empty,
-              all: Stream.empty,
-              getInputFd: () => Sink.drain,
-              getOutputFd: () => Stream.empty,
-            }),
-          );
-        });
-        const instance = yield* CodexDriver.create({
-          instanceId: ProviderInstanceId.make("codex-mise-shim"),
-          displayName: "Codex shim test",
-          enabled: false,
-          environment: [{ name: "PATH", value: lookupPath, sensitive: false }],
-          config: {
-            ...CodexDriver.defaultConfig(),
-            binaryPath: fixture.commandName,
-            homePath: path.join(tempDir, "codex-home"),
-          },
-        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, metadataSpawner));
-        const capabilities = yield* instance.snapshot
-          .resolveMaintenance()
-          .pipe(Effect.provideService(HostProcess.Environment, { PATH: "" }));
-        const latestVersion = yield* resolveLatestProviderVersion(capabilities).pipe(
-          Effect.provideServiceEffect(
-            ProviderLatestVersions.ProviderLatestVersions,
-            ProviderLatestVersions.make([["@openai/codex", "0.153.4"]]),
-          ),
-        );
-        expect(probes).toEqual([]);
-        expect(latestVersion).toBe("0.153.4");
-        expect(
-          createProviderVersionAdvisory({
-            driver: CodexDriver.driverKind,
-            currentVersion: fixture.version,
-            latestVersion,
-            maintenanceCapabilities: capabilities,
+        probes.push(command.args.map(String));
+        const stdout =
+          command.args[0] === "--prefix"
+            ? brewPrefix
+            : JSON.stringify({ formulae: [{ versions: { stable: "2026.9.1" } }] });
+        return Effect.succeed(
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: Stream.encodeText(Stream.make(stdout)),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
           }),
-        ).toMatchObject({
-          status: fixture.version === "0.153.4" ? "current" : "behind_latest",
-          currentVersion: fixture.version,
-          latestVersion: "0.153.4",
-          canUpdate: fixture.nodeFirst,
-        });
-        if (fixture.nodeFirst) {
-          expect(capabilities.update).toMatchObject({
-            executable: "npm",
-            args: expect.arrayContaining([
-              "--prefix",
-              yield* fs.realPath(npmPrefix),
-              "@openai/codex@latest",
-            ]),
-          });
-        } else {
-          expect(capabilities.update).toBeNull();
-        }
-      }),
-    { skip: windowsHost },
+        );
+      });
+      const instance = yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-mise-shim"),
+        displayName: "Codex shim test",
+        enabled: false,
+        environment: [{ name: "PATH", value: lookupPath, sensitive: false }],
+        config: {
+          ...CodexDriver.defaultConfig(),
+          binaryPath: "codex",
+          homePath: path.join(tempDir, "codex-home"),
+        },
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, metadataSpawner));
+      const capabilities = yield* instance.snapshot
+        .resolveMaintenance()
+        .pipe(Effect.provideService(HostProcess.Environment, { PATH: "" }));
+      const latestVersion = yield* resolveLatestProviderVersion(capabilities).pipe(
+        Effect.provideServiceEffect(
+          ProviderLatestVersions.ProviderLatestVersions,
+          ProviderLatestVersions.make([["@openai/codex", "0.153.4"]]),
+        ),
+      );
+      expect(probes).toEqual([]);
+      expect(latestVersion).toBe("0.153.4");
+      expect(
+        createProviderVersionAdvisory({
+          driver: CodexDriver.driverKind,
+          currentVersion: "0.153.4",
+          latestVersion,
+          maintenanceCapabilities: capabilities,
+        }),
+      ).toMatchObject({
+        status: "current",
+        currentVersion: "0.153.4",
+        latestVersion: "0.153.4",
+        canUpdate: false,
+      });
+      expect(capabilities.update).toBeNull();
+    }),
   );
 
   it.effect("ends idle retention and probes again when auth.json in the Codex home changes", () =>

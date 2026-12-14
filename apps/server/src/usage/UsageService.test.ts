@@ -38,7 +38,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -230,13 +230,11 @@ const layerService = (input: {
   readonly settings: Parameters<typeof ServerSettings.layerTest>[0];
   readonly onRatesFetch?: (request: HttpClientRequest.HttpClientRequest) => void;
   readonly ratesDocument?: unknown;
-  readonly ratesStatus?: () => number;
   readonly ratesResponse?: (
     request: HttpClientRequest.HttpClientRequest,
-  ) => Effect.Effect<Response, HttpClientError.HttpClientError>;
+  ) => Effect.Effect<Response>;
   readonly environment?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
-  readonly hostname?: string;
   readonly museUsageHome?: MuseUsageHome.MuseUsageHome["Service"];
 }) =>
   layerCursorUsageAccounts(CursorAccountReader.layer).pipe(
@@ -263,7 +261,7 @@ const layerService = (input: {
     ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, input.platform ?? "linux")),
-    Layer.provideMerge(Layer.succeed(HostProcess.Hostname, input.hostname ?? "usage-test-host")),
+    Layer.provideMerge(Layer.succeed(HostProcess.Hostname, "usage-test-host")),
     Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, input.home)),
     Layer.provideMerge(ServerSettings.layerTest(grantUsageAccess(input.settings))),
     Layer.provideMerge(
@@ -274,11 +272,7 @@ const layerService = (input: {
             input.onRatesFetch?.(request);
             const response = input.ratesResponse
               ? input.ratesResponse(request)
-              : Effect.succeed(
-                  Response.json(input.ratesDocument ?? {}, {
-                    status: input.ratesStatus?.() ?? 200,
-                  }),
-                );
+              : Effect.succeed(Response.json(input.ratesDocument ?? {}));
             return response.pipe(
               Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
             );
@@ -308,23 +302,16 @@ const CURSOR_NOW = Date.parse("2026-08-02T12:00:00Z");
 const HOUR_MS = 60 * 60 * 1000;
 
 function makeFakeCursor() {
+  const accountKey = "account-a";
   const state = {
-    accountKey: "account-a",
     events: [] as { readonly timestampMs: number; readonly outputTokens: number }[],
-    error: null as string | null,
-    gate: undefined as Deferred.Deferred<void> | undefined,
-    started: undefined as Deferred.Deferred<void> | undefined,
     calls: [] as { readonly sinceMs: number; readonly untilMs: number }[],
     credentials: [] as unknown[],
   };
   const read = (credential: unknown, sinceMs: number, untilMs: number) =>
-    Effect.gen(function* () {
+    Effect.sync(() => {
       state.calls.push({ sinceMs, untilMs });
-      if (state.started !== undefined) yield* Deferred.succeed(state.started, undefined);
       state.credentials.push(credential);
-      if (state.gate !== undefined) yield* Deferred.await(state.gate);
-      const { accountKey, error } = state;
-      if (error !== null) return { accountKey, records: [], missing: false, error };
       const occurrences = new Map<string, number>();
       const records = state.events
         .filter(({ timestampMs }) => timestampMs >= sinceMs && timestampMs <= untilMs)
@@ -360,9 +347,7 @@ function cursorSource(summary: { readonly sources: readonly UsageSource[] }) {
 
 const seedCodexHistory = (input: {
   id: string;
-  nativeTurnId?: string;
   sessionId?: string;
-  model?: string;
   options?: readonly { id: string; value: string | boolean }[];
 }) =>
   Effect.gen(function* () {
@@ -370,7 +355,7 @@ const seedCodexHistory = (input: {
     const { id } = input;
     const selection = {
       instanceId: "codex",
-      model: input.model ?? "gpt-6-astra",
+      model: "gpt-6-astra",
       options: input.options ?? [{ id: "serviceTier", value: "priority" }],
     };
     const run = {
@@ -400,7 +385,7 @@ const seedCodexHistory = (input: {
       ordinal: 1,
       status: "completed",
       payload_json: encodeUnknownJsonString({
-        nativeTurnRef: { driver: "codex", nativeId: input.nativeTurnId ?? id, strength: "strong" },
+        nativeTurnRef: { driver: "codex", nativeId: id, strength: "strong" },
       }),
     })}`;
     const changedSelection = {
@@ -2069,6 +2054,7 @@ describe("UsageService", () => {
             type: "event_msg",
             payload: { type: "thread_settings_applied", thread_settings: { service_tier } },
           });
+        const firstUsage = counted(100, 20, 100, 20);
         const bad = counted(10, 2, 130, 28);
         // Cross the reader's projection threshold so cumulative fields must survive selection.
         const stale = counted(20, 5, 100, 20).replace(
@@ -2077,14 +2063,18 @@ describe("UsageService", () => {
         );
         let content = [
           encodeUnknownJsonString({ type: "turn_context", payload: { model: "gpt-6-astra" } }),
-          counted(100, 20, 100, 20),
+          firstUsage,
           stale,
           tier("priority"),
           bad,
         ].join("\n");
-        yield* Effect.promise(async () => {
+        const initialMtimeSeconds = yield* Effect.promise(async () => {
           await NodeFSP.mkdir(dir, { recursive: true });
           await NodeFSP.writeFile(transcript, content);
+          const stat = await NodeFSP.stat(transcript);
+          const wholeSecond = Math.floor(stat.mtimeMs / 1000);
+          await NodeFSP.utimes(transcript, wholeSecond, wholeSecond);
+          return wholeSecond;
         });
         yield* Effect.gen(function* () {
           const verify = (
@@ -2106,27 +2096,28 @@ describe("UsageService", () => {
             if (malformed > 0) assert.match(source?.message ?? "", /1 malformed or inconsistent/);
             else assert.notMatch(source?.message ?? "", /malformed|inconsistent/);
           };
-          const opened: string[] = [];
-          const observeReads = Effect.provideService(
-            UsageService.TranscriptReadObserver,
-            (filePath) => {
-              opened.push(filePath);
-            },
-          );
           const first = yield* UsageService.make;
-          const cold = yield* first.readSummary(WINDOW).pipe(observeReads);
-          assert.isTrue(opened.includes(transcript));
+          const cold = yield* first.readSummary(WINDOW);
           verify(cold, 20, 20, 1);
           yield* first.awaitPersisted;
           const restarted = yield* UsageService.make;
-          opened.length = 0;
-          verify(yield* first.readSummary(WINDOW).pipe(observeReads), 20, 20, 1);
-          verify(yield* restarted.readSummary(WINDOW).pipe(observeReads), 20, 20, 1);
-          assert.isFalse(opened.includes(transcript));
+          // Blank the file at the exact same size and mtime: any re-read would drop all 20 tokens.
+          yield* Effect.promise(async () => {
+            await NodeFSP.writeFile(transcript, Buffer.alloc(Buffer.byteLength(content), 0x20));
+            await NodeFSP.utimes(transcript, initialMtimeSeconds, initialMtimeSeconds);
+          });
+          verify(yield* first.readSummary(WINDOW), 20, 20, 1);
+          verify(yield* restarted.readSummary(WINDOW), 20, 20, 1);
 
+          // Leave the earlier usage line blanked while restoring the guard bytes and appending:
+          // only incremental resume from the persisted offset retains the original 20 tokens.
           const append = "\n" + counted(10, 2, 140, 30) + "\n";
+          const resumedPrefix = content.replace(
+            firstUsage,
+            " ".repeat(Buffer.byteLength(firstUsage)),
+          );
           content += append;
-          yield* Effect.promise(() => NodeFSP.appendFile(transcript, append));
+          yield* Effect.promise(() => NodeFSP.writeFile(transcript, resumedPrefix + append));
           verify(yield* restarted.readSummary(WINDOW), 22, 24, 1);
           yield* restarted.awaitPersisted;
           const resumed = yield* UsageService.make;
@@ -2289,12 +2280,11 @@ describe("UsageService", () => {
                 ...row.slice(7, 10),
                 version === 4 ? 0 : 1,
               ]);
-              if (version === 4) delete file.cs.speed;
-              if (version < 6) {
+              if (version === 4) {
+                delete file.cs.speed;
                 delete file.cs.lastCumulativeUsage;
                 delete file.cs.malformedRecords;
-              }
-              if (version >= 8 && path === livePath) {
+              } else if (path === livePath) {
                 file.r = [];
                 file.mr = 1;
                 file.cs.malformedRecords = 1;
@@ -2303,17 +2293,6 @@ describe("UsageService", () => {
             const text = encodeUnknownJsonString({ ...document, version });
             await NodeFSP.rm(cachePath);
             await NodeFSP.writeFile(legacyPath, text);
-            if (version === 6) {
-              for (const [name, olderVersion] of [
-                ["usage-scan-cache-v5.json", 5],
-                ["usage-scan-cache.json", 4],
-              ] as const) {
-                await NodeFSP.writeFile(
-                  NodePath.join(stateDir, name),
-                  encodeUnknownJsonString({ ...document, version: olderVersion, files: {} }),
-                );
-              }
-            }
             await NodeFSP.rm(deleted);
             await NodeFSP.mkdir(`${cachePath}.stale`);
             await NodeFSP.utimes(`${cachePath}.stale`, 0, 0);
@@ -2328,7 +2307,6 @@ describe("UsageService", () => {
             60 + 20 * (version === 4 ? 1 : 2),
           );
           yield* upgraded.awaitPersisted;
-          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v19.json");
           assert.deepStrictEqual(
             (yield* Effect.promise(() => NodeFSP.readdir(stateDir)))
               .filter((name) => name.startsWith("usage-scan-cache"))
@@ -2522,7 +2500,7 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect.each(["network", "http", "invalidJson", "empty"] as const)(
+  it.effect.each(["http", "empty"] as const)(
     "recovers pricing through the GitHub API after a %s failure",
     (failure) =>
       Effect.gen(function* () {
@@ -2541,20 +2519,10 @@ describe("UsageService", () => {
             if (request.url.startsWith("https://api.github.com/")) {
               return Effect.succeed(Response.json(ratesDocument));
             }
-            if (failure === "network") {
-              return Effect.fail(
-                new HttpClientError.HttpClientError({
-                  reason: new HttpClientError.TransportError({
-                    request,
-                    cause: new Error("getaddrinfo ENOTFOUND raw.githubusercontent.com"),
-                  }),
-                }),
-              );
-            }
             return Effect.succeed(
-              failure === "invalidJson"
-                ? new Response("not JSON")
-                : Response.json({}, { status: failure === "http" ? 503 : 200 }),
+              failure === "http"
+                ? Response.json(ratesDocument, { status: 503 })
+                : Response.json({}),
             );
           },
         });

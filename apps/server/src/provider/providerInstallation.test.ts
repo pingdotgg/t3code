@@ -61,7 +61,6 @@ function instance(kind = driver, id = instanceId): ProviderInstance {
 const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function* (
   input: {
     instance?: ProviderInstance;
-    others?: ReadonlyArray<ProviderInstance>;
     settings?: Parameters<typeof ServerSettings.layerTest>[0];
     /** The states an install passes through, whoever started it. */
     installStates?: ReadonlyArray<ProviderInstallState>;
@@ -80,8 +79,6 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
   const observed = yield* Deferred.make<void>();
   let protectedPaths: ReadonlyArray<string> = [];
   const configured = input.instance ?? instance();
-  const all = [configured, ...(input.others ?? [])];
-  const refreshedInstances: ProviderInstanceId[] = [];
   const dependencies = Layer.mergeAll(
     ServerSettings.layerTest(input.settings),
     Layer.effect(
@@ -89,8 +86,9 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
       Effect.gen(function* () {
         const changes = yield* PubSub.unbounded<void>();
         return ProviderInstanceRegistry.ProviderInstanceRegistry.of({
-          getInstance: (id) => Effect.succeed(all.find((entry) => entry.instanceId === id)),
-          listInstances: Effect.succeed(all),
+          getInstance: (id) =>
+            Effect.succeed(id === configured.instanceId ? configured : undefined),
+          listInstances: Effect.succeed([configured]),
           listUnavailable: Effect.succeed([]),
           streamChanges: Stream.fromPubSub(changes),
           subscribeChanges: PubSub.subscribe(changes),
@@ -103,10 +101,9 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
         const registry = yield* ProviderRegistry.ProviderRegistry;
         return ProviderRegistry.ProviderRegistry.of({
           ...registry,
-          refreshInstance: (id) =>
+          refreshInstance: () =>
             Effect.sync(() => {
               calls.push("refresh");
-              refreshedInstances.push(id);
               return [];
             }),
         });
@@ -155,19 +152,11 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
           calls.push("codex-start");
           return { ...state, driver: ProviderDriverKind.make("codex") };
         }),
-        cancel: () =>
-          Effect.sync(() => {
-            calls.push("codex-cancel");
-            return { ...state, driver: ProviderDriverKind.make("codex") };
-          }),
+        cancel: () => Effect.die("unused"),
         state: Effect.succeed({ ...state, driver: ProviderDriverKind.make("codex") }),
         changes: Stream.succeed({ ...state, driver: ProviderDriverKind.make("codex") }),
         checkForUpdate: Effect.void,
-        remove: (paths) =>
-          Effect.sync(() => {
-            protectedPaths = paths ?? [];
-            calls.push("codex-remove");
-          }),
+        remove: () => Effect.die("unused"),
       }),
     ),
     Layer.succeed(
@@ -225,7 +214,6 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
     calls,
     vendorStarts,
     observed,
-    refreshedInstances,
     protectedPaths: () => protectedPaths,
   };
 });
@@ -239,12 +227,12 @@ const installed = (operationId: string, phase: ProviderInstallState["phase"]) =>
 
 describe("provider installation routing", () => {
   it.effect.each([
-    { phase: "succeeded", enabled: true, checkFails: false, expectedChecks: 1 },
-    { phase: "succeeded", enabled: true, checkFails: true, expectedChecks: 1 },
-    { phase: "cancelled", enabled: true, checkFails: false, expectedChecks: 0 },
+    { phase: "succeeded", checkFails: false, expectedChecks: 1 },
+    { phase: "succeeded", checkFails: true, expectedChecks: 1 },
+    { phase: "cancelled", checkFails: false, expectedChecks: 0 },
   ] as const)(
-    "checks account access once after an installation is $phase, enabled=$enabled, checkFails=$checkFails",
-    ({ phase, enabled, checkFails, expectedChecks }) =>
+    "checks account access once after an installation is $phase, checkFails=$checkFails",
+    ({ phase, checkFails, expectedChecks }) =>
       Effect.gen(function* () {
         let checks = 0;
         // No client starts this install: the provider update flow runs the installer itself.
@@ -255,7 +243,7 @@ describe("provider installation routing", () => {
             { ...installed("install-1", phase), version: "1.5.8" },
           ],
           instance: Object.assign(instance(), {
-            enabled,
+            enabled: true,
             refreshModels: () =>
               Effect.sync(() => {
                 checks++;

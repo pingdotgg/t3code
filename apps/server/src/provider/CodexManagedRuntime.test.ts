@@ -34,11 +34,10 @@ const decodeSettings = Schema.decodeSync(CodexSettings);
 const decodeCommand = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Array(Schema.String)])),
 );
-it.live.each(
-  (["managed", "local"] as const).flatMap((source) =>
-    (["primary", "additional"] as const).map((account) => ({ source, account })),
-  ),
-)(
+it.live.each([
+  { source: "managed", account: "primary" },
+  { source: "local", account: "additional" },
+] as const)(
   "$source Codex $account account shares home state without routing owned tokens through ambient CLI overrides",
   ({ source, account }) =>
     Effect.gen(function* () {

@@ -22,9 +22,7 @@ const hostPath = process.env.PATH;
 
 const decodeClaudeSettings = Schema.decodeEffect(ClaudeSettings);
 
-function makeMachineSnapshot(
-  overrides: Partial<Pick<ServerProvider, "skills" | "slashCommands">> = {},
-): ServerProvider {
+function makeMachineSnapshot(slashCommands: ServerProvider["slashCommands"] = []): ServerProvider {
   return {
     instanceId: ProviderInstanceId.make("claudeAgent"),
     driver: ProviderDriverKind.make("claudeAgent"),
@@ -35,8 +33,8 @@ function makeMachineSnapshot(
     checkedAt: "1970-01-01T00:00:00.000Z",
     version: "2.1.80",
     models: [],
-    slashCommands: overrides.slashCommands ?? [],
-    skills: overrides.skills ?? [],
+    slashCommands,
+    skills: [],
   };
 }
 
@@ -129,9 +127,7 @@ it.effect("keeps the machine's slash commands while a workspace probe fails", ()
     );
     const snapshot = yield* probeClaudeWorkspaceSnapshot(
       yield* decodeClaudeSettings({ binaryPath }),
-      makeMachineSnapshot({
-        slashCommands: [{ name: "compact" }, { name: "code-review" }],
-      }),
+      makeMachineSnapshot([{ name: "compact" }, { name: "code-review" }]),
       workspace,
       { PATH: hostPath, HOME: workspace },
     );
