@@ -280,7 +280,7 @@ function splitSingleSelectAttachmentAnswer(
 /**
  * agy's ask_question sends each question as choice `qN` with an "Other" text field `qN_other`,
  * 1-based string option indices (`"1"`, `"2"`, ...), the question in the field's title, keys in
- * lexical order (q1, q10, q2), no `required` array, and a count in the message.
+ * lexical order (q1, q10, q2), and a count in the message.
  */
 export const extractAntigravityElicitationForm: NonNullable<
   AcpAdapterV2Flavor["extractElicitationForm"]
@@ -328,9 +328,7 @@ export const extractAntigravityElicitationForm: NonNullable<
     const built = answerByLabel ? builtOptions[index] : undefined;
     if (built !== undefined) {
       labelToConstByQuestion.set(question.id, built.labelToConst);
-      // agy omits `required` and answers a blank submission with "User Skipped". Only this path
-      // sets it: on a field with `minItems`, clients read it as "checked options only".
-      question = { ...question, options: built.options, required: true };
+      question = { ...question, options: built.options };
     }
     if (!isAskQuestionField(field) || field.description?.trim() || !field.title.trim()) {
       return question;

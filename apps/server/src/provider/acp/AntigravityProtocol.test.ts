@@ -495,7 +495,7 @@ describe("Antigravity permissions and questions", () => {
       requestedSchema: { type: "object", properties },
     } as EffectAcpSchema.CreateElicitationRequest);
 
-  it("asks each ask_question question once, in numeric order, requires answers, and keeps typed text distinct from option indices", () => {
+  it("asks each ask_question question once, in numeric order, with readable labels and typed text to qN_other", () => {
     const form = askQuestion({
       q1: singleChoiceField,
       q1_other: otherField,
@@ -506,12 +506,11 @@ describe("Antigravity permissions and questions", () => {
     });
 
     expect(
-      form?.questions.map(({ id, header, question, allowCustomAnswer, required, options }) => ({
+      form?.questions.map(({ id, header, question, allowCustomAnswer, options }) => ({
         id,
         header,
         question,
         allowCustomAnswer,
-        required,
         options,
       })),
     ).toEqual([
@@ -519,7 +518,6 @@ describe("Antigravity permissions and questions", () => {
         id: "q1",
         header: "Question 1",
         question: singleChoiceField.title,
-        required: true,
         options: [
           { label: "staging", description: "staging" },
           { label: "production", description: "production" },
@@ -530,7 +528,6 @@ describe("Antigravity permissions and questions", () => {
         header: "Question 2",
         question: multiChoiceField.title,
         allowCustomAnswer: true,
-        required: true,
         options: [
           { label: "Type checking", description: "Type checking" },
           { label: "Unit tests", description: "Unit tests" },
@@ -541,7 +538,6 @@ describe("Antigravity permissions and questions", () => {
         id: "q10",
         header: "Question 3",
         question: "Ship it?",
-        required: true,
         options: [{ label: "Yes", description: "Yes" }],
       },
     ]);
@@ -551,7 +547,7 @@ describe("Antigravity permissions and questions", () => {
       action: "accept",
       content: { q1: "2", q2: ["1", "3"], q10: "1" },
     });
-    // Typed text that matches a 1-based option index ("2") routes to q1_other, not option #2.
+    // q10 is optional in agy's schema, and typed text ("2") routes to q1_other rather than option #2.
     expect(form?.respond({ q1: "2", q2: "Only integration checks" })).toEqual({
       action: "accept",
       content: { q1_other: "2", q2_other: "Only integration checks" },
@@ -588,35 +584,29 @@ describe("Antigravity permissions and questions", () => {
       action: "accept",
       content: { q1: "2" },
     });
-  });
 
-  it("leaves a question with a selection minimum answerable through Other", () => {
-    const form = askQuestion({
-      q1: { ...multiChoiceField, minItems: 2 },
-      q1_other: otherField,
-    });
-    // Clients read `required` with `minSelections` as "checked options only".
-    expect(form?.questions[0]).toMatchObject({ minSelections: 2 });
-    expect(form?.questions[0]?.required).not.toBe(true);
-    expect(form?.respond({ q1: "Purple" })).toEqual({
-      action: "accept",
-      content: { q1_other: "Purple" },
-    });
-  });
-
-  it("keeps option values when one ask_question field has no titled choices", () => {
-    const form = askQuestion({
+    // Mixed titled/enum forms and selection-limited choices keep the shared parser's value mapping.
+    const mixed = askQuestion({
       q1: singleChoiceField,
       q1_other: otherField,
       q2: { type: "string", title: "Region?", enum: ["eu", "us"] },
       q2_other: otherField,
     });
-    // The client answers with an option's value, falling back to its label.
-    const [production, us] = [form?.questions[0]?.options[1], form?.questions[1]?.options[1]];
+    const [production, us] = [mixed?.questions[0]?.options[1], mixed?.questions[1]?.options[1]];
     const pick = (option: typeof production) => option?.value ?? option?.label ?? "";
-    expect(form?.respond({ q1: pick(production), q2: pick(us) })).toEqual({
+    expect(mixed?.respond({ q1: pick(production), q2: pick(us) })).toEqual({
       action: "accept",
       content: { q1: "2", q2: "us" },
+    });
+
+    const limited = askQuestion({
+      q1: { ...multiChoiceField, minItems: 2 },
+      q1_other: otherField,
+    });
+    expect(limited?.questions[0]).toMatchObject({ minSelections: 2 });
+    expect(limited?.respond({ q1: "Purple" })).toEqual({
+      action: "accept",
+      content: { q1_other: "Purple" },
     });
   });
 });

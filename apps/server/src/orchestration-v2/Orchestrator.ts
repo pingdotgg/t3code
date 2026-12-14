@@ -250,7 +250,6 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
-const isTrimmedNonEmptyString = Schema.is(TrimmedNonEmptyString);
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
 );
@@ -267,24 +266,6 @@ function formatQuestionReplyText(
   const resolve = (entry: string) =>
     question.options.find((option) => option.value === entry)?.label ?? entry;
   return (typeof answer === "string" ? resolve(answer) : answer.map(resolve).join(", ")).trim();
-}
-
-/** Option values are opaque provider ids, so an offered one ("" included) answers its question. */
-function isOfferedQuestionAnswer(
-  question: {
-    readonly options: ReadonlyArray<{
-      readonly label: string;
-      readonly value?: string | undefined;
-    }>;
-  },
-  answer: unknown,
-): boolean {
-  const offered = new Set(question.options.map((option) => option.value ?? option.label));
-  const isValidEntry = (entry: unknown) =>
-    typeof entry === "string" && (offered.has(entry) || isTrimmedNonEmptyString(entry));
-  return typeof answer === "string"
-    ? offered.has(answer)
-    : Array.isArray(answer) && answer.length > 0 && answer.every(isValidEntry);
 }
 
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
@@ -13042,22 +13023,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         for (const question of approvalTurnItem.questions) {
           const answer = answers?.[question.id];
-          if (!isMessageQuestionAnswer(answer)) {
-            // The agent's own schema may not mark the question required (agy omits it), so the
-            // provider would accept a blank answer as skipped.
-            if (
-              question.required === true &&
-              !isOfferedQuestionAnswer(question, answer) &&
-              !command.attachmentsByQuestionId?.[question.id]?.length
-            ) {
-              return yield* new OrchestratorDispatchError({
-                commandId: command.commandId,
-                commandType: command.type,
-                cause: "Answer each question before sending.",
-              });
-            }
-            continue;
-          }
+          if (!isMessageQuestionAnswer(answer)) continue;
           replies.push(`${question.question}\n${formatQuestionReplyText(question, answer)}`);
         }
       }
