@@ -143,11 +143,13 @@ export const layer = Layer.effect(
           context.updated_at AS "updatedAt"
         FROM mcp_app_model_context AS context
         CROSS JOIN boundary
-        JOIN orchestration_v2_projection_turn_items AS item
+        LEFT JOIN orchestration_v2_projection_turn_items AS item
           ON item.turn_item_id = context.item_id
+        LEFT JOIN history_items AS packed ON packed.turn_item_id = context.item_id
         LEFT JOIN orchestration_v2_projection_runs AS run
-          ON run.run_id = item.run_id
+          ON run.run_id = coalesce(item.run_id, packed.run_id)
         WHERE context.thread_id = ${threadId}
+          AND (item.turn_item_id IS NOT NULL OR packed.turn_item_id IS NOT NULL)
           AND (
             run.status IS NULL
             OR run.status <> 'rolled_back'

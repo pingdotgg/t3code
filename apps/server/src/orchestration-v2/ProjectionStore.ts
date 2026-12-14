@@ -7021,6 +7021,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT 1 FROM pragma_foreign_key_check('history_nodes') LIMIT 1
         `;
         if (invalid.length) return yield* new HistoryBlockError({ reason: "identity" });
+        let itemBlock = 0;
+        for (;;) {
+          const [next] = yield* sql<{ block_id: number }>`
+            SELECT block_id FROM history_blocks WHERE family = 'items'
+              AND block_id > ${itemBlock} ORDER BY block_id LIMIT 1
+          `;
+          if (!next) break;
+          const block = yield* readHistoryBlock(sql, "items", next.block_id);
+          yield* HistoryItems.verifyHistoryItems(sql, block);
+          for (const row of block.rows) {
+            if (
+              typeof row[11] !== "string" ||
+              !(yield* Effect.isSuccess(decodeTurnItemPayload(row[11])))
+            ) {
+              unreadable.add(ThreadId.make(block.threadId));
+              break;
+            }
+          }
+          itemBlock = next.block_id;
+        }
         let after = 0;
         for (;;) {
           const blocks = yield* sql<{ block_id: number }>`
