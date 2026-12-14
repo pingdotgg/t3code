@@ -277,6 +277,13 @@ const SELECTION_CHECKBOX_LAYOUT = {
   alignItems: "center" as const,
   justifyContent: "center" as const,
 };
+const SELECTION_ICON_CHECKBOX_LAYOUT = {
+  width: PROJECT_ICON_SIZE,
+  height: PROJECT_ICON_SIZE,
+  borderWidth: 2,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
 const OPACITY_FULL_STYLE = { opacity: 1 } as const;
 const OPACITY_DIM_STYLE = { opacity: 0.55 } as const;
 /** A row whose environment is checking in. */
@@ -1525,18 +1532,19 @@ function ThreadListRowView(props: ThreadRowData) {
 
   const selectionMode = context.selectionMode;
   const multiSelected = selectionMode && context.multiSelected;
-  const selectionCheckbox = selectionMode ? (
-    <View
-      layout={SELECTION_CHECKBOX_LAYOUT}
-      style={{
-        cornerRadius: 11,
-        background: multiSelected ? theme.primary : undefined,
-        borderColor: multiSelected ? theme.primary : theme.variables["--color-secondary-border"],
-      }}
-    >
-      {multiSelected ? <Icon name="checkmark" size={12} color={theme.primaryForeground} /> : null}
-    </View>
-  ) : null;
+  const renderSelectionCheckbox = (matchProjectIcon: boolean) =>
+    selectionMode ? (
+      <View
+        layout={matchProjectIcon ? SELECTION_ICON_CHECKBOX_LAYOUT : SELECTION_CHECKBOX_LAYOUT}
+        style={{
+          cornerRadius: matchProjectIcon ? PROJECT_ICON_SIZE / 2 : 11,
+          background: multiSelected ? theme.primary : undefined,
+          borderColor: multiSelected ? theme.primary : theme.variables["--color-secondary-border"],
+        }}
+      >
+        {multiSelected ? <Icon name="checkmark" size={12} color={theme.primaryForeground} /> : null}
+      </View>
+    ) : null;
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
@@ -1626,6 +1634,7 @@ function ThreadListRowView(props: ThreadRowData) {
           context.rowLayout[line].some((token) => token.id === "projectIcon"),
         )
       : !inFolder);
+  const selectionCheckbox = renderSelectionCheckbox(replacesProjectIcon);
   const cardLayout = grouped
     ? sidebarPane
       ? SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT
