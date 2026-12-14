@@ -726,14 +726,62 @@ function isOwnedPastedImageUri(uri: string): boolean {
   }
 }
 
-/** Leave out existingCount when the draft store caps after its duplicate check. */
-export async function convertPastedImagesToAttachments(input: {
+const VIDEO_EXTENSION_BY_MIME_TYPE: Readonly<Record<string, string>> = {
+  "video/3gpp": "3gp",
+  "video/mp2t": "m2ts",
+  "video/mp4": "mp4",
+  "video/ogg": "ogv",
+  "video/quicktime": "mov",
+  "video/webm": "webm",
+  "video/x-m4v": "m4v",
+  "video/x-matroska": "mkv",
+  "video/x-msvideo": "avi",
+};
+
+const PASTED_UUID_PREFIX = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}-/i;
+const PASTED_UUID_STEM = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
+
+function pastedUriBaseName(uri: string): string {
+  try {
+    const segment = new URL(uri).pathname.split("/").filter(Boolean).at(-1) ?? "";
+    return decodeURIComponent(segment);
+  } catch {
+    return uri.split("/").at(-1) ?? "";
+  }
+}
+
+function pastedVideoName(input: {
+  readonly uri: string;
+  readonly fileName: string;
+  readonly mimeType: string;
+  readonly previewName?: string;
+}): string {
+  const baseMime = input.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  const extension = VIDEO_EXTENSION_BY_MIME_TYPE[baseMime] ?? "mp4";
+  const preferred = input.previewName?.trim();
+  if (preferred) return preferred;
+  const rawName = (isOwnedPastedImageUri(input.uri) ? pastedUriBaseName(input.uri) : input.fileName)
+    .trim()
+    .replace(PASTED_UUID_PREFIX, "");
+  const dotIndex = rawName.lastIndexOf(".");
+  const stem = dotIndex > 0 ? rawName.slice(0, dotIndex) : rawName;
+  if (!rawName || PASTED_UUID_STEM.test(stem) || dotIndex <= 0) {
+    return `pasted-video.${extension}`;
+  }
+  return videoMimeType({ name: rawName, mimeType: "" }) !== null ||
+    rawName.toLowerCase().endsWith(`.${extension}`)
+    ? rawName
+    : `${rawName}.${extension}`;
+}
+
+export async function convertPastedMediaToAttachments(input: {
   readonly uris: ReadonlyArray<string>;
   readonly existingCount?: number;
   readonly previewNames?: ReadonlyArray<string>;
   readonly resizeImages?: boolean;
+  readonly maxVideoBytes?: number;
 }): Promise<{
-  readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly error: string | null;
 }> {
   const { File } = await import("expo-file-system");
@@ -741,7 +789,7 @@ export async function convertPastedImagesToAttachments(input: {
     input.existingCount === undefined
       ? Number.POSITIVE_INFINITY
       : PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
-  const attachments: DraftComposerImageAttachment[] = [];
+  const attachments: DraftComposerAttachment[] = [];
   let error: string | null = null;
 
   for (const [index, uri] of input.uris.entries()) {
@@ -753,6 +801,39 @@ export async function convertPastedImagesToAttachments(input: {
       const file = new File(uri);
       const reportedMimeType = file.type;
       const originalName = input.previewNames?.[index];
+      const candidateName =
+        originalName ?? (isOwnedPastedImageUri(uri) ? pastedUriBaseName(uri) : file.name);
+      const detectedVideoMimeType = videoMimeType({
+        name: candidateName,
+        mimeType: reportedMimeType,
+      });
+      if (detectedVideoMimeType !== null) {
+        if (input.maxVideoBytes === undefined) {
+          error = m(msg("Video attachments are unavailable here."));
+          continue;
+        }
+        const name = pastedVideoName({
+          uri,
+          fileName: file.name,
+          mimeType: detectedVideoMimeType,
+          ...(originalName !== undefined ? { previewName: originalName } : {}),
+        });
+        try {
+          attachments.push(
+            await createComposerFileAttachment({
+              uri,
+              name,
+              mimeType: detectedVideoMimeType,
+              sizeBytes: null,
+              maxBytes: clampFileAttachmentUploadBytes(input.maxVideoBytes),
+            }),
+          );
+        } catch (cause) {
+          console.warn("Failed to read pasted video", uri, cause);
+          error = errorDisplayMessage(cause, m) ?? m(msg`Could not read '${{ name }}'.`);
+        }
+        continue;
+      }
       const previewBase64 = originalName === undefined ? undefined : await file.base64();
       const sourceMimeType =
         previewBase64 !== undefined
@@ -835,4 +916,20 @@ export async function convertPastedImagesToAttachments(input: {
   }
 
   return { attachments, error };
+}
+
+export async function convertPastedImagesToAttachments(input: {
+  readonly uris: ReadonlyArray<string>;
+  readonly existingCount?: number;
+  readonly previewNames?: ReadonlyArray<string>;
+  readonly resizeImages?: boolean;
+}): Promise<{
+  readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
+  readonly error: string | null;
+}> {
+  const result = await convertPastedMediaToAttachments(input);
+  return {
+    attachments: result.attachments.filter((attachment) => attachment.type === "image"),
+    error: result.error,
+  };
 }

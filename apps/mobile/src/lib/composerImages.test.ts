@@ -121,7 +121,10 @@ vi.mock("./uuid", () => ({
   uuidv4: () => "attachment-id",
 }));
 
-import { convertPastedImagesToAttachments } from "./composerImages";
+import {
+  convertPastedImagesToAttachments,
+  convertPastedMediaToAttachments,
+} from "./composerImages";
 
 const STORED = "file:///documents/t3-composer-attachments/attachment-id";
 
@@ -243,6 +246,70 @@ describe("native pasted image cleanup", () => {
       resize: ReturnType<typeof vi.fn>;
     };
     expect(context.resize).not.toHaveBeenCalled();
+  });
+
+  it("attaches a pasted video recording with its filename and deletes the owned temp file", async () => {
+    const uri =
+      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/550e8400-e29b-41d4-a716-446655440000-ScreenRecording_12-14-2026%2019-09-14_1.MP4";
+    files.set(uri, { base64: "AAAAIGZ0eXBtcDQy", deleted: false });
+
+    const { attachments, error } = await convertPastedMediaToAttachments({
+      uris: [uri],
+      existingCount: 0,
+      maxVideoBytes: 1024 * 1024,
+    });
+
+    expect(error).toBeNull();
+    expect(attachments).toEqual([
+      expect.objectContaining({
+        type: "file",
+        name: "ScreenRecording_12-14-2026 19-09-14_1.MP4",
+        mimeType: "video/mp4",
+        fileUri: `${STORED}-ScreenRecording_12-14-2026 19-09-14_1.MP4`,
+      }),
+    ]);
+    expect(files.get(uri)?.deleted).toBe(true);
+  });
+
+  it("preserves order for mixed image and video pastes and handles Android video content URIs", async () => {
+    const photo =
+      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/photo.png";
+    const video = "content://media/external/video/media/99";
+    files.set(photo, { base64: "aGVsbG8=", deleted: false });
+    files.set(video, { base64: "AAAAIGZ0eXBxdCAg", deleted: false, mimeType: "video/quicktime" });
+
+    const { attachments, error } = await convertPastedMediaToAttachments({
+      uris: [photo, video],
+      existingCount: 0,
+      maxVideoBytes: 1024 * 1024,
+    });
+
+    expect(error).toBeNull();
+    expect(attachments).toEqual([
+      expect.objectContaining({ type: "image", mimeType: "image/png" }),
+      expect.objectContaining({
+        type: "file",
+        name: "pasted-video.mov",
+        mimeType: "video/quicktime",
+      }),
+    ]);
+    expect(files.get(photo)?.deleted).toBe(true);
+    expect(files.get(video)?.deleted).toBe(false);
+  });
+
+  it("rejects pasted videos when video attachments are unavailable and cleans up temp files", async () => {
+    const uri =
+      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/550e8400-e29b-41d4-a716-446655440000.mp4";
+    files.set(uri, { base64: "AAAAIGZ0eXBtcDQy", deleted: false });
+
+    const { attachments, error } = await convertPastedMediaToAttachments({
+      uris: [uri],
+      existingCount: 0,
+    });
+
+    expect(attachments).toEqual([]);
+    expect(error).toBe("Video attachments are unavailable here.");
+    expect(files.get(uri)?.deleted).toBe(true);
   });
 });
 

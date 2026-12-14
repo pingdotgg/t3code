@@ -19,6 +19,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { encodeSpeechWav, voiceMessageDuration } from "@t3tools/shared/speech";
+import { videoMimeType } from "@t3tools/shared/video";
 import {
   AuthOrchestrationOperateScope,
   type ChatFileAttachment,
@@ -561,18 +562,28 @@ export async function addPastedImages(input: {
   readonly environmentId: EnvironmentId;
   readonly fileURLs: ReadonlyArray<string>;
 }): Promise<void> {
-  const title = mNow(msg("Could not paste images"));
+  const hasVideo = input.fileURLs.some(
+    (url) => videoMimeType({ name: url, mimeType: "" }) !== null,
+  );
+  const title = hasVideo
+    ? mNow(msg("Could not attach photo or video"))
+    : mNow(msg("Could not paste images"));
   const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(input.key).length;
   if (remaining <= 0) {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return;
   }
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
+  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  const fileLimit = clampFileAttachmentUploadBytes(
+    maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  );
   picker ??= new T3UIKit();
   let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
   try {
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, false),
+      pickerOptions(remaining, maxUploadBytes !== undefined),
     );
   } catch {
     void showAlert(title, mNow(msg("Try again.")));
@@ -582,17 +593,24 @@ export async function addPastedImages(input: {
   const rejected: PickedAttachment[] = [];
   const problems = [
     ...(input.fileURLs.length > remaining ? [mNow(ATTACHMENT_LIMIT_MESSAGE)] : []),
-    ...(result.failedNames.length > 0 ? [mNow(msg("Some images could not be read."))] : []),
+    ...(result.failedNames.length > 0
+      ? hasVideo
+        ? result.failedNames.map((name) => mNow(msg`Could not read '${{ name }}'.`))
+        : [mNow(msg("Some images could not be read."))]
+      : []),
   ];
   for (const picked of result.attachments) {
-    const kind = picked.kind === "image" ? "image" : "file";
-    if (kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+    const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
+    const problem =
+      kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+        ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
+        : kind === "video" && maxUploadBytes === undefined
+          ? mNow(msg("Video attachments are unavailable here."))
+          : kind !== "image" && picked.sizeBytes > fileLimit
+            ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
+            : null;
+    if (problem !== null) {
       rejected.push(picked);
-      const problem = fileAttachmentTooLargeMessage(
-        picked.name,
-        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-        mNow,
-      );
       if (!problems.includes(problem)) problems.push(problem);
       continue;
     }

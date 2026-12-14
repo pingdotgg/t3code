@@ -183,7 +183,9 @@ private enum AttachmentPicker {
     let size = fileSize(file)
     guard size > 0 else { throw RuntimeError("\(name) is empty.") }
     let thumbnail = directory.appendingPathComponent("\(id)-thumbnail.jpg")
-    if type?.conforms(to: .movie) == true {
+    if type?.conforms(to: .movie) == true || type?.conforms(to: .video) == true
+      || mimeType.hasPrefix("video/")
+    {
       let dimensions = videoSize(file)
       let thumbnailPath = writeVideoThumbnail(file, to: thumbnail) ? relativePath(thumbnail) : ""
       return PickedAttachment(

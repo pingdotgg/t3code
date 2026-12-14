@@ -628,7 +628,7 @@ class ComposerEditText(context: Context) : EditText(context) {
           for (i in 0 until clip.itemCount) {
             val uri = clip.getItemAt(i).uri ?: continue
             val mime = context.contentResolver.getType(uri) ?: ""
-            if (mime.startsWith("image/")) {
+            if (mime.startsWith("image/") || mime.startsWith("video/")) {
               copyImageUriToTempFile(uri, mime)?.let { urls.add(it) }
             }
           }
@@ -664,7 +664,8 @@ class ComposerEditText(context: Context) : EditText(context) {
 
   private fun copyImageUriToTempFile(uri: Uri, mime: String): String? {
     return try {
-      val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
+      val fallbackExt = if (mime.startsWith("video/")) "mp4" else "png"
+      val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: fallbackExt
       val dir = File(context.cacheDir, "t3code/pasted-images").apply { mkdirs() }
       val dest = File(dir, "paste-${UUID.randomUUID()}.$ext")
       context.contentResolver.openInputStream(uri)?.use { input ->

@@ -6,7 +6,7 @@ import { TextInputWrapper } from "expo-paste-input";
 import { AppTextInput as TextInput } from "../../components/ui/AppText";
 import { useNativePaste } from "../../lib/useNativePaste";
 import {
-  convertPastedImagesToAttachments,
+  convertPastedMediaToAttachments,
   type ComposerMediaSource,
 } from "../../lib/composerImages";
 import { loadResizeImageAttachments } from "../../state/preferences";
@@ -110,9 +110,13 @@ export function QuestionAttachments(props: {
       props.requestId,
       props.question.id,
     );
+    const maxVideoBytes = configs.get(selectedThread.environmentId)?.environment.capabilities
+      .fileAttachments?.maxUploadBytes;
     const preparation = startQuestionImagePreparation(key);
     void loadResizeImageAttachments()
-      .then((resizeImages) => convertPastedImagesToAttachments({ uris, resizeImages }))
+      .then((resizeImages) =>
+        convertPastedMediaToAttachments({ uris, resizeImages, maxVideoBytes }),
+      )
       .then((result) =>
         preparation.complete(result, {
           isActive: () => scope.active,

@@ -197,24 +197,39 @@ private let imageProvider = NSItemProvider(object: image)
 private let pngProvider = NSItemProvider(item: image.pngData()! as NSData, typeIdentifier: UTType.png.identifier)
 private let textProvider = NSItemProvider(object: "plain text" as NSString)
 private let fileProvider = NSItemProvider(item: Data("file".utf8) as NSData, typeIdentifier: UTType.data.identifier)
+private let mp4Bytes = Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6D, 0x70, 0x34, 0x32])
+private let mp4Provider: NSItemProvider = {
+  let provider = NSItemProvider()
+  provider.suggestedName = "ScreenRecording_12-14-2026 19-09-14_1"
+  provider.registerDataRepresentation(forTypeIdentifier: UTType.mpeg4Movie.identifier, visibility: .all) { completion in
+    completion(mp4Bytes, nil)
+    return nil
+  }
+  return provider
+}()
 
 check(dropEditor.canPaste([imageProvider]), "An image drag must reach the composer's UITextDropDelegate")
 check(dropEditor.canPaste([pngProvider]), "A PNG representation must reach the image drop handler")
 check(dropEditor.canPaste([imageProvider, pngProvider]), "A multi-image drag must be accepted")
+check(dropEditor.canPaste([mp4Provider]), "A video paste or drag must be accepted")
+check(dropEditor.canPaste([imageProvider, mp4Provider]), "A mixed image and video drag must be accepted")
 
 private let defaultEditor = UITextView()
-for providers in [[textProvider], [], [fileProvider], [imageProvider, textProvider], [imageProvider, fileProvider]] {
-  check(dropEditor.canPaste(providers) == defaultEditor.canPaste(providers), "Non-image-only sessions must retain UIKit behavior")
+for providers in [[textProvider], [], [fileProvider], [imageProvider, textProvider], [imageProvider, fileProvider], [mp4Provider, textProvider]] {
+  check(dropEditor.canPaste(providers) == defaultEditor.canPaste(providers), "Non-media-only sessions must retain UIKit behavior")
 }
 
 dropEditor.isReadOnly = true
 check(!dropEditor.canPaste([imageProvider]), "A read-only composer must reject image drops")
+check(!dropEditor.canPaste([mp4Provider]), "A read-only composer must reject video drops")
 dropEditor.isReadOnly = false
 dropEditor.isEditable = false
 check(!dropEditor.canPaste([imageProvider]), "A noneditable composer must reject image drops")
+check(!dropEditor.canPaste([mp4Provider]), "A noneditable composer must reject video drops")
 dropEditor.isEditable = true
 check(dropEditor.canPaste([imageProvider]), "An unlocked composer must accept image drops again")
-print("Composer image-drop eligibility checks passed")
+check(dropEditor.canPaste([mp4Provider]), "An unlocked composer must accept video drops again")
+print("Composer media-drop eligibility checks passed")
 
 private final class ImmediateImageProvider: NSItemProvider {
   let image: UIImage
@@ -274,6 +289,32 @@ gifProvider.registerDataRepresentation(forTypeIdentifier: UTType.gif.identifier,
   completion(gifBytes, nil)
   return nil
 }
+private let videoPasteEditor = ComposerTextView()
+videoPasteEditor.text = "Keep this video draft"
+videoPasteEditor.onPasteImages = { urls in
+  let files = urls.compactMap(URL.init(string:))
+  let contents = files.compactMap { try? Data(contentsOf: $0) }
+  files.forEach { try? FileManager.default.removeItem(at: $0) }
+  check(files.count == 1, "One pasted video must produce one attachment: \(urls)")
+  check(files[0].pathExtension.lowercased() == "mp4", "A pasted MP4 must keep its extension: \(urls)")
+  check(files[0].lastPathComponent.contains("ScreenRecording_12-14-2026 19-09-14_1"), "A pasted video must keep its suggested name: \(urls)")
+  check(contents == [mp4Bytes], "A pasted video must keep its original bytes")
+  check(videoPasteEditor.text == "Keep this video draft", "Video paste must preserve the draft text")
+  print("Composer video-paste checks passed")
+  exit(0)
+}
+
+do {
+  let savedItems = UIPasteboard.general.items
+  defer { UIPasteboard.general.items = savedItems }
+  UIPasteboard.general.items = [[UTType.mpeg4Movie.identifier: mp4Bytes]]
+  let boardEditor = ComposerTextView()
+  check(
+    boardEditor.canPerformAction(#selector(UIResponderStandardEditActions.paste(_:)), withSender: nil),
+    "Paste action must be enabled when the pasteboard holds a video"
+  )
+}
+
 private let gifEditor = ComposerTextView()
 gifEditor.onPasteImages = { urls in
   let files = urls.compactMap(URL.init(string:))
@@ -283,7 +324,7 @@ gifEditor.onPasteImages = { urls in
   check(contents.first == gifBytes, "A pasted animated GIF must keep its original bytes")
   check(contents.count == 2 && contents[1] == image.pngData(), "The still image beside a GIF must still attach as PNG")
   print("Composer GIF-paste checks passed")
-  exit(0)
+  videoPasteEditor.paste(itemProviders: [mp4Provider])
 }
 
 // A provider that finishes on a later main-queue turn, like a full-size photo still loading.
