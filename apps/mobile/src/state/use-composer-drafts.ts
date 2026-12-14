@@ -970,6 +970,11 @@ export async function flushComposerDrafts(): Promise<void> {
   } while (persistTimer !== null || persistRetryNeeded);
 }
 
+export async function persistComposerDrafts(): Promise<void> {
+  persistRetryNeeded = true;
+  await flushComposerDrafts();
+}
+
 function signedOutAttachmentOwners() {
   return Object.values(appAtomRegistry.get(composerCloudDraftsAtom).signedOut).flatMap((saved) => [
     ...Object.values(saved.drafts),
@@ -1887,8 +1892,23 @@ export function mergeComposerDraftContentState(
   content: ComposerDraftContent,
 ): Record<string, ComposerDraft> {
   const existing = normalizeDraft(current[draftKey]);
-  if (content.sourceShareId && existing.importedShareIds?.includes(content.sourceShareId)) {
-    return current;
+  if (content.sourceShareId) {
+    if (existing.importedShareIds?.includes(content.sourceShareId)) {
+      return current;
+    }
+    const separator = content.sourceShareId.indexOf(":");
+    const legacyShareId = separator > 0 ? content.sourceShareId.slice(0, separator) : null;
+    if (legacyShareId !== null && existing.importedShareIds?.includes(legacyShareId)) {
+      return {
+        ...current,
+        [draftKey]: {
+          ...existing,
+          importedShareIds: existing.importedShareIds.map((id) =>
+            id === legacyShareId ? content.sourceShareId! : id,
+          ),
+        },
+      };
+    }
   }
   const attachmentIds = new Set(existing.attachments.map((attachment) => attachment.id));
   const incomingAttachments = content.attachments.filter((attachment) => {
@@ -1963,9 +1983,14 @@ export async function mergeComposerDraftContent(
   if (next !== current) {
     appAtomRegistry.set(composerDraftsAtom, next);
   }
-  await persistenceQueue.run(() =>
-    writePersistedComposerState(next, appAtomRegistry.get(stickyComposerModelSelectionAtom)),
-  );
+  try {
+    await persistenceQueue.run(() =>
+      writePersistedComposerState(next, appAtomRegistry.get(stickyComposerModelSelectionAtom)),
+    );
+  } catch (error) {
+    persistRetryNeeded = true;
+    throw error;
+  }
   return { skippedAttachmentCount };
 }
 

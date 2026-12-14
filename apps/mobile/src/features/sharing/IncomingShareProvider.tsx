@@ -59,6 +59,7 @@ import { environmentThreads, environmentThreadShells } from "../../state/threads
 import {
   getComposerDraftSnapshot,
   mergeComposerDraftContent,
+  persistComposerDrafts,
   scheduleUnusedComposerAttachmentCleanup,
   undoComposerDraftMerge,
   waitForComposerDraftsLoaded,
@@ -292,6 +293,7 @@ function releaseStaleThreadReservation(
       (reservedDraft.importedShareIds?.includes(receipt) === true ||
         reservedDraft.importedShareIds?.includes(share.id) === true);
     if (alreadyMerged) {
+      await persistComposerDrafts();
       await consumeShare(share.id);
       const retainedIds = new Set(reservedDraft.attachments.map((attachment) => attachment.id));
       scheduleUnusedComposerAttachmentCleanup(
