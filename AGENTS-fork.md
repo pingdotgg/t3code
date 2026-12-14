@@ -13,7 +13,7 @@ Rules for agents working on **kargnas/t3code**, a personal fork of pingdotgg/t3c
 ## Delivering fork changes
 
 - Every fork change other than an upstream sync reaches `origin/main` through a pull request on kargnas/t3code, which you then merge. Never merge a branch into `main` locally. The user asked for this for all fork work, so here it replaces AGENTS.md's "never make a PR unless the developer explicitly asks".
-- Open the PR against `kargnas/t3code:main`. The `upstream` remote can make a tool default to pingdotgg/t3code, so check the base repository before you create it.
+- Open the PR with `gh pr create --repo kargnas/t3code --base main`, then link it to the thread. T3's `pull_request_create` takes no repository and opens the PR on pingdotgg/t3code.
 - Merge it yourself, without asking, as a merge commit. Before you merge, bring the branch up to date with `origin/main` and run `vp run check:changed`. Do not wait for GitHub checks: CI jobs run on Blacksmith runners that only upstream has, so on the fork they stay queued.
 
 ## Fork patches
