@@ -3413,3 +3413,41 @@ it.effect(
       }),
     ),
 );
+
+it.effect(
+  "re-reads an open pull request's detail every minute while mounted, until it merges",
+  () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      let host = { ...actionReference, state: "open", body: "old description" };
+      let reads = 0;
+      const client = actionReplyClient({
+        [WS_METHODS.pullRequestsDetail]: () =>
+          Effect.sync(() => {
+            reads += 1;
+            return host;
+          }),
+      });
+      const { atoms, registry } = yield* makeTestRuntime(client);
+      const reader = atoms.detail({ environmentId: TARGET.environmentId, input: actionReference });
+      registry.mount(reader);
+      const body = () =>
+        AtomRegistry.getResult(registry, reader, { suspendOnWaiting: true }).pipe(
+          Effect.map((value) => value.body),
+        );
+      expect(yield* body()).toBe("old description");
+
+      host = { ...host, body: "edited elsewhere" };
+      vi.advanceTimersByTime(60_000);
+      expect(yield* body()).toBe("edited elsewhere");
+
+      host = { ...host, state: "merged" };
+      vi.advanceTimersByTime(60_000);
+      yield* body();
+      const readsWhenMerged = reads;
+      vi.advanceTimersByTime(5 * 60_000);
+      yield* body();
+      expect(reads).toBe(readsWhenMerged);
+    }),
+);

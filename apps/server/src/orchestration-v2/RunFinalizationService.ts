@@ -10,10 +10,6 @@ import * as Schema from "effect/Schema";
 import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
-import {
-  normalizeThreadPullRequestKey,
-  visibleThreadPullRequests,
-} from "../sourceControl/threadPullRequests.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
@@ -38,7 +34,7 @@ export class RunFinalizationRefreshError extends Schema.TaggedError<RunFinalizat
 ) {}
 
 export class RunFinalizationObserver extends Context.Reference<{
-  readonly refreshAfterTurn: (projectId: ProjectId, threadId: ThreadId) => Effect.Effect<void>;
+  readonly refreshAfterTurn: (projectId: ProjectId) => Effect.Effect<void>;
   readonly refresh: (input: {
     readonly cwd: string;
     readonly threadId: ThreadId;
@@ -127,38 +123,6 @@ export function shouldRefreshPullRequestStatus(input: {
   return true;
 }
 
-// A turn can edit a linked pull request on another repository (`gh pr edit`), which no project
-// refresh covers; open views of it re-read, and nothing else asks the host.
-export const makeNotifyLinkedPullRequestReaders = Effect.gen(function* () {
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const pullRequests = yield* PullRequestService.PullRequestService;
-  return (threadId: ThreadId) =>
-    projections.getThreadsWithPullRequests(threadId).pipe(
-      Effect.flatMap((threads) =>
-        Effect.forEach(
-          threads.flatMap((thread) =>
-            visibleThreadPullRequests(thread.pullRequests ?? [])
-              .filter((link) => link.snapshot?.state !== "merged")
-              .map((link) => ({
-                projectId: thread.projectId,
-                host: normalizeThreadPullRequestKey(link).host,
-                repository: link.repository,
-                number: link.number,
-              })),
-          ),
-          (reference) => pullRequests.invalidate({ reference }, { notifyReaders: true }),
-          { discard: true },
-        ),
-      ),
-      Effect.catch((error) =>
-        Effect.logWarning("failed to refresh linked pull requests after run completion", {
-          threadId,
-          detail: error.message,
-        }),
-      ),
-    );
-});
-
 export const layerObserver = Layer.effect(
   RunFinalizationObserver,
   Effect.gen(function* () {
@@ -193,15 +157,8 @@ export const layerObserver = Layer.effect(
           ),
         ),
     );
-    const notifyLinkedPullRequestReaders = yield* makeNotifyLinkedPullRequestReaders;
     return {
-      refreshAfterTurn: Effect.fn("RunFinalizationObserver.refreshAfterTurn")(function* (
-        projectId: ProjectId,
-        threadId: ThreadId,
-      ) {
-        yield* pullRequests.refreshAfterTurn(projectId);
-        yield* notifyLinkedPullRequestReaders(threadId);
-      }),
+      refreshAfterTurn: pullRequests.refreshAfterTurn,
       // A project can track dozens of repositories, so the next turn must not wait for them all.
       // A newer turn's refresh replaces a running one.
       refreshRepositories: Effect.fn("RunFinalizationService.refreshRepositories")(function* ({

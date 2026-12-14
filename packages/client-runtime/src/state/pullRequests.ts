@@ -1685,6 +1685,9 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         tag: WS_METHODS.pullRequestsDetail,
         execute: (input) => routedRequest(WS_METHODS.pullRequestsDetail, input),
         staleTimeMs: 60_000,
+        // Edits made outside T3 Code send no event; an open view re-reads as the server's copy expires.
+        refreshIntervalMs: 60_000,
+        isFinal: (value) => value.state === "merged",
         refreshTrigger: refRefreshTrigger,
         onAnswer: (target, value, registry) =>
           Effect.sync(() => {

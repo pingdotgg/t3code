@@ -3990,13 +3990,21 @@ export const make = Effect.gen(function* () {
           held !== undefined && !sameDetail({ ...held, observedAt: value.observedAt }, value);
         return noteDetailReading(input, summary).pipe(
           Effect.andThen(
-            changed
-              ? emitRefresh({ projectId: input.projectId, reference: refreshReference(input) })
-              : Effect.void,
-          ),
-          Effect.andThen(
             shouldReplaceHeldSummary(key, summary)
               ? lastGoodSummary.record(key, summary)
+              : Effect.void,
+          ),
+          // Hold the new detail before readers hear of it, so their re-read is not served the old one.
+          Effect.andThen(
+            changed
+              ? lastGoodDetail.record(key, value).pipe(
+                  Effect.andThen(
+                    emitRefresh({
+                      projectId: input.projectId,
+                      reference: refreshReference(input),
+                    }),
+                  ),
+                )
               : Effect.void,
           ),
         );

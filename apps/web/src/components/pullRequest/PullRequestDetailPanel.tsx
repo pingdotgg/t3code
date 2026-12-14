@@ -857,7 +857,8 @@ export function PullRequestDetailPanel({
     () => {
       detailQuery.refresh();
     },
-    { key: `pull-request:${environmentId}:${pullRequestKey}` },
+    // The detail query re-reads itself every minute while mounted; this only catches up on return.
+    { key: `pull-request:${environmentId}:${pullRequestKey}`, intervalMs: null },
   );
   const invalidate = useAtomCommand(pullRequestEnvironment.invalidate, { reportFailure: false });
   const [isInvalidating, setIsInvalidating] = useState(false);

@@ -18,7 +18,7 @@ import type {
   PullRequestReviewerCapabilities,
 } from "@t3tools/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import type { PullRequestRefreshEvent, ServerSettings } from "@t3tools/contracts";
+import type { ServerSettings } from "@t3tools/contracts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { ProjectId, PullRequestOperationError } from "@t3tools/contracts";
 
@@ -4046,69 +4046,21 @@ it.effect("tells open readers when a background read finds a description edited 
     });
     assert.strictEqual((yield* service.detail(reference)).body, "old description");
 
-    const refreshed: Array<number | undefined> = [];
-    yield* Stream.runForEach(service.subscribeRefreshEvents, (event) =>
-      Effect.sync(() => refreshed.push(event.scope?.reference?.number)),
-    ).pipe(Effect.forkChild());
-    yield* Effect.yieldNow;
+    // Nothing has been emitted yet, and the stream replays the latest event to a late subscriber,
+    // so this waits for the refresh however the fork and the background read interleave.
+    const refreshed = yield* service.subscribeRefreshEvents.pipe(
+      Stream.filter((event) => event.scope?.reference?.number === 1),
+      Stream.runHead,
+      Effect.forkChild,
+    );
 
     body = "new description";
     updatedAt = "2026-07-02T00:05:00Z";
     yield* TestClock.adjust("61 seconds");
     yield* service.detail(reference);
-    for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+    assert.isTrue(Option.isSome(yield* Fiber.join(refreshed)));
 
     // The background read now holds the new description; the open view must hear about it.
     assert.strictEqual((yield* service.detail(reference)).body, "new description");
-    assert.include(refreshed, 1);
-  }),
-);
-
-it.effect("a turn's linked-ref refresh reaches a strict reader served by another project", () =>
-  Effect.gen(function* () {
-    let body = "old description";
-    const service = yield* makeService({
-      projects: [
-        project({ id: "notes", title: "notes", workspaceRoot: "/notes" }),
-        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
-      ],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () => Effect.sync(() => hostedChangeRequest(body)),
-        }),
-      ],
-    });
-    const panel = {
-      projectId: "web" as ProjectId,
-      repository: "acme/web",
-      number: 1,
-      allowStale: false,
-    };
-    assert.strictEqual((yield* service.detail(panel)).body, "old description");
-
-    const refreshed: Array<PullRequestRefreshEvent> = [];
-    yield* Stream.runForEach(service.subscribeRefreshEvents, (event) =>
-      Effect.sync(() => refreshed.push(event)),
-    ).pipe(Effect.forkChild());
-    yield* Effect.yieldNow;
-
-    body = "new description";
-    yield* service.invalidate(
-      {
-        reference: {
-          projectId: "notes" as ProjectId,
-          host: "github.com",
-          repository: "acme/web",
-          number: 1,
-        },
-      },
-      { notifyReaders: true },
-    );
-    for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
-
-    const scope = refreshed.at(-1)?.scope;
-    assert.strictEqual(scope?.reference?.number, 1);
-    assert.strictEqual(scope?.reference?.repository, "acme/web");
-    assert.strictEqual((yield* service.detail(panel)).body, "new description");
   }),
 );
