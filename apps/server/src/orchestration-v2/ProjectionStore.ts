@@ -3955,7 +3955,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE counts.thread_id = ${threadId} AND counts.run_key = ${runId}
           AND counts.item_count <= ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
       )`;
-      const eligibleItems = (index = sql``) => sql`
+      const eligibleItems = (index = sql``, covered = false) => sql`
                   SELECT item.rowid AS item_rowid, item.payload_json, item.ordinal, item.turn_item_id,
                     item.run_id, item.node_id, item.type, item.status, item.inline_work_output,
                     run.status AS run_status,
@@ -3963,7 +3963,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   FROM orchestration_v2_projection_turn_items AS item ${index}
                   LEFT JOIN orchestration_v2_projection_runs AS run
                     ON run.run_id = item.run_id
+                  -- The covering index keeps a cold open from reading each node row.
                   LEFT JOIN orchestration_v2_projection_nodes AS node
+                    INDEXED BY orchestration_v2_projection_nodes_root_idx
                     ON ${deferWorkEnabled ? 1 : 0} = 1 AND node.node_id = item.node_id
                   LEFT JOIN orchestration_v2_projection_run_attempts AS attempt
                     ON ${deferWorkEnabled ? 1 : 0} = 1 AND attempt.attempt_id = (
@@ -3972,6 +3974,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ORDER BY attempt_ordinal DESC LIMIT 1
                     )
                   WHERE item.thread_id = ${threadId}
+                    ${covered ? sql`AND item.turn_item_id IS NOT NULL` : sql``}
                     AND item.ordinal <= COALESCE(
                       (
                         SELECT ordinal
@@ -4002,7 +4005,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           )
                         )
                       )
-                      AND json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
+                      -- Read the payload by rowid so the thread index covers every other row.
+                      AND EXISTS (
+                        SELECT 1 FROM orchestration_v2_projection_turn_items AS queued
+                        WHERE queued.rowid = item.rowid
+                          AND json_extract(queued.payload_json, '$.inputIntent') = 'queued_turn'
+                      )
                       AND (run.status = 'queued' OR json_extract(run.payload_json, '$.startedAt') IS NULL)
                     )
                     AND (
@@ -4044,7 +4052,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           AND request.type = 'run_interrupt_request' AND request.status <> 'cancelled'
                       )
                     )`;
-      const eligible = sql`WITH eligible AS NOT MATERIALIZED (${eligibleItems()})`;
+      // eligible_rows states the window index's always-true predicate, so walks over every
+      // row of the tail read that index alone: a table seek per row is a disk read on a cold
+      // open. Probes that find a few rows through narrower indexes keep using eligible.
+      const eligible = sql`WITH eligible AS NOT MATERIALIZED (${eligibleItems()}),
+        eligible_rows AS NOT MATERIALIZED (${eligibleItems(sql``, true)})`;
       // Resolve anchors separately: repeated CTE expansion exceeds SQLite's subquery limit.
       const anchors = yield* sql<{
         readonly ordinal: number;
@@ -4235,7 +4247,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ), nonfolding_tail AS (
                   -- A large folded run can hide a page of short runs behind thousands of work
                   -- items. Stop at the first full page or the bound we already have.
-                  SELECT ordinal FROM eligible
+                  SELECT ordinal FROM eligible_rows
                   WHERE ordinal >= COALESCE((SELECT ordinal FROM conversation_tail), ${boundary.ordinal})
                     AND (run_id IS NULL OR ${
                       boundedRuns
@@ -4245,8 +4257,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                               AND counts.item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
                               AND ${runCanFold(sql`counts.run_key`)}
                           )`
-                        : sql`${shortRun(sql`eligible.run_id`)}
-                            OR NOT ${runCanFold(sql`eligible.run_id`)}`
+                        : sql`${shortRun(sql`eligible_rows.run_id`)}
+                            OR NOT ${runCanFold(sql`eligible_rows.run_id`)}`
                     })
                   ORDER BY ordinal DESC
                   LIMIT CASE WHEN (SELECT long_turn FROM turn) THEN 0 ELSE ${canFold && boundary.run_count > 1 ? 1 : 0} END
@@ -4528,7 +4540,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT NULL, NULL, NULL, NULL WHERE 0
                 ), window_items AS NOT MATERIALIZED (
                   SELECT item_rowid, ordinal, turn_item_id, run_id, type
-                  FROM eligible
+                  FROM eligible_rows
                   WHERE ${keepItem}
                 )`
         : sql`
@@ -4538,10 +4550,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     -- Only a run that can fold asks whether it is blocked. A live run cannot,
                     -- and this check would read every row it ever wrote.
                     AND run_id IN (
-                      SELECT run_id FROM eligible
+                      SELECT run_id FROM eligible_rows
                       WHERE ordinal >= ${workStart} AND run_id IS NOT NULL
                         AND ${foldableWork}
                     )
+                    -- Matches the marker index, so the check reads no other rows of the run.
+                    AND type IN ('run_interrupt_request', 'run_interrupt_result', 'error')
                     AND ((type IN ('run_interrupt_request', 'run_interrupt_result') AND status <> 'cancelled')
                       OR (type = 'error' AND status = 'failed' AND parent_item_id IS NULL))
                 ), work_segments AS (
@@ -4553,7 +4567,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND inline_work_output = 0
                       AND run_id NOT IN (SELECT run_id FROM blocked_runs)
                       THEN 1 ELSE 0 END AS can_defer
-                  FROM eligible AS item
+                  FROM eligible_rows AS item
                   WHERE ordinal >= ${workStart} AND ${keepItem}
                 ), deferred_work AS (
                   SELECT run_id, segment, attempt_id, MIN(ordinal) AS first_ordinal,
