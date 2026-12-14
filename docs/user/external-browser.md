@@ -26,7 +26,7 @@ Click the T3 Code icon in the browser's toolbar, then either:
 
 A paired browser appears under **Connect your browser** with its name, browser, and system. Pairing lets the browser serve agent tabs and nothing else: it cannot read your threads or change settings.
 
-Agents tell your browsers apart by name, so you can ask for one ("use Helium"). T3 Code names a browser on the same Mac after its app. If the name is wrong, or the browser runs on another machine, set it under **Name this browser** in the popup.
+Agents tell your browsers apart by name, so you can ask for one ("use Helium"). T3 Code names a browser on the same computer after its app. If the name is wrong, or the browser runs on another machine, set it under **Name this browser** in the popup.
 
 Turn on **Prefer your own browser** to have agents use a connected browser whenever there is one. Otherwise an agent uses it when you ask it to.
 
