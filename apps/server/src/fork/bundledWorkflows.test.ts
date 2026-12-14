@@ -13,6 +13,7 @@ import {
   bundledWorkflowsNear,
   installBundledWorkflows,
   installBundledWorkflowsHere,
+  installLogLines,
 } from "./bundledWorkflows.ts";
 
 const BUNDLED = NodePath.resolve(import.meta.dirname, "../../../../fork/workflows");
@@ -33,6 +34,7 @@ it.live("a fresh server's empty workflows folder gets the release's bots, and th
     assert.include(report.installed, "bot.ts");
     assert.include(report.installed, "lib/bot.mjs");
     assert.deepStrictEqual(report.kept, []);
+    assert.include(installLogLines(report), "bot.ts: installed");
     const names = (yield* loadDefinitions(NodePath.join(into, "bot.ts"))).map((one) => one.name);
     assert.deepStrictEqual([...names].sort(), ["bot", "room", "room-open"]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -62,6 +64,12 @@ it.live(
       assert.deepStrictEqual(report.upgraded, ["lib/bot.mjs"]);
       assert.deepStrictEqual(report.kept, ["bot.ts"]);
       assert.deepStrictEqual(report.installed, []);
+      assert.deepStrictEqual(report.stillDeleted, ["lib/team.mjs"]);
+      assert.deepStrictEqual(installLogLines(report), [
+        "lib/bot.mjs: upgraded to this release's",
+        "bot.ts: kept as edited, not upgraded",
+        "lib/team.mjs: deleted, stays deleted",
+      ]);
       assert.strictEqual(
         NodeFS.readFileSync(NodePath.join(into, "bot.ts"), "utf8"),
         "// my own bot\n",
@@ -87,6 +95,10 @@ it.live(
       NodeFS.writeFileSync(NodePath.join(into, "bot.ts"), "// bot v1\n");
       const first = yield* installBundledWorkflows(release, into);
       assert.deepStrictEqual([first.installed, first.upgraded, first.kept], [[], [], []]);
+      assert.deepStrictEqual(first.adopted, ["bot.ts"]);
+      assert.deepStrictEqual(installLogLines(first), [
+        "bot.ts: adopted (it matched this release's), upgraded from now on",
+      ]);
       NodeFS.writeFileSync(NodePath.join(release, "bot.ts"), "// bot v2\n");
       const second = yield* installBundledWorkflows(release, into);
       assert.deepStrictEqual(second.upgraded, ["bot.ts"]);

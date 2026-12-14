@@ -20,7 +20,7 @@ tests with `node --test`.
 whenever workflows are turned on, the server puts `bot.ts` and `lib/` into its workflows folder (the home's, or
 `T3CODE_WORKFLOWS`'s when that names a folder) and records what it put there in `.bundled-workflows.json`
 (`apps/server/src/fork/bundledWorkflows.ts`). A later release upgrades a file only while it is as the server left it: one
-someone edited stays theirs, and one they deleted stays gone. The Desk app's own server carries no `fork/workflows`, so
+someone edited stays theirs, and one they deleted stays gone. A copy put in by hand that matches the running release's is adopted, and upgraded from then on. The server's log says what happened to each file, one line apiece: installed, adopted, upgraded, kept as edited, or deleted and staying deleted. The Desk app's own server carries no `fork/workflows`, so
 it installs nothing.
 
 ## A bot

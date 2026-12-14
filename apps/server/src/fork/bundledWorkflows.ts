@@ -32,6 +32,23 @@ export interface InstallReport {
   readonly upgraded: ReadonlyArray<string>;
   /** Files someone changed, left as they are. */
   readonly kept: ReadonlyArray<string>;
+  /** Files with no record that matched the release's, as a copy put in by hand does: the server's from now on. */
+  readonly adopted: ReadonlyArray<string>;
+  /** Files the server put in that someone took out: left out. */
+  readonly stillDeleted: ReadonlyArray<string>;
+}
+
+/** What happened to each file, one line apiece, for the zone's log. */
+export function installLogLines(report: InstallReport): ReadonlyArray<string> {
+  return [
+    ...report.installed.map((file) => `${file}: installed`),
+    ...report.adopted.map(
+      (file) => `${file}: adopted (it matched this release's), upgraded from now on`,
+    ),
+    ...report.upgraded.map((file) => `${file}: upgraded to this release's`),
+    ...report.kept.map((file) => `${file}: kept as edited, not upgraded`),
+    ...report.stillDeleted.map((file) => `${file}: deleted, stays deleted`),
+  ];
 }
 
 const hash = (bytes: Uint8Array) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
@@ -71,6 +88,8 @@ export const installBundledWorkflows = Effect.fn("BundledWorkflows.install")(fun
   const installed: Array<string> = [];
   const upgraded: Array<string> = [];
   const kept: Array<string> = [];
+  const adopted: Array<string> = [];
+  const stillDeleted: Array<string> = [];
   for (const file of files) {
     const source = path.join(from, ...file.split("/"));
     if ((yield* fs.stat(source)).type !== "File") continue;
@@ -79,7 +98,10 @@ export const installBundledWorkflows = Effect.fn("BundledWorkflows.install")(fun
     const target = path.join(into, ...file.split("/"));
     if (!(yield* fs.exists(target))) {
       // Put in before and gone now: someone took it out.
-      if (recorded[file] !== undefined) continue;
+      if (recorded[file] !== undefined) {
+        stillDeleted.push(file);
+        continue;
+      }
       yield* fs.makeDirectory(path.dirname(target), { recursive: true });
       yield* fs.writeFile(target, bytes);
       next[file] = wanted;
@@ -88,6 +110,7 @@ export const installBundledWorkflows = Effect.fn("BundledWorkflows.install")(fun
     }
     const present = hash(yield* fs.readFile(target));
     if (present === wanted) {
+      if (recorded[file] !== wanted) adopted.push(file);
       next[file] = wanted;
     } else if (recorded[file] === present) {
       yield* fs.writeFile(target, bytes);
@@ -99,7 +122,7 @@ export const installBundledWorkflows = Effect.fn("BundledWorkflows.install")(fun
   }
   yield* fs.makeDirectory(into, { recursive: true });
   yield* fs.writeFileString(recordPath, yield* encodeRecord({ files: next }));
-  return { installed, upgraded, kept } satisfies InstallReport;
+  return { installed, upgraded, kept, adopted, stillDeleted } satisfies InstallReport;
 });
 
 /**
@@ -115,9 +138,9 @@ export const installBundledWorkflowsHere = (into: string) =>
         onSome: (from) =>
           installBundledWorkflows(from, into).pipe(
             Effect.tap((report) =>
-              report.installed.length + report.upgraded.length + report.kept.length === 0
-                ? Effect.void
-                : Effect.logInfo("The release's bots in the workflows folder", { into, ...report }),
+              Effect.forEach(installLogLines(report), (line) =>
+                Effect.logInfo(`The release's bots in the workflows folder: ${line}`, { into }),
+              ),
             ),
             Effect.catch((cause) =>
               Effect.logWarning("The release's bots couldn't be put in the workflows folder", {
