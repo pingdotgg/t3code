@@ -505,7 +505,7 @@ function splitNullSeparatedPaths(input: string, truncated: boolean): string[] {
 }
 
 // Parses "git version 2.24.3 (Apple Git-128)" or "git version 2.45.1.windows.1".
-const gitVersionAtLeast = (versionOutput: string, minor: number): boolean => {
+export const gitVersionAtLeast = (versionOutput: string, minor: number): boolean => {
   const match = /^git version (\d+)\.(\d+)/.exec(versionOutput);
   if (match === null) return false;
   const major = Number(match[1]);
@@ -4616,12 +4616,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         (defaultBranch === null && (refName === "main" || refName === "master")));
     const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
     const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
+    const currentFailedTotals = options?.includeBranchChanges
+      ? untrackedTotalsFailures.get(totalsCwd)
+      : undefined;
+    const untrackedTotalsBackingOff =
+      currentFailedTotals !== undefined &&
+      untrackedRootsKeyIncludes(untrackedRootsKey, currentFailedTotals.roots) &&
+      (yield* Clock.currentTimeMillis) < currentFailedTotals.retryAt;
     const [baseAheadCount, branchChanges] = yield* Effect.all(
       [
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
           : Effect.succeed(0),
-        options?.includeBranchChanges
+        options?.includeBranchChanges && !untrackedTotalsBackingOff
           ? readBranchChangeTotals(totalsCwd, refName, {
               untrackedRoots,
               untrackedRootsGeneration: rootsGeneration.generation,
