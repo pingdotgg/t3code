@@ -794,6 +794,8 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
       [{ latestRunLimit: 2 }, [4, 5]],
       [{ latestRunLimit: 2, runStatuses: ["rolled_back"] as const }, [1, 4, 5]],
       [{ includeLatestExecutedRun: true, runStatuses: ["rolled_back"] as const }, [1, 4]],
+      [{ includeLatestRun: true, runStatuses: ["rolled_back"] as const }, [1, 4]],
+      [{ includeLatestRun: true, runStatuses: [] as const }, [4]],
     ] as const) {
       const traced = traceSqlStatements();
       const recent = yield* store
@@ -3541,6 +3543,23 @@ it.effect("a new settlement of a worktree thread queues its settle script in the
     assert.deepEqual(yield* queued(), [
       { threadId: "thread:settle-script:worktree", settledAt: DateTime.formatIso(at(2)) },
     ]);
+
+    // Moving the settled thread drops its script with the move, so a restart cannot run it there.
+    const move = (worktreePath: string) =>
+      Effect.gen(function* () {
+        const thread = yield* store.getThread(ThreadId.make("thread:settle-script:worktree"));
+        yield* store.apply({
+          id: EventId.make(`event:settle-script:worktree:moved:${worktreePath}`),
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          occurredAt: now,
+          payload: { ...thread, worktreePath },
+        });
+      });
+    yield* move("/worktrees/a");
+    assert.lengthOf(yield* queued(), 1);
+    yield* move("/worktrees/x");
+    assert.deepEqual(yield* queued(), []);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -12293,9 +12312,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const plan = (yield* sql.unsafe<{ readonly detail: string }>(
           `EXPLAIN QUERY PLAN ${statement}`,
         )).map((row) => row.detail);
+        const planText = plan.join("\n");
         for (const detail of plan) {
           assert.notMatch(detail, /turn_items_(thread_ordinal|thread_run)_idx \(thread_id=\?\)$/);
+          assert.notMatch(
+            detail,
+            /SEARCH run USING INDEX orchestration_v2_projection_runs_thread_ordinal_idx/,
+          );
+          assert.notMatch(
+            detail,
+            /SEARCH subagent USING INDEX orchestration_v2_projection_subagents_thread_idx/,
+          );
         }
+        assert.include(planText, "SEARCH run USING INTEGER PRIMARY KEY (rowid=?)");
+        assert.include(planText, "orchestration_v2_projection_runs_recovery_idx");
+        assert.include(planText, "SEARCH subagent USING INTEGER PRIMARY KEY (rowid=?)");
       }
     }),
   );

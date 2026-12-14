@@ -2,10 +2,10 @@ import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { previewThreads } from "../threadRowPreviewThreads.ts";
-// Through the entry apps import, which evaluates threadListV2.ts before threadList.ts.
+// Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
 import {
-  buildThreadListV2Items,
-  buildThreadListV2ListItems,
+  buildThreadListItems,
+  buildThreadListRowItems,
   changeThreadSwipe,
   DEFAULT_THREAD_SWIPES,
   resolveThreadSwipeButtons,
@@ -50,7 +50,7 @@ it("swaps Snooze into full swipe without promoting the second button when snooze
   expect(resolveThreadSwipeButtons(wake, swipes, active!, true, true)).toEqual(wake);
 });
 
-describe("buildThreadListV2Items", () => {
+describe("buildThreadListItems", () => {
   it("starts each shelf where its rows begin and keeps the open thread under a collapsed one", () => {
     const threads = [
       { ...settledOther!, settledOverride: "settled" as const },
@@ -59,7 +59,7 @@ describe("buildThreadListV2Items", () => {
       { ...settledOpen!, settledOverride: "settled" as const },
       { ...pinned!, pinnedAt: "2026-06-01T00:00:00.000Z" },
     ];
-    const layout = buildThreadListV2Items({
+    const layout = buildThreadListItems({
       threads,
       environmentId: null,
       searchQuery: "",
@@ -85,20 +85,22 @@ describe("buildThreadListV2Items", () => {
       settledShelfHeaderIndex: 3,
     });
 
-    const rows = buildThreadListV2ListItems({
+    const rows = buildThreadListRowItems({
       ...layout,
       pendingTasks: [],
       workingShelfExpanded: true,
       settledShelfExpanded: false,
     });
-    expect(rows.map((row) => (row.type === "v2-thread" ? row.item.thread.id : row.type))).toEqual([
-      pinned!.id,
-      active!.id,
-      "v2-working-shelf",
-      working!.id,
-      "v2-settled-shelf",
-      settledOpen!.id,
-    ]);
+    expect(rows.map((row) => (row.type === "list-thread" ? row.item.thread.id : row.type))).toEqual(
+      [
+        pinned!.id,
+        active!.id,
+        "list-working-shelf",
+        working!.id,
+        "list-settled-shelf",
+        settledOpen!.id,
+      ],
+    );
   });
 
   it("lays out collapsible group headings and shares snooze wake labels", () => {
@@ -107,7 +109,11 @@ describe("buildThreadListV2Items", () => {
     const wakeAt = "2026-06-03T09:00:00.000Z";
     const threads = [
       { ...active!, group: groupA },
-      { ...working!, group: groupA },
+      {
+        ...working!,
+        group: groupA,
+        pullRequests: [...working!.pullRequests, ...pinned!.pullRequests],
+      },
       { ...pinned!, pinnedAt: null, group: null },
       {
         ...settledOther!,
@@ -122,7 +128,7 @@ describe("buildThreadListV2Items", () => {
       },
     ];
     const selectedKey = `${settledOpen!.environmentId}:${settledOpen!.id}`;
-    const layout = buildThreadListV2Items({
+    const layout = buildThreadListItems({
       threads,
       environmentId: null,
       searchQuery: "",
@@ -132,27 +138,28 @@ describe("buildThreadListV2Items", () => {
       toggledGroupKeys: new Set([groupA.id]),
     });
 
-    const rows = buildThreadListV2ListItems({
+    const rows = buildThreadListRowItems({
       ...layout,
       pendingTasks: [],
       snoozedShelfExpanded: true,
       snoozeLabelNow: NOW,
     });
 
+    expect(rows[0]).toMatchObject({ heading: { pullRequestCount: 2 } });
     // Active groupA is toggled collapsed (no selected thread -> 0 rows under its heading).
     // Snoozed groupB starts collapsed, keeping only the selected thread with groupEnd/groupActive.
     expect(
       rows.map((row) =>
-        row.type === "v2-group"
+        row.type === "list-group"
           ? `group:${row.heading.section}:${row.heading.group.id}:${row.heading.collapsed}:${row.sharedWakeLabelText !== undefined}`
-          : row.type === "v2-thread"
+          : row.type === "list-thread"
             ? `${row.item.thread.id}:end=${row.item.groupEnd === true}:active=${row.item.groupActive === true}:wake=${row.snoozeWakeLabelText !== undefined}:div=${row.showTrailingDivider}`
             : row.type,
       ),
     ).toEqual([
       "group:active:group-a:true:false",
       `${pinned!.id}:end=false:active=false:wake=false:div=false`,
-      "v2-snoozed-shelf",
+      "list-snoozed-shelf",
       "group:snoozed:group-b:true:true",
       `${settledOpen!.id}:end=true:active=true:wake=false:div=false`,
     ]);

@@ -57,10 +57,12 @@
     ["organization"],
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
-  "7f077a6f7a5a8548": [
+  "b13dfb8a465528df": [
     "Förbered kontexten medan agenten arbetar med ",
     ["providers"],
-    ". I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
+    ". För ",
+    ["openCode"],
+    " börjar ändringarna gälla nästa gång T3 Code startar servern. I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
   ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",
@@ -9371,6 +9373,7 @@
   "a296bc3c238859b9": "kommando",
   "b6ef047cb7b6c0dd": "övervakare",
   "c3395b0598ed5d35": "bakgrundsuppgift",
+  "9aea90dd2673afd1": "Ändra höjd på kommandots utdata",
   "87d9fff2bd603dde": "Kommando",
   "014fa4b777e09303": "Väntar",
   "d3287679a6193a80": "Körs",
@@ -11306,7 +11309,7 @@
   "782f53e41d8cb118": "Full åtkomst",
   "6420d1b544e25bc0": "Tillåt kommandon och ändringar utan att fråga.",
   "f3e628efe079a3fc": [["organization"], " begränsar trådar till ", ["mode"], "."],
-  "cbe29abb29b7b6e7": "Miljö och worktree",
+  "d7cb45af5c78b157": "Lokal utcheckning eller worktree",
   "4a5b2fa42b4f00e5": "Gren och pull request",
   "aa3c0b142e86e0b7": "Ändringar",
   "89b47ad6c14843e3": "Servrar",
@@ -15453,6 +15456,11 @@
     ]
   ],
   "095a31bac63ac346": "Det gick inte att uppdatera trådens pull request",
+  "9ac86d9a92dfda2c": "aktuell",
+  "bbfee7d6375fc94b": [["position"], " av ", ["count"]],
+  "f52752fa2ecef485": "Aktuell",
+  "1def7da6605df6de": "Senaste trådar",
+  "8e36744e6d4d7f62": "Släpp för att öppna",
   "8ea93270a64cab1d": "Sök i projektets innehåll…",
   "3a69e037cacc240b": ["Sök i filinnehåll i ", ["project"]],
   "add8167a1410648f": "Matcha versaler/gemener",
@@ -17271,6 +17279,8 @@
   "2f33fd4ba878579a": "Kö: skicka första köade meddelandet",
   "f86dc7ceaa1160a9": "Kö: redigera senaste köade meddelandet",
   "7becdc6f3255bcdb": "Sidofält: växla",
+  "a18ad75272919742": "Senaste trådar: nästa",
+  "ce5ca2a15e248983": "Senaste trådar: föregående",
   "1f7a97cb2d7aeefd": "Navigering: bakåt",
   "c772c85d5f2f8eea": "Navigering: framåt",
   "4cedf35251137750": "Terminal: växla",
@@ -18150,7 +18160,8 @@
   "0cd1d572e8d4d0de": "Extra CLI-argument som skickas till pi --mode rpc när sessionen startar.",
   "5de5b5e2925cbf52": "Begränsad till ett repo, projekt eller en arbetsyta. Skapa den i Bitbucket-inställningarna för det objektet.",
   "9e5b039959e38eb3": "Med en API-token i stället för en åtkomsttoken.",
-  "cdeb60d92a16086a": "Når alla repon som ditt Atlassian-konto kan nå. Ge den läs- och skrivåtkomst till repon och pull requests, plus read:user:bitbucket och read:workspace:bitbucket.",
+  "6a1b4100eb1d93cb": "Når alla repon som ditt Atlassian-konto kan nå.",
+  "f747f15315fb3022": "Skapa en API-token",
   "733db4a56e82c7a4": "En git.cafe-token som används före CAFE_TOKEN och cafe-inloggningen, så att GitCafe fungerar utan att CLI:t är inloggat.",
   "cac6fd72a138de86": "t.ex. --chrome",
   "517b443f80c8d58e": "t.ex. 300000",
@@ -21956,40 +21967,41 @@
   "82f94ffdb2c10992": "Använda en återställningskredit?",
   "2ddc8e12899a5f25": "Använd kredit",
   "41f3328940bf1211": ["Konto ", ["initials"]],
+  "21fbd82ecb2862c7": "Abonnemang",
+  "542b6cc324265cb6": "Via",
   "b542cf2e60ab1a0a": "Kvar",
-  "b6ce3d3b43671157": "Konto",
-  "b3f11f03195b5d6b": "Per vecka",
-  "9cdef6d684681d39": "Per månad",
-  "bc16681dd895f297": [["ready"], " av ", ["total"], " tillgängliga nu"],
-  "1d3c43da6f19c73b": "Uppdatering behövs",
-  "e3850871b1b234e2": "Ofullständig avläsning",
-  "fc18083961f52b71": "Vissa modeller är tillgängliga",
-  "2b6ecc8373491465": ["Gränsen för ", ["limit"], " har nåtts"],
-  "9977241166f6d901": "Tillgängligt nu",
-  "8d5e528dbc9f8bd6": [["percent"], " % låst"],
-  "6fbe3421e2527dd8": "Okänd återställningstid",
-  "c869bd16674a6906": [["ready"], " tillgängliga · ", ["blocked"], " spärrade"],
-  "c56ece1ac6850be6": [["current"], " av ", ["accounts"], " rapporterar"],
-  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " tillgängliga"],
-  "c89b3fb569acc63f": [["current"], " av ", ["accounts"], " aktuella"],
-  "d6139ba34dc6f626": [["percent"], " % tillgängligt"],
-  "ccef55b7b4072319": [["amount"], " av ", ["capacity"], " motsvarande ", ["plan"], "-konton"],
-  "de16fd676666f667": [["amount"], "× ett helt kontos kvot"],
-  "306dd5e42c1a131d": "Viktat efter abonnemang",
-  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " aktuella"],
-  "97c571f70aed6998": "Senast rapporterat",
-  "0f0acb687c7477c6": ["Låses upp ", ["time"]],
-  "5fa0a44d11531c75": "Okänd upplåsningstid",
-  "4bf6211e5871f29b": ["Fylls på ", ["time"]],
-  "bb6aa9672acc773d": "Återställs senare än vanligt",
-  "864a3c4e018e6a72": "Lite kvar",
-  "ee52e0a89639448b": "För hög takt",
-  "5cbeab7bc06cd98b": "Låser upp",
-  "8f9fffc1bb483d73": [["count"], " enheter"],
-  "194095a54a185d97": ["Senaste värdet från ", ["machine"]],
-  "70fa821e7d835c51": "Återställningskrediter",
+  "d842db45f35ec58e": "Återställs",
+  "e686e0ac1986b577": "Jämn takt",
+  "9915572f1f5d2fac": [["timeLeft"], " % kvar vid det här laget"],
+  "1c882890d60a10ff": "Återställer",
+  "978ddc74c8ebe025": ["+", ["percent"], " % av poolen"],
+  "1d276746d73a51bd": "Använder återställningskredit…",
+  "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], " % kvar"],
+  "a8a79aa2f38c0d46": "Segment",
   "6bbf019322d4310a": "Tak på 0 $",
   "809a44f7d19a7a67": "Hantera användning",
+  "a00e74aaa421c524": "kvar",
+  "79dc57b3b1a40f91": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "om ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
   "2bebb2c9c65ced7b": "T3 Code kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
   "d57eef71f53204b9": "Kostnad",
   "794c799ae95f95cd": "Utan pris",
@@ -22023,6 +22035,7 @@
   "956bbf714c7aa12a": "Uppdatera användning",
   "d2da9b34a4ad54f6": "Anslut en miljö för att se gränser.",
   "7c77c69eb7aa0d05": "Anslut en miljö för att se användning.",
+  "748868c96e771b99": "Välj en miljö för att se gränser.",
   "9f69134e21a5865e": "Välj en miljö för att se användning.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
   "fb8d1b27c581abb5": [
@@ -23151,6 +23164,7 @@
   "c3a48b9bbe9004ae": "Visa förbrukad användning",
   "3c6389b97a0c96f7": "Fyll gränsstaplarna från 0 % till 100 % använt i stället för att tömma den återstående kvoten.",
   "c63e9a5eafa16acb": "användning gränser staplar riktning använt återstående kvot procent",
+  "8df7cab528d61531": "använt",
   "e0baa87d79ec7ed5": [["label"], ": ", ["used"], " % använt, ", ["resetsIn"]],
   "ce5c14971ba74aae": [["label"], ": ", ["used"], " % använt"],
   "cdf3d054142d3cdc": [
@@ -23171,9 +23185,11 @@
     " % av fönstret kvar"
   ],
   "1ce8ed8a85af072d": [["used"], " % använt · ", ["timeLeft"], " % av fönstret kvar"],
+  "aaece382549a115a": [["name"], ": ", ["used"], " % använt"],
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
   "291741e84bb0c0fd": "Ändra storlek på bifogade bilder",
   "0385e3e3daecde0e": "Skala bifogade bilder till högst 2000px på den längsta sidan. Stäng av för att behålla originalmåtten upp till 10 MB; vissa leverantörer avvisar för stora bilder i långa trådar. Sparas på den här enheten.",
   "1665f300c7036112": "Återställ storleksändring av bifogade bilder till standard",
@@ -23263,16 +23279,7 @@
   "1d0c0c1419decff5": "Fäst",
   "aefb74928bd5de6a": "Markera som klar",
   "4412f47232ce48f8": "Lämna över",
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " tråd med pull request"],
-        "other": [["shown"], " trådar med pull request"]
-      }
-    ]
-  ],
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "41c31c6ea26aba37": "Organisera",
   "cdba86ce40c29852": "Lämna över",
   "1957ad8996a70911": [
