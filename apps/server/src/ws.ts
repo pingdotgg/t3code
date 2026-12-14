@@ -2691,8 +2691,19 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
+      // Find indexes inline `C:\x` as the chat renders it, which follows this fixed capability.
+      const windowsDrivePathsCapability = yield* Effect.cached(
+        serverEnvironment.getDescriptor.pipe(
+          Effect.map((descriptor) => descriptor.capabilities.windowsDrivePaths),
+        ),
+      );
       const resolveSearchThreadInput = Effect.fn("ws.orchestrationV2.resolveSearchThreadInput")(
-        function* (input: OrchestrationV2SearchThreadInput) {
+        function* (clientInput: OrchestrationV2SearchThreadInput) {
+          const windowsDrivePaths = yield* windowsDrivePathsCapability;
+          const input = {
+            ...clientInput,
+            ...(windowsDrivePaths === undefined ? {} : { windowsDrivePaths }),
+          };
           if (input.skills !== undefined) return input;
           const records = yield* threadManagement
             .getThreadRecords(input.threadId, [])

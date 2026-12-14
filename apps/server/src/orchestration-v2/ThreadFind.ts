@@ -77,6 +77,7 @@ class TextKey extends Data.Class<{
   cwd: string | undefined;
   skills: NonNullable<OrchestrationV2SearchThreadInput["skills"]>;
   theme: OrchestrationV2SearchThreadInput["theme"];
+  windowsDrivePaths: boolean | undefined;
 }> {}
 
 function textKey(
@@ -84,6 +85,7 @@ function textKey(
   cwd: string | undefined,
   skills: TextKey["skills"],
   theme: TextKey["theme"],
+  windowsDrivePaths: boolean | undefined,
 ) {
   return new TextKey({
     text:
@@ -99,12 +101,13 @@ function textKey(
     cwd,
     skills,
     theme,
+    windowsDrivePaths,
   });
 }
 
 function parseText(key: TextKey): readonly string[] {
   return key.role === "plan"
-    ? searchablePlanSegments(key.text, key.cwd, key.theme)
+    ? searchablePlanSegments(key.text, key.cwd, key.theme, key.windowsDrivePaths)
     : (searchableMessageSegments(
         {
           role: key.role,
@@ -115,6 +118,7 @@ function parseText(key: TextKey): readonly string[] {
         key.cwd,
         key.skills,
         key.theme,
+        key.windowsDrivePaths,
       ) ?? []);
 }
 
@@ -265,6 +269,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         query: Schema.optional(Schema.String),
         skills: OrchestrationV2SearchThreadInput.fields.skills,
         theme: OrchestrationV2SearchThreadInput.fields.theme,
+        windowsDrivePaths: OrchestrationV2SearchThreadInput.fields.windowsDrivePaths,
       }),
     ),
   );
@@ -367,7 +372,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       scans: CompletedScans,
       renderedSnapshot: RenderedSnapshot,
     ) {
-      const { threadId, theme } = input;
+      const { threadId, theme, windowsDrivePaths } = input;
       const active = yield* sql<{ cwd: string | null }>`
       SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd
       FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id = t.project_id
@@ -381,6 +386,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         query: input.query,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
+        ...(windowsDrivePaths === undefined ? {} : { windowsDrivePaths }),
       });
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
@@ -395,6 +401,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         cwd,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
+        ...(windowsDrivePaths === undefined ? {} : { windowsDrivePaths }),
       });
       const rendered = renderedSnapshot.current;
       if (
@@ -510,7 +517,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = row;
           } else {
             const decoded = yield* decode(row);
-            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
+            const key = textKey(
+              decoded.item,
+              cwd,
+              input.skills ?? [],
+              input.theme,
+              input.windowsDrivePaths,
+            );
             const segments =
               decoded.item.type === "assistant_message" &&
               row.emptyText &&

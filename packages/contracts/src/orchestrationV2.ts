@@ -5137,6 +5137,8 @@ export class OrchestrationGetWorkflowScriptError extends Schema.TaggedError<Orch
 export const OrchestrationV2SearchThreadInput = Schema.Struct({
   threadId: ThreadId,
   theme: Schema.optionalKey(Schema.Literals(["dark", "light"])),
+  /** The server sets this from its own `windowsDrivePaths` capability. */
+  windowsDrivePaths: Schema.optionalKey(Schema.Boolean),
   /** Provider whose catalog supplies skill labels when `skills` is omitted; defaults to the thread's provider. */
   providerInstanceId: Schema.optionalKey(ProviderInstanceId),
   skills: Schema.optionalKey(
