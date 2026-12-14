@@ -133,6 +133,25 @@ describe("thread relationships", () => {
     );
   });
 
+  it("shows an unloaded fork that never started as idle, not queued", () => {
+    const parent = ThreadId.make("thread-parent");
+    const fork = ThreadId.make("thread-fork");
+    const graph = deriveThreadRelationshipGraph({
+      threads: [],
+      projection: {
+        thread: { id: parent, lineage: { parentThreadId: null } },
+        subagents: [],
+        contextTransfers: [
+          { type: "fork", sourceThreadId: parent, targetThreadId: fork, status: "pending" },
+        ],
+      } as never,
+    });
+
+    expect(
+      threadRelationshipRowStatus(graph, immediateThreadRelationships(graph, parent)[0]!),
+    ).toBe("idle");
+  });
+
   it("resolves merge-back only for forks and prefers the recorded fork source", () => {
     const source = ThreadId.make("thread-source");
     const fallbackParent = ThreadId.make("thread-parent");
