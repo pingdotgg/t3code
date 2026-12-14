@@ -4838,13 +4838,42 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           stdin: selection.stdin,
         });
       }
-      yield* runGit(
-        "GitVcsDriver.commit.addSelected",
-        cwd,
-        [...config, "add", "-A", ...selection.args],
-        { env, stdin: selection.stdin },
+      // A listed file deleted since, untracked or a staged addition, is in neither HEAD nor the
+      // work tree, so the index now lacks it too and git add would refuse the path.
+      const root = (yield* readWorktreeRoot(cwd)) ?? cwd;
+      const missing = yield* Effect.filter(
+        filePaths,
+        (file) =>
+          fileSystem.lstat(path.resolve(root, file)).pipe(
+            Effect.as(false),
+            Effect.orElseSucceed(() => true),
+          ),
+        { concurrency: 16 },
       );
-      return { ...selection, filePaths, fromStdin };
+      const indexed = new Set(
+        missing.length === 0
+          ? []
+          : splitNullSeparatedGitStdoutPaths(
+              yield* executeGit(
+                "GitVcsDriver.commit.deletedPaths",
+                cwd,
+                ["ls-files", "-z", "--full-name", "--deleted", "--", ":(top)"],
+                env ? { env } : {},
+              ),
+            ),
+      );
+      const vanished = new Set(missing.filter((file) => !indexed.has(file)));
+      const stagedPaths = filePaths.filter((file) => !vanished.has(file));
+      const staged = vanished.size === 0 ? selection : commitPathspecs(stagedPaths, fromStdin);
+      if (stagedPaths.length > 0) {
+        yield* runGit(
+          "GitVcsDriver.commit.addSelected",
+          cwd,
+          [...config, "add", "-A", ...staged.args],
+          { env, stdin: staged.stdin },
+        );
+      }
+      return { ...staged, filePaths: stagedPaths, fromStdin };
     }
     yield* stageAllCommitChanges(cwd, env);
   });
@@ -5294,7 +5323,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               : undefined;
           if (snapshot) yield* snapshot.recordStaged;
           const hasStagedChanges = selection
-            ? yield* runGit(
+            ? selection.filePaths.length > 0 &&
+              (yield* runGit(
                 "GitVcsDriver.commit.stagedChanges",
                 cwd,
                 [
@@ -5312,7 +5342,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   (error) => error.exitCode === 1,
                   () => Effect.succeed(false),
                 ),
-              )
+              ))
             : (yield* executeGit(
                 "GitVcsDriver.commit.stagedChanges",
                 cwd,

@@ -8777,6 +8777,81 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect.each([
+      { change: "staged addition", staged: true },
+      { change: "untracked file", staged: false },
+    ])("skips a selected $change deleted from the work tree", ({ staged }) =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const createAndDelete = Effect.fnUntraced(function* (file: string) {
+          yield* writeTextFile(cwd, file, `${file}\n`);
+          if (staged) yield* git(cwd, ["add", file]);
+          NodeFS.rmSync(NodePath.join(cwd, file));
+        });
+        yield* writeTextFile(cwd, "a.txt", "a\n");
+        NodeFS.rmSync(NodePath.join(cwd, "README.md"));
+        yield* createAndDelete("new.txt");
+        // The tracked deletion still matches HEAD, so it is staged; new.txt matches nothing.
+        const filePaths = ["a.txt", "README.md", "new.txt"];
+
+        const context = yield* driver.prepareCommitContext(cwd, filePaths, {
+          includePatch: false,
+        });
+        assert.equal(context?.stagedSummary, "D\tREADME.md\nA\ta.txt");
+        yield* driver.commit(cwd, "Listed", "", { stage: { filePaths } });
+
+        assert.equal(
+          yield* git(cwd, ["show", "--name-status", "--format=", "HEAD"]),
+          "D\tREADME.md\nA\ta.txt",
+        );
+        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+
+        yield* createAndDelete("gone.txt");
+        const nothing = yield* driver
+          .commit(cwd, "Gone", "", { stage: { filePaths: ["gone.txt"] } })
+          .pipe(Effect.result);
+        assert.isTrue(Result.isFailure(nothing));
+        if (Result.isFailure(nothing)) {
+          assert.equal(nothing.failure._tag, "GitNothingToCommitError");
+        }
+      }),
+    );
+
+    it.effect("stages only the selected files when they were every change", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "listed.txt", "listed\n");
+          // A file created after the status read, just before staging runs.
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          let lateFileWritten = false;
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              if (!lateFileWritten && ChildProcess.isStandardCommand(command)) {
+                if (command.args.map(String).includes("add")) {
+                  lateFileWritten = true;
+                  NodeFS.writeFileSync(NodePath.join(cwd, "late.txt"), "late\n");
+                }
+              }
+              return yield* delegate.spawn(command);
+            }),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+
+          yield* driver.commit(cwd, "Listed", "", { stage: { filePaths: ["listed.txt"] } });
+
+          assert.isTrue(lateFileWritten);
+          assert.equal(yield* git(cwd, ["show", "--name-only", "--format=", "HEAD"]), "listed.txt");
+          assert.equal(yield* git(cwd, ["status", "--porcelain"]), "?? late.txt");
+        }),
+      ),
+    );
+
     it.effect.each([{ operation: "cherry-pick", head: "CHERRY_PICK_HEAD", refs: "files" }])(
       "rejects selected-file commits during a $operation ($refs)",
       ({ operation, head, refs }, ctx) =>
