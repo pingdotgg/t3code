@@ -450,3 +450,4 @@ minimumReleaseAgeExclude:
   - nitro-ui-runtime@0.4.0
   - knip@6.53.0
   - agent-device@0.22.0
+  - electron@46.0.0-beta.4

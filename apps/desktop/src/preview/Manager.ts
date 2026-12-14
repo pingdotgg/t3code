@@ -287,13 +287,38 @@ const normalizeCaptureRect = (value: unknown): PreviewAnnotationRect | null => {
   return { x, y, width, height };
 };
 
-// A webview guest's base is transparent. The white base override does not survive a
-// cross-site frame added after load (as chat widgets do) or a debugger reattach, and
-// setting it again only reaches the next document, so captures are flattened instead.
+// NativeImage exposes only DIP sizes, truncated from pixels at fractional scales, so match the
+// pixel count of a candidate width within one DIP of the reported size.
+const devicePixelSize = (dips: Electron.Size, scaleFactor: number, pixelCount: number) => {
+  const minHeight = Math.floor(dips.height * scaleFactor);
+  const maxHeight = Math.ceil((dips.height + 1) * scaleFactor);
+  for (
+    let width = Math.max(1, Math.floor(dips.width * scaleFactor));
+    width <= Math.ceil((dips.width + 1) * scaleFactor);
+    width++
+  ) {
+    const height = pixelCount / width;
+    if (Number.isInteger(height) && height >= minHeight && height <= maxHeight) {
+      return { width, height };
+    }
+  }
+  return null;
+};
+
+// A webview guest's base is transparent and the white base override does not survive late
+// cross-site frames or debugger reattaches, so captures are flattened instead. Electron 46+
+// tags captures with the page's scale factor; the result is always a 1x device-pixel image.
 const flattenOntoWhite = (image: Electron.NativeImage) => {
   const bitmap = image.toBitmap();
-  if (!flattenBitmapOntoWhite(bitmap)) return image;
-  return nativeImage.createFromBitmap(bitmap, { ...image.getSize(), scaleFactor: 1 });
+  const flattened = flattenBitmapOntoWhite(bitmap);
+  const scaleFactor = image.getScaleFactors()[0] ?? 1;
+  if (scaleFactor === 1) {
+    return flattened
+      ? nativeImage.createFromBitmap(bitmap, { ...image.getSize(), scaleFactor: 1 })
+      : image;
+  }
+  const size = devicePixelSize(image.getSize(), scaleFactor, bitmap.byteLength / 4);
+  return size === null ? image : nativeImage.createFromBitmap(bitmap, { ...size, scaleFactor: 1 });
 };
 
 const flattenScreenshotOntoWhite = (pngBase64: string) => {
@@ -302,7 +327,7 @@ const flattenScreenshotOntoWhite = (pngBase64: string) => {
   return flattened === image ? pngBase64 : flattened.toPNG().toString("base64");
 };
 
-// capturePage returns a 1x NativeImage containing device pixels, so crop() uses
+// flattenOntoWhite returns a 1x NativeImage containing device pixels, so crop() uses
 // CSS coordinates scaled by the guest's devicePixelRatio (including page zoom).
 const cropAnnotationScreenshot = (
   image: Electron.NativeImage,
