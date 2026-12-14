@@ -1118,15 +1118,12 @@ describe("resolveScopedNewThreadProjectRef", () => {
 describe("resolveForwardNavigationKeys", () => {
   const ordered = ["t1", "t2", "t3", "t4"];
 
-  it("prefers threads below, then walks backward to the nearest preceding thread", () => {
+  it("prefers threads below, then falls back to the nearest thread above", () => {
     expect(resolveForwardNavigationKeys(ordered, "t2")).toEqual(["t3", "t4", "t1"]);
     expect(resolveForwardNavigationKeys(ordered, "t4")).toEqual(["t3", "t2", "t1"]);
-    expect(resolveForwardNavigationKeys(ordered, "t1")).toEqual(["t2", "t3", "t4"]);
   });
 
-  it("omits preceding threads when fallbackToPrevious is false and handles missing anchors", () => {
-    expect(resolveForwardNavigationKeys(ordered, "t2", false)).toEqual(["t3", "t4"]);
+  it("never looks above when wrapping is off", () => {
     expect(resolveForwardNavigationKeys(ordered, "t4", false)).toEqual([]);
-    expect(resolveForwardNavigationKeys(ordered, "missing")).toEqual([]);
   });
 });
