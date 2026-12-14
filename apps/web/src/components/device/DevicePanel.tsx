@@ -175,8 +175,8 @@ export function DevicePanel(props: {
     setStopError(undefined);
     setStopping((current) => new Set([...current, ...devices.map(stoppingKey)]));
     const results = await Promise.all(
-      devices.map((device) =>
-        shutdown({
+      devices.map(async (device) => {
+        const result = await shutdown({
           environmentId,
           input: { hostId: device.hostId, deviceId: device.id, platform: device.platform },
         }).finally(() =>
@@ -185,8 +185,13 @@ export function DevicePanel(props: {
             next.delete(stoppingKey(device));
             return next;
           }),
-        ),
-      ),
+        );
+        if (result._tag === "Success")
+          useRightPanelStore
+            .getState()
+            .closeStoppedDevice(environmentId, { hostId: device.hostId, deviceId: device.id });
+        return result;
+      }),
     );
     const failure = results.find((result) => result._tag === "Failure");
     if (failure?._tag === "Failure") setStopError(formatEnvironmentQueryError(failure.cause, m));

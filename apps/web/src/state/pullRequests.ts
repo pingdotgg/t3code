@@ -692,6 +692,27 @@ const savedPullRequestSummaryAtom = Atom.family((key: string) =>
   ),
 );
 
+const emptyHasSavedPullRequestSummaryAtom = Atom.make(false);
+
+const hasSavedPullRequestSummaryAtom = Atom.family((key: string) =>
+  Atom.make((get) => get(savedPullRequestSummariesAtom).summaries.has(key)).pipe(
+    Atom.setIdleTTL(5 * 60_000),
+  ),
+);
+
+export function useHasSavedPullRequestSummary(
+  environmentId: EnvironmentId | null,
+  reference: Pick<PullRequestRef, "host" | "repository" | "number"> | null,
+): boolean {
+  const key =
+    environmentId === null || reference === null
+      ? ""
+      : savedPullRequestKey(environmentId, reference);
+  return useAtomValue(
+    key === "" ? emptyHasSavedPullRequestSummaryAtom : hasSavedPullRequestSummaryAtom(key),
+  );
+}
+
 export function observedPullRequestTitle(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
