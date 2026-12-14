@@ -31,12 +31,18 @@ import {
   stripCoordinatorTitlePrefix,
 } from "./coordinatorHub.logic";
 import {
-  consumeCoordinatorDrillIn,
+  clearCoordinatorDrillInHistoryState,
+  coordinatorDrillInFallbackMode,
+  coordinatorRightPaneModeKey,
+  hasCoordinatorDrillIn,
+  isCoordinatorDrillInMode,
+  nextCoordinatorRightPaneHistoryState,
   parseCoordinatorRightPaneMode,
-  recordCoordinatorDrillIn,
-  replaceCoordinatorDrillIn,
   serializeCoordinatorRightPaneMode,
+  shouldPushCoordinatorRightPaneMode,
   validateCoordinatorHubSearch,
+  type CoordinatorDrillInHistoryState,
+  type CoordinatorRightPaneMode,
 } from "./coordinatorNavigation";
 
 const ENV = EnvironmentId.make("env-local");
@@ -831,21 +837,101 @@ describe("resolveCoordinatorBindingForEntry", () => {
 });
 
 describe("coordinatorNavigation right-pane URL and drill-in history", () => {
+  function createHistoryHarness(projectKey: string, initialMode: CoordinatorRightPaneMode) {
+    type Entry = { mode: CoordinatorRightPaneMode; state: CoordinatorDrillInHistoryState };
+    const stack: Entry[] = [{ mode: initialMode, state: { __TSR_index: 0 } }];
+    let cursor = 0;
+
+    const current = (): Entry => {
+      const entry = stack[cursor];
+      if (!entry) throw new Error("Empty history stack");
+      return entry;
+    };
+
+    return {
+      get mode() {
+        return current().mode;
+      },
+      get index() {
+        return cursor;
+      },
+      get length() {
+        return stack.length;
+      },
+      navigate(nextMode: CoordinatorRightPaneMode) {
+        const entry = current();
+        const shouldPush = shouldPushCoordinatorRightPaneMode(entry.mode, nextMode);
+        if (shouldPush) {
+          stack.splice(cursor + 1);
+          cursor += 1;
+          stack.push({
+            mode: nextMode,
+            state: {
+              __TSR_index: cursor,
+              coordinatorDrillIn: {
+                projectKey,
+                modeKey: coordinatorRightPaneModeKey(nextMode),
+              },
+            },
+          });
+        } else {
+          stack[cursor] = {
+            mode: nextMode,
+            state: {
+              ...nextCoordinatorRightPaneHistoryState(entry.state, {
+                projectKey,
+                currentMode: entry.mode,
+                nextMode,
+              }),
+              __TSR_index: cursor,
+            },
+          };
+        }
+        return shouldPush;
+      },
+      inPageBack(): "history.back" | "replace" | "noop" {
+        const entry = current();
+        if (!isCoordinatorDrillInMode(entry.mode)) return "noop";
+        if (hasCoordinatorDrillIn(entry.state, projectKey, entry.mode)) {
+          cursor -= 1;
+          return "history.back";
+        }
+        const fallback = coordinatorDrillInFallbackMode(entry.mode);
+        stack[cursor] = {
+          mode: fallback,
+          state: {
+            ...clearCoordinatorDrillInHistoryState(entry.state),
+            __TSR_index: cursor,
+          },
+        };
+        return "replace";
+      },
+      browserBack() {
+        if (cursor > 0) cursor -= 1;
+      },
+      browserForward() {
+        if (cursor < stack.length - 1) cursor += 1;
+      },
+    };
+  }
+
   it("round-trips right-pane modes cleanly through search params", () => {
     const workerRef = { environmentId: ENV, threadId: ThreadId.make("t-worker") };
-    const modes = [
-      { kind: "board" as const },
-      { kind: "library" as const },
-      { kind: "context" as const },
-      { kind: "diff" as const, workerRef },
-      { kind: "thread" as const, workerRef },
-      { kind: "thread" as const, workerRef, returnPane: "library" as const },
+    const modes: ReadonlyArray<CoordinatorRightPaneMode> = [
+      { kind: "board" },
+      { kind: "library" },
+      { kind: "context" },
+      { kind: "diff", workerRef },
+      { kind: "diff", workerRef, returnPane: "thread" },
+      { kind: "diff", workerRef, returnPane: "thread", threadReturnPane: "library" },
+      { kind: "thread", workerRef },
+      { kind: "thread", workerRef, returnPane: "library" },
       {
-        kind: "file" as const,
+        kind: "file",
         environmentId: ENV,
         filePath: "docs/plan.md",
         title: "Architecture Plan",
-        returnPane: "library" as const,
+        returnPane: "library",
       },
     ];
     for (const mode of modes) {
@@ -856,25 +942,86 @@ describe("coordinatorNavigation right-pane URL and drill-in history", () => {
     expect(serializeCoordinatorRightPaneMode({ kind: "board" })).toEqual({});
   });
 
-  it("tracks in-session drill-in entries across in-pane replacements and consumes on back", () => {
-    const fileA = {
-      kind: "file" as const,
+  it("preserves a clean 3-step history stack for board -> thread -> diff -> back -> back", () => {
+    const workerRef = { environmentId: ENV, threadId: ThreadId.make("t-worker") };
+    const harness = createHistoryHarness("proj-nav", { kind: "board" });
+
+    expect(harness.navigate({ kind: "thread", workerRef })).toBe(true);
+    expect(harness.navigate({ kind: "diff", workerRef, returnPane: "thread" })).toBe(true);
+    expect(harness.length).toBe(3);
+    expect(harness.index).toBe(2);
+
+    expect(harness.inPageBack()).toBe("history.back");
+    expect(harness.mode).toEqual({ kind: "thread", workerRef });
+    expect(harness.index).toBe(1);
+
+    expect(harness.inPageBack()).toBe("history.back");
+    expect(harness.mode).toEqual({ kind: "board" });
+    expect(harness.index).toBe(0);
+  });
+
+  it("does not poison back when opening Chat from top-level Diff", () => {
+    const workerRef = { environmentId: ENV, threadId: ThreadId.make("t-worker") };
+    const harness = createHistoryHarness("proj-nav", { kind: "board" });
+
+    expect(harness.navigate({ kind: "diff", workerRef })).toBe(false);
+    expect(harness.navigate({ kind: "thread", workerRef, returnPane: "board" })).toBe(false);
+    expect(harness.length).toBe(1);
+
+    expect(harness.inPageBack()).toBe("replace");
+    expect(harness.mode).toEqual({ kind: "board" });
+    expect(harness.length).toBe(1);
+  });
+
+  it("supports library -> file -> back -> forward -> back without duplicating history", () => {
+    const fileA: CoordinatorRightPaneMode = {
+      kind: "file",
       environmentId: ENV,
       filePath: "a.md",
       title: "a.md",
-      returnPane: "library" as const,
+      returnPane: "library",
     };
-    const fileB = {
-      kind: "file" as const,
+    const fileB: CoordinatorRightPaneMode = {
+      kind: "file",
       environmentId: ENV,
       filePath: "b.md",
       title: "b.md",
-      returnPane: "library" as const,
+      returnPane: "library",
     };
-    recordCoordinatorDrillIn("proj-nav", 4, fileA);
-    replaceCoordinatorDrillIn("proj-nav", 4, fileA, fileB);
-    expect(consumeCoordinatorDrillIn("proj-nav", 4, fileA)).toBe(false);
-    expect(consumeCoordinatorDrillIn("proj-nav", 4, fileB)).toBe(true);
-    expect(consumeCoordinatorDrillIn("proj-nav", 4, fileB)).toBe(false);
+    const harness = createHistoryHarness("proj-nav", { kind: "library" });
+
+    expect(harness.navigate(fileA)).toBe(true);
+    expect(harness.navigate(fileB)).toBe(false);
+    expect(harness.length).toBe(2);
+
+    expect(harness.inPageBack()).toBe("history.back");
+    expect(harness.mode).toEqual({ kind: "library" });
+    expect(harness.length).toBe(2);
+
+    harness.browserForward();
+    expect(harness.mode).toEqual(fileB);
+    expect(harness.index).toBe(1);
+
+    expect(harness.inPageBack()).toBe("history.back");
+    expect(harness.mode).toEqual({ kind: "library" });
+    expect(harness.length).toBe(2);
+    expect(harness.index).toBe(0);
+  });
+
+  it("falls back cleanly from deep-linked thread-drilled diff without leaving the app", () => {
+    const workerRef = { environmentId: ENV, threadId: ThreadId.make("t-worker") };
+    const harness = createHistoryHarness("proj-nav", {
+      kind: "diff",
+      workerRef,
+      returnPane: "thread",
+      threadReturnPane: "library",
+    });
+
+    expect(harness.inPageBack()).toBe("replace");
+    expect(harness.mode).toEqual({ kind: "thread", workerRef, returnPane: "library" });
+
+    expect(harness.inPageBack()).toBe("replace");
+    expect(harness.mode).toEqual({ kind: "library" });
+    expect(harness.length).toBe(1);
   });
 });

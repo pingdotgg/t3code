@@ -11358,6 +11358,7 @@
   "5933fca88a9e6e44": "上下文",
   "ebfa01e34354cc9c": "返回产出库",
   "bc8fef4bd7aaf2cc": "返回工位",
+  "aa564ca9f97c2f5e": "返回 Worker",
   "e8c891a4b24dc2ab": "停止 Worker",
   "b2d9fd30399b42c6": "隐藏任务看板",
   "4a615c9a5b7cc1df": "选择 Worker",
@@ -11379,6 +11380,7 @@
   "fcbce7a967704a9e": "Diff",
   "1d829f40405b2c18": "产出库",
   "e398ffac9e373fe3": "上下文",
+  "0d21598ffa2f8223": "Worker",
   "a4627e6cc314408d": "已派发",
   "50fa2be337a42e35": "全项目",
   "60d0b30642b6a0bc": [

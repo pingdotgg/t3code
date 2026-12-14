@@ -31,6 +31,7 @@ import {
 import { lazy, Suspense, useState } from "react";
 
 import { ComposerHandleContext } from "~/composerHandleContext";
+import { useDiffPanelStore, type ToolCallDiffTarget } from "~/diffPanelStore";
 import { FileMetadataThreadProvider } from "~/hooks/FileMetadataThreadProvider";
 import { useWorkspaceRevision } from "~/hooks/useWorkspaceRevision";
 import type { SideChatParentPanel } from "~/lib/sideChatPane";
@@ -66,7 +67,12 @@ import {
   type WorkerKanbanColumn,
 } from "./coordinatorHub.logic";
 import type { CoordinatorBoardScope } from "./coordinatorHubStore";
-import { coordinatorFileBaseName, type CoordinatorRightPaneMode } from "./coordinatorNavigation";
+import {
+  coordinatorDrillInFallbackMode,
+  coordinatorFileBaseName,
+  isCoordinatorDrillInMode,
+  type CoordinatorRightPaneMode,
+} from "./coordinatorNavigation";
 import { CoordinatorWorkerCard } from "./CoordinatorWorkerCard";
 import { ProjectContextPanel } from "./ProjectContextPanel";
 import { ProjectLibraryPanel, type LibraryEnvironmentOption } from "./ProjectLibraryPanel";
@@ -113,7 +119,10 @@ const COLUMN_META: ReadonlyArray<{
   },
 ];
 
-function EmbeddedWorkerDiffView(props: { readonly threadRef: ScopedThreadRef }) {
+function EmbeddedWorkerDiffView(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly visible: boolean;
+}) {
   const projection = useQuietThreadProjection(props.threadRef)?.projection ?? null;
   const checkpoints = useThreadCheckpointSummaries(props.threadRef);
   const mutationId = projection
@@ -136,7 +145,7 @@ function EmbeddedWorkerDiffView(props: { readonly threadRef: ScopedThreadRef }) 
         threadRef={props.threadRef}
         composerDraftTarget={props.threadRef}
         workspaceMutationId={revision.revision}
-        visible
+        visible={props.visible}
       />
     </Suspense>
   );
@@ -232,7 +241,7 @@ function WorkerProviderGlyph(props: { readonly entry: ProviderInstanceEntry | un
 
 function ConnectedWorkerThreadPane(props: {
   readonly workerRef: ScopedThreadRef;
-  readonly onOpenDiff: () => void;
+  readonly onOpenDiff: (target: ToolCallDiffTarget) => void;
 }) {
   const gt = useGT();
   const shell = useQuietThreadShell(props.workerRef);
@@ -312,6 +321,7 @@ function RemoteCoordinatorNoticeBar(props: {
 export interface CoordinatorKanbanWallProps {
   readonly electron: boolean;
   readonly inSheet?: boolean;
+  readonly visible?: boolean;
   readonly mode: CoordinatorRightPaneMode;
   readonly scope: CoordinatorBoardScope;
   readonly coordinatorRef: ScopedThreadRef | null;
@@ -472,7 +482,9 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
     (!activeCard.isRemote || activeCard.remoteConnectionState === "connected");
   const canStopActiveWorker =
     activeCard !== null && activeCard.active && props.canOperate && activeCardCanOperate;
-  const isDrillIn = mode.kind === "thread" || mode.kind === "file";
+  const visible = props.visible ?? true;
+  const isThreadDrilledDiff = mode.kind === "diff" && mode.returnPane === "thread";
+  const isDrillIn = isCoordinatorDrillInMode(mode);
   const drillInReturnPane =
     mode.kind === "file"
       ? mode.returnPane
@@ -484,7 +496,9 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
       props.onBackFromDrillIn();
       return;
     }
-    props.onModeChange({ kind: drillInReturnPane });
+    if (isCoordinatorDrillInMode(mode)) {
+      props.onModeChange(coordinatorDrillInFallbackMode(mode));
+    }
   };
   const activeFileTitle =
     mode.kind === "file" ? mode.title.trim() || coordinatorFileBaseName(mode.filePath) : "";
@@ -666,6 +680,54 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                 </span>
               ) : null}
             </>
+          ) : isThreadDrilledDiff ? (
+            <>
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    aria-label={gt`Back to worker`}
+                    onClick={handleBackFromDrillIn}
+                  >
+                    <ArrowLeftIcon aria-hidden />
+                    <span
+                      className={cn(
+                        "hidden @min-[24rem]/board:inline",
+                        applyWcoHeaderReserve && "wco:hidden",
+                      )}
+                    >
+                      <T>Worker</T>
+                    </span>
+                  </Button>
+                }
+                label={gt`Back to worker`}
+                side="bottom"
+              />
+              <span
+                className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
+                dir={textDirection(activeWorkerTitle)}
+              >
+                {activeWorkerTitle}
+              </span>
+              {activeWorkerIsRemote && activeWorkerEnvLabel ? (
+                <span
+                  className={cn(
+                    "hidden min-w-0 shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-3xs font-medium @min-[26rem]/board:inline-flex",
+                    activeWorkerConnected || activeWorkerLinkedLabel !== undefined
+                      ? "bg-info/10 text-info-foreground"
+                      : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  {activeWorkerConnected || activeWorkerLinkedLabel !== undefined ? (
+                    <ServerIcon aria-hidden className="size-2.5 shrink-0" />
+                  ) : (
+                    <WifiOffIcon aria-hidden className="size-2.5 shrink-0" />
+                  )}
+                  <span className="max-w-24 truncate">{activeWorkerEnvLabel}</span>
+                </span>
+              ) : null}
+            </>
           ) : (
             <>
               <div
@@ -744,7 +806,12 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                       variant="ghost-muted"
                       aria-label={gt`Diff`}
                       onClick={() =>
-                        props.onModeChange({ kind: "diff", workerRef: mode.workerRef })
+                        props.onModeChange({
+                          kind: "diff",
+                          workerRef: mode.workerRef,
+                          returnPane: "thread",
+                          ...(mode.returnPane === "library" ? { threadReturnPane: "library" } : {}),
+                        })
                       }
                     >
                       <FileDiffIcon aria-hidden />
@@ -1059,7 +1126,17 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
             <Button
               size="xs"
               variant="ghost"
-              onClick={() => props.onModeChange({ kind: "thread", workerRef: mode.workerRef })}
+              onClick={() => {
+                if (mode.returnPane === "thread") {
+                  handleBackFromDrillIn();
+                  return;
+                }
+                props.onModeChange({
+                  kind: "thread",
+                  workerRef: mode.workerRef,
+                  returnPane: "board",
+                });
+              }}
             >
               <MessageSquareIcon aria-hidden />
               <T>Chat</T>
@@ -1080,7 +1157,7 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
             />
           </div>
           <div className="min-h-0 flex-1 overflow-hidden">
-            <EmbeddedWorkerDiffView threadRef={mode.workerRef} />
+            <EmbeddedWorkerDiffView threadRef={mode.workerRef} visible={visible} />
           </div>
         </div>
       ) : mode.kind === "library" ? (
@@ -1172,7 +1249,19 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                 kind: "thread",
                 threadId: mode.workerRef.threadId as ThreadId,
               }}
-              parentPanel={props.parentPanel}
+              parentPanel={{
+                hostRef: props.parentPanel.hostRef,
+                runShellCommand: props.parentPanel.runShellCommand,
+                openToolDiff: (target: ToolCallDiffTarget) => {
+                  useDiffPanelStore.getState().selectToolCall(mode.workerRef, target);
+                  props.onModeChange({
+                    kind: "diff",
+                    workerRef: mode.workerRef,
+                    returnPane: "thread",
+                    ...(mode.returnPane === "library" ? { threadReturnPane: "library" } : {}),
+                  });
+                },
+              }}
               hideHeader
               onClose={handleBackFromDrillIn}
               onBackToSubagents={handleBackFromDrillIn}
@@ -1182,7 +1271,15 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
             <ConnectedWorkerThreadPane
               key={scopedThreadKey(mode.workerRef)}
               workerRef={mode.workerRef}
-              onOpenDiff={() => props.onModeChange({ kind: "diff", workerRef: mode.workerRef })}
+              onOpenDiff={(target: ToolCallDiffTarget) => {
+                useDiffPanelStore.getState().selectToolCall(mode.workerRef, target);
+                props.onModeChange({
+                  kind: "diff",
+                  workerRef: mode.workerRef,
+                  returnPane: "thread",
+                  ...(mode.returnPane === "library" ? { threadReturnPane: "library" } : {}),
+                });
+              }}
             />
           ) : coordinatorRef !== null && activeWorkerLinkedLabel !== undefined ? (
             <LinkedThreadPane
@@ -1195,7 +1292,7 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                 label: activeWorkerEnvLabel ?? activeWorkerLinkedLabel,
                 title: activeCard?.title ?? null,
               })}
-              visible
+              visible={visible}
               hideHeader
               onBackToSubagents={handleBackFromDrillIn}
               onOpenInMainView={() => props.onOpenMainView(mode.workerRef)}

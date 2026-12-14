@@ -11,7 +11,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import type { useNavigate } from "@tanstack/react-router";
+import type { HistoryState, useNavigate } from "@tanstack/react-router";
 
 import { getClientSettings } from "../../hooks/useSettings";
 import { deriveProviderEntriesByEnvironment } from "../../providerInstances";
@@ -27,7 +27,19 @@ import {
 import { useCoordinatorHubStore } from "./coordinatorHubStore";
 
 export type CoordinatorHubPaneParam = "board" | "diff" | "thread" | "library" | "context" | "file";
-export type CoordinatorHubReturnPaneParam = "board" | "library";
+export type CoordinatorHubTopReturnPaneParam = "board" | "library";
+export type CoordinatorHubReturnPaneParam = CoordinatorHubTopReturnPaneParam | "thread";
+
+export interface CoordinatorDrillInHistoryMarker {
+  readonly projectKey: string;
+  readonly modeKey: string;
+}
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    coordinatorDrillIn?: CoordinatorDrillInHistoryMarker;
+  }
+}
 
 export interface CoordinatorHubSearch {
   readonly pane?: CoordinatorHubPaneParam | undefined;
@@ -37,15 +49,21 @@ export interface CoordinatorHubSearch {
   readonly fileEnv?: string | undefined;
   readonly fileTitle?: string | undefined;
   readonly returnPane?: CoordinatorHubReturnPaneParam | undefined;
+  readonly threadReturnPane?: CoordinatorHubTopReturnPaneParam | undefined;
 }
 
 export type CoordinatorRightPaneMode =
   | { readonly kind: "board" }
-  | { readonly kind: "diff"; readonly workerRef: ScopedThreadRef }
+  | {
+      readonly kind: "diff";
+      readonly workerRef: ScopedThreadRef;
+      readonly returnPane?: "thread" | undefined;
+      readonly threadReturnPane?: CoordinatorHubTopReturnPaneParam | undefined;
+    }
   | {
       readonly kind: "thread";
       readonly workerRef: ScopedThreadRef;
-      readonly returnPane?: CoordinatorHubReturnPaneParam | undefined;
+      readonly returnPane?: CoordinatorHubTopReturnPaneParam | undefined;
     }
   | { readonly kind: "library" }
   | { readonly kind: "context" }
@@ -54,8 +72,14 @@ export type CoordinatorRightPaneMode =
       readonly environmentId: EnvironmentId;
       readonly filePath: string;
       readonly title: string;
-      readonly returnPane: CoordinatorHubReturnPaneParam;
+      readonly returnPane: CoordinatorHubTopReturnPaneParam;
     };
+
+export type CoordinatorDrillInMode =
+  | Extract<CoordinatorRightPaneMode, { readonly kind: "thread" | "file" }>
+  | (Extract<CoordinatorRightPaneMode, { readonly kind: "diff" }> & {
+      readonly returnPane: "thread";
+    });
 
 const VALID_PANES = new Set<CoordinatorHubPaneParam>([
   "board",
@@ -89,7 +113,14 @@ export function validateCoordinatorHubSearch(raw: Record<string, unknown>): Coor
   const fileTitle = nonEmptySearchString(raw.fileTitle);
   const rawReturnPane = nonEmptySearchString(raw.returnPane);
   const returnPane =
-    rawReturnPane === "board" || rawReturnPane === "library" ? rawReturnPane : undefined;
+    rawReturnPane === "board" || rawReturnPane === "library" || rawReturnPane === "thread"
+      ? rawReturnPane
+      : undefined;
+  const rawThreadReturnPane = nonEmptySearchString(raw.threadReturnPane);
+  const threadReturnPane =
+    rawThreadReturnPane === "board" || rawThreadReturnPane === "library"
+      ? rawThreadReturnPane
+      : undefined;
 
   return {
     ...(pane !== undefined ? { pane } : {}),
@@ -99,6 +130,7 @@ export function validateCoordinatorHubSearch(raw: Record<string, unknown>): Coor
     ...(fileEnv !== undefined ? { fileEnv } : {}),
     ...(fileTitle !== undefined ? { fileTitle } : {}),
     ...(returnPane !== undefined ? { returnPane } : {}),
+    ...(threadReturnPane !== undefined ? { threadReturnPane } : {}),
   };
 }
 
@@ -114,6 +146,14 @@ export function parseCoordinatorRightPaneMode(
         EnvironmentId.make(search.workerEnv),
         ThreadId.make(search.workerId),
       ),
+      ...(search.returnPane === "thread"
+        ? {
+            returnPane: "thread" as const,
+            ...(search.threadReturnPane === "library"
+              ? { threadReturnPane: "library" as const }
+              : {}),
+          }
+        : {}),
     };
   }
   if (search.pane === "thread" && search.workerEnv && search.workerId) {
@@ -127,12 +167,16 @@ export function parseCoordinatorRightPaneMode(
     };
   }
   if (search.pane === "file" && search.fileEnv && search.filePath) {
+    const fileReturnPane: CoordinatorHubTopReturnPaneParam =
+      search.returnPane === "board" || search.returnPane === "library"
+        ? search.returnPane
+        : "library";
     return {
       kind: "file",
       environmentId: EnvironmentId.make(search.fileEnv),
       filePath: search.filePath,
       title: search.fileTitle ?? coordinatorFileBaseName(search.filePath),
-      returnPane: search.returnPane ?? "library",
+      returnPane: fileReturnPane,
     };
   }
   return { kind: "board" };
@@ -153,6 +197,14 @@ export function serializeCoordinatorRightPaneMode(
         pane: "diff",
         workerEnv: mode.workerRef.environmentId,
         workerId: mode.workerRef.threadId,
+        ...(mode.returnPane === "thread"
+          ? {
+              returnPane: "thread" as const,
+              ...(mode.threadReturnPane === "library"
+                ? { threadReturnPane: "library" as const }
+                : {}),
+            }
+          : {}),
       };
     case "thread":
       return {
@@ -179,7 +231,9 @@ export function coordinatorRightPaneModeKey(mode: CoordinatorRightPaneMode): str
     case "context":
       return mode.kind;
     case "diff":
-      return `diff:${scopedThreadKey(mode.workerRef)}`;
+      return mode.returnPane === "thread"
+        ? `diff:${scopedThreadKey(mode.workerRef)}:thread:${mode.threadReturnPane ?? "board"}`
+        : `diff:${scopedThreadKey(mode.workerRef)}`;
     case "thread":
       return `thread:${scopedThreadKey(mode.workerRef)}:${mode.returnPane ?? "board"}`;
     case "file":
@@ -196,51 +250,104 @@ export function isSameCoordinatorRightPaneMode(
 
 export function isCoordinatorDrillInMode(
   mode: CoordinatorRightPaneMode,
-): mode is Extract<CoordinatorRightPaneMode, { readonly kind: "thread" | "file" }> {
-  return mode.kind === "thread" || mode.kind === "file";
+): mode is CoordinatorDrillInMode {
+  return (
+    mode.kind === "thread" ||
+    mode.kind === "file" ||
+    (mode.kind === "diff" && mode.returnPane === "thread")
+  );
 }
 
-// Tracks drill-in entries pushed during this session so in-page back can call history.back()
-// without leaving the app on deep links or creating duplicate back stops.
-const pushedDrillInEntries = new Set<string>();
-const MAX_PUSHED_DRILL_IN_ENTRIES = 50;
-
-function drillInEntryKey(projectKey: string, historyIndex: number, mode: CoordinatorRightPaneMode) {
-  return `${projectKey}\0${historyIndex}\0${coordinatorRightPaneModeKey(mode)}`;
-}
-
-export function recordCoordinatorDrillIn(
-  projectKey: string,
-  historyIndex: number,
-  mode: CoordinatorRightPaneMode,
-) {
-  pushedDrillInEntries.add(drillInEntryKey(projectKey, historyIndex, mode));
-  while (pushedDrillInEntries.size > MAX_PUSHED_DRILL_IN_ENTRIES) {
-    const oldest = pushedDrillInEntries.values().next().value;
-    if (oldest === undefined) break;
-    pushedDrillInEntries.delete(oldest);
-  }
-}
-
-export function replaceCoordinatorDrillIn(
-  projectKey: string,
-  historyIndex: number,
-  previousMode: CoordinatorRightPaneMode,
+export function shouldPushCoordinatorRightPaneMode(
+  currentMode: CoordinatorRightPaneMode,
   nextMode: CoordinatorRightPaneMode,
-) {
-  const previousKey = drillInEntryKey(projectKey, historyIndex, previousMode);
-  if (!pushedDrillInEntries.delete(previousKey)) return;
-  if (isCoordinatorDrillInMode(nextMode)) {
-    recordCoordinatorDrillIn(projectKey, historyIndex, nextMode);
+): boolean {
+  if (
+    (nextMode.kind === "thread" || nextMode.kind === "file") &&
+    (currentMode.kind === "board" ||
+      currentMode.kind === "library" ||
+      currentMode.kind === "context")
+  ) {
+    return true;
+  }
+  if (
+    nextMode.kind === "diff" &&
+    nextMode.returnPane === "thread" &&
+    currentMode.kind === "thread"
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function coordinatorDrillInFallbackMode(
+  mode: CoordinatorDrillInMode,
+): CoordinatorRightPaneMode {
+  switch (mode.kind) {
+    case "file":
+      return { kind: mode.returnPane };
+    case "thread":
+      return { kind: mode.returnPane ?? "board" };
+    case "diff":
+      return {
+        kind: "thread",
+        workerRef: mode.workerRef,
+        ...(mode.threadReturnPane === "library" ? { returnPane: "library" as const } : {}),
+      };
   }
 }
 
-export function consumeCoordinatorDrillIn(
+export type CoordinatorDrillInHistoryState = HistoryState & {
+  readonly __TSR_index?: number | undefined;
+};
+
+/**
+ * Non-destructive check against the active TanStack Router history entry state. Because the marker
+ * stays attached to the history entry, `library -> file -> back -> forward -> back` uses
+ * `history.back()` cleanly both times without creating duplicate history stops.
+ */
+export function hasCoordinatorDrillIn(
+  state: CoordinatorDrillInHistoryState | null | undefined,
   projectKey: string,
-  historyIndex: number,
   mode: CoordinatorRightPaneMode,
 ): boolean {
-  return pushedDrillInEntries.delete(drillInEntryKey(projectKey, historyIndex, mode));
+  if (!state || !isCoordinatorDrillInMode(mode)) return false;
+  if (typeof state.__TSR_index === "number" && state.__TSR_index <= 0) return false;
+  const marker = state.coordinatorDrillIn;
+  return (
+    marker !== undefined &&
+    marker.projectKey === projectKey &&
+    marker.modeKey === coordinatorRightPaneModeKey(mode)
+  );
+}
+
+export function clearCoordinatorDrillInHistoryState(previousState: HistoryState): HistoryState {
+  if (previousState.coordinatorDrillIn === undefined) return previousState;
+  const { coordinatorDrillIn: _removed, ...rest } = previousState;
+  return rest;
+}
+
+export function nextCoordinatorRightPaneHistoryState(
+  previousState: HistoryState,
+  input: {
+    readonly projectKey: string;
+    readonly currentMode: CoordinatorRightPaneMode;
+    readonly nextMode: CoordinatorRightPaneMode;
+  },
+): HistoryState {
+  if (
+    hasCoordinatorDrillIn(previousState, input.projectKey, input.currentMode) &&
+    isCoordinatorDrillInMode(input.nextMode)
+  ) {
+    return {
+      ...previousState,
+      coordinatorDrillIn: {
+        projectKey: input.projectKey,
+        modeKey: coordinatorRightPaneModeKey(input.nextMode),
+      },
+    };
+  }
+  return clearCoordinatorDrillInHistoryState(previousState);
 }
 
 export function buildCoordinatorHubProjectGroups(
