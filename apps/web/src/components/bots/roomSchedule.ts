@@ -18,9 +18,13 @@ export interface RoomScheduleSearch {
   readonly roomThreadId?: ThreadId | undefined;
   readonly roomProjectId?: ProjectId | undefined;
   readonly roomPrompt?: string | undefined;
+  /** Every day at this time ("HH:MM", the server's time), as the morning brief's schedule. */
+  readonly roomDailyAt?: string | undefined;
 }
 
-const ROOM_KEYS = ["roomThreadId", "roomProjectId", "roomPrompt"] as const;
+const ROOM_KEYS = ["roomThreadId", "roomProjectId", "roomPrompt", "roomDailyAt"] as const;
+const TIME_OF_DAY = /^(?:[01]\d|2[0-3]):[0-5]\d$/u;
+const EVERY_DAY: ReadonlySet<number> = new Set([0, 1, 2, 3, 4, 5, 6]);
 
 /** The search of a link to Scheduled tasks that opens the editor for this room. */
 export function roomScheduleLinkSearch(room: {
@@ -28,12 +32,14 @@ export function roomScheduleLinkSearch(room: {
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
   readonly prompt: string;
+  readonly dailyAt?: string;
 }) {
   return {
     environmentId: room.environmentId,
     roomThreadId: room.threadId,
     roomProjectId: room.projectId,
     roomPrompt: room.prompt,
+    ...(room.dailyAt === undefined ? {} : { roomDailyAt: room.dailyAt }),
   };
 }
 
@@ -46,7 +52,12 @@ export function roomScheduleSearch(raw: Record<string, unknown>): RoomScheduleSe
   const projectId = decodeId(raw.roomProjectId).pipe(Option.map(ProjectId.make));
   if (Option.isNone(threadId) || Option.isNone(projectId)) {
     return ROOM_KEYS.some((key) => Object.hasOwn(raw, key))
-      ? { roomThreadId: undefined, roomProjectId: undefined, roomPrompt: undefined }
+      ? {
+          roomThreadId: undefined,
+          roomProjectId: undefined,
+          roomPrompt: undefined,
+          roomDailyAt: undefined,
+        }
       : {};
   }
   const prompt = raw.roomPrompt;
@@ -61,6 +72,14 @@ export function roomScheduleSearch(raw: Record<string, unknown>): RoomScheduleSe
               : undefined,
         }
       : {}),
+    ...(Object.hasOwn(raw, "roomDailyAt")
+      ? {
+          roomDailyAt:
+            typeof raw.roomDailyAt === "string" && TIME_OF_DAY.test(raw.roomDailyAt)
+              ? raw.roomDailyAt
+              : undefined,
+        }
+      : {}),
   };
 }
 
@@ -68,7 +87,13 @@ export function roomScheduleSearch(raw: Record<string, unknown>): RoomScheduleSe
 export function withoutRoomSchedule<S extends RoomScheduleSearch>(
   search: S,
 ): Omit<S, keyof RoomScheduleSearch> {
-  const { roomThreadId: _thread, roomProjectId: _project, roomPrompt: _prompt, ...rest } = search;
+  const {
+    roomThreadId: _thread,
+    roomProjectId: _project,
+    roomPrompt: _prompt,
+    roomDailyAt: _dailyAt,
+    ...rest
+  } = search;
   return rest;
 }
 
@@ -84,6 +109,9 @@ export function roomScheduleDraft(search: RoomScheduleSearch) {
     threadMode: "continue" as const,
     // The room's runs go through bots.send and use no workspace of the task's: the project's folder, the plainest.
     workspaceMode: "root" as const,
+    ...(search.roomDailyAt === undefined
+      ? {}
+      : { scheduleMode: "fixed" as const, timeOfDay: search.roomDailyAt, weekdays: EVERY_DAY }),
   };
 }
 

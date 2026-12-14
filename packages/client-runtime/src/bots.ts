@@ -469,3 +469,52 @@ export function roomScheduleTitle(prompt: string): string {
     ? `${title.slice(0, ROOM_SCHEDULE_TITLE_CHARS - 1)}…`
     : title;
 }
+
+/** What the morning brief's bot is told (fork/workflows/BOTS.md, "The morning brief"). */
+const MORNING_BRIEF_INSTRUCTIONS = [
+  "You write the owner's morning brief: what changed overnight and what needs them, short enough to read on a phone.",
+  "Cover, from the servers you can read: pull requests opened, merged or waiting on the owner's review; CI and checks",
+  "that failed on main or on the owner's pull requests; benchmark results that moved; and mail starred or marked",
+  "important since yesterday morning. Lead with what needs the owner, then the rest in a line each. Say plainly when a",
+  "server couldn't be read. Never act: don't reply, merge, label or comment.",
+].join(" ");
+
+/** The schedule message that asks for the brief, every morning in its room. */
+export const MORNING_BRIEF_PROMPT = "@brief your morning brief, please";
+
+const BRIEF_SERVER = /github|mail/iu;
+
+/** The project's MCP servers the brief may read: those named for GitHub or mail, and on. */
+export function briefServers(
+  servers: Readonly<Record<string, { readonly enabled: boolean }>>,
+): ReadonlyArray<string> {
+  return Object.entries(servers)
+    .filter(([name, server]) => server.enabled && BRIEF_SERVER.test(name))
+    .map(([name]) => name);
+}
+
+/**
+ * The bot form filled in for the morning brief, nothing saved: @brief answers in the room, only when named, under the
+ * default caps, walled to the project's GitHub and mail servers. With neither, the wall stays shut, and the note says so.
+ */
+export function morningBriefDraft(input: {
+  readonly instanceId: string;
+  readonly model: string;
+  readonly holdsCeiling: boolean;
+  readonly servers: Readonly<Record<string, { readonly enabled: boolean }>>;
+}): { readonly draft: BotFormDraft; readonly wallNote: string | null } {
+  const mcp = briefServers(input.servers);
+  return {
+    draft: {
+      ...emptyBotDraft(input),
+      name: "brief",
+      instructions: MORNING_BRIEF_INSTRUCTIONS,
+      listen: false,
+      tools: { mcp },
+    },
+    wallNote:
+      mcp.length === 0
+        ? "This project has no GitHub or mail server turned on, so @brief gets no servers and would read nothing. Add one to the project in Settings first, then set the brief up again."
+        : null,
+  };
+}

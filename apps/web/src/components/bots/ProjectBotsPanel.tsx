@@ -5,8 +5,10 @@ import {
   botSpendSummary,
   botsUnsupportedByServer,
   formatBotUsd,
+  MORNING_BRIEF_PROMPT,
   stopBotCommand,
 } from "@t3tools/client-runtime/bots";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -18,7 +20,7 @@ import {
   type EnvironmentId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import {
   BotIcon,
@@ -30,11 +32,13 @@ import {
   RefreshCwIcon,
   SendIcon,
   SquareIcon,
+  SunriseIcon,
   Trash2Icon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { randomUUID } from "~/lib/utils";
 import { defaultRoomPrompt, roomScheduleLinkSearch } from "./roomSchedule";
 import { useProjects } from "../../state/entities";
@@ -252,6 +256,14 @@ export function ProjectBotsPanel({
 
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   const canOperate = useAtomValue(serverEnvironment.setBot.permissionAtom(environmentId));
+  // The morning brief's wall (fork/workflows/BOTS.md, "The morning brief"): the project's own MCP servers.
+  const projectServers = useEnvironmentSettings(
+    environmentId,
+    (settings) =>
+      resolveProjectSettings(settings, selectedProjectEntry?.id ?? null, selectedProjectEntry)
+        .settings.mcpServers,
+  );
+  const navigate = useNavigate();
 
   const query = useEnvironmentQuery(
     selectedProject === null
@@ -281,6 +293,7 @@ export function ProjectBotsPanel({
 
   const [dialogTarget, setDialogTarget] = useState<
     | { readonly mode: "add" }
+    | { readonly mode: "brief" }
     | { readonly mode: "edit"; readonly record: BotRecord; readonly revision?: string | undefined }
     | null
   >(null);
@@ -545,6 +558,20 @@ export function ProjectBotsPanel({
             >
               <RefreshCwIcon />
               Refresh
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={
+                !canOperate ||
+                data === null ||
+                !data.workflowsEnabled ||
+                data.bots.some((item) => item.name === "brief")
+              }
+              onClick={() => setDialogTarget({ mode: "brief" })}
+            >
+              <SunriseIcon />
+              Morning brief
             </Button>
             <Button
               size="sm"
@@ -889,18 +916,45 @@ export function ProjectBotsPanel({
 
       {editor !== null ? (
         <BotFormDialog
-          key={editor.mode === "edit" ? `${editor.record.name} ${editor.revision ?? ""}` : "add"}
+          key={
+            editor.mode === "edit" ? `${editor.record.name} ${editor.revision ?? ""}` : editor.mode
+          }
           environmentId={environmentId}
           project={selectedProject}
           providers={providers}
           ceilingInstanceIds={data?.ceilingInstanceIds}
           existing={editor.mode === "edit" ? editor.record : null}
+          brief={editor.mode === "brief" ? { servers: projectServers } : undefined}
           existingRevision={editor.mode === "edit" ? editor.revision : undefined}
           onClose={() => {
             setDialogTarget(null);
             setReopening(null);
           }}
-          onSaved={() => query.refresh()}
+          onSaved={() => {
+            query.refresh();
+            if (editor.mode !== "brief") return;
+            // Then its 07:30 schedule, prefilled, for the owner to save in turn.
+            if (
+              data?.room === null ||
+              data?.room === undefined ||
+              selectedProjectEntry === undefined
+            ) {
+              setActionError(
+                "@brief is saved. Open the room, then use Schedule a message to send it its morning message at 07:30.",
+              );
+              return;
+            }
+            void navigate({
+              to: "/settings/scheduled-tasks",
+              search: roomScheduleLinkSearch({
+                environmentId,
+                threadId: ThreadId.make(data.room.threadId),
+                projectId: selectedProjectEntry.id,
+                prompt: MORNING_BRIEF_PROMPT,
+                dailyAt: "07:30",
+              }),
+            });
+          }}
           onReload={
             editor.mode === "edit"
               ? () => {

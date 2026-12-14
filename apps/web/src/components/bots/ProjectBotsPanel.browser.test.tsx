@@ -109,6 +109,7 @@ const state = vi.hoisted(() => ({
   providersAtom: null as ReturnType<typeof Atom.make<ReadonlyArray<ServerProvider>>> | null,
   configAtom: null as ReturnType<typeof Atom.make<unknown>> | null,
   archivedFirst: false,
+  mcpServers: {} as Record<string, { readonly enabled: boolean }>,
 }));
 
 const canOperateTrue = Atom.make(true);
@@ -175,6 +176,18 @@ vi.mock(import("../../state/server"), async (original) => {
         permissionAtom: () => (state.canOperateFlag ? state.canOperateTrue : state.canOperateFalse),
       } as never,
     },
+  };
+});
+
+vi.mock(import("~/hooks/useSettings"), async (original) => {
+  const actual = await original();
+  const { DEFAULT_SERVER_SETTINGS } = await import("@t3tools/contracts");
+  return {
+    ...actual,
+    useEnvironmentSettings: ((_envId: unknown, selector?: (settings: unknown) => unknown) => {
+      const settings = { ...DEFAULT_SERVER_SETTINGS, mcpServers: state.mcpServers };
+      return selector ? selector(settings) : settings;
+    }) as never,
   };
 });
 
@@ -248,6 +261,7 @@ function reset(list: BotsListResult | null) {
   state.archivedFirst = false;
   state.refresh.mockReset();
   state.configAtom = Atom.make<unknown>(null);
+  state.mcpServers = {};
 }
 
 const populatedList: BotsListResult = {
@@ -496,6 +510,105 @@ describe("ProjectBotsPanel", () => {
     await screen.getByRole("option", { name: "Antigravity" }).click();
     await expect.element(screen.getByLabelText("Per-task cap (USD)")).toHaveValue("none");
     await screen.getByRole("button", { name: "Cancel" }).click();
+  });
+
+  it("prefills the morning brief, walled to the project's GitHub and mail servers, and saves only on Save", async () => {
+    reset(populatedList);
+    state.mcpServers = {
+      github: { enabled: true },
+      "work-mail": { enabled: true },
+      linear: { enabled: true },
+      "old-github": { enabled: false },
+    };
+    await using _ = await desktop();
+    await using screen = await render(
+      <ProjectBotsPanel
+        environmentId={environmentId}
+        project={projectPath}
+        onSelectProject={vi.fn()}
+        onOpenRun={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />,
+    );
+
+    await screen.getByRole("button", { name: "Morning brief" }).click();
+    await expect.element(browserPage.getByText("Set up the morning brief")).toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: "Name" })).toHaveValue("brief");
+    await expect
+      .element(
+        browserPage.getByText("It reads only github and work-mail, nothing else of the project's."),
+      )
+      .toBeVisible();
+    // Prefill only: opening the form creates and schedules nothing.
+    expect(state.calls).toEqual([]);
+    expect(screen.router?.state.location.pathname).toBe("/");
+
+    await screen.getByRole("button", { name: "Save", exact: true }).click();
+    const saved = state.calls.at(-1) as {
+      readonly kind: string;
+      readonly input: { readonly name: string; readonly record: Record<string, unknown> };
+    };
+    expect(saved.kind).toBe("setBot");
+    expect(saved.input.name).toBe("brief");
+    expect(saved.input.record).toMatchObject({
+      agent: { instanceId: "claudeAgent", ceiling: true },
+      deliver: "answer",
+      listen: false,
+      tools: { mcp: ["github", "work-mail"] },
+    });
+    // Then the schedule opens, filled in and unsaved: the room, its message, 07:30 daily.
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe("/settings/scheduled-tasks"),
+    );
+    expect(screen.router?.state.location.search).toMatchObject({
+      roomThreadId: "room-thread-1",
+      roomPrompt: "@brief your morning brief, please",
+      roomDailyAt: "07:30",
+    });
+    expect(state.calls.filter((call) => call.kind !== "setBot")).toEqual([]);
+  });
+
+  it("says the brief would read nothing when the project has no GitHub or mail server, and walls it shut", async () => {
+    reset({ ...populatedList, bots: [] });
+    state.mcpServers = { linear: { enabled: true }, github: { enabled: false } };
+    await using _ = await desktop();
+    await using screen = await render(
+      <ProjectBotsPanel
+        environmentId={environmentId}
+        project={projectPath}
+        onSelectProject={vi.fn()}
+        onOpenRun={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />,
+    );
+
+    await screen.getByRole("button", { name: "Morning brief" }).click();
+    await expect
+      .element(browserPage.getByText(/has no GitHub or mail server turned on/))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Save", exact: true }).click();
+    expect(state.calls.at(-1)).toMatchObject({
+      kind: "setBot",
+      input: { name: "brief", record: { tools: { mcp: [] } } },
+    });
+  });
+
+  it("offers the morning brief only while no bot is named brief", async () => {
+    reset({
+      ...populatedList,
+      bots: [{ ...populatedList.bots[0]!, name: "brief" }],
+    });
+    await using _ = await desktop();
+    await using screen = await render(
+      <ProjectBotsPanel
+        environmentId={environmentId}
+        project={projectPath}
+        onSelectProject={vi.fn()}
+        onOpenRun={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />,
+    );
+    await expect.element(screen.getByRole("button", { name: "Morning brief" })).toBeDisabled();
   });
 
   it("sends the revision it opened, and on a stale refusal reloads the bot's newer record", async () => {

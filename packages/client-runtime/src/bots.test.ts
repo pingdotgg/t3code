@@ -11,10 +11,12 @@ import {
   botsCeilingSignature,
   botsListRefreshSignature,
   botsUnsupportedByServer,
+  briefServers,
   defaultRoomPrompt,
   draftFromBotRecord,
   emptyBotDraft,
   isStaleBotSave,
+  morningBriefDraft,
   roomScheduleTitle,
 } from "./bots.ts";
 
@@ -477,5 +479,52 @@ describe("a scheduled message to a room", () => {
     const long = roomScheduleTitle(`@docs ${"a".repeat(80)}`);
     expect(long).toBe(`Room: @docs ${"a".repeat(47)}…`);
     expect(long).toHaveLength(60);
+  });
+});
+
+describe("the morning brief's template", () => {
+  const claude = { instanceId: "claudeAgent", model: "claude-sonnet-4-5", holdsCeiling: true };
+
+  it("walls the brief to the project's GitHub and mail servers that are on, and only those", () => {
+    expect(
+      briefServers({
+        github: { enabled: true },
+        gmail: { enabled: true },
+        "work-mail": { enabled: true },
+        linear: { enabled: true },
+        "github-old": { enabled: false },
+      }),
+    ).toEqual(["github", "gmail", "work-mail"]);
+    expect(briefServers({})).toEqual([]);
+  });
+
+  it("fills the form for @brief: its instructions, an answer, the default caps, and that wall", () => {
+    const { draft, wallNote } = morningBriefDraft({
+      ...claude,
+      servers: { github: { enabled: true }, gmail: { enabled: true } },
+    });
+    expect(draft).toMatchObject({
+      name: "brief",
+      instanceId: "claudeAgent",
+      model: "claude-sonnet-4-5",
+      deliver: "answer",
+      taskUsdMode: "capped",
+      taskUsd: "1",
+      dayUsd: "5",
+      listen: false,
+      tools: { mcp: ["github", "gmail"] },
+    });
+    expect(draft.instructions).toMatch(/starred or marked important/);
+    expect(draft.instructions).toMatch(/pull requests/);
+    expect(wallNote).toBeNull();
+  });
+
+  it("with no GitHub or mail server, walls it to none and says so, never leaving the wall open", () => {
+    const { draft, wallNote } = morningBriefDraft({
+      ...claude,
+      servers: { linear: { enabled: true } },
+    });
+    expect(draft.tools).toEqual({ mcp: [] });
+    expect(wallNote).toMatch(/no GitHub or mail server/);
   });
 });

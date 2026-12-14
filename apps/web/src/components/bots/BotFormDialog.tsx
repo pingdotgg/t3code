@@ -7,6 +7,7 @@ import {
   botPlacementNote,
   botProviderSupport,
   draftFromBotRecord,
+  morningBriefDraft,
   emptyBotDraft,
   isStaleBotSave,
   type BotFormDraft,
@@ -134,6 +135,7 @@ export function BotFormDialog({
   onClose,
   onSaved,
   onReload,
+  brief,
 }: {
   readonly environmentId: EnvironmentId;
   readonly project: string;
@@ -145,20 +147,29 @@ export function BotFormDialog({
   readonly onClose: () => void;
   readonly onSaved: () => void;
   readonly onReload?: (() => void) | undefined;
+  /** The morning brief's template (fork/workflows/BOTS.md): the form starts filled in, walled to these servers. */
+  readonly brief?:
+    | { readonly servers: Readonly<Record<string, { readonly enabled: boolean }>> }
+    | undefined;
 }) {
   const supportOptions: BotProviderSupportOptions | undefined =
     ceilingInstanceIds !== undefined ? { ceilingInstanceIds } : undefined;
   const initialProvider = pickInitialProvider(providers, supportOptions);
+  const initialAgent = {
+    instanceId: initialProvider ? String(initialProvider.instanceId) : "",
+    model: defaultModelFor(initialProvider),
+    holdsCeiling: initialProvider
+      ? botProviderSupport(initialProvider, supportOptions).holdsCeiling
+      : true,
+  };
+  // Prefill only: nothing is saved until Save, and the brief's wall is what the project already has.
+  const [template] = useState(() =>
+    brief === undefined || existing !== null
+      ? null
+      : morningBriefDraft({ ...initialAgent, servers: brief.servers }),
+  );
   const [draft, setDraft] = useState<BotFormDraft>(() =>
-    existing
-      ? draftFromBotRecord(existing)
-      : emptyBotDraft({
-          instanceId: initialProvider ? String(initialProvider.instanceId) : "",
-          model: defaultModelFor(initialProvider),
-          holdsCeiling: initialProvider
-            ? botProviderSupport(initialProvider, supportOptions).holdsCeiling
-            : true,
-        }),
+    existing ? draftFromBotRecord(existing) : (template?.draft ?? emptyBotDraft(initialAgent)),
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -263,11 +274,19 @@ export function BotFormDialog({
     >
       <DialogPopup>
         <DialogHeader>
-          <DialogTitle>{existing ? `Edit @${existing.name}` : "Add bot"}</DialogTitle>
+          <DialogTitle>
+            {existing
+              ? `Edit @${existing.name}`
+              : template
+                ? "Set up the morning brief"
+                : "Add bot"}
+          </DialogTitle>
           <DialogDescription>
             {existing
               ? "Changes take effect on the next task this bot starts."
-              : "Give a bot a role, agent, delivery mode, and daily cap for this project."}
+              : template
+                ? "@brief reads what changed overnight and answers in the room. Nothing is saved until you press Save; then its 07:30 schedule opens for you to save too."
+                : "Give a bot a role, agent, delivery mode, and daily cap for this project."}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -279,6 +298,19 @@ export function BotFormDialog({
               submit();
             }}
           >
+            {template?.wallNote ? (
+              <Alert variant="warning">
+                <InfoIcon />
+                <AlertDescription>{template.wallNote}</AlertDescription>
+              </Alert>
+            ) : template ? (
+              <Alert>
+                <InfoIcon />
+                <AlertDescription>
+                  {`It reads only ${draft.tools?.mcp.join(" and ")}, nothing else of the project's.`}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             <FormField
               id="bot-name"
               label="Name"
@@ -611,7 +643,7 @@ export function BotFormDialog({
             Cancel
           </Button>
           <Button type="submit" form="bot-record-form" disabled={saving}>
-            {saving ? "Saving…" : existing ? "Save changes" : "Add bot"}
+            {saving ? "Saving…" : existing ? "Save changes" : template ? "Save" : "Add bot"}
           </Button>
         </DialogFooter>
       </DialogPopup>

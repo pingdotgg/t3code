@@ -39,6 +39,7 @@ describe("a room's schedule link", () => {
       roomThreadId: undefined,
       roomProjectId: undefined,
       roomPrompt: undefined,
+      roomDailyAt: undefined,
     });
     expect(
       roomScheduleSearch({ roomThreadId: "t", roomProjectId: "p", roomPrompt: 7 }),
@@ -103,5 +104,23 @@ describe("a room's default prompt", () => {
     expect(defaultRoomPrompt(["docs"])).toBe("@docs ");
     expect(defaultRoomPrompt(["docs", "ship"])).toBe("@all ");
     expect(defaultRoomPrompt([])).toBe("");
+  });
+});
+
+describe("a room link with a daily time, as the morning brief's", () => {
+  it("opens the editor at that time every day, and drops a time that isn't one", () => {
+    const search = roomScheduleSearch({
+      ...roomScheduleLinkSearch({ ...room, prompt: "@brief your morning brief", dailyAt: "07:30" }),
+    });
+    expect(search.roomDailyAt).toBe("07:30");
+    expect(roomScheduleDraft(search)).toMatchObject({
+      scheduleMode: "fixed",
+      timeOfDay: "07:30",
+      weekdays: new Set([0, 1, 2, 3, 4, 5, 6]),
+    });
+    const bad = roomScheduleSearch({ ...search, roomDailyAt: "25:00" });
+    expect(bad.roomDailyAt).toBeUndefined();
+    expect(roomScheduleDraft(bad)).not.toHaveProperty("scheduleMode");
+    expect(withoutRoomSchedule({ environmentId, ...search })).toEqual({ environmentId });
   });
 });
