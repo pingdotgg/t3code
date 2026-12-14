@@ -55,12 +55,14 @@ export const HostPressure = Schema.Struct({
   diskFreeBytes: Schema.NullOr(NonNegativeInt),
   /** The largest agents by the resource under pressure; empty while memory and CPU are calm. */
   heaviestAgents: Schema.Array(HostPressureAgent),
-  /** macOS warning or critical pressure. Agent totals are estimates across live process trees. */
+  /** Null when macOS reports pressure but T3 is below the alert threshold or cannot be measured. */
   macOSMemory: Schema.optionalKey(
-    Schema.Struct({
-      since: NonNegativeInt,
-      agentBytes: Schema.NullOr(NonNegativeInt),
-    }),
+    Schema.NullOr(
+      Schema.Struct({
+        since: NonNegativeInt,
+        agentBytes: Schema.NullOr(NonNegativeInt),
+      }),
+    ),
   ),
   /** Older servers omit it. */
   severeSince: Schema.optionalKey(HostPressureSevereSince),
@@ -100,6 +102,7 @@ export function hostPressureRanking(
 /** macOS warns before critical pressure can suspend the whole app. */
 export function hostPressureWarningKinds(pressure: HostPressure): ReadonlyArray<HostPressureKind> {
   const severe = severeHostPressureKinds(pressure);
+  if (pressure.macOSMemory === null) return severe.filter((kind) => kind !== "memory");
   return pressure.macOSMemory && pressure.memory === "elevated" ? ["memory", ...severe] : severe;
 }
 
@@ -195,6 +198,7 @@ export const ResourceMonitorCapabilities = Schema.Struct({
   processStartTime: Schema.Boolean,
   processTree: Schema.Boolean,
   processIdentities: Schema.optionalKey(Schema.Boolean),
+  processFootprints: Schema.optionalKey(Schema.Boolean),
 });
 export type ResourceMonitorCapabilities = typeof ResourceMonitorCapabilities.Type;
 
@@ -245,7 +249,7 @@ export const ResourceMonitorProcessTableCommand = Schema.Struct({
   version: Schema.Literal(RESOURCE_MONITOR_PROTOCOL_VERSION),
   type: Schema.Literal("processTable"),
   identities: Schema.optionalKey(Schema.Boolean),
-  footprintRoots: Schema.optionalKey(Schema.Array(PositiveInt)),
+  footprints: Schema.optionalKey(Schema.Boolean),
   requestId: TrimmedNonEmptyString,
 });
 export type ResourceMonitorProcessTableCommand = typeof ResourceMonitorProcessTableCommand.Type;

@@ -289,6 +289,7 @@ export function nextPressureLevels(
 }
 
 const PRESSURE_INTERVAL = "5 seconds";
+const MAC_MEMORY_WARNING_BYTES = 8 * 1024 ** 3;
 // Sampling stops while nobody listens; after a longer gap a problem may have cleared and returned.
 const EPISODE_GAP_MS = 30_000;
 const MAX_UNREAD_PRESSURE_SAMPLES = 6;
@@ -626,7 +627,9 @@ const make = Effect.fn("makeHostResources")(function* () {
   const scope = yield* Scope.Scope;
   const levels = yield* Ref.make(CALM);
   const severeSince = yield* Ref.make<HostPressureSevereSince>({});
-  const macWarningSince = yield* Ref.make<number | undefined>(undefined);
+  const macWarning = yield* Ref.make<{ since: number; lastSeen: number; critical: boolean } | null>(
+    null,
+  );
   const lastSampledAt = yield* Ref.make<number | null>(null);
   const unreadSamples = yield* Ref.make({ memory: 0, cpu: 0, io: 0, disk: 0 });
   const lastHostCpu = yield* Ref.make<CpuReading | null>(null);
@@ -1077,21 +1080,29 @@ const make = Effect.fn("makeHostResources")(function* () {
         ? null
         : (now - previousCpu.at) * 1000;
     const macMemory = platform === "darwin" && next.memory !== "none";
-    const warningSince = yield* Ref.updateAndGet(macWarningSince, (start) =>
-      !macMemory
-        ? undefined
-        : unwatched || (previous.memory !== "severe" && next.memory === "severe")
-          ? now
-          : (start ?? now),
-    );
-    const roots = agentScope.processes?.roots;
-    const macAgents =
-      macMemory && roots?.size && nativeTelemetry.processFootprints
-        ? yield* nativeTelemetry.processFootprints([...roots.keys()]).pipe(
-            Effect.map((rows) => macAgentUsage(roots, rows)),
-            Effect.orElseSucceed(() => []),
-          )
+    const footprints =
+      macMemory && nativeTelemetry.processFootprints
+        ? yield* nativeTelemetry.processFootprints.pipe(Effect.orElseSucceed(() => []))
         : [];
+    const appBytes = footprints.reduce((total, row) => total + (row.footprintBytes ?? 0), 0);
+    const overLimit = appBytes > MAC_MEMORY_WARNING_BYTES;
+    const roots = agentScope.processes?.roots;
+    const macAgents = overLimit && roots?.size ? macAgentUsage(roots, footprints) : [];
+    // One normal poll can be a blip. Two clear the dismissal even inside the episode gap.
+    if (platform === "darwin" && previous.memory === "none" && next.memory === "none") {
+      yield* Ref.set(macWarning, null);
+    }
+    const critical = next.memory === "severe";
+    const warning = overLimit
+      ? yield* Ref.updateAndGet(macWarning, (last) => ({
+          since:
+            !last || now - last.lastSeen > EPISODE_GAP_MS || (critical && !last.critical)
+              ? now
+              : last.since,
+          lastSeen: now,
+          critical,
+        }))
+      : null;
     const agentUsage =
       agents === undefined || (next.memory === "none" && next.cpu === "none")
         ? macAgents
@@ -1118,17 +1129,19 @@ const make = Effect.fn("makeHostResources")(function* () {
           );
     const pressure = {
       ...next,
-      ...(warningSince === undefined
-        ? {}
-        : {
-            macOSMemory: {
-              since: warningSince,
-              agentBytes:
-                macAgents.length === 0
-                  ? null
-                  : roundCoarsely(macAgents.reduce((sum, agent) => sum + agent.memoryBytes, 0)),
-            },
-          }),
+      ...(macMemory
+        ? {
+            macOSMemory: warning
+              ? {
+                  since: warning.since,
+                  agentBytes:
+                    macAgents.length === 0
+                      ? null
+                      : roundCoarsely(macAgents.reduce((sum, agent) => sum + agent.memoryBytes, 0)),
+                }
+              : null,
+          }
+        : {}),
       diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
       severeSince: since,
     };

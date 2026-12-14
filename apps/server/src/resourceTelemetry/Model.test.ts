@@ -135,10 +135,10 @@ describe("resource telemetry process model", () => {
         row(5, 2),
         { ...row(2, 1), footprintBytes: 75 },
         row(3, 2),
-        row(4, 1, 2000),
+        row(4, 2, 2000),
       ]),
     ).toEqual([
-      { agent: "claude", threadId: "thread", memoryBytes: 175, cpuCores: null },
+      { agent: "claude", threadId: "thread", memoryBytes: 275, cpuCores: null },
       { agent: "codex", threadId: null, memoryBytes: 100, cpuCores: null },
     ]);
   });

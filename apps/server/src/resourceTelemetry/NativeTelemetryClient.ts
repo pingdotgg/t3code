@@ -196,9 +196,10 @@ export class NativeTelemetryClient extends Context.Service<
       snapshot: HostPowerSnapshot,
     ) => Effect.Effect<void, NativeTelemetryClientError>;
     readonly sampleNow: Effect.Effect<NativeTelemetrySnapshot, NativeTelemetryClientError>;
-    readonly processFootprints?: (
-      roots: ReadonlyArray<number>,
-    ) => Effect.Effect<ReadonlyArray<ResourceMonitorProcessTableEntry>, NativeTelemetryClientError>;
+    readonly processFootprints?: Effect.Effect<
+      ReadonlyArray<ResourceMonitorProcessTableEntry>,
+      NativeTelemetryClientError
+    >;
     readonly processIdentities?: Effect.Effect<
       ReadonlyArray<ResourceMonitorProcessTableEntry>,
       NativeTelemetryClientError
@@ -1024,10 +1025,7 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
     );
   });
 
-  const processTable = Effect.fnUntraced(function* (
-    identities: boolean,
-    footprintRoots?: ReadonlyArray<number>,
-  ) {
+  const processTable = Effect.fnUntraced(function* (mode: "basic" | "identities" | "footprints") {
     const current = yield* Ref.get(state);
     if (!canCommandNativeTelemetrySidecar(current.status, Option.isSome(current.handle))) {
       return yield* new NativeTelemetryUnavailable({
@@ -1035,12 +1033,21 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
       });
     }
 
-    if (identities && !Option.getOrUndefined(current.hello)?.capabilities.processIdentities) {
+    const capabilities = Option.getOrUndefined(current.hello)?.capabilities;
+    if (mode === "footprints" && !capabilities?.processFootprints) {
+      return yield* new NativeTelemetryUnavailable({ reason: "process footprints unavailable" });
+    }
+    if (mode !== "basic" && !capabilities?.processIdentities) {
       return yield* new NativeTelemetryUnavailable({ reason: "process identities unavailable" });
     }
 
     // A busy monitor must leave time for the cleanup tracker's ps fallback.
-    const timeout = identities ? Duration.millis(250) : PROCESS_TABLE_REQUEST_TIMEOUT;
+    const timeout =
+      mode === "identities"
+        ? Duration.millis(250)
+        : mode === "footprints"
+          ? MEMORY_PRESSURE_REQUEST_TIMEOUT
+          : PROCESS_TABLE_REQUEST_TIMEOUT;
     const requestId = yield* random
       .uuidV4()
       .pipe(
@@ -1060,8 +1067,8 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
     const write = writeCommand(Option.getOrThrow(current.handle), {
       version: RESOURCE_MONITOR_PROTOCOL_VERSION,
       type: "processTable",
-      ...(identities ? { identities } : {}),
-      ...(footprintRoots ? { footprintRoots } : {}),
+      ...(mode !== "basic" ? { identities: true } : {}),
+      ...(mode === "footprints" ? { footprints: true } : {}),
       requestId,
     });
     return yield* requestProcessTable(write, deferred, timeout).pipe(
@@ -1143,11 +1150,9 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
     setExternalProcesses,
     setHostPowerState,
     sampleNow,
-    processTable: processTable(false),
-    processIdentities: processTable(true),
-    processFootprints: Effect.fn("NativeTelemetryClient.processFootprints")(
-      (roots: ReadonlyArray<number>) => processTable(true, roots),
-    ),
+    processTable: processTable("basic"),
+    processIdentities: processTable("identities"),
+    processFootprints: processTable("footprints"),
     memoryPressureLevel,
     retry: Ref.get(state).pipe(
       Effect.flatMap((current) =>

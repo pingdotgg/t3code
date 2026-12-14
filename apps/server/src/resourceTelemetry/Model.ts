@@ -41,14 +41,13 @@ export function macAgentUsage(
   const agentRoots: ResourceMonitorProcessTableEntry[] = [];
   for (const process of processes) {
     const root = roots.get(process.pid);
-    if (root) {
-      // The OS may reuse a PID while a provider's session is still closing.
-      if (
-        process.startTimeMicros !== undefined &&
-        Math.floor(process.startTimeMicros / 1000) <= root.registeredAt
-      ) {
-        agentRoots.push(process);
-      }
+    // A reused PID may now be a tool of another live agent.
+    if (
+      root &&
+      process.startTimeMicros !== undefined &&
+      Math.floor(process.startTimeMicros / 1000) <= root.registeredAt
+    ) {
+      agentRoots.push(process);
     } else {
       const siblings = children.get(process.ppid) ?? [];
       siblings.push(process);
