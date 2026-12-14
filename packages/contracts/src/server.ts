@@ -297,6 +297,8 @@ export const ServerProvider = Schema.Struct({
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),
+  /** Its text generation can read a checkout, which review guides need. */
+  investigatesCheckout: Schema.optional(Schema.Boolean),
   setup: Schema.optional(
     Schema.Struct({
       canAuthenticate: Schema.Boolean,
@@ -1518,6 +1520,7 @@ export class ServerProviderUpdateError extends Schema.TaggedError<ServerProvider
 export const DatabaseMigrationProgress = Schema.Struct({
   current: Schema.Int.check(Schema.isGreaterThan(0)),
   total: Schema.Int.check(Schema.isGreaterThan(0)),
+  long: Schema.optionalKey(Schema.Boolean),
 });
 export type DatabaseMigrationProgress = typeof DatabaseMigrationProgress.Type;
 
