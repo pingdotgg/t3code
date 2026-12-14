@@ -233,10 +233,14 @@ function cdOperands(script: string): Array<string> {
 
 function literalDirectory(operand: string, workspaceRoot: string): string | null {
   // The shell keeps a quoted `~/` as written, so only a bare one means the home folder.
+  const isHome =
+    operand === "~" ||
+    operand.startsWith("~/") ||
+    (isWindowsAbsolutePath(workspaceRoot) && operand.startsWith("~\\"));
   const path = /^["']/.test(operand)
     ? operand.slice(1, -1)
-    : operand.startsWith("~/")
-      ? (expandHomePath(operand, workspaceRoot) ?? operand)
+    : isHome
+      ? (expandHomePath(`${operand}/`, workspaceRoot)?.replace(/[\\/]+$/, "") ?? operand)
       : operand;
   // The shell would expand these, and only it knows to what.
   if (!isAbsolutePath(path) || /[$`*?[\]{}"']/.test(path)) return null;
