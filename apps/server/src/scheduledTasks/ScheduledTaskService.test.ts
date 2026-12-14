@@ -720,15 +720,42 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
 );
 
 it.effect.each([
-  { status: "failed", error: "Weekly usage limit reached", heldWarning: false },
-  { status: "failed", error: "Weekly usage limit reached", heldWarning: true },
-  { status: "interrupted", error: "The run was stopped.", heldWarning: false },
-  { status: "cancelled", error: "The run was cancelled.", heldWarning: false },
-] as const)("a run that ends $status after its message was accepted records it", (outcome) =>
+  { status: "failed", error: "Weekly usage limit reached", mode: "queue", heldWarning: false },
+  { status: "failed", error: "Weekly usage limit reached", mode: "auto", heldWarning: false },
+  // A declined steer: run:2 completes without it and the message moves on to run:3.
+  {
+    status: "completed",
+    error: "The run was stopped.",
+    mode: "auto",
+    heldWarning: false,
+    movedTo: { runId: "run:3", status: "interrupted" },
+  },
+  // The turn completes before the steer lands; its fallback moves the message to run:3 only
+  // once the steer settles.
+  {
+    status: "completed",
+    error: "The run was stopped.",
+    mode: "auto",
+    heldWarning: false,
+    movedTo: { runId: "run:3", status: "interrupted" },
+    lateFallback: true,
+  },
+  { status: "interrupted", error: "The run was stopped.", mode: "queue", heldWarning: false },
+  { status: "completed", error: null, mode: "queue", heldWarning: true },
+  // Promoted to steer the active run: its own run is cancelled, its message joins run:1.
+  {
+    status: "cancelled",
+    error: null,
+    mode: "queue",
+    heldWarning: true,
+    movedTo: { runId: "run:1", status: "completed" },
+  },
+] as const)("a $mode run that ends $status (held: $heldWarning) records it", (outcome) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:test");
     const ended = yield* Deferred.make<void>();
     const sent = yield* Ref.make("");
+    const messageRun = yield* Ref.make("run:2");
     const run = { id: "run:2", status: outcome.status, rootNodeId: "node:root" };
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
@@ -738,16 +765,30 @@ it.effect.each([
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
             getThreadShell: () => Effect.succeed(threadShell(projectId)),
-            getProjectThreadRecords: () =>
+            getThreadEventSequence: () => Effect.succeed(0),
+            streamStoredEventsFrom: () => Stream.never,
+            awaitActiveSteerDelivery: () =>
+              "lateFallback" in outcome ? Ref.set(messageRun, "run:3") : Effect.void,
+            getProjectThreadRecords: (_thread, _kinds, filter) =>
               Effect.map(
-                Ref.get(sent),
-                (userMessageId) =>
+                Effect.all([Ref.get(sent), Ref.get(messageRun)]),
+                ([userMessageId, runId]) =>
                   ({
                     runs: [
                       { id: "run:1", status: "completed", userMessageId: "message:earlier" },
-                      { ...run, userMessageId },
-                    ],
-                    messages: [{ id: userMessageId, runId: "run:2" }],
+                      {
+                        ...run,
+                        userMessageId: outcome.mode === "queue" ? userMessageId : "message:active",
+                      },
+                      ...("movedTo" in outcome && outcome.movedTo.runId === "run:3"
+                        ? [{ id: "run:3", status: outcome.movedTo.status, userMessageId }]
+                        : []),
+                    ].filter(
+                      (candidate) =>
+                        filter?.runIds === undefined ||
+                        filter.runIds.includes(candidate.id as never),
+                    ),
+                    messages: [{ id: userMessageId, runId }],
                     turnItems: [
                       {
                         type: "error",
@@ -761,9 +802,22 @@ it.effect.each([
               ),
             waitForThread: (input) =>
               Deferred.await(ended).pipe(
+                Effect.andThen(
+                  "lateFallback" in outcome
+                    ? Effect.void
+                    : Ref.set(messageRun, "movedTo" in outcome ? outcome.movedTo.runId : "run:2"),
+                ),
                 Effect.as({
                   threadId: input.threadId,
-                  run: { ...run, id: input.runId, userMessageId: "" },
+                  run: {
+                    ...run,
+                    id: input.runId,
+                    userMessageId: "",
+                    status:
+                      "movedTo" in outcome && input.runId === outcome.movedTo.runId
+                        ? outcome.movedTo.status
+                        : outcome.status,
+                  },
                   timedOut: false,
                 } as never),
               ),
@@ -783,6 +837,7 @@ it.effect.each([
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:quota"),
         title: "Quota bookkeeping",
+        sendMode: outcome.mode,
         prompt: "Update the notes",
         enabled: true,
         schedule: { type: "interval", everyMs: 60_000 },
@@ -829,10 +884,16 @@ it.effect("a one-time task is removed once its turn completes", () =>
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
             getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            getThreadEventSequence: () => Effect.succeed(0),
+            streamStoredEventsFrom: () => Stream.never,
             getProjectThreadRecords: () =>
               Effect.map(
                 Ref.get(sent),
-                (userMessageId) => ({ runs: [{ ...run, userMessageId }] }) as never,
+                (userMessageId) =>
+                  ({
+                    runs: [{ ...run, userMessageId }],
+                    messages: [{ id: userMessageId, runId: run.id }],
+                  }) as never,
               ),
             waitForThread: (input) =>
               Deferred.await(ended).pipe(
@@ -899,12 +960,19 @@ it.effect("a paused one-time task run by hand before its time is kept", () =>
           ManagedPolicy.layerTest(),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
-            sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
+            sendToThread: (input) =>
+              Ref.set(sent, input.messageId).pipe(Effect.as({ delivery: "started" } as never)),
             getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            getThreadEventSequence: () => Effect.succeed(0),
+            streamStoredEventsFrom: () => Stream.never,
             getProjectThreadRecords: () =>
               Effect.map(
                 Ref.get(sent),
-                (userMessageId) => ({ runs: [{ ...run, userMessageId }] }) as never,
+                (userMessageId) =>
+                  ({
+                    runs: [{ ...run, userMessageId }],
+                    messages: [{ id: userMessageId, runId: run.id }],
+                  }) as never,
               ),
             waitForThread: (input) =>
               Deferred.await(ended).pipe(
@@ -951,11 +1019,134 @@ it.effect("a paused one-time task run by hand before its time is kept", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a declined steer reads as queued until its own run starts, however long it waits", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:test");
+    const sent = yield* Ref.make("");
+    const messageRun = yield* Ref.make("run:active");
+    const requeuedStatus = yield* Ref.make("queued");
+    const declined = yield* Deferred.make<void>();
+    const started = yield* Deferred.make<void>();
+    const queuedWaits = yield* Ref.make(0);
+    const waitingAgain = yield* Deferred.make<void>();
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            sendToThread: (input) =>
+              Ref.set(sent, input.messageId).pipe(Effect.as({ delivery: "steered" } as never)),
+            getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            getThreadEventSequence: () => Effect.succeed(0),
+            // The provider declines the steer and the message moves into its own queued run.
+            streamStoredEventsFrom: () =>
+              Stream.fromEffect(
+                Deferred.await(declined).pipe(
+                  Effect.andThen(Ref.get(sent)),
+                  Effect.map(
+                    (userMessageId) =>
+                      ({
+                        event: { type: "run.created", payload: { id: "run:3", userMessageId } },
+                      }) as never,
+                  ),
+                ),
+              ).pipe(Stream.concat(Stream.never)),
+            getProjectThreadRecords: (_thread, _kinds, filter) =>
+              Effect.map(
+                Effect.all([Ref.get(sent), Ref.get(messageRun), Ref.get(requeuedStatus)]),
+                ([userMessageId, runId, status]) =>
+                  ({
+                    runs: [
+                      { id: "run:active", status: "running", userMessageId: "message:active" },
+                      { id: "run:3", status, userMessageId },
+                    ].filter((run) => filter?.runIds?.includes(run.id as never) ?? true),
+                    messages: [{ id: userMessageId, runId }],
+                  }) as never,
+              ),
+            waitForThread: (input) =>
+              input.untilStarted === true
+                ? // The first queued wait times out after a day; the watch waits again.
+                  Ref.getAndUpdate(queuedWaits, (count) => count + 1).pipe(
+                    Effect.flatMap((count) =>
+                      count === 0
+                        ? Effect.succeed("queued")
+                        : Deferred.succeed(waitingAgain, undefined).pipe(
+                            Effect.andThen(Deferred.await(started)),
+                            Effect.andThen(Ref.get(requeuedStatus)),
+                          ),
+                    ),
+                    Effect.map(
+                      (status) =>
+                        ({
+                          threadId: input.threadId,
+                          run: { id: input.runId, status },
+                          timedOut: status === "queued",
+                        }) as never,
+                    ),
+                  )
+                : Effect.never,
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:watchdog"),
+        title: "Watchdog",
+        sendMode: "auto",
+        prompt: "Check on the subagents",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 1_200_000 },
+        projectId,
+        threadId: ThreadId.make("thread:coordinator"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const until = (predicate: (queued: boolean) => boolean) =>
+        service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter((current) => predicate(current?.lastRunQueued === true)),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+      yield* service.runNow({ id: task.id });
+      assert.notEqual((yield* service.list()).tasks[0]?.lastRunQueued, true);
+
+      const queued = yield* until((isQueued) => isQueued);
+      yield* Ref.set(messageRun, "run:3");
+      yield* Deferred.succeed(declined, undefined);
+      yield* Fiber.join(queued);
+
+      const delivered = yield* until((isQueued) => !isQueued);
+      yield* Deferred.await(waitingAgain);
+      yield* Ref.set(requeuedStatus, "running");
+      yield* Deferred.succeed(started, undefined);
+      yield* Fiber.join(delivered);
+      assert.equal((yield* service.list()).tasks[0]?.lastRunStatus, "succeeded");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a bound run follows its thread when promotion moves it mid-send", () =>
   Effect.gen(function* () {
     const scratch = ProjectId.make("project:scratch");
     const promoted = ProjectId.make("project:promoted");
-    const sends = yield* Ref.make<Array<{ projectId: ProjectId; commandId: string }>>([]);
+    const saving = yield* Deferred.make<void>();
+    const resumeSave = yield* Deferred.make<void>();
+    const sends = yield* Ref.make<Array<{ projectId: ProjectId; commandId: string; mode: string }>>(
+      [],
+    );
     // Saving reads it first. Then the rebind lands, and the promotion commits between the shell
     // read and the retry.
     const shellProjects = yield* Ref.make([promoted, scratch, promoted]);
@@ -968,7 +1159,7 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
             sendToThread: (input) =>
               Ref.updateAndGet(sends, (all) => [
                 ...all,
-                { projectId: input.projectId, commandId: input.commandId },
+                { projectId: input.projectId, commandId: input.commandId, mode: input.mode },
               ]).pipe(
                 Effect.flatMap((all) =>
                   all.length < 3
@@ -987,7 +1178,11 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
             namedProjectsRoot: "/projects",
-            isScratchProject: () => Effect.succeed(false),
+            isScratchProject: () =>
+              Deferred.succeed(saving, undefined).pipe(
+                Effect.andThen(Deferred.await(resumeSave)),
+                Effect.as(true),
+              ),
           }),
           NodeCrypto.layer,
           Scheduler.layer,
@@ -997,7 +1192,7 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const threadId = ThreadId.make("thread:promoted-during-run");
-      const { task } = yield* service.upsert({
+      const input: ScheduledTaskUpsertInput = {
         id: ScheduledTaskId.make("task:promoted-during-run"),
         title: "Check in",
         prompt: "Check progress",
@@ -1009,7 +1204,10 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
         modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
         runtimeMode: "full-access",
         interactionMode: "default",
-      });
+      };
+      yield* service.upsert({ ...input, sendMode: "auto" });
+      // A save from a client or tool that predates the mode keeps it.
+      const { task } = yield* service.upsert(input);
 
       const result = yield* service.runNow({ id: task.id });
 
@@ -1020,6 +1218,17 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
         [promoted, scratch, promoted],
       );
       assert.equal(new Set(attempts.map((attempt) => attempt.commandId)).size, 1);
+      assert.deepEqual(new Set(attempts.map((attempt) => attempt.mode)), new Set(["auto"]));
+      const staleSave = yield* service
+        .upsert({
+          ...input,
+          workspaceStrategy: { type: "worktree", branch: "task", baseRef: "main" },
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(saving);
+      yield* service.upsert({ ...input, sendMode: "queue" });
+      yield* Deferred.succeed(resumeSave, undefined);
+      assert.equal((yield* Fiber.join(staleSave)).task.sendMode, "queue");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
@@ -1600,7 +1809,9 @@ it.effect.each([
               Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
               Layer.mock(ThreadManagementService.ThreadManagementService)({
                 sendToThread: (input) =>
-                  Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
+                  Ref.set(sent, input.messageId).pipe(Effect.as({ delivery: "started" } as never)),
+                getThreadEventSequence: () => Effect.succeed(0),
+                streamStoredEventsFrom: () => Stream.never,
                 getThreadShell: () =>
                   Ref.get(gone).pipe(
                     Effect.map((removed) =>

@@ -69,6 +69,7 @@ import * as Stream from "effect/Stream";
 
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import { providerTurnCapabilities } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
@@ -213,6 +214,8 @@ export interface ThreadManagementWaitInput {
    * its agent waits to be woken, and submit it from a later turn.
    */
   readonly untilOutput?: boolean;
+  /** Return as soon as the run leaves the queue: it started, or Send now moved its message. */
+  readonly untilStarted?: boolean;
 }
 
 export interface ThreadManagementWaitResult {
@@ -465,6 +468,8 @@ export interface ThreadManagementServiceShape {
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2GetTurnItemResult, Orchestrator.OrchestratorV2Error>;
   readonly getThreadRecords: Orchestrator.OrchestratorV2["Service"]["getThreadRecords"];
+  readonly hasUnsettledCheckpointCapture: Orchestrator.OrchestratorV2["Service"]["hasUnsettledCheckpointCapture"];
+  readonly hasUnreadSteer: Orchestrator.OrchestratorV2["Service"]["hasUnreadSteer"];
   readonly awaitActiveSteerDelivery: Orchestrator.OrchestratorV2["Service"]["awaitActiveSteerDelivery"];
   readonly getThreadProjection: (
     threadId: ThreadId,
@@ -522,6 +527,18 @@ export interface ThreadManagementServiceShape {
   readonly sendToThread: (
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
+  /**
+   * Send now for a scheduled task's queued run: moves its message into the running turn only
+   * when it steers that turn as is. False, or a refused dispatch, leaves the message queued.
+   */
+  readonly steerQueuedRun: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+    readonly queuedRunId: RunId;
+  }) => Effect.Effect<
+    boolean,
+    Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
+  >;
   /** Stores what the thread's running turn returns, once it fits the schema that turn declared. */
   readonly submitRunOutput: (input: {
     readonly threadId: ThreadId;
@@ -1092,6 +1109,42 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const steerQueuedRun: ThreadManagementServiceShape["steerQueuedRun"] = Effect.fn(
+    "ThreadManagementService.steerQueuedRun",
+  )(function* (input) {
+    const target = yield* orchestrator.getThreadRecords(input.threadId, [
+      "runs",
+      "providerTurns",
+      "runtimeRequests",
+      "providerThreads",
+      "providerSessions",
+    ]);
+    const steerableRun = latestSteerableRun(target);
+    // Early exits only; the orchestrator decides again under the thread lock.
+    if (steerableRun === undefined) return false;
+    const turns = providerTurnCapabilities(target, steerableRun);
+    if (
+      turns?.supportsActiveSteering !== true ||
+      turns.activeSteeringInterruptsTools === true ||
+      target.runtimeRequests.some((request) => request.status === "pending") ||
+      !(yield* isProviderInstanceEnabledForProject({
+        projectId: target.thread.projectId,
+        instanceId: steerableRun.providerInstanceId,
+      }))
+    ) {
+      return false;
+    }
+    yield* dispatch({
+      type: "queued-message.promote-to-steer",
+      commandId: input.commandId,
+      threadId: input.threadId,
+      queuedRunId: input.queuedRunId,
+      targetRunId: steerableRun.id,
+      unattended: true,
+    });
+    return true;
+  });
+
   const submitRunOutput: ThreadManagementServiceShape["submitRunOutput"] = Effect.fn(
     "ThreadManagementService.submitRunOutput",
   )(function* (input) {
@@ -1235,7 +1288,13 @@ const make = Effect.gen(function* () {
         run.status === "completed" &&
         run.outputSchema !== undefined &&
         run.output === undefined;
-      return { run, pending, settled: isTerminalRunStatus(run.status) && !pending && !owesOutput };
+      return {
+        run,
+        pending,
+        settled:
+          (isTerminalRunStatus(run.status) && !pending && !owesOutput) ||
+          (input.untilStarted === true && run.status !== "queued"),
+      };
     });
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     const delegatedWorkResult = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
@@ -2230,6 +2289,8 @@ const make = Effect.gen(function* () {
         );
       },
     ),
+    hasUnsettledCheckpointCapture: orchestrator.hasUnsettledCheckpointCapture,
+    hasUnreadSteer: orchestrator.hasUnreadSteer,
     awaitActiveSteerDelivery: orchestrator.awaitActiveSteerDelivery,
     getThreadProjection,
     getCheckpointContext,
@@ -2256,6 +2317,7 @@ const make = Effect.gen(function* () {
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
     sendToThread,
+    steerQueuedRun,
     submitRunOutput,
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,
