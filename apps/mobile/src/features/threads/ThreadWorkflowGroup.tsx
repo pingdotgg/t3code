@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isActiveSubagentStatus,
+  workflowMemberCachedLabel,
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -188,12 +189,14 @@ function WorkflowMemberRow(props: {
   const { detail, error } = workflowMemberDetail(member);
   const metadata = workflowMemberMetadata(member, props.provider, m);
   const labels = [metadata.model, metadata.effort].filter((value) => value !== null);
+  const cached = member.cached ? workflowMemberCachedLabel(m) : null;
   return (
     <RowPressable
       accessibilityRole={canOpen ? "link" : undefined}
       accessibilityLabel={[
         presentation.title,
         presentation.statusLabel,
+        ...(cached === null ? [] : [cached]),
         ...labels,
         ...(metadata.speed === null ? [] : [metadata.speed]),
         ...(error === null ? [] : [error]),
@@ -233,7 +236,13 @@ function WorkflowMemberRow(props: {
               {presentation.statusLabel}
             </Text>
           </View>
-          <WorkflowElapsed timing={member} />
+          {cached === null ? (
+            <WorkflowElapsed timing={member} />
+          ) : (
+            <Text textRole="label" className="shrink-0 text-foreground-muted">
+              {cached}
+            </Text>
+          )}
           {canOpen ? (
             <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-subtle" />
           ) : null}
