@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import * as Option from "effect/Option";
 import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -40,14 +41,29 @@ const resources = vi.hoisted(() => ({
         root: string,
       ) => Atom.Atom<AsyncResult.AsyncResult<ProjectReadFileResult, never>>
     >(),
-  pickedEnvironmentId: null as EnvironmentId | null,
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
 }));
 vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
-  useLoadBalancedEnvironment: () => ({
+  useLoadBalancedEnvironment: (
+    ids: readonly EnvironmentId[],
+    weights: Readonly<Record<string, number>>,
+  ) => ({
     pending: false,
     failed: false,
-    environmentId: resources.pickedEnvironmentId,
+    environmentId: chooseLoadBalancedEnvironment(
+      ids.map((environmentId) => ({
+        environmentId,
+        weight: weights[environmentId] ?? 50,
+        resources: {
+          sampledAt: 100_000,
+          cpuUtilization: 0.2,
+          cpuCount: 8,
+          availableMemoryBytes: 8000,
+          totalMemoryBytes: 16000,
+        },
+      })),
+      100_000,
+    ),
     refresh: () => {},
     refreshSelection: resources.refreshSelection,
   }),
@@ -147,7 +163,6 @@ function setup() {
   resources.beforeRefs.mockReset().mockResolvedValue(undefined);
   resources.projects = [];
   resources.projectListeners.clear();
-  resources.pickedEnvironmentId = null;
   const a = EnvironmentId.make("machine-a");
   const b = EnvironmentId.make("machine-b");
   const draftId = DraftId.make("fresh-routing-draft");
@@ -224,6 +239,30 @@ function setup() {
   resources.refreshSelection.mockImplementation(async (ids) => (ids.includes(b) ? b : null));
   return { a, b, draftId, input, store };
 }
+
+function withOfflineMachine(
+  input: Parameters<typeof useDraftEnvironmentRouting>[0],
+  id: EnvironmentId,
+) {
+  const environmentById = new Map(input.environmentById);
+  const machine = environmentById.get(id)!;
+  environmentById.set(id, { ...machine, connection: { ...machine.connection, phase: "offline" } });
+  return { ...input, environmentById };
+}
+
+it("moves an automatic draft off the preferred machine when it goes offline", async () => {
+  const { a, b, draftId, input, store } = setup();
+  const preferred = { ...input, loadBalancingSettings: { loadBalancingWeights: { [a]: 100 } } };
+  await using screen = await render(<Harness input={preferred} />);
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  await screen.rerender(<Harness input={withOfflineMachine(preferred, a)} />);
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    environmentId: b,
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: b,
+  });
+  expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
+});
 
 interface HarnessProps {
   input: Parameters<typeof useDraftEnvironmentRouting>[0];
@@ -329,7 +368,7 @@ it.each(["manual", "attachments", "promoted"] as const)(
             }
           : input.draftThread,
     };
-    await using screen = await render(<Harness input={guardedInput} />);
+    await using screen = await render(<Harness input={withOfflineMachine(guardedInput, a)} />);
     await screen.getByRole("button", { name: "Send" }).click();
     expect(resources.refreshSelection).not.toHaveBeenCalled();
     expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
@@ -576,9 +615,14 @@ it("keeps a remote base the user picked when Auto balance moves the draft to ano
     environmentSelection: "auto",
     loadBalancedEnvironmentId: null,
   });
-  resources.pickedEnvironmentId = b;
   await using screen = await render(
-    <Harness input={{ ...input, draftThread: store.getDraftSession(draftId) }} />,
+    <Harness
+      input={{
+        ...input,
+        loadBalancingSettings: { loadBalancingWeights: { [b]: 100 } },
+        draftThread: store.getDraftSession(draftId),
+      }}
+    />,
   );
   await expect.element(screen.getByText(b)).toBeInTheDocument();
   await expect

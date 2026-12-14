@@ -278,6 +278,20 @@ describe("thread links", () => {
 });
 
 describe("hosted thread links", () => {
+  it("reads either thread route on an app origin, and nothing else there", () => {
+    const origins = ["https://t3.example.com:8443"];
+    const thread = { environmentId: "env-1", threadId: "thread-1", hosted: true };
+    for (const path of ["/threads/env-1/thread-1", "/env-1/thread-1"]) {
+      expect(parseThreadLinkHref(`https://t3.example.com:8443${path}`, origins)).toEqual(thread);
+      expect(parseThreadLinkHref(`https://t3.example.com:8443${path}`)).toBeNull();
+      expect(parseThreadLinkHref(`https://t3.example.com:9443${path}`, origins)).toBeNull();
+      expect(parseThreadLinkHref(`https://t3.example.com:8443${path}?x=1`, origins)).toBeNull();
+    }
+    for (const path of ["/api/environment", "/settings/about", "/draft/draft-1", "/a/b/c"]) {
+      expect(parseThreadLinkHref(`https://t3.example.com:8443${path}`, origins)).toBeNull();
+    }
+  });
+
   it("escapes every id character a sentence or path could claim, and reads it back", () => {
     const thread = ref("env.1", "thread:delegated/mcp%3A1.");
     const link = hostedThreadLink(thread);

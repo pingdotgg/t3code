@@ -59,6 +59,7 @@ const providerTurn = (
   turn: StubTurn,
   status: OrchestrationV2ProviderTurn["status"],
   completedAt: DateTime.Utc | null,
+  usedTokens?: number,
 ): Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "provider_turn.updated" }> => ({
   type: "provider_turn.updated",
   driver: turn.driver,
@@ -76,6 +77,9 @@ const providerTurn = (
     status,
     startedAt: turn.startedAt,
     completedAt,
+    ...(usedTokens === undefined
+      ? {}
+      : { tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(turn.startedAt) } }),
   },
 });
 
@@ -173,10 +177,10 @@ const childSubagentId = (child: ThreadId) => NodeId.make(`node:native:${child}`)
 
 /** Native provider events for `Story.emit`, aimed at the latest turn of a thread. */
 export const ProviderEvents = {
-  turnRunning: (threadId: ThreadId) =>
+  turnRunning: (threadId: ThreadId, usedTokens?: number) =>
     builder(threadId, "turn running", (turn) =>
       Effect.succeed({
-        events: [providerTurn(turn, "running", null)],
+        events: [providerTurn(turn, "running", null, usedTokens)],
         ingested: providerTurnIs(turn, "running"),
       }),
     ),
@@ -243,30 +247,28 @@ export const ProviderEvents = {
   /** `retainRequests` names runtime requests that outlive the turn, such as a child's question. */
   turnCompleted: (
     threadId: ThreadId,
-    options: { readonly retainRequests?: ReadonlyArray<string> } = {},
+    options: {
+      readonly retainRequests?: ReadonlyArray<string>;
+      readonly childTurnsContinue?: true;
+    } = {},
   ) =>
-    builder(
-      threadId,
-      "turn completed",
-      Effect.fn("Story.Provider.turnCompleted")(function* (turn) {
-        const now = yield* DateTime.now;
-        return {
-          events: [
-            { ...providerTurn(turn, "completed", now), ...retained(options.retainRequests) },
-            {
-              type: "turn.terminal",
-              driver: turn.driver,
-              providerThreadId: turn.providerThreadId,
-              providerTurnId: turn.providerTurnId,
-              runOrdinal: turn.runOrdinal,
-              status: "completed",
-              failure: null,
-              threadDisposition: "reusable",
-              ...retained(options.retainRequests),
-            },
-          ],
-          ingested: runIs(turn, "completed"),
-        };
+    builder(threadId, "turn completed", (turn) =>
+      Effect.succeed({
+        events: [
+          {
+            type: "turn.terminal",
+            driver: turn.driver,
+            providerThreadId: turn.providerThreadId,
+            providerTurnId: turn.providerTurnId,
+            runOrdinal: turn.runOrdinal,
+            status: "completed",
+            failure: null,
+            threadDisposition: "reusable",
+            ...(options.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
+            ...retained(options.retainRequests),
+          },
+        ],
+        ingested: runIs(turn, "completed"),
       }),
     ),
 
@@ -277,14 +279,8 @@ export const ProviderEvents = {
       Effect.fn("Story.Provider.turnInterrupted")(function* (turn, ctx) {
         const { runs } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         const run = runs.find((candidate) => candidate.id === turn.runId);
-        const now = yield* DateTime.now;
-        const interrupted = providerTurn(turn, "interrupted", now);
         return {
           events: [
-            {
-              ...interrupted,
-              providerTurn: { ...interrupted.providerTurn, ...options },
-            },
             {
               type: "turn.terminal",
               driver: turn.driver,
@@ -306,13 +302,22 @@ export const ProviderEvents = {
       }),
     ),
 
-  approvalRequest: (threadId: ThreadId, input: { readonly id: string }) =>
+  approvalRequest: (
+    threadId: ThreadId,
+    input: { readonly id: string; readonly supportsFeedback?: boolean },
+  ) =>
     builder(
       threadId,
       `approval (${input.id})`,
       Effect.fn("Story.Provider.approvalRequest")(function* (turn) {
         const requestId = RuntimeRequestId.make(input.id);
-        const capability = { type: "live" as const, providerSessionId: turn.providerSessionId };
+        const capability = {
+          type: "live" as const,
+          providerSessionId: turn.providerSessionId,
+          ...(input.supportsFeedback === undefined
+            ? {}
+            : { supportsFeedback: input.supportsFeedback }),
+        };
         return {
           events: [runtimeRequest(turn, requestId, "command", capability, yield* DateTime.now)],
           ingested: runtimeRequestIs(turn, requestId),
@@ -503,6 +508,7 @@ export const ProviderEvents = {
       readonly message: string;
       readonly class?: OrchestrationV2ProviderFailure["class"];
       readonly code?: string;
+      readonly resetInMs?: number;
       readonly childTurnsContinue?: boolean;
       /** The provider's last retry before giving up, which started this long ago. */
       readonly retry?: OrchestrationV2ProviderRetry & { readonly startedMsAgo: number };
@@ -515,7 +521,6 @@ export const ProviderEvents = {
         const now = yield* DateTime.now;
         return {
           events: [
-            providerTurn(turn, "failed", now),
             {
               type: "turn.terminal",
               driver: turn.driver,
@@ -529,6 +534,13 @@ export const ProviderEvents = {
                 message: input.message,
                 code: input.code ?? null,
                 retryable: false,
+                ...(input.resetInMs === undefined
+                  ? {}
+                  : {
+                      resetAt: DateTime.formatIso(
+                        DateTime.add(now, { milliseconds: input.resetInMs }),
+                      ),
+                    }),
               },
               ...(input.retry === undefined
                 ? {}
@@ -602,6 +614,7 @@ export const ProviderEvents = {
         const now = yield* DateTime.now;
         const subagentId = childSubagentId(input.child);
         const settled = input.status !== "running";
+        const childRootNodeId = NodeId.make(`node:native:${input.child}:root`);
         return {
           events: [
             {
@@ -664,6 +677,28 @@ export const ProviderEvents = {
                         })),
                       },
                     }),
+              },
+            },
+            // Like the Claude adapter: the child's runless root turn follows the task.
+            {
+              type: "node.updated",
+              driver: turn.driver,
+              node: {
+                id: childRootNodeId,
+                threadId: input.child,
+                runId: null,
+                parentNodeId: null,
+                rootNodeId: childRootNodeId,
+                kind: "root_turn",
+                status: input.status,
+                countsForRun: false,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+                startedAt: now,
+                completedAt: settled ? now : null,
               },
             },
           ],
@@ -918,6 +953,20 @@ export const ProviderEvents = {
             event.type === "turn-item.updated" &&
             event.payload.status === item.status,
         };
+      }),
+    ),
+
+  restartPromptRecorded: (threadId: ThreadId) =>
+    builder(threadId, "restart prompt recorded", (turn) =>
+      Effect.succeed({
+        events: turn.carriedSteerMessageIds.map((messageId) => ({
+          type: "steer.updated" as const,
+          driver: turn.driver,
+          threadId,
+          runId: turn.runId,
+          messageId,
+          status: "completed" as const,
+        })),
       }),
     ),
 
