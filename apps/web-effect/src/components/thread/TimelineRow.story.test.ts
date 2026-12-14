@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
 
 import { projectThreadSnapshot, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
-import { attachmentMessage } from "../../domain/thread/timeline.test-fixtures.ts";
+import { attachmentMessage, jfifFileMessage } from "../../domain/thread/timeline.test-fixtures.ts";
 import * as Toast from "../../ui/Toast.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
@@ -340,6 +340,32 @@ describe("TimelineRow sent files", () => {
             name: "notes.pdf",
             mimeType: "application/pdf",
             sizeBytes: 1_300_000,
+          },
+        }),
+      );
+    }),
+  );
+
+  it.effect("a file chip opens a JFIF photo sent with a generic type, as apps/web's", () =>
+    Effect.gen(function* () {
+      const photo = projectThreadSnapshot(jfifFileMessage).rows.find(
+        (candidate) => candidate._tag === "UserMessage",
+      )!;
+      const s = yield* Story.make(TimelineRow, { ...props, row: photo });
+      s.send(
+        TimelineRowMessage.EmittedMarkdown({
+          event: ChatMarkdownEvents.PressedContextChip({
+            contextId: "file_photo",
+            anchorId: "t3-context-chip-1",
+          }),
+        }),
+      ).emitted(
+        TimelineRowEvents.RequestedOpenAttachment({
+          attachment: {
+            attachmentId: "photo",
+            name: "photo.jfif",
+            mimeType: "image/jpeg",
+            sizeBytes: 70,
           },
         }),
       );

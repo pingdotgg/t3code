@@ -1,3 +1,4 @@
+import { imageMimeType } from "@t3tools/shared/image";
 import { trimMessageText } from "@t3tools/shared/model";
 import {
   mediaFileReference,
@@ -4851,7 +4852,19 @@ const timelineRowCommonUpdate = defineCommonUpdate({
                 }),
               );
         }
-        const file = row.attachments.find((candidate) => candidate.attachmentId === attachmentId);
+        const image = index < 0 ? undefined : row.images[index];
+        // A file record can bind a generic-MIME photo that the image grid shows, as apps/web.
+        const file =
+          row.attachments.find((candidate) => candidate.attachmentId === attachmentId) ??
+          (image === undefined
+            ? undefined
+            : {
+                name: image.name,
+                mimeType:
+                  imageMimeType({ name: image.name, mimeType: "" }) ?? "application/octet-stream",
+                sizeBytes: image.sizeBytes,
+                media: "file" as const,
+              });
         if (file === undefined) return $;
         return file.media === "video"
           ? $.run(

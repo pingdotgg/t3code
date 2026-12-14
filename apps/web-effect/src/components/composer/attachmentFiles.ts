@@ -7,19 +7,11 @@ import {
   pastedTextDisposition,
   wouldTextPasteExceedLimit,
 } from "@t3tools/client-runtime/text-paste";
-import { isSvgAttachment } from "@t3tools/shared/image";
+import { imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { videoMimeType } from "@t3tools/shared/video";
 
 import { isHeicImageFile } from "../../lib/imageCompression.ts";
-
-const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
-  ["gif", "image/gif"],
-  ["jpeg", "image/jpeg"],
-  ["jpg", "image/jpeg"],
-  ["png", "image/png"],
-  ["webp", "image/webp"],
-]);
 
 /**
  * Some sources (drags from other apps, files piped through a shell) hand over a
@@ -28,9 +20,7 @@ const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
 function inferImageMimeTypeForUnknownFile(file: Pick<File, "name" | "type">): string | null {
   const mimeType = file.type.toLowerCase();
   if (mimeType !== "" && mimeType !== "application/octet-stream") return null;
-  const dotIndex = file.name.lastIndexOf(".");
-  if (dotIndex <= 0) return null;
-  return IMAGE_MIME_TYPE_BY_EXTENSION.get(file.name.slice(dotIndex + 1).toLowerCase()) ?? null;
+  return imageMimeType({ name: file.name, mimeType });
 }
 
 function isDngFile(file: Pick<File, "name" | "type">): boolean {

@@ -132,6 +132,41 @@ export const attachmentMessage = (() => {
   ]);
 })();
 
+/** A JFIF photo referenced as a file, sent with a generic MIME type, so it draws as an image. */
+export const jfifFileMessage = (() => {
+  const photo = {
+    version: 1 as const,
+    kind: "file" as const,
+    contextId: "file_photo",
+    label: "photo.jfif",
+    attachmentId: "photo",
+    name: "photo.jfif",
+    mimeType: "application/octet-stream",
+    sizeBytes: 70,
+  };
+  return projectWith([
+    item(0, {
+      id: "user-jfif",
+      type: "user_message",
+      messageId: "msg-jfif",
+      inputIntent: "turn_start",
+      text: `Look at ${reference(photo)} please`,
+      attachments: [
+        {
+          type: "file",
+          id: photo.attachmentId,
+          name: photo.name,
+          mimeType: photo.mimeType,
+          sizeBytes: photo.sizeBytes,
+        },
+      ],
+      context: { version: 1, records: [photo] },
+      createdBy: "user",
+      creationSource: "web",
+    }),
+  ]);
+})();
+
 /** A PDF sent alone, which draws as a file card rather than a chip in the message's markdown. */
 export const fileMessage = projectWith([
   item(0, {
