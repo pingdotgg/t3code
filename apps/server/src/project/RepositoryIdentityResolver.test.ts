@@ -189,7 +189,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   );
 
   it.effect(
-    "returns null for non-git, missing and no-remote folders, and keeps it until git changes them",
+    "returns null for non-git, missing and no-remote folders, and keeps a no-remote miss until its config changes",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -204,50 +204,47 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         yield* git(gitDir, ["init"]);
         yield* git(gitDir, ["config", "extensions.worktreeConfig", "true"]);
 
+        const includedDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-repository-identity-included-",
+        });
+        yield* git(includedDir, ["init"]);
+        const includedConfig = path.join(includedDir, "remotes.gitconfig");
+        yield* fileSystem.writeFileString(includedConfig, "");
+        yield* git(includedDir, ["config", "include.path", includedConfig]);
+        const child = path.join(nonGitDir, "web");
+        yield* fileSystem.makeDirectory(child);
+
         const runner = yield* ProcessRunner.ProcessRunner;
         const runs: Array<ReadonlyArray<string>> = [];
-        const nested = path.join(gitDir, "nested");
-        yield* fileSystem.makeDirectory(nested);
-        // A coarse filesystem can report identical directory metadata across git init.
-        const beforeInit = yield* fileSystem.stat(nonGitDir);
-        let failNextProbe = true;
         const resolver = yield* RepositoryIdentityResolver.make().pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fileSystem,
-            stat: (target) =>
-              target === nonGitDir ? Effect.succeed(beforeInit) : fileSystem.stat(target),
-          }),
           Effect.provideService(ProcessRunner.ProcessRunner, {
             run: (input) =>
               Effect.suspend(() => {
                 runs.push(input.args);
-                if (failNextProbe && input.args.includes(nested)) {
-                  failNextProbe = false;
-                  return runner.run({ ...input, args: ["--invalid-option"] });
-                }
                 return runner.run(input);
               }),
           }),
         );
         const bareProbes = () =>
           runs.filter((args) => args.some((arg) => arg.startsWith("--git-dir=")));
+        const remoteProbes = () =>
+          runs.filter((args) => args.includes(gitDir) && !args.includes("--show-toplevel"));
 
         expect(yield* resolver.resolve(path.join(nonGitDir, "deleted"))).toBeNull();
         expect(runs).toEqual([]);
 
         expect(yield* resolver.resolve(nonGitDir)).toBeNull();
+        expect(yield* resolver.resolve(child)).toBeNull();
         expect(bareProbes()).toEqual([]);
 
         expect(yield* resolver.resolve(gitDir)).toBeNull();
+        expect(yield* resolver.resolve(includedDir)).toBeNull();
 
-        expect(yield* resolver.resolve(nested)).toBeNull();
-        // Minute-by-minute sweeps reuse unchanged null results past the short negative TTL.
-        const runCount = runs.length;
+        // Sweeps reuse an unchanged repository's missing remote past the short negative TTL.
+        const remoteProbeCount = remoteProbes().length;
         yield* TestClock.adjust("2 minutes");
-        expect(yield* resolver.resolve(path.join(nonGitDir, "deleted"))).toBeNull();
-        expect(yield* resolver.resolve(nonGitDir)).toBeNull();
         expect(yield* resolver.resolve(gitDir)).toBeNull();
-        expect(runs.length).toBe(runCount);
+        expect(remoteProbes().length).toBe(remoteProbeCount);
 
         yield* git(gitDir, [
           "config",
@@ -257,9 +254,19 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         ]);
         yield* git(nonGitDir, ["init"]);
         yield* git(nonGitDir, ["remote", "add", "origin", "git@github.com:T3Tools/other.git"]);
+        yield* git(includedDir, [
+          "config",
+          "--file",
+          includedConfig,
+          "remote.origin.url",
+          "git@github.com:T3Tools/included.git",
+        ]);
+        yield* TestClock.adjust("2 minutes");
         expect((yield* resolver.resolve(gitDir))?.canonicalKey).toBe("github.com/t3tools/t3code");
-        expect((yield* resolver.resolve(nested))?.canonicalKey).toBe("github.com/t3tools/t3code");
-        expect((yield* resolver.resolve(nonGitDir))?.canonicalKey).toBe("github.com/t3tools/other");
+        expect((yield* resolver.resolve(child))?.canonicalKey).toBe("github.com/t3tools/other");
+        expect((yield* resolver.resolve(includedDir))?.canonicalKey).toBe(
+          "github.com/t3tools/included",
+        );
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 

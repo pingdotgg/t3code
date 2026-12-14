@@ -300,35 +300,35 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
     const path = yield* Path.Path;
     const env = gitEnv(yield* HostProcess.Platform);
 
-    // Taken before git runs, so a change made while it runs alters the stamp.
-    const dirStamp = yield* statStamp(fileSystem, cwd);
     // `git -C` cannot enter a missing folder or a file, so every probe below would fail.
-    if (dirStamp === "missing" || (dirStamp && !dirStamp.startsWith("Directory:"))) {
-      return new Unresolved({ stamp: dirStamp });
-    }
+    const isFolder = yield* fileSystem.stat(cwd).pipe(
+      Effect.map((info) => info.type === "Directory"),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+      Effect.orElseSucceed(() => true),
+    );
+    if (!isFolder) return null;
 
     // git is always a real executable; cmd shell mode would split spaced paths on re-tokenization.
     const topLevelResult = yield* processRunner
       .run({
         command: "git",
         args: ["-C", cwd, "rev-parse", "--show-toplevel"],
-        env: { ...env, LC_ALL: "C" },
+        env,
         timeoutBehavior: "timedOutResult",
       })
       .pipe(Effect.option);
     if (topLevelResult._tag === "None" || topLevelResult.value.timedOut) {
-      return new Unresolved({});
+      return null;
     }
     if (topLevelResult.value.code === 0) {
       // Git appends LF on every platform; a preceding CR belongs to the path.
       const rootPath = topLevelResult.value.stdout.replace(/\n$/, "");
       return rootPath.length > 0
         ? new RepositoryIdentityCacheKey({ rootPath, isBare: false })
-        : new Unresolved({});
+        : null;
     }
 
     // Explicit Git directories preserve safe.bareRepository=explicit for both layouts.
-    let sawGitEntry = false;
     for (const [gitDir, entry] of [
       [".", "HEAD"],
       [".git", ".git"],
@@ -348,7 +348,6 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
         Effect.orElseSucceed(() => true),
       );
       if (!hasEntry) continue;
-      sawGitEntry = true;
       const bareResult = yield* processRunner
         .run({
           command: "git",
@@ -364,7 +363,7 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
           timeoutBehavior: "timedOutResult",
         })
         .pipe(Effect.option);
-      if (bareResult._tag === "None" || bareResult.value.timedOut) return new Unresolved({});
+      if (bareResult._tag === "None" || bareResult.value.timedOut) return null;
       if (bareResult.value.code !== 0) continue;
 
       const [isBare, ...rootLines] = bareResult.value.stdout.split("\n");
@@ -372,13 +371,9 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
       // A checkout's .git directory contains remotes but is not a project root.
       return isBare === "true" && rootPath.length > 0
         ? new RepositoryIdentityCacheKey({ rootPath, isBare: true })
-        : new Unresolved({});
+        : null;
     }
-    // A parent folder that becomes a repository leaves this stamp as is until the long TTL ends.
-    const notRepo =
-      topLevelResult.value.code === 128 &&
-      topLevelResult.value.stderr.startsWith("fatal: not a git repository (");
-    return new Unresolved({ stamp: !sawGitEntry && notRepo ? dirStamp : undefined });
+    return null;
   },
 );
 
@@ -422,10 +417,18 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     parseConfiguredRemoteUrls(resolved, emptyClears),
   );
   const remote = pickPrimaryRemote(remotes, resolved);
-  const configRead =
-    configResult._tag === "Some" &&
-    (configResult.value.code === 0 || configResult.value.code === 1);
-  if (!remote) return new Unresolved({ stamp: configRead ? configStamp : undefined });
+  if (!remote) {
+    const configRead =
+      configResult._tag === "Some" &&
+      (configResult.value.code === 0 || configResult.value.code === 1);
+    // The stamp cannot see included files, so only an include-free config keeps the miss.
+    const includes = configRead
+      ? yield* runGit(["config", "--get-regexp", "^include(if\\..*)?\\.path$"])
+      : Option.none();
+    const noIncludes =
+      includes._tag === "Some" && !includes.value.timedOut && includes.value.code === 1;
+    return new Unresolved({ stamp: noIncludes ? configStamp : undefined });
+  }
   const originUrl = remotes.get("origin");
   const keyUrl = yield* sshResolvedRemoteUrl(remote.remoteUrl);
   const originKeyUrl =
@@ -452,14 +455,14 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   const timeToLive = (exit: Exit.Exit<unknown>) =>
     Exit.match(exit, {
       onSuccess: (value) =>
-        value instanceof Unresolved && value.stamp === undefined
+        value === null || (value instanceof Unresolved && value.stamp === undefined)
           ? DEFAULT_NEGATIVE_CACHE_TTL
           : DEFAULT_POSITIVE_CACHE_TTL,
       onFailure: () => Duration.zero,
     });
 
-  const repositoryRootCache = yield* Cache.makeWith(
-    (cwd: string) =>
+  const repositoryRootCache = yield* Cache.makeWith<string, RepositoryIdentityCacheKey | null>(
+    (cwd) =>
       resolveRepositoryIdentityCacheKey(cwd).pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -507,23 +510,11 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     return yield* Cache.get(cache, key);
   });
 
-  const rootStamp = Effect.fnUntraced(function* (cwd: string) {
-    const stamp = yield* statStamp(fileSystem, cwd);
-    if (!stamp?.startsWith("Directory:")) return stamp;
-    // git init can leave directory size and mtime unchanged, including for bare repositories.
-    for (const entry of [".git", "HEAD"]) {
-      if (yield* fileSystem.exists(path.join(cwd, entry)).pipe(Effect.orElseSucceed(() => true))) {
-        return undefined;
-      }
-    }
-    return stamp;
-  });
-
   const resolve: RepositoryIdentityResolver["Service"]["resolve"] = Effect.fnUntraced(
     function* (cwd, options) {
       if (options?.refresh) yield* Cache.invalidate(repositoryRootCache, cwd);
-      const cacheKey = yield* getCurrent(repositoryRootCache, cwd, rootStamp(cwd));
-      if (cacheKey instanceof Unresolved) return null;
+      const cacheKey = yield* Cache.get(repositoryRootCache, cwd);
+      if (cacheKey === null) return null;
       if (options?.refresh) yield* Cache.invalidate(repositoryIdentityCache, cacheKey);
       const identity = yield* getCurrent(repositoryIdentityCache, cacheKey, configStamp(cacheKey));
       return identity instanceof Unresolved ? null : identity;
