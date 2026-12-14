@@ -315,7 +315,8 @@ const fill = Effect.fn("moorage.exampleData")(function* (home: string) {
     });
   }
   forgetArtifacts(home, before);
-  NodeFS.rmSync(examples, { recursive: true, force: true });
+  // The server may still be writing in a project that was just deleted.
+  NodeFS.rmSync(examples, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   const numbers: Array<number> = [];
   const threadIds: Array<string> = [];
   const account = () =>
