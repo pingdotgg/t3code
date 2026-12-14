@@ -20,8 +20,10 @@ import {
   DEFAULT_BOT_ACTIVITY_WINDOW,
   DEFAULT_BOT_ENTRY_PLACEMENT,
   DEFAULT_SERVER_SETTINGS,
+  globalIdleCompaction,
   idleCompactionPatch,
   isBotActivityWithinWindow,
+  readsIdleCompactionModes,
   requiredScopesForProjectMutation,
   requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
@@ -29,6 +31,7 @@ import {
   resolvePromptSuggestionPreference,
   resolveProviderInstanceEnabled,
   ServerSettings,
+  ServerSettingsFullWire,
   ServerSettingsPatch,
   withIdleCompaction,
 } from "./settings.ts";
@@ -491,6 +494,38 @@ describe("resolveIdleCompaction", () => {
     expect(idleCompactionPatch({ compactIdleThreads: false }, "beforeCacheExpires")).toEqual({
       compactIdleThreads: true,
     });
+  });
+
+  it("preserves legacy remote idle compaction settings when idleCompaction is omitted on the wire", () => {
+    const decodeFullWire = Schema.decodeUnknownSync(ServerSettingsFullWire);
+    const cases = [
+      {
+        wire: { compactIdleThreads: false },
+        expectedMode: "onReturn",
+        expectedReadsModes: false,
+        expectedPatch: { compactIdleThreads: true },
+      },
+      {
+        wire: { compactIdleThreads: "off" },
+        expectedMode: "off",
+        expectedReadsModes: true,
+        expectedPatch: { compactIdleThreads: "beforeCacheExpires" },
+      },
+      {
+        wire: { compactIdleThreads: "onReturn" },
+        expectedMode: "onReturn",
+        expectedReadsModes: true,
+        expectedPatch: { compactIdleThreads: "beforeCacheExpires" },
+      },
+    ] as const;
+
+    for (const { wire, expectedMode, expectedReadsModes, expectedPatch } of cases) {
+      const decoded = decodeFullWire(wire);
+      expect(decoded.idleCompaction).toBeUndefined();
+      expect(globalIdleCompaction(decoded)).toBe(expectedMode);
+      expect(readsIdleCompactionModes(decoded)).toBe(expectedReadsModes);
+      expect(idleCompactionPatch(decoded, "beforeCacheExpires")).toEqual(expectedPatch);
+    }
   });
 });
 

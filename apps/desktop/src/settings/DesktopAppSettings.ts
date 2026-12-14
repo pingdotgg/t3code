@@ -328,6 +328,13 @@ function setLocalEnvironmentEnabled(settings: DesktopSettings, enabled: boolean)
     : { ...settings, localEnvironmentEnabled: enabled };
 }
 
+function failClosedDesktopSettings(defaultSettings: DesktopSettings): DesktopSettings {
+  return {
+    ...defaultSettings,
+    serverExposureMode: "local-only",
+  };
+}
+
 // Fails only when the file may exist but could not be read; a missing file means defaults.
 function readSettings(
   fileSystem: FileSystem.FileSystem,
@@ -348,10 +355,7 @@ function readSettings(
         onSome: (raw) =>
           decodeDesktopSettingsJson(raw).pipe(
             Effect.map((parsed) => normalizeDesktopSettingsDocument(parsed, appVersion)),
-            Effect.orElseSucceed(() => ({
-              ...defaultSettings,
-              serverExposureMode: "local-only" as const,
-            })),
+            Effect.orElseSucceed(() => failClosedDesktopSettings(defaultSettings)),
           ),
       }),
     ),
@@ -482,7 +486,9 @@ export const make = Effect.gen(function* () {
           ).pipe(
             Effect.annotateLogs({ settingsPath: environment.desktopSettingsPath }),
             Effect.andThen(Ref.set(persistenceEnabled, false)),
-            Effect.as(resolveDefaultDesktopSettings(environment.appVersion)),
+            Effect.as(
+              failClosedDesktopSettings(resolveDefaultDesktopSettings(environment.appVersion)),
+            ),
           ),
         ),
       );
