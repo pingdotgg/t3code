@@ -1683,10 +1683,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const response = yield* turn.respond({ requestId: r.id, ...s.response }).pipe(Effect.result);
       const ended = yield* turn.awaitTerminal();
       assert.equal(ended.status, "failed");
-      assert.equal(
-        ended.failure?.message,
-        "OpenCode is waiting on a request Cue couldn't answer.",
-      );
+      assert.equal(ended.failure?.message, "OpenCode is waiting on a request Cue couldn't answer.");
       assert.equal(response._tag, s.outcome);
     }),
   );

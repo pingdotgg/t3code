@@ -1131,7 +1131,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                         onSome: (startedAt) => Math.max(0, now - startedAt),
                       }),
                       wasReady,
-                      restarted: nextState.desiredRunning && !stateDirOwned && !incompatibleDatabase,
+                      restarted:
+                        nextState.desiredRunning && !stateDirOwned && !incompatibleDatabase,
                     });
                   }
                 }

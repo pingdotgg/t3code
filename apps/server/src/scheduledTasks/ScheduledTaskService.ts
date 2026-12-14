@@ -1779,7 +1779,7 @@ export const layer = Layer.effect(
         const lastRunError = runSucceeded ? null : dispatchErrorMessage(result.cause);
         const threadId = runSucceeded ? result.value.threadId : null;
         const lastRunQueued = runSucceeded && result.value.queued;
-                yield* recordFired({
+        yield* recordFired({
           trigger,
           outcome: runSucceeded ? "started" : "failed",
           reason: !runSucceeded

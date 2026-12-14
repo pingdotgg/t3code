@@ -581,8 +581,8 @@ function RemoveMcpServer({
               ) : null}
               {source === "agent" ? (
                 <T>
-                  Agents in Cue will stop loading this server. The original config stays in
-                  place. You can turn it back on under Found in your agents.
+                  Agents in Cue will stop loading this server. The original config stays in place.
+                  You can turn it back on under Found in your agents.
                 </T>
               ) : source.transport.type === "http" ? (
                 <T>Cue signs out unless another configuration uses this sign-in.</T>
