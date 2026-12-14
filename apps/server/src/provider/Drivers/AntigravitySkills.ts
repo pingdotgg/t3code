@@ -533,5 +533,11 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       }
     }
   }
+  // agy unpacks its bundled skills into GEMINI_HOME. Scanned last so a user's skill of the same name wins.
+  yield* scanDirectory(
+    path.join(input.profileDirectory, "antigravity-acp", "builtin", "skills"),
+    "system",
+    "directory",
+  );
   return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
 });
