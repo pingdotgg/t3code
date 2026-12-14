@@ -6,10 +6,20 @@ import {
   restoreEarlyLinuxDeviceScaleFactor,
   resolveEarlyLinuxPasswordStorePreference,
   resolveLinuxDisableFeaturesSwitch,
+  supportsLinuxWindowGlass,
 } from "./DesktopEarlyElectronStartup.ts";
 
 describe("DesktopEarlyElectronStartup", () => {
   const joinPath = NodePath.posix.join;
+
+  it("only enables Linux glass on native Hyprland windows", () => {
+    const env = { XDG_CURRENT_DESKTOP: "Hyprland", WAYLAND_DISPLAY: "wayland-1" };
+    assert.isTrue(supportsLinuxWindowGlass(env, "wayland"));
+    assert.isFalse(supportsLinuxWindowGlass(env, "x11"));
+    assert.isFalse(supportsLinuxWindowGlass(env, ""));
+    assert.isFalse(supportsLinuxWindowGlass({ XDG_CURRENT_DESKTOP: "GNOME" }, "wayland"));
+    assert.isFalse(supportsLinuxWindowGlass({}, "wayland"));
+  });
 
   it("reads the persisted linux password-store preference before Electron is ready", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({

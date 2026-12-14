@@ -50,6 +50,7 @@ import * as DesktopBackendConfiguration from "./backend/DesktopBackendConfigurat
 import * as DesktopBackendPool from "./backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "./backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopNetworkInterfaces from "./backend/DesktopNetworkInterfaces.ts";
+import { supportsLinuxWindowGlass } from "./app/DesktopEarlyElectronStartup.ts";
 import * as DesktopEnvironment from "./app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "./app/DesktopManagedPolicy.ts";
 import * as DesktopLifecycle from "./app/DesktopLifecycle.ts";
@@ -106,6 +107,12 @@ const layerDesktopEnvironment = Layer.unwrap(
       homeDirectory: NodeOS.homedir(),
       platform,
       processArch,
+      linuxWindowGlass:
+        platform === "linux" &&
+        supportsLinuxWindowGlass(
+          yield* HostProcess.Environment,
+          Electron.app.commandLine.getSwitchValue("ozone-platform"),
+        ),
       ...metadata,
     });
   }),

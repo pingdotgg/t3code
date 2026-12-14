@@ -91,7 +91,9 @@ export function WindowGlassSettings() {
   const update = useUpdateScopedSettings();
   const reduced = useMediaQuery("(prefers-reduced-transparency: reduce)");
   // Vibrancy is macOS only. Elsewhere the window is see-through and the compositor owns the blur.
-  const labels: Partial<Record<WindowMaterial, string>> = isMacPlatform(navigator.platform)
+  const mac = isMacPlatform(navigator.platform);
+  const selected = !mac && material !== "off" ? "clear" : material;
+  const labels: Partial<Record<WindowMaterial, string>> = mac
     ? {
         off: gt`Off`,
         sidebar: gt`Frosted`,
@@ -105,7 +107,7 @@ export function WindowGlassSettings() {
       id="window-glass"
       title={gt`Window glass`}
       description={
-        reduced
+        reduced && mac
           ? gt`Reduce Transparency is on in macOS. Turn it off to see the desktop through the window.`
           : gt`Lower the tint to see more of the desktop. Set all tints to 100% for a solid window.`
       }
@@ -135,7 +137,7 @@ export function WindowGlassSettings() {
         control={
           <div className="w-full sm:w-52">
             <Select
-              value={material}
+              value={selected}
               onValueChange={(value) => {
                 if (
                   value === "off" ||
@@ -148,7 +150,7 @@ export function WindowGlassSettings() {
               }}
             >
               <SelectTrigger size="sm" aria-label={setting.title}>
-                <SelectValue>{labels[material] ?? labels.clear}</SelectValue>
+                <SelectValue>{labels[selected]}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
                 {Object.entries(labels).map(([key, label]) => (

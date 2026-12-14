@@ -214,8 +214,8 @@ const layerElectronTheme = Layer.succeed(ElectronTheme.ElectronTheme, {
   onUpdated: () => Effect.void,
 } satisfies ElectronTheme.ElectronTheme["Service"]);
 
-const layerDesktopEnvironmentFor = (platform: NodeJS.Platform) =>
-  DesktopEnvironment.layer({ ...environmentInput, platform }).pipe(
+const layerDesktopEnvironmentFor = (platform: NodeJS.Platform, linuxWindowGlass = false) =>
+  DesktopEnvironment.layer({ ...environmentInput, platform, linuxWindowGlass }).pipe(
     Layer.provide(
       Layer.mergeAll(
         NodeServices.layer,
@@ -255,6 +255,7 @@ function layerTest(input: {
   readonly focusedWindow?: Electron.BrowserWindow;
   readonly fallbackWindow?: Electron.BrowserWindow;
   readonly platform?: NodeJS.Platform;
+  readonly linuxWindowGlass?: boolean;
   readonly appearanceWindows?: ReadonlyArray<{
     readonly window: Electron.BrowserWindow;
     readonly titleBarOverlay: boolean;
@@ -342,7 +343,7 @@ function layerTest(input: {
         }),
         input.platform === undefined
           ? layerDesktopEnvironment
-          : layerDesktopEnvironmentFor(input.platform),
+          : layerDesktopEnvironmentFor(input.platform, input.linuxWindowGlass),
         layerDesktopAppSettings,
         layerDesktopClientSettings,
         layerDesktopServerExposure,
@@ -1071,6 +1072,7 @@ describe("DesktopWindow", () => {
         createCount: yield* Ref.make(0),
         mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
         platform: "linux",
+        linuxWindowGlass: true,
         createdWindowOptions,
       });
 
@@ -1084,6 +1086,7 @@ describe("DesktopWindow", () => {
 
       const [options] = createdWindowOptions;
       assert.isTrue(options?.transparent);
+      assert.include(options?.webPreferences?.additionalArguments ?? [], "--t3-linux-window-glass");
       assert.equal(options?.backgroundColor, "#ffffff");
       assert.isObject(options?.titleBarOverlay);
       assert.equal(vi.mocked(fake.window.setVibrancy).mock.calls.length, 0);
@@ -1094,7 +1097,10 @@ describe("DesktopWindow", () => {
     }),
   );
 
-  it.effect.each([{ platform: "win32" as const, expectedHeight: 40 }])(
+  it.effect.each([
+    { platform: "win32" as const, expectedHeight: 40 },
+    { platform: "linux" as const, expectedHeight: 52 },
+  ])(
     "keeps $platform opaque with its $expectedHeight px title bar when a Mac material is requested",
     ({ platform, expectedHeight }) =>
       Effect.gen(function* () {

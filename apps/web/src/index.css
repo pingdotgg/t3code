@@ -2026,6 +2026,20 @@ body {
     background-color: color-mix(in srgb, var(--sidebar) var(--sidebar-tint, 78%), transparent);
   }
 
+  /* Keep the small footer controls legible over bright or busy wallpaper. Fade
+     in only the tint missing from a low-opacity sidebar. */
+  html.window-glass [data-slot="sidebar-footer"] {
+    --sidebar-icon-color: var(--contrast-sidebar-foreground);
+    background-image: linear-gradient(
+      transparent,
+      color-mix(in srgb, var(--sidebar) max(0%, 80% - var(--sidebar-tint, 78%)), transparent) 35%
+    );
+  }
+
+  html.window-glass [data-slot="sidebar-footer"] [data-slot="sidebar-menu-button"] > svg {
+    stroke-width: 2;
+  }
+
   html.window-glass [data-chat-header] {
     background-color: color-mix(
       in srgb,
