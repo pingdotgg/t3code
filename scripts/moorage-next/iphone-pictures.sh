@@ -100,6 +100,8 @@ for runtime in sorted(runtimes, key=lambda r: [int(n) for n in re.findall(r"\d+"
   xcrun simctl bootstatus "$udid" -b
   xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100
   xcrun simctl install "$udid" "$app"
+  # Expo's development button would cover the screen's own.
+  xcrun simctl spawn "$udid" defaults write "$bundle" EXDevMenuShowFloatingActionButton -bool false
   open_app
   tap "Work"
   picture "1-work"
