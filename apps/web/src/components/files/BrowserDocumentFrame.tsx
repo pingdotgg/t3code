@@ -63,6 +63,7 @@ const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "filePicker.toggle",
   "projectSearch.toggle",
   "chat.find",
+  "preview.find",
   "sidebar.toggle",
   "rightPanel.toggle",
   "rightPanel.toggleMaximized",
@@ -221,9 +222,10 @@ const FILE_DOCUMENT_SWAP_TIMEOUT_MS = 5_000;
 const popoutPosters = new WeakMap<Window, (target: Window, message: unknown) => void>();
 
 /**
- * A preview page takes restore requests only from its parent (see FILE_PREVIEW_SCROLL_SCRIPT, which
- * older servers also inject), and a message's source is the window whose code sent it. A pop-out
- * runs no code of its own, so it gets a one-line script that posts for this page.
+ * Preview pages take scroll restores and HTML render shortcuts only from their parent (see
+ * FILE_PREVIEW_SCROLL_SCRIPT, which older servers also inject, and the HTML render bootstrap), and a
+ * message's source is the window whose code sent it. A pop-out runs no code of its own, so it gets a
+ * one-line script that posts for this page.
  */
 function postMessageFrom(view: Window, target: Window, message: unknown) {
   let post = view === window ? undefined : popoutPosters.get(view);
@@ -389,9 +391,13 @@ export function HtmlRenderDocument(props: {
   }
   const shortcuts = [...shortcutsByKey.values()];
   const postShortcuts = () => {
-    frameRef.current?.contentWindow?.postMessage(
+    const frame = frameRef.current;
+    const page = frame?.contentWindow;
+    if (!frame || !page) return;
+    postMessageFrom(
+      frame.ownerDocument.defaultView ?? window,
+      page,
       htmlRenderShortcutsMessage(shortcuts, blocked),
-      "*",
     );
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window

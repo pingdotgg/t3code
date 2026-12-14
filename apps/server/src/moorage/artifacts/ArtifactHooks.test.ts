@@ -30,10 +30,10 @@ import {
   makeThread,
   messageUpdatedEvent,
   threadCreatedEvent,
-} from "../../orchestration-v2/testkit/PersistenceFixtures.ts";
+} from "../../../testkit/PersistenceFixtures.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as ArtifactCapture from "./ArtifactCapture.ts";
