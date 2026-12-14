@@ -2254,7 +2254,7 @@ describe("ClaudeAdapterV2 approvals, permissions, settings restrictions & plan m
     () =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness({ runtimePolicy: { interactionMode: "plan" } });
-        yield* h.startTurn("Investigate.");
+        const turn = yield* h.startTurn("Investigate.");
         const parentPerm = yield* h.claude
           .requestToolPermission({
             toolName: "Bash",
@@ -2273,6 +2273,17 @@ describe("ClaudeAdapterV2 approvals, permissions, settings restrictions & plan m
           })
           .pipe(Effect.forkScoped);
         const childReq = yield* h.harness.awaitRequest((r) => r.id !== parentReq.id);
+        const approval = h.harness
+          .eventsOf("node.updated")
+          .find((e) => e.node.id === childReq.nodeId);
+        assert.equal(approval?.node.parentNodeId, turn.rootNodeId);
+        assert.deepEqual(
+          h.harness
+            .turnItems()
+            .filter((item) => item.type === "command_execution")
+            .map((item) => item.nativeItemRef?.nativeId),
+          ["parent-command"],
+        );
         assert.isTrue(
           childReq.responseCapability.type === "live" &&
             childReq.responseCapability.supportsFeedback,

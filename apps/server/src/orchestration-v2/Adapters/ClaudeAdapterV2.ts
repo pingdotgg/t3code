@@ -14872,14 +14872,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             } satisfies PermissionResult;
           }
 
-          const nativeRequestId = callbackOptions.toolUseID;
+          const { toolUseID: nativeRequestId, agentID } = callbackOptions;
           const subagent =
-            callbackOptions.agentID === undefined
+            agentID === undefined
               ? undefined
-              : (yield* Ref.get(sessionSubagentsByTaskId)).get(callbackOptions.agentID);
+              : (yield* Ref.get(sessionSubagentsByTaskId)).get(agentID);
           const nativeToolInput = claudeNativeToolInputFromRecord(toolInput);
           const heldForEcho = context.heldRootFrames.length > 0;
-          const startToolCall = toolName !== "Agent" && options?.startToolCall !== false;
+          // Workflow members report their transcript agent ID before their tool appears.
+          // Starting an unknown child's call on the root can overwrite a same-ID command.
+          const startToolCall =
+            toolName !== "Agent" &&
+            options?.startToolCall !== false &&
+            (agentID === undefined || subagent !== undefined);
           if (toolName === "Agent") {
             rememberClaudeSubagentLaunch(
               modelCatalog,
@@ -14917,16 +14922,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
           }
 
+          // Requests live on the root. Only a root tool call has a tool node there.
+          const requestParent =
+            startToolCall && agentID === undefined
+              ? {}
+              : { parentNodeId: context.input.rootNodeId };
           if (toolName === "AskUserQuestion") {
             const questions = claudeUserInputQuestions(nativeToolInput);
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: nativeRequestId,
               nativeRequestId,
-              // No tool node exists for a control request to hang under.
-              ...(options?.startToolCall === false
-                ? { parentNodeId: context.input.rootNodeId }
-                : {}),
+              ...requestParent,
               requestKind: "user_input",
               questions,
             });
@@ -15062,6 +15069,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             context,
             nativeItemId: nativeRequestId,
             nativeRequestId,
+            ...requestParent,
             requestKind,
             prompt,
             presentation: claudeApprovalPresentation({
