@@ -834,6 +834,7 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
       return 0;
     case "other":
     case "update":
+    case "tool-search":
       return 2;
     default:
       return 1;
