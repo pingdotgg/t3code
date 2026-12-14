@@ -122,12 +122,7 @@ type ApiAnswer = Effect.Effect<GitHubRest.GitHubRestResponse, GitHubRequestPolic
 const mockedExecute = vi.fn<(call: ApiCall) => ApiAnswer>();
 const defaultCredential = (host: string) =>
   Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:token` });
-const mockedCredential =
-  vi.fn<
-    (
-      host: string,
-    ) => Effect.Effect<GitHubRequestPolicy.GitHubHeldCredential, GitHubRequestPolicy.GitHubApiError>
-  >(defaultCredential);
+const mockedCredential = vi.fn<GitHubRest.GitHubRest["Service"]["credential"]>(defaultCredential);
 const mockedStackMemberships = vi.fn<(call: ApiCall) => ApiAnswer>(() =>
   Effect.succeed(output('{"data":{}}')),
 );
@@ -136,7 +131,7 @@ const mockApi = Layer.succeed(
   GitHubRest.GitHubRest,
   GitHubRest.GitHubRest.of({
     rest: (input) => mockedExecute({ kind: "rest", ...input }),
-    credential: (host) => mockedCredential(host),
+    credential: mockedCredential,
     appCredential: () => Effect.succeedNone,
   }),
 );
@@ -746,6 +741,19 @@ it.effect(
 );
 
 layer("GitHubPullRequestApi.layer", (it) => {
+  const inboxThread = (number: number, type: string) => ({
+    id: String(100 + number),
+    unread: false,
+    reason: "mention",
+    updated_at: "2026-07-01T00:00:00Z",
+    repository: { full_name: "acme/web" },
+    subject: {
+      type,
+      title: "Title",
+      url: `https://api.github.com/repos/acme/web/${type === "PullRequest" ? "pulls" : "issues"}/${number}`,
+    },
+  });
+
   it.effect(
     "merges read GitHub inbox notifications with authored work and pins Done to the listed account",
     () =>
@@ -755,18 +763,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
             Effect.map((held) => ({ ...held, fingerprint: "inbox-test" })),
           ),
         );
-        const thread = (number: number, type: string) => ({
-          id: String(100 + number),
-          unread: false,
-          reason: "mention",
-          updated_at: "2026-07-01T00:00:00Z",
-          repository: { full_name: "acme/web" },
-          subject: {
-            type,
-            title: "Title",
-            url: `https://api.github.com/repos/acme/web/${type === "PullRequest" ? "pulls" : "issues"}/${number}`,
-          },
-        });
         const work = {
           repository_url: "https://api.github.com/repos/acme/web",
           title: "Title",
@@ -776,12 +772,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
         route(
           ["user", { id: 42, login: "me" }],
           [
-            "notifications?all=true&per_page=100&page=2",
+            "notifications?",
             [
-              thread(1, "Issue"),
-              thread(2, "PullRequest"),
-              thread(3, "Issue"),
-              thread(4, "Release"),
+              inboxThread(1, "Issue"),
+              inboxThread(2, "PullRequest"),
+              inboxThread(3, "Issue"),
+              inboxThread(4, "Release"),
             ],
           ],
           [
@@ -805,6 +801,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
         );
         const inbox = yield* GitHubInbox.make;
         const page = yield* inbox.list({ ownIssues: true, ownPullRequests: true, page: 2 });
+        const notification = mockedExecute.mock.calls.find(
+          ([call]) => call.operation === "inboxNotifications",
+        );
+        expect(notification?.[0]).toMatchObject({
+          path: "notifications?all=true&is_done=false&per_page=100&page=2",
+        });
         expect(page).toMatchObject({
           viewer: "me",
           accountId: "42",
@@ -846,6 +848,77 @@ layer("GitHubPullRequestApi.layer", (it) => {
           ),
         ).toMatchObject([[{ host: "github.com", path: "notifications/threads/101" }]]);
       }),
+  );
+
+  it.effect(
+    "pins the personal GitHub inbox account for both list and Done when an App is available",
+    () =>
+      Effect.gen(function* () {
+        mockedCredential.mockImplementation((host, options) =>
+          defaultCredential(host).pipe(
+            Effect.map((held) => ({
+              ...held,
+              source: options?.personal ? ("gh" as const) : ("app" as const),
+              fingerprint: options?.personal ? "personal-inbox" : "app-inbox",
+            })),
+          ),
+        );
+        const requests: string[] = [];
+        mockedExecute.mockImplementation((call) =>
+          Effect.gen(function* () {
+            const held = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+            requests.push(call.operation + ":" + held?.source);
+            if (call.operation === "getRoutingIdentity") {
+              return output(
+                encodeJson(
+                  held?.source === "gh" ? { id: 42, login: "me" } : { id: 99, login: "app" },
+                ),
+              );
+            }
+            return output("[]");
+          }),
+        );
+        const inbox = yield* GitHubInbox.make;
+        const page = yield* inbox.list({ ownIssues: false, ownPullRequests: false });
+        yield* inbox.done({ threadId: "123", expectedAccountId: page.accountId });
+        expect(requests).toEqual([
+          "getRoutingIdentity:gh",
+          "inboxNotifications:gh",
+          "inboxDone:gh",
+        ]);
+        expect(page.accountId).toBe("42");
+      }),
+  );
+
+  it.effect("keeps inaccessible GitHub inbox rows but fails a transient author lookup", () =>
+    Effect.gen(function* () {
+      mockedCredential.mockImplementation((host) =>
+        defaultCredential(host).pipe(
+          Effect.map((held) => ({ ...held, fingerprint: "inbox-authors" })),
+        ),
+      );
+      const inbox = yield* GitHubInbox.make;
+      const input = { ownIssues: false, ownPullRequests: false };
+      for (const type of ["NOT_FOUND", "FORBIDDEN", "INTERNAL", "RATE_LIMITED"]) {
+        route(
+          ["user", { id: 42, login: "me" }],
+          ["notifications?", [inboxThread(7, "Issue")]],
+          [
+            "issueOrPullRequest",
+            {
+              data: { _0_repository: null },
+              errors: [{ type, path: ["_0_repository"], message: "Lookup failed" }],
+            },
+          ],
+        );
+        if (type === "INTERNAL" || type === "RATE_LIMITED") {
+          const error = yield* Effect.flip(inbox.list(input));
+          expect(error.reason).toBe(type === "RATE_LIMITED" ? "rate-limited" : "failed");
+        } else {
+          expect((yield* inbox.list(input)).entries).toMatchObject([{ number: 7, author: null }]);
+        }
+      }
+    }),
   );
 
   it.effect("tails Actions job logs and re-runs a run's failed jobs together", () =>

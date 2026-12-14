@@ -529,11 +529,19 @@ export interface GitHubPullRequestFileStats {
   readonly truncated: boolean;
 }
 
+type VerifiedCredentialInput = {
+  readonly cwd: string;
+  readonly host: string;
+} & (
+  | { readonly repository?: string; readonly personal?: never }
+  | { readonly repository?: never; readonly personal: true }
+);
+
 export class GitHubPullRequestApi extends Context.Service<
   GitHubPullRequestApi,
   {
     readonly withVerifiedCredential: <A, E, R>(
-      input: { readonly cwd: string; readonly host: string; readonly repository?: string },
+      input: VerifiedCredentialInput,
       use: (identity: {
         readonly accountId: string;
         readonly viewer: string;
@@ -1155,11 +1163,7 @@ export const make = Effect.gen(function* () {
   const decodeRoutingIdentity = Schema.decodeUnknownEffect(Schema.fromJsonString(RoutingIdentity));
   const decodeViewerIdentity = Schema.decodeUnknownEffect(RoutingIdentity);
   const captureVerifiedCredential = Effect.fn("GitHubPullRequestApi.captureVerifiedCredential")(
-    function* (input: {
-      readonly cwd: string;
-      readonly host: string;
-      readonly repository?: string;
-    }) {
+    function* (input: VerifiedCredentialInput) {
       const unavailable = () => new GitHubViewerLoginUnavailableError({ cwd: input.cwd });
       const host = input.host.toLowerCase();
       // A pinned credential is never handed on to another, so pick one that reaches the repository.
@@ -1168,7 +1172,7 @@ export const make = Effect.gen(function* () {
         fingerprint: key,
         source,
       } = input.repository === undefined
-        ? yield* api.credential(host)
+        ? yield* api.credential(host, input.personal ? { personal: true } : undefined)
         : yield* appAccess.credentialFor(host, input.repository);
       const credential = {
         host,

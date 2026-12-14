@@ -156,6 +156,8 @@ function useInboxData(active: boolean) {
   return {
     ...sections,
     accounts: [...new Set(accounts.values())],
+    hasFailedSources: failed.size > 0,
+    pages,
     available: allowed.size > 0,
     settings,
     updateSettings,
@@ -178,7 +180,8 @@ export function InboxProvider({ children }: { children: ReactNode }) {
   });
   const data = useInboxData(active);
   const navigate = useNavigate();
-  const lastSeen = useRef(new Map<string, number>());
+  const lastSeen = useRef(new Map<string, Map<string, number>>());
+  const previousPages = useRef(data.pages);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Send OS notifications only for activity newer than the first snapshot of each account.
   useEffect(() => {
     if (!active && !data.settings.backgroundSync) {
@@ -192,13 +195,22 @@ export function InboxProvider({ children }: { children: ReactNode }) {
       typeof Notification !== "undefined" &&
       Notification.permission === "granted" &&
       !document.hasFocus();
-    const latest = new Map(data.accounts.map((id) => [id, lastSeen.current.get(id) ?? 0]));
+    // Loading more pages or changing the authored-item filters can surface old items.
+    const changedPages = previousPages.current !== data.pages;
+    previousPages.current = data.pages;
+    // Keep unavailable sources' baselines until their next successful refresh.
+    const latest = new Map(data.hasFailedSources ? lastSeen.current : undefined);
+    for (const id of data.accounts) {
+      if (!latest.has(id)) latest.set(id, new Map());
+    }
     for (const { group, items } of data.groups) {
       for (const item of items) {
         const timestamp = Date.parse(item.updatedAt);
-        const before = lastSeen.current.get(item.accountId);
-        latest.set(item.accountId, Math.max(latest.get(item.accountId) ?? 0, timestamp));
-        if (!canNotify || !group.notify || before === undefined || timestamp <= before) continue;
+        const account = lastSeen.current.get(item.accountId);
+        const before = account?.get(item.id);
+        latest.get(item.accountId)?.set(item.id, Math.max(before ?? timestamp, timestamp));
+        const isNew = before === undefined ? account && !changedPages : timestamp > before;
+        if (!canNotify || !group.notify || !isNew) continue;
         try {
           const alert = new Notification(group.name, {
             body: item.repository + ": " + item.title,
@@ -217,7 +229,16 @@ export function InboxProvider({ children }: { children: ReactNode }) {
       }
     }
     lastSeen.current = latest;
-  }, [active, data.accounts, data.groups, data.loading, data.settings.backgroundSync, navigate]);
+  }, [
+    active,
+    data.accounts,
+    data.groups,
+    data.loading,
+    data.settings.backgroundSync,
+    data.pages,
+    data.hasFailedSources,
+    navigate,
+  ]);
   return <InboxContext value={data}>{children}</InboxContext>;
 }
 

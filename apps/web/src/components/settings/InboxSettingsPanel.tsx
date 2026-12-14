@@ -51,7 +51,7 @@ function SortableRows<Item extends { id: string }>({
   children,
 }: {
   items: readonly Item[];
-  onChange: (items: Item[]) => void;
+  onChange: (reorder: (current: readonly Item[]) => readonly Item[]) => void;
   children: ReactNode;
 }) {
   const sensors = useSensors(
@@ -66,9 +66,11 @@ function SortableRows<Item extends { id: string }>({
       modifiers={[restrictToVerticalAxis, restrictToParentElement]}
       onDragEnd={({ active, over }) => {
         if (!over || over.id === active.id) return;
-        const from = ids.indexOf(String(active.id));
-        const to = ids.indexOf(String(over.id));
-        if (from >= 0 && to >= 0) onChange(arrayMove([...items], from, to));
+        onChange((current) => {
+          const from = current.findIndex((item) => item.id === active.id);
+          const to = current.findIndex((item) => item.id === over.id);
+          return from < 0 || to < 0 ? current : arrayMove([...current], from, to);
+        });
       }}
     >
       <SortableContext items={ids} strategy={verticalListSortingStrategy}>
@@ -249,14 +251,21 @@ export function InboxSettingsPanel() {
   const { groups, rules, fallbackGroupId } = settings;
   const mode = useClientSettings((current) => current.notificationMode);
   const changeGroup = (id: string, patch: Partial<InboxGroup>) =>
-    updateSettings({
-      ...settings,
-      groups: groups.map((group) => (group.id === id ? { ...group, ...patch } : group)),
-    });
+    updateSettings((current) => ({
+      ...current,
+      groups: current.groups.map((group) => (group.id === id ? { ...group, ...patch } : group)),
+    }));
   const changeRule = (id: string, patch: Partial<InboxRule>) =>
-    updateSettings({
-      ...settings,
-      rules: rules.map((rule) => (rule.id === id ? { ...rule, ...patch } : rule)),
+    updateSettings((current) => {
+      if (
+        patch.groupId !== undefined &&
+        !current.groups.some((group) => group.id === patch.groupId)
+      )
+        return current;
+      return {
+        ...current,
+        rules: current.rules.map((rule) => (rule.id === id ? { ...rule, ...patch } : rule)),
+      };
     });
   const removeGroup = async (group: InboxGroup) => {
     const remaining = groups.filter((other) => other.id !== group.id);
@@ -266,15 +275,24 @@ export function InboxSettingsPanel() {
       gt`Delete ${{ group: group.name }}? Its rules and items will move to ${{ destination: destination.name }}.`,
       { variant: "destructive" },
     );
-    if (confirmed)
-      updateSettings({
-        ...settings,
-        groups: remaining,
-        fallbackGroupId: destination.id,
-        rules: rules.map((rule) =>
+    if (!confirmed) return;
+    updateSettings((current) => {
+      const nextGroups = current.groups.filter((other) => other.id !== group.id);
+      if (
+        nextGroups.length === current.groups.length ||
+        !nextGroups.some((other) => other.id === destination.id)
+      )
+        return current;
+      return {
+        ...current,
+        groups: nextGroups,
+        fallbackGroupId:
+          current.fallbackGroupId === group.id ? destination.id : current.fallbackGroupId,
+        rules: current.rules.map((rule) =>
           rule.groupId === group.id ? { ...rule, groupId: destination.id } : rule,
         ),
-      });
+      };
+    });
   };
   return (
     <SettingsPageContainer>
@@ -286,10 +304,10 @@ export function InboxSettingsPanel() {
           <GroupName
             groups={groups}
             onSave={(name) =>
-              updateSettings({
-                ...settings,
-                groups: [...groups, { id: randomUUID(), name, notify: true, count: true }],
-              })
+              updateSettings((current) => ({
+                ...current,
+                groups: [...current.groups, { id: randomUUID(), name, notify: true, count: true }],
+              }))
             }
           />
         }
@@ -339,7 +357,9 @@ export function InboxSettingsPanel() {
             </div>
             <SortableRows
               items={groups}
-              onChange={(next) => updateSettings({ ...settings, groups: next })}
+              onChange={(reorder) =>
+                updateSettings((current) => ({ ...current, groups: reorder(current.groups) }))
+              }
             >
               {groups.map((group) => (
                 <SortableRow
@@ -397,7 +417,9 @@ export function InboxSettingsPanel() {
           {rules.length > 0 && (
             <SortableRows
               items={rules}
-              onChange={(next) => updateSettings({ ...settings, rules: next })}
+              onChange={(reorder) =>
+                updateSettings((current) => ({ ...current, rules: reorder(current.rules) }))
+              }
             >
               {rules.map((rule, index) => (
                 <SortableRow
@@ -421,10 +443,10 @@ export function InboxSettingsPanel() {
                     variant="ghost-destructive"
                     aria-label={gt`Delete rule ${{ number: index + 1 }}`}
                     onClick={() =>
-                      updateSettings({
-                        ...settings,
-                        rules: rules.filter((other) => other.id !== rule.id),
-                      })
+                      updateSettings((current) => ({
+                        ...current,
+                        rules: current.rules.filter((other) => other.id !== rule.id),
+                      }))
                     }
                   >
                     <Trash2Icon />
@@ -438,10 +460,13 @@ export function InboxSettingsPanel() {
               size="sm"
               variant="ghost-muted"
               onClick={() =>
-                updateSettings({
-                  ...settings,
-                  rules: [...rules, { id: randomUUID(), groupId: fallbackGroupId, conditions: [] }],
-                })
+                updateSettings((current) => ({
+                  ...current,
+                  rules: [
+                    ...current.rules,
+                    { id: randomUUID(), groupId: current.fallbackGroupId, conditions: [] },
+                  ],
+                }))
               }
             >
               <PlusIcon />
@@ -458,7 +483,13 @@ export function InboxSettingsPanel() {
             <Destination
               groups={groups}
               value={fallbackGroupId}
-              onChange={(id) => updateSettings({ ...settings, fallbackGroupId: id })}
+              onChange={(id) =>
+                updateSettings((current) =>
+                  current.groups.some((group) => group.id === id)
+                    ? { ...current, fallbackGroupId: id }
+                    : current,
+                )
+              }
             />
           </div>
         </div>
@@ -474,7 +505,7 @@ export function InboxSettingsPanel() {
               checked={settings.ownPullRequests}
               aria-label={searchable("inbox-own-pull-requests").title}
               onCheckedChange={(ownPullRequests) =>
-                updateSettings({ ...settings, ownPullRequests })
+                updateSettings((current) => ({ ...current, ownPullRequests }))
               }
             />
           }
@@ -485,7 +516,9 @@ export function InboxSettingsPanel() {
             <Switch
               checked={settings.ownIssues}
               aria-label={searchable("inbox-own-issues").title}
-              onCheckedChange={(ownIssues) => updateSettings({ ...settings, ownIssues })}
+              onCheckedChange={(ownIssues) =>
+                updateSettings((current) => ({ ...current, ownIssues }))
+              }
             />
           }
         />
@@ -498,7 +531,9 @@ export function InboxSettingsPanel() {
             <Switch
               checked={settings.backgroundSync}
               aria-label={searchable("inbox-background-sync").title}
-              onCheckedChange={(backgroundSync) => updateSettings({ ...settings, backgroundSync })}
+              onCheckedChange={(backgroundSync) =>
+                updateSettings((current) => ({ ...current, backgroundSync }))
+              }
             />
           }
         />

@@ -157,6 +157,7 @@ function InboxRow({
   const Icon = issue ? IssueGlyph.issue : PullRequestGlyph.pullRequest;
   return (
     <li
+      data-inbox-row={item.id}
       className={cn(
         "flex items-center gap-1 border-s-2 pe-2 [contain-intrinsic-block-size:58px] [content-visibility:auto]",
         active
@@ -166,7 +167,7 @@ function InboxRow({
     >
       <button
         type="button"
-        data-inbox-row={item.id}
+        data-inbox-select
         aria-current={active || undefined}
         className={cn(PULL_REQUEST_ROW_CLASS, PULL_REQUEST_PAGE_ROW_CLASS, "@container/inbox-row")}
         onClick={() => select(item)}
@@ -320,7 +321,7 @@ export function InboxPage() {
       if (!item) return;
       setCursor({ id: item.id, index: next });
       const button = list.current?.querySelector<HTMLButtonElement>(
-        `[data-inbox-row="${CSS.escape(item.id)}"]`,
+        `[data-inbox-row="${CSS.escape(item.id)}"] [data-inbox-select]`,
       );
       button?.focus({ preventScroll: true });
       button?.scrollIntoView({ block: "nearest" });
@@ -332,7 +333,7 @@ export function InboxPage() {
     } else if (
       key === "enter" &&
       !event.repeat &&
-      (focused || !element.closest("button,a[href],summary"))
+      (element.closest("[data-inbox-select]") || !element.closest("button,a[href],summary"))
     ) {
       open(row);
     } else if (key === "c" && row.type === "pullRequest" && !event.repeat) {

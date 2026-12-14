@@ -7,7 +7,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Schema from "effect/Schema";
-import { GraphQLClient, GraphQLResolver } from "effect/graphql";
+import { GraphQLClient, type GraphQLClientError, GraphQLResolver } from "effect/graphql";
 
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
@@ -16,6 +16,8 @@ import * as GitHubRest from "./GitHubRest.ts";
 import { InboxGraphQLGroup } from "./inbox.graphql.ts";
 
 const host = "github.com";
+// GitHub notifications require a personal credential before the account is verified and pinned.
+const inboxIdentity = { host, cwd: ".", personal: true } as const;
 const pageSize = 100;
 const isNotificationThreadId = Schema.is(InboxDoneInput.fields.threadId);
 const notifications = Schema.decodeEffect(
@@ -53,7 +55,11 @@ const authored = Schema.decodeEffect(
 );
 
 function inboxError(
-  cause: GitHubPullRequestApi.GitHubPullRequestApiError | Schema.SchemaError | InboxError,
+  cause:
+    | GitHubPullRequestApi.GitHubPullRequestApiError
+    | GraphQLClientError.GraphQLClientError
+    | Schema.SchemaError
+    | InboxError,
 ) {
   switch (cause._tag) {
     case "InboxError":
@@ -109,7 +115,7 @@ export const make = Effect.gen(function* () {
     const response = yield* api.rest({
       host,
       operation: "inboxNotifications",
-      path: `notifications?all=true&per_page=${pageSize}&page=${page}`,
+      path: `notifications?all=true&is_done=false&per_page=${pageSize}&page=${page}`,
       allowReserve: false,
     });
     const rows = yield* notifications(response.body);
@@ -173,7 +179,7 @@ export const make = Effect.gen(function* () {
 
   const list = Effect.fn("GitHubInbox.list")(
     (input: InboxListInput) =>
-      identity.withVerifiedCredential({ host, cwd: "." }, ({ accountId, viewer }) =>
+      identity.withVerifiedCredential(inboxIdentity, ({ accountId, viewer }) =>
         Effect.gen(function* () {
           const page = input.page ?? 1;
           const [pending, own] = yield* Effect.all(
@@ -199,6 +205,7 @@ export const make = Effect.gen(function* () {
                 { owner: owner!, name: name!, number: item.number },
                 authors,
               ).pipe(
+                GitHubGraphQlClient.call({ host, operation: "inboxAuthors", allowReserve: false }),
                 Effect.map((result) => {
                   const node = result.repository?.issueOrPullRequest;
                   return {
@@ -206,17 +213,17 @@ export const make = Effect.gen(function* () {
                     author: node && "author" in node ? (node.author?.login ?? null) : null,
                   };
                 }),
-                // A revoked or deleted repository must not hide the rest of the inbox.
-                Effect.orElseSucceed(() => item),
+                // A transient failure must not advance the client's notification watermark.
+                Effect.catchTags({
+                  GitHubApiNotFoundError: () => Effect.succeed(item),
+                  GitHubApiResponseError: (error) =>
+                    GitHubRequestPolicy.isForbiddenResponse(error)
+                      ? Effect.succeed(item)
+                      : Effect.fail(error),
+                }),
               );
             },
             { concurrency: "unbounded" },
-          ).pipe(
-            Effect.provideService(GitHubGraphQlClient.GitHubGraphQlTarget, {
-              host,
-              operation: "inboxAuthors",
-              allowReserve: false,
-            }),
           );
           return {
             viewer,
@@ -231,7 +238,7 @@ export const make = Effect.gen(function* () {
 
   const done = Effect.fn("GitHubInbox.done")(
     (input: InboxDoneInput) =>
-      identity.withVerifiedCredential({ host, cwd: "." }, ({ accountId }) =>
+      identity.withVerifiedCredential(inboxIdentity, ({ accountId }) =>
         Effect.gen(function* () {
           if (accountId !== input.expectedAccountId)
             return yield* new InboxError({ reason: "account-changed" });

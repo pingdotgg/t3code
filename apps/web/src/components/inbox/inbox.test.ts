@@ -129,6 +129,25 @@ describe("GitHub inbox", () => {
     ).toBe(1);
   });
 
+  it("retains every observed ping when environments report different reasons for the same item", () => {
+    const mention = page([{ ...entry, reason: "mention" }]);
+    const review = page([{ ...entry, updatedAt: newer }], "10", "remote");
+    for (const pages of [
+      [mention, review],
+      [review, mention],
+    ]) {
+      const items = inboxItems(pages, {});
+      expect(items).toHaveLength(1);
+      expect(items[0]?.reason).toBe("review_requested");
+      expect(items[0]?.newPings.toSorted()).toEqual(["mention", "reviewRequest"]);
+      const history = rememberInboxPings({}, items);
+      expect(inboxItems([review], history)[0]?.pings.toSorted()).toEqual([
+        "mention",
+        "reviewRequest",
+      ]);
+    }
+  });
+
   it("merges overlapping pages and machines by GitHub account without losing a notification or reopening a dismissed extra", () => {
     const notification = { ...entry, projectId: ProjectId.make("matching") };
     const extra = { ...entry, threadId: null, reason: null, updatedAt: newer };

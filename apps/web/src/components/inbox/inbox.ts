@@ -118,7 +118,10 @@ export function inboxItems(
         ? { ...entry, environmentId, projectId: entry.projectId ?? projectId }
         : current;
       const newPings = [
-        ...new Set([...(previous?.unhandled ?? []), ...notificationPings(source.reason)]),
+        ...new Set([
+          ...(current?.newPings ?? previous?.unhandled ?? []),
+          ...notificationPings(entry.reason),
+        ]),
       ];
       items.set(id, {
         ...source,
