@@ -15,7 +15,9 @@ const mathParser = unified()
 
 export function parseMarkdownWithMath(source: string, parser = mathParser) {
   const original = parser.parse(source);
-  const escaped = escapeFileLinkDollars(source, () => markdownMathRanges(source, original));
+  const escaped = escapeFileLinkDollars(source, (links) =>
+    markdownMathRanges(source, original, links),
+  );
   if (!escaped) return original;
   const tree = parser.parse(escaped.source);
   // Remark offsets exclude the BOM, but the escape map includes it.
@@ -37,7 +39,7 @@ export function parseMarkdownWithMath(source: string, parser = mathParser) {
 }
 
 /** Closed, parser-owned formulas with authored source for editors. */
-export function markdownMathRanges(source: string, tree?: Root) {
+export function markdownMathRanges(source: string, tree?: Root, linkStarts?: Set<number>) {
   const ranges: Array<{
     start: number;
     end: number;
@@ -50,6 +52,9 @@ export function markdownMathRanges(source: string, tree?: Root) {
   const sourceOffset = source.startsWith("\uFEFF") ? 1 : 0;
   const visit = (node: Root | Root["children"][number], inTable = false) => {
     const table = inTable || node.type === "tableCell";
+    if (node.type === "link" && node.position?.start.offset !== undefined) {
+      linkStarts?.add(node.position.start.offset + sourceOffset);
+    }
     if (
       node.type === "math" ||
       node.type === "inlineMath" ||

@@ -416,7 +416,7 @@ function hasRawHeading(source: string, options: RenderOptions): boolean {
 function parse(markdown: string, options: RenderOptions): Root {
   const original = parseSource(markdown, options);
   if (!options.math) return original;
-  const escaped = escapeFileLinkDollars(markdown, () => mathRanges(original));
+  const escaped = escapeFileLinkDollars(markdown, (links) => mathRanges(original, links));
   return escaped ? parseSource(markdown, options, escaped) : original;
 }
 
@@ -1634,11 +1634,12 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
   return mathRanges(parse(text, { math: true, texDelimiters: true }));
 }
 
-function mathRanges(tree: Root) {
+function mathRanges(tree: Root, linkStarts?: Set<number>) {
   const ranges: Array<{ start: number; end: number }> = [];
   const visit = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
+      if (child.tagName === "a" && child.position) linkStarts?.add(child.position.start.offset!);
       if (child.tagName === "svg") {
         if (child.position) {
           ranges.push({ start: child.position.start.offset!, end: child.position.end.offset! });
