@@ -23,7 +23,8 @@ import {
 } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
-import { BotEditorForm, EMPTY_BOT_DRAFT } from "./BotEditorForm";
+import { BotEditorForm } from "./BotEditorForm";
+import { EMPTY_BOT_DRAFT } from "./botEditor.logic";
 import { BotHostChoice } from "./BotHosting";
 import { buildBotRouteParams, useBotsEnabledEnvironmentIds } from "./botPresentation";
 
@@ -137,10 +138,7 @@ function BotsIndexBody({
               <T>Create your first bot</T>
             </EmptyTitle>
             <EmptyDescription>
-              <T>
-                Give a bot a purpose, pick what it may use, and add routines or skills. New bots
-                work on their own by default; each one shows exactly what it can do.
-              </T>
+              <T>Give your bot a name and tell it how to help.</T>
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
@@ -226,28 +224,18 @@ export function BotCreatePage({
         </WorkspacePageHeader>
       ) : null}
       <div className="topbar-scroll-fade flex-1 overflow-y-auto">
-        <WorkspacePageContainer className="gap-8">
-          <div className="space-y-1 px-3 sm:px-4">
-            <h2 className="text-lg font-semibold text-foreground">
-              <T>Create a bot</T>
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              <T>A bot is a named agent with its own thread, routines and skills.</T>
-            </p>
-          </div>
+        <WorkspacePageContainer className="max-w-2xl">
+          {environmentIds.length > 1 ? (
+            <BotHostChoice
+              environmentIds={environmentIds}
+              environmentId={environmentId}
+              labelById={environmentLabelById}
+              onChange={setSelectedEnvId}
+            />
+          ) : null}
           <BotEditorForm
             environmentId={environmentId}
             initial={EMPTY_BOT_DRAFT}
-            wizard
-            hostingControl={
-              <BotHostChoice
-                environmentIds={environmentIds}
-                environmentId={environmentId}
-                labelById={environmentLabelById}
-                onChange={setSelectedEnvId}
-              />
-            }
-            saveLabel={gt`Create bot`}
             onClose={() => (onCancel ? onCancel() : void navigate({ to: "/bots" }))}
             onSaved={(bot) =>
               onCreated
