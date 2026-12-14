@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Mount, type View } from "effect/ui";
 import { msg, part, plural } from "gt-i18n";
 import { MousePointer2, X } from "lucide";
@@ -508,6 +509,7 @@ function ThemeCardView(h: CoreFormH, m: M, state: CoreThemeState, card: ThemeCar
               "block max-w-full min-w-0 cursor-pointer truncate rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:ring-inset",
             )
             .on("click", setTheme(pickTheme(state, card)))
+            .attr("dir", textDirection(card.theme?.collection?.label ?? label))
             .children(card.theme?.collection?.label ?? label),
         ),
         h.div.class("flex shrink-0 items-center gap-1").children(
