@@ -4702,6 +4702,12 @@
   "883d489d2c10e9c0": ["Aceptado para ", ["machine"]],
   "9438f05ee269d191": "Rechazado",
   "d507ee6caf81d7fd": "Cerrado",
+  "127f416f5b8ac336": "macOS puede incluir los agentes locales y sus herramientas en el consumo de memoria de T3 Code.",
+  "0720c6a62e83b5b4": [
+    "Los agentes locales y sus herramientas usan unos ",
+    ["usage"],
+    ". macOS puede incluirlos en el consumo de memoria de T3 Code."
+  ],
   "cd1f04ec5213bc69": ["cerró esta issue como ", ["reason"]],
   "37e7b53aa3d58048": "cerró esta issue",
   "1dde5015333c008e": "reabrió esta issue",
