@@ -558,6 +558,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       ) : null}
       {threadRef === null || project === null ? null : (
         <Composer
+          key={threadRef.environmentId}
           threadRef={threadRef}
           bottomInset={insets.bottom}
           placeholder={m(msg("Ask anything"))}

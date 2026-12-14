@@ -65,7 +65,7 @@ export function usePendingTasks(): ReadonlyArray<ListedTask> {
         title,
         environmentId: chat.environmentId,
         projectId: chat.projectId,
-        branch: chat.baseBranch,
+        branch: chat.workspaceMode === "local" ? null : chat.baseBranch,
       });
     }
     return rows.length ? [...rows, ...queued] : queued;
@@ -75,22 +75,27 @@ export function usePendingTasks(): ReadonlyArray<ListedTask> {
 /** apps/mobile's confirmation before a pending task leaves the outbox; delivery waits meanwhile. */
 async function confirmDelete(task: ListedTask): Promise<boolean> {
   if ("draft" in task) {
-    const confirmed = await confirmAlert({
-      title: mNow(msg("Discard draft?")),
-      message: mNow(msg`“${{ title: task.title }}” will be removed.`),
-      confirmTitle: mNow(msg({ context: "verb, discards a draft" })`Discard`),
-      destructive: true,
-    });
-    if (!confirmed) return false;
     const key = scopedThreadKey({
       environmentId: task.environmentId,
       threadId: task.draft.threadId,
     });
-    globalVoiceSession.cancel(key);
-    clearComposerDraft(key);
-    clearDraftAttachments(key, task.environmentId);
-    resetNewChat(task.draft);
-    return true;
+    const release = globalVoiceSession.holdPendingSend(key);
+    try {
+      const confirmed = await confirmAlert({
+        title: mNow(msg("Discard draft?")),
+        message: mNow(msg`“${{ title: task.title }}” will be removed.`),
+        confirmTitle: mNow(msg({ context: "verb, discards a draft" })`Discard`),
+        destructive: true,
+      });
+      if (!confirmed) return false;
+      globalVoiceSession.cancel(key);
+      clearComposerDraft(key);
+      clearDraftAttachments(key, task.environmentId);
+      resetNewChat(task.draft);
+      return true;
+    } finally {
+      release();
+    }
   }
   const release = holdQueuedChat(task.messageId);
   try {

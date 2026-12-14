@@ -133,7 +133,11 @@ export type VoiceInputSnapshot = {
   readonly levels: ReadonlyArray<number>;
   readonly focusedOwners: ReadonlySet<string>;
   /** A send tapped during dictation; `committed` once the transcript is in that owner's draft. */
-  readonly pendingSend: { readonly ownerKey: string; readonly committed: boolean } | null;
+  readonly pendingSend: {
+    readonly ownerKey: string;
+    readonly committed: boolean;
+    readonly hold: symbol | null;
+  } | null;
   /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
 };
@@ -223,9 +227,20 @@ class GlobalVoiceSession {
     ) {
       return false;
     }
-    this.setPendingSend({ ownerKey, committed: false });
+    this.setPendingSend({ ownerKey, committed: false, hold: null });
     if (phase === "recording") void this.controller?.stop();
     return true;
+  }
+
+  holdPendingSend(ownerKey: string): () => void {
+    const pending = this.snapshot.pendingSend;
+    if (pending?.ownerKey !== ownerKey || pending.hold !== null) return () => {};
+    const hold = Symbol();
+    this.setPendingSend({ ...pending, hold });
+    return () => {
+      const current = this.snapshot.pendingSend;
+      if (current?.hold === hold) this.setPendingSend({ ...current, hold: null });
+    };
   }
 
   /** Claims the owner's queued send once it may fire; the caller then sends the draft. */
@@ -233,7 +248,7 @@ class GlobalVoiceSession {
     const pending = this.snapshot.pendingSend;
     if (
       pending?.ownerKey !== ownerKey ||
-      resolvePendingVoiceSend(this.snapshot.state.phase, pending.committed) !== "fire"
+      resolvePendingVoiceSend(this.snapshot.state.phase, pending) !== "fire"
     ) {
       return false;
     }
@@ -330,7 +345,7 @@ class GlobalVoiceSession {
     }
     const pendingSend =
       this.snapshot.pendingSend !== null &&
-      resolvePendingVoiceSend(state.phase, this.snapshot.pendingSend.committed) === "clear"
+      resolvePendingVoiceSend(state.phase, this.snapshot.pendingSend) === "clear"
         ? null
         : this.snapshot.pendingSend;
     this.publish({

@@ -178,7 +178,8 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
           const draft = appAtomRegistry.get(newChatDraftAtom);
           if (
             exists === false &&
-            draft?.environmentId === chosen &&
+            draft?.threadId === props.draft.threadId &&
+            draft.environmentId === chosen &&
             draft.projectId === match.id &&
             draft.baseBranch === base
           )

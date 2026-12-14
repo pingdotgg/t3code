@@ -1,4 +1,5 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
@@ -24,6 +25,7 @@ import { armLiveActivityForLocalWork } from "../features/notifications/pushRegis
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import type { DraftAttachment } from "./composerAttachments.ts";
+import { keepDictatedChat, readComposerDraft } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -123,11 +125,16 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
-  appAtomRegistry.set(newChatDraftAtom, {
+  const next = {
     ...rest,
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...patch,
-  });
+  };
+  appAtomRegistry.set(newChatDraftAtom, next);
+  if (next.environmentId !== null && next.environmentId === current.environmentId) {
+    const key = scopedThreadKey({ environmentId: next.environmentId, threadId: next.threadId });
+    if (readComposerDraft(key).dictatedChat) keepDictatedChat(key, next);
+  }
 }
 
 export function projectSettingsOf(config: ServerConfig | null, project: EnvironmentProject | null) {
@@ -289,7 +296,8 @@ export async function startNewChat(input: {
 /** Starts the next draft once the sent one has left the screen, so it never shows blank. */
 export function resetNewChat(sent: NewChatDraft): void {
   // A draft opened since is the user's next thread; only the one sent is replaced.
-  if (appAtomRegistry.get(newChatDraftAtom)?.threadId !== sent.threadId) return;
+  const current = appAtomRegistry.get(newChatDraftAtom);
+  if (current?.threadId !== sent.threadId || current.environmentId !== sent.environmentId) return;
   appAtomRegistry.set(
     newChatDraftAtom,
     readPreferences().useLastProjectForNewThreads ? freshDraft(sent) : freshDraft(),

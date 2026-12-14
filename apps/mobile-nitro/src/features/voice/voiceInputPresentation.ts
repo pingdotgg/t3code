@@ -77,11 +77,12 @@ export function resolveVoiceComposerPresentation(
  */
 export function resolvePendingVoiceSend(
   phase: VoiceInputPhase,
-  committed: boolean,
+  pending: { readonly committed: boolean; readonly hold: symbol | null },
 ): "wait" | "fire" | "clear" {
   switch (phase) {
     case "idle":
-      return committed ? "fire" : "clear";
+      if (!pending.committed) return "clear";
+      return pending.hold === null ? "fire" : "wait";
     case "error":
       return "clear";
     case "preparing":

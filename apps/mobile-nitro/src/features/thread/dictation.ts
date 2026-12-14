@@ -106,9 +106,7 @@ export function useDictation(draft: {
     stop: () => globalVoiceSession.stop(),
     dismissError: () => globalVoiceSession.cancel(draft.ownerKey),
     sendQueued: pendingSend !== null,
-    sendReady:
-      pendingSend !== null &&
-      resolvePendingVoiceSend(state.phase, pendingSend.committed) === "fire",
+    sendReady: pendingSend !== null && resolvePendingVoiceSend(state.phase, pendingSend) === "fire",
     queueSend: () => globalVoiceSession.queueSend(draft.ownerKey),
     takeQueuedSend: () => globalVoiceSession.takePendingSend(draft.ownerKey),
   };
