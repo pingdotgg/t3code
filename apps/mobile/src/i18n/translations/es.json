@@ -13596,6 +13596,8 @@
     ["host"],
     ", así que sus hilos no envían notificaciones."
   ],
+  "81a1535c584a3d97": "Error en la última notificación",
+  "129734a82ecd5bb4": ["Renovar el enlace de notificaciones de ", ["machine"]],
   "0b2f6ebd6d5db070": "Host de notificaciones push",
   "83d9085f7b04b2db": "El entorno iniciado con una clave FCM envía las notificaciones de este teléfono. Los demás llegan a él mediante un enlace en Ajustes → Entornos → Entornos vinculados; los enlaces duran 30 días.",
   "26bd0b533af035b3": "Sin host de notificaciones push",
@@ -14514,6 +14516,7 @@
   ],
   "c868b348e6b2f4b0": "Quitar de la cola",
   "a8edc9a3b31cf829": "¿Quitar de la cola?",
+  "77fcdcbb424ead8d": "Activar y volver a comprobar",
   "a45f162134891f94": "Actualizaciones de la flota",
   "96f42d1641662f89": "Actualizando la flota",
   "6f75045b462066b6": "Error al actualizar la flota",

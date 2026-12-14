@@ -22,7 +22,11 @@ export type ForkPushRegistrationState =
       readonly hostEnvironmentId: EnvironmentId;
       readonly deviceId: string;
     }
-  | { readonly kind: "stopped"; readonly hostEnvironmentId: EnvironmentId }
+  | {
+      readonly kind: "stopped";
+      readonly hostEnvironmentId: EnvironmentId;
+      readonly deviceId: string;
+    }
   | { readonly kind: "failed"; readonly hostEnvironmentId: EnvironmentId; readonly error: string };
 
 type Register = (
@@ -91,18 +95,23 @@ export function startForkPushRegistration(
   const attempt = async (observedToken: string | null) => {
     const generation = stopGeneration;
     const superseded = () => disposed || generation !== stopGeneration;
-    if (await loadStopped()) {
+    const stopped = await loadStopped();
+    if (superseded()) return;
+    if (stopped) {
       registered = null;
-      setState({ kind: "stopped", hostEnvironmentId });
+      const deviceId = await loadOrCreateAgentAwarenessDeviceId();
+      if (!superseded()) setState({ kind: "stopped", hostEnvironmentId, deviceId });
       return;
     }
     const permission = await Notifications.getPermissionsAsync();
+    if (superseded()) return;
     if (!permission.granted) {
       setState({ kind: "needs-permission", hostEnvironmentId });
       return;
     }
     const token =
       observedToken ?? String((await Notifications.getDevicePushTokenAsync()).data ?? "");
+    if (superseded()) return;
     if (token.trim() === "") {
       setState({
         kind: "failed",
@@ -116,7 +125,12 @@ export function startForkPushRegistration(
     const ongoing = preferences?.liveActivitiesEnabled !== false;
     const userId = forkPushUserId(hostEnvironmentId);
     const key = JSON.stringify([token, deviceId, ongoing]);
-    if (registered?.key === key && Date.now() - registered.at < REFRESH_AFTER_MS) return;
+    if (
+      state.kind === "registered" &&
+      registered?.key === key &&
+      Date.now() - registered.at < REFRESH_AFTER_MS
+    )
+      return;
     if (superseded()) return;
     claimAndroidAgentNotifications(deviceId, userId, ongoing);
     setState({ kind: "registering", hostEnvironmentId });
@@ -182,6 +196,30 @@ export function startForkPushRegistration(
   };
 }
 
+/** Wait for a successful handoff before removing a working registration on the previous host. */
+export function stalePushHosts(
+  registration: ForkPushRegistrationState,
+  hosts: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly devices: ReadonlyArray<{ readonly deviceId: string }>;
+  }>,
+): EnvironmentId[] {
+  if (registration.kind !== "registered" && registration.kind !== "stopped") return [];
+  if (
+    registration.kind === "registered" &&
+    !hosts.some((host) => host.environmentId === registration.hostEnvironmentId)
+  )
+    return [];
+  return hosts
+    .filter(
+      (host) =>
+        (registration.kind === "stopped" ||
+          host.environmentId !== registration.hostEnvironmentId) &&
+        host.devices.some((device) => device.deviceId === registration.deviceId),
+    )
+    .map((host) => host.environmentId);
+}
+
 let selection: { readonly hostEnvironmentId: EnvironmentId; readonly stop: () => void } | null =
   null;
 
@@ -230,5 +268,5 @@ export async function stopForkPush(unregister: (deviceId: string) => Promise<voi
   const deviceId = await loadOrCreateAgentAwarenessDeviceId();
   releaseAndroidAgentNotifications();
   await unregister(deviceId);
-  if (hostEnvironmentId !== null) setState({ kind: "stopped", hostEnvironmentId });
+  if (hostEnvironmentId !== null) setState({ kind: "stopped", hostEnvironmentId, deviceId });
 }

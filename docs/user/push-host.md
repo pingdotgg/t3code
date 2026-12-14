@@ -8,7 +8,7 @@ This fork's Android app uses its own Firebase project, so T3 Connect's relay can
 2. Pick an always-on server as the push host. Start it with `T3CODE_FCM_SERVICE_ACCOUNT_FILE` set to the key's path. Its log then says `Push host is on`. Anyone who can read the key can send notifications to your app, so keep it readable only by the server's user.
 3. Open the Android app, connect to that environment, and allow notifications. **Settings → Notifications → Push host** shows the push host and says when this phone gets its notifications.
 
-**Send a test notification** checks the whole path to this phone. **Stop notifications on this phone** unregisters it from the push host until you turn notifications back on there.
+**Send a test notification** checks the whole path to this phone. **Stop notifications on this phone** unregisters it from the push host until you turn notifications back on there. If this phone switches hosts, the app removes the old registration when that host reconnects. It also clears any remaining registrations when you stop notifications and those hosts reconnect.
 
 ## Add your other environments
 
@@ -16,7 +16,7 @@ An environment sends its agent activity to the push host through a link to it. O
 
 Each environment finds the push host among its links within a few minutes. The push host's section in **Settings → Notifications** shows each connected environment, whether it sends to the push host, and when its link expires.
 
-Links last 30 days. When one expires, that environment stops sending until you link it again with a new pairing code. Turning **Linked environments** off later does not stop sending over an existing link.
+Links last 30 days. Settings flags links with three days or less remaining. If the push host reports a delivery failure for this phone, its last error appears above the test button. When one expires, that environment stops sending until you link it again with a new pairing code. Turning **Linked environments** off later does not stop sending over an existing link.
 
 ## Publish agent activity
 

@@ -13643,6 +13643,8 @@
     ["host"],
     " verknüpft, daher benachrichtigen seine Threads nicht."
   ],
+  "81a1535c584a3d97": "Letzte Benachrichtigung fehlgeschlagen",
+  "129734a82ecd5bb4": ["Push-Verbindung für ", ["machine"], " erneuern"],
   "0b2f6ebd6d5db070": "Push-Host",
   "83d9085f7b04b2db": "Die mit einem FCM-Schlüssel gestartete Umgebung sendet die Benachrichtigungen dieses Telefons. Andere erreichen sie über einen Link zu ihr unter Einstellungen → Umgebungen → Verknüpfte Umgebungen; Links gelten 30 Tage.",
   "26bd0b533af035b3": "Kein Push-Host",
@@ -14551,6 +14553,7 @@
   ],
   "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
   "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
+  "77fcdcbb424ead8d": "Aufwecken und erneut prüfen",
   "a45f162134891f94": "Flotten-Updates",
   "96f42d1641662f89": "Flotte wird aktualisiert",
   "6f75045b462066b6": "Flotten-Update fehlgeschlagen",

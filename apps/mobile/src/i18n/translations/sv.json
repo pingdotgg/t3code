@@ -13477,6 +13477,8 @@
     " Länka den igen för att förnya."
   ],
   "b165584fda630dbe": ["Inte länkad till ", ["host"], ", så dess trådar skickar inga aviseringar."],
+  "81a1535c584a3d97": "Det senaste meddelandet kunde inte skickas",
+  "129734a82ecd5bb4": ["Förnya push-länken för ", ["machine"]],
   "0b2f6ebd6d5db070": "Push-värd",
   "83d9085f7b04b2db": "Miljön som startades med en FCM-nyckel skickar den här telefonens aviseringar. Andra når den via en länk till den under Inställningar → Miljöer → Länkade miljöer; länkar gäller i 30 dagar.",
   "26bd0b533af035b3": "Ingen push-värd",
@@ -14361,6 +14363,7 @@
   ],
   "c868b348e6b2f4b0": "Ta bort från kön",
   "a8edc9a3b31cf829": "Ta bort från kön?",
+  "77fcdcbb424ead8d": "Väck och kontrollera igen",
   "a45f162134891f94": "Flottuppdateringar",
   "96f42d1641662f89": "Uppdaterar flotta",
   "6f75045b462066b6": "Flottuppdatering misslyckades",

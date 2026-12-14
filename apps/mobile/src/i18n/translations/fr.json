@@ -13649,6 +13649,8 @@
     ["host"],
     ", donc ses conversations n’envoient pas de notifications."
   ],
+  "81a1535c584a3d97": "Échec de la dernière notification",
+  "129734a82ecd5bb4": ["Renouveler le lien de notifications pour ", ["machine"]],
   "0b2f6ebd6d5db070": "Hôte push",
   "83d9085f7b04b2db": "L’environnement démarré avec une clé FCM envoie les notifications de ce téléphone. Les autres le joignent via un lien vers lui dans Paramètres → Environnements → Environnements associés ; les liens durent 30 jours.",
   "26bd0b533af035b3": "Aucun hôte push",
@@ -14563,6 +14565,7 @@
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
+  "77fcdcbb424ead8d": "Réveiller et revérifier",
   "a45f162134891f94": "Mises à jour de la flotte",
   "96f42d1641662f89": "Mise à jour de la flotte",
   "6f75045b462066b6": "Échec de la mise à jour de la flotte",

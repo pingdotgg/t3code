@@ -107,6 +107,10 @@ function HostRows(props: {
   );
   const { registration } = props;
   const publishingOff = status.data?.publishingOff === true;
+  const deliveryError =
+    registration.kind === "registered"
+      ? status.data?.devices.find((device) => device.deviceId === registration.deviceId)?.lastError
+      : null;
 
   const turnOn = async () => {
     if (registration.kind === "needs-permission") {
@@ -144,6 +148,14 @@ function HostRows(props: {
           ? { onPress: () => void turnOn() }
           : {})}
       />
+      {deliveryError ? (
+        <SettingsRow
+          icon="exclamationmark.triangle"
+          label={gt`Last notification failed`}
+          value={deliveryError}
+          valuePosition="below"
+        />
+      ) : null}
       {registration.kind === "registered" ? (
         <SettingsRow
           icon="bolt.circle"
@@ -209,13 +221,21 @@ function SenderRow(props: {
   readonly hostLabel: string | null;
 }) {
   const m = useMessages();
+  const gt = useGT();
   const status = useEnvironmentQuery(
     forkPushEnvironment.status({ environmentId: props.environmentId, input: {} }),
   );
+  const host = status.data?.host;
+  const expiring =
+    host &&
+    status.data?.role === "sender" &&
+    status.data.checkedAt &&
+    (props.hostEnvironmentId === null || props.hostEnvironmentId === host.environmentId) &&
+    Date.parse(host.linkExpiresAt) <= Date.parse(status.data.checkedAt) + 3 * 86_400_000;
   return (
     <SettingsRow
-      icon="server.rack"
-      label={props.label}
+      icon={expiring ? "exclamationmark.triangle" : "server.rack"}
+      label={expiring ? gt`Renew the push link for ${{ machine: props.label }}` : props.label}
       value={senderText(
         status.data,
         status.failure !== null,

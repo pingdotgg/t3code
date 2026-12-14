@@ -43,6 +43,7 @@ import { forkOwnsAndroidAgentNotifications } from "./nativeOwnership";
 import {
   getForkPushRegistrationState,
   resumeForkPush,
+  stalePushHosts,
   startForkPushRegistration,
   stopForkPush,
   subscribeForkPushRegistrationState,
@@ -90,6 +91,7 @@ describe("fork push registrar", () => {
     mocks.tokenListeners[0]!({ type: "android", data: "token-2" });
     await rotated;
     await settled("registered");
+    mocks.token = () => Promise.resolve({ type: "android", data: "token-2" });
     expect(registered.at(-1)).toEqual({ token: "token-2", userId: "t3-fork:env-host" });
 
     await stopForkPush((deviceId) => {
@@ -103,6 +105,8 @@ describe("fork push registrar", () => {
     await resumeForkPush();
     expect(getForkPushRegistrationState().kind).toBe("registered");
     expect(registered).toHaveLength(3);
+    expect(registered.at(-1)?.token).toBe("token-2");
+    expect(forkOwnsAndroidAgentNotifications()).toBe(true);
     stop();
   });
 
@@ -153,7 +157,17 @@ describe("fork push registrar", () => {
     syncForkPushHosts([second], register);
     await registered;
     expect(calls).toEqual(["env-a t3-fork:env-a", "env-b t3-fork:env-b"]);
+    await settled("registered");
+    const hosts = [first, second].map((environmentId) => ({
+      environmentId,
+      devices: [{ deviceId: "device-1" }],
+    }));
+    expect(stalePushHosts(getForkPushRegistrationState(), hosts.slice(0, 1))).toEqual([]);
+    expect(stalePushHosts(getForkPushRegistrationState(), hosts)).toEqual([first]);
+    await stopForkPush(() => Promise.resolve());
+    expect(stalePushHosts(getForkPushRegistrationState(), hosts)).toEqual([first, second]);
     syncForkPushHosts([], register);
+    expect(stalePushHosts(getForkPushRegistrationState(), hosts)).toEqual([]);
     expect(getForkPushRegistrationState().kind).toBe("idle");
   });
 });

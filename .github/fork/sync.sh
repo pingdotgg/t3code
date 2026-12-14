@@ -19,6 +19,41 @@ trap 'echo "sync: failed: $BASH_COMMAND" >&2' ERR
 FORK_REPO=tebiggs/t3code
 TAG_FILE=.github/fork/upstream-tag
 
+# Run before the merged workspace has dependencies. Even an entirely mechanical
+# resolution goes through the sync PR and its exact budget and translation checks.
+resolve_fork_json() {
+  node --input-type=module <<'JS'
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { isDeepStrictEqual as equal } from "node:util";
+
+const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+const budget = "apps/server/src/provider/agentContextBudget.json";
+const catalog = /^apps\/(mobile|web)\/src\/i18n\/translations\/[\w-]+\.json$/;
+for (const file of git("diff", "--name-only", "--diff-filter=U", "-z").split("\0")) {
+  if (file !== budget && !catalog.test(file)) continue;
+  const stages = git("ls-files", "-u", "--", file).trim().split("\n");
+  if (stages.length !== 3 || stages.some((line) => !line.startsWith("100644 "))) continue;
+  const [base, ours, theirs] = [1, 2, 3].map((stage) => JSON.parse(git("show", `:${stage}:${file}`)));
+  const merged = Object.create(null);
+  let conflict = false;
+  for (const key of new Set([...Object.keys(theirs), ...Object.keys(ours), ...Object.keys(base)])) {
+    const [a, b, c] = [base, ours, theirs].map((obj) => Object.hasOwn(obj, key) ? obj[key] : undefined);
+    if (file === budget && key === "mcpToolListJsonBytes") {
+      if (![a, b, c].every(Number.isSafeInteger) || b - a !== 32) conflict = true;
+      else merged[key] = c + (b - a);
+    } else if (equal(a, b) || equal(b, c)) merged[key] = c;
+    else if (file !== budget && equal(a, c)) merged[key] = b;
+    else conflict = true;
+  }
+  if (conflict || (file === budget && !Object.hasOwn(merged, "mcpToolListJsonBytes"))) continue;
+  writeFileSync(file, JSON.stringify(merged, null, 2) + "\n");
+  git("add", "--", file);
+  console.log("sync: resolved", file);
+}
+JS
+}
+
 main() {
   cd "$(git rev-parse --show-toplevel)"
   if [[ -n "$(git status --porcelain)" ]]; then
@@ -66,7 +101,8 @@ main() {
     fi
     printf '%s\n' "$latest" > "$TAG_FILE"
     git add "$TAG_FILE"
-    echo "sync: merging $latest conflicts in:"
+    resolve_fork_json
+    echo "sync: remaining conflicts merging $latest:"
     git diff --name-only --diff-filter=U
     exit 3
   fi

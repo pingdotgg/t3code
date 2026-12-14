@@ -13588,6 +13588,8 @@
     ["host"],
     ", então as threads dele não enviam notificações."
   ],
+  "81a1535c584a3d97": "Falha na última notificação",
+  "129734a82ecd5bb4": ["Renovar vínculo de notificações de ", ["machine"]],
   "0b2f6ebd6d5db070": "Host de push",
   "83d9085f7b04b2db": "O ambiente iniciado com uma chave FCM envia as notificações deste telefone. Os outros chegam até ele por um link em Configurações → Ambientes → Ambientes vinculados; os links duram 30 dias.",
   "26bd0b533af035b3": "Nenhum host de push",
@@ -14494,6 +14496,7 @@
   ],
   "c868b348e6b2f4b0": "Remover da fila",
   "a8edc9a3b31cf829": "Remover da fila?",
+  "77fcdcbb424ead8d": "Acordar e verificar novamente",
   "a45f162134891f94": "Atualizações da frota",
   "96f42d1641662f89": "Atualizando a frota",
   "6f75045b462066b6": "Falha ao atualizar a frota",

@@ -6,14 +6,16 @@ features listed below.
 - **Releases.** `.github/workflows/fork-release.yml` builds the Windows x64
   desktop app, the Linux x64 and arm64 servers and the Android APK. The daily
   sync starts it on `main` once a day, when `main` has a commit no build has
-  run on yet. To release sooner, run it on `main` from the Actions tab or with
+  run on yet. A scheduled 11:30 UTC check covers a delayed sync. To release
+  sooner, run it on `main` from the Actions tab or with
   `gh workflow run fork-release.yml --ref main`.
   When typecheck and the tests covering the fork's changes pass, it publishes
   everything as a prerelease here.
   The fork's apps update from these releases. Pull requests get only the
   typecheck, those tests and the JS bundle, to keep the fork's Actions usage
   down: GitHub pauses Actions on forks that use too much. A run on any other
-  branch builds everything without publishing, for example to try an APK.
+  branch builds everything without publishing. Select `apk_only` to run the checks
+  and build only an APK without publishing, even on main.
 - **Upstream sync.** A T3 scheduled task follows `.github/fork/daily-sync.md`
   once a day:
   - It merges upstream's newest nightly tag into `main`.
@@ -47,7 +49,7 @@ adds the feature, and remove it in the PR that drops the feature.
   sleep or wake it, sending Wake-on-LAN through another connected environment
   on the same LAN: `apps/mobile/src/features/power/`,
   `apps/mobile/src/persistence/mobile-preferences.ts` (`environmentPower`),
-  `apps/mobile/src/state/workspaceModel.ts`.
+  `apps/mobile/src/state/workspace.ts`.
 - #11 The Android app can set the phone up as its own environment: it downloads
   Ubuntu into its own storage and runs it through proot from the APK's native
   libraries, with the T3 server and Claude Code (from Anthropic's apt
@@ -56,6 +58,14 @@ adds the feature, and remove it in the PR that drops the feature.
   `apps/mobile/src/features/device-runtime/`,
   `apps/mobile/src/features/phone/`,
   `apps/mobile/src/persistence/mobile-preferences.ts` (`phoneServer`).
+- #18 Temporary mobile fix, to retire when upstream covers it. Mobile hides
+  delivered messages once their page leaves the loaded history,
+  even without a sequence number: `apps/mobile/src/state/acknowledged-thread-messages.ts`,
+  `packages/client-runtime/src/state/threadState.ts`.
+- #23 Private GitHub PR uploads can use signed URLs after a 404:
+  `packages/source-control-github/src/server/gitHubMediaFetch.ts`.
+- #82 Mobile manages Antigravity setup and installation from provider settings:
+  `apps/mobile/src/features/settings/antigravity-setup.ts`.
 - #19 The phone's server can be shared with the user's other devices through
   T3 Connect: the app installs cloudflared in the phone's Ubuntu and links the
   server with its own T3 Connect sign-in. View only or Full control sets what the
@@ -87,7 +97,8 @@ adds the feature, and remove it in the PR that drops the feature.
   (`forkOwnsAndroidAgentNotifications`), `apps/server/vite.config.ts` (`resolve.modules`),
   `docs/user/push-host.md`.
 - #91 The mobile apps add a top-level fleet update button and sheet that checks for updates on
-  open and updates all reachable servers and providers in one confirmation:
+  open and updates all reachable servers and providers in one confirmation. Android
+  users can wake sleeping desktops and check them before confirming:
   `packages/client-runtime/src/fleetUpdate.ts`, `apps/mobile/src/features/updates/`,
   `apps/mobile/src/components/ui/WorkspaceAppBar.android.tsx`,
   `apps/mobile-nitro/src/features/updates/`.

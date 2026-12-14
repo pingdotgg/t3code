@@ -64,6 +64,13 @@ on:
         required: false
         default: false
         type: boolean
+      cli_only:
+        description: Stop after the Linux CLI smoke test and upload
+        default: false
+        type: boolean
+      artifact_retention_days:
+        default: 0
+        type: number
       # Whether the job opens the packaged app against a seeded database and
       # opens a thread before uploading it. Linux AppImage or macOS DMG.
       launch_check:
@@ -215,7 +222,7 @@ jobs:
           key: resource-monitor-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
 
       - name: Cache Linux capture helpers
-        if: inputs.platform == 'linux'
+        if: inputs.platform == 'linux' && !inputs.cli_only
         id: capture_helper_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -229,7 +236,7 @@ jobs:
       # checks an archive found here against the SHA-256 pinned in those toolset
       # files and downloads again on a mismatch, so only raw archives are cached.
       - name: Cache Linux packaging tool archives
-        if: inputs.platform == 'linux'
+        if: inputs.platform == 'linux' && !inputs.cli_only
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -247,7 +254,7 @@ jobs:
           fi
 
       - name: Setup Rust
-        if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || (inputs.platform == 'linux' && steps.capture_helper_cache.outputs.cache-hit != 'true')
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || (inputs.platform == 'linux' && !inputs.cli_only && steps.capture_helper_cache.outputs.cache-hit != 'true')
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
@@ -505,13 +512,14 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-${{ inputs.platform }}-${{ inputs.arch }}
+          retention-days: ${{ inputs.artifact_retention_days }}
           path: release-cli/*
           if-no-files-found: error
           # The archive is already gzip or zip; deflating it again saves under 2%.
           compression-level: 0
 
       - name: Install Linux desktop build libraries
-        if: inputs.platform == 'linux'
+        if: inputs.platform == 'linux' && !inputs.cli_only
         shell: bash
         run: |
           sudo apt-get update
@@ -592,6 +600,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Build desktop artifact
+        if: ${{ !inputs.cli_only }}
         shell: bash
         env:
           # pnpm only goes to the registry for packages or versions the cache lacks.
@@ -796,6 +805,7 @@ jobs:
           compression-level: 1
 
       - name: Collect release assets
+        if: ${{ !inputs.cli_only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -841,6 +851,7 @@ jobs:
           fi
 
       - name: Collect resource monitor
+        if: ${{ !inputs.cli_only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -854,18 +865,22 @@ jobs:
           cp "$source_path" "$target_dir/$binary_name"
 
       - name: Upload build artifacts
+        if: ${{ !inputs.cli_only }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ inputs.platform }}-${{ inputs.arch }}
+          retention-days: ${{ inputs.artifact_retention_days }}
           path: release-publish/*
           if-no-files-found: error
           # Installers, zips and blockmaps are already compressed; deflating them again saves under 0.3%.
           compression-level: 0
 
       - name: Upload resource monitor
+        if: ${{ !inputs.cli_only }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: resource-monitor-${{ inputs.resource_key }}
+          retention-days: ${{ inputs.artifact_retention_days }}
           path: resource-monitor-publish/${{ inputs.resource_key }}/*
           if-no-files-found: error
 

@@ -1,4 +1,5 @@
 name: Fork release
+run-name: ${{ inputs.apk_only && 'Fork APK only' || github.event_name == 'schedule' && 'Check daily release' || github.event.pull_request.title || 'Fork release' }}
 
 # Fork-only (tebiggs/t3code). Builds what the fork ships: the Windows x64
 # desktop app, the Linux x64 and arm64 server archives and the Android APK. A
@@ -13,19 +14,49 @@ name: Fork release
 
 on:
   pull_request:
+  # The sync normally starts a release after merging. Catch a stuck sync once a day.
+  schedule:
+    - cron: "30 11 * * *"
   workflow_dispatch:
+    inputs:
+      apk_only:
+        description: Build and check just the Android APK without publishing
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: fork-release-${{ github.event.pull_request.number || github.ref }}
+  group: fork-release-${{ github.event.pull_request.number || github.ref }}-${{ inputs.apk_only && 'apk' || github.event_name == 'schedule' && 'fallback' || 'full' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  fallback:
+    if: github.repository == 'tebiggs/t3code' && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Start a missing release after the sync window
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+          runs=$(gh run list --workflow fork-release.yml --branch main --event workflow_dispatch \
+            --limit 100 --json createdAt,headSha,displayTitle \
+            --jq '.[] | select(.displayTitle != "Fork APK only") | [.headSha, .createdAt] | @tsv')
+          if ! grep -Fq "$head" <<< "$runs" && ! grep -Fq "$(date -u +%F)T" <<< "$runs"; then
+            gh workflow run fork-release.yml --ref main -f apk_only=false
+          fi
+
   prepare:
     name: Prepare
-    if: github.repository == 'tebiggs/t3code'
+    if: github.repository == 'tebiggs/t3code' && github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -99,6 +130,8 @@ jobs:
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Ensure Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
@@ -113,6 +146,10 @@ jobs:
       # Type errors come from the lint pass, as in upstream's own check.
       - name: Typecheck and lint
         run: vp exec effect-tsgo vp check --no-fmt
+
+      - name: Check catalogs after resolving sync conflicts
+        if: startsWith(github.head_ref, 'sync-conflict/')
+        run: vp run i18n:check
 
       # Runs the test files the fork changes and the tests beside source files
       # it changes, through each package's own test script.
@@ -158,6 +195,7 @@ jobs:
 
   bundle:
     name: Build JS bundle
+    if: ${{ !inputs.apk_only }}
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -176,27 +214,22 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
 
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@v1
-        with:
-          node-version-file: package.json
-          cache: true
-          run-install: false
-
       - name: Install bundle dependencies
-        run: vp install --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
-        env:
-          pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          save-pnpm-store: "false"
 
       # release-desktop.yml downloads pnpm's lockfile check result from this
       # run. Upstream's release preflight uploads it; this job stands in.
       - name: Upload dependency verification
+        if: github.event_name != 'pull_request'
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: release-dependency-verification
           path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl
-          retention-days: 1
+          retention-days: 3
 
       - name: Align package versions to release version
         run: node scripts/update-release-package-versions.ts "${{ needs.prepare.outputs.version }}"
@@ -213,6 +246,7 @@ jobs:
 
       # Upload skips hidden paths; release-desktop.yml restores this file.
       - name: Stage web asset manifest
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           manifest=apps/server/dist/client/.vite/manifest.json
@@ -221,6 +255,7 @@ jobs:
           fi
 
       - name: Upload JS bundle
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: js-bundle
@@ -228,7 +263,7 @@ jobs:
             apps/server/dist
             apps/desktop/dist-electron
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
 
   # Upstream's per-platform build, on standard runners and without signing
   # secrets. The Linux job produces the server archive that fork servers install;
@@ -236,7 +271,7 @@ jobs:
   linux:
     name: Linux x64
     needs: [prepare, bundle]
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.apk_only
     permissions:
       actions: read
       contents: read
@@ -254,17 +289,20 @@ jobs:
       runner: ubuntu-24.04
       platform: linux
       target: AppImage
+      cli_only: true
       arch: x64
       rust_target: x86_64-unknown-linux-gnu
       resource_key: linux-x64
       cli_archive: true
+      artifact_retention_days: 3
+      save_pnpm_store: false
 
   # The arm64 server archive is what the Android app's phone setup installs on
   # the phone. node-pty compiles from source there, so it builds on arm64 hardware.
   linux_arm64:
     name: Linux arm64
     needs: [prepare, bundle]
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.apk_only
     permissions:
       actions: read
       contents: read
@@ -282,15 +320,18 @@ jobs:
       runner: ubuntu-24.04-arm
       platform: linux
       target: AppImage
+      cli_only: true
       arch: arm64
       rust_target: aarch64-unknown-linux-gnu
       resource_key: linux-arm64
       cli_archive: true
+      artifact_retention_days: 3
+      save_pnpm_store: ${{ github.ref == 'refs/heads/main' }}
 
   windows:
     name: Windows x64
     needs: [prepare, bundle]
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.apk_only
     permissions:
       actions: read
       contents: read
@@ -316,6 +357,8 @@ jobs:
       rust_target: x86_64-pc-windows-msvc
       resource_key: win32-x64
       cli_archive: true
+      artifact_retention_days: 3
+      save_pnpm_store: false
 
   android:
     name: Android APK
@@ -338,6 +381,8 @@ jobs:
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
 
       - name: Setup Java
         uses: actions/setup-java@v5
@@ -398,6 +443,12 @@ jobs:
         working-directory: apps/mobile
         run: ./node_modules/.bin/expo prebuild --platform android --clean --no-install
 
+      - name: Cache Gradle dependencies
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with:
+          cache-provider: basic
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
       # Signs with the repository's release keystore when one is set, and
       # otherwise with the React Native template's public debug keystore.
       - name: Build release APK
@@ -417,7 +468,19 @@ jobs:
               "-Pandroid.injected.signing.key.password=$KEYSTORE_PASSWORD"
             )
           fi
-          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a -x lintVitalAnalyzeRelease --no-daemon "${signing[@]}"
+          set -euo pipefail
+          build_apk() {
+            ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a -x lintVitalAnalyzeRelease --no-daemon "${signing[@]}"
+          }
+          log="$RUNNER_TEMP/gradle-build.log"
+          if ! build_apk 2>&1 | tee "$log"; then
+            if ! grep -Eq "Received status code (429|50[0234])|(Read|Connect) timed out|Connection reset by peer|Plugin .*org.gradle.toolchains.foojay-resolver-convention.* was not found" "$log"; then
+              exit 1
+            fi
+            echo "::warning::Dependency resolution failed. Retrying once in 45 seconds."
+            sleep 45
+            build_apk
+          fi
 
       - name: Collect APK
         env:
@@ -433,14 +496,14 @@ jobs:
           name: android-apk
           path: release-android/*.apk
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
 
   # Manual runs on other branches stop after assembling the assets, so a renamed
   # build output fails there rather than on main.
   publish:
     name: Release assets
     needs: [prepare, checks, linux, linux_arm64, windows, android]
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.apk_only
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -479,6 +542,10 @@ jobs:
           cd release-assets
           rm -f builder-debug.yml
           mv nightly-win-x64.yml nightly.yml
+          for asset in "t3-$VERSION-linux-x64.tar.gz" "t3-$VERSION-linux-arm64.tar.gz" \
+            "t3-$VERSION-win32-x64.zip" "t3code-android-$VERSION-arm64-v8a.apk" nightly.yml; do
+            test -s "$asset" || { echo "::error::Missing release file: $asset"; exit 1; }
+          done
           sha256sum t3-*.tar.gz t3-*.zip > SHA256SUMS
           ls -l
 
@@ -493,6 +560,11 @@ jobs:
             --prerelease \
             --title "T3 Code v${VERSION} (fork)" \
             --notes "$notes"
+          gh release view "v${VERSION}" --json assets --jq '.assets[].name' > published.txt
+          for asset in release-assets/*; do
+            grep -Fxq "${asset##*/}" published.txt || { echo "::error::Missing published asset: $asset"; exit 1; }
+          done
+          echo "Published [v$VERSION](https://github.com/$GH_REPO/releases/tag/v$VERSION) from $REF with upstream $UPSTREAM_TAG." >> "$GITHUB_STEP_SUMMARY"
 
       # Tells Sail, the app manager on the phone, that a build has landed, so it
       # checks now and not at its next periodic check. The message names this
@@ -549,12 +621,31 @@ jobs:
               gh release delete "$tag" --cleanup-tag --yes
             done
 
+  report_failure:
+    name: Summarize failed release
+    needs: [publish]
+    if: failure() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.apk_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Link failed steps in the run summary
+        run: |
+          echo "### Fork release failed at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure") |
+              "- [\(.name)](\(.html_url)) — " + ([.steps[] | select(.conclusion == "failure") | .name] | join(", "))' \
+            >> "$GITHUB_STEP_SUMMARY"
+
   # Upstream's workflows wait forever for runners this fork doesn't have. This
   # re-disables any that an upstream merge adds. release-desktop.yml stays
   # enabled because this workflow calls it.
   disable_upstream_workflows:
     name: Disable upstream workflows
-    if: github.repository == 'tebiggs/t3code' && github.ref == 'refs/heads/main'
+    if: github.repository == 'tebiggs/t3code' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && !inputs.apk_only
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

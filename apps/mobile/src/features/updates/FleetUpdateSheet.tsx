@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   countFleetRunUpdated,
   FLEET_RUN_STATUS_LABELS,
@@ -21,6 +22,13 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { useWorkspaceEnvironments } from "../../state/workspace";
+import { wakeTarget } from "../power/environment-power";
+import {
+  environmentPowerRuntimeAtom,
+  useEnvironmentPowerSettings,
+  wakeEnvironment,
+} from "../power/environment-power-state";
 import {
   cancelFleetUpdateCheck,
   checkFleetUpdates,
@@ -109,7 +117,38 @@ function FleetUpdatePlanView(props: {
   const m = useMessages();
   const [skippedExpanded, setSkippedExpanded] = useState(false);
   const { plan, checking, machineCount } = props;
-  const { updatingRows, skippedRows, targetVersions, providerUpdateCount, runningThreads } = plan;
+  const { updatingRows, targetVersions, providerUpdateCount, runningThreads } = plan;
+  const environments = useWorkspaceEnvironments();
+  const settings = useEnvironmentPowerSettings();
+  const requestedWake = useRef(new Set<string>());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- recheck once a machine woken from this sheet actually connects
+  useEffect(() => {
+    let recheck = false;
+    for (const env of environments) {
+      if (
+        env.isEnabled &&
+        env.connectionState === "connected" &&
+        requestedWake.current.delete(env.environmentId)
+      ) {
+        recheck = true;
+      }
+    }
+    if (recheck) void checkFleetUpdates();
+  }, [environments]);
+  const power = useAtomValue(environmentPowerRuntimeAtom);
+  const sleeping = environments.filter((environment) => {
+    const runtime = power.get(environment.environmentId);
+    return (
+      environment.isEnabled &&
+      settings[environment.environmentId] !== undefined &&
+      environment.connectionState !== "connected" &&
+      (runtime?.mode === "asleep" || runtime?.mode === "waking") &&
+      plan.skippedRows.some((row) => row.environmentId === environment.environmentId)
+    );
+  });
+  const skippedRows = plan.skippedRows.filter(
+    (row) => !sleeping.some((env) => env.environmentId === row.environmentId),
+  );
   const hasUpdates = updatingRows.length > 0;
   const runningWarning = fleetRunningThreadsWarning(runningThreads, m);
 
@@ -117,7 +156,7 @@ function FleetUpdatePlanView(props: {
     updatingRows.length === 0
       ? checking
         ? gt`Checking for updates…`
-        : skippedRows.length > 0
+        : plan.skippedRows.length > 0
           ? gt`Nothing to update`
           : gt`Up to date`
       : gt`${plural(
@@ -219,7 +258,7 @@ function FleetUpdatePlanView(props: {
           </View>
         ) : !hasUpdates ? (
           <Text textRole="footnote" className="text-foreground-muted">
-            {skippedRows.length > 0
+            {plan.skippedRows.length > 0
               ? gt`All reachable machines are up to date.`
               : gt`All machines and providers are up to date.`}
           </Text>
@@ -233,6 +272,45 @@ function FleetUpdatePlanView(props: {
           ))}
         </View>
       ) : null}
+
+      {sleeping.map(({ environmentId, environmentLabel }) => {
+        const runtime = power.get(environmentId);
+        const waking = runtime?.mode === "waking";
+        const target = wakeTarget(settings[environmentId], m);
+        const blocker =
+          "error" in target
+            ? target.error
+            : environments.some(
+                  (env) =>
+                    env.isEnabled &&
+                    env.connectionState === "connected" &&
+                    env.environmentId === target.environmentId,
+                )
+              ? null
+              : gt`The machine that sends it isn't connected.`;
+        return (
+          <View key={environmentId} className="gap-1 rounded-2xl bg-card px-4 py-3">
+            <View className="flex-row items-center gap-2">
+              <SymbolView name="moon" size={16} tintColorClassName="accent-icon-muted" />
+              <Text className="flex-1 font-t3-medium text-foreground">{environmentLabel}</Text>
+              <Button
+                label={waking ? gt`Waking…` : gt`Wake and recheck`}
+                tone="text"
+                disabled={waking || blocker !== null}
+                onPress={() => {
+                  requestedWake.current.add(environmentId);
+                  void wakeEnvironment(environmentId);
+                }}
+              />
+            </View>
+            {blocker || runtime?.error ? (
+              <Text textRole="footnote" className="text-warning-foreground">
+                {blocker ?? runtime?.error}
+              </Text>
+            ) : null}
+          </View>
+        );
+      })}
 
       {skippedRows.length > 0 ? (
         <View className="gap-2">

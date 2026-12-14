@@ -43,9 +43,9 @@ repository` means GitHub has paused Actions on the fork, and only a maintainer
 can lift that, from the banner on https://github.com/tebiggs/t3code/actions.
 Report it, leave the PR open and carry on.
 
-If Actions runs and you haven't done step 4 in this run, do it now, before
-waiting, so a check that never finishes can't hold up the day's build. A merge
-after that gets built in the next run.
+Wait for this sync's checks before starting the release. At 11:30 UTC the
+workflow starts a fallback build of main if no full run started today and
+that commit has no full run. Do not start another release if it did.
 
 While checks are still running, call `watch_pull_request` and end the turn. When
 it wakes you, merge, call `unwatch_pull_request`, and carry on from the step you
@@ -69,6 +69,11 @@ Note the `previous=` and `latest=` lines it prints.
   task's PRs", merge it and run `sync.sh` again from a fresh `origin/main`. Otherwise
   report what blocks it and go to step 2.
 - **Exit 3:** the merge conflicts. Resolve it:
+  - The script stages independent translation changes and the known agent
+    budget adjustment. Review its resolved files, regenerate affected catalogs
+    with `vp run i18n:generate` in each app, then format and stage the affected
+    catalogs. The sync PR checks the catalogs and the measured agent budget.
+    Even with no unresolved paths, open the sync PR for checks.
   - Take upstream's side unless the conflict touches a feature listed in
     `FORK.md`. Then keep the fork behavior working on top of upstream's new code.
   - Don't make unrelated changes.
@@ -86,18 +91,21 @@ Note the `previous=` and `latest=` lines it prints.
 
 ```sh
 gh run list --repo tebiggs/t3code --workflow fork-release.yml --branch main \
-  --status completed --limit 1 \
-  --json databaseId,attempt,conclusion,headSha,url
+  --event workflow_dispatch --status completed --limit 30 \
+  --json databaseId,attempt,conclusion,headSha,url,displayTitle \
+  --jq '[.[] | select(.displayTitle != "Fork APK only")][0]'
 ```
 
 If that run failed, read `gh run view <id> --repo tebiggs/t3code --log-failed`.
+Include the failed step and its link in the report.
 
-- If the failure looks like runner or network trouble, rerun the whole run with
-  `gh run rerun <id> --repo tebiggs/t3code`, but only when `attempt` is 1 and
-  `headSha` is still `origin/main`. A newer build replaces an older one.
-  Don't use `--failed`: build artifacts expire after a day, so the retried jobs
-  couldn't download what the passing jobs built. If the token lacks permission
-  to rerun, report the failure instead.
+- Retry transient infrastructure failures only on attempt 1, while the run
+  still matches `origin/main`. When only Android failed, check
+  `gh api repos/tebiggs/t3code/actions/runs/<id>/artifacts` for unexpired
+  desktop-win-x64, cli-linux-x64, cli-linux-arm64 and cli-win-x64. If all four
+  remain, use `gh run rerun <id> --failed --repo tebiggs/t3code` to retry Android
+  and publishing. Otherwise rerun the whole run without `--failed`. If permission
+  is missing, report the failure. A newer build replaces an older one.
 - If the code broke, fix it on a `fix/fork-<topic>` branch from `origin/main`
   and open a PR. Skip this if an open PR already fixes it.
 
@@ -127,21 +135,20 @@ partial, don't open a PR; mention it in the report instead.
 
 ## 4. Start the release build
 
-The release workflow builds `main` only when started. This task starts it once
-per run: here, or before its first wait on a PR's checks. Skip this step if you
-already did it in this run. Otherwise check whether `main`'s newest commit
-already has a run:
+After the sync PR merges or is blocked, check for a full dispatch on this
+commit or today (UTC). APK-only runs never publish and do not count.
 
 ```sh
 git fetch --quiet origin main
 gh run list --repo tebiggs/t3code --workflow fork-release.yml --branch main \
-  --commit "$(git rev-parse origin/main)" --limit 1 --json databaseId
+  --event workflow_dispatch --limit 100 --json headSha,createdAt,displayTitle \
+  --jq "[.[] | select(.displayTitle != \"Fork APK only\" and (.headSha == \"$(git rev-parse origin/main)\" or (.createdAt | startswith(\"$(date -u +%F)T\"))))]"
 ```
 
 If that prints `[]`, start one:
 
 ```sh
-gh workflow run fork-release.yml --repo tebiggs/t3code --ref main
+gh workflow run fork-release.yml --repo tebiggs/t3code --ref main -f apk_only=false
 ```
 
 If it fails with `Actions has been disabled for this repository`, report it as
@@ -154,7 +161,8 @@ Write a few sentences:
 - what merged, or that main was already current
 - every PR you opened, with its link
 - any failed build and what you did about it
-- the release build you started
+- the last published version and its upstream nightly, plus any build you started
+  (a dispatch alone does not mean publication succeeded)
 - any partial overlaps
 
 Leave out steps that found nothing.
