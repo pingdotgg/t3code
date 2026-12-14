@@ -19,9 +19,13 @@ const STATUS_LABEL = {
 export function ThreadDetailsTasks({
   plan,
   compact,
+  subagentsWorking,
+  onShowSubagents,
 }: {
   readonly plan: TaskListPlan;
   readonly compact: boolean;
+  readonly subagentsWorking: boolean;
+  readonly onShowSubagents: (() => void) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -30,6 +34,18 @@ export function ThreadDetailsTasks({
   const current =
     plan.steps.find((step) => step.status === "running") ??
     plan.steps.find((step) => step.status === "pending");
+  // The list is the lead's alone, so a finished list says nothing about delegated work.
+  const settled = subagentsWorking ? (
+    onShowSubagents ? (
+      <Button variant="ghost-muted" size="micro" onClick={onShowSubagents}>
+        {gt`Subagents working`}
+      </Button>
+    ) : (
+      gt`Subagents working`
+    )
+  ) : (
+    gt`All done`
+  );
   const count = (
     <span
       className={cn(
@@ -52,7 +68,7 @@ export function ThreadDetailsTasks({
         <div className="flex h-6 min-w-0 items-center gap-2 px-2.5 text-xs">
           <span className="shrink-0 text-muted-foreground">{gt`Tasks`}</span>
           <span className="min-w-0 flex-1 truncate text-foreground/80">
-            {current?.text ?? gt`All done`}
+            {current?.text ?? settled}
           </span>
           {count}
         </div>
@@ -86,7 +102,7 @@ export function ThreadDetailsTasks({
     >
       <ul data-thread-details-task-list className="flex max-h-48 flex-col overflow-y-auto text-xs">
         {!expanded && !current ? (
-          <li className="px-2.5 py-1 text-muted-foreground/60">{gt`All done`}</li>
+          <li className="px-2.5 py-1 text-muted-foreground/60">{settled}</li>
         ) : null}
         {(expanded ? plan.steps : current ? [current] : []).map((step) => (
           <li key={step.id} className="flex min-w-0 items-start gap-2 px-2.5 py-1">
