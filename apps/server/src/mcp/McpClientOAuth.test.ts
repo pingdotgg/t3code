@@ -179,13 +179,21 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
     const callback = new URL(approved.searchParams.get("redirect_uri")!);
     callback.searchParams.set("code", "c");
     callback.searchParams.set("state", approved.searchParams.get("state")!);
-    // A pasted address from another sign-in, or another page with this state, is refused.
-    const stale = yield* Effect.flip(oauth.complete(server, `${callback.origin}/?code=c&state=x`));
-    assert.include(stale.detail, "isn't from this sign-in");
+    // Isolate each failure and keep the original attempt usable for a corrected paste.
+    const other = new URL(callback);
+    other.searchParams.delete("state");
+    const incomplete = yield* Effect.flip(oauth.complete(server, other.toString()));
+    assert.include(incomplete.detail, "missing the state parameter");
+    other.searchParams.set("state", "wrong-state");
+    const stale = yield* Effect.flip(oauth.complete(server, other.toString()));
+    assert.include(stale.detail, "state doesn't match");
+    assert.notInclude(stale.detail, "wrong-state");
     const elsewhere = new URL(callback);
     elsewhere.pathname = "/elsewhere";
     const misrouted = yield* Effect.flip(oauth.complete(server, elsewhere.toString()));
-    assert.include(misrouted.detail, "isn't from this sign-in");
+    assert.include(misrouted.detail, approved.searchParams.get("redirect_uri")!);
+    assert.notInclude(misrouted.detail, "code=");
+    assert.deepStrictEqual(mock.grants, []);
     yield* oauth.complete(server, callback.toString());
     assert.strictEqual(yield* oauth.status(server), "signedIn");
 

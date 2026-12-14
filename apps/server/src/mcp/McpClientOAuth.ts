@@ -597,13 +597,23 @@ const make = Effect.gen(function* () {
         "That isn't an address. Paste the whole address from your browser.",
       );
     }
-    if (
-      `${callback.origin}${callback.pathname}` !== attempt.redirectUri ||
-      callback.searchParams.get("state") !== attempt.state
-    ) {
+    if (`${callback.origin}${callback.pathname}` !== attempt.redirectUri) {
       return yield* fail(
         server,
-        "That address isn't from this sign-in. Paste the address your browser went to after you approved.",
+        `The redirect address doesn't match. Paste the full address starting with ${attempt.redirectUri} from your browser.`,
+      );
+    }
+    const state = callback.searchParams.get("state");
+    if (!state) {
+      return yield* fail(
+        server,
+        "The address is missing the state parameter. Copy the entire address from your browser, including everything after the question mark.",
+      );
+    }
+    if (state !== attempt.state) {
+      return yield* fail(
+        server,
+        "The state doesn't match this sign-in. Use the address from the most recent sign-in tab.",
       );
     }
     const code = callback.searchParams.get("code");
