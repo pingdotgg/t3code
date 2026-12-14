@@ -4850,19 +4850,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ),
         { concurrency: 16 },
       );
-      const indexed = new Set(
-        missing.length === 0
-          ? []
-          : splitNullSeparatedGitStdoutPaths(
-              yield* executeGit(
-                "GitVcsDriver.commit.deletedPaths",
-                cwd,
-                ["ls-files", "-z", "--full-name", "--deleted", "--", ":(top)"],
-                env ? { env } : {},
-              ),
-            ),
+      // ls-files takes no pathspecs on stdin; stay well below Windows' command-line limit.
+      const batches: Array<Array<string>> = [];
+      let batchLength = 0;
+      for (const pathspec of missing.map((file) => `:(top,literal)${file}`)) {
+        const batch = batches.at(-1);
+        if (batch === undefined || batchLength + pathspec.length > 8_000) {
+          batches.push([pathspec]);
+          batchLength = pathspec.length;
+        } else {
+          batch.push(pathspec);
+          batchLength += pathspec.length + 1;
+        }
+      }
+      const deleted = yield* Effect.forEach(batches, (batch) =>
+        executeGit(
+          "GitVcsDriver.commit.deletedPaths",
+          cwd,
+          ["ls-files", "-z", "--full-name", "--deleted", "--", ...batch],
+          env ? { env } : {},
+        ).pipe(Effect.map(splitNullSeparatedGitStdoutPaths)),
       );
-      const vanished = new Set(missing.filter((file) => !indexed.has(file)));
+      // A missing directory stays selected while a deleted index entry lies under it.
+      const indexed = new Set(deleted.flat().flatMap((file) => [file, ...gitPathParents(file)]));
+      const vanished = new Set(missing.filter((file) => !indexed.has(file.replace(/\/$/, ""))));
       const stagedPaths = filePaths.filter((file) => !vanished.has(file));
       const staged = vanished.size === 0 ? selection : commitPathspecs(stagedPaths, fromStdin);
       if (stagedPaths.length > 0) {
