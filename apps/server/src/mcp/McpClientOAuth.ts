@@ -202,21 +202,24 @@ const grantMatches = (
 };
 
 function discoveryFrom(
+  resource: URL,
   fetchedFor: string,
   pinned: string | undefined,
   protectedResource: Readonly<Record<string, unknown>> | undefined,
   authServer: Readonly<Record<string, unknown>> | undefined,
 ): Discovery | null {
   // The metadata must name the issuer it was fetched for, or another server's endpoints could
-  // stand in for it (RFC 8414 §3.3). Settings may pin the issuer it names instead, as NetSuite's
-  // API host serves metadata for its app host.
+  // stand in for it (RFC 8414 §3.3), unless settings pin the issuer it names. The MCP server's
+  // own origin may name another (NetSuite's API host names its app host): it is still held to
+  // the address it was fetched for, so it gains nothing it couldn't by naming that.
   const named = stringOf(authServer?.issuer);
   if (named === undefined) return null;
-  const issuer = sameIdentifier(named, fetchedFor)
-    ? fetchedFor
-    : pinned !== undefined && sameIdentifier(named, pinned)
+  const issuer =
+    pinned !== undefined && sameIdentifier(named, pinned)
       ? pinned
-      : null;
+      : sameIdentifier(named, fetchedFor) || new URL(fetchedFor).origin === resource.origin
+        ? fetchedFor
+        : null;
   if (issuer === null) return null;
   // Codes, verifiers, client secrets and refresh tokens go to these, so each must pass the
   // same policy as the server itself; a discovery document can name any address.
@@ -403,7 +406,7 @@ const make = Effect.gen(function* () {
       (issuerPath === ""
         ? undefined
         : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
-    const value = discoveryFrom(issuer.toString(), pinned, protectedResource, authServer);
+    const value = discoveryFrom(resource, issuer.toString(), pinned, protectedResource, authServer);
     discovered.set(cacheKey, { at: now, value });
     return value;
   });
