@@ -31,6 +31,8 @@ import {
   type ThreadFindState,
 } from "./threadFindStore";
 
+type RefreshSource = "thread" | "visuals";
+
 const EMPTY_SKILLS: readonly InlineSkill[] = [];
 
 export function useThreadFind({
@@ -64,7 +66,7 @@ export function useThreadFind({
   const lastContentRef = useRef(content);
   const lastSkillsKeyRef = useRef(skillsKey);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const refreshAfterSearchRef = useRef(false);
+  const refreshAfterSearchRef = useRef<RefreshSource | null>(null);
   const theme = useRenderedAppearance();
   const requestId =
     state.localSelection && state.localSelection.theme !== theme
@@ -208,11 +210,13 @@ export function useThreadFind({
   const unpublished = renderIndex.pages !== renderIndex.published;
   // Runs from the refresh timer and after a coalesced search settles, against
   // the results and selection showing by then.
-  const refreshLiveResults = useEffectEvent(() => {
+  const refreshLiveResults = useEffectEvent((source: RefreshSource) => {
     if (!isOpen || !state.query.trim()) return;
     // Coalesce paging updates while the server counts to avoid restarting scans.
     if (progressive && remote.isPending) {
-      refreshAfterSearchRef.current = true;
+      // Visual text can change without changing the counts in the request key.
+      // A queued thread refresh must still run in that case.
+      if (refreshAfterSearchRef.current !== "thread") refreshAfterSearchRef.current = source;
       return;
     }
     if (unpublished) renderIndex.publish();
@@ -224,7 +228,7 @@ export function useThreadFind({
         state.start.occurrence === match.occurrence &&
         state.requestId === state.navigationId)
     ) {
-      if (!unpublished) remote.refresh();
+      if (source === "thread") remote.refresh();
       return;
     }
     setState((previous) => ({
@@ -238,14 +242,15 @@ export function useThreadFind({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fold frame reads into one search per batch, anchored to the current occurrence
   useEffect(() => {
     if (!unpublished || !state.query.trim()) return;
-    const timer = setTimeout(refreshLiveResults, scanning ? 150 : 0);
+    const timer = setTimeout(() => refreshLiveResults("visuals"), scanning ? 150 : 0);
     return () => clearTimeout(timer);
   }, [unpublished, scanning, state.query]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reruns a live refresh that was coalesced behind a server search once that search settles
   useEffect(() => {
-    if (!refreshAfterSearchRef.current || remote.isPending) return;
-    refreshAfterSearchRef.current = false;
-    if (!remote.error) refreshLiveResults();
+    const queued = refreshAfterSearchRef.current;
+    if (!queued || remote.isPending) return;
+    refreshAfterSearchRef.current = null;
+    if (!remote.error) refreshLiveResults(queued);
   }, [remote.isPending, remote.error]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content or server skill catalogs change
   useEffect(() => {
@@ -268,7 +273,7 @@ export function useThreadFind({
     if (refreshTimerRef.current !== null) return;
     refreshTimerRef.current = setTimeout(() => {
       refreshTimerRef.current = null;
-      refreshLiveResults();
+      refreshLiveResults("thread");
     }, 300);
   }, [content, serverSkills, skillsKey, trackLiveContent]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the pending refresh timer when the thread, open state or query changes
@@ -277,7 +282,7 @@ export function useThreadFind({
     return () => {
       if (refreshTimerRef.current !== null) clearTimeout(refreshTimerRef.current);
       refreshTimerRef.current = null;
-      refreshAfterSearchRef.current = false;
+      refreshAfterSearchRef.current = null;
     };
   }, [threadKey, isOpen, state.query]);
 
