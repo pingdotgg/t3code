@@ -8556,6 +8556,35 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("links a root Bash task by its result while a child is running", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run the build alongside the audit.");
+      yield* h.claude.emitAll([
+        subagentStarted({ taskId: "audit", toolUseId: "launch" }),
+        F.assistantToolUse({
+          id: WAKE_TOOL_USE_ID,
+          name: "Bash",
+          input: { command: "vp run build" },
+        }),
+        wakeTaskStarted,
+        F.toolResult(
+          { toolUseId: WAKE_TOOL_USE_ID, content: "Running in background" },
+          { toolUseResult: { backgroundTaskId: WAKE_TASK_ID } },
+        ),
+      ]);
+      yield* h.finishTurn();
+      assert.deepInclude(
+        h.publishedRoster().find((task) => task.taskId === WAKE_TASK_ID),
+        {
+          command: "vp run build",
+          sourceThreadId: h.threadId,
+          nativeItemId: WAKE_TOOL_USE_ID,
+        },
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("routes overlapping tool results to the child that started each call", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

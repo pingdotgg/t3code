@@ -4748,7 +4748,7 @@ type ClaudeTaskLaunch = Pick<
 type ClaudeTaskStart = Pick<
   Extract<SDKMessage, { type: "system"; subtype: "task_started" }>,
   "task_id" | "tool_use_id" | "task_type" | "session_id" | "is_backgrounded" | "parent_task_id"
->;
+> & { readonly owned_by_subagent?: boolean };
 
 interface ClaudeTaskBinding {
   readonly taskId: string;
@@ -10359,26 +10359,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               );
               if (owners.size > 256) owners.delete(owners.keys().next().value!);
               // The roster can name the owner before the child's Bash tool use arrives.
-              for (const [taskId, { pending }] of live.taskLaunches) {
+              for (const { pending } of live.taskLaunches.values()) {
                 if (
                   pending?.tool_use_id !== started.nativeItemId ||
                   !pending.parent_task_id ||
                   Ref.getUnsafe(sessionSubagentsByTaskId).get(pending.parent_task_id) !== subagent
                 )
                   continue;
-                const context = yield* Ref.get(activeTurn);
-                const binding = yield* startBackgroundTask(live, context, pending);
-                live.taskLaunches.set(taskId, binding);
-                const listed = Ref.getUnsafe(pendingBackgroundTasksByNativeThread)
-                  .get(live.nativeThreadId)
-                  ?.get(taskId);
-                if (listed) {
-                  yield* upsertPendingBackgroundTask(live.nativeThreadId, {
-                    ...listed,
-                    ...binding.launch,
-                  });
-                  yield* emitRosterUpdate(live.nativeThreadId, context);
-                }
+                yield* resumePendingTask(live, yield* Ref.get(activeTurn), pending);
               }
             }
             return started;
@@ -12521,13 +12509,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // A labelled task retains its owner even if the command has already returned.
           const priorParent = previous?.launch.parentTaskId;
           const parentTaskId = message.parent_task_id?.trim() || listed || fromTool || priorParent;
-          const ownedBySubagent = Reflect.get(message, "owned_by_subagent");
-          const root = ownedBySubagent === false || (previous?.confirmed === true && !priorParent);
+          const ownedBySubagent =
+            message.owned_by_subagent === true || pending?.owned_by_subagent === true;
+          const root =
+            message.owned_by_subagent === false || (previous?.confirmed === true && !priorParent);
           const conflict =
             (listed !== undefined && listed !== parentTaskId) ||
             (priorParent !== undefined && priorParent !== parentTaskId) ||
             (parentTool && (!fromTool || fromTool !== parentTaskId)) ||
-            (root && (parentTaskId !== undefined || ownedBySubagent === true));
+            (root && (parentTaskId !== undefined || ownedBySubagent));
           const confirmed = parentTaskId !== undefined || root;
           const backgrounded = message.is_backgrounded ?? previous?.backgrounded ?? false;
           const binding: ClaudeTaskBinding = {
@@ -12552,7 +12542,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? owner === Ref.getUnsafe(sessionSubagentsByTaskId).get(parentTaskId)?.childThreadId
               : root
                 ? isRoot
-                : ownedBySubagent !== true || !isRoot;
+                : !ownedBySubagent || !isRoot;
             if (
               !conflict &&
               matches &&
@@ -12594,7 +12584,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (pending ||
                 call === null ||
                 // A child marker alone cannot identify a subagent that has yet to register.
-                ownedBySubagent === true ||
+                ownedBySubagent ||
                 call?.runId === null ||
                 priorChild !== undefined ||
                 hasRunningSubagent(liveQuery)))
@@ -12605,6 +12595,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               task_type: "local_bash",
               session_id: message.session_id,
               ...(parentTaskId && { parent_task_id: parentTaskId }),
+              ...(ownedBySubagent && { owned_by_subagent: true }),
             };
             return { binding };
           }
@@ -12697,6 +12688,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             tailedCall.outputTail = binding;
           }
           return binding;
+        });
+
+        const resumePendingTask = Effect.fnUntraced(function* (
+          live: ClaudeLiveQueryContext,
+          context: ActiveClaudeTurnContext | null,
+          pending: ClaudeTaskStart,
+        ) {
+          const binding = yield* startBackgroundTask(live, context, pending);
+          live.taskLaunches.set(binding.taskId, binding);
+          const listed = Ref.getUnsafe(pendingBackgroundTasksByNativeThread)
+            .get(live.nativeThreadId)
+            ?.get(binding.taskId);
+          if (listed) {
+            yield* upsertPendingBackgroundTask(live.nativeThreadId, {
+              ...listed,
+              ...binding.launch,
+            });
+            yield* emitRosterUpdate(live.nativeThreadId, context);
+          }
         });
 
         const applyBackgroundTaskRosterMessage = Effect.fnUntraced(function* (input: {
@@ -14204,6 +14214,32 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 toolInput: EMPTY_CLAUDE_NATIVE_TOOL_INPUT,
                 subagent: frameSubagent,
               }));
+            // Bash can omit the owner at start. Its structured result identifies the
+            // background task even when a child uses the same tool ID.
+            if (
+              existing?.toolName === "Bash" &&
+              message.type === "user" &&
+              frameParentToolUseId === null &&
+              !claudeTaskString(message, "agent_id") &&
+              output.type === "structured_tool_use_result" &&
+              !isClaudeToolResultError(toolResult)
+            ) {
+              const taskId = claudeTaskString(output.value, "backgroundTaskId");
+              const pending = taskId && liveQuery.taskLaunches.get(taskId)?.pending;
+              if (
+                pending &&
+                !pending.parent_task_id &&
+                !pending.owned_by_subagent &&
+                pending.tool_use_id === existing.nativeItemId &&
+                pending.session_id === message.session_id
+              ) {
+                yield* resumePendingTask(liveQuery, context, {
+                  ...pending,
+                  is_backgrounded: true,
+                  owned_by_subagent: false,
+                });
+              }
+            }
             const appOutput =
               frameParentToolUseId === null &&
               toolCall.runId !== null &&
