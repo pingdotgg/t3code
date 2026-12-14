@@ -374,9 +374,17 @@ const CodexThreadSampleResponse = Schema.Struct({ text: Schema.NullOr(Schema.Str
 const decodeCodexThreadSampleResponse = Schema.decodeUnknownEffect(CodexThreadSampleResponse);
 const CODEX_CLIENT_CAPABILITIES = {
   experimentalApi: true,
+  requiredHumanApproval: true,
   optOutNotificationMethods: ["turn/diff/updated"],
   extensions: { [MCP_APP_EXTENSION_ID]: { mimeTypes: [MCP_APP_MIME_TYPE] } },
 } as const;
+
+// Codex accepts only one-time decisions for a managed `humanCommand` checkpoint.
+const CODEX_HUMAN_COMMAND_APPROVAL_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
+  { decision: "cancel", label: "Cancel" },
+  { decision: "decline", label: "Decline" },
+  { decision: "accept", label: "Approve" },
+];
 
 export const codexViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
   timeoutMs: 8 * 60 * 1000,
@@ -6930,9 +6938,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 payload,
               );
             }
+            // A managed `prompt-user` checkpoint needs a fresh human decision every time.
+            const humanCommand = payload.kind === "humanCommand";
             // T3's Full access policy is granular, under which Codex still asks before commands it
             // deems dangerous. Managed-network asks enforce the user's allowlist, so they still ask.
             if (
+              !humanCommand &&
               context.input.runtimePolicy.runtimeMode === "full-access" &&
               context.input.runtimePolicy.approvalPolicy === undefined &&
               context.input.runtimePolicy.sandboxPolicy === undefined &&
@@ -6944,7 +6955,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
             }
             const allowance = sessionAllowance(payload.threadId, context);
-            if (allowance.has("command")) {
+            if (!humanCommand && allowance.has("command")) {
               return {
                 decision: "acceptForSession",
               } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
@@ -6958,6 +6969,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               requestKind: "command",
               prompt: codexCommandApprovalPrompt(payload) ?? null,
               reason: payload.reason,
+              ...(humanCommand ? { options: CODEX_HUMAN_COMMAND_APPROVAL_OPTIONS } : {}),
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6995,6 +7007,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
             );
+            if (humanCommand) {
+              return {
+                decision:
+                  resolved === "acceptForSession" || resolved === "acceptAlways"
+                    ? "accept"
+                    : resolved,
+              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
+            }
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
               allowance.add("command");
             }

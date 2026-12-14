@@ -190,7 +190,36 @@ const DefinitionOverrides: Record<string, Schema.Json> = {
       },
     ],
   },
+  // Newer Codex asks about managed `prompt-user` checkpoints as `humanCommand`.
+  CommandExecutionApprovalKind: {
+    description: "Distinguishes a command approval from input sent to an existing terminal.",
+    oneOf: [
+      { type: "string", enum: ["command", "writeStdin"] },
+      {
+        type: "string",
+        enum: ["humanCommand"],
+        description:
+          "A managed checkpoint requiring a fresh human decision. Only `accept`, `decline`, and `cancel` are valid. Requires the `requiredHumanApproval` initialize capability. This prompt does not itself start a command execution item.",
+      },
+    ],
+  },
 };
+
+// Newer Codex sends managed `prompt-user` checkpoints only to clients declaring this capability.
+function acceptRequiredHumanApproval(schema: Schema.Json): Schema.Json {
+  if (!isJsonSchemaNode(schema) || !isJsonSchemaNode(schema.properties)) return schema;
+  return {
+    ...schema,
+    properties: {
+      ...schema.properties,
+      requiredHumanApproval: {
+        description:
+          "Present `humanCommand` approvals to a person and return only a one-time decision. Requires `experimentalApi`. Pending requests can be replayed to compatible clients.",
+        type: "boolean",
+      },
+    },
+  };
+}
 
 // Codex sends error codes this ref does not list yet (e.g. `modelNotFound`). A closed enum
 // fails the whole notification decode, which drops a failed `turn/completed` and leaves the turn running.
@@ -752,7 +781,9 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
                 ? acceptImageFileIds(definitionSchema)
                 : definitionName === "Account"
                   ? acceptGcpAccount(definitionSchema)
-                  : definitionSchema),
+                  : definitionName === "InitializeCapabilities"
+                    ? acceptRequiredHumanApproval(definitionSchema)
+                    : definitionSchema),
           localDefinitionNames,
           file.namespace,
           exportNameByQualifiedName,

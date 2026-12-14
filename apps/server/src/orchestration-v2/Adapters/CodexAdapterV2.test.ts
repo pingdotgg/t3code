@@ -6503,4 +6503,54 @@ describe("CodexAdapterV2 file-change approval paths", () => {
         assert.equal(seen[4]?.kind, "file-read");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it.effect("asks fresh for every managed human command, offering only one-time decisions", () =>
+    Effect.gen(function* () {
+      const decisions: Array<[string, unknown]> = [];
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-human-command-approvals",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const ask = (itemId: string, kind?: "humanCommand") =>
+                controller
+                  .sendServerRequest("item/commandExecution/requestApproval", {
+                    threadId,
+                    turnId,
+                    itemId,
+                    startedAtMs: 1,
+                    command: "gog gmail send",
+                    ...(kind === undefined ? {} : { kind }),
+                  })
+                  .pipe(Effect.tap((res) => Effect.sync(() => decisions.push([itemId, res]))));
+              yield* ask("command");
+              yield* ask("human-1", "humanCommand");
+              yield* ask("human-2", "humanCommand");
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Send the mail.", {
+        runtimePolicy: { runtimeMode: "approval-required" },
+      });
+      const command = yield* turn.awaitRequest();
+      assert.isUndefined(approvalItem(harness, command)?.options);
+      yield* turn.respond({ requestId: command.id, decision: "acceptForSession" });
+      const human = yield* turn.awaitRequest((r) => r.id !== command.id);
+      assert.deepEqual(
+        approvalItem(harness, human)?.options?.map((option) => option.decision),
+        ["cancel", "decline", "accept"],
+      );
+      yield* turn.respond({ requestId: human.id, decision: "acceptForSession" });
+      const again = yield* turn.awaitRequest((r) => r.id !== command.id && r.id !== human.id);
+      yield* turn.respond({ requestId: again.id, decision: "decline" });
+      yield* turn.awaitTerminal();
+
+      assert.deepEqual(decisions, [
+        ["command", { decision: "acceptForSession" }],
+        ["human-1", { decision: "accept" }],
+        ["human-2", { decision: "decline" }],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
