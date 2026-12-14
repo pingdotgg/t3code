@@ -42,24 +42,9 @@ export function antigravityModelCapabilities(
   configOptions: ReadonlyArray<AntigravityObservedConfigOption> | undefined,
 ) {
   if (!configOptions?.length) return EMPTY_ANTIGRAVITY_MODEL_CAPABILITIES;
-  const omittedDefaultIds = new Set(
-    configOptions
-      .filter((option) => option.type === "select" && option.currentValue === undefined)
-      .map((option) => option.id),
-  );
-  const rawOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> = configOptions.map(
-    (option) =>
-      option.type === "select" ? { ...option, currentValue: option.currentValue ?? "" } : option,
-  );
   const optionDescriptors = acpProviderOptionDescriptors({
-    configOptions: rawOptions,
+    configOptions,
     modeState: undefined,
-  }).map((descriptor) => {
-    if (descriptor.type !== "select" || !omittedDefaultIds.has(descriptor.id)) {
-      return descriptor;
-    }
-    const { currentValue: _placeholder, ...withoutDefault } = descriptor;
-    return withoutDefault;
   });
   return optionDescriptors.length > 0
     ? createModelCapabilities({ optionDescriptors })
