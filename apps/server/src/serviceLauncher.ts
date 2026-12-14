@@ -782,9 +782,16 @@ async function installedRuntimeVersion(
   const unitVersion =
     unit === undefined
       ? undefined
-      : SERVICE_UNIT_PROGRAMS.map((program) => program.exec(unit)?.[2]).find(
-          (version) => version !== undefined,
-        );
+      : SERVICE_UNIT_LAUNCHER_COPY.test(unit)
+        ? (
+            await NodeFSP.readFile(
+              NodePath.join(serviceLauncherDir(baseDir), ".install-complete"),
+              "utf8",
+            ).catch(() => "")
+          ).trim()
+        : SERVICE_UNIT_PROGRAMS.map((program) => program.exec(unit)?.[2]).find(
+            (version) => version !== undefined,
+          );
   if (
     unitVersion !== undefined &&
     isExactServiceVersion(unitVersion) &&
