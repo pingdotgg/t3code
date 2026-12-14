@@ -109,6 +109,7 @@ const withIdentity = <A, E, R>(
     | FileSystem.FileSystem
   >,
   input: {
+    readonly appUpdateYml?: string;
     readonly calls?: ElectronAppCalls;
     readonly environment?: TestEnvironmentInput;
     readonly legacyPathExists?: boolean;
@@ -135,8 +136,12 @@ const withIdentity = <A, E, R>(
                 : Effect.succeed(
                     input.legacyPathExists === true && /T3 Code \((Alpha|Dev)\)/.test(path),
                   ),
-            readFileString: () =>
-              Effect.succeed(input.packageJson ?? '{"t3codeCommitHash":"abcdef1234567890"}'),
+            readFileString: (path) =>
+              Effect.succeed(
+                path.endsWith("app-update.yml") && input.appUpdateYml !== undefined
+                  ? input.appUpdateYml
+                  : (input.packageJson ?? '{"t3codeCommitHash":"abcdef1234567890"}'),
+              ),
           }),
         ),
         Layer.provideMerge(layerAssets(input.pngIconPath ?? Option.none())),
@@ -184,4 +189,18 @@ describe("DesktopAppIdentity", () => {
       );
     },
   );
+
+  it.effect("names the update feed in the About panel", () => {
+    const calls: ElectronAppCalls = { setAboutPanelOptions: [], setDockIcon: [], setName: [] };
+    return withIdentity(
+      Effect.gen(function* () {
+        yield* (yield* DesktopAppIdentity.DesktopAppIdentity).configure;
+        assert.equal(
+          calls.setAboutPanelOptions[0]?.credits,
+          "Updates from github.com/kargnas/t3code",
+        );
+      }),
+      { calls, appUpdateYml: "owner: kargnas\nrepo: t3code\nprovider: github\n" },
+    );
+  });
 });

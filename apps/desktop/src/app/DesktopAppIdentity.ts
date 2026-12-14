@@ -8,6 +8,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import { parseAppUpdateYml } from "../updates/DesktopUpdates.ts";
 import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
@@ -85,12 +86,27 @@ export const make = Effect.gen(function* () {
     return commitHash;
   });
 
+  const resolveUpdateSource = fileSystem
+    .readFileString(environment.appUpdateYmlPath)
+    .pipe(
+      Effect.option,
+      Effect.flatMap(Option.match({ onNone: () => Effect.succeedNone, onSome: parseAppUpdateYml })),
+      Effect.map(
+        Option.map((feed) =>
+          feed.provider === "github"
+            ? `Updates from github.com/${feed.owner}/${feed.repo}`
+            : `Updates from ${feed.url ?? feed.provider}`,
+        ),
+      ),
+    );
+
   const userDataPath = DesktopUserData.resolveUserDataPath(environment).pipe(
     Effect.provide(userDataContext),
   );
 
   const configure = Effect.gen(function* () {
     const commitHash = yield* resolveAboutCommitHash;
+    const updateSource = yield* resolveUpdateSource;
     // Electron strips spaces but keeps parentheses in its User-Agent token, breaking Turnstile in preview sessions.
     yield* electronApp.setName(
       `${environment.branding.baseName} ${environment.branding.stageLabel}`,
@@ -99,6 +115,7 @@ export const make = Effect.gen(function* () {
       applicationName: environment.displayName,
       applicationVersion: environment.appVersion,
       version: Option.getOrElse(commitHash, () => "unknown"),
+      ...Option.match(updateSource, { onNone: () => ({}), onSome: (credits) => ({ credits }) }),
     });
 
     if (environment.platform === "win32") {
