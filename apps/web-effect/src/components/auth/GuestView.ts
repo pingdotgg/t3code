@@ -1,3 +1,4 @@
+import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Head, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
@@ -483,6 +484,7 @@ export const GuestView = Html.component({
                   })
                     .attr("id", "guest-name")
                     .attr("aria-label", m(msg("Your name")))
+                    .attr("dir", "auto")
                     .attr("autocomplete", "name")
                     .attr("maxlength", String(GUEST_NAME_MAX_LENGTH)),
                 ),
@@ -686,6 +688,7 @@ export const GuestView = Html.component({
                 .attr("placeholder", m(msg("Message")))
                 .attr("rows", "2")
                 .attr("maxlength", String(GUEST_MESSAGE_MAX_LENGTH))
+                .attr("dir", markdownProseDirection(model.text))
                 .value(model.text)
                 .on("input", ({ value }) => GuestMessage.UpdatedText({ value }))
                 .on(
