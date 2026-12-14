@@ -750,7 +750,7 @@ it.effect("search results are apps/web's result rows: options with the PR, age a
     yield* play.expect(option(/^Port the sidebar/)).toExist();
     assert.match(
       Locator.textOf(play.root.get(option(/^Port the sidebar/))),
-      /^CMPort the sidebar142(now|\d+[mhdwy])$/,
+      /^CMPort the sidebar#142(now|\d+[mhdwy])$/,
     );
   }).pipe(
     Effect.provide(
@@ -760,6 +760,57 @@ it.effect("search results are apps/web's result rows: options with the PR, age a
       ),
     ),
   ),
+);
+
+it.effect(
+  "thread search names the linked pull request whose number was searched, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.type(HtmlLocator.label("Search threads"), "#42");
+      yield* play.expect(HtmlLocator.role("img", { name: /^#42, / })).toHaveText("#42+1");
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          {
+            server: {
+              shell: {
+                projects: shell.projects,
+                threads: [
+                  {
+                    ...thread("thread-1", "Port the sidebar", "2026-11-26T01:00:00.000Z"),
+                    pullRequests: [
+                      {
+                        host: "github.com",
+                        repository: "acme/api",
+                        number: 42,
+                        url: "https://github.com/acme/api/pull/42",
+                        source: "agent",
+                        linkedAt: "2026-11-26T00:00:00.000Z",
+                        snapshot: null,
+                        stack: null,
+                      },
+                      {
+                        host: "github.com",
+                        repository: "acme/api",
+                        number: 43,
+                        url: "https://github.com/acme/api/pull/43",
+                        source: "agent",
+                        linkedAt: "2026-11-26T00:30:00.000Z",
+                        snapshot: null,
+                        stack: null,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+            url: "/",
+          },
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
 );
 
 /** The memory SidebarApi, whose host answers every pull request in `state`, recording each read. */

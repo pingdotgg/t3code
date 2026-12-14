@@ -80,6 +80,7 @@ import {
   resolveTopStatus,
   settledTimestamp,
   pullRequestMatchesSearchQuery,
+  threadSearchSubjectOf,
   shortAge,
   shouldRecede,
   type SidebarProject,
@@ -2067,8 +2068,23 @@ function SearchPullRequestNumber(
   if (!pullRequestMatchesSearchQuery(thread, query)) return null;
   const badge = pullRequestBadge(thread, m, live);
   if (badge === null) return null;
+  // An exact number search names the link it found; other searches keep the current number.
+  const searchedNumber = Number(/^#?(\d+)$/.exec(query.trim())?.[1]);
+  const number = (threadSearchSubjectOf(thread, null).pullRequests ?? []).some(
+    (link) => link.number === searchedNumber,
+  )
+    ? searchedNumber
+    : badge.number;
+  // Only stacks omit the current number. A branch match can differ even with one linked PR.
+  const label =
+    number !== undefined && (badge.stack || number !== badge.number)
+      ? badge.more > 0
+        ? `#${number}, ${badge.label}`
+        : `#${number}`
+      : badge.label;
   return h.span
-    .attr("aria-label", badge.label)
+    .attr("role", "img")
+    .attr("aria-label", label)
     .class(
       "inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums",
       settled
@@ -2079,10 +2095,17 @@ function SearchPullRequestNumber(
         : badge.tone,
     )
     .children(
-      LucideIcon(h, PR_BADGE_ICONS[badge.icon], { size: 12 })
-        .attr("aria-hidden", "true")
-        .attr("class", "size-3 shrink-0 text-current"),
-      h.span.children(badge.text),
+      number === undefined
+        ? [
+            LucideIcon(h, PR_BADGE_ICONS[badge.icon], { size: 12 })
+              .attr("aria-hidden", "true")
+              .attr("class", "size-3 shrink-0 text-current"),
+            h.span.children(badge.text),
+          ]
+        : [
+            h.span.class("font-mono").children(`#${number}`),
+            badge.more > 0 && h.span.class("opacity-60").children(`+${badge.more}`),
+          ],
     );
 }
 

@@ -27,6 +27,11 @@ export interface PullRequestBadgePresentation {
   readonly url: string | null;
   /** The state the badge shows, once known: its stack's or linked set's, else the one's. */
   readonly state: BadgeState | null;
+  /** The current pull request's number; a stack may have none. */
+  readonly number: number | undefined;
+  /** Links folded into the badge beyond the one it names: stack layers or unrelated links. */
+  readonly more: number;
+  readonly stack: boolean;
 }
 
 // apps/web's PULL_REQUEST_STATE_PRESENTATION.
@@ -145,6 +150,9 @@ export function pullRequestBadge(
       opensList: true,
       url: null,
       state: badge.state,
+      number: current?.number,
+      more: badge.layers - 1,
+      stack: true,
     };
   }
   const target = current ?? thread.pullRequest ?? null;
@@ -178,6 +186,9 @@ export function pullRequestBadge(
       opensList: true,
       url: target.url,
       state: badge.state,
+      number: target.number,
+      more: badge.others,
+      stack: false,
     };
   }
   return {
@@ -188,6 +199,9 @@ export function pullRequestBadge(
     opensList: false,
     url: target.url,
     state,
+    number: target.number,
+    more: 0,
+    stack: false,
   };
 }
 
