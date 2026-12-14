@@ -1,0 +1,79 @@
+:root {
+  color-scheme: light;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font:
+    16px/1.6 system-ui,
+    sans-serif;
+  color: #1d2b2a;
+  background: #f6f3ec;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 24px;
+  background: #fff;
+  border-bottom: 1px solid #e4dfd3;
+}
+a {
+  color: #0f766e;
+}
+.logo {
+  font-weight: 700;
+  text-decoration: none;
+}
+nav a {
+  margin-left: 16px;
+}
+nav a[aria-current] {
+  color: #1d2b2a;
+  text-decoration: none;
+  font-weight: 600;
+}
+main {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 28px 24px 48px;
+}
+h1 {
+  margin: 20px 0 8px;
+  font-size: 30px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+img {
+  display: block;
+  width: 100%;
+  border-radius: 16px;
+}
+.go {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 9px 20px;
+  border-radius: 999px;
+  background: #0f766e;
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+.steps {
+  display: grid;
+  gap: 10px;
+  margin: 20px 0;
+  padding: 0;
+  list-style: none;
+}
+.steps label {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 16px;
+  border: 1px solid #e4dfd3;
+  border-radius: 12px;
+  background: #fff;
+}

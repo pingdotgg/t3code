@@ -1,9 +1,12 @@
+import { readKind, type Kind } from "../artifacts/sample";
 import { readWorkFilter, type WorkFilter } from "../shared/workFilter";
 
 /** What the address of a Work, Goals or Milestones page says beyond its Project, all by number. */
 export interface ProjectSearch {
   readonly view?: "goals" | "milestones" | "artifacts" | undefined;
-  readonly show?: string | undefined;
+  /** The one kind the Artifacts list shows. Absent shows all. */
+  readonly show?: Kind | undefined;
+  /** The open artifact. */
   readonly artifact?: number | undefined;
   readonly goal?: number | undefined;
   readonly milestone?: number | undefined;
@@ -20,7 +23,7 @@ export function readProjectSearch(raw: Record<string, unknown>): ProjectSearch {
   if (raw.view === "artifacts")
     return {
       view: "artifacts",
-      show: typeof raw.show === "string" ? raw.show : undefined,
+      show: readKind(raw.show),
       artifact: number(raw.artifact),
     };
   if (raw.view === "goals") return { view: "goals", goal: number(raw.goal), item };

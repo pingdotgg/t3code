@@ -15,9 +15,9 @@ import { useProjects } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { goalAddress, goalRows, goalsOf } from "../goals/goal";
 import { GoalsSidebar } from "../goals/GoalsSidebar";
-import { ArtifactsMain, ArtifactsSidebar, ArtifactView } from "../artifacts/Artifacts";
-import { ARTIFACTS, showing, type Show } from "../artifacts/sample";
-import { PreviewPanelShell } from "~/components/preview/PreviewPanelShell";
+import { ArtifactsMain, ArtifactsSidebar, PageArtifactPanel } from "../artifacts/ArtifactsPage";
+import { filterArtifacts, projectOf, type Show } from "../artifacts/sample";
+import { useArtifacts } from "../artifacts/store";
 import { GoalsMain } from "../pages/GoalsPage";
 import { MilestonesMain, MilestonesSidebar } from "../pages/MilestonesPage";
 import { PageTopBar } from "../pages/PageTopBar";
@@ -106,25 +106,33 @@ export function ProjectPage({
   return <ProjectPageFor key={projectSlug} scope={scope} address={address} />;
 }
 
-/** The page's open item. The address holds it, so a link, Back and a reload all find it. */
-function useOpenItem(slug: string, address: ProjectSearch) {
+/**
+ * The page's open item or artifact. The address holds its number, so a link, Back and a reload all
+ * find it.
+ */
+function useOpenItem(slug: string, address: ProjectSearch, field: "item" | "artifact") {
   const navigate = useNavigate();
   const router = useRouter();
-  const go = (item: number | undefined, how: { replace: boolean; depth: number | undefined }) =>
+  const go = (
+    number: number | undefined,
+    how: { replace: boolean; depth: number | undefined },
+    also: ProjectSearch = {},
+  ) =>
     void navigate({
       to: "/products/$projectSlug",
       params: { projectSlug: slug },
-      search: { ...address, item },
+      search: { ...address, ...also, [field]: number },
       replace: how.replace,
       state: how.depth === undefined ? {} : { moorageItemDepth: how.depth },
     });
   const depth = () => router.state.location.state.moorageItemDepth;
-  const isOpen = address.item !== undefined;
+  const isOpen = address[field] !== undefined;
   return {
     /** From the list. It takes the place of the open item, so Back goes to the list. */
-    choose: (row: WorkRowView) => go(row.number, { replace: isOpen, depth: isOpen ? depth() : 1 }),
+    choose: (row: { readonly number: number }, also?: ProjectSearch) =>
+      go(row.number, { replace: isOpen, depth: isOpen ? depth() : 1 }, also),
     /** From within an item, where Back returns to that item. */
-    follow: (row: WorkRowView) => {
+    follow: (row: { readonly number: number }) => {
       const steps = depth();
       go(row.number, { replace: false, depth: steps === undefined ? undefined : steps + 1 });
     },
@@ -159,8 +167,11 @@ function ProjectPageFor({
   const openKey = address.item === undefined ? null : keyOfNumber(products, address.item);
   const { handleNewThread } = useHandleNewThread();
   const panelRef = pagePanelRef(slug);
-  const place = useItemPlace(openKey);
-  const item = useOpenItem(slug, address);
+  const place = useItemPlace(
+    view === "artifacts" ? (address.artifact === undefined ? null : "artifact") : openKey,
+  );
+  const item = useOpenItem(slug, address, "item");
+  const artifact = useOpenItem(slug, address, "artifact");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- this page's address names the Project, so a link, Back and Forward bring back its scope
   useEffect(() => {
     chooseScope(slug);
@@ -179,6 +190,11 @@ function ProjectPageFor({
     goals.find((entry) =>
       address.goal === undefined ? !entry.goal.retired : goalAddress(entry) === address.goal,
     ) ?? null;
+  const everyArtifact = useArtifacts();
+  const artifacts = everyArtifact.filter((entry) =>
+    projects.some((owner) => owner.slug === projectOf(entry)),
+  );
+  const artifactsShown = filterArtifacts(artifacts, address.show ?? "all", query);
   /** What the arrows of an open item walk: the list beside it. */
   const listed = {
     artifacts: () => [],
@@ -215,6 +231,22 @@ function ProjectPageFor({
       }),
   };
 
+  const artifactChoices = {
+    all: artifacts,
+    show: address.show ?? "all",
+    query,
+    onQuery: setQuery,
+    onShow: (next: Show) =>
+      show(
+        {
+          view: "artifacts",
+          show: next === "all" ? undefined : next,
+          artifact: place?.covers ? undefined : address.artifact,
+        },
+        { replace: true },
+      ),
+  } as const;
+
   const newThread = () => {
     if (scope.product && checkouts.length === 0) setFirstStart(projects);
     else if (project && local) void handleNewThread(scopeProjectRef(local.environmentId, local.id));
@@ -225,12 +257,7 @@ function ProjectPageFor({
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <PageSidebar>
         {view === "artifacts" ? (
-          <ArtifactsSidebar
-            show={(address.show ?? "all") as Show}
-            query={query}
-            onQuery={setQuery}
-            onShow={(next) => show({ view: "artifacts", show: next === "all" ? undefined : next })}
-          />
+          <ArtifactsSidebar {...artifactChoices} />
         ) : view === "work" ? (
           <WorkSidebar {...choices} />
         ) : view === "goals" ? (
@@ -257,21 +284,23 @@ function ProjectPageFor({
           {...workspaceAreaProps("products", 1, "List")}
           className={cn(
             "flex min-h-0 min-w-0 flex-1 flex-col outline-none",
-            (place?.covers ||
-              (view === "artifacts" &&
-                address.artifact !== undefined &&
-                window.innerWidth < 1024)) &&
-              "invisible absolute inset-0",
+            place?.covers && "invisible absolute inset-0",
           )}
         >
           {projects.length === 0 ? (
             <NoProjects />
           ) : view === "artifacts" ? (
             <ArtifactsMain
-              show={(address.show ?? "all") as Show}
-              query={query}
+              {...artifactChoices}
+              shown={artifactsShown}
+              project={(project ?? projects[0]!).slug}
               selected={address.artifact}
-              onOpen={(next) => show({ ...address, artifact: next.number })}
+              onOpen={(next) => artifact.choose(next)}
+              onOpenNew={(number) => {
+                setQuery("");
+                // The list may show only another kind, which would hide it.
+                artifact.choose({ number }, { show: undefined });
+              }}
             />
           ) : view === "work" ? (
             <WorkMain {...choices} shown={shown} selected={openKey} onOpen={item.choose} />
@@ -296,22 +325,15 @@ function ProjectPageFor({
             />
           )}
         </div>
-        {view === "artifacts" && address.artifact !== undefined ? (
-          <PreviewPanelShell
-            mode="inline"
-            workspaceArea
-            workspaceLabel="Open artifact"
-            widthStorageKey="moorage:products-panel-width"
-            defaultWidth={Math.floor(window.innerWidth * 0.45)}
-            maximized={window.innerWidth < 1024}
-          >
-            <ArtifactView
-              artifact={ARTIFACTS.find((entry) => entry.number === address.artifact)!}
-              list={showing((address.show ?? "all") as Show, query)}
-              onMove={(next) => show({ ...address, artifact: next.number })}
-              onClose={() => show({ ...address, artifact: undefined })}
-            />
-          </PreviewPanelShell>
+        {address.artifact !== undefined && place !== null ? (
+          <PageArtifactPanel
+            number={address.artifact}
+            all={artifacts}
+            list={artifactsShown}
+            place={place}
+            onMove={(next) => artifact.choose(next)}
+            onClose={artifact.close}
+          />
         ) : null}
         {openKey !== null && place !== null ? (
           <PageItemPanel

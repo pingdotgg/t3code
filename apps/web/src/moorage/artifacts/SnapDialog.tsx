@@ -1,0 +1,273 @@
+/* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
+import { ImageIcon, PencilIcon } from "lucide-react";
+import { use, useEffect, useRef, useState } from "react";
+
+import {
+  ImageAnnotationOverlay,
+  type ImageAnnotationStatus,
+} from "~/components/chat/ImageAnnotationOverlay";
+import { ZoomableImageNaturalSize } from "~/components/chat/ZoomableImage";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Input } from "~/components/ui/input";
+import { Label } from "~/components/ui/label";
+import { cn } from "~/lib/utils";
+import { dropFile, loadFile } from "./files";
+import type { Artifact, ArtifactFile } from "./sample";
+import { addSnap, changeArtifact, tryKeepFile } from "./store";
+
+const pictureIn = (data: DataTransfer | null) =>
+  [...(data?.files ?? [])].find((file) => file.type.startsWith("image/"));
+
+function ChoosePicture({ onChoose }: { readonly onChoose: (file: File) => void }) {
+  const picker = useRef<HTMLInputElement>(null);
+  return (
+    <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed px-4 py-12 text-center">
+      <ImageIcon aria-hidden className="size-6 text-muted-foreground" />
+      <p className="text-sm">Paste a picture, drop one here, or choose a file.</p>
+      <Button size="sm" variant="outline" onClick={() => picker.current?.click()}>
+        Choose a picture
+      </Button>
+      <input
+        ref={picker}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) onChoose(file);
+        }}
+      />
+    </div>
+  );
+}
+
+/** The picture with T3 Code's drawing tools over it. They float above it, so it leaves them room. */
+function DrawOn({
+  file,
+  drawing,
+  onDrawing,
+  onStatus,
+  onDrawn,
+}: {
+  readonly file: File;
+  readonly drawing: boolean;
+  readonly onDrawing: (drawing: boolean) => void;
+  readonly onStatus: (status: ImageAnnotationStatus) => void;
+  readonly onDrawn: (file: File) => void;
+}) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- each picture's address must be released when a drawing replaces it
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    // oxlint-disable-next-line react/set-state-in-effect -- the address exists only once it is made here
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return (
+    <div>
+      <div className="flex h-32 items-end justify-center pb-2 sm:h-13">
+        {drawing ? null : (
+          <Button size="sm" variant="outline" onClick={() => onDrawing(true)}>
+            <PencilIcon />
+            Draw on it
+          </Button>
+        )}
+      </div>
+      <div className="flex justify-center">
+        <div className="relative">
+          {src === null ? null : (
+            <img
+              src={src}
+              alt="The picture"
+              onLoad={({ currentTarget }) =>
+                setSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })
+              }
+              className="block max-h-[45dvh] max-w-full rounded-lg border"
+            />
+          )}
+          {drawing && size.width > 0 ? (
+            <ZoomableImageNaturalSize value={size}>
+              <ImageAnnotationOverlay
+                target={{
+                  file,
+                  name: file.name,
+                  mimeType: file.type,
+                  save: (drawn) => Promise.resolve({ src: "", file: drawn }),
+                }}
+                onStatusChange={onStatus}
+                onSaved={(drawn) => onDrawn(drawn.file)}
+                onExit={() => onDrawing(false)}
+              />
+            </ZoomableImageNaturalSize>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const NO_WORDS = "A Snap without words";
+const NOT_DRAWN: ImageAnnotationStatus = { dirty: false, saving: false };
+
+/** Makes a Snap: a picture, what was drawn on it, and a few words. */
+export function SnapDialog({
+  from,
+  project,
+  onClose,
+  onSaved,
+}: {
+  /** A Snap to change, or a picture to make a Snap from: the picture itself stays as it is. */
+  readonly from?: Artifact;
+  readonly project: string;
+  readonly onClose: () => void;
+  readonly onSaved: (number: number) => void;
+}) {
+  const given = from?.file ? use(loadFile(from.file)) : null;
+  const changing = from?.kind === "snap" ? from : undefined;
+  const [picture, setPicture] = useState<File | null>(given);
+  const [words, setWords] = useState(changing?.words ?? "");
+  const [drawing, setDrawing] = useState(true);
+  const [status, setStatus] = useState(NOT_DRAWN);
+  const [saving, setSaving] = useState(false);
+  // The drawing tools answer with the callbacks they had when Save was pressed, so this can't be state.
+  const finishing = useRef<"no" | "asked" | "drawing">("no");
+
+  const choose = (file: File | undefined) => {
+    if (!file || picture) return;
+    setPicture(file);
+  };
+
+  const keep = async (file: File) => {
+    finishing.current = "no";
+    setSaving(true);
+    const said = words.trim();
+    const old: ArtifactFile | undefined = changing?.file;
+    const kept = file === given && changing && old ? old : await tryKeepFile(file);
+    if (kept === null) {
+      setSaving(false);
+      return;
+    }
+    if (changing) {
+      const named = changing.title === (changing.words || NO_WORDS);
+      changeArtifact(changing.number, {
+        file: kept,
+        words: said,
+        ...(named ? { title: said || NO_WORDS } : {}),
+      });
+      if (old && old !== kept) dropFile(old);
+      onSaved(changing.number);
+      return;
+    }
+    onSaved(
+      addSnap(
+        {
+          title: said || from?.title || NO_WORDS,
+          words: said,
+          file: kept,
+          ...(from ? { facts: [["Made from", `Picture ${from.number}`]] } : {}),
+        },
+        project,
+      ),
+    );
+  };
+
+  const save = () => {
+    if (!picture) return;
+    if (!status.dirty) {
+      void keep(picture);
+      return;
+    }
+    // The drawing tools put the drawing into the picture when Enter is pressed outside a field.
+    setSaving(true);
+    finishing.current = "asked";
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogPopup
+        className="max-w-3xl"
+        onPaste={(event) => choose(pictureIn(event.clipboardData))}
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          choose(pictureIn(event.dataTransfer));
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>
+            {changing ? `Change Snap ${changing.number}` : from ? "Draw on it" : "New Snap"}
+          </DialogTitle>
+        </DialogHeader>
+        <DialogPanel>
+          {picture ? (
+            <DrawOn
+              file={picture}
+              drawing={drawing}
+              onDrawing={(next) => {
+                setDrawing(next);
+                // Only an empty label was open: there is nothing to put into the picture.
+                if (!next && finishing.current !== "no") void keep(picture);
+              }}
+              onStatus={(next) => {
+                setStatus(next);
+                // It tried to put the drawing into the picture and could not.
+                if (finishing.current === "drawing" && !next.saving) {
+                  finishing.current = "no";
+                  setSaving(false);
+                } else if (finishing.current === "asked" && next.saving) {
+                  finishing.current = "drawing";
+                }
+              }}
+              onDrawn={(drawn) => {
+                setStatus(NOT_DRAWN);
+                setDrawing(false);
+                setPicture(drawn);
+                if (finishing.current !== "no") void keep(drawn);
+              }}
+            />
+          ) : (
+            <ChoosePicture onChoose={choose} />
+          )}
+          <div className={cn("flex flex-col gap-1.5", !picture && "hidden")}>
+            <Label htmlFor="snap-words">What should people see here?</Label>
+            <Input
+              id="snap-words"
+              value={words}
+              placeholder="Such as: the button is cut off"
+              onChange={(event) => setWords(event.target.value)}
+              onKeyDown={(event) => {
+                // The drawing tools listen for single letters and Enter on the whole page.
+                if (event.key === "Escape") return;
+                event.stopPropagation();
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) save();
+              }}
+            />
+            {from && !changing ? (
+              <p className="text-xs text-muted-foreground">
+                This makes a new Snap. The picture stays as it is.
+              </p>
+            ) : null}
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button size="sm" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button size="sm" disabled={!picture || saving} onClick={save}>
+            Save
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
