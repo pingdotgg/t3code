@@ -1,4 +1,7 @@
-import type { OrchestrationV2SearchThreadResult } from "@t3tools/contracts";
+import type {
+  OrchestrationV2SearchThreadInput,
+  OrchestrationV2SearchThreadResult,
+} from "@t3tools/contracts";
 import type {
   ActiveThreadListEntry,
   ProjectionRecordField,
@@ -84,7 +87,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
-import type { ThreadFindInput } from "./ThreadFind.ts";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
@@ -438,10 +440,10 @@ type ThreadManagementFailure = ThreadManagementError | Orchestrator.Orchestrator
 
 export interface ThreadManagementServiceShape {
   readonly searchThreadStream: (
-    input: ThreadFindInput,
+    input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, Orchestrator.OrchestratorV2Error>;
   readonly searchThread: (
-    input: ThreadFindInput,
+    input: OrchestrationV2SearchThreadInput,
   ) => Effect.Effect<OrchestrationV2SearchThreadResult, Orchestrator.OrchestratorV2Error>;
   readonly ensureLegacyTranscript: (
     threadId: ThreadId,

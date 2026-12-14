@@ -16,22 +16,20 @@ import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/tool
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
+import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import {
   ProjectionStoreReadError,
   ProjectionStoreThreadNotFoundError,
   type ProjectionStoreV2Error,
 } from "./ProjectionStore.ts";
-
-/** The server adds its own `windowsDrivePaths` capability, which decides how inline `C:\x` renders. */
-export interface ThreadFindInput extends OrchestrationV2SearchThreadInput {
-  readonly windowsDrivePaths?: boolean;
-}
 
 interface FindRow {
   readonly position: number;
@@ -82,7 +80,6 @@ class TextKey extends Data.Class<{
   cwd: string | undefined;
   skills: NonNullable<OrchestrationV2SearchThreadInput["skills"]>;
   theme: OrchestrationV2SearchThreadInput["theme"];
-  windowsDrivePaths: boolean | undefined;
 }> {}
 
 function textKey(
@@ -90,7 +87,6 @@ function textKey(
   cwd: string | undefined,
   skills: TextKey["skills"],
   theme: TextKey["theme"],
-  windowsDrivePaths: boolean | undefined,
 ) {
   return new TextKey({
     text:
@@ -106,13 +102,12 @@ function textKey(
     cwd,
     skills,
     theme,
-    windowsDrivePaths,
   });
 }
 
-function parseText(key: TextKey): readonly string[] {
+function parseText(key: TextKey, windowsDrivePaths: boolean): readonly string[] {
   return key.role === "plan"
-    ? searchablePlanSegments(key.text, key.cwd, key.theme, key.windowsDrivePaths)
+    ? searchablePlanSegments(key.text, key.cwd, key.theme, windowsDrivePaths)
     : (searchableMessageSegments(
         {
           role: key.role,
@@ -123,7 +118,7 @@ function parseText(key: TextKey): readonly string[] {
         key.cwd,
         key.skills,
         key.theme,
-        key.windowsDrivePaths,
+        windowsDrivePaths,
       ) ?? []);
 }
 
@@ -266,6 +261,18 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   >,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  // Chat shows inline `C:\x` as code where this host cannot open drive paths; find matches that.
+  // Without a spawner the capability is unknown, and chat links drive paths when it is unknown.
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  const windowsDrivePaths = yield* Effect.cached(
+    Option.match(spawner, {
+      onNone: () => Effect.succeed(true),
+      onSome: (service) =>
+        opensWindowsDrivePaths().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, service),
+        ),
+    }),
+  );
   const encodeCacheKey = Schema.encodeEffect(
     Schema.fromJsonString(
       Schema.Struct({
@@ -274,7 +281,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         query: Schema.optional(Schema.String),
         skills: OrchestrationV2SearchThreadInput.fields.skills,
         theme: OrchestrationV2SearchThreadInput.fields.theme,
-        windowsDrivePaths: Schema.optionalKey(Schema.Boolean),
       }),
     ),
   );
@@ -334,7 +340,11 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     });
   });
   const makeTextCache = (capacity: number) =>
-    Cache.make({ capacity, lookup: (key: TextKey) => Effect.sync(() => parseText(key)) });
+    Cache.make({
+      capacity,
+      lookup: (key: TextKey) =>
+        Effect.map(windowsDrivePaths, (drivePaths) => parseText(key, drivePaths)),
+    });
   // Text keys are message content, so entries never go stale. Cache TTL only expires on access
   // and would keep the last searched threads forever. Each search borrows this for its whole
   // stream, and all of it is dropped once Find is idle.
@@ -372,8 +382,12 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     return revision[0]?.sequence ?? 0;
   });
   const snapshot = Effect.fn("ThreadFind.snapshot")(
-    function* (input: ThreadFindInput, scans: CompletedScans, renderedSnapshot: RenderedSnapshot) {
-      const { threadId, theme, windowsDrivePaths } = input;
+    function* (
+      input: OrchestrationV2SearchThreadInput,
+      scans: CompletedScans,
+      renderedSnapshot: RenderedSnapshot,
+    ) {
+      const { threadId, theme } = input;
       const active = yield* sql<{ cwd: string | null }>`
       SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd
       FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id = t.project_id
@@ -387,7 +401,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         query: input.query,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
-        ...(windowsDrivePaths === undefined ? {} : { windowsDrivePaths }),
       });
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
@@ -402,7 +415,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         cwd,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
-        ...(windowsDrivePaths === undefined ? {} : { windowsDrivePaths }),
       });
       const rendered = renderedSnapshot.current;
       if (
@@ -466,7 +478,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         ),
       ),
   );
-  const searchThreadStream = (input: ThreadFindInput) =>
+  const searchThreadStream = (input: OrchestrationV2SearchThreadInput) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const { scans, rendered: renderedSnapshot, ...textCache } = yield* RcRef.get(findCaches);
@@ -518,13 +530,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = row;
           } else {
             const decoded = yield* decode(row);
-            const key = textKey(
-              decoded.item,
-              cwd,
-              input.skills ?? [],
-              input.theme,
-              input.windowsDrivePaths,
-            );
+            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
             const segments =
               decoded.item.type === "assistant_message" &&
               row.emptyText &&
@@ -614,7 +620,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     );
   return {
     searchThreadStream,
-    searchThread: (input: ThreadFindInput) =>
+    searchThread: (input: OrchestrationV2SearchThreadInput) =>
       searchThreadStream(input).pipe(
         Stream.runCollect,
         Effect.map((results) => results[results.length - 1]!),
