@@ -61,6 +61,7 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { fileReturnToThreadAction } from "../threads/thread-inspector-navigation";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
@@ -1094,7 +1095,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const handleReturnToThread = () => {
     if (environmentId !== null && threadId !== null) {
       navigation.dispatch(
-        StackActions.replace("Thread", {
+        fileReturnToThreadAction(navigation.getState(), {
           environmentId: String(environmentId),
           threadId: String(threadId),
         }),

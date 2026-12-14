@@ -1,4 +1,4 @@
-import { StackActions, useNavigation } from "@react-navigation/native";
+import { StackActions, useNavigation, type NavigationState } from "@react-navigation/native";
 import { createContext, use } from "react";
 
 import { resolveMobileSideThreadPresentation } from "@t3tools/client-runtime/side-thread";
@@ -49,6 +49,29 @@ export function useOpenThreadInspector() {
     }
     return true;
   };
+}
+
+/** A file opened from a thread preview belongs to the split already under the file stack. */
+export function fileReturnToThreadAction(
+  state: NavigationState | undefined,
+  thread: { readonly environmentId: string; readonly threadId: string },
+) {
+  if (state) {
+    let index = state.index;
+    while (state.routes[index]?.name === "ThreadFile") index--;
+    const host = state.routes[index];
+    if (host?.name === "Thread" && index < state.index) {
+      const { inspector } = (host.params ?? {}) as { inspector?: ThreadInspectorTarget };
+      if (
+        inspector?.type === "thread" &&
+        inspector.environmentId === thread.environmentId &&
+        inspector.threadId === thread.threadId
+      ) {
+        return StackActions.pop(state.index - index);
+      }
+    }
+  }
+  return StackActions.replace("Thread", thread);
 }
 
 /** Closes the screens above `thread`, or opens it when the nearest thread route is another one. */
