@@ -2,9 +2,8 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { FlagIcon, LibraryIcon, SquareKanbanIcon } from "lucide-react";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense } from "react";
 
-import { Dialog, DialogPopup } from "~/components/ui/dialog";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import {
   Select,
@@ -29,6 +28,7 @@ import { useWorkListChoice, workListOf } from "./itemList";
 import { MilestoneView } from "./MilestoneView";
 import { readOpenMode, setOpenMode, useOpenMode, type OpenMode } from "./openMode";
 import { openOnPage } from "./pageItem";
+import { PanelWindow } from "./PagePanel";
 import { moorageSurface, type MoorageSurface } from "./surface";
 import { findItem, itemKey, itemName } from "./workItem";
 
@@ -211,33 +211,10 @@ function WorkItemSurface({
       {threadList !== null ? (
         <WorkListSurface slug={threadList.slug} threadRef={threadRef} selected={surface.key} />
       ) : null}
-      <ItemWindow row={row} onClose={close}>
+      <PanelWindow label={itemName(row)} onClose={close}>
         {view}
-      </ItemWindow>
+      </PanelWindow>
     </>
-  );
-}
-
-/** An item in a window over the page. */
-export function ItemWindow({
-  row,
-  onClose,
-  children,
-}: {
-  readonly row: WorkRowView;
-  readonly onClose: () => void;
-  readonly children: ReactNode;
-}) {
-  return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <DialogPopup
-        aria-label={itemName(row)}
-        showCloseButton={false}
-        className="h-[85vh] max-w-5xl"
-      >
-        {children}
-      </DialogPopup>
-    </Dialog>
   );
 }
 
