@@ -23,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import type * as LogLevel from "effect/LogLevel";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
@@ -52,11 +53,11 @@ const node = (script: string, options?: ChildProcess.CommandOptions) =>
 
 const quiet = { stdin: "ignore", stdout: "ignore", stderr: "ignore" } as const;
 
-const errorLogs = () => {
-  const messages: Array<unknown> = [];
+const logsAt = (level: LogLevel.LogLevel) => {
+  const messages: Array<readonly [message: unknown, cause: string]> = [];
   const logged = Deferred.makeUnsafe<void>();
   const logger = Logger.make(({ logLevel, message, cause }) => {
-    if (logLevel !== "Error") return;
+    if (logLevel !== level) return;
     messages.push([message, Cause.pretty(cause)]);
     Deferred.doneUnsafe(logged, Effect.void);
   });
@@ -374,6 +375,85 @@ describe("WorkerProcessSpawner", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
+  // Node runs owned.js for the job host's "owned" mode, so the worker's Windows start runs on every
+  // OS. The host reports its own pid as the command's once the delay passed, then ends.
+  const commandOfHostReportingAfter = (delayMs: number) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-late-host-" });
+      yield* fs.writeFileString(
+        path.join(directory, "owned.js"),
+        `setTimeout(() => require("node:fs").writeSync(4, "S " + process.pid + " 133000000000000000\\n"), ${delayMs});`,
+      );
+      return ChildProcess.make("provider.exe", [], { ...quiet, cwd: directory }).pipe(
+        Effect.provideService(WindowsJobHost, Effect.succeed(process.execPath)),
+      );
+    });
+
+  it.live("a start whose host reports after a stall past the deadline is not timed out", () =>
+    Effect.gen(function* () {
+      const command = yield* commandOfHostReportingAfter(300);
+      yield* WorkerProcessSpawner.__testing.slowStarts(2_000);
+
+      const started = yield* command.pipe(timeoutProcessOption("1 second"));
+
+      assert.isTrue(Option.isSome(started));
+      // The host ends after its report; waiting for it leaves nothing for the release to stop.
+      if (Option.isSome(started)) yield* started.value.exitCode;
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(NodeServices.layer, layer)),
+      Effect.provideService(HostProcess.Platform, "win32"),
+    ),
+  );
+
+  it.live("a start queued behind a blocked start past the deadline is not timed out", () =>
+    Effect.gen(function* () {
+      yield* WorkerProcessSpawner.__testing.slowStarts(1_000);
+      yield* Effect.forkScoped(node("", quiet), { startImmediately: true });
+
+      const started = yield* node("", quiet).pipe(timeoutProcessOption("500 millis"));
+
+      assert.isTrue(Option.isSome(started));
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.live("logs a slow start with its length", () =>
+    Effect.gen(function* () {
+      const warnings = logsAt("Warn");
+      yield* WorkerProcessSpawner.__testing.slowStarts(1_200);
+
+      yield* node("", quiet).pipe(Effect.provide(warnings.layer));
+
+      const startMs = warnings.messages.flatMap(([message]) =>
+        Array.isArray(message) && message[0] === "A process start was slow"
+          ? [message[1].startMs]
+          : [],
+      );
+      assert.isAtLeast(startMs[0], 1_200);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("a deadline stops waiting for a worker stuck in a start after the stall limit", () =>
+    Effect.gen(function* () {
+      yield* WorkerProcessSpawner.__testing.slowStarts(30_000);
+      // Ending the worker wakes it, so later tests do not queue behind this stall.
+      yield* Effect.addFinalizer(() => WorkerProcessSpawner.__testing.stopWorker);
+      const start = yield* node("", quiet).pipe(
+        timeoutProcessOption("1 second"),
+        Effect.forkScoped,
+      );
+
+      // Test time runs past the deadline and the stall limit while the worker stays stuck.
+      for (let second = 0; second < 300 && start.pollUnsafe() === undefined; second++) {
+        yield* TestClock.adjust("1 second");
+      }
+
+      assert.deepStrictEqual(start.pollUnsafe(), Exit.succeed(Option.none()));
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
   it.live("a command cancelled while another process starts stops waiting at once", () =>
     Effect.gen(function* () {
       yield* WorkerProcessSpawner.__testing.slowStarts(1_000);
@@ -441,7 +521,7 @@ describe("WorkerProcessSpawner", () => {
   );
 
   it.live("releasing a failed command logs no error once nothing of it runs", () => {
-    const errors = errorLogs();
+    const errors = logsAt("Error");
     return Effect.gen(function* () {
       yield* Effect.scoped(
         Effect.flatMap(node("process.exit(1)", quiet), (handle) => handle.exitCode),
@@ -500,7 +580,7 @@ describe("WorkerProcessSpawner", () => {
     // A member moves back into the group from a job of its own and exits there; that job, outside
     // the group, never reaps it. The leader exits once the member has, which closes their pipe.
     it.live("releases without error a group left with members that exited unreaped", () => {
-      const errors = errorLogs();
+      const errors = logsAt("Error");
       const unreapedMember = [
         "import os, socket, sys, time",
         "group = os.getpid(); r, w = os.pipe()",

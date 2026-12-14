@@ -18,6 +18,7 @@ import {
 } from "@t3tools/shared/windowsJobSpawner";
 import type * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -252,7 +253,7 @@ const start = ({ id, command, args, options, holderFd, outputs, inputs, encoding
   };
   if (!job) child.on("spawn", started);
   else {
-    // The host runs; the caller's startup deadline counts from here.
+    // The host runs; its start limit counts from here, and a deadline that passed waits for it.
     post({ type: "hosted", id });
     let received = "";
     const failed = (error) => {
@@ -515,6 +516,10 @@ interface RemoteChild {
   readonly outputs: ReadonlyMap<number, OutputQueue>;
   readonly open: Set<number>;
   starting: ((outcome: StartedChild | PlatformError.PlatformError) => void) | undefined;
+  // The worker's spawn returned: it started this child's Windows job host, or the start ended.
+  readonly begun: Deferred.Deferred<void>;
+  // The child was reported, its start failed, or the caller abandoned it.
+  readonly startEnded: Deferred.Deferred<void>;
   // The worker started this child's Windows job host, which has yet to report the child.
   hosted: (() => void) | undefined;
   root: StartedChild | undefined;
@@ -732,6 +737,7 @@ const receive = (connection: Connection, event: WorkerEvent) => {
   if (child === undefined) return;
   switch (event.type) {
     case "hosted":
+      Deferred.doneUnsafe(child.begun, Exit.void);
       child.hosted?.();
       return;
     case "spawned":
@@ -821,6 +827,62 @@ export const settle: Effect.Effect<void> = Effect.callback<void>((resume) => {
   });
 });
 
+// Nothing interrupts a start the worker is stuck in; a start it began ends within its own limit.
+const STUCK_WORKER_LIMIT = "60 seconds";
+
+/**
+ * Waits for `settle` and for the end of every start pending at this call, so a deadline does not
+ * cut short a start that a blocked worker held back or queued. The wait for the worker to begin
+ * those starts is bounded; a Windows job host's limit counts from the moment its spawn returned.
+ */
+export const settleStarts: Effect.Effect<void> = Effect.suspend(() => {
+  const connection = current;
+  if (connection === undefined || connection.children.size === 0) return Effect.void;
+  const pending = [...connection.children.values()].filter((child) => child.starting !== undefined);
+  return Effect.all([settle, ...pending.map((child) => Deferred.await(child.begun))], {
+    concurrency: "unbounded",
+    discard: true,
+  }).pipe(
+    Effect.timeoutOption(STUCK_WORKER_LIMIT),
+    Effect.andThen(
+      Effect.forEach(
+        pending,
+        (child) =>
+          Deferred.isDoneUnsafe(child.begun) ? Deferred.await(child.startEnded) : Effect.void,
+        { concurrency: "unbounded", discard: true },
+      ),
+    ),
+  );
+});
+
+const endStart = (child: RemoteChild) => {
+  child.starting = undefined;
+  Deferred.doneUnsafe(child.begun, Exit.void);
+  Deferred.doneUnsafe(child.startEnded, Exit.void);
+};
+
+// A start a deadline waited out recovers silently, so each start this slow is logged.
+const SLOW_START_MS = 1_000;
+
+const logSlowStart = <A, E, R>(
+  start: Effect.Effect<A, E, R>,
+  command: ChildProcess.StandardCommand,
+) =>
+  Effect.flatMap(Clock.monotonicTimeNanos, (startedAt) =>
+    Effect.onExit(start, (exit) =>
+      Effect.flatMap(Clock.monotonicTimeNanos, (endedAt) => {
+        const startMs = Math.round(Number(endedAt - startedAt) / 1_000_000);
+        return startMs < SLOW_START_MS || Exit.hasInterrupts(exit)
+          ? Effect.void
+          : Effect.logWarning("A process start was slow", {
+              executable: command.command.split(/[\\/]/).at(-1),
+              startMs,
+              started: Exit.isSuccess(exit),
+            });
+      }),
+    ),
+  );
+
 const request = (child: RemoteChild, method: string, message: object) =>
   Effect.callback<void, PlatformError.PlatformError>((resume) => {
     const connection = child.connection;
@@ -869,6 +931,8 @@ const launch = (
       outputs,
       open: new Set(outputs.keys()),
       starting: undefined,
+      begun: Deferred.makeUnsafe(),
+      startEnded: Deferred.makeUnsafe(),
       hosted: undefined,
       root: undefined,
       referenced: true,
@@ -878,7 +942,7 @@ const launch = (
     // The worker drops a start it has not begun and stops the child of one it began.
     const abandon = () => {
       if (child.starting === undefined) return false;
-      child.starting = undefined;
+      endStart(child);
       unhold(connection);
       connection.children.delete(id);
       post(connection, { type: "abandon", id });
@@ -896,7 +960,7 @@ const launch = (
       };
     }
     child.starting = (outcome) => {
-      child.starting = undefined;
+      endStart(child);
       unhold(connection);
       if (!("pid" in outcome)) {
         connection.children.delete(id);
@@ -1054,9 +1118,12 @@ const make = Effect.gen(function* () {
       hosted,
     );
     const child = yield* Effect.acquireRelease(
-      hosted === undefined
-        ? started
-        : Effect.raceFirst(started, expireUnreportedHost(hosted, command)),
+      logSlowStart(
+        hosted === undefined
+          ? started
+          : Effect.raceFirst(started, expireUnreportedHost(hosted, command)),
+        command,
+      ),
       (child, exit) =>
         // A stopped worker's children were ended by killOrphans, which reports its own failures.
         (child.connection.stopped === undefined

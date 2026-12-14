@@ -10,8 +10,7 @@ import * as WorkerProcessSpawner from "./WorkerProcessSpawner.ts";
 // came first. A late deadline counts only once a settle window has ended on time.
 const SETTLE_WINDOW_MS = 50;
 const ON_TIME_MS = 5;
-// Bounds the wait while the loop keeps stalling. The spawner worker's settle needs no bound: it
-// waits out the process start in progress, which took up to 6 s on a loaded Windows machine.
+// Bounds the wait while the loop keeps stalling.
 const MAX_SETTLE_WINDOWS = 20;
 
 // Untraced: a timing step of the deadline below.
@@ -22,7 +21,7 @@ const elapsedMs = Effect.fnUntraced(function* (self: Effect.Effect<unknown>) {
 });
 
 const confirmExpired = Effect.fn("ProcessDeadline.expire")(function* (lateMs: number) {
-  const settleMs = yield* elapsedMs(WorkerProcessSpawner.settle);
+  const settleMs = yield* elapsedMs(WorkerProcessSpawner.settleStarts);
   if (lateMs <= 0 && settleMs <= ON_TIME_MS) return;
   for (let window = 0; window < MAX_SETTLE_WINDOWS; window++) {
     if ((yield* elapsedMs(Effect.sleep(SETTLE_WINDOW_MS))) - SETTLE_WINDOW_MS <= ON_TIME_MS) return;
@@ -39,7 +38,7 @@ const expire = Effect.fnUntraced(function* (ms: number) {
 /**
  * `Effect.timeoutOption` for work that waits on a child process. A process that exited before the
  * deadline returns its result even when the event loop, or the worker that started the process,
- * was blocked past the deadline.
+ * was blocked past the deadline, and a start that worker held back or queued is waited for.
  */
 export const timeoutProcessOption =
   (duration: Duration.Input) =>
