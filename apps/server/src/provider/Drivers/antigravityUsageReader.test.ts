@@ -217,6 +217,8 @@ describe("readAntigravityUsage", () => {
             [6, "gemini-4-hydrogen-tiered-high", 13],
             [7, "gemini-3-flash-agent-high", 14],
             [8, "gemini-4-neon-tiered-h", 15],
+            [9, "glm-4.7-h-tiered-high", 16],
+            [10, "glm-4.7-tiered-h", 17],
           ] as const) {
             yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
               idx,
@@ -240,6 +242,8 @@ describe("readAntigravityUsage", () => {
           ["gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen"],
           ["gemini-3-flash-agent-high", "gemini-3.5-flash"],
           ["gemini-4-neon-tiered-h", "gemini-4-neon"],
+          ["glm-4.7-h-tiered-high", "glm-4.7-h"],
+          ["glm-4.7-tiered-h", undefined],
           ["gemini-3.8-flash-high", "gemini-3.8-flash"],
           ["gemini-4-neon-h", "gemini-4-neon"],
         ],
@@ -250,14 +254,15 @@ describe("readAntigravityUsage", () => {
         "gemini-3.5-flash": { input_cost_per_token: 0.5e-6, output_cost_per_token: 3e-6 },
         "gemini-4-hydrogen": { input_cost_per_token: 1e-6, output_cost_per_token: 4e-6 },
         "gemini-4-neon": { input_cost_per_token: 2e-6, output_cost_per_token: 12e-6 },
+        "glm-4.7-h": { input_cost_per_token: 1e-6, output_cost_per_token: 1e-6 },
       });
       const priced = records(result).map((record) => priceUsage(table, record));
       assert.deepStrictEqual(
         priced.map(({ costSource }) => costSource),
-        Array(8).fill("modelPriced"),
+        [...Array(7).fill("modelPriced"), "unpriced", "modelPriced", "modelPriced"],
       );
       for (const [index, expected] of [
-        7.5e-6, 8.25e-6, 6e-6, 13e-6, 7e-6, 30e-6, 75e-6, 40e-6,
+        7.5e-6, 8.25e-6, 6e-6, 13e-6, 7e-6, 30e-6, 16e-6, 0, 75e-6, 40e-6,
       ].entries()) {
         assert.closeTo(priced[index]!.costUsd, expected, 1e-12);
       }
@@ -472,4 +477,16 @@ describe("readAntigravityUsage", () => {
       assert.isFalse(cache.dirty);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it("drops a usage cache from before stacked suffixes shared a rate", () => {
+    const cache = makeAntigravityUsageCache();
+    // Version 2 saved null for an id named both gemini-4-hydrogen and gemini-4-hydrogen-tiered-high.
+    cache.databases.set("/conversations/a.db", {
+      fingerprint: "1:2:3",
+      data: { candidates: [], models: new Map([[1525, null]]) },
+    });
+    const encoded = JSON.parse(encodeAntigravityUsageCache(cache));
+    assert.strictEqual(decodeAntigravityUsageCache(encoded).size, 1);
+    assert.strictEqual(decodeAntigravityUsageCache({ ...encoded, version: 2 }).size, 0);
+  });
 });
