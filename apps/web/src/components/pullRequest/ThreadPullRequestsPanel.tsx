@@ -12,17 +12,26 @@ import {
   UNKNOWN_SOURCE_CONTROL_CLIENT,
 } from "@t3tools/client-runtime/source-control-clients";
 import {
+  LINKED_PULL_REQUEST_SORTS,
+  type LinkedPullRequestSort,
   type PullRequestListLine,
+  type PullRequestRankStatus,
   pullRequestListLines,
   resolveThreadPullRequestChains,
+  sortPullRequestListLines,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { canStartThreadPullRequestWatch } from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import * as Schema from "effect/Schema";
 import {
   ArrowUpRightIcon,
+  CircleAlertIcon,
+  ClockIcon,
   EyeIcon,
   EyeOffIcon,
+  HashIcon,
   LinkIcon,
+  ListChecksIcon,
   MoreHorizontalIcon,
   PlusIcon,
 } from "lucide-react";
@@ -35,6 +44,8 @@ import {
   encodePullRequestDragPayload,
 } from "~/components/chat/composerMentionDrag";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import type { Unresolved } from "~/i18n/messages";
 import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequestLink";
 import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -58,6 +69,9 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { openLinkPullRequestDialog } from "./LinkPullRequestDialog";
+import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
+import type { PullRequestFilterOption } from "./PullRequestListFilters";
+import { resolveFilterOptions } from "./pullRequestListOptions";
 import {
   PULL_REQUEST_ROW_CLASS,
   PULL_REQUEST_ROW_NUMBER_CLASS,
@@ -85,6 +99,19 @@ const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], string | Msg> = {
   stack: msg("Found in the stack"),
   "stack-dismissed": msg({ context: "pull request link source" })`Dismissed`,
 };
+
+const SORT_STORAGE_KEY = "t3code.linkedPullRequestsSort";
+const SortSchema = Schema.Literals(LINKED_PULL_REQUEST_SORTS);
+const SORT_OPTIONS = [
+  { value: "updated", label: msg("Recently updated"), Icon: ClockIcon },
+  { value: "attention", label: msg("Needs attention"), Icon: CircleAlertIcon },
+  { value: "ready", label: msg("Merge readiness"), Icon: ListChecksIcon },
+  {
+    value: "number",
+    label: msg({ context: "sort order, by pull request number" })`Number`,
+    Icon: HashIcon,
+  },
+] as const satisfies ReadonlyArray<Unresolved<PullRequestFilterOption<LinkedPullRequestSort>>>;
 
 function ChecksGlyph({
   state,
@@ -117,6 +144,7 @@ function LinkRowImpl({
   onIntent,
   canStartWatch,
   showRepository,
+  focusDefault,
 }: {
   line: PullRequestListLine;
   threadRef: ScopedThreadRef;
@@ -128,6 +156,7 @@ function LinkRowImpl({
   canStartWatch: boolean;
   /** Only when the links span several repositories; the number's tooltip names it either way. */
   showRepository: boolean;
+  focusDefault: boolean;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -225,6 +254,7 @@ function LinkRowImpl({
                 )
         }
         className="flex min-w-0 flex-1"
+        data-workspace-focus-default={focusDefault ? "" : undefined}
       >
         <PullRequestRowLines
           number={
@@ -446,8 +476,9 @@ function latestSyncedAt(links: ReadonlyArray<ThreadPullRequestLink>): string | n
   return latest;
 }
 
-const lineKey = (line: PullRequestListLine) =>
-  `${line.link.host}/${line.link.repository}#${line.link.number}`;
+const linkKey = ({ host, repository, number }: PullRequestRef | ThreadPullRequestLink) =>
+  `${host}/${repository}#${number}`;
+const lineKey = (line: PullRequestListLine) => linkKey(line.link);
 
 export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
@@ -478,15 +509,45 @@ const linkedOpenCountAtom = Atom.family((key: string) => {
   );
 });
 
+const linkedLiveStatusesAtom = Atom.family((key: string) => {
+  const [environmentId, references] = JSON.parse(key) as [
+    EnvironmentId,
+    ReadonlyArray<PullRequestRef>,
+  ];
+  return Atom.make((get) =>
+    JSON.stringify(
+      Object.fromEntries(
+        references.flatMap((reference) => {
+          const live = get(sharedPullRequestSummaryAtom(environmentId, reference, true));
+          return live === null
+            ? []
+            : [
+                [
+                  linkKey(reference),
+                  {
+                    state: live.state,
+                    mergeability: live.mergeability,
+                    reviewDecision: live.reviewDecision,
+                    checksState: live.checksState,
+                    isDraft: live.isDraft,
+                  },
+                ],
+              ];
+        }),
+      ),
+    ),
+  );
+});
+
 function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
+  const resolve = useMessages();
   const thread = useQuietThreadShell(threadRef);
   const issues = thread?.issues ?? [];
   const projects = useProjects();
-  // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.
+  const [sort, setSort] = useLocalStorage(SORT_STORAGE_KEY, "updated", SortSchema);
   const rawLinks = thread?.pullRequests ?? [];
   const links = visibleThreadPullRequests(rawLinks);
-  const lines = pullRequestListLines(resolveThreadPullRequestChains(rawLinks));
   const lastSynced = latestSyncedAt(links);
   const linkCount = links.length;
   const showRepository = new Set(links.map((link) => `${link.host}/${link.repository}`)).size > 1;
@@ -518,6 +579,26 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           ),
     ]),
   );
+  const liveStatusesJson = useAtomValue(
+    linkedLiveStatusesAtom(
+      JSON.stringify([
+        threadRef.environmentId,
+        sort === "attention" || sort === "ready"
+          ? links.flatMap((link) => references.get(link) ?? [])
+          : [],
+      ]),
+    ),
+  );
+  const liveStatuses = JSON.parse(liveStatusesJson) as Record<
+    string,
+    PullRequestRankStatus | undefined
+  >;
+  // Derive lines with no hook in between to preserve compiler caching and avoid LegendList renders.
+  const chains = resolveThreadPullRequestChains(rawLinks);
+  const lines = sortPullRequestListLines(pullRequestListLines(chains), sort, (link) => {
+    const live = liveStatuses[linkKey(link)];
+    return live ? { ...link.snapshot, ...live } : link.snapshot;
+  });
   const openCount = useAtomValue(
     linkedOpenCountAtom(
       JSON.stringify([
@@ -594,6 +675,17 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     primaryEnvironmentId,
   };
 
+  const sortMenu =
+    chains.length > 1 ? (
+      <PullRequestCompactFilterMenu
+        label={gt`Sort pull requests`}
+        value={sort}
+        options={resolveFilterOptions(SORT_OPTIONS, resolve)}
+        onChange={setSort}
+        className="shrink-0"
+      />
+    ) : null;
+
   if (linkCount === 0 && issues.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
@@ -639,18 +731,26 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
                   />
                 </section>
                 {linkCount > 0 ? (
-                  <h2 className="mt-2 flex min-w-0 items-baseline justify-between gap-3 border-t border-border/60 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
-                    <span className="shrink-0">
-                      <T>Pull requests</T>
-                    </span>
+                  <div className="mt-2 flex min-w-0 items-center gap-2 border-t border-border/60 pt-2 pr-1 pb-1 pl-3">
+                    <h2 className="flex min-w-0 flex-1 items-baseline justify-between gap-3 text-xs font-medium text-muted-foreground">
+                      <span className="shrink-0">
+                        <T>Pull requests</T>
+                      </span>
+                      {sharedRepositoryLabel}
+                    </h2>
+                    {sortMenu}
+                  </div>
+                ) : null}
+              </>
+            ) : sharedRepositoryLabel !== null || sortMenu !== null ? (
+              <div className="flex min-w-0 items-center justify-end gap-2 pt-0.5 pr-1 pb-1 pl-2">
+                {sharedRepositoryLabel !== null ? (
+                  <h2 className="flex min-w-0 flex-1 text-xs text-muted-foreground">
                     {sharedRepositoryLabel}
                   </h2>
                 ) : null}
-              </>
-            ) : sharedRepositoryLabel !== null ? (
-              <h2 className="flex min-w-0 px-2 pt-0.5 pb-1 text-xs text-muted-foreground">
-                {sharedRepositoryLabel}
-              </h2>
+                {sortMenu}
+              </div>
             ) : null
           }
           renderItem={({ item: line }) => (
@@ -664,6 +764,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               onIntent={intendLink}
               canStartWatch={canStartWatch}
               showRepository={showRepository}
+              focusDefault={issues.length === 0}
             />
           )}
           estimatedItemSize={44}
