@@ -481,3 +481,122 @@ it.effect(
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect(
+  "sends a linked thread's next streaming tick as a text delta when the client opts in",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const now = DateTime.makeUnsafe("2026-10-05T00:00:00.000Z");
+        const later = DateTime.makeUnsafe("2026-10-05T00:00:01.000Z");
+        const prefix = "Linked thread streams this sentence. ".repeat(40);
+        const chunk = " and then a short tail";
+        const streamingReply = (id: string, text: string, updatedAt: DateTime.Utc) =>
+          decodeTurnItem({
+            id: "item:peer-stream-1",
+            threadId: boxThread,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            type: "assistant_message",
+            status: "running",
+            title: null,
+            messageId: "msg:peer-stream-1",
+            text,
+            streaming: true,
+            startedAt: now,
+            completedAt: null,
+            updatedAt,
+          }).pipe(
+            Effect.map((payload): OrchestrationV2DomainEvent => ({
+              id: EventId.make(id),
+              type: "turn-item.updated",
+              threadId: boxThread,
+              occurredAt: updatedAt,
+              payload,
+            })),
+          );
+        const encodedBytes = (item: OrchestrationV2ThreadStreamItem) =>
+          Buffer.byteLength(encodeStreamItem(item), "utf8");
+        const seenUrls = yield* Ref.make<ReadonlyArray<string>>([]);
+        const recordUrls = HttpRouter.middleware(
+          (httpEffect) =>
+            Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+              Ref.update(seenUrls, (urls) => [...urls, request.url]).pipe(
+                Effect.andThen(httpEffect),
+              ),
+            ),
+          { global: true },
+        );
+        const b = yield* serveBox({ routes: recordUrls });
+        const a = yield* makeLaptop;
+        yield* linkTo(a.links, b, "read-only");
+        const follow = (optIn: boolean) =>
+          Effect.gen(function* () {
+            const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+            const subscription = yield* a.relay
+              .subscribe(
+                optIn ? { ...input, acceptTextDeltas: true, acceptCompactItemBodies: true } : input,
+              )
+              .pipe(
+                Stream.runForEach((item) => Queue.offer(received, item)),
+                Effect.forkScoped,
+              );
+            expect((yield* Queue.take(received)).kind).toBe("snapshot");
+            return { received, subscription };
+          });
+        const flush = (id: string) => b.publish(archivedEvent(id));
+        const legacy = yield* follow(false);
+        yield* b.publish(yield* streamingReply("event:stream-1", prefix, now));
+        yield* flush("event:flush-1");
+        const opened = yield* Queue.take(legacy.received);
+        expect(yield* Queue.take(legacy.received)).toMatchObject({
+          kind: "event",
+          event: { type: "thread.archived" },
+        });
+        yield* b.publish(yield* streamingReply("event:stream-2", `${prefix}${chunk}`, later));
+        yield* flush("event:flush-2");
+        const legacyTick = yield* Queue.take(legacy.received);
+        yield* Fiber.interrupt(legacy.subscription);
+
+        const optedIn = yield* follow(true);
+        const again = DateTime.makeUnsafe("2026-10-05T00:00:02.000Z");
+        yield* b.publish(
+          yield* streamingReply("event:stream-3", `${prefix}${chunk}${chunk}`, again),
+        );
+        yield* flush("event:flush-3");
+        const deltaTick = yield* Queue.take(optedIn.received);
+        yield* Fiber.interrupt(optedIn.subscription);
+
+        const streamUrls = (yield* Ref.get(seenUrls)).filter((url) =>
+          url.startsWith(PEER_LINK_THREAD_STREAM_ROUTE),
+        );
+        expect(opened).toMatchObject({
+          kind: "event",
+          event: { type: "turn-item.updated", payload: { text: prefix } },
+        });
+        expect(legacyTick).toMatchObject({
+          kind: "event",
+          event: { type: "turn-item.updated", payload: { text: `${prefix}${chunk}` } },
+        });
+        expect(streamUrls[0]).not.toContain("textDeltas=1");
+        expect(streamUrls[0]).not.toContain("compactItemBodies=1");
+        expect(deltaTick).toMatchObject({
+          kind: "text-delta",
+          target: "turn-item",
+          offset: prefix.length + chunk.length,
+          chunk,
+        });
+        expect(streamUrls[1]).toContain("textDeltas=1");
+        expect(streamUrls[1]).toContain("compactItemBodies=1");
+        const legacyBytes = encodedBytes(legacyTick);
+        const deltaBytes = encodedBytes(deltaTick);
+        expect(deltaBytes).toBeLessThan(legacyBytes);
+        expect(deltaBytes).toBeLessThan(prefix.length);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);

@@ -85,6 +85,8 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
                 ...input,
                 acceptCompactTurnItems: true,
                 acceptDedupedBodies: true,
+                acceptTextDeltas: true,
+                acceptCompactItemBodies: true,
               }),
               historyPage: (cursor) =>
                 request(WS_METHODS.peerLinksThreadHistoryPage, { ...input, cursor }),
