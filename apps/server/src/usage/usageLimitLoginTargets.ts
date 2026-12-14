@@ -2,8 +2,11 @@
 import * as NodeCrypto from "node:crypto";
 import type { UsageLimitSourceConfig } from "@t3tools/contracts";
 
+import { MEITUAN_OIDC_LOGIN_URL } from "../meituan/MeituanOidcService.ts";
+
 export function usageLimitLoginUrls(config: UsageLimitSourceConfig) {
   if (config.kind !== "http" || config.format === "openaiCosts") return [];
+  if (config.format === "meituanOidc") return [MEITUAN_OIDC_LOGIN_URL];
   return [
     ...new Set(
       (config.cookieDomains ?? []).flatMap((raw) => {

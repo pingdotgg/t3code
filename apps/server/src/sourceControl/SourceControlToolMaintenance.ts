@@ -22,7 +22,8 @@ import * as SourceControlToolInstaller from "./SourceControlToolInstaller.ts";
 import * as Settings from "../serverSettings.ts";
 import { SkillManager } from "../skills/SkillManager.ts";
 
-const isMeituanMaintenanceTool = (id: string) => isRequirementCli(id) || id === "dumbo-web";
+const isMeituanMaintenanceTool = (id: string) =>
+  isRequirementCli(id) || id === "dumbo-web" || id === "mtskills";
 
 export class SourceControlToolMaintenance extends Context.Service<
   SourceControlToolMaintenance,

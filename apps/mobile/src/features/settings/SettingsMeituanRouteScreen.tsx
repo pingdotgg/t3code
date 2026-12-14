@@ -12,7 +12,6 @@ import {
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import { AppText as Text } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import * as Dialog from "../../components/ui/Dialog";
 import { useEnvironmentQuery } from "../../state/query";
@@ -191,8 +190,16 @@ function EnvironmentIntegration({
     code: codeEnabled,
     issues: issuesEnabled,
     skills: skillsEnabled,
-    daxiang: daxiangEnabled && settings.daxiang.approvalMonitor.enabled,
+    daxiang: daxiangEnabled,
   });
+  const oidcSupported = environment.serverConfig.environment.capabilities.meituanOidcAuth === true;
+  const oidcQuery = useEnvironmentQuery(
+    oidcSupported ? serverEnvironment.meituanOidc({ environmentId, input: {} }) : null,
+  );
+  const mutateOidc = useAtomCommand(serverEnvironment.mutateMeituanOidc, { reportFailure: false });
+  const canMutateOidc = useAtomValue(
+    serverEnvironment.mutateMeituanOidc.permissionAtom(environmentId),
+  );
   const refreshTools = useAtomCommand(sourceControlEnvironment.refreshTools);
   const discovery = useEnvironmentQuery(
     codeEnabled ? sourceControlEnvironment.discovery({ environmentId, input: {} }) : null,
@@ -323,6 +330,26 @@ function EnvironmentIntegration({
               value={t("Server update required")}
             />
           )}
+          {oidcSupported ? (
+            <SettingsRow
+              icon="person.crop.circle"
+              label={t("Meituan OIDC authorization")}
+              value={t(
+                oidcQuery.data?.status === "signing_in"
+                  ? "Waiting for OIDC sign-in…"
+                  : oidcQuery.data?.status === "authenticated"
+                    ? "Authenticated (auto-renewal)"
+                    : "Not authenticated · Sign in from Web or Desktop",
+              )}
+              valuePosition="below"
+              disabled={!enabled || !canMutateOidc || busy}
+              onPress={() => {
+                void mutateOidc({ environmentId, input: { action: "refresh" } }).then(() =>
+                  oidcQuery.refresh(),
+                );
+              }}
+            />
+          ) : null}
         </SettingsSection>
       ) : null}
       {section && (section === "daxiang" ? canToggleDaxiang : canToggle) ? (
@@ -442,7 +469,7 @@ function EnvironmentIntegration({
           }
         />
       ) : (
-        <MeituanSkillSource environmentId={environmentId} disabled={disabled} />
+        <MeituanSkillSource environmentId={environmentId} />
       )}
       {activeEnabled && section !== "issues" && activeToolIds.length ? (
         <SourceControlToolsSection environment={current} only={activeToolIds} />
@@ -451,18 +478,9 @@ function EnvironmentIntegration({
   );
 }
 
-function MeituanSkillSource({
-  environmentId,
-  disabled,
-}: {
-  environmentId: EnvironmentId;
-  disabled: boolean;
-}) {
+function MeituanSkillSource({ environmentId }: { environmentId: EnvironmentId }) {
   const t = useUiTranslation();
   const query = useEnvironmentQuery(serverEnvironment.skills({ environmentId, input: {} }));
-  const mutate = useAtomCommand(serverEnvironment.mutateSkills);
-  const allowed = useAtomValue(serverEnvironment.mutateSkills.permissionAtom(environmentId));
-  const [busy, setBusy] = useState(false);
   const sources = query.data?.sources.filter((entry) => entry.kind === "mtskills");
   const source: SkillSource = sources?.find((entry) => entry.enabled) ??
     sources?.[0] ?? {
@@ -473,12 +491,6 @@ function MeituanSkillSource({
       executable: "mtskills",
       registry: "http://r.npm.sankuai.com",
     };
-  const run = async (input: Parameters<typeof mutate>[0]["input"]) => {
-    setBusy(true);
-    await mutate({ environmentId, input });
-    setBusy(false);
-    query.refresh();
-  };
   return (
     <SettingsSection title={t("Meituan Skills")}>
       <View className="gap-4 p-4">
@@ -486,17 +498,6 @@ function MeituanSkillSource({
         <Text className="font-mono text-sm text-foreground-muted">
           {source.executable || "mtskills"}
         </Text>
-        <Button
-          label={t("Prepare installer")}
-          disabled={
-            disabled ||
-            !allowed ||
-            busy ||
-            !query.data?.sources.some((entry) => entry.id === source.id)
-          }
-          loading={busy}
-          onPress={() => void run({ type: "source.prepare", sourceId: source.id })}
-        />
       </View>
     </SettingsSection>
   );

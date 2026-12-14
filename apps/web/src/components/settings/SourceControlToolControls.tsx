@@ -55,12 +55,14 @@ export function SourceControlToolControls({
   environmentLabel,
   busy,
   showLabel = false,
+  oneClick = false,
 }: {
   readonly tool: MaintainableTool;
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly busy: boolean;
   readonly showLabel?: boolean;
+  readonly oneClick?: boolean;
 }) {
   const t = useUiTranslation();
   const canMaintain = useAtomValue(
@@ -94,40 +96,61 @@ export function SourceControlToolControls({
           ? ArrowUpToLineIcon
           : DownloadIcon;
   const command = selected?.manualCommand ?? selected?.command;
-  const confirm = async () => {
-    if (!selected?.command || pending || selected.id === "mtskills") return;
+  const runStart = async (target: MaintainableTool) => {
+    if (!target.command || pending) return;
     setPending(true);
     setError(null);
     const result = await start({
       environmentId,
       input: {
-        id: selected.id,
-        expectedVersion: selected.version,
-        expectedPath: selected.executablePath,
-        expectedCommand: selected.command,
+        id: target.id,
+        expectedVersion: target.version,
+        expectedPath: target.executablePath,
+        expectedCommand: target.command,
       },
     });
     setPending(false);
     if (result._tag === "Success") setSelected(null);
     else setError(t(formatEnvironmentQueryError(result.cause)));
   };
+  const confirm = async () => {
+    if (!selected) return;
+    await runStart(selected);
+  };
+  const directOneClick = oneClick && !manual;
   return (
-    <>
+    <div className="flex flex-col items-end gap-1">
       <Tooltip>
         <TooltipTrigger render={<span className="inline-flex" />}>
           <Button
-            variant="ghost-muted"
-            size={showLabel ? "sm" : "icon-sm"}
+            variant={directOneClick ? "outline" : "ghost-muted"}
+            size={showLabel ? (directOneClick ? "xs" : "sm") : "icon-sm"}
             aria-label={label}
             disabled={pending || running || (!manual && (busy || !canMaintain))}
             onClick={() => {
+              if (directOneClick) {
+                void runStart(tool);
+                return;
+              }
               setError(null);
               setSelected(tool);
             }}
           >
             <Icon className="size-4" />
             {showLabel
-              ? t(manual ? "Manual maintenance" : tool.status === "missing" ? "Install" : "Update")
+              ? t(
+                  running
+                    ? tool.phase === "verifying"
+                      ? "Verifying..."
+                      : "Installing..."
+                    : manual
+                      ? "Manual maintenance"
+                      : tool.phase === "failed"
+                        ? "Retry"
+                        : tool.status === "missing"
+                          ? "Install"
+                          : "Update",
+                )
               : null}
           </Button>
         </TooltipTrigger>
@@ -139,6 +162,11 @@ export function SourceControlToolControls({
               : label}
         </TooltipPopup>
       </Tooltip>
+      {directOneClick && error ? (
+        <p role="alert" className="text-end text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
       <Dialog
         open={selected !== null}
         onOpenChange={(open) => {
@@ -224,6 +252,6 @@ export function SourceControlToolControls({
           </DialogFooter>
         </DialogPopup>
       </Dialog>
-    </>
+    </div>
   );
 }

@@ -216,6 +216,37 @@ describe("AddUsageLimitSourceDialog", () => {
     });
   });
 
+  it("configures a local Meituan OIDC source without requiring URL, token, or cookies", async () => {
+    setup();
+    const onOpenChange = vi.fn();
+    await using _screen = await render(
+      <AddUsageLimitSourceDialog
+        open
+        kind="http"
+        onOpenChange={onOpenChange}
+        environmentId={EnvironmentId.make("local")}
+        environmentLabel="This Mac"
+        sources={{}}
+      />,
+    );
+
+    await userEvent.click(page.getByRole("combobox", { name: "Source type" }));
+    await userEvent.click(page.getByRole("option", { name: "Meituan OIDC (CatPaw & FRIDAY)" }));
+    await userEvent.type(page.getByLabelText("Label (optional)"), "Meituan OIDC{Enter}");
+
+    expect(updateSettings).toHaveBeenCalledWith({
+      usageLimitSources: {
+        "http-ssosv.sankuai.com": expect.objectContaining({
+          kind: "http",
+          format: "meituanOidc",
+          url: "https://ssosv.sankuai.com",
+          managementKey: "",
+          label: "Meituan OIDC",
+        }),
+      },
+    });
+  });
+
   it("binds quota accounts independently and preserves overrides absent from the latest response", async () => {
     setup();
     const id = UsageLimitSourceId.make("http-quota");

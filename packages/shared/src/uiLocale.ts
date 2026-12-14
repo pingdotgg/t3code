@@ -3437,6 +3437,12 @@ const zhCN: Readonly<Record<string, string>> = {
   "Source type": "来源类型",
   "HTTP quota endpoint": "HTTP 配额接口",
   "OpenAI Costs (Codex API)": "OpenAI 账单（Codex API）",
+  "Meituan OIDC (CatPaw & FRIDAY)": "美团 OIDC（CatPaw 与 FRIDAY）",
+  "Meituan OIDC": "美团 OIDC",
+  "Reads CatPaw Console and FRIDAY personal quotas locally via Meituan OIDC with automatic renewal. No browser cookies or proxy endpoint needed.":
+    "在本地通过美团 OIDC 自动续期直查 CatPaw Console 与 FRIDAY 个人额度，无需浏览器 Cookie 或远端 proxy。",
+  "Reads CatPaw Console and FRIDAY personal quotas locally via Meituan OIDC with automatic renewal.":
+    "在本地通过美团 OIDC 自动续期直查 CatPaw Console 与 FRIDAY 个人额度。",
   "Codex API": "Codex API",
   "Endpoint URL": "端点 URL",
   "Bearer token (optional)": "Bearer 令牌（可选）",
@@ -6756,6 +6762,19 @@ const zhCN: Readonly<Record<string, string>> = {
   "Ready on {environment}": "已在 {environment} 就绪",
   "Download {model}": "下载 {model}",
   "Recommended for {language} · {size}": "推荐用于{language} · {size}",
+  "Meituan OIDC authorization": "美团 OIDC 授权",
+  "Meituan OIDC sign-in": "美团 OIDC 授权登录",
+  "Sign in with OIDC": "OIDC 授权登录",
+  "Re-authorize": "重新授权",
+  "Waiting for OIDC sign-in…": "正在等待完成 OIDC 授权…",
+  "Authenticated (auto-renewal)": "已授权（自动续期）",
+  "Authenticated (auto-renewal) · Powers MCM and local CatPaw / FRIDAY quotas":
+    "已授权（自动续期） · 用于 MCM 与本地 CatPaw / FRIDAY 额度查询",
+  "Not authenticated · One-time sign-in with automatic renewal for MCM and local CatPaw / FRIDAY quotas":
+    "未授权 · 一次登录后自动续期，用于 MCM 与本地 CatPaw / FRIDAY 额度查询",
+  "Not authenticated · Sign in from Web or Desktop": "未授权 · 请在 Web 或桌面端完成 OIDC 授权登录",
+  "Could not start Meituan OIDC sign-in.": "无法启动美团 OIDC 授权登录。",
+  "Verifying...": "校验中…",
 };
 
 export function hasUiTranslation(message: string): boolean {

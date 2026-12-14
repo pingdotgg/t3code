@@ -8,6 +8,7 @@ import {
 
 export const DEFAULT_OPENAI_COSTS_URL = "https://api.openai.com/v1/organization/costs";
 export const DEFAULT_OPENAI_MONTHLY_BUDGET_USD = "200";
+export const DEFAULT_MEITUAN_OIDC_URL = "https://ssosv.sankuai.com";
 
 export function parseCookieDomainsInput(raw: string): ReadonlyArray<string> {
   const seen = new Set<string>();
@@ -104,6 +105,14 @@ export function buildUsageLimitSourceConfig(input: {
     else delete next.providerInstanceId;
     delete next.cookieDomains;
     delete next.accountBindings;
+  } else if (input.format === "meituanOidc") {
+    next.format = "meituanOidc";
+    next.url = input.url.trim() || DEFAULT_MEITUAN_OIDC_URL;
+    next.managementKey = "";
+    delete next.monthlyBudgetUsd;
+    delete next.providerInstanceId;
+    delete next.cookieDomains;
+    if (input.accountBindings !== undefined) next.accountBindings = input.accountBindings;
   } else {
     // Quota is the default format, so its config carries no format field.
     delete next.format;

@@ -99,6 +99,40 @@ describe("mobile usage source config", () => {
     });
   });
 
+  it("builds a Meituan OIDC source with default URL and clears cookie/budget fields", () => {
+    const existing = {
+      kind: "http",
+      url: "https://quota.test/usage",
+      managementKey: "saved",
+      cookieDomains: ["console.catpaw.sankuai.com"],
+      monthlyBudgetUsd: 200,
+      accountBindings: { "catpaw-personal": null },
+      enabled: true,
+    } as const;
+    expect(
+      buildUsageLimitSourceConfig({
+        existing,
+        format: "meituanOidc",
+        label: "Meituan OIDC",
+        url: "",
+        managementKey: "saved",
+        cookieDomainsText: "console.catpaw.sankuai.com",
+        monthlyBudgetUsd: 200,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        accountBindings: { "catpaw-personal": ProviderInstanceId.make("claudeAgent") },
+        enabled: true,
+      }),
+    ).toEqual({
+      kind: "http",
+      format: "meituanOidc",
+      url: "https://ssosv.sankuai.com",
+      managementKey: "",
+      label: "Meituan OIDC",
+      accountBindings: { "catpaw-personal": ProviderInstanceId.make("claudeAgent") },
+      enabled: true,
+    });
+  });
+
   it("allocates a fresh id instead of overwriting a saved source with the same URL", () => {
     const sources = {
       "http-quota.test": {

@@ -88,7 +88,7 @@ export class McmReleaseError extends Schema.TaggedError<
       case "invalid-plan":
         return "Invalid MCM plan identifier.";
       case "unauthenticated":
-        return "MCM authentication expired or is unavailable. Sign in again on the server.";
+        return "MCM authentication expired or is unavailable. Sign in with Meituan OIDC in Settings → Meituan integration.";
       case "forbidden":
         return "MCM denied access to this plan. Check the account's permissions.";
       case "not-found":

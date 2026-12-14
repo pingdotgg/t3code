@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import { MeituanOidcService } from "../meituan/MeituanOidcService.ts";
 import { ServerBrowser } from "../preview/ServerBrowser.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { UsageLimitSources } from "./UsageLimitSources.ts";
@@ -33,6 +34,7 @@ export const make = Effect.gen(function* () {
   const browser = yield* ServerBrowser;
   const sources = yield* UsageLimitSources;
   const settings = yield* ServerSettingsService;
+  const meituanOidc = yield* MeituanOidcService;
   const scope = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
   const sessions = new Map<
@@ -92,7 +94,15 @@ export const make = Effect.gen(function* () {
         });
       const profile = usageLimitLoginProfile(input.sourceId, config);
       const child = yield* Scope.fork(scope);
-      const tab = yield* browser.openPrivateTab(input.url, sessionId, profile).pipe(
+      const oidcSession =
+        config.format === "meituanOidc"
+          ? yield* meituanOidc.startLoginSession.pipe(
+              Scope.provide(child),
+              Effect.onError(() => Scope.close(child, Exit.void)),
+            )
+          : null;
+      const targetUrl = oidcSession?.authorizeUrl ?? input.url;
+      const tab = yield* browser.openPrivateTab(targetUrl, sessionId, profile).pipe(
         Scope.provide(child),
         Effect.onError(() => Scope.close(child, Exit.void)),
       );
@@ -105,25 +115,30 @@ export const make = Effect.gen(function* () {
         done,
       });
       // A healthy account satisfies this check at once, so a deliberate re-login must not poll.
-      const check = Effect.gen(function* () {
-        while (true) {
-          const current = (yield* settings.getSettings).usageLimitSources[input.sourceId];
-          if (!current?.enabled || usageLimitLoginProfile(input.sourceId, current) !== profile)
-            return;
-          yield* sources.refreshSource(input.sourceId);
-          const source = (yield* sources.current).find((entry) => entry.id === input.sourceId);
-          const next = source?.quotaAccounts?.find((entry) => entry.id === input.accountId);
-          if (
-            !source?.error &&
-            next &&
-            !next.error &&
-            (next.status === undefined || next.status === "ok") &&
-            next.windows.length > 0
+      const check = oidcSession
+        ? oidcSession.waitForCompletion.pipe(
+            Effect.tap(() => sources.refreshSource(input.sourceId)),
+            Effect.asVoid,
           )
-            return;
-          yield* Effect.sleep("5 seconds");
-        }
-      });
+        : Effect.gen(function* () {
+            while (true) {
+              const current = (yield* settings.getSettings).usageLimitSources[input.sourceId];
+              if (!current?.enabled || usageLimitLoginProfile(input.sourceId, current) !== profile)
+                return;
+              yield* sources.refreshSource(input.sourceId);
+              const source = (yield* sources.current).find((entry) => entry.id === input.sourceId);
+              const next = source?.quotaAccounts?.find((entry) => entry.id === input.accountId);
+              if (
+                !source?.error &&
+                next &&
+                !next.error &&
+                (next.status === undefined || next.status === "ok") &&
+                next.windows.length > 0
+              )
+                return;
+              yield* Effect.sleep("5 seconds");
+            }
+          });
       const settle =
         input.manual === true
           ? Deferred.await(done)

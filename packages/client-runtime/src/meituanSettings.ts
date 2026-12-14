@@ -98,15 +98,3 @@ export function mepTrackerSummary(
     .filter(Boolean)
     .join(" · ");
 }
-
-export function meituanCodeSettingsPatch(
-  mis: string,
-  clientId: string | null,
-  clientSecret: string | null,
-) {
-  return {
-    mis,
-    ...(clientId !== null ? { moaClientId: clientId.trim() } : {}),
-    ...(clientSecret !== null ? { moaClientSecret: clientSecret } : {}),
-  };
-}

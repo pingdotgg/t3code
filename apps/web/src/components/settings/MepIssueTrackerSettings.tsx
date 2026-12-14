@@ -101,6 +101,7 @@ export function MepIssueTrackerSettings({
                   environmentLabel={label}
                   busy={busy}
                   showLabel
+                  oneClick
                 />
               }
             />

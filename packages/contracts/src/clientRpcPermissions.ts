@@ -30,6 +30,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.wechatMutate]: AuthAccessWriteScope,
   [WS_METHODS.wechatSend]: AuthOrchestrationOperateScope,
   [WS_METHODS.daxiangApprovalMutate]: AuthSettingsWriteScope,
+  [WS_METHODS.meituanOidcMutate]: AuthSettingsWriteScope,
   [WS_METHODS.providerEndpointValidate]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   [WS_METHODS.skillsMutate]: AuthProvidersManageScope,
@@ -202,6 +203,14 @@ export function clientRpcRequiredScopes(
     input !== null &&
     "type" in input &&
     input.type === "open_browser_login"
+  )
+    return [AuthSettingsWriteScope, AuthOrchestrationReadScope, AuthPreviewOperateScope];
+  if (
+    method === WS_METHODS.meituanOidcMutate &&
+    typeof input === "object" &&
+    input !== null &&
+    "action" in input &&
+    input.action === "start"
   )
     return [AuthSettingsWriteScope, AuthOrchestrationReadScope, AuthPreviewOperateScope];
   if (

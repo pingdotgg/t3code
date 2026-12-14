@@ -69,13 +69,16 @@ export function UsageProviderSettings({
           <SettingsRow title={t("No usage sources configured.")} />
         ) : (
           entries.map(([id, source]) => {
+            const isMeituanOidc = source.kind === "http" && source.format === "meituanOidc";
             const kindLabel =
               source.kind === "http"
                 ? source.format === "openaiCosts"
                   ? t("OpenAI Costs (Codex API)")
-                  : t("HTTP quota source")
+                  : isMeituanOidc
+                    ? t("Meituan OIDC (CatPaw & FRIDAY)")
+                    : t("HTTP quota source")
                 : CLI_PROXY_NAME;
-            const label = source.label?.trim() || source.url;
+            const label = source.label?.trim() || (isMeituanOidc ? t("Meituan OIDC") : source.url);
             const extraDetail =
               source.kind === "http" &&
               source.format === "openaiCosts" &&
@@ -92,7 +95,7 @@ export function UsageProviderSettings({
                   <span className="break-all">
                     {source.enabled ? kindLabel : t("{name} · Disabled", { name: kindLabel })}
                     {extraDetail}
-                    {label !== source.url ? ` · ${source.url}` : ""}
+                    {!isMeituanOidc && label !== source.url ? ` · ${source.url}` : ""}
                   </span>
                 }
                 control={

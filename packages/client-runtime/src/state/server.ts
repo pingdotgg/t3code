@@ -85,6 +85,7 @@ import {
   runStreamInSession,
   subscribe,
   subscribeDaxiangApproval,
+  subscribeMeituanOidc,
   subscribeDynamicWithSession,
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
@@ -2096,6 +2097,16 @@ export function createServerEnvironmentAtoms<R, E>(
     mutateDaxiangApproval: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:daxiang-approval:mutate",
       tag: WS_METHODS.daxiangApprovalMutate,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    meituanOidc: createEnvironmentSubscriptionAtomFamily(runtime, {
+      label: "environment-data:meituan-oidc",
+      subscribe: subscribeMeituanOidc,
+      idleTtlMs: 0,
+    }),
+    mutateMeituanOidc: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:meituan-oidc:mutate",
+      tag: WS_METHODS.meituanOidcMutate,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
     residualWorktrees: createEnvironmentRpcQueryAtomFamily(runtime, {

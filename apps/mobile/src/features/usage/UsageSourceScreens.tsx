@@ -41,6 +41,7 @@ import { SettingsAddButton } from "../settings/components/SettingsAddButton";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import {
+  DEFAULT_MEITUAN_OIDC_URL,
   DEFAULT_OPENAI_COSTS_URL,
   DEFAULT_OPENAI_MONTHLY_BUDGET_USD,
   buildUsageLimitSourceConfig,
@@ -316,7 +317,9 @@ function UsageSourcesEnvironmentSection(props: {
             description={`${entry.source.enabled ? t("On") : t("Off")} · ${
               entry.source.format === "openaiCosts"
                 ? t("OpenAI Costs (Codex API)")
-                : t("HTTP quota endpoint")
+                : entry.source.format === "meituanOidc"
+                  ? t("Meituan OIDC (CatPaw & FRIDAY)")
+                  : t("HTTP quota endpoint")
             }`}
             descriptionNumberOfLines={2}
             detail={entry.snapshot?.error}
@@ -396,7 +399,11 @@ function SourceEditor(props: {
       ? undefined
       : settings.usageLimitSources[UsageLimitSourceId.make(sourceId)];
   const [format, setFormat] = useState<HttpUsageLimitSourceFormat>(
-    original?.format === "openaiCosts" ? "openaiCosts" : "quota",
+    original?.format === "openaiCosts"
+      ? "openaiCosts"
+      : original?.format === "meituanOidc"
+        ? "meituanOidc"
+        : "quota",
   );
   const [label, setLabel] = useState(original?.label ?? "");
   const [url, setUrl] = useState(original?.url ?? "");
@@ -420,6 +427,7 @@ function SourceEditor(props: {
   const [error, setError] = useState("");
 
   const openAiCosts = format === "openaiCosts";
+  const meituanOidc = format === "meituanOidc";
   const trimmedUrl = url.trim();
   const savedKey = original?.managementKey;
   const hasSavedKey =
@@ -427,9 +435,10 @@ function SourceEditor(props: {
   const managementKey: SettingsSecretValue =
     keyDraft.trim() === "" && hasSavedKey && savedKey !== undefined ? savedKey : keyDraft.trim();
   const parsedBudget = parseMonthlyBudgetInput(budgetText);
-  const canSave =
-    isHttpSourceUrl(trimmedUrl) &&
-    (openAiCosts ? managementKey !== "" && parsedBudget !== null : true);
+  const canSave = meituanOidc
+    ? true
+    : isHttpSourceUrl(trimmedUrl) &&
+      (openAiCosts ? managementKey !== "" && parsedBudget !== null : true);
 
   const instanceLabels = new Map<string, string>();
   for (const provider of config?.providers ?? []) {
@@ -464,9 +473,11 @@ function SourceEditor(props: {
   const changeFormat = (next: HttpUsageLimitSourceFormat) => {
     setFormat(next);
     if (next === "openaiCosts") {
-      if (!url.trim()) setUrl(DEFAULT_OPENAI_COSTS_URL);
+      if (!url.trim() || url.trim() === DEFAULT_MEITUAN_OIDC_URL) setUrl(DEFAULT_OPENAI_COSTS_URL);
       if (!budgetText.trim()) setBudgetText(DEFAULT_OPENAI_MONTHLY_BUDGET_USD);
-    } else if (url.trim() === DEFAULT_OPENAI_COSTS_URL) {
+    } else if (next === "meituanOidc") {
+      if (!url.trim() || url.trim() === DEFAULT_OPENAI_COSTS_URL) setUrl(DEFAULT_MEITUAN_OIDC_URL);
+    } else if (url.trim() === DEFAULT_OPENAI_COSTS_URL || url.trim() === DEFAULT_MEITUAN_OIDC_URL) {
       setUrl("");
     }
   };
@@ -475,16 +486,17 @@ function SourceEditor(props: {
     if (!canSave || saving || !canWrite) return;
     setSaving(true);
     setError("");
+    const effectiveUrl = meituanOidc ? trimmedUrl || DEFAULT_MEITUAN_OIDC_URL : trimmedUrl;
     const id =
       sourceId !== undefined
         ? UsageLimitSourceId.make(sourceId)
-        : sourceIdFromUrl(trimmedUrl, settings.usageLimitSources, "http");
+        : sourceIdFromUrl(effectiveUrl, settings.usageLimitSources, "http");
     const nextConfig = buildUsageLimitSourceConfig({
       ...(original ? { existing: original } : {}),
       format,
       label,
-      url: trimmedUrl,
-      managementKey,
+      url: effectiveUrl,
+      managementKey: meituanOidc ? "" : managementKey,
       cookieDomainsText,
       monthlyBudgetUsd: openAiCosts ? parsedBudget : null,
       providerInstanceId:
@@ -557,26 +569,48 @@ function SourceEditor(props: {
               options={[
                 { value: "quota", label: t("HTTP quota endpoint") },
                 { value: "openaiCosts", label: t("OpenAI Costs (Codex API)") },
+                { value: "meituanOidc", label: t("Meituan OIDC") },
               ]}
               selected={format}
               onSelect={(value) => {
-                if (!saving && canWrite && (value === "quota" || value === "openaiCosts")) {
+                if (
+                  !saving &&
+                  canWrite &&
+                  (value === "quota" || value === "openaiCosts" || value === "meituanOidc")
+                ) {
                   changeFormat(value);
                 }
               }}
             />
           </View>
-          {field("Endpoint URL", url, setUrl, {
-            placeholder: openAiCosts ? DEFAULT_OPENAI_COSTS_URL : "http://127.0.0.1:8082/v1/usage",
-          })}
-          {field(openAiCosts ? "Admin API key" : "Bearer token (optional)", keyDraft, setKeyDraft, {
-            placeholder: hasSavedKey
-              ? t("Stored credential")
-              : openAiCosts
-                ? "sk-admin-..."
-                : t("Bearer token (optional)"),
-            secret: true,
-          })}
+          {meituanOidc ? (
+            <Text className="px-1 text-xs text-foreground-muted">
+              {t(
+                "Reads CatPaw Console and FRIDAY personal quotas locally via Meituan OIDC with automatic renewal.",
+              )}
+            </Text>
+          ) : (
+            <>
+              {field("Endpoint URL", url, setUrl, {
+                placeholder: openAiCosts
+                  ? DEFAULT_OPENAI_COSTS_URL
+                  : "http://127.0.0.1:8082/v1/usage",
+              })}
+              {field(
+                openAiCosts ? "Admin API key" : "Bearer token (optional)",
+                keyDraft,
+                setKeyDraft,
+                {
+                  placeholder: hasSavedKey
+                    ? t("Stored credential")
+                    : openAiCosts
+                      ? "sk-admin-..."
+                      : t("Bearer token (optional)"),
+                  secret: true,
+                },
+              )}
+            </>
+          )}
           {openAiCosts ? (
             <>
               {field("Monthly budget (USD)", budgetText, setBudgetText, {
@@ -677,13 +711,17 @@ function SourceEditor(props: {
               })}
             </View>
           ) : null}
-          {!openAiCosts
+          {!openAiCosts && !meituanOidc
             ? field("Browser cookie domains (optional)", cookieDomainsText, setCookieDomainsText, {
                 placeholder: t("console.catpaw.sankuai.com, friday.sankuai.com"),
               })
             : null}
           {field("Label (optional)", label, setLabel, {
-            placeholder: openAiCosts ? t("Codex API") : t("Defaults to the source's host name"),
+            placeholder: openAiCosts
+              ? t("Codex API")
+              : meituanOidc
+                ? t("Meituan OIDC")
+                : t("Defaults to the source's host name"),
           })}
           <ListToggleRow
             label={t("Enabled")}

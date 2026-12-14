@@ -298,6 +298,7 @@ export const make = Effect.gen(function* () {
       threadStop: true,
       threadTerminalCleanup: true,
       meituanIntegration: true,
+      meituanOidcAuth: true,
       meituanDaxiangToggle: true,
       daxiangApprovalMonitor: true,
       daxiangMcmApprovalDelay: true,

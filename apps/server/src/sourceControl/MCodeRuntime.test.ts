@@ -6,8 +6,15 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ProcessRunner from "../processRunner.ts";
+import { MEITUAN_OIDC_AUDIENCE_MCM, MeituanOidcService } from "../meituan/MeituanOidcService.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { makeResolveMCodeCommand, mcodeCommandNeedsMoa } from "./MCodeRuntime.ts";
+import {
+  makeRecoverMcmAuthentication,
+  makeResolveMCodeCommand,
+  mcodeCommandNeedsMoa,
+} from "./MCodeRuntime.ts";
 
 it.effect.each([
   { command: "code-cli", args: ["auth", "status"], renewal: false },
@@ -109,3 +116,71 @@ it.each([
   expect(mcodeCommandNeedsMoa(input)).toBe(expected);
   expect(mcodeCommandNeedsMoa({ ...input, env: { MCODE_SKIP_MOA: "1" } })).toBe(false);
 });
+
+it.effect("recovers MCM auth via shared Meituan OIDC TokenExchange when mcm refresh fails", () =>
+  Effect.gen(function* () {
+    const calls: Array<ReadonlyArray<string>> = [];
+    const resultOf = (
+      code: number,
+      stdout: string,
+      stderr = "",
+    ): ProcessRunner.ProcessRunOutput => ({
+      code: ChildProcessSpawner.ExitCode(code),
+      timedOut: false,
+      stdout,
+      stderr,
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      stdoutInvalidUtf8: false,
+      stderrInvalidUtf8: false,
+    });
+    const runner = Layer.succeed(ProcessRunner.ProcessRunner, {
+      run: (input) =>
+        Effect.sync(() => {
+          calls.push(input.args);
+          if (input.args.at(-1) === "refresh") {
+            return resultOf(1, "", "refresh failed");
+          }
+          if (input.args.includes("login") && input.args.includes("--token")) {
+            expect(input.args.at(-1)).toBe("exchanged-mcm-token");
+            return resultOf(0, "ok");
+          }
+          return resultOf(0, '{"mis":"liugang59"}');
+        }),
+    });
+    const oidc = Layer.succeed(MeituanOidcService, {
+      readStatus: Effect.succeed({ authenticated: true, modifiedAt: null }),
+      refreshRootSession: Effect.succeed(true),
+      tokenExchange: (audience) => {
+        expect(audience).toBe(MEITUAN_OIDC_AUDIENCE_MCM);
+        return Effect.succeed("exchanged-mcm-token");
+      },
+      invalidateAudience: () => Effect.void,
+      syncMcmToken: Effect.succeed(true),
+      startLoginSession: Effect.die("unused"),
+      fetchWithMtcurl: () => Effect.succeed(null),
+      startKeepalive: Effect.void,
+    });
+
+    const recover = yield* makeRecoverMcmAuthentication.pipe(
+      Effect.provide(Layer.mergeAll(runner, oidc)),
+    );
+    const result = yield* recover(
+      {
+        operation: "test.mcm",
+        command: "mcm",
+        args: ["user", "my", "-f", "json"],
+        cwd: ".",
+        env: { PATH: "" },
+        timeout: "10 seconds",
+      },
+      resultOf(1, "", "认证失败 (401)"),
+    );
+    expect(result.code).toBe(0);
+    expect(calls).toEqual([
+      ["refresh"],
+      ["login", "--token", "exchanged-mcm-token"],
+      ["user", "my", "-f", "json"],
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

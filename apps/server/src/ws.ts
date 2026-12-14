@@ -1,4 +1,5 @@
 import * as UsageLimitLogin from "./usage/UsageLimitLoginService.ts";
+import * as MeituanOidcLogin from "./meituan/MeituanOidcLoginService.ts";
 import { NoiseGuestCall } from "./auth/noiseGuestContext.ts";
 import * as WorkItems from "./work-items/WorkItemService.ts";
 import * as DeliveryAutomation from "./work-items/DeliveryAutomationService.ts";
@@ -2157,6 +2158,7 @@ export const layerWsRpc = (
       const usage = yield* UsageService.UsageService;
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
       const usageLimitLogin = yield* UsageLimitLogin.UsageLimitLoginService;
+      const meituanOidcLogin = yield* MeituanOidcLogin.MeituanOidcLoginService;
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
       const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
       const projectConfigurations = yield* ProjectConfigurationService.ProjectConfigurationService;
@@ -4008,6 +4010,8 @@ export const layerWsRpc = (
           daxiangApproval.subscribe(input.includeKms),
         [WS_METHODS.daxiangApprovalMutate]: (input) =>
           daxiangApproval.mutate(input, currentSessionId),
+        [WS_METHODS.meituanOidcSubscribe]: () => meituanOidcLogin.subscribe,
+        [WS_METHODS.meituanOidcMutate]: (input) => meituanOidcLogin.mutate(input, currentSessionId),
         [WS_METHODS.wechatSend]: (input) => wechat.send(input.text),
         [WS_METHODS.pullRequestsSendReviewLink]: (input) =>
           pullRequestNotifications.sendReviewLink(input),

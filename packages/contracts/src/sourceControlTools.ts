@@ -7,6 +7,7 @@ export const SourceControlToolId = Schema.Literals([
   "meituan",
   "ones2",
   "mcm",
+  "mtskills",
   "dumbo-web",
 ]);
 export type SourceControlToolId = typeof SourceControlToolId.Type;

@@ -32,6 +32,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import {
+  DEFAULT_MEITUAN_OIDC_URL,
   DEFAULT_OPENAI_COSTS_URL,
   DEFAULT_OPENAI_MONTHLY_BUDGET_USD,
   parseCookieDomainsInput,
@@ -118,6 +119,7 @@ export function AddUsageLimitSourceDialog({
   const trimmedUrl = url.trim();
   const endpoint = URL.parse(trimmedUrl);
   const openAiCosts = http && format === "openaiCosts";
+  const meituanOidc = http && format === "meituanOidc";
   const parsedBudget = parseMonthlyBudgetInput(budgetText);
   const httpEndpointValid =
     endpoint !== null &&
@@ -126,11 +128,13 @@ export function AddUsageLimitSourceDialog({
     !endpoint.password;
   const canSave =
     keyValid &&
-    (openAiCosts
-      ? httpEndpointValid && managementKey !== "" && parsedBudget !== null
-      : http
-        ? httpEndpointValid
-        : trimmedUrl.length > 0 && managementKey !== "");
+    (meituanOidc
+      ? true
+      : openAiCosts
+        ? httpEndpointValid && managementKey !== "" && parsedBudget !== null
+        : http
+          ? httpEndpointValid
+          : trimmedUrl.length > 0 && managementKey !== "");
 
   const instanceLabels = new Map(
     deriveProviderInstanceEntries(config?.providers ?? []).map((entry) => [
@@ -162,25 +166,28 @@ export function AddUsageLimitSourceDialog({
   const handleFormatChange = (next: HttpUsageLimitSourceFormat) => {
     setFormat(next);
     if (next === "openaiCosts") {
-      if (!url.trim()) setUrl(DEFAULT_OPENAI_COSTS_URL);
+      if (!url.trim() || url.trim() === DEFAULT_MEITUAN_OIDC_URL) setUrl(DEFAULT_OPENAI_COSTS_URL);
       if (!budgetText.trim()) setBudgetText(DEFAULT_OPENAI_MONTHLY_BUDGET_USD);
-    } else if (url.trim() === DEFAULT_OPENAI_COSTS_URL) {
+    } else if (next === "meituanOidc") {
+      if (!url.trim() || url.trim() === DEFAULT_OPENAI_COSTS_URL) setUrl(DEFAULT_MEITUAN_OIDC_URL);
+    } else if (url.trim() === DEFAULT_OPENAI_COSTS_URL || url.trim() === DEFAULT_MEITUAN_OIDC_URL) {
       setUrl("");
     }
   };
 
   const save = () => {
     if (!canSave) return;
-    const id = editing?.id ?? sourceIdFromUrl(trimmedUrl, sources, effectiveKind);
+    const effectiveUrl = meituanOidc ? trimmedUrl || DEFAULT_MEITUAN_OIDC_URL : trimmedUrl;
+    const id = editing?.id ?? sourceIdFromUrl(effectiveUrl, sources, effectiveKind);
     const cookieDomains = parseCookieDomainsInput(cookieDomainsText);
     const nextConfig: UsageLimitSourceConfig = {
       kind: effectiveKind,
-      ...(http && format === "openaiCosts" ? { format } : {}),
+      ...(http && (format === "openaiCosts" || format === "meituanOidc") ? { format } : {}),
       ...(label.trim() ? { label: label.trim() } : {}),
-      url: trimmedUrl,
-      managementKey,
+      url: effectiveUrl,
+      managementKey: meituanOidc ? "" : managementKey,
       ...(http && format === "quota" && cookieDomains.length > 0 ? { cookieDomains } : {}),
-      ...(http && format === "quota" ? { accountBindings } : {}),
+      ...(http && (format === "quota" || format === "meituanOidc") ? { accountBindings } : {}),
       ...(openAiCosts && parsedBudget !== null ? { monthlyBudgetUsd: parsedBudget } : {}),
       ...(openAiCosts && providerInstanceId !== NO_PROVIDER_INSTANCE
         ? { providerInstanceId: ProviderInstanceId.make(providerInstanceId) }
@@ -242,7 +249,7 @@ export function AddUsageLimitSourceDialog({
                   value={format}
                   modal={false}
                   onValueChange={(value) => {
-                    if (value === "quota" || value === "openaiCosts") {
+                    if (value === "quota" || value === "openaiCosts" || value === "meituanOidc") {
                       handleFormatChange(value);
                     }
                   }}
@@ -251,59 +258,76 @@ export function AddUsageLimitSourceDialog({
                     <SelectValue>
                       {format === "openaiCosts"
                         ? t("OpenAI Costs (Codex API)")
-                        : t("HTTP quota endpoint")}
+                        : format === "meituanOidc"
+                          ? t("Meituan OIDC (CatPaw & FRIDAY)")
+                          : t("HTTP quota endpoint")}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
                     <SelectItem value="quota">{t("HTTP quota endpoint")}</SelectItem>
                     <SelectItem value="openaiCosts">{t("OpenAI Costs (Codex API)")}</SelectItem>
+                    <SelectItem value="meituanOidc">
+                      {t("Meituan OIDC (CatPaw & FRIDAY)")}
+                    </SelectItem>
                   </SelectPopup>
                 </Select>
               </div>
             ) : null}
-            <div className="grid gap-1.5">
-              <Label htmlFor="usage-source-url">{http ? t("Endpoint URL") : t("Hub URL")}</Label>
-              <Input
-                id="usage-source-url"
-                placeholder={
-                  openAiCosts
-                    ? DEFAULT_OPENAI_COSTS_URL
-                    : http
-                      ? "http://127.0.0.1:8082/v1/usage"
-                      : "https://hub.example.ts.net:8318"
-                }
-                value={url}
-                onChange={(event) => setUrl(event.target.value)}
-                autoFocus
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="usage-source-key">
-                {openAiCosts
-                  ? t("Admin API key")
-                  : http
-                    ? t("Bearer token (optional)")
-                    : t("Management key")}
-              </Label>
-              <SecretSourceInput
-                id="usage-source-key"
-                aria-label={
-                  openAiCosts
-                    ? t("Admin API key")
-                    : http
-                      ? t("Bearer token (optional)")
-                      : t("Management key")
-                }
-                placeholder={openAiCosts ? "sk-admin-..." : undefined}
-                configured={savedKey && keyDraft === ""}
-                value={keyDraft}
-                sources={secretSources}
-                environmentId={environmentId}
-                onChange={(event) => setKeyDraft(event.target.value)}
-                onSecretChange={(secret) => setKeyDraft(secret ?? "")}
-                onValidityChange={setKeyValid}
-              />
-            </div>
+            {meituanOidc ? (
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  "Reads CatPaw Console and FRIDAY personal quotas locally via Meituan OIDC with automatic renewal. No browser cookies or proxy endpoint needed.",
+                )}
+              </p>
+            ) : (
+              <>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="usage-source-url">
+                    {http ? t("Endpoint URL") : t("Hub URL")}
+                  </Label>
+                  <Input
+                    id="usage-source-url"
+                    placeholder={
+                      openAiCosts
+                        ? DEFAULT_OPENAI_COSTS_URL
+                        : http
+                          ? "http://127.0.0.1:8082/v1/usage"
+                          : "https://hub.example.ts.net:8318"
+                    }
+                    value={url}
+                    onChange={(event) => setUrl(event.target.value)}
+                    autoFocus
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="usage-source-key">
+                    {openAiCosts
+                      ? t("Admin API key")
+                      : http
+                        ? t("Bearer token (optional)")
+                        : t("Management key")}
+                  </Label>
+                  <SecretSourceInput
+                    id="usage-source-key"
+                    aria-label={
+                      openAiCosts
+                        ? t("Admin API key")
+                        : http
+                          ? t("Bearer token (optional)")
+                          : t("Management key")
+                    }
+                    placeholder={openAiCosts ? "sk-admin-..." : undefined}
+                    configured={savedKey && keyDraft === ""}
+                    value={keyDraft}
+                    sources={secretSources}
+                    environmentId={environmentId}
+                    onChange={(event) => setKeyDraft(event.target.value)}
+                    onSecretChange={(secret) => setKeyDraft(secret ?? "")}
+                    onValidityChange={setKeyValid}
+                  />
+                </div>
+              </>
+            )}
             {openAiCosts ? (
               <>
                 <div className="grid gap-1.5">
@@ -355,7 +379,7 @@ export function AddUsageLimitSourceDialog({
               </>
             ) : null}
             {http &&
-            format === "quota" &&
+            (format === "quota" || format === "meituanOidc") &&
             editing &&
             config?.environment.capabilities.httpQuotaAccountBindings === true ? (
               <div className="grid gap-3">
@@ -462,7 +486,13 @@ export function AddUsageLimitSourceDialog({
               <Label htmlFor="usage-source-label">{t("Label (optional)")}</Label>
               <Input
                 id="usage-source-label"
-                placeholder={openAiCosts ? t("Codex API") : t("Defaults to the hub's host name")}
+                placeholder={
+                  openAiCosts
+                    ? t("Codex API")
+                    : meituanOidc
+                      ? t("Meituan OIDC")
+                      : t("Defaults to the hub's host name")
+                }
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
               />

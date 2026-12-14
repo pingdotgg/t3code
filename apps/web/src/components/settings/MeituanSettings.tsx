@@ -9,6 +9,7 @@ import {
   isMeituanServiceEnabled,
   type EnvironmentId,
   type ExecutionEnvironmentCapabilities,
+  type MeituanOidcMutationResult,
   type ServerSettings,
   type SkillSource,
 } from "@t3tools/contracts";
@@ -20,12 +21,15 @@ import {
   ChevronRightIcon,
   ClipboardListIcon,
   GitBranchIcon,
+  KeyRoundIcon,
   MessagesSquareIcon,
   PauseIcon,
+  RefreshCwIcon,
 } from "lucide-react";
 import { useNavigate, useLocation } from "@tanstack/react-router";
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
+import { ServerBrowserSurface } from "~/browser/ServerBrowserSurface";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
@@ -33,6 +37,7 @@ import { sourceControlEnvironment } from "~/state/sourceControl";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { Button } from "../ui/button";
+import { Dialog, DialogFooter, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
 import { SettingsPageContainer } from "./settingsLayout";
@@ -135,18 +140,9 @@ function useMeituanProjectAssociations(
   return { projects, query, entries, error };
 }
 
-function MeituanSkillSource({
-  environmentId,
-  disabled,
-}: {
-  environmentId: EnvironmentId;
-  disabled: boolean;
-}) {
+function MeituanSkillSource({ environmentId }: { environmentId: EnvironmentId }) {
   const t = useUiTranslation();
   const query = useEnvironmentQuery(serverEnvironment.skills({ environmentId, input: {} }));
-  const mutate = useAtomCommand(serverEnvironment.mutateSkills);
-  const allowed = useAtomValue(serverEnvironment.mutateSkills.permissionAtom(environmentId));
-  const [busy, setBusy] = useState(false);
   const sources = query.data?.sources.filter((entry) => entry.kind === "mtskills");
   const source: SkillSource = sources?.find((entry) => entry.enabled) ??
     sources?.[0] ?? {
@@ -157,43 +153,154 @@ function MeituanSkillSource({
       executable: "mtskills",
       registry: "http://r.npm.sankuai.com",
     };
-  const run = async (input: Parameters<typeof mutate>[0]["input"]) => {
-    setBusy(true);
-    await mutate({ environmentId, input });
-    setBusy(false);
-    query.refresh();
-  };
   return (
-    <div className="grid gap-5">
-      <dl className="grid gap-4 text-sm">
-        <div className="flex justify-between gap-4">
-          <dt>{t("Registry")}</dt>
-          <dd className="min-w-0 text-end font-mono text-xs text-muted-foreground wrap-anywhere">
-            {source.registry}
-          </dd>
-        </div>
-        <div className="flex justify-between gap-4">
-          <dt>{t("Executable")}</dt>
-          <dd className="min-w-0 text-end font-mono text-xs text-muted-foreground wrap-anywhere">
-            {source.executable || "mtskills"}
-          </dd>
-        </div>
-      </dl>
-      <div>
-        <Button
-          variant="outline"
-          disabled={
-            disabled ||
-            !allowed ||
-            busy ||
-            !query.data?.sources.some((entry) => entry.id === source.id)
-          }
-          onClick={() => void run({ type: "source.prepare", sourceId: source.id })}
-        >
-          {t("Prepare installer")}
-        </Button>
+    <dl className="grid gap-4 text-sm">
+      <div className="flex justify-between gap-4">
+        <dt>{t("Registry")}</dt>
+        <dd className="min-w-0 text-end font-mono text-xs text-muted-foreground wrap-anywhere">
+          {source.registry}
+        </dd>
       </div>
-    </div>
+      <div className="flex justify-between gap-4">
+        <dt>{t("Executable")}</dt>
+        <dd className="min-w-0 text-end font-mono text-xs text-muted-foreground wrap-anywhere">
+          {source.executable || "mtskills"}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+const START_OIDC_MUTATION = { action: "start" } as const;
+
+function MeituanOidcAuthRow({
+  environmentId,
+  enabled,
+}: {
+  environmentId: EnvironmentId;
+  enabled: boolean;
+}) {
+  const t = useUiTranslation();
+  const oidcQuery = useEnvironmentQuery(
+    serverEnvironment.meituanOidc({ environmentId, input: {} }),
+  );
+  const mutateOidc = useAtomCommand(serverEnvironment.mutateMeituanOidc, { reportFailure: false });
+  const canStart = useAtomValue(
+    serverEnvironment.mutateMeituanOidc.permissionAtom(environmentId, START_OIDC_MUTATION),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [browserLogin, setBrowserLogin] = useState<MeituanOidcMutationResult>(null);
+  const [popupTabs, setPopupTabs] = useState<string[]>([]);
+  const visibleTabId = popupTabs.at(-1) ?? browserLogin?.tabId;
+  const status = oidcQuery.data?.status ?? "unauthenticated";
+  const signingIn = status === "signing_in" || browserLogin !== null;
+  const authenticated = status === "authenticated";
+
+  const startSignIn = async () => {
+    if (!enabled || !canStart || busy) return;
+    setBusy(true);
+    setError(null);
+    const result = await mutateOidc({ environmentId, input: START_OIDC_MUTATION });
+    setBusy(false);
+    if (result._tag === "Success" && result.value) {
+      setBrowserLogin(result.value);
+      setPopupTabs([]);
+    } else {
+      setError(t("Could not start Meituan OIDC sign-in."));
+    }
+  };
+
+  const cancelSignIn = () => {
+    const active = browserLogin;
+    setBrowserLogin(null);
+    setPopupTabs([]);
+    if (!active) return;
+    void mutateOidc({
+      environmentId,
+      input: { action: "cancel", threadId: active.threadId },
+    });
+  };
+
+  return (
+    <>
+      <div className="flex min-h-20 flex-wrap items-center justify-between gap-4 border-b pb-5">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <KeyRoundIcon className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+          <div className="min-w-0">
+            <p className="text-sm font-medium">{t("Meituan OIDC authorization")}</p>
+            <p role="status" className="mt-1 text-xs text-muted-foreground wrap-anywhere">
+              {t(
+                signingIn
+                  ? "Waiting for OIDC sign-in…"
+                  : authenticated
+                    ? "Authenticated (auto-renewal) · Powers MCM and local CatPaw / FRIDAY quotas"
+                    : "Not authenticated · One-time sign-in with automatic renewal for MCM and local CatPaw / FRIDAY quotas",
+              )}
+            </p>
+            {(error ?? oidcQuery.data?.error) ? (
+              <p role="alert" className="mt-1 text-xs text-destructive">
+                {error ?? oidcQuery.data?.error}
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {signingIn && browserLogin ? (
+            <Button size="xs" variant="outline" disabled={busy} onClick={cancelSignIn}>
+              {t("Cancel")}
+            </Button>
+          ) : (
+            <Button
+              size="xs"
+              variant={authenticated ? "outline" : "default"}
+              disabled={!enabled || !canStart || busy || signingIn}
+              onClick={() => void startSignIn()}
+            >
+              {t(authenticated ? "Re-authorize" : "Sign in with OIDC")}
+            </Button>
+          )}
+        </div>
+      </div>
+      {browserLogin && visibleTabId ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) cancelSignIn();
+          }}
+        >
+          <DialogPopup className="w-[min(94vw,72rem)] max-w-none" showCloseButton={false}>
+            <DialogHeader>
+              <DialogTitle>{t("Meituan OIDC sign-in")}</DialogTitle>
+            </DialogHeader>
+            <div className="h-[min(62dvh,45rem)] min-h-48 overflow-hidden border-y">
+              <ServerBrowserSurface
+                key={visibleTabId}
+                visible
+                environmentId={environmentId}
+                threadId={browserLogin.threadId}
+                tabId={visibleTabId}
+                onPopup={(tabId) => setPopupTabs((tabs) => [...tabs, tabId])}
+                onGone={() => {
+                  if (popupTabs.length > 0 && popupTabs.at(-1) === visibleTabId) {
+                    setPopupTabs((tabs) => tabs.slice(0, -1));
+                    return;
+                  }
+                  setBrowserLogin(null);
+                  setPopupTabs([]);
+                  oidcQuery.refresh();
+                }}
+              />
+            </div>
+            <DialogFooter>
+              <Button variant="outline" disabled={busy} onClick={cancelSignIn}>
+                {t("Cancel")}
+              </Button>
+            </DialogFooter>
+          </DialogPopup>
+        </Dialog>
+      ) : null}
+    </>
   );
 }
 
@@ -291,8 +398,11 @@ function EnvironmentMeituanSettings({
           code: codeEnabled,
           issues: issuesEnabled,
           skills: skillsEnabled,
-          daxiang: daxiangEnabled && settings.daxiang.approvalMonitor.enabled,
+          daxiang: daxiangEnabled,
         });
+  const canRefreshTools = useAtomValue(
+    sourceControlEnvironment.refreshTools.permissionAtom(environmentId),
+  );
   const discovery = useEnvironmentQuery(
     codeEnabled ? sourceControlEnvironment.discovery({ environmentId, input: {} }) : null,
   );
@@ -311,7 +421,10 @@ function EnvironmentMeituanSettings({
     (tools.data?.retrying || meituanTools.data?.retrying) &&
       t("Tool status unavailable. Retrying…"),
   ].filter(Boolean);
-  const visibleTools = availableTools.filter((tool) => activeToolIds.includes(tool.id));
+  const visibleTools = activeToolIds.flatMap((id) => {
+    const match = availableTools.find((tool) => tool.id === id);
+    return match ? [match] : [];
+  });
   const saveEnabled = async (next: boolean) => {
     if (!canToggle || !allowed || busy) return;
     if (
@@ -448,24 +561,29 @@ function EnvironmentMeituanSettings({
           ) : null}
         </div>
       ) : (
-        <div className="flex min-h-20 items-center justify-between gap-4 border-b pb-5">
-          <div>
-            <Label htmlFor="meituan-integration">{t("Enable Meituan integration")}</Label>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t(enabled ? "Enabled" : "Disabled")}
-            </p>
+        <>
+          <div className="flex min-h-20 items-center justify-between gap-4 border-b pb-5">
+            <div>
+              <Label htmlFor="meituan-integration">{t("Enable Meituan integration")}</Label>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t(enabled ? "Enabled" : "Disabled")}
+              </p>
+            </div>
+            {canToggle ? (
+              <Switch
+                id="meituan-integration"
+                checked={enabled}
+                disabled={!allowed || busy}
+                onCheckedChange={(value) => void saveEnabled(value)}
+              />
+            ) : (
+              <span className="text-xs text-muted-foreground">{t("Server update required")}</span>
+            )}
           </div>
-          {canToggle ? (
-            <Switch
-              id="meituan-integration"
-              checked={enabled}
-              disabled={!allowed || busy}
-              onCheckedChange={(value) => void saveEnabled(value)}
-            />
-          ) : (
-            <span className="text-xs text-muted-foreground">{t("Server update required")}</span>
-          )}
-        </div>
+          {capabilities.meituanOidcAuth === true ? (
+            <MeituanOidcAuthRow environmentId={environmentId} enabled={enabled} />
+          ) : null}
+        </>
       )}
       {!activeEnabled ? (
         <p role="status" className="flex items-start gap-2 text-sm text-muted-foreground">
@@ -522,7 +640,13 @@ function EnvironmentMeituanSettings({
                       t,
                     )
             }
-            onClick={() => selected("issues")}
+            onClick={() =>
+              void navigate({
+                to: "/settings/requirements",
+                search: { machine: environmentId },
+                hash: "issue-trackers",
+              })
+            }
             {...(canToggle ? { toggle: toggles.issues } : {})}
           />
           <ServiceRow
@@ -592,10 +716,7 @@ function EnvironmentMeituanSettings({
               approvalMonitorSupported={capabilities.daxiangApprovalMonitor === true}
             />
           ) : (
-            <MeituanSkillSource
-              environmentId={environmentId}
-              disabled={!skillsEnabled || !skillsAllowed}
-            />
+            <MeituanSkillSource environmentId={environmentId} />
           )}
         </fieldset>
       )}
@@ -605,21 +726,33 @@ function EnvironmentMeituanSettings({
         </p>
       ) : null}
       {visibleTools.length ? (
-        <details>
-          <summary className="cursor-pointer py-3 text-sm text-muted-foreground">
-            {t("Command line tools")}
-          </summary>
+        <section>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="text-xs text-muted-foreground">{t("Command line tools")}</h2>
+            {canRefreshTools ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={availableTools.some(
+                  (entry) => entry.phase === "running" || entry.phase === "verifying",
+                )}
+                onClick={() => void refreshTools({ environmentId, input: {} })}
+              >
+                <RefreshCwIcon className="size-3.5" />
+                {t("Detect again")}
+              </Button>
+            ) : null}
+          </div>
           {visibleTools.map((tool) => (
             <div
               key={tool.id}
               className="flex flex-wrap items-center justify-between gap-3 border-t py-4"
             >
               <div>
-                <p className="text-sm">{tool.label}</p>
-                <p className="font-mono text-xs text-muted-foreground">
+                <p className="text-sm font-medium">{tool.label}</p>
+                <p className="mt-0.5 font-mono text-xs text-muted-foreground">
                   {tool.id === "meituan" ? "code-cli" : tool.id}
-                </p>
-                <p className="text-xs text-muted-foreground">
+                  {" · "}
                   {tool.version ?? t(tool.status === "missing" ? "Not installed" : "Unknown")}
                 </p>
                 <SourceControlToolStatus tool={tool} />
@@ -631,10 +764,12 @@ function EnvironmentMeituanSettings({
                 busy={availableTools.some(
                   (entry) => entry.phase === "running" || entry.phase === "verifying",
                 )}
+                showLabel
+                oneClick
               />
             </div>
           ))}
-        </details>
+        </section>
       ) : null}
       {codeEnabled ? (
         <MeituanCodeAuthorizationObserver
