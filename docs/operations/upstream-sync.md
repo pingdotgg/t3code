@@ -35,7 +35,7 @@ change a lot at once (a test purge, a comment rewrite), one merge commit per sta
 | Other upstream workflows                                                           | Upstream's, verbatim. One that would run here gets a `github.repository == 'pingdotgg/t3code'` guard rather than a deletion. |
 | Mobile (`apps/mobile`, outside our workspace)                                      | Upstream's.                                                                                                                  |
 | Upstream deletes a test file we changed                                            | The deletion; our cases move to a `*.cue.test.ts` file of ours.                                                              |
-| Upstream's new lint or Effect diagnostics fail our code                            | Fix it, or put the file on the Cue burn-down list in `vite.config.ts` and our effect counts in `scripts/effect-budget.json`. |
+| Upstream's new lint or Effect diagnostics fail our code                            | Fix it, or put the file under its rule in `scripts/cue-lint-burndown.json`.                                                  |
 
 Keep our tests in our own `*.cue.test.ts` files and our code in our own folders: those never
 conflict.

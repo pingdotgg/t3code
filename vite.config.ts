@@ -5,6 +5,7 @@ import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
+import cueLintBurnDown from "./scripts/cue-lint-burndown.json" with { type: "json" };
 import { mobileDepsInstalled } from "./scripts/lib/mobile-app.ts";
 
 // Cue tests written for jsdom and react-test-renderer before upstream
@@ -1188,6 +1189,12 @@ export default defineConfig({
           "t3code/no-mobile-uniwind-theme-escape-hatches": ["error", { allowUniwindTheme: true }],
         },
       },
+      // Cue burn-down list: our files that broke a rule upstream made an error in the 2026-12
+      // sync, by rule. Last, so "warn" wins. Remove a file once it passes; never add one.
+      ...Object.entries(cueLintBurnDown).map(([rule, files]) => ({
+        files,
+        rules: { [rule]: "warn" as const },
+      })),
     ],
     options: {
       reportUnusedDisableDirectives: "error",
