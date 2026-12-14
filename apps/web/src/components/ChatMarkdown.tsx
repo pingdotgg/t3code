@@ -2394,6 +2394,7 @@ function ChatMarkdown({
   for (const [index, source] of blocks.entries()) {
     sources.push(
       <MarkdownSource
+        // Blocks only change at the end, so the index keeps every finished block mounted.
         key={index}
         text={source}
         offset={offset}
