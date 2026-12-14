@@ -3706,6 +3706,17 @@ const make = Effect.gen(function* () {
             "Thread creation requires an active run owned by this MCP provider session.",
           );
         }
+        if (
+          input.threads.some(
+            ({ target }) =>
+              target?.projectId !== undefined && target.projectId !== parent.thread.projectId,
+          )
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "create_threads runs in this thread's project. Use t3_thread_launch to create a thread in another project.",
+          );
+        }
         const parentNodeId = parentRun.rootNodeId;
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);

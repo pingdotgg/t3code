@@ -2819,9 +2819,27 @@ describe("OrchestratorMcpService provider resolution", () => {
             dispatchMode: { type: "start_immediately" },
           });
           const request = {
-            threads: [{ target: { driverKind: driver, model } }],
+            threads: [{ target: { driverKind: driver, model, projectId } }],
             clientRequestId: "create-retry",
           };
+          const threadCount = yield* orchestrator.countThreads();
+          const wrongProject = yield* service
+            .createThreads(scope, {
+              threads: [
+                ...request.threads,
+                { prompt: "Reply OK", target: { projectId: ProjectId.make("project:other") } },
+              ],
+              clientRequestId: "create-wrong-project",
+            })
+            .pipe(Effect.result);
+          assert.equal(
+            yield* orchestrator.countThreads(),
+            threadCount,
+            "invalid batch created threads",
+          );
+          const projectError = Result.getOrThrow(Result.flip(wrongProject));
+          assert.equal(projectError.code, "invalid_request");
+          assert.include(projectError.message, "t3_thread_launch");
           const first = yield* service.createThreads(scope, request);
           const child = first.threads[0]!;
           const selection = parentEnabled
@@ -2843,7 +2861,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.deepEqual(before.runs[0]?.modelSelection, selection);
           assert.equal(before.messages.length, 1);
           const empty = yield* service.createThreads(scope, {
-            ...request,
+            threads: [{ target: { driverKind: driver, model } }],
             clientRequestId: "empty",
           });
           const raised = yield* service.createThreads(scope, {
