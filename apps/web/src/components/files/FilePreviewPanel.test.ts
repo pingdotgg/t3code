@@ -864,7 +864,7 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Area and π");
   });
 
-  it("leaves hidden text out of EPUB chapter titles", async () => {
+  it("leaves hidden text out of EPUB chapter titles from headings", async () => {
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -873,28 +873,14 @@ describe("document preview contents", () => {
       .file(
         "book.opf",
         `<package><manifest>
-          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
           <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
-          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
-        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
-      )
-      .file(
-        "nav.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
-          <li><a href="a.xhtml">Prologue<span hidden=""> <b>draft note</b></span></a></li>
-        </ol></nav></body></html>`,
+        </manifest><spine><itemref idref="a"/></spine></package>`,
       )
       .file(
         "a.xhtml",
-        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>First.</p></body></html>',
-      )
-      .file(
-        "b.xhtml",
-        '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Epilogue<span hidden="hidden"> (spoiler)</span></h1></body></html>',
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1 hidden="">Draft</h1><h1>Epilogue<span hidden="hidden"> <b>(spoiler)</b></span></h1></body></html>',
       );
-    const book = await openEpub(archive);
-    expect(book.contents).toEqual([{ index: 0, title: "Prologue" }]);
-    expect((await book.page(1)).title).toBe("Epilogue");
+    expect((await (await openEpub(archive)).page(0)).title).toBe("Epilogue");
   });
 
   it("leaves MathML annotations out of EPUB chapter titles", async () => {

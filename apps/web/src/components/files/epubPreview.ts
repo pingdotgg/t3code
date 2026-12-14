@@ -275,8 +275,14 @@ const switchBranch = (node: XmlNode) =>
     );
   }) ?? node.children.find((child) => child.name === "epub:default");
 
+// Pages keep `hidden`, so a heading's hidden text never shows. Nav labels keep it:
+// EPUB 3.3 §7 says `hidden` does not apply to a reading system's own navigation UI.
+const withoutHidden = (node: XmlNode): XmlNode => ({
+  ...node,
+  children: node.children.filter((child) => child.attrs.hidden === undefined).map(withoutHidden),
+});
+
 function navLabelText(node: XmlNode): string {
-  if (node.attrs.hidden !== undefined) return "";
   if (node.name === "br") return " ";
   if (node.name === "epub:switch")
     return switchBranch(node)?.children.map(navLabelText).join("") ?? "";
@@ -1140,7 +1146,8 @@ export async function openEpub(archive: JSZip) {
       if (body)
         for (const node of find(body, "style")) await addStyle(text(node), path, node.attrs.media);
       const title = [...(head ? find(head, "title") : []), ...find(body ?? root, "h1")]
-        .map((heading) => shortTitle(navLabelText(heading)))
+        .filter((heading) => heading.attrs.hidden === undefined)
+        .map((heading) => shortTitle(navLabelText(withoutHidden(heading))))
         .find(Boolean);
       const content = body ?? html ?? root;
       let markup = "";
