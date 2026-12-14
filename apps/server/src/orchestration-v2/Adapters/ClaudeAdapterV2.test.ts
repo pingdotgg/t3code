@@ -6332,10 +6332,16 @@ describe("ClaudeAdapterV2 rollback", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-rb-" });
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-rb-" });
+        const configDir = path.join(root, "config");
+        // The thread works below the repository root, which has no local settings of its own.
+        const cwd = path.join(root, "repo", "sub");
+        yield* fileSystem.makeDirectory(path.join(root, "repo", ".git"), { recursive: true });
+        yield* fileSystem.makeDirectory(path.join(cwd, ".claude"), { recursive: true });
         let allocations = 0;
         const h = yield* makeClaudeHarness({
           environment: { CLAUDE_CONFIG_DIR: configDir },
+          runtimePolicy: { cwd },
           query: {
             allocateSessionId: Effect.sync(() =>
               allocations++ === 0 ? NATIVE_SESSION : "fresh-native-session",
@@ -6377,25 +6383,44 @@ describe("ClaudeAdapterV2 rollback", () => {
         const memoryDir = path.join(projectDir, "memory");
         yield* fileSystem.makeDirectory(memoryDir, { recursive: true });
         const note = path.join(memoryDir, "secret-word.md");
-        yield* fileSystem.writeFileString(note, "pineapple");
+        // Each settings file names its own autoMemoryDirectory; a folder that only shares a
+        // name prefix with one of them is not memory.
+        const localNote = path.join(root, "notes", "secret-word.md");
+        const userNote = path.join(root, "user-notes", "secret-word.md");
+        const siblingNote = path.join(root, "notes2", "secret-word.md");
+        yield* fileSystem.writeFileString(
+          path.join(cwd, ".claude", "settings.local.json"),
+          encodeJsonString({ autoMemoryDirectory: path.dirname(localNote) }),
+        );
+        yield* fileSystem.writeFileString(
+          path.join(configDir, "settings.json"),
+          encodeJsonString({ autoMemoryDirectory: path.dirname(userNote) }),
+        );
+        const notes = [note, localNote, userNote, siblingNote];
+        for (const filePath of notes) {
+          yield* fileSystem.makeDirectory(path.dirname(filePath), { recursive: true });
+          yield* fileSystem.writeFileString(filePath, "pineapple");
+        }
         yield* fileSystem.writeFileString(
           path.join(projectDir, `${NATIVE_SESSION}.jsonl`),
           [
             ...(headMessageId === undefined
               ? []
               : [encodeJsonString({ type: "assistant", uuid: headMessageId, parentUuid: null })]),
-            encodeJsonString({
-              type: "user",
-              uuid: "removed-note",
-              parentUuid: headMessageId ?? null,
-              isSidechain: false,
-              toolUseResult: {
-                type: "create",
-                filePath: note,
-                content: "pineapple",
-                originalFile: null,
-              },
-            }),
+            ...notes.map((filePath, index) =>
+              encodeJsonString({
+                type: "user",
+                uuid: `removed-note-${index}`,
+                parentUuid: index === 0 ? (headMessageId ?? null) : `removed-note-${index - 1}`,
+                isSidechain: false,
+                toolUseResult: {
+                  type: "create",
+                  filePath,
+                  content: "pineapple",
+                  originalFile: null,
+                },
+              }),
+            ),
           ].join("\n"),
         );
 
@@ -6409,6 +6434,9 @@ describe("ClaudeAdapterV2 rollback", () => {
           providerThreadTurns: [h.lastProviderTurn()],
         });
         assert.isFalse(yield* fileSystem.exists(note));
+        assert.isFalse(yield* fileSystem.exists(localNote));
+        assert.isFalse(yield* fileSystem.exists(userNote));
+        assert.isTrue(yield* fileSystem.exists(siblingNote));
         assert.equal(
           rolledBack.providerThread.forkedFrom?.providerThreadId,
           providerThread.forkedFrom?.providerThreadId,

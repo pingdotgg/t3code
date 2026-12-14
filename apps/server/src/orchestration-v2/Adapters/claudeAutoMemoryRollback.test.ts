@@ -1,7 +1,12 @@
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  claudeAutoMemoryDirectories,
   claudeAutoMemoryRestores,
+  isClaudeAutoMemoryPath,
   isUnchangedSinceRemovedWrite,
 } from "./claudeAutoMemoryRollback.ts";
 
@@ -118,4 +123,51 @@ describe("claudeAutoMemoryRestores", () => {
       { filePath: `${MEMORY}/MEMORY.md`, expected: "c", restore: "b" },
     ]);
   });
+});
+
+effectIt.layer(Path.layer)("configured auto-memory folders", (it) => {
+  it.effect("names only the folders Claude Code would accept", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const settings = ["/notes/", "~/notes", "/notes", "~/", "~/../other", "notes", "/", 7].map(
+        (autoMemoryDirectory) => ({ autoMemoryDirectory }),
+      );
+      expect(
+        claudeAutoMemoryDirectories({
+          settings: [undefined, {}, ...settings],
+          home: "/home/u",
+          path,
+        }),
+      ).toEqual(["/notes", "/home/u/notes"]);
+    }),
+  );
+
+  // A wrong match would let a rewind delete a file that is not a note.
+  it.effect("matches only files inside a memory folder", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const isMemory = (filePath: string) =>
+        isClaudeAutoMemoryPath(filePath, {
+          path,
+          projectsDir: "/home/u/.claude/projects",
+          autoMemoryDirectories: ["/notes"],
+        });
+      expect(
+        ["/notes/a.md", "/notes/topic/a.md", "/home/u/.claude/projects/-repo/memory/a.md"].filter(
+          (filePath) => !isMemory(filePath),
+        ),
+      ).toEqual([]);
+      expect(
+        [
+          "/notes",
+          "/notes2/a.md",
+          "/notes/../settings.json",
+          "notes/a.md",
+          "/home/u/.claude/projects/-repo/memory",
+          "/home/u/.claude/projects/-repo/memory/../../-other/a.md",
+          "/home/u/.claude/projects/../memory/a.md",
+        ].filter(isMemory),
+      ).toEqual([]);
+    }),
+  );
 });

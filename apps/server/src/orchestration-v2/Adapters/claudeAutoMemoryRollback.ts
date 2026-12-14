@@ -1,3 +1,5 @@
+import type * as Path from "effect/Path";
+
 import { field } from "../unknownField.ts";
 
 export interface ClaudeAutoMemoryRestore {
@@ -27,6 +29,66 @@ function fileWrite(result: unknown) {
       ? before.replaceAll(oldString, () => newString)
       : before.replace(oldString, () => newString);
   return { filePath, before, after };
+}
+
+const relativeBelow = (path: Path.Path, directory: string, target: string) => {
+  const relative = path.relative(directory, target);
+  return relative.length === 0 ||
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+    ? undefined
+    : relative;
+};
+
+/**
+ * Every folder the given Claude Code settings name as `autoMemoryDirectory`, not only the one
+ * Claude Code would pick: its pick also depends on workspace trust and file ownership, and
+ * settings can change after a note is written. Refuses what Claude Code refuses: relative paths,
+ * the filesystem root, and `~/` paths that leave the home folder.
+ */
+export function claudeAutoMemoryDirectories(input: {
+  readonly settings: ReadonlyArray<unknown>;
+  readonly home: string;
+  readonly path: Path.Path;
+}): ReadonlyArray<string> {
+  const { path, home } = input;
+  const directories = new Set<string>();
+  for (const settings of input.settings) {
+    const configured = field(settings, "autoMemoryDirectory");
+    if (typeof configured !== "string") continue;
+    const inHome = configured.startsWith("~/") || configured.startsWith("~\\");
+    const directory = inHome ? path.resolve(home, configured.slice(2)) : path.resolve(configured);
+    if (
+      inHome ? relativeBelow(path, home, directory) === undefined : !path.isAbsolute(configured)
+    ) {
+      continue;
+    }
+    if (path.dirname(directory) !== directory) directories.add(directory);
+  }
+  return [...directories];
+}
+
+/** Whether a written file is auto-memory: `<projectsDir>/<project>/memory/**` or a configured folder. */
+export function isClaudeAutoMemoryPath(
+  filePath: string,
+  roots: {
+    readonly path: Path.Path;
+    readonly projectsDir: string;
+    readonly autoMemoryDirectories: ReadonlyArray<string>;
+  },
+): boolean {
+  const { path } = roots;
+  if (!path.isAbsolute(filePath)) return false;
+  const target = path.resolve(filePath);
+  const [, folder, ...rest] =
+    relativeBelow(path, path.resolve(roots.projectsDir), target)?.split(path.sep) ?? [];
+  return (
+    (folder === "memory" && rest.length > 0) ||
+    roots.autoMemoryDirectories.some(
+      (directory) => relativeBelow(path, directory, target) !== undefined,
+    )
+  );
 }
 
 // Claude Code stamps a note's frontmatter `modified:` line on every write, after the content the

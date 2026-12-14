@@ -27,7 +27,9 @@ import {
   parseClaudeWorkflowRunHandles,
 } from "./claudeWorkflowProgress.ts";
 import {
+  claudeAutoMemoryDirectories,
   createClaudeAutoMemoryRestoreCollector,
+  isClaudeAutoMemoryPath,
   isUnchangedSinceRemovedWrite,
 } from "./claudeAutoMemoryRollback.ts";
 import {
@@ -15250,6 +15252,38 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return newest?.path;
         });
 
+        // The `autoMemoryDirectory` of every settings source Claude Code reads for this cwd:
+        // managed, --settings, local, project and user. An unreadable source names no folder.
+        const configuredAutoMemoryDirectories = Effect.gen(function* () {
+          const launchArgSettings = yield* readClaudeLaunchArgSettings({
+            settings: adapterOptions.settings,
+            cwd: session.cwd,
+            fileSystem,
+            path,
+          }).pipe(Effect.orElseSucceed(() => undefined));
+          const managed = yield* Effect.tryPromise({
+            try: () => resolveSettings({ settingSources: [] }),
+            catch: (cause) => queryRunnerError(cause, "resolveSettings"),
+          }).pipe(
+            Effect.map((resolved) => resolved.effective),
+            Effect.orElseSucceed(() => undefined),
+          );
+          // resolveSettings leaves out the server-managed cache, so it is read here.
+          const remote = yield* fileSystem
+            .readFileString(path.join(homePath, "remote-settings.json"))
+            .pipe(Effect.orElseSucceed(() => undefined));
+          const { contents } = yield* readSettingsSnapshot(session.cwd, launchArgSettings);
+          const files = yield* Effect.forEach(
+            remote === undefined ? contents : [remote, ...contents],
+            (raw) => decodeClaudeLaunchArgSettings(raw).pipe(Effect.orElseSucceed(() => undefined)),
+          );
+          return claudeAutoMemoryDirectories({
+            settings: [managed, launchArgSettings, ...files],
+            home: hostHome,
+            path,
+          });
+        });
+
         // Auto-memory lives outside the workspace and is read by every later session, so the
         // notes removed turns wrote would outlive the rewind; undo the ones nobody changed since.
         const undoRemovedAutoMemoryWrites = Effect.fn(
@@ -15263,16 +15297,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const transcriptPath = yield* locateClaudeTranscript(input.nativeThreadId);
             if (transcriptPath === undefined) return;
             const projectsDir = yield* claudeProjectsDir;
-            const collector = createClaudeAutoMemoryRestoreCollector((filePath) => {
-              const relative = path.relative(projectsDir, path.resolve(filePath));
-              const [project, folder, ...rest] = relative.split(path.sep);
-              return (
-                !path.isAbsolute(relative) &&
-                project !== ".." &&
-                folder === "memory" &&
-                rest.length > 0
-              );
-            });
+            const autoMemoryDirectories = yield* configuredAutoMemoryDirectories;
+            const collector = createClaudeAutoMemoryRestoreCollector((filePath) =>
+              isClaudeAutoMemoryPath(filePath, { path, projectsDir, autoMemoryDirectories }),
+            );
             yield* fileSystem.stream(transcriptPath).pipe(
               Stream.decodeText(),
               Stream.splitLines,
