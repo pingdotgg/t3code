@@ -5,7 +5,6 @@ import * as NodePath from "node:path";
 import type { ProviderInstanceId } from "@t3tools/contracts";
 import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { check, lock } from "proper-lockfile";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -24,13 +23,19 @@ interface InstanceGate {
 
 const ROOM_PERMITS = Number.MAX_SAFE_INTEGER;
 
-/** `null` when T3 does not update the instance's CLI; `undefined` when the CLI is not found now. */
-export type ResolvedInstallation = string | null | undefined;
+/** One package at one location; a `null` location matches the package wherever it installs. */
+export interface Installation {
+  readonly packageKey: string;
+  readonly location: string | null;
+}
+
+/** An installation an update replaces, which always has a location. */
+export type LocatedInstallation = Installation & { readonly location: string };
 
 /** Tells other T3 servers on this machine that an installation is being replaced. */
 export interface InstallingMarker {
-  readonly isInstalling: (installation: string) => Effect.Effect<boolean>;
-  readonly hold: (installation: string) => Effect.Effect<void, never, Scope.Scope>;
+  readonly isInstalling: (installation: Installation) => Effect.Effect<boolean>;
+  readonly hold: (installation: LocatedInstallation) => Effect.Effect<void, never, Scope.Scope>;
 }
 
 export class ProviderInstallationGate extends Context.Service<
@@ -48,44 +53,81 @@ export class ProviderInstallationGate extends Context.Service<
     readonly update: <A, E, R>(
       instanceIds: ReadonlyArray<ProviderInstanceId>,
       effect: Effect.Effect<A, E, R>,
-      installation?: string | null,
+      installation?: LocatedInstallation | null,
     ) => Effect.Effect<A, E, R>;
     /** Names the installation an instance runs, so `execute` can wait for another server's update. */
     readonly setInstallationResolver: (
-      resolve: (
-        instanceId: ProviderInstanceId,
-        options: { readonly fresh: boolean },
-      ) => Effect.Effect<ResolvedInstallation>,
+      resolve: (instanceId: ProviderInstanceId) => Effect.Effect<Installation | null>,
     ) => Effect.Effect<void>;
   }
 >()("t3/provider/ProviderInstallationGate") {}
 
 const INSTALLING_STALE_MS = 20_000;
-// An installation the cached lookup cannot name is looked up again, at most this often.
-const FRESH_LOOKUP_INTERVAL_MS = 10 * 60_000;
 
-/** One package in one package-manager location; npm and Homebrew lock keys span many packages. */
-export const installingIdentity = (
-  capabilities: Pick<ProviderMaintenanceCapabilities, "provider" | "packageName" | "update">,
-): string | null =>
+type MaintenanceIdentity = Pick<
+  ProviderMaintenanceCapabilities,
+  "provider" | "packageName" | "update" | "commandPath"
+>;
+
+const packageKey = (capabilities: MaintenanceIdentity) =>
+  capabilities.packageName ?? capabilities.provider;
+
+/**
+ * The installation a command update replaces. Most lock keys name only the package manager (one
+ * `bun-global` lock covers every BUN_INSTALL), so the launched command names the location.
+ */
+export const installingIdentity = (capabilities: MaintenanceIdentity): LocatedInstallation | null =>
   capabilities.update
-    ? `${capabilities.update.lockKey}\0${capabilities.packageName ?? capabilities.provider}`
+    ? {
+        packageKey: packageKey(capabilities),
+        location: capabilities.commandPath ?? capabilities.update.lockKey,
+      }
     : null;
 
+/**
+ * The installation an instance launches. A CLI not found now may be one an update is replacing, so
+ * it waits on that package at any location: its launch would fail anyway.
+ */
+export const launchedInstallation = (
+  capabilities: MaintenanceIdentity &
+    Pick<ProviderMaintenanceCapabilities, "managedUpdate" | "installPath">,
+): Installation | null => {
+  const found =
+    capabilities.commandPath !== undefined ||
+    capabilities.update !== null ||
+    capabilities.managedUpdate !== undefined ||
+    capabilities.installPath !== undefined;
+  if (!found) return { packageKey: packageKey(capabilities), location: null };
+  return installingIdentity(capabilities);
+};
+
+const hash = (value: string) =>
+  NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 32);
+
 export const fileInstallingMarker = (directory: string): InstallingMarker => {
-  const file = (installation: string) =>
-    NodePath.join(
-      directory,
-      `installing-${NodeCrypto.createHash("sha256").update(installation).digest("hex").slice(0, 32)}`,
+  const prefix = (installation: Installation) => `installing-${hash(installation.packageKey)}-`;
+  const file = (installation: LocatedInstallation) =>
+    NodePath.join(directory, `${prefix(installation)}${hash(installation.location)}`);
+  // A marker that cannot be read is not waited for: an unusable directory must not stop sessions.
+  const isHeld = (lockedFile: string) =>
+    Effect.promise(() =>
+      check(lockedFile, { realpath: false, stale: INSTALLING_STALE_MS }).catch(() => false),
     );
   return {
-    // A marker that cannot be read is not waited for: an unusable directory must not stop sessions.
-    isInstalling: (installation) =>
-      Effect.promise(() =>
-        check(file(installation), { realpath: false, stale: INSTALLING_STALE_MS }).catch(
-          () => false,
+    isInstalling: (installation) => {
+      const { location } = installation;
+      if (location !== null) return isHeld(file({ ...installation, location }));
+      return Effect.promise(() => NodeFSP.readdir(directory).catch(() => [])).pipe(
+        Effect.flatMap((names) =>
+          Effect.forEach(
+            names.filter((name) => name.startsWith(prefix(installation)) && name.endsWith(".lock")),
+            (name) => isHeld(NodePath.join(directory, name.slice(0, -".lock".length))),
+            { concurrency: 4 },
+          ),
         ),
-      ),
+        Effect.map((held) => held.includes(true)),
+      );
+    },
     hold: (installation) =>
       Effect.acquireRelease(
         Effect.promise(async () => {
@@ -121,33 +163,15 @@ export const make = (marker: InstallingMarker) => {
       gates.set(instanceId, gate);
       return gate;
     });
-  // A CLI being replaced can briefly resolve as not installed, so an instance keeps its last one.
-  const knownInstallations = new Map<ProviderInstanceId, string>();
-  const freshLookupAt = new Map<ProviderInstanceId, number>();
-  let resolveInstallation = (
-    _instanceId: ProviderInstanceId,
-    _options: { readonly fresh: boolean },
-  ): Effect.Effect<ResolvedInstallation> => Effect.succeed(null);
+  let resolveInstallation = (_instanceId: ProviderInstanceId): Effect.Effect<Installation | null> =>
+    Effect.succeed(null);
 
   const execute = Effect.fn("ProviderInstallationGate.execute")(function* <A, E, R>(
     instanceId: ProviderInstanceId,
     effect: Effect.Effect<A, E, R>,
   ) {
     // Waited for before taking a permit, so this server's own update can still drain its work.
-    let resolved = yield* resolveInstallation(instanceId, { fresh: false });
-    // A first lookup during another server's install can cache "not installed" for an hour.
-    if (resolved === undefined && !knownInstallations.has(instanceId)) {
-      const now = yield* Clock.currentTimeMillis;
-      if (now - (freshLookupAt.get(instanceId) ?? -Infinity) >= FRESH_LOOKUP_INTERVAL_MS) {
-        freshLookupAt.set(instanceId, now);
-        resolved = yield* resolveInstallation(instanceId, { fresh: true });
-      }
-    }
-    // A CLI that is missing mid-install keeps its installation; one T3 no longer updates drops it.
-    if (resolved === null) knownInstallations.delete(instanceId);
-    else if (resolved !== undefined) knownInstallations.set(instanceId, resolved);
-    const installation =
-      resolved === undefined ? (knownInstallations.get(instanceId) ?? null) : resolved;
+    const installation = yield* resolveInstallation(instanceId);
     if (installation !== null) {
       yield* marker.isInstalling(installation).pipe(
         Effect.repeat({
@@ -164,7 +188,7 @@ export const make = (marker: InstallingMarker) => {
   const update = Effect.fn("ProviderInstallationGate.update")(function* <A, E, R>(
     instanceIds: ReadonlyArray<ProviderInstanceId>,
     effect: Effect.Effect<A, E, R>,
-    installation?: string | null,
+    installation?: LocatedInstallation | null,
   ) {
     // A stable order keeps two updates that share instances from deadlocking.
     const instanceGates = yield* Effect.forEach(Array.from(new Set(instanceIds)).sort(), gateFor);
@@ -184,10 +208,7 @@ export const make = (marker: InstallingMarker) => {
   });
 
   const setInstallationResolver = (
-    resolve: (
-      instanceId: ProviderInstanceId,
-      options: { readonly fresh: boolean },
-    ) => Effect.Effect<ResolvedInstallation>,
+    resolve: (instanceId: ProviderInstanceId) => Effect.Effect<Installation | null>,
   ) =>
     Effect.sync(() => {
       resolveInstallation = resolve;

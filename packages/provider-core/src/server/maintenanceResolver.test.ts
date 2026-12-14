@@ -487,6 +487,7 @@ it.layer(
             lockKey: `npm-global:${normalizeCommandPath(tempDir)}`,
             env: providerEnv,
           },
+          commandPath: normalizeCommandPath(link),
         });
       }),
   );
@@ -1021,6 +1022,7 @@ it.layer(
           args: ["update"],
           lockKey: "nativePackageTool-native",
         },
+        commandPath: normalizeCommandPath(nativePath),
       });
     }),
   );
@@ -1066,6 +1068,7 @@ it.layer(
         expect(capabilities).toEqual({
           ...manualPackageTool,
           installPath: NodeFS.realpathSync(customPath),
+          commandPath: normalizeCommandPath(customPath),
         });
       }),
   );

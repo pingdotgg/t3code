@@ -1491,13 +1491,14 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
     if (!realCommandPath) {
       return yield* resolver.resolve(null);
     }
-    return yield* resolver.resolve({
+    const capabilities = yield* resolver.resolve({
       binaryPath,
       resolvedCommandPath,
       realCommandPath,
       env,
       platform: yield* HostProcess.Platform,
     });
+    return { ...capabilities, commandPath: normalizeCommandPath(resolvedCommandPath) };
   },
   (effect, _resolver, options) =>
     Effect.flatMap(effect, (capabilities) =>

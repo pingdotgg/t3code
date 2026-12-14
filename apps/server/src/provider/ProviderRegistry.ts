@@ -526,21 +526,18 @@ export const layer = Layer.effect(
       ProviderInstallationGate.ProviderInstallationGate,
     );
     if (Option.isSome(installationGate)) {
-      yield* installationGate.value.setInstallationResolver((instanceId, options) =>
-        instanceRegistry.getInstance(instanceId).pipe(
-          Effect.flatMap((instance) =>
-            instance ? instance.snapshot.resolveMaintenance(options) : Effect.succeed(null),
+      yield* installationGate.value.setInstallationResolver((instanceId) =>
+        instanceRegistry
+          .getInstance(instanceId)
+          .pipe(
+            Effect.flatMap((instance) =>
+              instance
+                ? instance.snapshot
+                    .resolveMaintenance()
+                    .pipe(Effect.map(ProviderInstallationGate.launchedInstallation))
+                : Effect.succeed(null),
+            ),
           ),
-          Effect.map((capabilities) => {
-            if (!capabilities) return undefined;
-            // A CLI that is not found resolves with no install path and nothing to update.
-            const found =
-              capabilities.update !== null ||
-              capabilities.managedUpdate !== undefined ||
-              capabilities.installPath !== undefined;
-            return found ? ProviderInstallationGate.installingIdentity(capabilities) : undefined;
-          }),
-        ),
       );
     }
     const instanceRegistryMutator =
