@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
-import { ClaudeOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/ClaudeAdapterV2.testkit.ts";
+import { ClaudeOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../src/orchestration-v2/UserFacingErrors.ts";
