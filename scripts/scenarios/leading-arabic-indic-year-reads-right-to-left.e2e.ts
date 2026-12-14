@@ -1,10 +1,8 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Seed a local recording for the dev Replay agent.
-import * as NodeFSP from "node:fs/promises";
-import * as NodePath from "node:path";
-
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
@@ -59,9 +57,14 @@ test(
   "A leading Arabic-Indic year stays on the right while typing and in the answer history",
   WEB,
   async ({ t3, app, browser, screen }) => {
-    const replayAgent = await NodeFSP.readFile(
-      new URL("../../apps/server/scripts/dev-replay-agent.ts", import.meta.url),
-      "utf8",
+    const replayAgent = await runPromise(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const agentPath = yield* path.fromFileUrl(
+          new URL("../../apps/server/scripts/dev-replay-agent.ts", import.meta.url),
+        );
+        return yield* (yield* FileSystem.FileSystem).readFileString(agentPath);
+      }),
     );
     const project = await t3.project("Report demo", {
       "replay/dev-replay-agent.ts": replayAgent,
@@ -70,6 +73,7 @@ test(
     const instanceId = ProviderInstanceId.make("scenario-year-agent");
     await runPromise(
       Effect.gen(function* () {
+        const path = yield* Path.Path;
         const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
         yield* client["server.updateSettings"]({
           patch: {},
@@ -83,7 +87,7 @@ test(
               config: {
                 source: "local",
                 commandPath: process.execPath,
-                commandArgs: [NodePath.join(project, "replay/dev-replay-agent.ts")],
+                commandArgs: [path.join(project, "replay/dev-replay-agent.ts")],
               },
             },
           },
