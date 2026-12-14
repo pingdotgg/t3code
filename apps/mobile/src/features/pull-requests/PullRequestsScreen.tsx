@@ -46,6 +46,7 @@ import {
   pullRequestListRowsAreEqual,
   scopedPullRequestListKey as pullRequestKey,
   type EnvironmentPullRequestListEntry,
+  withLoadedPullRequestMatches,
   withoutScratchProjectScope,
   pullRequestProjectChoices,
 } from "./pullRequestList";
@@ -174,6 +175,15 @@ export function PullRequestsScreen(
     [environments, environmentId, configs, controls, query],
   );
   const result = usePullRequestList(targets);
+  const baselineTargets = useMemo(
+    () =>
+      targets.flatMap((target) => {
+        const { query: text, ...input } = target.input;
+        return text ? [{ ...target, input }] : [];
+      }),
+    [targets],
+  );
+  const baseline = usePullRequestList(baselineTargets);
   const connectedTargets = targets.filter((target) =>
     environments.some(
       (environment) =>
@@ -205,7 +215,12 @@ export function PullRequestsScreen(
   const entries = useMemo(
     () =>
       filterPullRequestList(
-        result.entries,
+        withLoadedPullRequestMatches(
+          result.entries,
+          baseline.entries,
+          parsePullRequestQuery(query).text,
+          pullRequestKey,
+        ),
         controls,
         result.data?.viewers ?? {},
         query,
@@ -213,7 +228,15 @@ export function PullRequestsScreen(
         connectedEnvironmentIds,
         coveredRepositories,
       ),
-    [result.entries, controls, query, result.data, connectedEnvironmentIds, coveredRepositories],
+    [
+      result.entries,
+      baseline.entries,
+      controls,
+      query,
+      result.data,
+      connectedEnvironmentIds,
+      coveredRepositories,
+    ],
   );
   const facets = pullRequestListFacets(result.entries);
   const [knownFacets, setKnownFacets] = useState({ environmentId, source: facets, ...facets });

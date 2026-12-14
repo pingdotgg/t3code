@@ -8,6 +8,7 @@ import {
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+import { withLoadedPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentPresentation } from "./presentation";
@@ -146,6 +147,14 @@ export function useComposerPullRequestSearch(input: {
         })
       : null,
   );
+  const baseline = useEnvironmentQuery(
+    ready && !numeric && query
+      ? composerPullRequests.list({
+          environmentId: input.environmentId!,
+          input: { projectId: input.projectId!, state: "all", limit: 200 },
+        })
+      : null,
+  );
   const number = numeric && query ? Number(query) : null;
   const hasExact = list.data?.entries.some(
     (entry) =>
@@ -188,7 +197,15 @@ export function useComposerPullRequestSearch(input: {
     const words = foldPullRequestCompletionSearch(query ?? "")
       .split(/\s+/)
       .filter(Boolean);
-    const found = [...(exactEntry ? [exactEntry] : []), ...(list.data?.entries ?? [])].filter(
+    const found = [
+      ...(exactEntry ? [exactEntry] : []),
+      ...withLoadedPullRequestMatches(
+        list.data?.entries ?? [],
+        baseline.data?.entries ?? [],
+        query ?? "",
+        threadPullRequestKeyOf,
+      ),
+    ].filter(
       (entry) =>
         entry.projectId === input.projectId &&
         entry.repository.toLowerCase() === input.repository?.toLowerCase() &&

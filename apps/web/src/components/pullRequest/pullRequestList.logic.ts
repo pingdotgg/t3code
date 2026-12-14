@@ -783,19 +783,6 @@ export function resolveSelectedEnvironmentId<Id extends string>(
   return knownEnvironmentIds.has(namedEnvironmentId) ? namedEnvironmentId : fallbackEnvironmentId;
 }
 
-/** Adds loaded rows a host's text search missed but the visible row fields match. */
-export function withLoadedPullRequestMatches<Entry extends ScopedEntry>(
-  found: ReadonlyArray<Entry>,
-  loaded: ReadonlyArray<Entry>,
-  query: string,
-): ReadonlyArray<Entry> {
-  const listed = new Set(found.map(pullRequestEntryKey));
-  const missed = loaded.filter(
-    (entry) => !listed.has(pullRequestEntryKey(entry)) && matchesPullRequestQuery(entry, query),
-  );
-  return missed.length === 0 ? found : [...found, ...missed];
-}
-
 /** Host search also matches bodies and commits absent from visible row fields. */
 export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
   const needle = foldPullRequestCompletionSearch(query.trim());

@@ -268,6 +268,35 @@ function pullRequestListEntryRepositoryKey(
   );
 }
 
+const searchWords = (text: string) =>
+  foldPullRequestCompletionSearch(text).split(/\s+/).filter(Boolean);
+
+function matchesPullRequestWords(entry: PullRequestListEntry, words: readonly string[]) {
+  const text = foldPullRequestCompletionSearch(
+    `${entry.repository} #${entry.number} ${entry.title} ${entry.author?.login ?? ""} ${entry.headBranch} ${entry.baseBranch} ${entry.labels.map((label) => label.name).join(" ")}`,
+  );
+  return words.every((word) => text.includes(word));
+}
+
+/**
+ * Host text search can skip fields a row shows (Bitbucket ignores branches), so add the loaded
+ * rows that match `text` locally and the host's answer left out.
+ */
+export function withLoadedPullRequestMatches<Entry extends PullRequestListEntry>(
+  found: readonly Entry[],
+  loaded: readonly Entry[],
+  text: string,
+  keyOf: (entry: Entry) => string,
+): readonly Entry[] {
+  const words = searchWords(text);
+  if (!words.length) return found;
+  const listed = new Set(found.map(keyOf));
+  const missed = loaded.filter(
+    (entry) => !listed.has(keyOf(entry)) && matchesPullRequestWords(entry, words),
+  );
+  return missed.length ? [...found, ...missed] : found;
+}
+
 export function filterPullRequestList<
   Entry extends PullRequestListEntry & { environmentId?: string },
 >(
@@ -281,7 +310,7 @@ export function filterPullRequestList<
 ) {
   const normalize = (value: string) => value.toLowerCase();
   const parsed = parsePullRequestQuery(query);
-  const words = foldPullRequestCompletionSearch(parsed.text).split(/\s+/).filter(Boolean);
+  const words = searchWords(parsed.text);
   const filters = combinePullRequestFilters(controls.filters, parsed.filters);
   const filtered = entries.filter((entry) => {
     if (controls.state !== "all" && entry.state !== controls.state) return false;
@@ -310,12 +339,8 @@ export function filterPullRequestList<
     if (filters.labels?.some((group) => !group.some((label) => labels.has(normalize(label)))))
       return false;
     if (filters.excludedLabels?.some((label) => labels.has(normalize(label)))) return false;
-    if (words.length && localSearchHosts.has(viewerKey)) {
-      const text = foldPullRequestCompletionSearch(
-        `${entry.repository} #${entry.number} ${entry.title} ${entry.author?.login ?? ""} ${entry.headBranch} ${entry.baseBranch} ${entry.labels.map((label) => label.name).join(" ")}`,
-      );
-      if (!words.every((word) => text.includes(word))) return false;
-    }
+    if (words.length && localSearchHosts.has(viewerKey) && !matchesPullRequestWords(entry, words))
+      return false;
     return true;
   });
   const viewerScoped =

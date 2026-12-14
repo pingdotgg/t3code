@@ -7,6 +7,7 @@ import {
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
   pullRequestViewMatches,
+  withLoadedPullRequestMatches,
   withoutScratchProjectScope,
 } from "@t3tools/client-runtime/pull-request-list";
 import {
@@ -62,6 +63,7 @@ import {
   pullRequestListInput,
   pullRequestListKey,
   pullRequestListNotices,
+  scopedPullRequestListKey,
 } from "./pullRequestList.ts";
 import { PullRequestListFilters, usePullRequestListFilters } from "./PullRequestListFilters.tsx";
 import {
@@ -224,7 +226,17 @@ export function PullRequestsScreen() {
     () => serving.map((environment) => ({ environmentId: environment.environmentId, input })),
     [input, serving],
   );
+  const baselineTargets = useMemo(() => {
+    const { query: text, ...baselineInput } = input;
+    return text
+      ? serving.map((environment) => ({
+          environmentId: environment.environmentId,
+          input: baselineInput,
+        }))
+      : [];
+  }, [input, serving]);
   const list = usePullRequestList(targets, environments);
+  const baseline = usePullRequestList(baselineTargets, environments);
   const listing = list.listing;
   const coveredRepositories = useMemo(
     () => pullRequestListCoveredRepositories(list.answeredHeads, allProjects, connectedIds),
@@ -236,7 +248,12 @@ export function PullRequestsScreen() {
       listing === null
         ? []
         : filterPullRequestList(
-            listing.entries,
+            withLoadedPullRequestMatches(
+              listing.entries,
+              baseline.listing?.entries ?? [],
+              parsePullRequestQuery(query).text,
+              scopedPullRequestListKey,
+            ),
             controls,
             listing.viewers,
             query,
@@ -244,7 +261,7 @@ export function PullRequestsScreen() {
             connectedIds,
             coveredRepositories,
           ),
-    [connectedIds, controls, coveredRepositories, listing, query],
+    [baseline.listing, connectedIds, controls, coveredRepositories, listing, query],
   );
 
   // Labels and authors seen in this environment scope stay offered after the rows that carried

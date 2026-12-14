@@ -35,6 +35,7 @@ export {
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
   toggledPullRequestLabels,
+  withLoadedPullRequestMatches,
   withoutScratchProjectScope,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";

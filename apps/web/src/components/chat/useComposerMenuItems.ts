@@ -49,8 +49,8 @@ import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/sta
 import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
-  withLoadedPullRequestMatches,
 } from "../pullRequest/pullRequestList.logic";
+import { withLoadedPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
@@ -176,7 +176,6 @@ export function useComposerMenuItems({
           },
         ];
   const pullRequestLookup = usePullRequestList(pullRequestListTargets);
-  // Host text search skips fields rows show (e.g. Bitbucket ignores branches); keep loaded matches.
   const pullRequestBaselineLookup = usePullRequestList(
     composerTriggerKind !== "pull-request" ||
       pullRequestProjectId === null ||
@@ -416,6 +415,7 @@ export function useComposerMenuItems({
                 pullRequestLookup.data?.entries ?? [],
                 pullRequestBaselineLookup.data?.entries ?? [],
                 composerTrigger.query,
+                threadPullRequestKeyOf,
               ).filter((entry) => {
                 if (
                   entry.projectId !== pullRequestProjectId ||

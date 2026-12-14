@@ -8,6 +8,7 @@ import {
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import { withLoadedPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
 import {
   formatComposerModelMention,
   rankComposerModelMentions,
@@ -520,6 +521,14 @@ function usePullRequestSearch(input: {
         })
       : NO_PULL_REQUESTS,
   );
+  const baseline = useAtomValue(
+    ready && !numeric && settled
+      ? pullRequests.list({
+          environmentId: input.environmentId,
+          input: { projectId: input.projectId!, state: "all", limit: 200 },
+        })
+      : NO_PULL_REQUESTS,
+  );
   if (input.query === null || input.projectId === null || input.repository === null) {
     return { entries: [], pending: false };
   }
@@ -543,7 +552,12 @@ function usePullRequestSearch(input: {
   }
   const words = input.query.toLowerCase().split(/\s+/).filter(Boolean);
   const unique = new Map<string, (typeof listed)[number]>();
-  for (const entry of listed) {
+  for (const entry of withLoadedPullRequestMatches(
+    listed,
+    ready ? (AsyncResult.getOrElse(baseline, () => null)?.entries ?? []) : [],
+    input.query,
+    threadPullRequestKeyOf,
+  )) {
     if (
       entry.projectId === input.projectId &&
       entry.repository.toLowerCase() === repository &&
