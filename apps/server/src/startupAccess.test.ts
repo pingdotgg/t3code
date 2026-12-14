@@ -94,7 +94,7 @@ it("pairs over a br-* host bridge only when no other LAN address exists", () => 
   ).toBe("http://192.168.10.20:3773");
 });
 
-it("skips RFC 2544 198.18.0.0/15 TUN addresses for wildcard pairing URLs", () => {
+it("pairs over 198.18.0.0/15 TUN addresses only when no other external IPv4 exists", () => {
   const interfaces = {
     Mihomo: [ipv4("198.18.0.1")],
     utun40: [ipv4("198.19.2.2")],
@@ -111,6 +111,12 @@ it("skips RFC 2544 198.18.0.0/15 TUN addresses for wildcard pairing URLs", () =>
       platform: "win32",
     }),
   ).toBe("http://192.168.1.3:3773");
+  expect(
+    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+      interfaces: { Mihomo: [ipv4("198.18.0.1")] },
+      platform: "win32",
+    }),
+  ).toBe("http://198.18.0.1:3773");
   expect(
     resolveHeadlessConnectionString("198.18.0.1", 3773, {
       interfaces,
