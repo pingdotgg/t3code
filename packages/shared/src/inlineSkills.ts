@@ -9,6 +9,14 @@ export function formatProviderSkillDisplayName(
   return skill.displayName?.trim() || skill.name;
 }
 
+export function matchInlineCodeSkill<Skill extends InlineSkill>(
+  codeText: string,
+  skills: readonly Skill[],
+): Skill | undefined {
+  const trimmed = codeText.trim();
+  const [match] = matchInlineSkills(trimmed, skills);
+  return match && match.start === 0 && match.end === trimmed.length ? match.skill : undefined;
+}
 export function* matchInlineSkills<Skill extends InlineSkill>(
   text: string,
   skills: readonly Skill[],

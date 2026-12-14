@@ -1,6 +1,7 @@
 import { shouldPreserveAssistantLineBreaks } from "./assistantInsights.ts";
 import { THREAD_FIND_BLOCK_TAGS } from "./threadFindBlockTags.ts";
 import {
+  matchInlineCodeSkill,
   matchInlineSkills,
   formatProviderSkillDisplayName,
   type InlineSkill,
@@ -257,6 +258,13 @@ function markdownThreadFindText(
           text += String(node.properties?.alt ?? "") || fileBasename(resolved.position.path);
         } else text += fileLinkLabel(resolved.position, parentSuffixes);
         return;
+      }
+      if (node.tagName === "code" && !inPre && !inAnchor && !userMessage) {
+        const skill = matchInlineCodeSkill(labelText(node), skills);
+        if (skill) {
+          text += formatProviderSkillDisplayName(skill);
+          return;
+        }
       }
     }
     // Text only screen readers get, such as the footnotes heading, is not shown, so find skips it.
