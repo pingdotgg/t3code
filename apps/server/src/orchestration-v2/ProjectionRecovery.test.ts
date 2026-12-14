@@ -1016,7 +1016,7 @@ it.effect("bounds runtime provider-thread reads by ownership and preserves recov
     const observe: Statement.Transformer = (statement) => {
       const compiled = statement.compile();
       if (compiled[0].includes("SELECT provider_thread.payload_json")) statements.push(compiled);
-      if (compiled[0].includes("SELECT node.payload_json")) nodeStatements.push(compiled);
+      if (compiled[0].includes("SELECT node.node_json")) nodeStatements.push(compiled);
       return Effect.succeed(statement);
     };
     const projection = yield* projections

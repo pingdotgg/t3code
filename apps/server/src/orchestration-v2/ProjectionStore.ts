@@ -3130,7 +3130,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "node.updated": {
               const payloadJson = encoded ?? (yield* encodeNodePayload(event.payload));
               const payload = parseEncodedPayload(payloadJson);
-              // Node readers use the provider IDs in payload_json. Clear older writers' copies on update.
+              // Entity IDs trim on encode and SQLite replaces unpaired surrogates on bind.
+              // Fall back to the full JSON if the columns would change an ID.
+              const { id, threadId, runId, parentNodeId, rootNodeId } = event.payload;
+              const compact = [id, threadId, runId, parentNodeId, rootNodeId].every(
+                (value) => value === null || (value.isWellFormed() && value === value.trim()),
+              );
+              const source = encoded === undefined ? payloadJson : insertedPayload;
+              // Keep provider, request and scope IDs in JSON. Older writers also filled the columns.
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_nodes (
                 node_id,
@@ -3142,19 +3149,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 status,
                 started_at,
                 completed_at,
+                compact,
                 payload_json
               )
               SELECT
-                ${event.payload.id},
-                ${event.payload.threadId},
-                ${event.payload.runId},
-                ${event.payload.parentNodeId},
-                ${event.payload.rootNodeId},
+                ${id},
+                ${threadId},
+                ${runId},
+                ${parentNodeId},
+                ${rootNodeId},
                 ${event.payload.kind},
                 ${event.payload.status},
                 ${nullableStringField(payload, "startedAt")},
                 ${nullableStringField(payload, "completedAt")},
-                ${encoded === undefined ? payloadJson : insertedPayload}
+                ${booleanInt(compact)},
+                ${
+                  compact
+                    ? sql`json_remove(${source},
+                  '$.id', '$.threadId', '$.runId', '$.parentNodeId', '$.rootNodeId',
+                  '$.kind', '$.status', '$.startedAt', '$.completedAt')`
+                    : source
+                }
               ${encoded === undefined ? sql`` : sql`WHERE changes() > 0`}
               ON CONFLICT(node_id)
               DO UPDATE SET
@@ -3166,6 +3181,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 status = excluded.status,
                 provider_thread_id = NULL,
                 provider_turn_id = NULL,
+                runtime_request_id = NULL,
+                checkpoint_scope_id = NULL,
+                compact = excluded.compact,
                 started_at = excluded.started_at,
                 completed_at = excluded.completed_at,
                 payload_json = excluded.payload_json
@@ -5301,7 +5319,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? Effect.succeed([])
             : window === undefined
               ? sql<PayloadRow>`
-            SELECT payload_json
+            SELECT node_json AS payload_json
             FROM orchestration_v2_projection_nodes AS node
               ${filter?.archiveWorkOnly ? LIVE_NODES_INDEX : sql``}
             WHERE ${
@@ -5355,7 +5373,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               : sql<PayloadRow & { readonly position: number }>`
             -- Keep retained IDs outermost so SQLite looks up each node by its
             -- primary key instead of scanning every historical node in the thread.
-            SELECT node.payload_json, retained.key AS position
+            SELECT node.node_json AS payload_json, retained.key AS position
             FROM json_each(${cohortNodeIds}) AS retained
             CROSS JOIN orchestration_v2_projection_nodes AS node
               ON node.node_id = retained.value
@@ -6804,7 +6822,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT rowid AS row_id, ${sql(table.id)} AS entity_id,
                 ${sql(table.name === "context_transfers" ? "source_thread_id" : "thread_id")} AS thread_id,
                 ${table.name === "context_transfers" ? sql`target_thread_id` : sql`NULL`} AS target_thread_id,
-                payload_json
+                ${table.name === "nodes" ? sql`node_json` : sql`payload_json`} AS payload_json
               FROM ${sql(`orchestration_v2_projection_${table.name}`)}
               WHERE rowid > ${afterRowId}
               ORDER BY rowid ASC LIMIT ${pageSize}
@@ -6875,7 +6893,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               WHERE thread_id = ${threadId} ORDER BY run_id ASC, attempt_ordinal ASC
             `.pipe(Effect.flatMap(decodeRows(decodeRunAttemptPayload, threadId)));
             const nodes = yield* sql<PayloadRow>`
-              SELECT payload_json FROM orchestration_v2_projection_nodes
+              SELECT node_json AS payload_json FROM orchestration_v2_projection_nodes
               -- Look up the root node by key, not every node in the thread.
               INDEXED BY sqlite_autoindex_orchestration_v2_projection_nodes_1
               WHERE thread_id = ${threadId} AND node_id IN (SELECT json_extract(payload_json, '$.rootNodeId') FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId} AND run_id = ${runId}) ORDER BY node_id ASC
@@ -7200,7 +7218,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ORDER BY attempt.run_id ASC, attempt.attempt_ordinal ASC
             `,
             nodes: sql<PayloadRow>`
-              SELECT node.payload_json FROM orchestration_v2_projection_nodes AS node
+              SELECT node.node_json AS payload_json FROM orchestration_v2_projection_nodes AS node
                 ${LIVE_NODES_INDEX}
               WHERE node.thread_id = ${threadId}
                 AND node.status IN ('pending', 'starting', 'running', 'waiting')
@@ -7554,7 +7572,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (runtimeRequests.length === 0) return { runtimeRequests, nodes: [], turnItems: [] };
             const nodeIds = runtimeRequests.map((request) => request.nodeId);
             const nodeRows = yield* sql<PayloadRow>`
-              SELECT payload_json FROM orchestration_v2_projection_nodes
+              SELECT node_json AS payload_json FROM orchestration_v2_projection_nodes
               WHERE thread_id = ${threadId} AND ${sql.in("node_id", nodeIds)}
                 AND kind IN ('approval_request', 'user_input_request')
             `;
@@ -7635,7 +7653,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const cache = (yield* ProviderBatchProjectionState)?.nodeReads;
         if (cache?.has(node.id)) return cache.get(node.id) === payloadJson;
         const rows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_nodes WHERE node_id = ${node.id}
+          SELECT node_json AS payload_json FROM orchestration_v2_projection_nodes WHERE node_id = ${node.id}
         `;
         cache?.set(node.id, rows[0]?.payload_json);
         return rows[0]?.payload_json === payloadJson;
@@ -7802,7 +7820,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (request === undefined)
               return { request, node: undefined, item: undefined, session: undefined };
             const nodeRows =
-              yield* sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
+              yield* sql<PayloadRow>`SELECT node_json AS payload_json FROM orchestration_v2_projection_nodes
           WHERE thread_id = ${threadId} AND node_id = ${request.nodeId}`;
             const itemRows =
               yield* sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_turn_items
@@ -7984,7 +8002,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               repositoryScopeRows,
               repositoryBaselineRows,
             ] = yield* Effect.all([
-              sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
+              sql<PayloadRow>`SELECT node_json AS payload_json FROM orchestration_v2_projection_nodes
             WHERE thread_id = ${threadId} AND node_id = ${run?.rootNodeId ?? null}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
             WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}`,
@@ -8169,7 +8187,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const rolledBackRunIds = runsToRollback.map((run) => run.id);
             const [nodeRows, turnRows, discardedInlineHandoffRows, discardedPlanRows] =
               yield* Effect.all([
-                sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
+                sql<PayloadRow>`SELECT node_json AS payload_json FROM orchestration_v2_projection_nodes
             WHERE thread_id = ${threadId} AND ${sql.in(
               "node_id",
               runsToRollback.map((run) => run.rootNodeId),
