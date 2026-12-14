@@ -583,6 +583,7 @@ export function resolverFailure(
 ): { readonly message: string; readonly cause: string } | undefined {
   let clean = false;
   let accepted = false;
+  let failed: { readonly message: string; readonly cause: string } | undefined;
   for (const line of output.split("\n").filter(Boolean)) {
     let event: unknown;
     try {
@@ -592,12 +593,23 @@ export function resolverFailure(
     }
     if (typeof event !== "object" || event === null || !("kind" in event))
       return { message: "invalid hcn event", cause: "invalid-output" };
-    if (event.kind === "failure") {
+    // hcn's final verdict on done outranks an earlier failure event: a
+    // watchdog timeout can follow a cancellation error.
+    const verdict =
+      event.kind === "failure"
+        ? event
+        : event.kind === "done" && "failure" in event
+          ? event.failure
+          : undefined;
+    if (typeof verdict === "object" && verdict !== null) {
       const detail =
-        "message" in event && typeof event.message === "string" ? event.message : "see hcn log";
+        "message" in verdict && typeof verdict.message === "string"
+          ? verdict.message
+          : "see hcn log";
       const failureClass =
-        "class" in event && typeof event.class === "string" ? event.class : "unclassified";
-      return { message: `resolver failed: ${detail}`, cause: `hcn-${failureClass}` };
+        "class" in verdict && typeof verdict.class === "string" ? verdict.class : "unclassified";
+      if (failed === undefined || event.kind === "done")
+        failed = { message: `resolver failed: ${detail}`, cause: `hcn-${failureClass}` };
     }
     if (event.kind === "question")
       return { message: "resolver requested input", cause: "question" };
@@ -616,6 +628,7 @@ export function resolverFailure(
       clean =
         "cause" in event && event.cause === "clean" && "exitCode" in event && event.exitCode === 0;
   }
+  if (failed) return failed;
   return clean && accepted
     ? undefined
     : {
@@ -637,7 +650,9 @@ function runResolver(step: string, prompt: string, timeoutSeconds: number) {
     },
   });
   const failure = resolverFailure(result.stdout);
-  if (failure) throw new StepFailed(step, failure.message, undefined, failure.cause);
+  // A nonzero exit that left no hcn verdict is named by its exit status.
+  if (failure && (result.status === 0 || failure.cause !== "unattested"))
+    throw new StepFailed(step, failure.message, undefined, failure.cause);
   if (result.status !== 0)
     throw new StepFailed(
       step,

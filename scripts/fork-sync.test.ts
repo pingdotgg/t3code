@@ -185,6 +185,18 @@ describe("resolverFailure", () => {
     expect(failure("usage limit; resets 9:42 am")).toBe("hcn-budget");
   });
 
+  it("takes hcn's final verdict over an earlier failure event", () => {
+    const output = [
+      JSON.stringify({ kind: "failure", class: "task", message: "cancelled" }),
+      JSON.stringify({
+        kind: "done",
+        cause: "timeout",
+        failure: { class: "timeout", message: "run exceeded its wall-clock budget" },
+      }),
+    ].join("\n");
+    expect(resolverFailure(output)?.cause).toBe("hcn-timeout");
+  });
+
   const output = (text: string, cause = "clean") =>
     [
       JSON.stringify({ kind: "message", role: "assistant", text }),
