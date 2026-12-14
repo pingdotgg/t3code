@@ -7457,6 +7457,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // Only a task's start and roster entry declare its kind, so the tasks of this process that
         // are not agents stay here after the roster drops them: their later frames start no subagent.
         const opaqueTasks = new Map<string, ClaudeOpaqueTask>();
+        const mcpTaskLaunches = new Map<string, ClaudeMcpTaskLaunch>();
+        // Keeps every task whose launch is still owed a result, and the 256 newest of the rest.
+        // Claude can drop a running task from its levels long before the notification, so such a
+        // task can be the oldest here. Each launch has a task here, so the difference is the rest.
+        const trimOpaqueTasks = () => {
+          for (const oldest of opaqueTasks.keys()) {
+            if (opaqueTasks.size - mcpTaskLaunches.size <= 256) break;
+            if (!mcpTaskLaunches.has(oldest)) opaqueTasks.delete(oldest);
+          }
+        };
         const noteOpaqueTask = (taskId: string, change: Partial<ClaudeOpaqueTask>) => {
           const task = {
             ambient: false,
@@ -7467,13 +7477,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...opaqueTasks.get(taskId),
             ...change,
           };
-          // Live tasks are named again on every level, which keeps them the newest.
+          // A level names only the tasks it lists, and a named task becomes the newest.
           opaqueTasks.delete(taskId);
           opaqueTasks.set(taskId, task);
-          for (const oldest of opaqueTasks.keys()) {
-            if (opaqueTasks.size <= 256) break;
-            opaqueTasks.delete(oldest);
-          }
+          trimOpaqueTasks();
         };
         // Starts of hidden agents that a level now lists as activity, until the router handles them.
         const shownAgentStarts: ClaudeTaskStartedMessage[] = [];
@@ -7542,9 +7549,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           heldRuns.delete(taskId);
           yield* reportRunHold(providerTurnId, false);
         });
-        const mcpTaskLaunches = new Map<string, ClaudeMcpTaskLaunch>();
+        // The task of an ended launch is history again, under the cap.
         const forgetMcpTaskLaunch = (taskId: string) => {
           mcpTaskLaunches.delete(taskId);
+          trimOpaqueTasks();
           return releaseRun(taskId);
         };
         const claudeMonitors = yield* Ref.make<{
