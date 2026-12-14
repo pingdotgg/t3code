@@ -14,7 +14,10 @@ import type {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { parseThreadKey, threadKey } from "./entities.ts";
-import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
+import {
+  getProjectionArrayReplacementIndex,
+  replaceProjectionArrayItem,
+} from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
@@ -604,16 +607,29 @@ export function createQuestionHistoryProjector<
     const sameRequests = requests === previousRequests;
     if (rows === previousRows && sameRequests && previousResult) return previousResult;
     if (!sameRequests) byId = new Map(requests.map((request) => [request.id, request]));
-    // Nothing was overlaid and requests are unchanged, so only an exactly replaced row can differ.
+    // Re-project only the replaced row and pass the hint on, so streaming past an answered
+    // question does not rescan the timeline downstream.
     const replacedIndex =
-      sameRequests && previousRows !== undefined && previousResult === previousRows
+      sameRequests && previousRows !== undefined && previousResult !== undefined
         ? getProjectionArrayReplacementIndex(previousRows, rows)
         : undefined;
-    const unchanged =
-      replacedIndex !== undefined && projectRow(rows[replacedIndex]!) === rows[replacedIndex];
+    if (replacedIndex !== undefined) {
+      const row = rows[replacedIndex]!;
+      const nextRow = projectRow(row);
+      const result =
+        nextRow === previousResult![replacedIndex]
+          ? previousResult!
+          : previousResult === previousRows && nextRow === row
+            ? rows
+            : replaceProjectionArrayItem(previousResult!, replacedIndex, nextRow);
+      previousRows = rows;
+      previousRequests = requests;
+      previousResult = result;
+      return result;
+    }
     previousRows = rows;
     previousRequests = requests;
-    previousResult = unchanged ? rows : projectRows(rows);
+    previousResult = projectRows(rows);
     return previousResult;
   };
 }
