@@ -9,6 +9,7 @@ import {
   threadHandoffClosesComposer,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { runPreparesWorkspace } from "@t3tools/client-runtime/worktree-setup";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
@@ -1245,8 +1246,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
   );
   const preparingWorktree =
-    worktreeSetupProps === null &&
-    (latestRun?.status === "preparing" || shell?.runtime?.status === "preparing");
+    worktreeSetupProps === null && (projection?.runs.some(runPreparesWorkspace) ?? false);
 
   useEffect(() => {
     syncWorktreeSetupDetails(worktreeSetupProps);
