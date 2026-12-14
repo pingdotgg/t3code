@@ -54,7 +54,9 @@ describe("KeybindingsSettings.logic", () => {
     const french = (() => "Créer une discussion") as MessageResolver;
     for (const query of ["creer", "Cre\u0301er"]) {
       expect(
-        filterKeybindingRows(rows, query, french, "Linux x86_64").map((row) => row.command),
+        filterKeybindingRows(rows, query, french, "Linux x86_64")
+          .filter((row) => row.binding !== null)
+          .map((row) => row.command),
       ).toEqual(["chat.new"]);
     }
   });
@@ -267,7 +269,9 @@ describe("KeybindingsSettings.logic", () => {
   });
 
   it("reports conflicting shortcuts that share an active when context", () => {
-    const rows = buildKeybindingRows([
+    const boundRows = (keybindings: ResolvedKeybindingsConfig) =>
+      buildKeybindingRows(keybindings).filter((row) => row.binding !== null);
+    const rows = boundRows([
       {
         command: "chat.new",
         shortcut: {
@@ -301,9 +305,9 @@ describe("KeybindingsSettings.logic", () => {
     ] satisfies ResolvedKeybindingsConfig);
 
     expect(rows[0]?.conflicts).toEqual(["Chat: New Local"]);
-    const disabledRows = buildKeybindingRows([
-      rows[0]!.binding,
-      { ...rows[1]!.binding, whenAst: { type: "identifier", name: "false" } },
+    const disabledRows = boundRows([
+      rows[0]!.binding!,
+      { ...rows[1]!.binding!, whenAst: { type: "identifier", name: "false" } },
     ]);
     expect(disabledRows.find((row) => row.when === "false")?.previewLabels).toEqual([]);
     expect(disabledRows.map((row) => row.conflicts)).toEqual([[], []]);
