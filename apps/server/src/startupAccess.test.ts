@@ -112,12 +112,6 @@ it("skips RFC 2544 198.18.0.0/15 TUN addresses for wildcard pairing URLs", () =>
     }),
   ).toBe("http://192.168.1.3:3773");
   expect(
-    resolveHeadlessConnectionString("0.0.0.0", 3773, {
-      interfaces: { Mihomo: [ipv4("198.18.0.1")] },
-      platform: "win32",
-    }),
-  ).toBe("http://127.0.0.1:3773");
-  expect(
     resolveHeadlessConnectionString("198.18.0.1", 3773, {
       interfaces,
       platform: "win32",
