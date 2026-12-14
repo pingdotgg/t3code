@@ -5614,6 +5614,33 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       sdkResetSeconds: 60,
     },
     {
+      name: "429 proxy retry after last error",
+      status: 429,
+      cooldown: "retry after last error",
+      seconds: 7706,
+      proxy: true,
+      result:
+        "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (last error: rate_limit_error: This request would exceed your account's rate limit. Please try again later.) (retry after 2h8m26s)",
+    },
+    {
+      name: "429 proxy retry before last error",
+      status: 429,
+      cooldown: "retry before last error",
+      seconds: 60,
+      proxy: true,
+      result:
+        "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down via provider anthropic (retry after 1m) (last error: rate_limit_error (retry after 1h))",
+    },
+    {
+      name: "429 proxy nested retry",
+      status: 429,
+      cooldown: "nested retry",
+      seconds: 0,
+      proxy: true,
+      result:
+        "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (last error: rate_limit_error (retry after 1h))",
+    },
+    {
       name: "429 proxy outer vs nested cooldown with an undated account rejection",
       status: 429,
       cooldown: "outer",
