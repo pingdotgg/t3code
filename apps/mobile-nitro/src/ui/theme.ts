@@ -29,6 +29,7 @@ const FIXED = {
     composerSendDisabled: "rgba(0, 0, 0, 0.09)",
     done: "#007a55",
     working: "#0084d1",
+    workingHalo: "rgba(0, 166, 244, 0.25)",
     warning: "#bb4d00",
     online: "#009966",
     merged: "#7f22fe",
@@ -54,6 +55,7 @@ const FIXED = {
     composerSendDisabled: "rgba(255, 255, 255, 0.14)",
     done: "#5ee9b5",
     working: "#00bcff",
+    workingHalo: "rgba(0, 188, 255, 0.25)",
     warning: "#ffb86a",
     online: "#00d492",
     merged: "#a684ff",
@@ -119,6 +121,42 @@ function applyAndroidThemeVariables(
   };
 }
 
+/** Mirrors apps/mobile's mobileThemeVariables.ts: the default light sidebar is the grey frame. */
+function applyIosThemeVariables(
+  variables: MobileThemeVariables,
+  themeId: ThemeId,
+  appearance: MobileThemeAppearance,
+): MobileThemeVariables {
+  const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
+  if (!usesDefaultPalette || appearance !== "light") return variables;
+  return {
+    ...variables,
+    "--color-drawer": themeColorWithAlpha(variables["--color-row-hover"], 1),
+    "--color-drawer-foreground-muted": variables["--color-foreground-muted"],
+  };
+}
+
+/** Mirrors apps/mobile's withVisibleSelection: a selected row stays visible on the drawer. */
+function withVisibleSelection(variables: MobileThemeVariables): MobileThemeVariables {
+  const selected = themeColorWithContrast(
+    flattenThemeColor(variables["--color-thread-selected"], variables["--color-drawer"]),
+    flattenThemeColor(variables["--color-drawer"], variables["--color-screen"]),
+    1.2,
+  );
+  return {
+    ...variables,
+    "--color-thread-selected": selected,
+    "--color-thread-selected-foreground": themeColorWithContrast(
+      variables["--color-thread-selected-foreground"],
+      selected,
+    ),
+    "--color-thread-selected-foreground-muted": themeColorWithContrast(
+      variables["--color-thread-selected-foreground-muted"],
+      selected,
+    ),
+  };
+}
+
 /** apps/mobile's theme tokens for a color theme, under the names Nitro's components use. */
 function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
   const baseVariables = getMobileThemeVariables(
@@ -134,10 +172,13 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
           baseVariables,
         )
       : baseVariables;
+  // Material You keeps its palette's own selection roles, as it does in apps/mobile.
   const v =
-    Platform.OS === "android" && themeId !== "material-you"
-      ? applyAndroidThemeVariables(resolved, themeId, appearance)
-      : resolved;
+    Platform.OS !== "android"
+      ? withVisibleSelection(applyIosThemeVariables(resolved, themeId, appearance))
+      : themeId === "material-you"
+        ? resolved
+        : withVisibleSelection(applyAndroidThemeVariables(resolved, themeId, appearance));
   // Clerk's profile pages keep its build-time palette (the default theme) under any app theme.
   const clerk = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance);
   return {
@@ -154,6 +195,12 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     composerBorder: v["--color-composer-border"],
     screen: v["--color-screen"],
     drawer: v["--color-drawer"],
+    drawerForeground: v["--color-drawer-foreground"],
+    drawerForegroundMuted: v["--color-drawer-foreground-muted"],
+    drawerBorder: v["--color-drawer-border"],
+    threadSelected: v["--color-thread-selected"],
+    threadSelectedForeground: v["--color-thread-selected-foreground"],
+    threadSelectedForegroundMuted: v["--color-thread-selected-foreground-muted"],
     screenClear: themeColorWithAlpha(v["--color-screen"], 0),
     sheet: v["--color-sheet"],
     card: v["--color-card"],
@@ -167,6 +214,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     secondaryFill: v["--color-secondary"],
     secondaryFillForeground: v["--color-secondary-foreground"],
     separator: v["--color-separator"],
+    dotSeparator: v["--color-dot-separator"],
     subtle: v["--color-subtle"],
     warningBackground: v["--color-warning"],
     warningBorder: v["--color-warning-border"],
@@ -282,7 +330,8 @@ const PROJECT_ICON_COLORS: Record<ProjectIconColor, string> = {
 
 /** apps/mobile's projectMonogramColor: a stable hue from the project's name. */
 function projectMonogramColor(title: string): ProjectIconColor {
-  const seed = title.normalize("NFKC").trim().toLocaleLowerCase("en-US") || "project";
+  // Same mapping as en-US, but Hermes on Android routes the locale-aware call through Java (~5 ms each).
+  const seed = title.normalize("NFKC").trim().toLowerCase() || "project";
   let index = 0;
   for (const glyph of seed) {
     index = (index * 31 + (glyph.codePointAt(0) ?? 0)) % ProjectIconColor.literals.length;
@@ -345,9 +394,8 @@ export function buildAndroidChromeConfigJson(input: {
   readonly theme: Theme;
   readonly style: "one-ui" | "material";
   readonly hasConnections: boolean;
-  readonly chatsTabIndex: number;
 }): string {
-  const { theme, style, hasConnections, chatsTabIndex } = input;
+  const { theme, style, hasConnections } = input;
   const v = theme.variables;
   const screen = v["--color-screen"];
   const headerBg = flattenThemeColor(v["--color-header"], screen);
@@ -381,7 +429,12 @@ export function buildAndroidChromeConfigJson(input: {
     railUnselected: rail.unselectedColor,
     actionBg: v["--color-primary"],
     actionFg: v["--color-primary-foreground"],
+    inputText: flattenThemeColor(v["--color-foreground"], screen),
+    inputPlaceholder: flattenThemeColor(v["--color-placeholder"], screen),
+    inputCursor: flattenThemeColor(v["--color-focus"], screen),
+    searchCursor: flattenThemeColor(v["--color-primary-text"], screen),
+    prominentAction: v["--color-prominent-action"],
+    prominentActionFg: v["--color-prominent-action-foreground"],
     hasConnections,
-    chatsTabIndex,
   });
 }

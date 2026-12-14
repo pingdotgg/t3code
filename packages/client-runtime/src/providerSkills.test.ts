@@ -10,7 +10,9 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
+  dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
+  getProviderSlashCommandsForSlashMenu,
   isProviderWorkspaceSnapshotScanning,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
@@ -56,6 +58,39 @@ describe("getProviderSkillsForSlashMenu", () => {
     ];
 
     expect(getProviderSkillsForSlashMenu(skills, true)).toEqual([enabledSkill]);
+  });
+});
+
+describe("getProviderSlashCommandsForSlashMenu", () => {
+  // Claude Code reports each user-invocable skill both as a skill and as a native command.
+  const skills = [
+    { name: "pstack:bro", path: "/plugins/pstack/skills/bro/SKILL.md", enabled: true },
+  ];
+  const slashCommands = [{ name: "pstack:bro", description: "(pstack) bro" }, { name: "compact" }];
+
+  it("hides a skill's same-named command when skills are hidden from the slash menu", () => {
+    expect(getProviderSkillsForSlashMenu(skills, false)).toEqual([]);
+    expect(
+      getProviderSlashCommandsForSlashMenu(
+        slashCommands,
+        skills,
+        ProviderDriverKind.make("claudeAgent"),
+        false,
+      ),
+    ).toEqual([{ name: "compact" }]);
+  });
+
+  it("prefers a matching native Antigravity command and keeps the skill as a fallback", () => {
+    const driver = ProviderDriverKind.make("antigravity");
+    const skill = { name: "review", path: "/review/SKILL.md", enabled: true };
+    const command = { name: "Review" };
+    const skillItem = { type: "skill", skill };
+    const commandItem = { type: "provider-slash-command", command };
+
+    expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver)).toEqual([command]);
+    expect(dedupeSlashMenuItems([skillItem, commandItem])).toEqual([commandItem]);
+    expect(dedupeSlashMenuItems([skillItem])).toEqual([skillItem]);
+    expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver, false)).toEqual([]);
   });
 });
 

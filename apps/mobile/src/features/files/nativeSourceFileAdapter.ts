@@ -3,6 +3,8 @@ import type {
   NativeReviewDiffStyle,
   NativeReviewDiffToken,
 } from "../diffs/nativeReviewDiffSurface";
+import type { NativeReviewDiffCommentTarget } from "../review/nativeReviewDiffAdapter";
+import type { ReviewRenderableLineRow } from "../review/reviewModel";
 import type { ResolvedMobileCodeSurface } from "../../lib/appearancePreferences";
 import type { HighlightedLines } from "../../lib/highlights";
 
@@ -69,4 +71,37 @@ export function buildNativeSourceTokens(
       })),
     ]),
   );
+}
+
+export function buildNativeSourceCommentData(
+  filePath: string,
+  lines: ReadonlyArray<string>,
+): {
+  readonly commentTargetsByRowId: ReadonlyMap<string, NativeReviewDiffCommentTarget>;
+  readonly rowIdByCommentLineId: ReadonlyMap<string, string>;
+} {
+  const commentLines: ReviewRenderableLineRow[] = lines.map((content, index) => ({
+    kind: "line",
+    id: nativeSourceRowId(index),
+    change: "context",
+    oldLineNumber: index + 1,
+    newLineNumber: index + 1,
+    oldPosition: index + 1,
+    newPosition: index + 1,
+    content,
+    additionTokenIndex: null,
+    deletionTokenIndex: null,
+    comparison: null,
+  }));
+  const commentTargetsByRowId = new Map<string, NativeReviewDiffCommentTarget>();
+  const rowIdByCommentLineId = new Map<string, string>();
+  commentLines.forEach((line, lineIndex) => {
+    rowIdByCommentLineId.set(line.id, line.id);
+    commentTargetsByRowId.set(line.id, {
+      filePath,
+      lines: commentLines,
+      lineIndex,
+    });
+  });
+  return { commentTargetsByRowId, rowIdByCommentLineId };
 }

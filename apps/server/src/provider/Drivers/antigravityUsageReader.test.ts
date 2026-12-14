@@ -204,9 +204,19 @@ describe("readAntigravityUsage", () => {
               ]),
             ),
           ]);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            4,
+            new Uint8Array(
+              protoBytes(1, [
+                ...protoText(19, "gemini-4-neon-h"),
+                ...protoBytes(4, [...protoNumber(2, 20), ...protoText(11, "response-h")]),
+              ]),
+            ),
+          ]);
           for (const [idx, name, input] of [
             [6, "gemini-4-hydrogen-tiered-high", 13],
             [7, "gemini-3-flash-agent-high", 14],
+            [8, "gemini-4-neon-tiered-h", 15],
           ] as const) {
             yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
               idx,
@@ -229,7 +239,9 @@ describe("readAntigravityUsage", () => {
           ["gemini-3.5-flash-high", "gemini-3.5-flash"],
           ["gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen"],
           ["gemini-3-flash-agent-high", "gemini-3.5-flash"],
+          ["gemini-4-neon-tiered-h", "gemini-4-neon"],
           ["gemini-3.8-flash-high", "gemini-3.8-flash"],
+          ["gemini-4-neon-h", "gemini-4-neon"],
         ],
       );
       const table = parseRateTable({
@@ -237,13 +249,16 @@ describe("readAntigravityUsage", () => {
         "gemini-3.8-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
         "gemini-3.5-flash": { input_cost_per_token: 0.5e-6, output_cost_per_token: 3e-6 },
         "gemini-4-hydrogen": { input_cost_per_token: 1e-6, output_cost_per_token: 4e-6 },
+        "gemini-4-neon": { input_cost_per_token: 2e-6, output_cost_per_token: 12e-6 },
       });
       const priced = records(result).map((record) => priceUsage(table, record));
       assert.deepStrictEqual(
         priced.map(({ costSource }) => costSource),
-        Array(6).fill("modelPriced"),
+        Array(8).fill("modelPriced"),
       );
-      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 13e-6, 7e-6, 75e-6].entries()) {
+      for (const [index, expected] of [
+        7.5e-6, 8.25e-6, 6e-6, 13e-6, 7e-6, 30e-6, 75e-6, 40e-6,
+      ].entries()) {
         assert.closeTo(priced[index]!.costUsd, expected, 1e-12);
       }
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -432,5 +447,29 @@ describe("readAntigravityUsage", () => {
         assert.include(afterCorrupt.errors, path.join(dir, "cached-session.db"));
         assert.isFalse(reloadedCache.databases.has(path.join(dir, "cached-session.db")));
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("an empty WAL left by the reader's own read-only open keeps the cache valid", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      const file = path.join(dir, "wal-session.db");
+      yield* seedDatabase(file, (db) =>
+        Effect.gen(function* () {
+          yield* db.exec("PRAGMA journal_mode=WAL");
+          yield* createTables(db);
+        }),
+      );
+      assert.isFalse(yield* fs.exists(`${file}-wal`));
+
+      const cache = makeAntigravityUsageCache();
+      yield* readAntigravityUsage(dir, 0, cache);
+      assert.strictEqual((yield* fs.stat(`${file}-wal`)).size, 0n);
+
+      cache.dirty = false;
+      yield* readAntigravityUsage(dir, 0, cache);
+      assert.isFalse(cache.dirty);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

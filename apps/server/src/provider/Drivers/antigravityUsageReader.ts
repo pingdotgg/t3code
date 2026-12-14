@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Uses node:fs stats (ctime), dirent walks, and direct readonly node:sqlite reads for high-throughput conversation scanning.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:fs stats (ctime), dirent walks, and direct readonly node:sqlite reads for high-throughput conversation scanning.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
@@ -164,6 +164,14 @@ const MODEL_IDS: Record<number, string> = {
 const VARIANT_SUFFIX =
   /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/;
 
+// `-h` is Gemini-only: LiteLLM prices other `-h` ids (e.g. glm-4.7-h) separately.
+const stripVariant = (model: string) =>
+  model.startsWith("gemini-") && model.endsWith("-h")
+    ? model.slice(0, -2)
+    : VARIANT_SUFFIX.test(model)
+      ? model.replace(VARIANT_SUFFIX, "")
+      : undefined;
+
 const aliasRateModel = (model: string) =>
   /^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
     ? "gemini-3.5-flash"
@@ -183,8 +191,10 @@ const aliasRateModel = (model: string) =>
 export const antigravityRateModel = (model: string) => {
   let name = model;
   let alias = aliasRateModel(name);
-  while (alias === undefined && VARIANT_SUFFIX.test(name)) {
-    name = name.replace(VARIANT_SUFFIX, "");
+  while (alias === undefined) {
+    const stripped = stripVariant(name);
+    if (stripped === undefined) break;
+    name = stripped;
     alias = aliasRateModel(name);
   }
   return alias ?? name;
@@ -528,7 +538,7 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
 });
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
-const ANTIGRAVITY_CACHE_VERSION = 1 as const;
+const ANTIGRAVITY_CACHE_VERSION = 2 as const;
 
 type SerializedCandidate = readonly [
   timestampMs: number,
@@ -862,7 +872,8 @@ async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<reado
         let walPart = "-";
         try {
           const wal = await statFile(`${item.path}-wal`);
-          walPart = `${wal.size}:${wal.mtimeMs}:${wal.ctimeMs}`;
+          // Our own read-only open creates an empty WAL; it holds no commits, so match a missing one.
+          if (wal.size > 0) walPart = `${wal.size}:${wal.mtimeMs}:${wal.ctimeMs}`;
         } catch {}
         results[index] = {
           ...item,

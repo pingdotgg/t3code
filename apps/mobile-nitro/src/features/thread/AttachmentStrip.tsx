@@ -26,27 +26,31 @@ const OVERLAY = "rgba(0, 0, 0, 0.55)";
 const BADGE = "rgba(0, 0, 0, 0.7)";
 const ON_OVERLAY = "#ffffff";
 
-const ATTACH_MENU = [
-  { id: "photos", title: msg("Photo Library"), group: "", on: false, systemImage: "photo" },
-  { id: "files", title: msg("Choose Files"), group: "", on: false, systemImage: "folder" },
-];
+const MEDIA_MENU = [
+  { id: "camera", title: msg("Take Photo"), group: "", on: false, systemImage: "camera" },
+  { id: "media", title: msg("Photo Library"), group: "", on: false, systemImage: "photo" },
+] as const;
+const FILES_MENU_ITEM = {
+  id: "files",
+  title: msg("Choose Files"),
+  group: "",
+  on: false,
+  systemImage: "folder",
+} as const;
 
-/** apps/mobile's ComposerAttachmentButton: a plus that opens Photo Library / Choose Files. */
+/** apps/mobile's ComposerAttachmentButton: Take Photo / Photo Library / Choose Files. */
 export function AttachButton(props: {
   readonly size: number;
   readonly enabled: boolean;
-  /** Without server config only photos can be offered, so the plus opens them directly. */
+  /** Without server config only photos can be offered. */
   readonly supportsFiles: boolean;
-  readonly onPick: (source: "media" | "files") => void;
+  readonly onPick: (source: "media" | "camera" | "files") => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const menu = props.enabled && props.supportsFiles;
+  const items = props.supportsFiles ? [...MEDIA_MENU, FILES_MENU_ITEM] : MEDIA_MENU;
   return (
-    <Pressable
-      onPress={() => {
-        if (props.enabled && !props.supportsFiles) props.onPick("media");
-      }}
+    <View
       layout={{
         width: props.size,
         height: props.size,
@@ -55,14 +59,17 @@ export function AttachButton(props: {
       }}
     >
       <Icon name="plus" size={20} color={props.enabled ? theme.foreground : theme.tertiary} />
-      {menu ? (
+      {props.enabled ? (
         <MenuOverlay
           accessibilityTitle={m(msg("Add attachment"))}
-          items={ATTACH_MENU.map((item) => ({ ...item, title: m(item.title) }))}
-          onSelect={(id) => props.onPick(id === "files" ? "files" : "media")}
+          items={items.map((item) => ({ ...item, title: m(item.title) }))}
+          onSelect={(id) => {
+            const item = items.find((candidate) => candidate.id === id);
+            if (item !== undefined) props.onPick(item.id);
+          }}
         />
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 
@@ -123,6 +130,7 @@ function FileTile(props: { readonly name: string }) {
         fontSize={11}
         color={theme.foreground}
         numberOfLines={1}
+        iosRenderer="label"
         layout={{ alignSelf: "stretch" }}
       >
         {props.name}

@@ -186,6 +186,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       if (file.exists()) file.deleteRecursively()
     }
 
+  override fun readCacheFileSync(path: String): String? =
+    runCatching { cacheFile(path).takeIf(File::isFile)?.readText(Charsets.UTF_8) }.getOrNull()
+
   override fun readCacheFileBytes(path: String): Promise<ArrayBuffer> =
     Promise.async {
       val bytes = cacheFile(path).readBytes()
@@ -490,6 +493,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun setWidgetSnapshot(kind: String, json: String, expiryTimestampsMs: DoubleArray) {
     T3AndroidWidgetStore.setWidgetSnapshot(AndroidHost.context, kind, json, expiryTimestampsMs)
   }
+
+  override fun hasInstalledWidget(kind: String): Promise<Boolean> =
+    Promise.async { T3AndroidWidgetStore.hasInstalledWidget(AndroidHost.context, kind) }
 
   override fun areLiveActivitiesEnabled(): Boolean =
     NotificationManagerCompat.from(AndroidHost.context).areNotificationsEnabled()

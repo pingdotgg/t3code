@@ -2,18 +2,23 @@ import { assert, it } from "@effect/vitest";
 import {
   MessageId,
   NodeId,
+  ProviderDriverKind,
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  TurnItemId,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {
+  cancelledTurnItemWork,
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
   pendingStoppedDelegatedTasks,
+  previousTurnInterruptedOnFailure,
   restartContinuationNote,
   stoppedDelegatedTasksNote,
 } from "./RestartBackgroundNote.ts";
@@ -61,6 +66,41 @@ it("keeps the note for the provider thread that lost the work across a provider 
   assert.deepEqual(pending(backOnClaude, [root, onCodex, backOnClaude]), lost);
   const later = run(4, claudeThread);
   assert.deepEqual(pending(later, [root, onCodex, backOnClaude, later]), []);
+});
+
+it("lists each native child once across unfinished restarts, including pre-upgrade runs", () => {
+  const shell = { kind: "shell" as const, id: "resume:codex:child-a", label: "build" };
+  const runs: OrchestrationV2Run[] = [];
+  for (let ordinal = 1; ordinal <= 6; ordinal++) {
+    const children = ["child-a", "child-b", "child-c"].map((resumeId) => {
+      if (ordinal <= 2) {
+        return {
+          kind: "subagent" as const,
+          id: `turn-item:provider:codex:native-item:call_${ordinal}%3A${resumeId}`,
+          label: `Audit (id ${resumeId})`,
+        };
+      }
+      return cancelledTurnItemWork(
+        {
+          type: "subagent",
+          origin: "provider_native",
+          driver: ProviderDriverKind.make("codex"),
+          id: TurnItemId.make(`item:${ordinal}:${resumeId}`),
+          title: "Resume audit",
+        } as OrchestrationV2TurnItem,
+        resumeId,
+      )!;
+    });
+    runs.push(
+      run(ordinal, codexThread, {
+        status: "cancelled",
+        restartContinuationOfRunId: runs.at(-1)?.id,
+        restartCancelledBackgroundWork: ordinal === 6 ? [...children, shell] : children,
+      }),
+    );
+  }
+  const { work } = restartContinuationNote(runs.at(-1)!, runs, [], []);
+  assert.deepEqual(work, [...runs[0]!.restartCancelledBackgroundWork!, shell]);
 });
 
 it("counts a prompted mid-turn or chained continuation as delivering the note", () => {
@@ -180,4 +220,48 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   assert.deepEqual(pending([spawning, racing, run(3, claudeThread, { requestedAt: at(2) })]), []);
   // A fresh-context turn on another provider thread never carried the note.
   assert.deepEqual(pending([spawning, run(3, codexThread, { requestedAt: at(2) })]), [stopped]);
+  // Rolling back the turn that delivered the note must not suppress re-delivery.
+  assert.deepEqual(
+    pending([spawning, run(3, claudeThread, { requestedAt: at(2), status: "rolled_back" })]),
+    [stopped],
+  );
+  // Rolling back the stopped turn itself must not inject a stale note.
+  assert.deepEqual(pending([{ ...spawning, status: "rolled_back" }]), []);
+});
+
+it("tells the next turn only after a failed run whose turn T3 interrupted", () => {
+  const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1000);
+  const started = (ordinal: number, extra: Partial<OrchestrationV2Run> = {}) =>
+    run(ordinal, claudeThread, {
+      startedAt: at(ordinal),
+      completedAt: at(ordinal + 0.5),
+      ...extra,
+    });
+  const turn = (source: OrchestrationV2Run, status: "interrupted" | "failed") => ({
+    runAttemptId: source.activeAttemptId!,
+    ordinal: source.ordinal,
+    status,
+  });
+  const failed = started(1, { status: "failed" });
+  const next = run(2, claudeThread, { status: "starting", startedAt: at(2), completedAt: null });
+  const told = (runs: ReadonlyArray<OrchestrationV2Run>, status: "interrupted" | "failed") =>
+    previousTurnInterruptedOnFailure({
+      run: runs.at(-1)!,
+      runs,
+      providerTurns: runs.filter((source) => source.id === failed.id).map((s) => turn(s, status)),
+    });
+
+  assert.isTrue(told([failed, next], "interrupted"));
+  // The provider failed the turn itself, so nothing was presented as the user's.
+  assert.isFalse(told([failed, next], "failed"));
+  // A user Stop interrupts the run, not fails it.
+  assert.isFalse(
+    previousTurnInterruptedOnFailure({
+      run: next,
+      runs: [started(1, { status: "interrupted" }), next],
+      providerTurns: [turn(failed, "interrupted")],
+    }),
+  );
+  const later = run(3, claudeThread, { status: "starting", startedAt: at(3), completedAt: null });
+  assert.isFalse(told([failed, started(2), later], "interrupted"));
 });

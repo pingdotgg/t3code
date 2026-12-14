@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import { assertCheckoutIdle, busyThreadsInCheckout } from "./sharedCheckoutGuard.ts";
 
@@ -81,6 +82,7 @@ describe("assertCheckoutIdle", () => {
       }>;
     }>;
     readonly failWorktreeLookup?: boolean;
+    readonly taskFolder?: { readonly root: string; readonly projectPath: string };
   }) =>
     Layer.mergeAll(
       NodeServices.layer,
@@ -121,6 +123,14 @@ describe("assertCheckoutIdle", () => {
           ],
         } as never),
       }),
+      Layer.mock(TaskFolders.TaskFolders)({
+        find: (target) =>
+          Effect.succeed(
+            (input.taskFolder && target.startsWith(input.taskFolder.root)
+              ? input.taskFolder
+              : null) as never,
+          ),
+      }),
       Layer.mock(ThreadManagementService.ThreadManagementService)({
         getShellSnapshot: (options) =>
           options?.worktreePath !== undefined && input.failWorktreeLookup
@@ -151,6 +161,31 @@ describe("assertCheckoutIdle", () => {
       );
       expect(error.detail).toContain("'local running'");
     }),
+  );
+
+  it.effect(
+    "refuses a switch in a repository of a running multi-repository thread's task folder",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* assertCheckoutIdle("test", "/tasks/a/shop/api").pipe(
+          Effect.flip,
+          Effect.provide(
+            guardLayer({
+              repositoryRoot: "/tasks/a/shop/api",
+              projects: [
+                {
+                  id: projectId,
+                  workspaceRoot: "/shop",
+                  trackedFolders: [{ path: "/shop/api", name: "api" }],
+                },
+              ],
+              threads: [thread("working on api", { worktreePath: "/tasks/a/shop" })],
+              taskFolder: { root: "/tasks/a", projectPath: "/tasks/a/shop" },
+            }),
+          ),
+        );
+        expect(error.detail).toContain("'working on api'");
+      }),
   );
 
   it.effect("refuses a switch while a nested project or archived thread is working", () =>
