@@ -120,6 +120,7 @@ import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
+import { readHistoryBlock } from "../persistence/HistoryBlocks.ts";
 import * as HistoryNodes from "../persistence/HistoryNodes.ts";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
@@ -2701,6 +2702,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       `(${DEFERRED_WORK_ITEM_TYPES.map((type) => `'${type}'`).join(", ")})`,
     );
 
+    const itemRootNodeId = sql`COALESCE(node.root_node_id, (
+      SELECT g.root_node_id FROM history_nodes n JOIN history_node_groups g USING(block_id)
+      WHERE n.node_id = item.node_id
+    ), item.node_id)`;
+
     // Other node indexes also start with thread_id. Without this hint SQLite reads a thread's live
     // nodes through one of them and fetches every node of the thread to check its status. The
     // query must filter on the same status list as the index of migration 060.
@@ -3975,7 +3981,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   LEFT JOIN orchestration_v2_projection_run_attempts AS attempt
                     ON ${deferWorkEnabled ? 1 : 0} = 1 AND attempt.attempt_id = (
                       SELECT attempt_id FROM orchestration_v2_projection_run_attempts
-                      WHERE run_id = item.run_id AND root_node_id = COALESCE(node.root_node_id, item.node_id)
+                      WHERE run_id = item.run_id AND root_node_id = ${itemRootNodeId}
                       ORDER BY attempt_ordinal DESC LIMIT 1
                     )
                   WHERE item.thread_id = ${threadId}
@@ -4410,7 +4416,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LEFT JOIN orchestration_v2_projection_nodes AS node ON node.node_id = item.node_id
                 LEFT JOIN orchestration_v2_projection_run_attempts AS attempt ON attempt.attempt_id = (
                   SELECT attempt_id FROM orchestration_v2_projection_run_attempts
-                  WHERE run_id = item.run_id AND root_node_id = COALESCE(node.root_node_id, item.node_id)
+                  WHERE run_id = item.run_id AND root_node_id = ${itemRootNodeId}
                   ORDER BY attempt_ordinal DESC LIMIT 1
                 )
                 WHERE NOT (
@@ -5122,6 +5128,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT parent.parent_node_id FROM orchestration_v2_projection_nodes AS parent
               INNER JOIN retained ON parent.node_id = retained.node_id
               WHERE parent.thread_id = ${threadId} AND parent.parent_node_id IS NOT NULL
+              UNION
+              SELECT g.parent_node_id FROM retained
+              CROSS JOIN history_nodes n ON n.node_id = retained.node_id
+              JOIN history_node_groups g USING(block_id)
+              JOIN history_blocks b USING(block_id)
+              WHERE b.thread_id = ${threadId} AND g.parent_node_id IS NOT NULL
             )
             -- Sort IDs before fetching bodies, so large payloads never enter
             -- SQLite's temporary sort. The node read restores this order by key.
@@ -5129,8 +5141,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             FROM retained
             LEFT JOIN orchestration_v2_projection_nodes AS node
               ON node.node_id = retained.node_id AND node.thread_id = ${threadId}
+            LEFT JOIN history_nodes n ON n.node_id = retained.node_id
             WHERE retained.node_id IS NOT NULL
-            ORDER BY COALESCE(node.started_at, ''), retained.node_id ASC
+            ORDER BY COALESCE(node.started_at, n.started_at, ''), retained.node_id ASC
           `).map((row) => row.node_id),
               );
         const cohortProviderThreadIds = cohortJson("providerThreadId");
@@ -5401,8 +5414,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           (window === undefined && matchesNothing(filter?.nodeIds))
             ? Effect.succeed([])
             : window === undefined
-              ? sql<PayloadRow>`
-            SELECT payload_json
+              ? sql<HistoryNodes.NodeRead>`
+            SELECT * FROM (
+            SELECT payload_json, NULL AS block_id, NULL AS row_index,
+              node_id, started_at, parent_node_id, root_node_id, thread_id, run_id
             FROM orchestration_v2_projection_nodes AS node
               ${filter?.archiveWorkOnly ? LIVE_NODES_INDEX : sql``}
             WHERE ${
@@ -5451,19 +5466,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${filter?.nodeIds === undefined ? sql`` : sql`AND node.node_id IN (SELECT value FROM json_each(${encodeIdList(filter.nodeIds)}))`}
               ${filter?.archiveWorkOnly ? sql`AND node.status IN ('pending', 'starting', 'running', 'waiting')` : sql``}
               ${filter?.nodeRunId === undefined || filter.omitSettledLeafNodes === true ? sql`` : sql`AND node.run_id = ${filter.nodeRunId}`}
-            ORDER BY COALESCE(node.started_at, ''), node.node_id ASC
-              `
-              : sql<PayloadRow & { readonly position: number }>`
+            ${
+              filter?.archiveWorkOnly
+                ? sql``
+                : sql`
+              UNION ALL
+              SELECT ${HistoryNodes.nodeReadColumns(sql)}
+              FROM ${
+                filter?.nodeIds === undefined
+                  ? sql`history_blocks b CROSS JOIN history_nodes n USING(block_id)`
+                  : sql`history_nodes n CROSS JOIN history_blocks b USING(block_id)`
+              }
+              LEFT JOIN history_node_groups g USING(block_id)
+              WHERE b.thread_id = ${threadId} AND b.family = 'nodes'
+                ${filter?.nodeIds === undefined ? sql`` : sql`AND n.node_id IN (SELECT value FROM json_each(${encodeIdList(filter.nodeIds)}))`}
+                ${filter?.nodeRunId === undefined ? sql`` : sql`AND b.run_id = ${filter.nodeRunId}`}
+                ${
+                  filter?.omitSettledLeafNodes
+                    ? sql`AND b.run_id IN (
+                  SELECT run_id FROM orchestration_v2_projection_runs
+                  WHERE thread_id = ${threadId}
+                    AND status IN ('preparing','queued','starting','running','waiting')
+                )`
+                    : inRecentRuns("b.run_id")
+                }
+            `
+            }
+            ) ORDER BY COALESCE(started_at, ''), node_id ASC
+              `.pipe(Effect.flatMap((rows) => HistoryNodes.resolveNodeReads(sql, rows)))
+              : sql<HistoryNodes.NodeRead & { readonly position: number }>`
             -- Keep retained IDs outermost so SQLite looks up each node by its
             -- primary key instead of scanning every historical node in the thread.
-            SELECT node.payload_json, retained.key AS position
+            SELECT node.payload_json, retained.key AS position, n.block_id, n.row_index,
+              n.node_id, n.started_at, g.parent_node_id, g.root_node_id, b.thread_id, b.run_id
             FROM json_each(${cohortNodeIds}) AS retained
-            CROSS JOIN orchestration_v2_projection_nodes AS node
-              ON node.node_id = retained.value
-            WHERE node.thread_id = ${threadId}
+            LEFT JOIN orchestration_v2_projection_nodes AS node ON node.node_id = retained.value
+            LEFT JOIN history_nodes n ON n.node_id = retained.value
+            LEFT JOIN history_node_groups g USING(block_id)
+            LEFT JOIN history_blocks b USING(block_id)
+            WHERE node.thread_id = ${threadId} OR b.thread_id = ${threadId}
+              OR (n.block_id IS NOT NULL AND b.block_id IS NULL)
           `.pipe(
-                  Effect.map((rows) =>
-                    rows.toSorted((left, right) => left.position - right.position),
+                  Effect.flatMap((rows) =>
+                    HistoryNodes.resolveNodeReads(
+                      sql,
+                      rows.toSorted((left, right) => left.position - right.position),
+                    ),
                   ),
                 ),
           (fields !== undefined && !fields.includes("subagents")) ||
@@ -6945,6 +6993,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             afterRowId = rows[rows.length - 1]!.row_id;
             yield* Effect.yieldNow;
           }
+        }
+        let after = 0;
+        for (;;) {
+          const blocks = yield* sql<{ block_id: number }>`
+            SELECT block_id FROM history_blocks WHERE family = 'nodes'
+              AND block_id > ${after} ORDER BY block_id LIMIT ${pageSize}
+          `;
+          for (const { block_id } of blocks) {
+            const block = yield* readHistoryBlock(sql, "nodes", block_id);
+            yield* HistoryNodes.verifyHistoryNodes(sql, block);
+            for (const row of block.rows) {
+              if (
+                typeof row[13] !== "string" ||
+                !(yield* Effect.isSuccess(decodeNodePayload(row[13])))
+              ) {
+                unreadable.add(ThreadId.make(block.threadId));
+                break;
+              }
+            }
+            after = block_id;
+          }
+          if (blocks.length < pageSize) break;
         }
         const pending = [
           ...unreadable,
@@ -8955,7 +9025,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? sql`LEFT JOIN orchestration_v2_projection_nodes AS node ON node.node_id = item.node_id
         LEFT JOIN orchestration_v2_projection_run_attempts AS attempt ON attempt.attempt_id = (
           SELECT attempt_id FROM orchestration_v2_projection_run_attempts
-          WHERE run_id = item.run_id AND root_node_id = COALESCE(node.root_node_id, item.node_id)
+          WHERE run_id = item.run_id AND root_node_id = ${itemRootNodeId}
           ORDER BY attempt_ordinal DESC LIMIT 1
         )`
             : sql``
@@ -9224,7 +9294,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? sql`LEFT JOIN orchestration_v2_projection_nodes AS node ON node.node_id = item.node_id
         LEFT JOIN orchestration_v2_projection_run_attempts AS attempt ON attempt.attempt_id = (
           SELECT attempt_id FROM orchestration_v2_projection_run_attempts
-          WHERE run_id = item.run_id AND root_node_id = COALESCE(node.root_node_id, item.node_id)
+          WHERE run_id = item.run_id AND root_node_id = ${itemRootNodeId}
           ORDER BY attempt_ordinal DESC LIMIT 1
         )`
             : sql``
