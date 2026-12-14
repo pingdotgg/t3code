@@ -35,7 +35,9 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
-const ROOT_CHECKPOINT_SCOPE_NAME = "root";
+/** One scope per folder: worktrees share their repository's refs, so a thread that moves must
+ * neither find the old folder's snapshots nor restore them into the new one. */
+export const rootRunCheckpointScopeName = (cwd: string) => `root:${cwd}`;
 // The provider turn waits on the baseline, so a workspace too slow for this starts without one.
 // It bounds a copy and the snapshot each; waiting on the lock lets a capture finish the same ref.
 const BASELINE_CAPTURE_BUDGET = "5 seconds";
@@ -323,7 +325,7 @@ const makeRootRunScope = Effect.fn("CheckpointService.makeRootRunScope")(functio
 }) {
   const scopeId = yield* input.idAllocator.allocate.checkpointScope({
     threadId: input.threadId,
-    name: ROOT_CHECKPOINT_SCOPE_NAME,
+    name: rootRunCheckpointScopeName(input.cwd),
   });
   return {
     id: scopeId,

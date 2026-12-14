@@ -7995,7 +7995,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 OR provider_thread_id IN (SELECT provider_thread_id FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId}))`,
               sql<{ readonly ordinal: number }>`SELECT ordinal_within_scope AS ordinal
             FROM orchestration_v2_projection_checkpoints
-            WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}
+            WHERE thread_id = ${threadId}
+              -- The thread's start lives in the root scope of the folder it started in.
+              AND (scope_id = ${target.scopeId} OR (ordinal_within_scope = 0 AND scope_id IN (
+                SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes
+                WHERE thread_id = ${threadId} AND kind = 'root_run')))
               AND ${preservedCheckpoint}
               ${
                 options?.preservedCheckpoints === "baselines"
@@ -8157,7 +8161,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND attempt.thread_id = ${threadId}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoints
             WHERE thread_id = ${threadId} AND status = 'ready'
-              AND ((scope_id = ${scope.id} AND app_run_ordinal > ${targetOrdinal})
+              -- A thread that moved folders has a root scope per folder; later turns are in any.
+              AND ((app_run_ordinal > ${targetOrdinal} AND (scope_id = ${scope.id} OR scope_id IN (
+                  SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes
+                  WHERE thread_id = ${threadId} AND kind = 'root_run')))
                 -- Repository checkpoints carry no app run ordinal; theirs is the run's ordinal.
                 OR (ordinal_within_scope > ${targetOrdinal} AND scope_id IN (
                   SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes

@@ -29,6 +29,7 @@ import type {
   OrchestratorV2ScenarioStep,
 } from "../OrchestratorScenario.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { rootRunCheckpointScopeName } from "../../CheckpointService.ts";
 import type { RuntimePolicyV2Override } from "../../RuntimePolicy.ts";
 
 export const SIMPLE_PROMPT = "Respond with the following text: fixture simple ok";
@@ -261,7 +262,6 @@ export type OrchestratorFixtureInputStep =
     }
   | {
       readonly type: "rollback";
-      readonly checkpointScopeSuffix: string;
       readonly checkpointSuffix: string;
     }
   | {
@@ -481,6 +481,8 @@ export function materializeFixtureInput(input: {
   readonly fixtureInput: OrchestratorFixtureInput;
   readonly driver: ProviderDriverKind;
   readonly modelSelection: ModelSelection;
+  /** The folder the thread runs in; rollback steps name the checkpoint scope it captures into. */
+  readonly workspace?: string;
 }): Effect.Effect<
   MaterializedOrchestratorFixtureInput,
   IdAllocator.IdAllocatorV2Error,
@@ -936,9 +938,12 @@ export function materializeFixtureInput(input: {
           break;
         case "rollback":
           {
+            if (input.workspace === undefined) {
+              return yield* Effect.die(new Error("A rollback fixture needs its workspace."));
+            }
             const scopeId = yield* idAllocator.allocate.checkpointScope({
               threadId: ids.threadId,
-              name: step.checkpointScopeSuffix,
+              name: rootRunCheckpointScopeName(input.workspace),
             });
             pushDispatch({
               type: "checkpoint.rollback",

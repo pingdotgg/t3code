@@ -643,7 +643,7 @@ it.effect("a turn after the thread moves to another worktree lists only its own 
       });
     });
 
-    yield* runTurn(1, worktreeA, "turn-1.txt");
+    const first = yield* runTurn(1, worktreeA, "turn-1.txt");
     // The thread moves to worktree B, which is on another branch of the same repository.
     const second = yield* runTurn(2, worktreeB, "turn-2.txt");
 
@@ -651,6 +651,8 @@ it.effect("a turn after the thread moves to another worktree lists only its own 
       second.files.map((file) => file.path),
       ["turn-2.txt"],
     );
+    // Restore safety compares a checkpoint's scope folder with the thread's: turn 1's stays A.
+    assert.notStrictEqual(first.scopeId, second.scopeId);
   }).pipe(
     Effect.scoped,
     Effect.provide(

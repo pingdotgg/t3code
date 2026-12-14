@@ -404,7 +404,15 @@ export const make = Effect.gen(function* () {
 
       const firstScope =
         input.fromTurnCount === 0
-          ? projection.checkpointScopes.find((scope) => scope.kind === "root_run")
+          ? // A thread that moved folders has a root scope per folder; it started in one of them.
+            (projection.checkpointScopes.find(
+              (scope) =>
+                scope.kind === "root_run" &&
+                projection.checkpoints.some(
+                  (checkpoint) =>
+                    checkpoint.scopeId === scope.id && checkpoint.ordinalWithinScope === 0,
+                ),
+            ) ?? projection.checkpointScopes.find((scope) => scope.kind === "root_run"))
           : undefined;
       const fromCheckpointRef =
         input.fromTurnCount === 0
