@@ -1,8 +1,6 @@
-/* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
-import { turnItemOutputImages } from "@t3tools/client-runtime/work-log/item-detail";
 import type {
   AssetResource,
   ChatAttachment,
@@ -13,8 +11,7 @@ import type {
 } from "@t3tools/contracts";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import { htmlRenderFromToolItem, previewRecordingIdFromToolItem } from "@t3tools/shared/toolOutput";
+import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 
@@ -134,36 +131,9 @@ function fromTool(item: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" 
       },
     ];
   }
-  const recording = previewRecordingIdFromToolItem(item);
-  if (recording) {
-    return [
-      {
-        key: `file:${recording}`,
-        kind: "video",
-        title: "Browser recording",
-        drawn: false,
-        file: {
-          resource: { _tag: "attachment", attachmentId: recording },
-          name: "Browser recording.mp4",
-          mimeType: "video/mp4",
-          sizeBytes: null,
-        },
-      },
-    ];
-  }
-  const browser = resolveT3McpToolId(item.toolName)?.startsWith("preview_") === true;
-  return turnItemOutputImages(item).map((resource) => ({
-    key: `tool:${resource.itemId}:${resource.index}`,
-    kind: "picture",
-    title: browser ? "Browser picture" : "Picture from a tool",
-    drawn: false,
-    file: {
-      resource,
-      name: `${browser ? "Browser picture" : "Picture from a tool"}.png`,
-      mimeType: "image/png",
-      sizeBytes: null,
-    },
-  }));
+  // The browser is never sent a tool's output, so a recording or a browser picture is missing
+  // here until a server lists them.
+  return [];
 }
 
 function find(item: OrchestrationV2TurnItem, root: string): Array<Found> {
