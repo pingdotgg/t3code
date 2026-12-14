@@ -23576,5 +23576,7 @@
     "Sur cette machine, mettez T3 Code à jour manuellement vers la version ",
     ["version"],
     "."
-  ]
+  ],
+  "94f50e8b010fc2a3": ["Rechercher des ", ["scope"], "s"],
+  "8339fc19b56baaaa": ["Rechercher des ", ["scope"], "s…"]
 }

@@ -23468,5 +23468,7 @@
     "Actualiza T3 Code a la versión ",
     ["version"],
     " manualmente en este equipo."
-  ]
+  ],
+  "94f50e8b010fc2a3": ["Buscar ", ["scope"], "s"],
+  "8339fc19b56baaaa": ["Buscar ", ["scope"], "s…"]
 }

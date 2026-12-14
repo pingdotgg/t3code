@@ -78,6 +78,14 @@ export interface LinearTemplate extends Omit<Template, "templateData"> {
 }
 
 type LinearTeamDetail = T3Team.Result["teams"]["nodes"][number];
+
+/** What a caller filters teams by; a `or` over the two fields a picker searches. */
+export interface LinearTeamsSearchFilter {
+  readonly or: ReadonlyArray<{
+    readonly name?: { readonly containsIgnoreCase: string } | undefined;
+    readonly key?: { readonly containsIgnoreCase: string } | undefined;
+  }>;
+}
 type LinearIssueDetail = Omit<NonNullable<T3Issue.Result["issue"]>, "allLabels">;
 
 /** The team with the workspace-wide labels that any of its issues may also carry. */
@@ -105,6 +113,20 @@ export class LinearApi extends Context.Service<
           readonly name: string;
         }>;
       },
+      IssueTrackerError
+    >;
+    /**
+     * The workspace's teams matching a filter, across the whole workspace, for pickers that
+     * filter server-side. Takes the token so it can vet a new one.
+     */
+    readonly searchTeams: (
+      input: {
+        readonly first: number;
+        readonly filter: LinearTeamsSearchFilter;
+      },
+      token?: string,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly id: string; readonly key: string; readonly name: string }>,
       IssueTrackerError
     >;
     readonly listIssues: (input: {
@@ -294,6 +316,11 @@ export const make = Effect.gen(function* () {
       ? Effect.void
       : Effect.fail(fail(operation, "failed", "Linear did not apply the change."));
 
+  const searchTeams: LinearApi["Service"]["searchTeams"] = (input, token) =>
+    call("searchTeams", (linear) => linear.T3TeamsSearch(input), token).pipe(
+      Effect.map((data) => data.teams.nodes),
+    );
+
   const viewer: LinearApi["Service"]["viewer"] = (token) =>
     call("viewer", (linear) => linear.T3Viewer(), token).pipe(
       Effect.map((data) => ({
@@ -426,6 +453,7 @@ export const make = Effect.gen(function* () {
 
   return LinearApi.of({
     viewer,
+    searchTeams,
     listIssues,
     getIssue,
     getComments,

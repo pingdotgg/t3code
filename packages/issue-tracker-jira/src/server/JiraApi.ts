@@ -10,7 +10,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { type IssueCommentAudience, IssueTrackerKind } from "@t3tools/contracts";
+import {
+  type IssueCommentAudience,
+  IssueTrackerKind,
+  MAX_ISSUE_TRACKER_SCOPE_SEARCH_RESULTS,
+} from "@t3tools/contracts";
 import {
   IssueTrackerError,
   type IssueTrackerCredential,
@@ -179,6 +183,14 @@ export class JiraApi extends Context.Service<
     ) => Effect.Effect<JiraUser, IssueTrackerError>;
     readonly projects: (
       credential?: IssueTrackerCredential,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly key: string; readonly name: string }>,
+      IssueTrackerError
+    >;
+    /** Searches every project on the site by name or key, for pickers over the whole set. */
+    readonly searchProjects: (
+      credential: IssueTrackerCredential,
+      query: string,
     ) => Effect.Effect<
       ReadonlyArray<{ readonly key: string; readonly name: string }>,
       IssueTrackerError
@@ -360,6 +372,22 @@ export const make = Effect.gen(function* () {
     }
     return { items, truncated: true };
   });
+
+  const searchProjects: JiraApi["Service"]["searchProjects"] = (credential, query) =>
+    paged((startAt) =>
+      send(
+        "searchProjects",
+        Schema.Struct({
+          values: Schema.Array(Schema.Struct({ key: Schema.String, name: Schema.String })),
+        }),
+        {
+          method: "GET",
+          path: "/rest/api/3/project/search",
+          query: { startAt, maxResults: PAGE, orderBy: "name", query },
+          credential,
+        },
+      ).pipe(Effect.map((page) => page.values)),
+    ).pipe(Effect.map((page) => page.items.slice(0, MAX_ISSUE_TRACKER_SCOPE_SEARCH_RESULTS)));
 
   const myself: JiraApi["Service"]["myself"] = (credential) =>
     send("myself", User, { method: "GET", path: "/rest/api/3/myself", credential });
@@ -550,6 +578,7 @@ export const make = Effect.gen(function* () {
     origin: storedSite("origin").pipe(Effect.map((site) => site.origin)),
     myself,
     projects,
+    searchProjects,
     search,
     getIssue,
     getComments,

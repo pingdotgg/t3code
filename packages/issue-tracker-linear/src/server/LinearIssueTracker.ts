@@ -18,6 +18,7 @@ import {
   type IssueTemplate,
   type IssueViewerPermissions,
   type StandaloneIssueTrackerDescriptor,
+  MAX_ISSUE_TRACKER_SCOPE_SEARCH_RESULTS,
 } from "@t3tools/contracts";
 import {
   IssueTrackerError,
@@ -426,6 +427,23 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
             scopes: data.teams.map((team) => ({ key: team.key, name: team.name })),
           })),
         ),
+
+      // Asks Linear over the whole workspace, so a team beyond the probed page is still found.
+      searchScopes: (credential, query) =>
+        linear
+          .searchTeams(
+            {
+              first: MAX_ISSUE_TRACKER_SCOPE_SEARCH_RESULTS,
+              filter: {
+                or: [
+                  { name: { containsIgnoreCase: query } },
+                  { key: { containsIgnoreCase: query } },
+                ],
+              },
+            },
+            credential.token,
+          )
+          .pipe(Effect.map((teams) => teams.map((team) => ({ key: team.key, name: team.name })))),
 
       // The id, not the display name: it is what the involvement filters compare against.
       getViewer: () => linear.viewer().pipe(Effect.map((data) => toActor(data.viewer).login)),

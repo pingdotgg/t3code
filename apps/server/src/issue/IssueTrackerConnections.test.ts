@@ -145,4 +145,91 @@ describe("IssueTrackerConnections", () => {
       expect(secrets.size).toBe(1);
     }).pipe(Effect.provide(layer));
   });
+
+  const layerFor = (tracker: StandaloneIssueTrackerApi, secrets: Map<string, string>) => {
+    let random = 1000;
+    return IssueTrackerConnections.layer.pipe(
+      Layer.provideMerge(IssueTrackerBindings.layer),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          Layer.succeed(
+            IssueTrackerRegistry.IssueTrackerRegistry,
+            IssueTrackerRegistry.fromTrackers([tracker]),
+          ),
+          Layer.mock(ServerSecretStore.ServerSecretStore)({
+            get: (name) =>
+              Effect.succeed(
+                Option.map(Option.fromNullishOr(secrets.get(name)), (value) =>
+                  new TextEncoder().encode(value),
+                ),
+              ),
+            set: (name, value) =>
+              Effect.sync(() => void secrets.set(name, new TextDecoder().decode(value))),
+            remove: (name) => Effect.sync(() => void secrets.delete(name)),
+          }),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size).fill(++random)),
+          ),
+        ),
+      ),
+    );
+  };
+
+  const descriptor = {
+    tracker: LINEAR,
+    host: "linear.app",
+    credential: { label: "API key", helpUrl: null },
+  };
+
+  it.effect("falls back to filtering the probed scopes when the tracker has no search", () => {
+    const secrets = new Map<string, string>();
+    const tracker = {
+      kind: LINEAR,
+      standalone: descriptor,
+      probeCredential: () =>
+        Effect.succeed({
+          account: "me",
+          scopes: [
+            { key: "ENG", name: "Engineering" },
+            { key: "OPS", name: "Operations" },
+            { key: "DESIGN", name: "Design" },
+          ],
+        }),
+    } as unknown as StandaloneIssueTrackerApi;
+    return Effect.gen(function* () {
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      yield* connections.connect({ tracker: LINEAR, token: "work" });
+      expect(yield* connections.searchScopes({ tracker: LINEAR, query: "eng" })).toEqual([
+        { key: "ENG", name: "Engineering" },
+      ]);
+      expect(yield* connections.searchScopes({ tracker: LINEAR, query: "OPERATIONS" })).toEqual([
+        { key: "OPS", name: "Operations" },
+      ]);
+      expect(yield* connections.searchScopes({ tracker: LINEAR, query: "zzz" })).toEqual([]);
+    }).pipe(Effect.provide(layerFor(tracker, secrets)));
+  });
+
+  it.effect("passes the whole query to a tracker that searches itself", () => {
+    const secrets = new Map<string, string>();
+    const queries: string[] = [];
+    const tracker = {
+      kind: LINEAR,
+      standalone: descriptor,
+      probeCredential: () => Effect.succeed({ account: "me", scopes: [] }),
+      searchScopes: (_credential: unknown, query: string) => {
+        queries.push(query);
+        return Effect.succeed([{ key: "GCP", name: "Google Cloud Platform HCP" }]);
+      },
+    } as unknown as StandaloneIssueTrackerApi;
+    return Effect.gen(function* () {
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      yield* connections.connect({ tracker: LINEAR, token: "work" });
+      expect(yield* connections.searchScopes({ tracker: LINEAR, query: "google cloud" })).toEqual([
+        { key: "GCP", name: "Google Cloud Platform HCP" },
+      ]);
+      expect(queries).toEqual(["google cloud"]);
+    }).pipe(Effect.provide(layerFor(tracker, secrets)));
+  });
 });
