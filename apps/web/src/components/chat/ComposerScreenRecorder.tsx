@@ -66,7 +66,11 @@ interface RecordingRun {
   readonly draftKey: string;
   active: ActiveScreenRecording | null;
   /** Present only when this recording started the dictation; `owner` says whether it still owns it. */
-  dictation: { readonly bound: BoundDictation; readonly owner: RecordingDictation } | null;
+  dictation: {
+    readonly bound: BoundDictation;
+    readonly owner: RecordingDictation;
+    readonly start: AbortController;
+  } | null;
   transcription: AbortController | null;
   /** The destination, consent grant and options at the start; buffered audio never follows a later choice. */
   readonly systemTranscript: {
@@ -88,9 +92,8 @@ export interface ComposerScreenRecorderProps {
     readonly available: boolean;
     /** False while a dictation runs; a failed one counts as idle. The recorder leaves running dictation alone. */
     readonly idle: boolean;
-    readonly start: () => Promise<void>;
-    /** Invalidates a start that is still preparing, such as a model status refresh. */
-    readonly cancelStart: () => void;
+    /** Aborting `signal` cancels only this start, so a dictation the user starts meanwhile is unaffected. */
+    readonly start: (options: { readonly signal: AbortSignal }) => Promise<void>;
     /** Keeps control of this draft's recording even if the editor moves to another draft. */
     readonly bindRecording: () => BoundDictation;
   };
@@ -218,8 +221,8 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
     run.dictation = null;
     if (dictation) {
       const action = recordingDictationAction(dictation.owner);
-      // A start still preparing would open the microphone later, so it is invalidated.
-      if (action === "cancel-start") props.dictation.cancelStart();
+      // A start still preparing would open the microphone later, so it is cancelled.
+      if (action === "cancel-start") dictation.start.abort();
       else if (action === "end-session") dictation.bound.cancel();
     }
     if (runRef.current === run) runRef.current = null;
@@ -398,7 +401,7 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
     run.dictation = null;
     // A dictation that has not started recording holds no words, so its start is cancelled instead.
     const action = dictation ? recordingDictationAction(dictation.owner) : "none";
-    if (action === "cancel-start") props.dictation.cancelStart();
+    if (action === "cancel-start") dictation?.start.abort();
     const dictationStopped = action === "end-session" && dictation ? dictation.bound.stop() : null;
     const abort = new AbortController();
     run.transcription = abort;
@@ -495,9 +498,10 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
         // Read at this moment: the user may have started dictation while capture was starting.
         if (microphone && props.dictation.available && dictationIdleRef.current) {
           const owner = createRecordingDictation();
-          run.dictation = { bound: props.dictation.bindRecording(), owner };
+          const start = new AbortController();
+          run.dictation = { bound: props.dictation.bindRecording(), owner, start };
           void props.dictation
-            .start()
+            .start({ signal: start.signal })
             .catch(() => undefined)
             .then(() => {
               owner.settled = true;

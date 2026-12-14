@@ -4477,7 +4477,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             // Like the voice controller, a failed dictation counts as idle: its Retry is a new start.
             idle: speechInput.state.phase === "idle" || speechInput.state.phase === "error",
             start: speechInput.start,
-            cancelStart: speechInput.cancel,
             bindRecording: speechInput.bindRecording,
           }}
           onAttach={(files) => stageComposerAttachments(files, { focus: false })}
