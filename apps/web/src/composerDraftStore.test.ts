@@ -599,9 +599,9 @@ describe("composerDraftStore context persistence", () => {
       expect(saved.state.draftsByThreadKey[scopedThreadKey(betaRef)]?.prompt).toBe("beta draft");
       expect(saved.state.draftsByThreadKey[scopedThreadKey(alphaRef)]?.prompt).toBe("alpha draft");
 
-      const readBeta = () =>
-        JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string).state
-          .draftsByThreadKey[scopedThreadKey(betaRef)];
+      const readSaved = () =>
+        JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string).state;
+      const readBeta = () => readSaved().draftsByThreadKey[scopedThreadKey(betaRef)];
       const store = thisTab.useComposerDraftStore.getState();
       store.setRuntimeMode(betaRef, "auto-accept-edits");
       await vi.advanceTimersByTimeAsync(300);
@@ -628,6 +628,22 @@ describe("composerDraftStore context persistence", () => {
         runtimeMode: "approval-required",
         interactionMode: "plan",
       });
+
+      // Discarding a session removes the draft even if this tab only had a permission override.
+      const draftId = DraftId.make("discarded-session");
+      const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("project"));
+      store.setProjectDraftThreadId(projectRef, draftId);
+      store.setRuntimeMode(draftId, "approval-required");
+      await vi.advanceTimersByTimeAsync(300);
+      vi.resetModules();
+      const reopened = await import("./composerDraftStore");
+      reopened.useComposerDraftStore.getState().setPrompt(draftId, "new text");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(readSaved().draftsByThreadKey[draftId]?.prompt).toBe("new text");
+      store.clearDraftThread(draftId);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(readSaved().draftThreadsByThreadKey[draftId]).toBeUndefined();
+      expect(readSaved().draftsByThreadKey[draftId]).toBeUndefined();
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

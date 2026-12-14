@@ -173,6 +173,7 @@ function mergeDraftRecord<V>(
   local: Readonly<Record<string, V>>,
   baseline: Readonly<Record<string, V>>,
   mergeChanged?: (
+    key: string,
     value: V | undefined,
     previous: V | undefined,
     stored: V | undefined,
@@ -183,7 +184,7 @@ function mergeDraftRecord<V>(
     if (Equal.equals(local[key], baseline[key])) continue;
     const value =
       mergeChanged && !Equal.equals(baseline[key], stored?.[key])
-        ? mergeChanged(local[key], baseline[key], stored?.[key])
+        ? mergeChanged(key, local[key], baseline[key], stored?.[key])
         : local[key];
     if (value === undefined) delete merged[key];
     else merged[key] = value;
@@ -238,7 +239,17 @@ function mergeComposerDraftStates(
       stored.draftsByThreadKey,
       local.draftsByThreadKey,
       baseline.draftsByThreadKey,
-      mergeChangedThreadDraft,
+      (key, draft, previous, saved) => {
+        // Resetting the last override also drops the composer record, but keeps the session.
+        if (
+          !draft &&
+          baseline.draftThreadsByThreadKey[key] &&
+          !local.draftThreadsByThreadKey[key]
+        ) {
+          return undefined;
+        }
+        return mergeChangedThreadDraft(draft, previous, saved);
+      },
     ),
     draftThreadsByThreadKey: mergeDraftRecord(
       stored.draftThreadsByThreadKey,
