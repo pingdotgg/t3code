@@ -345,7 +345,11 @@ export function WorkspaceBrowserPreview(props: {
   // Servers that report the file's revision let an unchanged page stay loaded; older ones only
   // offer the workspace mutation, which changes after every command.
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const latestRevision = fileRevision ?? assetRevision;
+  // A manual HTML refresh must also reload dependent files even when the HTML is unchanged.
+  const latestRevision =
+    pdf || fileRevision === undefined
+      ? (fileRevision ?? assetRevision)
+      : withRefreshRevision(fileRevision, props.refreshRevision ?? 0);
   // The HTML frame keeps the URL it loaded, so it moves only once a re-minted URL has arrived.
   const [frame, setFrame] = useState<HtmlPreviewFrame | null>(null);
   const [endingGrant, setEndingGrant] = useState<string | null>(null);
