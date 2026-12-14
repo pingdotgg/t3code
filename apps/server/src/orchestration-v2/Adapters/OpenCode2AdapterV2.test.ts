@@ -4496,6 +4496,20 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     "restores approvals and questions from %s after slow recovery",
     (source) =>
       Effect.gen(function* () {
+        const form = {
+          ...colorForm,
+          fields: [
+            ...colorForm.fields,
+            {
+              key: "pair",
+              type: "multiselect",
+              required: true,
+              minItems: 2,
+              options: ["red", "blue", "green"].map((value) => ({ value, label: value })),
+            },
+          ],
+        };
+        const answers = { q0: "Red", pair: ["red", "blue"] };
         const gate = makeProviderReplayGate(["late-permission"]);
         let holdReads = false;
         const reading = yield* Deferred.make<void>();
@@ -4508,12 +4522,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             ...reconnected({ [SESSION]: { type: "running" } }),
             ...openRequests(
               source === "lists" ? [shellAsk.data] : [],
-              source === "lists" ? [colorForm] : [],
+              source === "lists" ? [form] : [],
             ),
             ...(source === "stream"
               ? [
                   event("permission.asked", shellAsk.data, "late-permission"),
-                  event("form.created", { form: colorForm }),
+                  event("form.created", { form }),
                 ]
               : []),
             out("permission.reply", {
@@ -4524,8 +4538,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             reply("permission.reply", null),
             out("session.form.reply", {
               sessionID: SESSION,
-              formID: colorForm.id,
-              answer: { q0: "Red" },
+              formID: form.id,
+              answer: answers,
             }),
             reply("session.form.reply", null),
             event("session.execution.succeeded", { sessionID: SESSION }),
@@ -4540,9 +4554,18 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           },
         );
         const ended = yield* Deferred.make<string>();
+        let userInputItem:
+          | Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>
+          | undefined;
         yield* runtime.events.pipe(
           Stream.runForEach((event) =>
             Effect.gen(function* () {
+              if (
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "user_input_request"
+              ) {
+                userInputItem = event.turnItem;
+              }
               if (
                 event.type === "runtime_request.updated" &&
                 event.runtimeRequest.status === "pending"
@@ -4572,9 +4595,14 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         });
         yield* runtime.respondToRuntimeRequest({
           requestId: yield* Queue.take(requests),
-          answers: { q0: "Red" },
+          answers,
         });
         assert.equal(yield* Deferred.await(ended), "completed");
+        assert.deepInclude(userInputItem?.questions[1], {
+          id: "pair",
+          required: true,
+          minSelections: 2,
+        });
       }),
   );
 
