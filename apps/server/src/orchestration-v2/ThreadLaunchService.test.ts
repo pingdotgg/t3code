@@ -5020,21 +5020,19 @@ it.effect(
 
 it.effect("stops an in-flight branch rename when tracked setup is cancelled", () =>
   Effect.gen(function* () {
-    const setupEntered = yield* Deferred.make<void>();
-    const branchNameStarted = yield* Deferred.make<void>();
+    const setupPhase = yield* Deferred.make<void>();
     const allowBranchName = yield* Deferred.make<void>();
-    const branchNameInterrupted = yield* Deferred.make<void>();
-    const renameAttempted = yield* Deferred.make<void>();
+    const branchNameExit = yield* Deferred.make<Exit.Exit<unknown, unknown>>();
     const harness = makeHarness({
-      renameBranch: (input) =>
-        Deferred.succeed(renameAttempted, undefined).pipe(Effect.as({ branch: input.newBranch })),
-      runSetup: () => Deferred.succeed(setupEntered, undefined).pipe(Effect.andThen(Effect.never)),
       generateBranchName: () =>
-        Deferred.succeed(branchNameStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(allowBranchName)),
+        Deferred.await(allowBranchName).pipe(
           Effect.as({ branch: "generated-branch" }),
-          Effect.onInterrupt(() => Deferred.succeed(branchNameInterrupted, undefined)),
+          Effect.onExit((exit) => Deferred.succeed(branchNameExit, exit)),
         ),
+      dispatch: (command, dispatch) =>
+        command.type === "prepared-run.progress" && command.phase === "setup"
+          ? dispatch(command).pipe(Effect.tap(() => Deferred.succeed(setupPhase, undefined)))
+          : dispatch(command),
     });
     yield* Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -5048,16 +5046,12 @@ it.effect("stops an in-flight branch rename when tracked setup is cancelled", ()
           workspace: { type: "worktree", baseRef: "main" },
         }),
       );
-      yield* Deferred.await(setupEntered);
-      yield* Deferred.await(branchNameStarted);
+      yield* Deferred.await(setupPhase);
       assert.isTrue(yield* tracker.cancel(launched.threadId));
       yield* Deferred.succeed(allowBranchName, undefined);
-      yield* Effect.raceFirst(
-        Deferred.await(branchNameInterrupted),
-        Deferred.await(renameAttempted),
-      );
+      const nameExit = yield* Deferred.await(branchNameExit);
       assert.isTrue(
-        yield* Deferred.isDone(branchNameInterrupted),
+        Exit.isFailure(nameExit) && Cause.hasInterruptsOnly(nameExit.cause),
         "the cancelled setup's branch rename kept running",
       );
       assert.equal(harness.renameBranch.mock.calls.length, 0);
@@ -5070,55 +5064,102 @@ it.effect("stops an in-flight branch rename when tracked setup is cancelled", ()
   }),
 );
 
-it.effect("starts the agent of a new worktree thread only after its branch is renamed", () =>
+it.effect("deletes the renamed branch when tracked setup is cancelled while Git renames it", () =>
   Effect.gen(function* () {
-    const branchNameStarted = yield* Deferred.make<void>();
-    const allowBranchName = yield* Deferred.make<void>();
-    const releasedAtRename = yield* Deferred.make<boolean>();
-    let releaseEffects: Effect.Effect<ReadonlyArray<unknown>> = Effect.succeed([]);
+    const renameEntered = yield* Deferred.make<void>();
+    const allowRename = yield* Deferred.make<void>();
     const harness = makeHarness({
-      generateBranchName: () =>
-        Deferred.succeed(branchNameStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(allowBranchName)),
-          Effect.as({ branch: "generated-branch" }),
-        ),
       renameBranch: (input) =>
-        Effect.suspend(() => releaseEffects).pipe(
-          Effect.flatMap((effects) => Deferred.succeed(releasedAtRename, effects.length > 0)),
+        Deferred.succeed(renameEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(allowRename)),
           Effect.as({ branch: input.newBranch }),
         ),
     });
     yield* Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
       const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const input = launchInput({
-        command: "launch:release-after-rename",
-        thread: "thread:release-after-rename",
-        message: "Start",
-        workspace: { type: "worktree", baseRef: "main" },
-      });
-      releaseEffects = outbox
-        .listByCommandId(CommandId.make(`${input.commandId}:release`))
-        .pipe(Effect.orDie);
-      const launched = yield* launches.launch(input);
-      yield* Deferred.await(branchNameStarted);
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:cancel-during-rename",
+          thread: "thread:cancel-during-rename",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      yield* Deferred.await(renameEntered);
+      const cancel = yield* tracker.cancel(launched.threadId).pipe(Effect.forkChild);
+      // `git branch -m` cannot stop midway, so the cleanup has to wait to learn the branch's name.
       yield* tracker.stream(launched.threadId).pipe(
-        Stream.filter(
-          (snapshot) =>
-            snapshot?.stages.some(
-              (stage) => stage.id === "setup-script" && stage.status === "skipped",
-            ) === true,
-        ),
+        Stream.filter((snapshot) => snapshot?.phase === "cancelled"),
         Stream.runHead,
       );
-      yield* Deferred.succeed(allowBranchName, undefined);
-      assert.isFalse(
-        yield* Deferred.await(releasedAtRename),
-        "the agent's run was released while its branch still had the temporary name",
+      yield* Deferred.succeed(allowRename, undefined);
+      assert.isTrue(yield* Fiber.join(cancel));
+      assert.deepEqual(
+        harness.deleteLocalBranch.mock.calls.map(([input]) => input.refName),
+        ["generated-branch"],
       );
     }).pipe(Effect.provide(harness.layer));
   }),
+);
+
+it.effect(
+  "starts a new worktree thread's setup script and agent only after its branch is renamed",
+  () =>
+    Effect.gen(function* () {
+      // `git branch -m` repoints HEAD last, so Git in a setup script started meanwhile finds no HEAD.
+      const setupPhase = yield* Deferred.make<void>();
+      const setupBeforeRename = yield* Deferred.make<boolean>();
+      const releasedAtRename = yield* Deferred.make<boolean>();
+      let renamed = false;
+      let releaseEffects: Effect.Effect<ReadonlyArray<unknown>> = Effect.succeed([]);
+      const harness = makeHarness({
+        generateBranchName: () =>
+          Deferred.await(setupPhase).pipe(Effect.as({ branch: "generated-branch" })),
+        dispatch: (command, dispatch) =>
+          command.type === "prepared-run.progress" && command.phase === "setup"
+            ? dispatch(command).pipe(Effect.tap(() => Deferred.succeed(setupPhase, undefined)))
+            : dispatch(command),
+        // Yields so the rename cannot finish on the launch's stack when the name arrives.
+        renameBranch: (input) =>
+          Effect.yieldNow.pipe(
+            Effect.andThen(Effect.suspend(() => releaseEffects)),
+            Effect.flatMap((effects) => Deferred.succeed(releasedAtRename, effects.length > 0)),
+            Effect.andThen(
+              Effect.sync(() => {
+                renamed = true;
+              }),
+            ),
+            Effect.as({ branch: input.newBranch }),
+          ),
+        runSetup: () =>
+          Deferred.succeed(setupBeforeRename, !renamed).pipe(
+            Effect.as({ status: "no-script" as const }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const input = launchInput({
+          command: "launch:release-after-rename",
+          thread: "thread:release-after-rename",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main" },
+        });
+        releaseEffects = outbox
+          .listByCommandId(CommandId.make(`${input.commandId}:release`))
+          .pipe(Effect.orDie);
+        yield* launches.launch(input);
+        assert.isFalse(
+          yield* Deferred.await(setupBeforeRename),
+          "the setup script started while its branch was still being renamed",
+        );
+        assert.isFalse(
+          yield* Deferred.await(releasedAtRename),
+          "the agent's run was released while its branch still had the temporary name",
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }),
 );
 
 it.effect("names a new worktree thread's branch while its worktree is being created", () =>
@@ -5569,27 +5610,40 @@ it.effect.each([0, 1])("releases an async setup before its completion with exit 
 
 it.effect("reports a cancelled launch's async setup as skipped, not failed", () =>
   Effect.gen(function* () {
-    const branchNameStarted = yield* Deferred.make<void>();
+    const head = "b".repeat(40);
+    let setupStarted = false;
     const completion = yield* Deferred.make<{ exitCode: number | null; durationMs: number }>();
     const harness = makeHarness({
-      generateBranchName: () =>
-        Deferred.succeed(branchNameStarted, undefined).pipe(Effect.andThen(Effect.never)),
+      hasCommit: () => Effect.succeed(true),
+      git: {
+        // A pinned launch checks HEAD again after its async setup starts; hold it there.
+        resolveCommit: ({ revision }) =>
+          Effect.suspend(() =>
+            revision === "HEAD" && setupStarted
+              ? Effect.never
+              : Effect.succeed({ commitSha: head }),
+          ),
+      },
       // Closing a running script's terminal ends its completion without an exit code.
       closeTerminal: () =>
         Deferred.succeed(completion, { exitCode: null, durationMs: 1 }).pipe(
           Effect.andThen(Effect.yieldNow),
         ),
       runSetup: () =>
-        Effect.succeed({
-          status: "started" as const,
-          async: true,
-          scriptId: "setup",
-          scriptName: "Setup",
-          scriptCommand: "vp install",
-          terminalId: "setup",
-          cwd: "/repo-worktrees/feature",
-          completion: Deferred.await(completion),
-        }),
+        Effect.sync(() => {
+          setupStarted = true;
+        }).pipe(
+          Effect.as({
+            status: "started" as const,
+            async: true,
+            scriptId: "setup",
+            scriptName: "Setup",
+            scriptCommand: "vp install",
+            terminalId: "setup",
+            cwd: "/repo-worktrees/feature",
+            completion: Deferred.await(completion),
+          }),
+        ),
     });
     yield* Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -5599,11 +5653,9 @@ it.effect("reports a cancelled launch's async setup as skipped, not failed", () 
           command: "launch:cancel-async-setup",
           thread: "thread:cancel-async-setup",
           message: "Start",
-          workspace: { type: "worktree", baseRef: "main" },
+          workspace: { type: "worktree", baseRef: head, exactCommit: true, branch: "review" },
         }),
       );
-      yield* Deferred.await(branchNameStarted);
-      // The async setup runs while the launch waits for its branch name.
       yield* tracker.stream(launched.threadId).pipe(
         Stream.filter(
           (snapshot) =>
@@ -5627,11 +5679,18 @@ it.effect("reports a cancelled launch's async setup as skipped, not failed", () 
   }),
 );
 
-it.effect("shows an async setup as done while the agent still waits for its branch name", () =>
+it.effect("shows an async setup as done while the agent still waits to start", () =>
   Effect.gen(function* () {
-    const branchNameStarted = yield* Deferred.make<void>();
-    const allowBranchName = yield* Deferred.make<void>();
+    const releaseStarted = yield* Deferred.make<void>();
+    const allowRelease = yield* Deferred.make<void>();
     const harness = makeHarness({
+      dispatch: (command, dispatch) =>
+        command.type === "prepared-run.release"
+          ? Deferred.succeed(releaseStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(allowRelease)),
+              Effect.andThen(dispatch(command)),
+            )
+          : dispatch(command),
       runSetup: () =>
         Effect.succeed({
           status: "started" as const,
@@ -5643,43 +5702,40 @@ it.effect("shows an async setup as done while the agent still waits for its bran
           cwd: "/repo-worktrees/feature",
           completion: Effect.succeed({ exitCode: 0, durationMs: 1 }),
         }),
-      generateBranchName: () =>
-        Deferred.succeed(branchNameStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(allowBranchName)),
-          Effect.as({ branch: "generated-branch" }),
-        ),
     });
     yield* Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
       const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
       const launched = yield* launches.launch(
         launchInput({
-          command: "launch:async-setup-before-name",
-          thread: "thread:async-setup-before-name",
+          command: "launch:async-setup-before-release",
+          thread: "thread:async-setup-before-release",
           message: "Start",
           workspace: { type: "worktree", baseRef: "main" },
         }),
       );
-      yield* Deferred.await(branchNameStarted);
+      yield* Deferred.await(releaseStarted);
       const snapshot = yield* tracker.stream(launched.threadId).pipe(
         Stream.filter(
           (current) =>
             current?.stages.some(
               (stage) =>
-                (stage.id === "setup-script" &&
-                  (stage.status === "done" || stage.status === "failed")) ||
-                (stage.id === "agent" && stage.status === "done"),
+                stage.id === "setup-script" &&
+                (stage.status === "done" || stage.status === "failed"),
             ) === true,
         ),
         Stream.runHead,
       );
-      const stages = Option.getOrUndefined(snapshot)?.stages ?? [];
-      const setupStage = stages.find((stage) => stage.id === "setup-script");
+      const setupStage = Option.getOrUndefined(snapshot)?.stages.find(
+        (stage) => stage.id === "setup-script",
+      );
       assert.equal(setupStage?.status, "done");
       assert.isNotNull(setupStage?.endedAt ?? null);
-      assert.notEqual(stages.find((stage) => stage.id === "agent")?.status, "done");
-      yield* Deferred.succeed(allowBranchName, undefined);
-    }).pipe(Effect.provide(harness.layer));
+    }).pipe(
+      // The held release is uninterruptible, so teardown needs it let go even when this fails.
+      Effect.ensuring(Deferred.succeed(allowRelease, undefined)),
+      Effect.provide(harness.layer),
+    );
   }),
 );
 
