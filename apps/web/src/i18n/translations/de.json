@@ -11480,7 +11480,7 @@
   "782f53e41d8cb118": "Vollzugriff",
   "6420d1b544e25bc0": "Befehle und Änderungen ohne Nachfrage erlauben.",
   "f3e628efe079a3fc": [["organization"], " beschränkt Threads auf ", ["mode"], "."],
-  "cbe29abb29b7b6e7": "Umgebung und Worktree",
+  "d7cb45af5c78b157": "Lokaler Checkout oder Worktree",
   "4a5b2fa42b4f00e5": "Branch und Pull Request",
   "aa3c0b142e86e0b7": "Änderungen",
   "89b47ad6c14843e3": "Server",
