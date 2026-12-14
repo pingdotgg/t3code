@@ -3,7 +3,6 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -14,7 +13,6 @@ import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
-  listActiveDetachedAntigravityChildren,
   readAntigravityChildrenAtWork,
   readAntigravityChildWork,
   readAntigravityPendingReply,
@@ -25,11 +23,13 @@ import { sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
 import {
   autoApproved,
   CHILD,
+  detachedProfile,
   invokeStep,
   LAUNCH,
   makeProfile,
   plannerStep,
   ROOT,
+  T0,
   transcriptLines,
 } from "./AntigravityChildWork.testkit.ts";
 
@@ -1175,93 +1175,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
   );
 });
 
-const T0 = Date.parse("2026-12-01T10:00:00Z");
 const SECOND = 1_000;
-
-const detachedProfile = Effect.fn("detachedProfile")(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-live-" });
-  const at = (atMs: number) => DateTime.toDateUtc(DateTime.makeUnsafe(atMs));
-  // A directory changes when an entry is added; reads see the fixture's time, not the test's.
-  const directoryTimes = new Map<string, number>();
-  const write = (segments: ReadonlyArray<string>, body: string, atMs: number) => {
-    const file = path.join(profile, "antigravity-acp", "brain", ...segments);
-    const directory = path.dirname(file);
-    directoryTimes.set(directory, Math.max(directoryTimes.get(directory) ?? atMs, atMs));
-    return fs
-      .makeDirectory(directory, { recursive: true })
-      .pipe(
-        Effect.andThen(fs.writeFileString(file, body)),
-        Effect.andThen(fs.utimes(file, at(atMs), at(atMs))),
-      );
-  };
-  const settle = Effect.suspend(() =>
-    Effect.forEach(
-      directoryTimes,
-      ([directory, atMs]) => fs.utimes(directory, at(atMs), at(atMs)),
-      { discard: true },
-    ),
-  );
-  const message = (sender: string, toolCall?: { readonly id: string; readonly name: string }) =>
-    JSON.stringify({
-      sender,
-      content: "work",
-      sourceMetadata:
-        toolCall === undefined ? undefined : { tool: { conversationId: ROOT, toolCall } },
-    });
-  const child = (conversationId: string, callId: string, state = "SUBAGENT_STATE_ALIVE") =>
-    Effect.all([
-      write(
-        [ROOT, ".system_generated", "subagents", `${conversationId}.json`],
-        JSON.stringify({
-          conversationId,
-          subagentDescriptor: { typeName: "research", role: LAUNCH.role },
-          state,
-        }),
-        T0,
-      ),
-      write(
-        [conversationId, ".system_generated", "messages", "launch.json"],
-        message(ROOT, { id: callId, name: "invoke_subagent" }),
-        T0,
-      ),
-    ]);
-  const report = (conversationId: string, name: string, atMs: number) =>
-    write([ROOT, ".system_generated", "messages", `${name}.json`], message(conversationId), atMs);
-  const ask = (conversationId: string, name: string, atMs: number) =>
-    write(
-      [conversationId, ".system_generated", "messages", `${name}.json`],
-      message(ROOT, { id: `call_${name}`, name: "send_message" }),
-      atMs,
-    );
-  const transcript = (
-    conversationId: string,
-    lines: ReadonlyArray<Record<string, unknown>>,
-    atMs: number,
-  ) =>
-    write(
-      [conversationId, ".system_generated", "logs", "transcript.jsonl"],
-      lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
-      atMs,
-    );
-  const list = settle.pipe(
-    Effect.andThen(
-      listActiveDetachedAntigravityChildren({ profileDirectory: profile, rootSessionId: ROOT }),
-    ),
-  );
-  const atWork = (toolCallIds: ReadonlyArray<string>) =>
-    settle.pipe(
-      Effect.andThen(
-        readAntigravityChildrenAtWork({
-          profileDirectory: profile,
-          rootSessionId: ROOT,
-          toolCallIds,
-        }),
-      ),
-    );
-  return { write, message, child, report, ask, transcript, list, atWork };
-});
 
 const FINISHED = { step_index: 3, type: "PLANNER_RESPONSE", status: "DONE", content: "done" };
 const RUNNING_TOOL = { step_index: 4, type: "RUN_COMMAND", status: "RUNNING" };

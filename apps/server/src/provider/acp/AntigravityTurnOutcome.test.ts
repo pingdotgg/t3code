@@ -13,6 +13,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 
 import { MAX_STEP_BYTES } from "./AntigravityChildWork.ts";
+import { CHILD, detachedProfile, ROOT, T0 } from "./AntigravityChildWork.testkit.ts";
 import { UNPARSED_SCHEDULE_GRACE_MS } from "./AntigravitySchedule.ts";
 import {
   type AntigravitySessionLogWatcherOptions,
@@ -832,10 +833,9 @@ describe("AntigravitySessionLogWatcher prompt steps", () => {
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  const timerLog = Effect.gen(function* () {
+  const sessionLogIn = Effect.fn("sessionLogIn")(function* (profileDirectory: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const profileDirectory = yield* fs.makeTempDirectoryScoped();
     const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
     yield* fs.makeDirectory(conversations, { recursive: true });
     const append = (session: string, type: number, status: number, payload: Uint8Array) => {
@@ -854,6 +854,10 @@ describe("AntigravitySessionLogWatcher prompt steps", () => {
       }
     };
     return { profileDirectory, append };
+  });
+  const timerLog = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    return yield* sessionLogIn(yield* fs.makeTempDirectoryScoped());
   });
 
   const timerOf = (
@@ -892,6 +896,51 @@ describe("AntigravitySessionLogWatcher prompt steps", () => {
       append(sessionId, SCHEDULE, TIMER_RUNNING, scheduleStep(CREATED_AT, { DurationSeconds: 60 }));
       append(sessionId, PLANNER_RESPONSE, DONE, reply("I'll check back in a minute."));
       assert.isFalse(yield* own.answered, "the prompt's own overdue timer holds it open");
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("does not let an earlier prompt's schedule no timer has hold an answered prompt", () =>
+    Effect.gen(function* () {
+      const { profileDirectory, append } = yield* timerLog;
+      const sessionId = "0d1e2f3a-0000-4000-8000-0000000000a7";
+      // A cancelled prompt left schedules with durations no real timer has.
+      for (const DurationSeconds of [0, -60, 2 * 60 * 60 + 1, 1e308]) {
+        append(sessionId, SCHEDULE, TIMER_RUNNING, scheduleStep(CREATED_AT, { DurationSeconds }));
+      }
+      yield* TestClock.setTime(CREATED_AT * 1_000);
+      const later = yield* markPrompt(profileDirectory, sessionId);
+      append(sessionId, PLANNER_RESPONSE, DONE, reply("All done."));
+      assert.isTrue(yield* later.answered);
+
+      const own = yield* markPrompt(profileDirectory, sessionId);
+      append(sessionId, SCHEDULE, TIMER_RUNNING, scheduleStep(CREATED_AT, { DurationSeconds: 0 }));
+      append(sessionId, PLANNER_RESPONSE, DONE, reply("I'll check back."));
+      assert.isFalse(yield* own.answered, "the prompt's own unfinished schedule holds it open");
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("keeps an answered prompt open while a subagent an earlier turn launched works", () =>
+    Effect.gen(function* () {
+      const children = yield* detachedProfile();
+      const { append } = yield* sessionLogIn(children.profile);
+      append(ROOT, INVOKE_SUBAGENT, DONE, Buffer.from("subagent"));
+      append(ROOT, PLANNER_RESPONSE, DONE, reply("The research subagent is on it."));
+      yield* children.child(CHILD, "call_child");
+      yield* children.transcript(
+        CHILD,
+        [{ step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "reading" }],
+        T0 + 30_000,
+      );
+      yield* TestClock.setTime(T0 + 60_000);
+      const later = yield* markPrompt(children.profile, ROOT);
+      append(ROOT, PLANNER_RESPONSE, DONE, reply("All done."));
+      yield* children.settle;
+      assert.isFalse(yield* later.answered, "the earlier turn's subagent still works");
+
+      yield* children.report(CHILD, "report", T0 + 90_000);
+      yield* TestClock.setTime(T0 + 120_000);
+      yield* children.settle;
+      assert.isTrue(yield* later.answered, "a subagent that reported holds nothing");
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
