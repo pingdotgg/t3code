@@ -775,6 +775,45 @@ it.effect("runs any tool that takes a linked environment there", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("turns auto-settle off or on there only when that environment can", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "auto");
+      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+
+      // An older box would reject the action as an unknown literal; say why here instead.
+      for (const action of ["disable_auto_settle", "enable_auto_settle"]) {
+        const refused = yield* a.call("thread:laptop-full", "t3_thread_organize", {
+          environmentId: box.environmentId,
+          threadId: boxThread,
+          action,
+        });
+        expect(failureOf(refused), action).toMatchObject({
+          code: "capability_denied",
+          message: expect.stringContaining("older T3 Code"),
+        });
+      }
+      expect((yield* Ref.get(seen)).stops).toEqual([]);
+
+      yield* Ref.update(b.descriptor, (current) => ({
+        ...current,
+        capabilities: { ...current.capabilities, threadAutoSettleOptOut: true },
+      }));
+      const held = yield* a.call("thread:laptop-full", "t3_thread_organize", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        action: "disable_auto_settle",
+      });
+      expect(held.isError).toBe(false);
+      expect((yield* Ref.get(seen)).stops).toEqual([`thread.auto-settle.set ${boxThread}`]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("refuses what a linked environment cannot take before anything leaves", () =>
   Effect.scoped(
     Effect.gen(function* () {

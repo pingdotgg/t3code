@@ -262,6 +262,26 @@ const make = Effect.gen(function* () {
       : undefined;
   };
 
+  /**
+   * A peer without the capability an action needs rejects it while validating parameters.
+   * Refused here instead, as the UI does, with a reason the agent can act on.
+   */
+  const requirePeerCapability = Effect.fn("PeerForwarding.requirePeerCapability")(function* (
+    environmentId: EnvironmentId,
+    toolName: string,
+    params: unknown,
+  ) {
+    if (toolName !== "t3_thread_organize") return;
+    const { action } = params as { readonly action?: unknown };
+    if (action !== "disable_auto_settle" && action !== "enable_auto_settle") return;
+    const peer = yield* links.resolve(environmentId).pipe(Effect.mapError(linkStorageFailure));
+    if (peer.capabilities.threadAutoSettleOptOut === true) return;
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: `${peer.link.label} runs an older T3 Code that cannot turn a thread's auto-settle off or on. Update T3 Code there, then retry.`,
+    });
+  });
+
   const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
     const forwardTool = (
       args: unknown,
@@ -283,7 +303,10 @@ const make = Effect.gen(function* () {
       : newest === undefined
         ? forwardTool(params)
         : readNewestOrRetry(forwardTool, newest, params);
-    return Effect.andThen(requireEnabled, forwarded);
+    return requireEnabled.pipe(
+      Effect.andThen(requirePeerCapability(environmentId, tool.name, params)),
+      Effect.andThen(forwarded),
+    );
   };
 
   /**
