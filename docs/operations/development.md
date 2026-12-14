@@ -249,8 +249,10 @@ A landing that stops after its rebase changed `pnpm-lock.yaml` runs the frozen i
 A lander pushes the commit its checks passed for, stops if its checkout moved to another commit while it ran, and gives up on a fetch or push of main that does not finish within ten minutes awake; one the machine slept under runs again.
 
 When a rebase stops only because main and the branch both appended migrations to `apps/server/src/persistence/Migrations.ts`,
-the lander renumbers the branch's new ones after main's last (files, imports, registry entries and their tests' `toMigrationInclusive`) and goes on;
-any other conflict still stops the landing.
+the lander renumbers the branch's new ones after main's last in their registry, upstream's `Migrations/` or the fork's `CodeShipMigrations/`, and goes on.
+What names them moves too: their files, imports and entries, the paths that import those files, and the stop points (`toMigrationInclusive`, `toCodeShipMigrationInclusive`) in their own tests and on the lines that commit adds.
+A later commit applies without stopping, so the landing stops instead when the rebased branch still names an old number or file;
+any other conflict still stops the landing too.
 
 ### Lease lifetime
 

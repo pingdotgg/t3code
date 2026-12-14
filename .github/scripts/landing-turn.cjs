@@ -1627,26 +1627,41 @@ async function prefetchRebaseBlobs(cwd, base, { remote, signal, trackChild }) {
 }
 
 const MIGRATIONS_FILE = "apps/server/src/persistence/Migrations.ts";
-const MIGRATIONS_DIR = "apps/server/src/persistence/Migrations";
-// Kept apart from the template below so fixture copying does not read it as a module this script imports.
-const MIGRATION_SPECIFIER = "./Migrations";
-const MIGRATION_IMPORT = /^import Migration\d+ from "\.\/Migrations\/(\d+)_(\w+)\.ts";$/;
-const MIGRATION_ENTRY = /^ {2}\[(\d+), "(\w+)", Migration\d+\],$/;
+/**
+ * Migrations.ts's registries: upstream's numbered sequence and the fork's own ledger. Each keeps its migrations as
+ * `NNN_Name.ts` in its folder, imports each as `<variable>NNNN`, and tests stop the server's run at one with `stop: N`.
+ */
+const MIGRATION_REGISTRIES = [
+  ["Migrations", "Migration", "toMigrationInclusive", "migration"],
+  ["CodeShipMigrations", "CodeShipMigration", "toCodeShipMigrationInclusive", "CodeShip migration"],
+].map(([folder, variable, stop, label]) => ({
+  folder,
+  dir: `apps/server/src/persistence/${folder}`,
+  // Kept apart from the import template so fixture copying does not read it as a module this script imports.
+  specifier: `./${folder}`,
+  variable,
+  stop,
+  label,
+  importLine: new RegExp(`^import ${variable}\\d+ from "\\./${folder}/(\\d+)_(\\w+)\\.ts";$`),
+  entryLine: new RegExp(`^ {2}\\[(\\d+), "(\\w+)", ${variable}\\d+\\],$`),
+  stopPoint: new RegExp(`\\b${stop}: (\\d+)`, "g"),
+}));
+// Both registries' stop keys end with it; git's -G takes a regex dialect of its own, so this stays a plain string.
+const STOP_POINT_TEXT = "MigrationInclusive: ";
 
 const migrationName = (id, name) => `${String(id).padStart(3, "0")}_${name}`;
 
 /**
- * Migrations.ts's migrations, or null unless its imports and then its registry list the same ones, with rising ids and
- * distinct names.
+ * A registry's migrations in Migrations.ts's `lines`, or null unless its imports and then its entries list the same
+ * ones, with rising ids and distinct names.
  */
-function parseMigrations(text) {
-  const lines = text.split("\n");
+function parseMigrations(lines, registry) {
   const found = (pattern) =>
     lines.flatMap((line, index) => {
       const match = pattern.exec(line);
       return match ? [{ index, id: Number(match[1]), name: match[2] }] : [];
     });
-  const [imports, entries] = [found(MIGRATION_IMPORT), found(MIGRATION_ENTRY)];
+  const [imports, entries] = [found(registry.importLine), found(registry.entryLine)];
   const same =
     entries.length > 0 &&
     imports.length === entries.length &&
@@ -1656,139 +1671,283 @@ function parseMigrations(text) {
         imports[i].id === id && imports[i].name === name && (i === 0 || id > entries[i - 1].id),
     ) &&
     new Set(entries.map(({ name }) => name)).size === entries.length;
-  return same ? { lines, imports, entries } : null;
+  return same ? { imports, entries } : null;
 }
 
-/** `text` with `added` appended to its imports and its registry, as the server writes them. */
-function appendMigrations(text, added) {
-  const { lines, imports, entries } = parseMigrations(text);
-  const variable = (id) => `Migration${String(id).padStart(4, "0")}`;
-  lines.splice(
-    entries.at(-1).index + 1,
-    0,
-    ...added.map(({ id, name }) => `  [${id}, "${name}", ${variable(id)}],`),
-  );
-  lines.splice(
-    imports.at(-1).index + 1,
-    0,
-    ...added.map(
-      ({ id, name }) =>
-        `import ${variable(id)} from "${MIGRATION_SPECIFIER}/${migrationName(id, name)}.ts";`,
-    ),
-  );
+/** `text` with each registry's `added` appended to its imports and its entries, as the server writes them. */
+function appendMigrations(text, additions) {
+  const lines = text.split("\n");
+  for (const { registry, added } of additions) {
+    if (added.length === 0) continue;
+    const { imports, entries } = parseMigrations(lines, registry);
+    const variable = (id) => `${registry.variable}${String(id).padStart(4, "0")}`;
+    lines.splice(
+      entries.at(-1).index + 1,
+      0,
+      ...added.map(({ id, name }) => `  [${id}, "${name}", ${variable(id)}],`),
+    );
+    lines.splice(
+      imports.at(-1).index + 1,
+      0,
+      ...added.map(
+        ({ id, name }) =>
+          `import ${variable(id)} from "${registry.specifier}/${migrationName(id, name)}.ts";`,
+      ),
+    );
+  }
   return lines.join("\n");
 }
 
 /**
- * What a commit appended to Migrations.ts, from its `git show` at the base, ours and theirs, with ours parsed; null
- * unless appending is all it did and ours kept the base's. `moved` maps an id the rebase already renumbered.
+ * What a commit appended to each registry in Migrations.ts, from its `git show` at the base, ours and theirs, with
+ * ours parsed; null unless appending is all it did and ours kept the base's. `state` maps the ids the rebase already
+ * renumbered.
  */
-function appendedMigrations(stages, moved = new Map()) {
+function appendedMigrations(stages, state) {
   if (!stages.every(({ ok }) => ok)) return null;
-  const [base, ours, theirs] = stages.map(({ stdout }) => parseMigrations(stdout));
-  if (!base || !ours || !theirs) return null;
   const key = (id, name) => `${id}_${name}`;
-  const inBase = new Set(base.entries.map(({ id, name }) => key(id, name)));
-  const added = theirs.entries.filter(({ id, name }) => !inBase.has(key(id, name)));
-  if (added.length === 0 || appendMigrations(stages[0].stdout, added) !== stages[2].stdout) {
-    return null;
+  const additions = [];
+  for (const registry of MIGRATION_REGISTRIES) {
+    const [base, ours, theirs] = stages.map(({ stdout }) =>
+      parseMigrations(stdout.split("\n"), registry),
+    );
+    if (!base || !ours || !theirs) return null;
+    const inBase = new Set(base.entries.map(({ id, name }) => key(id, name)));
+    const added = theirs.entries.filter(({ id, name }) => !inBase.has(key(id, name)));
+    const moved = state?.get(registry).ids ?? new Map();
+    const inOurs = new Set(ours.entries.map(({ id, name }) => key(id, name)));
+    const kept = base.entries.every(({ id, name }) => inOurs.has(key(moved.get(id) ?? id, name)));
+    // A migration main already has under the same name, such as one a stacked branch landed, is not the branch's to move.
+    const oursNames = new Set(ours.entries.map(({ name }) => name));
+    if (!kept || added.some(({ name }) => oursNames.has(name))) return null;
+    additions.push({ registry, ours, added });
   }
-  const inOurs = new Set(ours.entries.map(({ id, name }) => key(id, name)));
-  const kept = base.entries.every(({ id, name }) => inOurs.has(key(moved.get(id) ?? id, name)));
-  // A migration main already has under the same name, such as one a stacked branch landed, is not the branch's to move.
-  const oursNames = new Set(ours.entries.map(({ name }) => name));
-  if (!kept || added.some(({ name }) => oursNames.has(name))) return null;
-  return { ours, added };
+  if (additions.every(({ added }) => added.length === 0)) return null;
+  return appendMigrations(stages[0].stdout, additions) === stages[2].stdout ? additions : null;
+}
+
+/** The lines `git diff <revs>` adds to TypeScript files that name a stop point, with their file and line number. */
+function addedStopPoints(cwd, revs) {
+  const diff = git(cwd, [
+    "diff",
+    "-U0",
+    "--no-renames",
+    "--no-relative",
+    "--no-prefix",
+    "--no-color",
+    "--no-ext-diff",
+    `-G${STOP_POINT_TEXT}`,
+    ...revs,
+    "--",
+    "*.ts",
+    `:(exclude)${MIGRATIONS_FILE}`,
+  ]).stdout;
+  const added = [];
+  let file = null;
+  let header = false;
+  let number = 0;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) header = true;
+    else if (header && line.startsWith("+++ ")) {
+      // Git ends the name with a tab when it holds a space.
+      file = line === "+++ /dev/null" ? null : line.slice(4).replace(/\t$/, "");
+    } else if (line.startsWith("@@ ")) {
+      header = false;
+      number = Number(/^@@ -\d+(?:,\d+)? \+(\d+)/.exec(line)[1]);
+    } else if (!header && file && line.startsWith("+")) {
+      if (line.includes(STOP_POINT_TEXT)) added.push({ file, number, text: line.slice(1) });
+      number++;
+    }
+  }
+  return added;
+}
+
+/** `text` with each stop point at a migration the rebase renumbered moved to its new id. */
+const moveStopPoints = (text, state) =>
+  MIGRATION_REGISTRIES.reduce(
+    (moved, registry) =>
+      moved.replace(
+        registry.stopPoint,
+        (_, id) => `${registry.stop}: ${state.get(registry).ids.get(Number(id)) ?? id}`,
+      ),
+    text,
+  );
+
+// A file names a migration file by its folder, and from beside it also as `./NNN_Name.`.
+const byFolder = (registry, stem) => `/${registry.folder}/${stem}.`;
+const byNeighbor = (stem) => `./${stem}.`;
+const isNeighbor = (registry, file) => path.posix.dirname(file) === registry.dir;
+
+/**
+ * The files at `rev`, or in the worktree without one, that name a migration file by one of the old `stems`.
+ * Migrations.ts is left out: the renumbering writes its imports.
+ */
+function stemReferences(cwd, registry, stems, rev) {
+  if (stems.length === 0) return [];
+  const search = (patterns, pathspec) => {
+    const args = ["grep", "-l", "-F", ...patterns.flatMap((pattern) => ["-e", pattern])];
+    const where = [...(rev ? [rev] : []), "--", pathspec, `:(exclude)${MIGRATIONS_FILE}`];
+    const found = git(cwd, [...args, ...where], { allowFailure: true });
+    // git grep exits 1 when nothing matches.
+    if (!found.ok && found.status !== 1) throw new Error(`git grep failed: ${found.stderr}`);
+    return found.stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((name) => (rev ? name.slice(rev.length + 1) : name));
+  };
+  const neighbors = search(stems.map(byNeighbor), `${registry.dir}/`).filter((file) =>
+    isNeighbor(registry, file),
+  );
+  const anywhere = search(
+    stems.map((stem) => byFolder(registry, stem)),
+    ".",
+  );
+  return [...new Set([...anywhere, ...neighbors])];
+}
+
+/** `text`, the content of `file`, naming each of the old `stems`' migration files by its new one. */
+const moveStems = (text, file, registry, stems) =>
+  [...stems].reduce((moved, [from, to]) => {
+    const next = moved.replaceAll(byFolder(registry, from), byFolder(registry, to));
+    return isNeighbor(registry, file) ? next.replaceAll(byNeighbor(from), byNeighbor(to)) : next;
+  }, text);
+
+/** Where a registry's `added` migrations move, after ours' last, with the `[from, to]` paths of their files. */
+function planMoves(cwd, { registry, ours, added }) {
+  let next = ours.entries.at(-1).id + 1;
+  const moved = added.map(({ id, name }) => {
+    const to = Math.max(id, next);
+    next = to + 1;
+    return { registry, from: id, id: to, name };
+  });
+  // Tracked files only: an ignored or untracked file beside them is not the branch's to move.
+  const files = git(cwd, ["ls-files", "--", `${registry.dir}/`])
+    .stdout.split("\n")
+    .filter((file) => path.posix.dirname(file) === registry.dir)
+    .map((file) => path.posix.basename(file));
+  // A migration's files share its `NNN_Name` stem: `.ts`, `.test.ts`, and suffixed tests such as `.events.test.ts`.
+  const own = moved.flatMap(({ from, id, name }) =>
+    files
+      .filter((file) => file.startsWith(`${migrationName(from, name)}.`))
+      .map((file) => file.slice(migrationName(from, name).length))
+      .map((extension) =>
+        [from, id].map((n) => `${registry.dir}/${migrationName(n, name)}${extension}`),
+      ),
+  );
+  return { registry, moved, own };
 }
 
 /**
  * Resolves a rebase stop where main and the picked commit only appended migrations: the commit's new ones move after
- * main's last, with their files, and their tests' `toMigrationInclusive`. Across the rebase's picks, `state.ids` maps a
- * branch's migration id to its new one, `state.final` each moved name to its id, and `state.tests` each rewritten test
- * to the blob staged for it. Returns what it renumbered, or null for any other conflict.
+ * main's last, and so does what names them. Per registry, `state` keeps across picks each moved id's new one (`ids`),
+ * each moved name's id (`final`) and each moved file stem's new one (`stems`). Returns the moves, or null otherwise.
  */
 function renumberMigrations(cwd, state) {
   if (git(cwd, ["diff", "--name-only", "--diff-filter=U"]).stdout !== MIGRATIONS_FILE) return null;
   const stages = [1, 2, 3].map((stage) =>
     git(cwd, ["show", `:${stage}:${MIGRATIONS_FILE}`], { allowFailure: true }),
   );
-  const appended = appendedMigrations(stages, state.ids);
-  if (!appended) return null;
-  const { ours, added } = appended;
-  let next = ours.entries.at(-1).id + 1;
-  const moved = added.map(({ id, name }) => {
-    const to = Math.max(id, next);
-    next = to + 1;
-    return { from: id, id: to, name };
-  });
-  // Tracked files only: an ignored or untracked file beside them is not the branch's to move.
-  const files = git(cwd, ["ls-files", "--", `${MIGRATIONS_DIR}/`])
-    .stdout.split("\n")
-    .filter((file) => path.posix.dirname(file) === MIGRATIONS_DIR)
-    .map((file) => path.posix.basename(file));
-  // A migration's files share its `NNN_Name` stem: `.ts`, `.test.ts`, and suffixed tests such as `.events.test.ts`.
-  const filesOf = (id, name) =>
-    files
-      .filter((file) => file.startsWith(`${migrationName(id, name)}.`))
-      .map((file) => file.slice(migrationName(id, name).length));
-  const renames = moved
-    .filter(({ from, id }) => from !== id)
-    .flatMap(({ from, id, name }) =>
-      filesOf(from, name).map((extension) =>
-        [from, id].map((n) => `${MIGRATIONS_DIR}/${migrationName(n, name)}${extension}`),
-      ),
-    );
+  const additions = appendedMigrations(stages, state);
+  if (!additions) return null;
+  const plans = additions.map((addition) => planMoves(cwd, addition));
+  const own = plans.flatMap((plan) => plan.own);
+  const renames = own.filter(([from, to]) => from !== to);
   if (renames.some(([, to]) => fs.existsSync(path.join(cwd, to)))) return null;
-  for (const { from, id, name } of moved) {
-    if (from !== id) state.ids.set(from, id);
-    state.final.set(name, id);
+  for (const { registry, moved } of plans) {
+    const { ids, final, stems } = state.get(registry);
+    for (const { from, id, name } of moved) {
+      if (from !== id) {
+        ids.set(from, id);
+        stems.set(migrationName(from, name), migrationName(id, name));
+      }
+      final.set(name, id);
+    }
   }
-  for (const [from, to] of renames) git(cwd, ["mv", from, to]);
-  const tests = moved.flatMap(({ from, id, name }) =>
-    filesOf(from, name)
-      .filter((extension) => extension.endsWith(".test.ts"))
-      .map((extension) => `${MIGRATIONS_DIR}/${migrationName(id, name)}${extension}`),
+  const ownPaths = new Set(own.map(([from]) => from));
+  const stopPoints = Map.groupBy(
+    addedStopPoints(cwd, ["--cached", "HEAD"]).filter(({ file }) => !ownPaths.has(file)),
+    ({ file }) => file,
   );
-  for (const test of tests) {
-    const text = fs.readFileSync(path.join(cwd, test), "utf8");
-    fs.writeFileSync(
-      path.join(cwd, test),
-      text.replace(
-        /toMigrationInclusive: (\d+)/g,
-        (_, id) => `toMigrationInclusive: ${state.ids.get(Number(id)) ?? id}`,
-      ),
-    );
+  for (const [from, to] of renames) git(cwd, ["mv", from, to]);
+  const edits = new Map();
+  const edit = (file, change) => {
+    const text = edits.get(file) ?? fs.readFileSync(path.join(cwd, file), "utf8");
+    edits.set(file, change(text));
+  };
+  for (const [file, added] of stopPoints) {
+    edit(file, (text) => {
+      const lines = text.split("\n");
+      for (const { number } of added) lines[number - 1] = moveStopPoints(lines[number - 1], state);
+      return lines.join("\n");
+    });
   }
+  for (const [, to] of own.filter(([, to]) => to.endsWith(".test.ts"))) {
+    edit(to, (text) => moveStopPoints(text, state));
+  }
+  for (const { registry } of plans) {
+    const { stems } = state.get(registry);
+    for (const file of stemReferences(cwd, registry, [...stems.keys()])) {
+      edit(file, (text) => moveStems(text, file, registry, stems));
+    }
+  }
+  for (const [file, text] of edits) fs.writeFileSync(path.join(cwd, file), text);
   fs.writeFileSync(
     path.join(cwd, MIGRATIONS_FILE),
-    `${appendMigrations(stages[1].stdout, moved)}\n`,
+    `${appendMigrations(
+      stages[1].stdout,
+      plans.map(({ registry, moved }) => ({ registry, added: moved })),
+    )}\n`,
   );
-  git(cwd, ["add", "--", MIGRATIONS_FILE, ...renames.map(([, to]) => to), ...tests]);
-  for (const test of tests) state.tests.set(test, git(cwd, ["rev-parse", `:${test}`]).stdout);
-  return moved.filter(({ from, id }) => from !== id);
+  git(cwd, ["add", "--", MIGRATIONS_FILE, ...renames.map(([, to]) => to), ...edits.keys()]);
+  return plans.flatMap(({ moved }) => moved.filter(({ from, id }) => from !== id));
 }
 
 /**
  * What a finished rebase that renumbered got wrong. Git follows a renamed migration's file by its content, so a later
  * commit's change can land in a look-alike main file, or keep the old number: the branch then changes a path it never
- * changed. A later commit can also change a test after its numbers were rewritten, and may name the old ones again.
+ * changed. A later commit applies without stopping, so a stop point it adds, or a path it imports, can still name the
+ * old number: every stop point the branch added at a renumbered migration must reach the rebased branch moved.
  */
 function staleMigrations(cwd, state, { forkPoint, tip, base }) {
   const paths = (from, to) =>
     git(cwd, ["diff", "--name-only", "--no-renames", from, to]).stdout.split("\n").filter(Boolean);
-  const renamed = (file) =>
-    file.replace(/^(.*\/)(\d+)_(\w+)(\..+)$/, (whole, dir, id, name, extension) =>
-      dir === `${MIGRATIONS_DIR}/` && state.final.has(name)
-        ? `${dir}${migrationName(state.final.get(name), name)}${extension}`
-        : whole,
-    );
+  const renamed = (file) => {
+    const registry = MIGRATION_REGISTRIES.find(({ dir }) => path.posix.dirname(file) === dir);
+    const match = registry && /^(\d+)_(\w+)(\..+)$/.exec(path.posix.basename(file));
+    if (!match || !state.get(registry).final.has(match[2])) return file;
+    return `${registry.dir}/${migrationName(state.get(registry).final.get(match[2]), match[2])}${match[3]}`;
+  };
   const own = new Set(paths(forkPoint, tip).map(renamed));
-  const strays = paths(base, "HEAD").filter((file) => !own.has(file));
-  const changed = [...state.tests].filter(
-    ([test, blob]) =>
-      git(cwd, ["rev-parse", `HEAD:${test}`], { allowFailure: true }).stdout !== blob,
-  );
-  return [...strays, ...changed.map(([test]) => test)];
+  const stale = new Set(paths(base, "HEAD").filter((file) => !own.has(file)));
+  const before = addedStopPoints(cwd, [forkPoint, tip]);
+  const after = addedStopPoints(cwd, [base, "HEAD"]);
+  for (const [registry, { ids, stems }] of state) {
+    if (ids.size === 0) continue;
+    const moved = new Set([...ids.keys(), ...ids.values()]);
+    const tally = (added, place, move) => {
+      const counts = new Map();
+      for (const { file, text } of added) {
+        for (const [, n] of text.matchAll(registry.stopPoint)) {
+          const id = move(Number(n));
+          if (!moved.has(id)) continue;
+          const at = `${place(file)}\0${id}`;
+          counts.set(at, (counts.get(at) ?? 0) + 1);
+        }
+      }
+      return counts;
+    };
+    const expected = tally(before, renamed, (id) => ids.get(id) ?? id);
+    const actual = tally(
+      after,
+      (file) => file,
+      (id) => id,
+    );
+    for (const at of new Set([...expected.keys(), ...actual.keys()])) {
+      if (expected.get(at) !== actual.get(at)) stale.add(at.split("\0")[0]);
+    }
+    for (const file of stemReferences(cwd, registry, [...stems.keys()], "HEAD")) stale.add(file);
+  }
+  return [...stale];
 }
 
 const CONFLICT_FILES_MAX = 20;
@@ -1862,7 +2021,12 @@ async function rebaseOnto(
   if (holds(cwd, base)) return;
   await prefetchRebaseBlobs(cwd, base, { remote, signal, trackChild });
   const tip = git(cwd, ["rev-parse", "HEAD"]).stdout;
-  const state = { ids: new Map(), final: new Map(), tests: new Map() };
+  const state = new Map(
+    MIGRATION_REGISTRIES.map((registry) => [
+      registry,
+      { ids: new Map(), final: new Map(), stems: new Map() },
+    ]),
+  );
   const moves = [];
   // The rebase rewrites the hooks too, so a conflict in one would leave git unable to run it, even to abort.
   // The lander holds the worktree's lock, which is all they check.
@@ -1909,7 +2073,7 @@ async function rebaseOnto(
       throw error;
     }
   }
-  if (state.ids.size === 0) return;
+  if (moves.length === 0) return;
   const forkPoint = git(cwd, ["merge-base", tip, base]).stdout;
   const stale = staleMigrations(cwd, state, { forkPoint, tip, base });
   if (stale.length > 0) {
@@ -1921,7 +2085,8 @@ async function rebaseOnto(
     error.conflictFiles = stale.slice(0, CONFLICT_FILES_MAX);
     throw error;
   }
-  for (const { from, id } of moves) report(`renumbered migration ${from} -> ${id}`);
+  for (const { registry, from, id } of moves)
+    report(`renumbered ${registry.label} ${from} -> ${id}`);
 }
 
 /**
