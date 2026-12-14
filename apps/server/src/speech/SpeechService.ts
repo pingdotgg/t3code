@@ -151,6 +151,16 @@ export type SpeechStreamWire = {
 };
 const DEFAULT_STREAM_WIRE: SpeechStreamWire = { audioEncoding: "float32", partialText: true };
 
+export const NativeSpeechRuntime = Context.Reference<{
+  readonly loadNativeSpeechModel: typeof loadNativeSpeechModel;
+  readonly listNativeSpeechGpuDevices: typeof listNativeSpeechGpuDevices;
+}>("t3/speech/NativeSpeechRuntime", {
+  defaultValue: () => ({
+    loadNativeSpeechModel,
+    listNativeSpeechGpuDevices,
+  }),
+});
+
 export class SpeechService extends Context.Service<
   SpeechService,
   {
@@ -205,6 +215,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const store = yield* SpeechModelStore.SpeechModelStore;
   const cleanupTagger = yield* SpeechCleanupTagger.SpeechCleanupTagger;
+  const nativeRuntime = yield* NativeSpeechRuntime;
   const scope = yield* Effect.scope;
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe();
@@ -219,7 +230,7 @@ const make = Effect.gen(function* () {
   let autoCpuModel: string | undefined;
   let loading: Promise<LoadedModel> | undefined;
   const discoverGpuDevices = yield* Effect.tryPromise({
-    try: () => listNativeSpeechGpuDevices(),
+    try: () => nativeRuntime.listNativeSpeechGpuDevices(),
     catch: (cause) => new SpeechOperationError({ operation: "discover GPU devices", cause }),
   }).pipe(Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : "1 minute")));
   let downloading:
@@ -429,7 +440,13 @@ const make = Effect.gen(function* () {
     const pending = disposeModel()
       .then(() => {
         signal.throwIfAborted();
-        return loadNativeSpeechModel(modelPath, signal, undefined, acceleration, vadPath);
+        return nativeRuntime.loadNativeSpeechModel(
+          modelPath,
+          signal,
+          undefined,
+          acceleration,
+          vadPath,
+        );
       })
       .then(async (loaded) => {
         if (closing || signal.aborted) {

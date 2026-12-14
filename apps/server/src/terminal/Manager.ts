@@ -2055,6 +2055,10 @@ interface TerminalManagerOptions {
     ProviderInstanceTerminalEnvironment,
     TerminalProviderInstanceNotFoundError | TerminalProviderEnvironmentError
   >;
+  registerPendingProcessEventsReader?: (
+    read: Effect.Effect<{ readonly count: number; readonly bytes: number }>,
+  ) => void;
+  beforeCloseSessionRemoval?: Effect.Effect<void>;
 }
 
 interface ProviderInstanceTerminalEnvironment {
@@ -2575,6 +2579,19 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   };
 
   const readManagerState = SynchronizedRef.get(managerStateRef);
+  options.registerPendingProcessEventsReader?.(
+    Effect.map(readManagerState, (state) => {
+      let count = 0;
+      let bytes = 0;
+      for (const session of state.sessions.values()) {
+        count += session.pendingProcessEvents.length;
+        for (const event of session.pendingProcessEvents) {
+          if (event?.type === "output") bytes += event.data.length;
+        }
+      }
+      return { count, bytes };
+    }),
+  );
 
   const modifyManagerState = <A>(
     f: (state: TerminalManagerState) => readonly [A, TerminalManagerState],
@@ -3665,6 +3682,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
 
     yield* flushPersist(threadId, terminalId);
+    if (options.beforeCloseSessionRemoval !== undefined) {
+      yield* options.beforeCloseSessionRemoval;
+    }
 
     // Stamped at removal: output drained while the process stopped has taken earlier sequences.
     const closedEventSequence = yield* modifyManagerState((state) => {

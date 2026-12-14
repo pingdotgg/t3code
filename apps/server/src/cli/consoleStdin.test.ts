@@ -1,72 +1,83 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import * as NodeEvents from "node:events";
 
-const io = vi.hoisted(() => ({
-  platform: vi.fn(() => "win32"),
-  stat: vi.fn(() => ({ isCharacterDevice: (): boolean => true })),
-  open: vi.fn(() => 42),
-  close: vi.fn(),
-  isatty: vi.fn((fd: number) => fd !== 0),
-}));
+import { describe, expect, it } from "vite-plus/test";
 
-vi.mock("node:fs", () => ({ fstatSync: io.stat, openSync: io.open, closeSync: io.close }));
-vi.mock("node:tty", async () => {
-  const { EventEmitter } = await import("node:events");
-  return {
-    isatty: io.isatty,
-    ReadStream: class extends EventEmitter {
-      readonly isTTY = true;
-      readonly _readableState = { reading: true };
-      _handle: { reading: boolean; readStop: () => void } | undefined = {
-        reading: true,
-        readStop: vi.fn(),
-      };
+import {
+  attachConsoleStdin,
+  interactiveStdin,
+  type ConsoleStdinIo,
+  type ConsoleStdinStream,
+} from "./consoleStdin.ts";
+
+class StubTtyReadStream extends NodeEvents.EventEmitter implements ConsoleStdinStream {
+  readonly isTTY = true;
+  readonly _readableState = { reading: true };
+  readonly readStops: Array<true> = [];
+  readonly _handle: { reading: boolean; readStop: () => void } = {
+    reading: true,
+    readStop: () => {
+      this.readStops.push(true);
     },
   };
-});
-vi.mock("@t3tools/shared/HostProcess", () => ({ Platform: { defaultValue: io.platform } }));
+}
 
-const originalStdin = Object.getOwnPropertyDescriptor(process, "stdin")!;
-
-beforeEach(() => {
-  vi.resetModules();
-  vi.resetAllMocks();
-  vi.stubEnv("T3CODE_DESKTOP_CLI_LAUNCHER", "1");
-});
-
-afterEach(() => {
-  Object.defineProperty(process, "stdin", originalStdin);
-  vi.unstubAllEnvs();
-});
+function makeFixture(overrides?: Partial<ConsoleStdinIo>) {
+  const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_CLI_LAUNCHER: "1" };
+  let opened = 0;
+  let attachedStdin: ConsoleStdinStream | undefined;
+  const io: ConsoleStdinIo = {
+    platform: () => "win32",
+    env,
+    fstatSync: () => ({ isCharacterDevice: () => true }),
+    openSync: () => {
+      opened += 1;
+      return 42;
+    },
+    closeSync: () => {},
+    isatty: (fd) => fd !== 0,
+    createReadStream: () => new StubTtyReadStream(),
+    setStdin: (stdin) => {
+      attachedStdin = stdin;
+    },
+    ...overrides,
+  };
+  return {
+    io,
+    env,
+    openedCount: () => opened,
+    attachedStdin: () => attachedStdin,
+  };
+}
 
 describe("attachConsoleStdin", () => {
-  it("reopens the console when Node replaces missing Windows stdin with NUL", async () => {
-    const { attachConsoleStdin, interactiveStdin } = await import("./consoleStdin.ts");
+  it("reopens the console when Node replaces missing Windows stdin with NUL", () => {
+    const fixture = makeFixture();
 
-    expect(attachConsoleStdin()).toBe(42);
-    expect(process.stdin.isTTY).toBe(true);
+    expect(attachConsoleStdin(fixture.io)).toBe(42);
+    expect(fixture.attachedStdin()?.isTTY).toBe(true);
     expect(interactiveStdin()).toBe(42);
-    expect(process.env.T3CODE_DESKTOP_CLI_LAUNCHER).toBeUndefined();
+    expect(fixture.env.T3CODE_DESKTOP_CLI_LAUNCHER).toBeUndefined();
   });
 
-  it.each(["pipe"])("preserves redirected %s input", async () => {
-    io.stat.mockReturnValue({ isCharacterDevice: () => false });
-    const stdin = process.stdin;
-    const { attachConsoleStdin, interactiveStdin } = await import("./consoleStdin.ts");
-    expect(attachConsoleStdin()).toBeUndefined();
-    expect(process.stdin).toBe(stdin);
+  it("preserves redirected pipe input", () => {
+    const fixture = makeFixture({
+      fstatSync: () => ({ isCharacterDevice: () => false }),
+    });
+
+    expect(attachConsoleStdin(fixture.io)).toBeUndefined();
+    expect(fixture.attachedStdin()).toBeUndefined();
     expect(interactiveStdin()).toBe("inherit");
-    expect(io.open).not.toHaveBeenCalled();
+    expect(fixture.openedCount()).toBe(0);
   });
 
-  it.each(["console input", "non-Windows"])("leaves %s alone", async (scenario) => {
-    if (scenario === "console input") io.isatty.mockReturnValue(true);
-    if (scenario === "redirected output") io.isatty.mockReturnValue(false);
-    if (scenario === "unmarked process") delete process.env.T3CODE_DESKTOP_CLI_LAUNCHER;
-    if (scenario === "non-Windows") io.platform.mockReturnValue("darwin");
-    const { attachConsoleStdin, interactiveStdin } = await import("./consoleStdin.ts");
-    expect(attachConsoleStdin()).toBeUndefined();
+  it.each(["console input", "non-Windows"] as const)("leaves %s alone", (scenario) => {
+    const fixture = makeFixture(
+      scenario === "console input" ? { isatty: () => true } : { platform: () => "darwin" },
+    );
+
+    expect(attachConsoleStdin(fixture.io)).toBeUndefined();
     expect(interactiveStdin()).toBe("inherit");
-    expect(io.open).not.toHaveBeenCalled();
-    expect(process.env.T3CODE_DESKTOP_CLI_LAUNCHER).toBeUndefined();
+    expect(fixture.openedCount()).toBe(0);
+    expect(fixture.env.T3CODE_DESKTOP_CLI_LAUNCHER).toBeUndefined();
   });
 });
