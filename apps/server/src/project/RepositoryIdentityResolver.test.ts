@@ -306,6 +306,41 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
+  it.effect("retries a no-remote miss when Git names a relative global config file", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repository-identity-relative-global-",
+      });
+      yield* git(cwd, ["init"]);
+
+      // Git reads a relative path from the folder it runs in, not from the server's.
+      const env = { GIT_CONFIG_GLOBAL: "custom.gitconfig", GIT_CONFIG_NOSYSTEM: "1" };
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const resolver = yield* RepositoryIdentityResolver.make().pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) => runner.run({ ...input, env: { ...input.env, ...env } }),
+        }),
+      );
+      expect(yield* resolver.resolve(cwd)).toBeNull();
+
+      yield* runner.run({
+        command: "git",
+        args: [
+          "-C",
+          cwd,
+          "config",
+          "--global",
+          "remote.origin.url",
+          "git@github.com:T3Tools/t3code.git",
+        ],
+        env: { ...process.env, ...env },
+      });
+      yield* TestClock.adjust("2 minutes");
+      expect((yield* resolver.resolve(cwd))?.canonicalKey).toBe("github.com/t3tools/t3code");
+    }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
   it.effect.each(["add", "replace"] as const)(
     "refreshes the primary upstream after %s before cache expiry",
     (change) =>

@@ -487,7 +487,9 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
             ),
         { concurrency: "unbounded" },
       );
-      return global && system ? [...global, ...system] : undefined;
+      const files = global && system ? [...global, ...system] : undefined;
+      // Git reads a relative path from each repository it runs in; a stat here would not.
+      return files?.every((file) => path.isAbsolute(file)) ? files : undefined;
     }),
   );
 
