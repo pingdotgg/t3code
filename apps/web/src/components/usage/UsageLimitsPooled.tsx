@@ -66,13 +66,14 @@ export function UsageLimitsSection({
 
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectHttpQuotaSources(presentations);
-  const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   const hasBalances =
     pools.length > 0 ||
     quotaSources.some((source) =>
       source.quotaAccounts?.some((account) => account.windows.length > 0),
     );
+  const prompts = hasBalances ? [] : accessPrompts;
+  const notices = collectLimitNotices(presentations, m, false, prompts);
   return (
     <div className="flex min-w-0 flex-col gap-6">
       {pools.map((pool) => (
@@ -133,13 +134,12 @@ export function UsageLimitsSection({
           <ManageUsageButton link={link} />
         </section>
       ))}
-      {!hasBalances && accessPrompts.length > 0 ? (
-        <UsageAccessQuestion prompts={accessPrompts} />
+      {prompts.length > 0 ? (
+        <UsageAccessQuestion prompts={prompts} />
       ) : !hasBalances && externalLinks.length === 0 && notices.length === 0 ? (
         <p className="text-sm text-muted-foreground">{gt`No limits reported.`}</p>
-      ) : (
-        <LimitNotices notices={notices} />
-      )}
+      ) : null}
+      <LimitNotices notices={notices} />
     </div>
   );
 }

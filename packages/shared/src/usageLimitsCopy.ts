@@ -1,5 +1,7 @@
 import type {
+  EnvironmentId,
   ProviderConsumeResetCreditInput,
+  ProviderInstanceId,
   ServerProviderResetCredits,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
@@ -96,16 +98,28 @@ export function collectLimitNotices(
   presentations: LimitPresentations,
   resolve: M = mFallback,
   revealEmails = false,
+  accessPrompts: readonly {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+  }[] = [],
 ): readonly string[] {
   const label = (environmentLabel: string, subject: string) =>
     presentations.size > 1 ? `${environmentLabel} · ${subject}` : subject;
   const notices = new Set<string>();
   // A failed hub read needs no notice when another report already shows the account's row.
   const failedAccounts = unshownFailedHubAccounts(presentations);
-  for (const presentation of presentations.values()) {
+  for (const [environmentId, presentation] of presentations) {
     const environmentLabel = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const limits = provider.usageLimits;
+      if (
+        limits?.needsUsageAccess &&
+        accessPrompts.some(
+          (prompt) =>
+            prompt.environmentId === environmentId && prompt.instanceId === provider.instanceId,
+        )
+      )
+        continue;
       // A bare unsupported means the account has no limits; an external usage link shows its message.
       if (
         limits?.unavailable?.reason === "unsupported" &&

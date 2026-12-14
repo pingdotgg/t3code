@@ -102,6 +102,7 @@ export function ThreadDetailsUsage({
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
   const notice = limits && limitsNotice(limits, m);
+  const showStatus = resolved?.kind === "stale" || (notice && quotas.length === 0);
   const windows =
     resolved?.kind === "pool" ? resolved.windows : notice ? [] : (limits?.windows ?? []);
   const rows = [
@@ -152,9 +153,7 @@ export function ThreadDetailsUsage({
       headingId="thread-details-usage-heading"
       title={gt`Usage limits`}
       showHeading={false}
-      data-thread-details-compact-rows={
-        limits?.needsUsageAccess || rows.length === 0 ? true : undefined
-      }
+      data-thread-details-compact-rows={limits?.needsUsageAccess || showStatus ? true : undefined}
     >
       <div
         ref={limitsRef}
@@ -166,7 +165,7 @@ export function ThreadDetailsUsage({
             instanceId={providerInstanceId}
             providers={providers}
           />
-        ) : resolved?.kind === "stale" || (notice && quotas.length === 0) ? (
+        ) : showStatus ? (
           <UsageRow
             label={gt({ context: "usage limits row label" })`Limits`}
             fill={null}
