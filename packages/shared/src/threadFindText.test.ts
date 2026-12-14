@@ -329,6 +329,20 @@ it("projects carriage-return soft line breaks to a space outside code blocks", (
   expect(assistantSegments("```text\nFirst\rsecond\n```")).toEqual(["First\rsecond\n"]);
 });
 
+// regression: #56165 find labels `~/` chips from the host's home, as chat shows them
+it("labels home-relative chips against the host's home folder", () => {
+  expect(
+    searchableMessageSegments(
+      { role: "assistant", text: "`~/docs/notes.md` `/tmp/docs/notes.md`", streaming: false },
+      "/home/acme/alice/repo",
+      [],
+      undefined,
+      undefined,
+      "/home/acme/alice",
+    ),
+  ).toEqual(["notes.md · alice/docs notes.md · tmp/docs"]);
+});
+
 it("searches skill chip labels inside table cells as the chat renders them", () => {
   const text = "| $design |\n| --- |\n| Use $design |";
   expect(
