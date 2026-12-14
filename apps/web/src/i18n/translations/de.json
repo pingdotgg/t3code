@@ -17941,7 +17941,6 @@
   "7802c1a28d81ded4": "Dieser Anbieter ist in dieser Umgebung nicht verfügbar.",
   "ac497701853768ee": [["provider"], " ist ausgeschaltet."],
   "200ff55eaf23c2f1": [["provider"], " ist nicht verfügbar."],
-  "97c143e17621f8a1": "Standardmodell nicht gespeichert",
   "c64ab020a8d1c210": "Modell",
   "3ff3dc70aa94787d": "Modell für neue Threads in diesem Projekt.",
   "d7aedaf2fd73c419": "Standardmodell für neue Threads, automatisch ausgewählt. Projekte können es überschreiben.",
@@ -17960,7 +17959,6 @@
   "63e5ae80405f2664": "Ausweichmodell auf Standard zurücksetzen",
   "c190142bc3ddfe92": "Ausweichmodell",
   "367731ba52fe87d8": "Keins",
-  "c79388eb51b3174d": "Ausweichmodell nicht gespeichert",
   "bd96d1be6b0a3e4e": "Neue Threads",
   "557c56510769a334": "Berechtigungen für neue Threads in diesem Projekt.",
   "68ed8b9e3bc92b69": "Standardberechtigungen für neue Threads. Projekte können sie überschreiben.",
@@ -19284,7 +19282,6 @@
   "2817cd8f9d90912d": "Textgenerierung",
   "2853fd05d87932f7": "Für Thread-Titel und andere generierte Texte. Die Versionskontrolle hat eine eigene Einstellung. Textgeneratoren aus „Anbieter“ erscheinen ebenfalls hier.",
   "539e8eba01e1978b": "Modell für Textgenerierung auf Standard zurücksetzen",
-  "05747a6c1e5a21d8": "Modell für Textgenerierung nicht gespeichert",
   "cd3bbca43f9ed096": "Die ausgewählten Ziele verwenden unterschiedliche Streaming-Modi.",
   "8875da1dd20012e8": "Antwort-Streaming auf Standard zurücksetzen",
   "474db3fce8eb73f9": "Updates",
@@ -20127,7 +20124,6 @@
   "1376d0133ea47960": "Review-Leitfäden",
   "d5369c73812d6bce": "Muss ein Coding-Agent sein: Er liest den Pull Request in vielen Schritten. „Aus“ verwendet das Schreibmodell oder Codex bzw. Claude, falls dieses Modell ein Textgenerator ist.",
   "dec43e2a35a7a286": "Modell für Review-Leitfäden",
-  "6250776b73dd2d26": "Modell für Review-Leitfäden nicht gespeichert",
   "74892f6cb1b355a4": "Separates Modell für Review-Leitfäden verwenden",
   "d1f96a83a6c484a2": "Deine Vorlieben für Review-Leitfäden: was zuerst gezeigt, vertieft oder übersprungen werden soll. Format und Umfang des Leitfadens bleiben gleich.",
   "4b3db949f2222922": "Anweisungen für Review-Leitfäden auf Standard zurücksetzen",
@@ -20137,8 +20133,6 @@
   "851cfdd5c0526192": "Pull-Request-Vorlagen auf Standard zurücksetzen",
   "1bc708752a0c225c": "Pull-Request-Vorlagen befolgen",
   "4125238369262ae7": "Modell für Commit-Nachrichten, Pull-Request-Texte und Branch- oder Bookmark-Namen. Wenn deaktiviert, wird das für diese Umgebung konfigurierte Modell für Textgenerierung verwendet.",
-  "bfd67f86669476ae": "Modell für Versionskontrolltexte nicht gespeichert",
-  "33e5bc3860f0adaf": "Schreibmodell nicht gespeichert",
   "3bf1007d65221692": "Separates Modell für Versionskontrolltexte verwenden",
   "a126620439bdc9f2": "Anweisungen auf alle anwenden",
   "ce81a3fa832af18f": "Eigene Anweisungen für alle schreiben",
@@ -20920,7 +20914,6 @@
   "7fe127faedc0decb": "Wird von allen verwendet, die in dieser Umgebung diktieren.",
   "f7f02a74c7e47854": "Projektwörterbuch",
   "d2ab60edcbe5bf62": "gemeinsames Wörterbuch",
-  "a723a1d6aaf921e4": "Bereinigungsmodell nicht gespeichert",
   "cd9b1c1e88f7f0e7": "Bereinigungsmodell",
   "d3b8e536205dde84": "Modell für die Bereinigung von Transkripten, etwa ein günstigeres oder schnelleres. Wenn deaktiviert, wird das für diese Umgebung konfigurierte Modell für Textgenerierung verwendet.",
   "cb68cc443bde7c35": "Separates Bereinigungsmodell verwenden",
@@ -21470,12 +21463,6 @@
   "6e3ed65e6d847101": "Kein Rechner verfügbar, oder eine andere Aktionsänderung wird gerade gespeichert.",
   "6122526b8479a6bd": "Aktionen nicht gespeichert",
   "27eaed50af3b806b": "Diese Verbindung kann keine Umgebungseinstellungen ändern.",
-  "88e95224b094fc59": [
-    "Dieses Modell ist auf ",
-    ["environment"],
-    " nicht verfügbar. Wähle diese Umgebung, um ihr Modell separat festzulegen."
-  ],
-  "d0e044944aaf0bfb": "Dieses Modell ist in einer ausgewählten Umgebung nicht verfügbar. Wähle diese Umgebung, um ihr Modell separat festzulegen.",
   "b5550427288c7e1b": "Dieser Verbindung fehlt die Berechtigung, diese Einstellungen zu ändern.",
   "1c87438d92076772": ["Speichern auf ", ["label"], " fehlgeschlagen: ", ["message"]],
   "ec5403735cffbcd4": "Aufnahme des Tastenkürzels konnte nicht gestartet werden.",
@@ -23646,5 +23633,12 @@
         "stopped": "Durchsuchen von T3-Tools abgebrochen"
       }
     ]
+  ],
+  "fe81350a9a034212": "Auf alle mit Standardwert anwenden",
+  "7ec09b6954e0bed6": "Dieses Modell ist in keiner ausgewählten Umgebung verfügbar.",
+  "9b85cddd49582738": [
+    "Modell nicht verfügbar auf ",
+    ["environments"],
+    ". Die bisherige Auswahl bleibt dort erhalten."
   ]
 }

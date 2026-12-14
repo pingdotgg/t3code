@@ -17891,7 +17891,6 @@
   "7802c1a28d81ded4": "Este provedor não está disponível neste ambiente.",
   "ac497701853768ee": [["provider"], " está desativado."],
   "200ff55eaf23c2f1": [["provider"], " está indisponível."],
-  "97c143e17621f8a1": "Modelo padrão não salvo",
   "c64ab020a8d1c210": "Modelo",
   "3ff3dc70aa94787d": "Modelo para novas threads neste projeto.",
   "d7aedaf2fd73c419": "Modelo padrão para novas threads, selecionado automaticamente. Os projetos podem substituí-lo.",
@@ -17910,7 +17909,6 @@
   "63e5ae80405f2664": "Redefinir o modelo alternativo para o padrão",
   "c190142bc3ddfe92": "Modelo alternativo",
   "367731ba52fe87d8": "Nenhum",
-  "c79388eb51b3174d": "Modelo alternativo não salvo",
   "bd96d1be6b0a3e4e": "Novas threads",
   "557c56510769a334": "Permissões para novas threads neste projeto.",
   "68ed8b9e3bc92b69": "Permissões padrão para novas threads. Os projetos podem substituí-las.",
@@ -19245,7 +19243,6 @@
   "2817cd8f9d90912d": "Geração de texto",
   "2853fd05d87932f7": "Para títulos de threads e outros textos gerados. O controle de versão tem uma configuração própria. Os geradores de texto de Provedores também aparecem aqui.",
   "539e8eba01e1978b": "Redefinir o modelo de geração de texto para o padrão",
-  "05747a6c1e5a21d8": "Modelo de geração de texto não salvo",
   "cd3bbca43f9ed096": "Os destinos selecionados usam modos de streaming diferentes.",
   "8875da1dd20012e8": "Redefinir o streaming de respostas para o padrão",
   "474db3fce8eb73f9": "Atualizações",
@@ -20084,7 +20081,6 @@
   "1376d0133ea47960": "Guias de revisão",
   "d5369c73812d6bce": "Precisa ser um agente de código: ele lê o pull request em várias etapas. Desativado usa o modelo de escrita, ou o Codex ou o Claude se esse modelo for um gerador de texto.",
   "dec43e2a35a7a286": "Modelo do guia de revisão",
-  "6250776b73dd2d26": "Modelo do guia de revisão não salvo",
   "74892f6cb1b355a4": "Usar um modelo separado para o guia de revisão",
   "d1f96a83a6c484a2": "Suas preferências para os guias de revisão: o que mostrar primeiro, detalhar ou pular. O formato e a cobertura do guia continuam os mesmos.",
   "4b3db949f2222922": "Redefinir as instruções dos guias de revisão para o padrão",
@@ -20094,8 +20090,6 @@
   "851cfdd5c0526192": "Redefinir os modelos de pull request para o padrão",
   "1bc708752a0c225c": "Seguir templates de pull request",
   "4125238369262ae7": "Modelo para mensagens de commit, texto de pull requests e nomes de branches ou bookmarks. Quando desativado, usa o modelo de geração de texto configurado para este ambiente.",
-  "bfd67f86669476ae": "Modelo de escrita para controle de versão não salvo",
-  "33e5bc3860f0adaf": "Modelo de escrita não salvo",
   "3bf1007d65221692": "Usar um modelo de escrita separado para controle de versão",
   "a126620439bdc9f2": "Aplicar instruções a todos",
   "ce81a3fa832af18f": "Escrever instruções personalizadas para todos",
@@ -20861,7 +20855,6 @@
   "7fe127faedc0decb": "Usado por todos que ditam neste ambiente.",
   "f7f02a74c7e47854": "dicionário do projeto",
   "d2ab60edcbe5bf62": "dicionário compartilhado",
-  "a723a1d6aaf921e4": "Modelo de limpeza não salvo",
   "cd9b1c1e88f7f0e7": "Modelo de limpeza",
   "d3b8e536205dde84": "Modelo para a limpeza da transcrição, como um mais barato ou mais rápido. Quando desativado, usa o modelo de geração de texto configurado para este ambiente.",
   "cb68cc443bde7c35": "Usar um modelo de limpeza separado",
@@ -21406,12 +21399,6 @@
   "6e3ed65e6d847101": "Nenhuma máquina disponível, ou outra alteração de ações está sendo salva.",
   "6122526b8479a6bd": "Ações não salvas",
   "27eaed50af3b806b": "Esta conexão não pode alterar as configurações do ambiente.",
-  "88e95224b094fc59": [
-    "Este modelo não está disponível em ",
-    ["environment"],
-    ". Selecione esse ambiente para escolher o modelo dele separadamente."
-  ],
-  "d0e044944aaf0bfb": "Este modelo não está disponível em um ambiente selecionado. Selecione esse ambiente para escolher o modelo dele separadamente.",
   "b5550427288c7e1b": "Esta conexão não tem permissão para alterar estas configurações.",
   "1c87438d92076772": ["Não foi possível salvar em ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "Não foi possível iniciar a gravação do atalho.",
@@ -23584,5 +23571,12 @@
         "stopped": "Parou de pesquisar ferramentas do T3"
       }
     ]
+  ],
+  "fe81350a9a034212": "Aplicar a todos que usam o padrão",
+  "7ec09b6954e0bed6": "Este modelo não está disponível em nenhum dos ambientes selecionados.",
+  "9b85cddd49582738": [
+    "Modelo indisponível em ",
+    ["environments"],
+    ". A seleção anterior foi mantida nesses ambientes."
   ]
 }

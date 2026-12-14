@@ -17944,7 +17944,6 @@
   "7802c1a28d81ded4": "Ce fournisseur n’est pas disponible dans cet environnement.",
   "ac497701853768ee": [["provider"], " est désactivé."],
   "200ff55eaf23c2f1": [["provider"], " n’est pas disponible."],
-  "97c143e17621f8a1": "Modèle par défaut non enregistré",
   "c64ab020a8d1c210": "Modèle",
   "3ff3dc70aa94787d": "Modèle des nouveaux fils de ce projet.",
   "d7aedaf2fd73c419": "Modèle par défaut des nouveaux fils, sélectionné automatiquement. Les projets peuvent le remplacer.",
@@ -17963,7 +17962,6 @@
   "63e5ae80405f2664": "Réinitialiser le modèle de secours à la valeur par défaut",
   "c190142bc3ddfe92": "Modèle de secours",
   "367731ba52fe87d8": "Aucun",
-  "c79388eb51b3174d": "Modèle de secours non enregistré",
   "bd96d1be6b0a3e4e": "Nouveaux fils",
   "557c56510769a334": "Autorisations des nouveaux fils de ce projet.",
   "68ed8b9e3bc92b69": "Autorisations par défaut des nouveaux fils. Les projets peuvent les remplacer.",
@@ -19315,7 +19313,6 @@
   "2817cd8f9d90912d": "Génération de texte",
   "2853fd05d87932f7": "Pour les titres des fils et les autres textes générés. La gestion de versions a son propre paramètre. Les générateurs de texte des Fournisseurs apparaissent aussi ici.",
   "539e8eba01e1978b": "Réinitialiser le modèle de génération de texte à la valeur par défaut",
-  "05747a6c1e5a21d8": "Modèle de génération de texte non enregistré",
   "cd3bbca43f9ed096": "Les cibles sélectionnées utilisent des modes d’affichage progressif différents.",
   "8875da1dd20012e8": "Réinitialiser le streaming des réponses à la valeur par défaut",
   "474db3fce8eb73f9": "Mises à jour",
@@ -20154,7 +20151,6 @@
   "1376d0133ea47960": "Guides de revue",
   "d5369c73812d6bce": "Doit être un agent de code : il lit la pull request en de nombreuses étapes. Désactivé, le modèle de rédaction est utilisé, ou Codex ou Claude si ce modèle est un générateur de texte.",
   "dec43e2a35a7a286": "Modèle des guides de revue",
-  "6250776b73dd2d26": "Modèle des guides de revue non enregistré",
   "74892f6cb1b355a4": "Utiliser un modèle distinct pour les guides de revue",
   "d1f96a83a6c484a2": "Vos préférences pour les guides de revue : ce qu’il faut montrer d’abord, approfondir ou ignorer. Le format et la couverture du guide restent les mêmes.",
   "4b3db949f2222922": "Réinitialiser les instructions des guides de revue à la valeur par défaut",
@@ -20164,8 +20160,6 @@
   "851cfdd5c0526192": "Réinitialiser les modèles de pull request à la valeur par défaut",
   "1bc708752a0c225c": "Suivre les modèles de pull request",
   "4125238369262ae7": "Modèle pour les messages de commit, le texte des pull requests et les noms de branche ou de bookmark. Désactivé, le modèle de génération de texte configuré pour cet environnement est utilisé.",
-  "bfd67f86669476ae": "Modèle de rédaction pour la gestion de versions non enregistré",
-  "33e5bc3860f0adaf": "Modèle de rédaction non enregistré",
   "3bf1007d65221692": "Utiliser un modèle de rédaction distinct pour la gestion de versions",
   "a126620439bdc9f2": "Appliquer les instructions à tous",
   "ce81a3fa832af18f": "Rédiger des instructions personnalisées pour tous",
@@ -20955,7 +20949,6 @@
   "7fe127faedc0decb": "Utilisé par tous ceux qui dictent dans cet environnement.",
   "f7f02a74c7e47854": "dictionnaire du projet",
   "d2ab60edcbe5bf62": "dictionnaire partagé",
-  "a723a1d6aaf921e4": "Modèle de nettoyage non enregistré",
   "cd9b1c1e88f7f0e7": "Modèle de nettoyage",
   "d3b8e536205dde84": "Modèle pour le nettoyage des transcriptions, par exemple un modèle moins cher ou plus rapide. Désactivé, le modèle de génération de texte configuré pour cet environnement est utilisé.",
   "cb68cc443bde7c35": "Utiliser un modèle de nettoyage distinct",
@@ -21498,12 +21491,6 @@
   "6e3ed65e6d847101": "Aucune machine disponible, ou une autre modification d’action est en cours d’enregistrement.",
   "6122526b8479a6bd": "Actions non enregistrées",
   "27eaed50af3b806b": "Cette connexion ne peut pas modifier les paramètres de l’environnement.",
-  "88e95224b094fc59": [
-    "Ce modèle n’est pas disponible sur ",
-    ["environment"],
-    ". Sélectionnez cet environnement pour choisir son modèle séparément."
-  ],
-  "d0e044944aaf0bfb": "Ce modèle n’est pas disponible dans un environnement sélectionné. Sélectionnez cet environnement pour choisir son modèle séparément.",
   "b5550427288c7e1b": "Cette connexion n’est pas autorisée à modifier ces paramètres.",
   "1c87438d92076772": ["Impossible d’enregistrer sur ", ["label"], " : ", ["message"]],
   "ec5403735cffbcd4": "Impossible de démarrer l’enregistrement du raccourci.",
@@ -23683,5 +23670,12 @@
         "stopped": "Arrêt de la recherche d’outils T3"
       }
     ]
+  ],
+  "fe81350a9a034212": "Appliquer aux environnements utilisant la valeur par défaut",
+  "7ec09b6954e0bed6": "Ce modèle n’est disponible dans aucun des environnements sélectionnés.",
+  "9b85cddd49582738": [
+    "Modèle indisponible sur ",
+    ["environments"],
+    ". La sélection actuelle y est conservée."
   ]
 }

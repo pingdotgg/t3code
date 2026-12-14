@@ -22,6 +22,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeSentence } from "./SettingsScopeSentence";
 import {
+  isEnvironmentSettingCustomized,
   isProjectScopedSettingKey,
   listProjectOverrides,
   overrideChangesField,
@@ -33,7 +34,6 @@ import {
 } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
-  isEnvironmentSettingCustomized,
   SettingInheritance,
   type SettingInheritanceState,
   type SettingOverridingProject,
@@ -332,6 +332,7 @@ export function SettingsRow({
   settingKeys = EMPTY_SETTING_KEYS,
   managedPaths = EMPTY_MANAGED_PATHS,
   settingField,
+  settingPreview,
   mixed: mixedOverride,
   managed,
   children,
@@ -352,6 +353,7 @@ export function SettingsRow({
   managedPaths?: readonly string[];
   /** The fields of an object setting this row edits, shown in the value source popover. */
   settingField?: SettingField;
+  settingPreview?: (settings: ServerSettings) => ReactNode;
   mixed?: boolean;
   /** Why an administrator's policy turns this row's control off, from the contract's denial helpers. */
   managed?: string | undefined;
@@ -481,6 +483,8 @@ export function SettingsRow({
         environments={context.connectedEnvironments}
         keys={settingKeys}
         field={settingField}
+        canApply={writable && context.scope.kind === "all"}
+        preview={settingPreview}
         overridingProjects={overridingProjects}
         {...(canWriteSettings
           ? {

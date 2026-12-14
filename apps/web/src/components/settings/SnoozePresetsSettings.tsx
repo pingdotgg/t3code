@@ -153,6 +153,8 @@ export function SnoozePresetsRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const saved = settings.snoozePresets;
+  const messages = useMessages();
+  const locale = useLocale();
   const nowMinute = useNowMinute();
   const now = new Date(`${nowMinute}Z`);
   // Edits build on a local draft, so a second edit before the first save echoes back
@@ -211,6 +213,16 @@ export function SnoozePresetsRow() {
     <SettingsRow
       serverScoped
       settingKeys={["snoozePresets"]}
+      settingPreview={({ snoozePresets }) =>
+        snoozePresets
+          .map((preset) => {
+            if (preset.kind === "at")
+              return `${whenLabel(preset.day, messages, locale)} ${preset.time}`;
+            const { amount, unit } = splitMinutes(preset.minutes);
+            return `${amount} ${messages(UNIT_LABELS[unit]({ count: amount }))}`;
+          })
+          .join(" · ")
+      }
       {...searchableSetting("snooze-options")}
       description={gt`Choices in every snooze menu, listed soonest first. Weekdays mean the next one after today.`}
       resetAction={

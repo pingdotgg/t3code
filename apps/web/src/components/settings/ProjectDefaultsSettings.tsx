@@ -1,9 +1,5 @@
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type ModelSelection,
-  type WorktreeSubmodules,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type WorktreeSubmodules } from "@t3tools/contracts";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
@@ -24,7 +20,6 @@ import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig
 import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { toastManager } from "../ui/toast";
 import { Switch } from "../ui/switch";
 import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
 import type { ProjectSettingsCategory } from "./ProjectSettingsPanel";
@@ -36,7 +31,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { useScopedModelSetting } from "./useScopedModelAvailability";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -118,23 +113,11 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     ? resolveProjectSettings(target.settings, null, null, null).settings
     : null;
 
-  const modelDisabledReason = useScopedModelDisabledReason(settings, entries);
+  const defaultModel = useScopedModelSetting("defaultModelSelection");
+  const fallbackModel = useScopedModelSetting("fallbackModelSelection");
   const effortDisabledReason = selection
-    ? modelDisabledReason(selection.instanceId, selection.model)
+    ? defaultModel.disabledReason(selection.instanceId, selection.model)
     : null;
-
-  const setModel = (value: ModelSelection | null) => {
-    const reason = value ? modelDisabledReason(value.instanceId, value.model) : null;
-    if (reason) {
-      toastManager.add({
-        type: "error",
-        title: gt`Default model not saved`,
-        description: reason,
-      });
-      return;
-    }
-    updateSettings({ defaultModelSelection: value });
-  };
 
   const modelRow = (
     <SettingsRow
@@ -161,7 +144,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         settings.defaultModelSelection !== null ? (
           <SettingResetButton
             ariaLabel={gt`Reset default model to default`}
-            onClick={() => setModel(null)}
+            onClick={() => defaultModel.setModel(null)}
           />
         ) : null
       }
@@ -174,7 +157,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               model={selection.model}
               lockedProvider={null}
               instanceEntries={entries}
-              modelOptionsByInstance={modelOptions}
+              modelOptionsByInstance={defaultModel.pickerOptions(modelOptions)}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
               {...(mixedModel
                 ? {
@@ -183,7 +166,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                       : gt({ context: "values differ across targets" })`Mixed`,
                   }
                 : {})}
-              getModelDisabledReason={modelDisabledReason}
+              getModelDisabledReason={defaultModel.disabledReason}
               onOpenProviderSetup={(instanceId) => {
                 if (representative)
                   void navigate({
@@ -192,7 +175,9 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                   });
               }}
               onInstanceModelChange={(instanceId, model) =>
-                setModel(pickModelSelection(mixedModel ? null : selection, instanceId, model))
+                defaultModel.setModel(
+                  pickModelSelection(mixedModel ? null : selection, instanceId, model),
+                )
               }
             />
             {!mixedModel && !presentation.providerNote && !effortDisabledReason && activeEntry ? (
@@ -204,7 +189,9 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                 allowPromptInjectedEffort={false}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                 onModelOptionsChange={(options) =>
-                  setModel(createModelSelection(selection.instanceId, selection.model, options))
+                  defaultModel.setModel(
+                    createModelSelection(selection.instanceId, selection.model, options),
+                  )
                 }
               />
             ) : null}
@@ -278,7 +265,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         mixedFallback || settings.fallbackModelSelection !== null ? (
           <SettingResetButton
             ariaLabel={gt`Reset fallback model to default`}
-            onClick={() => updateSettings({ fallbackModelSelection: null })}
+            onClick={() => fallbackModel.setModel(null)}
           />
         ) : null
       }
@@ -291,7 +278,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               model={fallbackSelection.model}
               lockedProvider={null}
               instanceEntries={entries}
-              modelOptionsByInstance={fallbackModelOptions}
+              modelOptionsByInstance={fallbackModel.pickerOptions(fallbackModelOptions)}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
               triggerAriaLabel={gt`Fallback model`}
               {...(mixedFallback
@@ -299,24 +286,15 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                 : settings.fallbackModelSelection === null
                   ? { triggerLabel: gt({ context: "no fallback model" })`None` }
                   : {})}
-              getModelDisabledReason={modelDisabledReason}
+              getModelDisabledReason={fallbackModel.disabledReason}
               onInstanceModelChange={(instanceId, model) => {
-                const reason = modelDisabledReason(instanceId, model);
-                if (reason) {
-                  toastManager.add({
-                    type: "error",
-                    title: gt`Fallback model not saved`,
-                    description: reason,
-                  });
-                  return;
-                }
-                updateSettings({
-                  fallbackModelSelection: pickModelSelection(
+                fallbackModel.setModel(
+                  pickModelSelection(
                     mixedFallback ? null : settings.fallbackModelSelection,
                     instanceId,
                     model,
                   ),
-                });
+                );
               }}
             />
             {settings.fallbackModelSelection !== null && fallbackEntry && !mixedFallback ? (
@@ -328,13 +306,13 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                 allowPromptInjectedEffort={false}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                 onModelOptionsChange={(options) =>
-                  updateSettings({
-                    fallbackModelSelection: createModelSelection(
+                  fallbackModel.setModel(
+                    createModelSelection(
                       fallbackSelection.instanceId,
                       fallbackSelection.model,
                       options,
                     ),
-                  })
+                  )
                 }
               />
             ) : null}

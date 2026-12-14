@@ -17853,7 +17853,6 @@
   "7802c1a28d81ded4": "Este proveedor no está disponible en este entorno.",
   "ac497701853768ee": [["provider"], " está desactivado."],
   "200ff55eaf23c2f1": [["provider"], " no está disponible."],
-  "97c143e17621f8a1": "No se guardó el modelo predeterminado",
   "c64ab020a8d1c210": "Modelo",
   "3ff3dc70aa94787d": "Modelo para los nuevos hilos de este proyecto.",
   "d7aedaf2fd73c419": "Modelo predeterminado para los nuevos hilos, seleccionado automáticamente. Los proyectos pueden anularlo.",
@@ -17872,7 +17871,6 @@
   "63e5ae80405f2664": "Restablecer el modelo alternativo al valor predeterminado",
   "c190142bc3ddfe92": "Modelo de respaldo",
   "367731ba52fe87d8": "Ninguno",
-  "c79388eb51b3174d": "No se guardó el modelo de respaldo",
   "bd96d1be6b0a3e4e": "Nuevos hilos",
   "557c56510769a334": "Permisos para los nuevos hilos de este proyecto.",
   "68ed8b9e3bc92b69": "Permisos predeterminados para los nuevos hilos. Los proyectos pueden anularlos.",
@@ -19214,7 +19212,6 @@
   "2817cd8f9d90912d": "Generación de texto",
   "2853fd05d87932f7": "Para los títulos de hilos y otros textos generados. El control de versiones tiene su propio ajuste. Los generadores de texto de Proveedores también aparecen aquí.",
   "539e8eba01e1978b": "Restablecer el modelo de generación de texto al valor predeterminado",
-  "05747a6c1e5a21d8": "No se guardó el modelo de generación de texto",
   "cd3bbca43f9ed096": "Los destinos seleccionados usan modos de streaming distintos.",
   "8875da1dd20012e8": "Restablecer el streaming de respuestas al valor predeterminado",
   "474db3fce8eb73f9": "Actualizaciones",
@@ -20050,7 +20047,6 @@
   "1376d0133ea47960": "Guías de revisión",
   "d5369c73812d6bce": "Debe ser un agente de código: lee la pull request en muchos pasos. Desactivado usa el modelo de escritura, o Codex o Claude si ese modelo es un generador de texto.",
   "dec43e2a35a7a286": "Modelo de la guía de revisión",
-  "6250776b73dd2d26": "No se guardó el modelo de la guía de revisión",
   "74892f6cb1b355a4": "Usar un modelo distinto para la guía de revisión",
   "d1f96a83a6c484a2": "Tus preferencias para las guías de revisión: qué mostrar primero, en qué detenerse o qué omitir. El formato y la cobertura de la guía no cambian.",
   "4b3db949f2222922": "Restablecer las instrucciones de guías de revisión al valor predeterminado",
@@ -20060,8 +20056,6 @@
   "851cfdd5c0526192": "Restablecer las plantillas de pull request al valor predeterminado",
   "1bc708752a0c225c": "Seguir las plantillas de pull request",
   "4125238369262ae7": "Modelo para los mensajes de commit, el texto de las pull requests y los nombres de ramas o marcadores. Si está desactivado, se usa el modelo de generación de texto configurado para este entorno.",
-  "bfd67f86669476ae": "No se guardó el modelo de escritura para el control de versiones",
-  "33e5bc3860f0adaf": "No se guardó el modelo de escritura",
   "3bf1007d65221692": "Usar un modelo de escritura distinto para el control de versiones",
   "a126620439bdc9f2": "Aplicar las instrucciones a todos",
   "ce81a3fa832af18f": "Escribir instrucciones personalizadas para todos",
@@ -20831,7 +20825,6 @@
   "7fe127faedc0decb": "Lo usan todos los que dictan en este entorno.",
   "f7f02a74c7e47854": "diccionario del proyecto",
   "d2ab60edcbe5bf62": "diccionario compartido",
-  "a723a1d6aaf921e4": "No se guardó el modelo de limpieza",
   "cd9b1c1e88f7f0e7": "Modelo de limpieza",
   "d3b8e536205dde84": "Modelo para limpiar las transcripciones, como uno más barato o más rápido. Si está desactivado, se usa el modelo de generación de texto configurado para este entorno.",
   "cb68cc443bde7c35": "Usar un modelo de limpieza distinto",
@@ -21377,12 +21370,6 @@
   "6e3ed65e6d847101": "No hay ninguna máquina disponible o se está guardando otro cambio de acciones.",
   "6122526b8479a6bd": "No se guardaron las acciones",
   "27eaed50af3b806b": "Esta conexión no puede cambiar los ajustes del entorno.",
-  "88e95224b094fc59": [
-    "Este modelo no está disponible en ",
-    ["environment"],
-    ". Selecciona ese entorno para elegir su modelo por separado."
-  ],
-  "d0e044944aaf0bfb": "Este modelo no está disponible en un entorno seleccionado. Selecciona ese entorno para elegir su modelo por separado.",
   "b5550427288c7e1b": "Esta conexión no tiene permiso para cambiar estos ajustes.",
   "1c87438d92076772": ["No se pudo guardar en ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "No se pudo iniciar la grabación del atajo.",
@@ -23575,5 +23562,12 @@
         "stopped": "Se dejó de buscar herramientas de T3"
       }
     ]
+  ],
+  "fe81350a9a034212": "Aplicar a todos los entornos con el valor predeterminado",
+  "7ec09b6954e0bed6": "Este modelo no está disponible en ninguno de los entornos seleccionados.",
+  "9b85cddd49582738": [
+    "Modelo no disponible en ",
+    ["environments"],
+    ". Se mantuvo la selección anterior en esos entornos."
   ]
 }

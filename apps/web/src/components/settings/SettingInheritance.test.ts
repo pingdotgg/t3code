@@ -2,7 +2,8 @@ import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/cont
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isEnvironmentSettingCustomized, settingInheritanceLayers } from "./SettingInheritance";
+import { isEnvironmentSettingCustomized } from "./scopedSettings";
+import { settingInheritanceLayers } from "./SettingInheritance";
 
 const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("project");

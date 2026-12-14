@@ -17753,7 +17753,6 @@
   "7802c1a28d81ded4": "Leverantören är inte tillgänglig i den här miljön.",
   "ac497701853768ee": [["provider"], " är avstängd."],
   "200ff55eaf23c2f1": [["provider"], " är inte tillgänglig."],
-  "97c143e17621f8a1": "Standardmodellen sparades inte",
   "c64ab020a8d1c210": "Modell",
   "3ff3dc70aa94787d": "Modell för nya trådar i det här projektet.",
   "d7aedaf2fd73c419": "Standardmodell för nya trådar, vald automatiskt. Projekt kan åsidosätta den.",
@@ -17772,7 +17771,6 @@
   "63e5ae80405f2664": "Återställ reservmodell till standard",
   "c190142bc3ddfe92": "Reservmodell",
   "367731ba52fe87d8": "Ingen",
-  "c79388eb51b3174d": "Reservmodellen sparades inte",
   "bd96d1be6b0a3e4e": "Nya trådar",
   "557c56510769a334": "Behörigheter för nya trådar i det här projektet.",
   "68ed8b9e3bc92b69": "Standardbehörigheter för nya trådar. Projekt kan åsidosätta dem.",
@@ -19109,7 +19107,6 @@
   "2817cd8f9d90912d": "Textgenerering",
   "2853fd05d87932f7": "För trådtitlar och annan genererad text. Versionshantering har en egen inställning. Textgeneratorer från Leverantörer visas också här.",
   "539e8eba01e1978b": "Återställ modell för textgenerering till standard",
-  "05747a6c1e5a21d8": "Modellen för textgenerering sparades inte",
   "cd3bbca43f9ed096": "De valda målen använder olika strömningslägen.",
   "8875da1dd20012e8": "Återställ strömning av svar till standard",
   "474db3fce8eb73f9": "Uppdateringar",
@@ -19948,7 +19945,6 @@
   "1376d0133ea47960": "Granskningsguider",
   "d5369c73812d6bce": "Måste vara en kodagent: den läser pull requesten i många steg. Av använder skrivmodellen, eller Codex eller Claude om den modellen är en textgenerator.",
   "dec43e2a35a7a286": "Modell för granskningsguider",
-  "6250776b73dd2d26": "Modellen för granskningsguider sparades inte",
   "74892f6cb1b355a4": "Använd en separat modell för granskningsguider",
   "d1f96a83a6c484a2": "Dina önskemål för granskningsguider: vad som ska visas först, fördjupas eller hoppas över. Guidens format och omfattning förblir desamma.",
   "4b3db949f2222922": "Återställ instruktioner för granskningsguider till standard",
@@ -19958,8 +19954,6 @@
   "851cfdd5c0526192": "Återställ mallar för pull requests till standard",
   "1bc708752a0c225c": "Följ mallar för pull requests",
   "4125238369262ae7": "Modell för commit-meddelanden, text i pull requests och namn på grenar eller bokmärken. När den är inaktiverad används modellen för textgenerering som konfigurerats för miljön.",
-  "bfd67f86669476ae": "Modellen för versionshanteringstexter sparades inte",
-  "33e5bc3860f0adaf": "Skrivmodellen sparades inte",
   "3bf1007d65221692": "Använd en separat modell för versionshanteringstexter",
   "a126620439bdc9f2": "Tillämpa instruktionerna på alla",
   "ce81a3fa832af18f": "Skriv anpassade instruktioner för alla",
@@ -20736,7 +20730,6 @@
   "7fe127faedc0decb": "Används av alla som dikterar i den här miljön.",
   "f7f02a74c7e47854": "projektordlistan",
   "d2ab60edcbe5bf62": "den gemensamma ordlistan",
-  "a723a1d6aaf921e4": "Rensningsmodellen sparades inte",
   "cd9b1c1e88f7f0e7": "Rensningsmodell",
   "d3b8e536205dde84": "Modell för rensning av transkriptioner, till exempel en billigare eller snabbare. När den är inaktiverad används modellen för textgenerering som konfigurerats för miljön.",
   "cb68cc443bde7c35": "Använd en separat rensningsmodell",
@@ -21274,12 +21267,6 @@
   "6e3ed65e6d847101": "Ingen tillgänglig dator, eller en annan åtgärdsändring håller på att sparas.",
   "6122526b8479a6bd": "Åtgärderna sparades inte",
   "27eaed50af3b806b": "Den här anslutningen kan inte ändra miljöinställningar.",
-  "88e95224b094fc59": [
-    "Modellen är inte tillgänglig på ",
-    ["environment"],
-    ". Välj den miljön för att välja dess modell separat."
-  ],
-  "d0e044944aaf0bfb": "Modellen är inte tillgänglig i en vald miljö. Välj den miljön för att välja dess modell separat.",
   "b5550427288c7e1b": "Den här anslutningen saknar behörighet att ändra de här inställningarna.",
   "1c87438d92076772": ["Kunde inte spara på ", ["label"], ": ", ["message"]],
   "ec5403735cffbcd4": "Kunde inte starta inspelning av kortkommando.",
@@ -23412,5 +23399,12 @@
         "stopped": "Slutade söka bland T3-verktyg"
       }
     ]
+  ],
+  "fe81350a9a034212": "Använd i alla miljöer med standardvärdet",
+  "7ec09b6954e0bed6": "Modellen är inte tillgänglig i någon av de valda miljöerna.",
+  "9b85cddd49582738": [
+    "Modellen är inte tillgänglig i ",
+    ["environments"],
+    ". Det tidigare valet behölls där."
   ]
 }

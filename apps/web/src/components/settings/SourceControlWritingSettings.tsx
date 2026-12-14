@@ -19,7 +19,7 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { useScopedModelSetting } from "./useScopedModelAvailability";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useTextGenerationTargets } from "../../textGenerators";
@@ -35,7 +35,6 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
-import { toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -168,7 +167,8 @@ export function SourceControlWritingSettingsSection() {
     activeSelection.instanceId,
     activeSelection.model,
   );
-  const writerModelDisabledReason = useScopedModelDisabledReason(settings, writerEntries, true);
+  const writerModel = useScopedModelSetting("sourceControlWriterModelSelection");
+  const reviewModel = useScopedModelSetting("reviewGuideModelSelection");
   const writerInstanceEntry = writerEntries.find(
     (entry) => entry.instanceId === activeSelection.instanceId,
   );
@@ -195,12 +195,6 @@ export function SourceControlWritingSettingsSection() {
     projectAgentProviders,
     reviewGuideSelection.instanceId,
     reviewGuideSelection.model,
-  );
-  const reviewGuideModelDisabledReason = useScopedModelDisabledReason(
-    settings,
-    instanceEntries,
-    true,
-    true,
   );
   const canEnableReviewGuideModel = instanceEntries.some(
     (entry) =>
@@ -369,28 +363,21 @@ export function SourceControlWritingSettingsSection() {
                       model={reviewGuideSelection.model}
                       lockedProvider={null}
                       instanceEntries={instanceEntries}
-                      modelOptionsByInstance={reviewGuideModelOptionsByInstance}
+                      modelOptionsByInstance={reviewModel.pickerOptions(
+                        reviewGuideModelOptionsByInstance,
+                      )}
                       triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                       triggerAriaLabel={gt`Review guide model`}
                       {...(mixedReviewGuideModel ? { triggerLabel: gt`Mixed` } : {})}
-                      getModelDisabledReason={reviewGuideModelDisabledReason}
+                      getModelDisabledReason={reviewModel.disabledReason}
                       onInstanceModelChange={(instanceId, model) => {
-                        const reason = reviewGuideModelDisabledReason(instanceId, model);
-                        if (reason) {
-                          toastManager.add({
-                            type: "error",
-                            title: gt`Review guide model not saved`,
-                            description: reason,
-                          });
-                          return;
-                        }
-                        updateSettings({
-                          reviewGuideModelSelection: pickModelSelection(
+                        reviewModel.setModel(
+                          pickModelSelection(
                             mixedReviewGuideModel ? null : reviewGuideSelection,
                             instanceId,
                             model,
                           ),
-                        });
+                        );
                       }}
                     />
                   ) : null}
@@ -407,13 +394,13 @@ export function SourceControlWritingSettingsSection() {
                       includePlanAgent={selectsPlanAgent(reviewGuideSelection.options)}
                       triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                       onModelOptionsChange={(options) =>
-                        updateSettings({
-                          reviewGuideModelSelection: createModelSelection(
+                        reviewModel.setModel(
+                          createModelSelection(
                             reviewGuideSelection.instanceId,
                             reviewGuideSelection.model,
                             options,
                           ),
-                        })
+                        )
                       }
                     />
                   ) : null}
@@ -423,7 +410,7 @@ export function SourceControlWritingSettingsSection() {
                     disabled={!usesReviewGuideModel && !canEnableReviewGuideModel}
                     onCheckedChange={(checked) => {
                       if (!checked) {
-                        updateSettings({ reviewGuideModelSelection: null });
+                        reviewModel.setModel(null);
                         return;
                       }
                       const seedCandidates = [
@@ -437,25 +424,9 @@ export function SourceControlWritingSettingsSection() {
                         projectAgentProviders.some(
                           (provider) => provider.instanceId === candidate.instanceId,
                         ) &&
-                        reviewGuideModelDisabledReason(candidate.instanceId, candidate.model) ===
-                          null;
+                        reviewModel.disabledReason(candidate.instanceId, candidate.model) === null;
                       const seed = seedCandidates.find(isUsableSeed) ?? reviewGuideSelection;
-                      const reason = reviewGuideModelDisabledReason(seed.instanceId, seed.model);
-                      if (reason) {
-                        toastManager.add({
-                          type: "error",
-                          title: gt`Review guide model not saved`,
-                          description: reason,
-                        });
-                        return;
-                      }
-                      updateSettings({
-                        reviewGuideModelSelection: createModelSelection(
-                          seed.instanceId,
-                          seed.model,
-                          seed.options,
-                        ),
-                      });
+                      reviewModel.setModel(seed);
                     }}
                     aria-label={gt`Use a separate review guide model`}
                   />
@@ -575,7 +546,7 @@ export function SourceControlWritingSettingsSection() {
                     model={activeSelection.model}
                     lockedProvider={null}
                     instanceEntries={writerEntries}
-                    modelOptionsByInstance={modelOptionsByInstance}
+                    modelOptionsByInstance={writerModel.pickerOptions(modelOptionsByInstance)}
                     triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                     triggerAriaLabel={gt`Source control writer model`}
                     {...(mixedWriterModel ? { triggerLabel: gt`Mixed` } : {})}
@@ -589,24 +560,15 @@ export function SourceControlWritingSettingsSection() {
                           },
                         }
                       : {})}
-                    getModelDisabledReason={writerModelDisabledReason}
+                    getModelDisabledReason={writerModel.disabledReason}
                     onInstanceModelChange={(instanceId, model) => {
-                      const reason = writerModelDisabledReason(instanceId, model);
-                      if (reason) {
-                        toastManager.add({
-                          type: "error",
-                          title: gt`Source control writer model not saved`,
-                          description: reason,
-                        });
-                        return;
-                      }
-                      updateSettings({
-                        sourceControlWriterModelSelection: pickModelSelection(
+                      writerModel.setModel(
+                        pickModelSelection(
                           mixedWriterModel ? null : activeSelection,
                           instanceId,
                           model,
                         ),
-                      });
+                      );
                     }}
                   />
                 ) : null}
@@ -623,13 +585,13 @@ export function SourceControlWritingSettingsSection() {
                     includePlanAgent={selectsPlanAgent(activeSelection.options)}
                     triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                     onModelOptionsChange={(options) =>
-                      updateSettings({
-                        sourceControlWriterModelSelection: createModelSelection(
+                      writerModel.setModel(
+                        createModelSelection(
                           activeSelection.instanceId,
                           activeSelection.model,
                           options,
                         ),
-                      })
+                      )
                     }
                   />
                 ) : null}
@@ -638,29 +600,15 @@ export function SourceControlWritingSettingsSection() {
                   checked={mixedWriterModel ? false : usesDedicatedModel}
                   disabled={(mixedWriterModel || !usesDedicatedModel) && !canEnableDedicatedModel}
                   onCheckedChange={(checked) => {
-                    if (checked) {
-                      const reason = writerModelDisabledReason(
-                        defaultModelSelection.instanceId,
-                        defaultModelSelection.model,
-                      );
-                      if (reason) {
-                        toastManager.add({
-                          type: "error",
-                          title: gt`Writer model not saved`,
-                          description: reason,
-                        });
-                        return;
-                      }
-                    }
-                    updateSettings({
-                      sourceControlWriterModelSelection: checked
+                    writerModel.setModel(
+                      checked
                         ? createModelSelection(
                             defaultModelSelection.instanceId,
                             defaultModelSelection.model,
                             defaultModelSelection.options,
                           )
                         : null,
-                    });
+                    );
                   }}
                   aria-label={gt`Use a separate source control writer model`}
                 />
