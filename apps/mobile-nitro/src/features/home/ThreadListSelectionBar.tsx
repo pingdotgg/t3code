@@ -324,6 +324,7 @@ export function ThreadListSelectionBar(props: {
             fontWeight="semibold"
             color={theme.foreground}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={{ flex: 1, minWidth: 0 }}
           >
             {countLabel}
@@ -337,7 +338,13 @@ export function ThreadListSelectionBar(props: {
             }}
             style={{ opacity: selectAllEnabled ? 1 : 0.45 }}
           >
-            <Text fontSize={14} fontWeight="medium" color={theme.primaryText} numberOfLines={1}>
+            <Text
+              fontSize={14}
+              fontWeight="medium"
+              color={theme.primaryText}
+              numberOfLines={1}
+              iosRenderer="core-text"
+            >
               {selectAllLabel}
             </Text>
             {selectAllEnabled ? (
@@ -378,6 +385,7 @@ export function ThreadListSelectionBar(props: {
               fontWeight="medium"
               color={primaryMeta.disabled ? theme.muted : theme.primaryForeground}
               numberOfLines={1}
+              iosRenderer="core-text"
               layout={{ flexShrink: 1 }}
             >
               {primaryMeta.label}
@@ -418,6 +426,7 @@ export function ThreadListSelectionBar(props: {
               fontWeight="medium"
               color={secondaryEnabled ? theme.secondaryButtonForeground : theme.muted}
               numberOfLines={1}
+              iosRenderer="core-text"
               layout={{ flexShrink: 1 }}
             >
               {secondaryLabel}

@@ -94,14 +94,14 @@ function FilterChip(props: {
       }}
       style={{
         background: props.selected ? theme.primary : theme.subtle,
-        borderColor: props.selected ? theme.primary : theme.border,
+        borderColor: props.selected ? theme.primary : theme.subtle,
         cornerRadius: 16,
       }}
     >
       <Text
         fontSize={12}
         fontWeight="medium"
-        color={props.selected ? theme.primaryForeground : theme.foreground}
+        color={props.selected ? theme.primaryForeground : theme.muted}
       >
         {props.label}
       </Text>
@@ -128,18 +128,30 @@ function RunRow(props: {
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <WorkflowChip name={run.workflow} />
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flex: 1 }}
+          >
             {run.workflow}
           </Text>
           <Text fontSize={12} fontWeight="medium" color={workflowToneColor(theme, state.tone)}>
             {state.word}
           </Text>
         </View>
-        <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={15}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {run.title}
         </Text>
         {run.subject === undefined ? null : props.onOpenSubject === null ? (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
             {workflowSubjectLine(run.subject)}
           </Text>
         ) : (
@@ -147,13 +159,19 @@ function RunRow(props: {
             onPress={props.onOpenSubject}
             layout={{ alignSelf: "flex-start", paddingTop: 2, paddingBottom: 2 }}
           >
-            <Text fontSize={12} color={theme.primary} numberOfLines={1}>
+            <Text fontSize={12} color={theme.primary} numberOfLines={1} iosRenderer="label">
               {workflowSubjectLine(run.subject)}
             </Text>
           </Pressable>
         )}
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flex: 1 }}
+          >
             {workflowRunNow(props.node, m)}
           </Text>
           <Text fontSize={12} color={theme.muted}>

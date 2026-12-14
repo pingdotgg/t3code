@@ -94,12 +94,12 @@ change under `src/` or in a shared package keeps the fingerprint, and the instal
 this machine goes to `.nitro/build`, so the next one is incremental.
 
 Release builds compile part of the JavaScript into the binary, so they are not shared this way.
-`vp run typecheck` and `vp run test` are cached tasks: they replay when nothing they read changed.
+`vp run test` is a cached task: it replays when nothing it reads changed.
 
 ## Building
 
 - The SDK's Hermes compilers are macOS arm64 only, so native builds need an Apple Silicon Mac with
-  Xcode 27 and Bun. Linux can typecheck and bundle: `vp run typecheck`, `vp run bundle:check`.
+  Xcode 27 and Bun. Linux can type check and bundle: `vp run check` from the repo root, `vp run bundle:check`.
 - Run `nitro-ui prepare` after changing a `Modules/*/src/*.nitro.ts` spec.
 - Swift receives JS callbacks as `any Callback<(Args), Return>` and calls them with
   `callAndForget`, not as closures. Don't name a spec parameter after a C++ keyword such as
@@ -108,9 +108,7 @@ Release builds compile part of the JavaScript into the binary, so they are not s
   CLI writes into its generated app package.
 - `patches/nitro-ui-renderer@0.4.0.patch` makes `List` re-measure a cell whose
   content changed height (flow layout keeps a cell's first size otherwise) and exports
-  `RootLayoutContext`. Its root controller also defers the iPhone Duo's vertical bar decision to
-  a presented sheet; a plain controller keeps it, and the rail and its clock then stay up over a
-  sheet that asked for horizontal bars. Layout only runs after a React commit, so a native view whose height
+  `RootLayoutContext`. Layout only runs after a React commit, so a native view whose height
   changes on its own (the markdown view after an image loads) asks for a pass through it.
 - A view that sizes itself sets `NLSetMeasureCallback` on its `LayoutNode` directly; the
   renderer's measuring initializer is internal.

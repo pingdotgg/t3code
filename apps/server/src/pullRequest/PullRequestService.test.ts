@@ -1971,7 +1971,7 @@ it.effect("keeps routed reads separate when the GitHub account changes", () =>
         ],
       });
       const readOperation = (input: Parameters<typeof service.diff>[0]) =>
-        // @effect-diagnostics-next-line unnecessaryEffectGen:off - the generator unifies the per-operation union of Effect types, which Effect.asVoid cannot infer through.
+        // oxlint-disable-next-line effecttsgo/unnecessary-effect-gen -- the generator unifies the per-operation union of Effect types, which Effect.asVoid cannot infer through.
         Effect.gen(function* () {
           yield* service[operation](input);
         });
@@ -2046,7 +2046,7 @@ it.effect("isolates routed caches for two credentials belonging to the same acco
         ],
       });
       const readOperation = (input: Parameters<typeof service.diff>[0]) =>
-        // @effect-diagnostics-next-line unnecessaryEffectGen:off - the generator unifies the per-operation union of Effect types, which Effect.asVoid cannot infer through.
+        // oxlint-disable-next-line effecttsgo/unnecessary-effect-gen -- the generator unifies the per-operation union of Effect types, which Effect.asVoid cannot infer through.
         Effect.gen(function* () {
           yield* service[operation](input);
         });
@@ -2370,7 +2370,7 @@ it.effect("keeps reading a host's thinned-out slices until a filtered page is fu
   }),
 );
 
-it.effect("hands a host's own resume position back on the next read", () =>
+it.effect("hands a host's resume position back, even after a slice it emptied", () =>
   Effect.gen(function* () {
     const resumed: Array<string | undefined> = [];
     const service = yield* makeService({
@@ -2388,7 +2388,9 @@ it.effect("hands a host's own resume position back on the next read", () =>
           listChangeRequests: (input) => {
             resumed.push(input.cursor?.resumeAfter);
             return Effect.succeed({
-              items: [changeRequest(resumed.length, "2026-07-02T00:00:00Z")],
+              // The first slice is one the host's own filter emptied.
+              items:
+                resumed.length === 1 ? [] : [changeRequest(resumed.length, "2026-07-02T00:00:00Z")],
               truncated: true,
               continues: true,
               resumeAfter: `2026-07-01T00:00:00.000Z~${resumed.length}`,
@@ -2399,8 +2401,13 @@ it.effect("hands a host's own resume position back on the next read", () =>
     });
 
     const first = yield* service.list({ state: "open", limit: 1 });
-    yield* service.list({ state: "open", limit: 1, cursors: first.nextCursors });
-    assert.deepStrictEqual(resumed, [undefined, "2026-07-01T00:00:00.000Z~1"]);
+    const second = yield* service.list({ state: "open", limit: 1, cursors: first.nextCursors });
+    yield* service.list({ state: "open", limit: 1, cursors: second.nextCursors });
+    assert.deepStrictEqual(resumed, [
+      undefined,
+      "2026-07-01T00:00:00.000Z~1",
+      "2026-07-01T00:00:00.000Z~2",
+    ]);
   }),
 );
 
@@ -2544,6 +2551,30 @@ it.effect("tracks environment viewed files by revision and refuses a baseline it
       (yield* service.filesViewed(reference)).files.find((file) => file.path === "beta.ts"),
       { path: "beta.ts", state: "viewed" },
     );
+  }),
+);
+
+it.effect("does not reuse an expired revision when the host omits a newly viewed file", () =>
+  Effect.gen(function* () {
+    const revisions = new Map([["alpha.ts", "old"]]);
+    const unreadable = new Set<string>();
+    const service = yield* environmentViewedService(revisions, [], unreadable);
+    const reference = GITLAB_REFERENCE;
+    const mark = (viewed: boolean) =>
+      service.setFilesViewed({ ...reference, files: [{ path: "alpha.ts", viewed }] });
+    yield* mark(true);
+    yield* mark(false);
+
+    yield* TestClock.adjust("61 seconds");
+    revisions.set("alpha.ts", "current");
+    unreadable.add("alpha.ts");
+    yield* mark(true);
+
+    unreadable.clear();
+    yield* service.invalidate({ reference });
+    assert.deepStrictEqual((yield* service.filesViewed(reference)).files, [
+      { path: "alpha.ts", state: "viewed" },
+    ]);
   }),
 );
 

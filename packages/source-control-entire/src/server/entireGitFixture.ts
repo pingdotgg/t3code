@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The fixture builds real repositories with synchronous git runs.
+// oxlint-disable effecttsgo/node-builtin-import -- The fixture builds real repositories with synchronous git runs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

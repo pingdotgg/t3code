@@ -32,6 +32,7 @@ import { msg, T, useGT } from "gt-react";
 import { memo, useState } from "react";
 
 import { m } from "~/i18n/messages";
+import { textDirection } from "~/textDirection";
 import { cn } from "~/lib/utils";
 import { useQuietThreadProjection } from "~/state/entities";
 import { filesystemEnvironment, useFilesystemReadAccess } from "~/state/filesystem";
@@ -92,7 +93,9 @@ const RepositorySection = memo(function RepositorySection(props: {
     }),
   );
   const summary = repositorySectionSummary(status.data);
-  const Chevron = props.expanded ? ChevronDownIcon : ChevronRightIcon;
+  const expandable = props.showActions || props.removable;
+  const expanded = props.expanded && expandable;
+  const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
   const bodyId = `thread-repository-${props.sectionKey}`;
   const gt = useGT();
 
@@ -107,13 +110,22 @@ const RepositorySection = memo(function RepositorySection(props: {
         size="sm"
         variant="ghost"
         part="row"
-        aria-expanded={props.expanded}
-        aria-controls={props.expanded ? bodyId : undefined}
-        onClick={() => props.onToggle(props.sectionKey)}
+        {...(expandable
+          ? {
+              "aria-expanded": expanded,
+              "aria-controls": expanded ? bodyId : undefined,
+              onClick: () => props.onToggle(props.sectionKey),
+            }
+          : { render: <div /> })}
       >
-        <Chevron className={THREAD_DETAILS_PANEL_CHEVRON_CLASS} aria-hidden />
+        <Chevron
+          className={cn(THREAD_DETAILS_PANEL_CHEVRON_CLASS, !expandable && "invisible")}
+          aria-hidden
+        />
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="max-w-2/3 shrink-0 truncate">{props.name}</span>
+          <span dir={textDirection(props.name)} className="max-w-2/3 shrink-0 truncate">
+            {props.name}
+          </span>
           <span className="min-w-0 truncate font-normal text-muted-foreground">
             {summary === null
               ? (status.error ?? "")
@@ -129,28 +141,33 @@ const RepositorySection = memo(function RepositorySection(props: {
                 </span>
               ) : null}
               {summary.changedFiles > 0 ? (
-                <>
-                  <span className="text-diff-addition-foreground">
+                <span
+                  role="group"
+                  aria-label={gt`${{ additions: summary.insertions }} additions, ${{ deletions: summary.deletions }} deletions`}
+                  className="flex items-baseline gap-2"
+                >
+                  <span aria-hidden="true" className="text-diff-addition-foreground">
                     +{formatDiffCount(summary.insertions)}
                   </span>
-                  <span className="text-diff-deletion-foreground">
+                  <span aria-hidden="true" className="text-diff-deletion-foreground">
                     -{formatDiffCount(summary.deletions)}
                   </span>
-                </>
+                </span>
               ) : null}
             </span>
           ) : null}
         </span>
       </ThreadDetailsControl>
-      {props.expanded ? (
+      {expanded ? (
         <div id={bodyId} className="flex flex-col ps-4">
-          <GitActionsControl
-            target={{ key: props.sectionKey, cwd: props.cwd, name: props.name }}
-            threadRef={props.threadRef}
-            owner={props.owner}
-            showActions={props.showActions}
-            showChanges={false}
-          />
+          {props.showActions ? (
+            <GitActionsControl
+              target={{ key: props.sectionKey, cwd: props.cwd, name: props.name }}
+              threadRef={props.threadRef}
+              owner={props.owner}
+              showChanges={false}
+            />
+          ) : null}
           {props.removable ? (
             <ThreadDetailsControl
               size="sm"
@@ -217,7 +234,7 @@ function OtherRepositoryItems(props: {
   return repositories.map((repository) => (
     <MenuItem key={repository.repositoryPath} onClick={() => props.onPick(repository)}>
       <FolderGitIcon />
-      <MenuItemLabel>{repository.name}</MenuItemLabel>
+      <MenuItemLabel dir={textDirection(repository.name)}>{repository.name}</MenuItemLabel>
     </MenuItem>
   ));
 }
