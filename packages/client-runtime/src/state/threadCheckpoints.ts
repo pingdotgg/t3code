@@ -24,14 +24,19 @@ export function findRevertCheckpoint(
 ) {
   if (projection == null || turnCount === undefined) return undefined;
   const repositories = repositoryCheckpointScopeIds(projection.checkpointScopes);
-  return projection.checkpoints.findLast(
-    (checkpoint) =>
-      !repositories.has(checkpoint.scopeId) &&
-      checkpoint.status !== "stale" &&
-      (checkpoint.appRunOrdinal === turnCount ||
-        (checkpoint.appRunOrdinal === null &&
-          checkpoint.ordinalWithinScope === turnCount &&
-          (turnCount === 0 || checkpoint.conversationOnly === true))),
+  const candidates = projection.checkpoints.filter(
+    (checkpoint) => !repositories.has(checkpoint.scopeId) && checkpoint.status !== "stale",
+  );
+  // A thread that moved folders has a root scope per folder; the new folder's baseline for a
+  // turn sits beside that turn's own checkpoint, which is the one to rewind to.
+  return (
+    candidates.findLast((checkpoint) => checkpoint.appRunOrdinal === turnCount) ??
+    candidates.findLast(
+      (checkpoint) =>
+        checkpoint.appRunOrdinal === null &&
+        checkpoint.ordinalWithinScope === turnCount &&
+        (turnCount === 0 || checkpoint.conversationOnly === true),
+    )
   );
 }
 

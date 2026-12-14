@@ -445,3 +445,53 @@ it.effect("answers a turn in a folder that is not a repository with an empty pat
     assert.isUndefined(result.repositories);
   }).pipe(Effect.provide(layer));
 });
+
+it.effect("reads an earlier turn through the thread's current folder once its own is gone", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const current = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-diff-moved-" });
+    // The checkout turn 1 ran in was moved (`git worktree move`); the refs stayed in the repository.
+    const removed = path.join(current, "moved-away");
+    const diffCheckpoints = vi.fn((_input: CheckpointStore.DiffCheckpointsInput) =>
+      Effect.succeed("diff --git a/file b/file"),
+    );
+    const checkpoint = (scopeId: CheckpointScopeId, ordinal: number, runId: RunId | null) => ({
+      scopeId,
+      runId,
+      ordinalWithinScope: ordinal,
+      appRunOrdinal: runId === null ? null : ordinal,
+      status: "ready" as const,
+      ref: CheckpointRef.make(`refs/t3/test/${scopeId}/${ordinal}`),
+    });
+    const layer = layerFor({
+      projection: Effect.succeed({
+        runs: [
+          { id: firstRunId, ordinal: 1, status: "completed" },
+          { id: secondRunId, ordinal: 2, status: "completed" },
+        ],
+        checkpointScopes: [
+          { id: firstScopeId, runId: firstRunId, kind: "root_run", cwd: removed },
+          { id: secondScopeId, runId: secondRunId, kind: "root_run", cwd: current },
+        ],
+        checkpoints: [
+          checkpoint(firstScopeId, 0, null),
+          checkpoint(firstScopeId, 1, firstRunId),
+          checkpoint(secondScopeId, 1, null),
+          checkpoint(secondScopeId, 2, secondRunId),
+        ],
+      }),
+      diffCheckpoints,
+    });
+
+    yield* Effect.gen(function* () {
+      const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+      yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 1 });
+    }).pipe(Effect.provide(layer));
+
+    assert.deepEqual(
+      diffCheckpoints.mock.calls.map(([input]) => input.cwd),
+      [current],
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

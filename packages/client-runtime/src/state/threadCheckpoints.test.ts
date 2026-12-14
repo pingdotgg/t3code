@@ -12,7 +12,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveThreadCheckpointSummaries } from "./threadCheckpoints.ts";
+import { deriveThreadCheckpointSummaries, findRevertCheckpoint } from "./threadCheckpoints.ts";
 
 function checkpoint(
   run: string,
@@ -157,4 +157,24 @@ describe("deriveThreadCheckpointSummaries", () => {
       expect(metadataVisits).toBeLessThanOrEqual(messages.length);
     },
   );
+});
+
+describe("findRevertCheckpoint", () => {
+  it("rewinds to a turn's own checkpoint, not another folder's baseline at that turn", () => {
+    const turn = checkpoint("run-1", { scopeId: CheckpointScopeId.make("scope-a") });
+    // Taken by the next turn after the thread moved; projected as conversation-only.
+    const baseline = checkpoint("baseline", {
+      id: CheckpointId.make("checkpoint-baseline"),
+      scopeId: CheckpointScopeId.make("scope-b"),
+      runId: null,
+      appRunOrdinal: null,
+      conversationOnly: true,
+    });
+    for (const checkpoints of [
+      [turn, baseline],
+      [baseline, turn],
+    ]) {
+      expect(findRevertCheckpoint({ checkpoints, checkpointScopes: [] }, 1)?.id).toBe(turn.id);
+    }
+  });
 });

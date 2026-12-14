@@ -14,6 +14,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -437,10 +438,19 @@ export const make = Effect.gen(function* () {
         });
       }
 
+      // A root scope keeps the folder its turn ran in, which may since have been moved or removed.
+      // Its refs live in the repository, so a later folder of the thread reads them just as well.
+      const readable = yield* Effect.findFirst(
+        toScope.kind === "root_run"
+          ? [toScope, ...projection.checkpointScopes.filter((scope) => scope.kind === "root_run")]
+          : [toScope],
+        (scope) => fileSystem.exists(scope.cwd).pipe(Effect.orElseSucceed(() => false)),
+      );
+      const readCwd = Option.getOrElse(readable, () => toScope).cwd;
       const excludePaths = nested?.get(toScope.id);
       const diff = yield* patchBetween(
         {
-          cwd: toScope.cwd,
+          cwd: readCwd,
           fromCheckpointRef,
           toCheckpointRef: toCheckpoint.ref,
           fallbackFromToHead: false,
