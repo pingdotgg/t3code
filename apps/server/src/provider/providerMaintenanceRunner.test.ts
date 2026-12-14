@@ -476,7 +476,9 @@ describe("providerMaintenanceRunner", () => {
       });
       // Open sessions keep the runtime they started on, so a managed update must not wait for them.
       const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
-      yield* gate.execute(CODEX_INSTANCE_ID, CODEX_DRIVER, Effect.never).pipe(Effect.forkScoped);
+      yield* gate
+        .execute(CODEX_INSTANCE_ID, { driver: CODEX_DRIVER }, Effect.never)
+        .pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
 
       const result = yield* updater.updateProvider(CODEX_DRIVER);
@@ -743,14 +745,14 @@ describe("providerMaintenanceRunner", () => {
       const shared = yield* gate
         .execute(
           CODEX_WORK_INSTANCE_ID,
-          CODEX_DRIVER,
+          { driver: CODEX_DRIVER },
           Effect.sync(() => log.push("shared installation ran")),
         )
         .pipe(Effect.forkScoped);
       const other = yield* gate
         .execute(
           OPENCODE_INSTANCE_ID,
-          OPENCODE_DRIVER,
+          { driver: OPENCODE_DRIVER },
           Effect.sync(() => log.push("other driver ran")),
         )
         .pipe(Effect.forkScoped);
@@ -1315,7 +1317,7 @@ it.effect(
           const activeWork = yield* gate
             .execute(
               CODEX_INSTANCE_ID,
-              CODEX_DRIVER,
+              { driver: CODEX_DRIVER },
               Deferred.succeed(workStarted, undefined).pipe(
                 Effect.andThen(Deferred.await(releaseWork)),
               ),

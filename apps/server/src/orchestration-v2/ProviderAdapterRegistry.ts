@@ -14,6 +14,7 @@ import * as ModelManifest from "../provider/ModelManifest.ts";
 import { brokenRuntimeError } from "../provider/providerCompatibility.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/adapterDriver";
+import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const isProviderSetupError = Schema.is(ProviderSetupError);
@@ -49,6 +50,10 @@ export interface ProviderAdapterRegistryV2Shape {
     instanceId: ProviderInstanceId,
   ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2["Service"], ProviderAdapterRegistryV2Error>;
   readonly list: () => Effect.Effect<ReadonlyArray<ProviderInstanceId>>;
+  /** What installs the CLI the instance launches; `undefined` when that is unknown. */
+  readonly resolveMaintenance?: (
+    instanceId: ProviderInstanceId,
+  ) => Effect.Effect<ProviderMaintenanceCapabilities | undefined>;
   readonly getMetadata?: (instanceId: ProviderInstanceId) => Effect.Effect<
     {
       readonly driver: ProviderAdapter.ProviderAdapterV2["Service"]["driver"];
@@ -158,6 +163,12 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
           Effect.map((available) => available.map((instance) => instance.instanceId)),
         );
       }),
+      resolveMaintenance: Effect.fn("ProviderAdapterRegistryV2.resolveMaintenance")(
+        function* (instanceId) {
+          const instance = yield* instances.getInstance(instanceId);
+          return instance === undefined ? undefined : yield* instance.snapshot.resolveMaintenance();
+        },
+      ),
       getMetadata: Effect.fn("ProviderAdapterRegistry.getMetadata")(function* (instanceId) {
         const instance = yield* instances.getInstance(instanceId);
         if (instance === undefined) {

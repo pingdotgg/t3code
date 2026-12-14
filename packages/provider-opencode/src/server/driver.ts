@@ -361,15 +361,22 @@ export const OpenCodeDriver: ProviderDriver<
           : runtimeProbe.get,
       ),
     );
+    // With a server URL every session connects to that server and none spawns the local CLI.
+    const externalRuntime = effectiveConfig.serverUrl.trim().length > 0;
     const resolveMaintenance = (options?: { readonly fresh?: boolean }) =>
-      !effectiveConfig.enabled
+      (!effectiveConfig.enabled
         ? Effect.succeed(noUpdate)
         : options?.fresh === true
           ? runtimeProbe.refresh.pipe(
               Effect.ignore,
               Effect.andThen(cachedMaintenance({ fresh: true })),
             )
-          : cachedMaintenance();
+          : cachedMaintenance()
+      ).pipe(
+        Effect.map((capabilities) =>
+          externalRuntime ? { ...capabilities, externalRuntime } : capabilities,
+        ),
+      );
     const openCodeV1Adapter = yield* OpenCodeAdapterV2.OpenCodeAdapterV2Driver.create({
       instanceId,
       displayName,

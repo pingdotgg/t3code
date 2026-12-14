@@ -126,17 +126,20 @@ const INSTALLING_STALE_MS = 20_000;
 
 /**
  * Tells the other T3 servers sharing `directory` that a driver's CLI is being replaced. A marker
- * names the driver alone: a server that cannot prove which installer owns the CLI it launches
- * cannot name the installation the way the updating server does.
+ * names the driver and the update's lock key, which servers already agree on to serialize update
+ * commands.
  */
 export const makeInstallingMarker = (directory = lockDirectory()) => {
   // This server's own installs are gated per installation, which is narrower than the driver.
   const own = new Set<string>();
   const prefix = (driver: ProviderDriverKind) => `installing-${hash(driver).slice(0, 16)}-`;
 
-  /** `lockKey` keeps two installs of one driver apart. Without a usable directory, run unmarked. */
+  const markerName = (driver: ProviderDriverKind, lockKey: string) =>
+    `${prefix(driver)}${hash(lockKey).slice(0, 16)}`;
+
+  /** Without a usable directory, the install runs unmarked. */
   const hold = (driver: ProviderDriverKind, lockKey: string) => {
-    const name = `${prefix(driver)}${hash(lockKey).slice(0, 16)}`;
+    const name = markerName(driver, lockKey);
     return Effect.acquireRelease(
       Effect.promise(async () => {
         own.add(name);
@@ -161,16 +164,18 @@ export const makeInstallingMarker = (directory = lockDirectory()) => {
   };
 
   /**
-   * Whether another server is installing the driver's CLI. Synchronous so a launch with nothing
-   * to wait for proceeds as before; an unreadable marker is not waited for.
+   * Whether another server is installing the driver's CLI: under `lockKey`, or under any lock key
+   * when it is `null`. Synchronous so a launch with nothing to wait for proceeds as before; an
+   * unreadable marker is not waited for.
    */
-  const isInstalling = (driver: ProviderDriverKind): boolean => {
+  const isInstalling = (driver: ProviderDriverKind, lockKey: string | null): boolean => {
+    const wanted = lockKey === null ? null : markerName(driver, lockKey);
     try {
       return NodeFS.readdirSync(directory).some((entry) => {
         const name = entry.endsWith(".lock") ? entry.slice(0, -".lock".length) : null;
         return (
           name !== null &&
-          name.startsWith(prefix(driver)) &&
+          (wanted === null ? name.startsWith(prefix(driver)) : name === wanted) &&
           !own.has(name) &&
           checkSync(NodePath.join(directory, name), {
             realpath: false,

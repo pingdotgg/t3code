@@ -1123,7 +1123,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
         const h = yield* makeClaudeHarness({
           runtimePolicy: { cwd },
           installationGate: ProviderInstallationGate.ProviderInstallationGate.of({
-            execute: (gatedInstanceId, _driver, effect) =>
+            execute: (gatedInstanceId, _launch, effect) =>
               Effect.sync(() => log.push(`enter ${gatedInstanceId}`)).pipe(
                 Effect.andThen(effect),
                 Effect.ensuring(Effect.sync(() => log.push("exit"))),

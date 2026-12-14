@@ -1,4 +1,5 @@
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,11 +21,11 @@ export class ProviderInstallationGate extends Context.Service<
   {
     /**
      * Runs provider work once no update of the instance's installation is running or waiting, and
-     * no other T3 server on this machine is installing the driver's CLI.
+     * no other T3 server on this machine is installing a CLI the launch could run.
      */
     readonly execute: <A, E, R>(
       instanceId: ProviderInstanceId,
-      driver: ProviderDriverKind,
+      launch: ProviderLaunch,
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
     /**
@@ -39,8 +40,42 @@ export class ProviderInstallationGate extends Context.Service<
   }
 >()("t3/provider/ProviderInstallationGate") {}
 
+/** What `execute` is about to launch. Without `maintenance`, any install of the driver is waited for. */
+export interface ProviderLaunch {
+  readonly driver: ProviderDriverKind;
+  /** Resolved only while another server is installing the driver. */
+  readonly maintenance?: Effect.Effect<ProviderMaintenanceCapabilities | undefined> | undefined;
+}
+
+type InstallingMarker = ReturnType<typeof makeInstallingMarker>;
+
+/**
+ * Waits while another T3 server installs a CLI the launch could run: the installation it provably
+ * shares, or any of the driver's when this server cannot prove which installer owns its CLI (the
+ * updating server may prove what this one cannot). A launch that runs no replaceable CLI passes.
+ */
+const awaitOtherServers = Effect.fn("ProviderInstallationGate.awaitOtherServers")(function* (
+  marker: InstallingMarker,
+  launch: ProviderLaunch,
+) {
+  if (!marker.isInstalling(launch.driver, null)) return;
+  const capabilities = launch.maintenance === undefined ? undefined : yield* launch.maintenance;
+  const update = capabilities?.update ?? null;
+  // A runtime T3 Code installed itself is one no update command replaces.
+  if (
+    capabilities?.externalRuntime === true ||
+    (update === null && capabilities?.managedUpdate !== undefined)
+  ) {
+    return;
+  }
+  // The wait ends with the install, or with the marker's lease when its server dies.
+  while (marker.isInstalling(launch.driver, update?.lockKey ?? null)) {
+    yield* Effect.sleep("1 second");
+  }
+});
+
 /** Without a `marker`, the gate neither waits for other T3 servers nor holds them back. */
-export const make = (marker: ReturnType<typeof makeInstallingMarker> | null) => {
+export const make = (marker: InstallingMarker | null) => {
   // Instances are few and configured, so their gates are kept for the server's lifetime.
   const gates = new Map<ProviderInstanceId, InstanceGate>();
   const gateFor = (instanceId: ProviderInstanceId) =>
@@ -57,14 +92,11 @@ export const make = (marker: ReturnType<typeof makeInstallingMarker> | null) => 
 
   const execute = Effect.fn("ProviderInstallationGate.execute")(function* <A, E, R>(
     instanceId: ProviderInstanceId,
-    driver: ProviderDriverKind,
+    launch: ProviderLaunch,
     effect: Effect.Effect<A, E, R>,
   ) {
-    // Before taking a permit, so an update here can still drain. The wait ends with the other
-    // server's install, or with its marker's lease when that server dies.
-    while (marker?.isInstalling(driver)) {
-      yield* Effect.sleep("1 second");
-    }
+    // Before taking a permit, so an update here can still drain.
+    if (marker !== null) yield* awaitOtherServers(marker, launch);
     const gate = yield* gateFor(instanceId);
     yield* gate.turnstile.withPermits(1)(Effect.void);
     return yield* gate.room.withPermits(1)(effect);

@@ -29,6 +29,8 @@ export interface ProviderMaintenanceCapabilities {
   readonly installPath?: string;
   /** Displayed for manual updates; never executed by T3 Code. */
   readonly manualCommand?: string;
+  /** Sessions connect to a runtime T3 Code does not launch, so replacing a local CLI cannot break them. */
+  readonly externalRuntime?: boolean;
   /** Updates a runtime T3 Code installed itself, used when there is no `update` command. */
   readonly managedUpdate?: ProviderMaintenanceManagedAction;
 }

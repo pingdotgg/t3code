@@ -7,6 +7,8 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
 
+import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
+
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import { makeInstallingMarker } from "./providerMaintenanceCommandCoordinator.ts";
 
@@ -23,7 +25,7 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
     const inFlight = yield* gate
       .execute(
         INSTANCE_ID,
-        DRIVER,
+        { driver: DRIVER },
         Deferred.succeed(inFlightStarted, undefined).pipe(
           Effect.andThen(Deferred.await(releaseInFlight)),
           Effect.andThen(Effect.sync(() => log.push("in-flight work finished"))),
@@ -35,7 +37,7 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
     // work, by which point it holds the turnstile, and later work at the gate.
     const update = yield* gate
       .update(
-        { driver: DRIVER, lockKey: "npm" },
+        { driver: DRIVER, lockKey: "npm-global" },
         [INSTANCE_ID],
         Effect.sync(() => log.push("update ran")),
       )
@@ -43,7 +45,7 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
     const later = yield* gate
       .execute(
         INSTANCE_ID,
-        DRIVER,
+        { driver: DRIVER },
         Effect.sync(() => log.push("later work ran")),
       )
       .pipe(Effect.forkScoped({ startImmediately: true }));
@@ -61,7 +63,19 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
   ),
 );
 
-it.effect("holds back the driver's work in another server while an update installs", () =>
+const MISE_LOCK_KEY = "mise:/installs/codex";
+const maintenance = (
+  capabilities: Partial<ProviderMaintenanceCapabilities>,
+): Effect.Effect<ProviderMaintenanceCapabilities> =>
+  Effect.succeed({ provider: DRIVER, packageName: null, update: null, ...capabilities });
+const updateCommand = (lockKey: string) => ({
+  command: "update",
+  executable: "update",
+  args: [],
+  lockKey,
+});
+
+it.effect("holds back another server's launches that could run the CLI an update installs", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-installing-" });
@@ -70,10 +84,21 @@ it.effect("holds back the driver's work in another server while an update instal
     const installing = yield* Deferred.make<void>();
     const finishInstall = yield* Deferred.make<void>();
     const log: Array<string> = [];
+    const launch = (
+      gate: typeof other,
+      name: string,
+      driver: ProviderDriverKind,
+      capabilities?: Effect.Effect<ProviderMaintenanceCapabilities>,
+    ) =>
+      gate.execute(
+        ProviderInstanceId.make(name.replace(/[^a-z]/g, "_")),
+        { driver, maintenance: capabilities },
+        Effect.sync(() => log.push(name)),
+      );
 
     const update = yield* updating
       .update(
-        { driver: DRIVER, lockKey: "mise:/installs/codex" },
+        { driver: DRIVER, lockKey: MISE_LOCK_KEY },
         [INSTANCE_ID],
         Deferred.succeed(installing, undefined).pipe(
           Effect.andThen(Deferred.await(finishInstall)),
@@ -82,34 +107,56 @@ it.effect("holds back the driver's work in another server while an update instal
       )
       .pipe(Effect.forkScoped);
     yield* Deferred.await(installing);
-    // The other server cannot name the updater's installation, only the driver it launches.
-    const launch = yield* other
-      .execute(
-        ProviderInstanceId.make("codex_service"),
-        DRIVER,
-        Effect.sync(() => log.push("same driver launched")),
-      )
-      .pipe(Effect.forkScoped({ startImmediately: true }));
-    yield* other.execute(
-      ProviderInstanceId.make("opencode"),
-      ProviderDriverKind.make("opencode"),
-      Effect.sync(() => log.push("other driver launched")),
-    );
-    yield* updating.execute(
-      ProviderInstanceId.make("codex_elsewhere"),
+    // Launches that could run the CLI being replaced, started first, finish last.
+    const waiting = yield* Effect.all(
+      [
+        launch(
+          other,
+          "same installation",
+          DRIVER,
+          maintenance({ update: updateCommand(MISE_LOCK_KEY) }),
+        ),
+        // Without mise on PATH this server cannot prove the owner the updating server proved.
+        launch(
+          other,
+          "unproven owner",
+          DRIVER,
+          maintenance({ installPath: "/installs/codex/1.0.0" }),
+        ),
+        launch(other, "unknown installation", DRIVER),
+      ],
+      { concurrency: "unbounded" },
+    ).pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* launch(other, "other driver", ProviderDriverKind.make("opencode"));
+    yield* launch(
+      other,
+      "other installer",
       DRIVER,
-      Effect.sync(() => log.push("updating server's other installation launched")),
+      maintenance({ update: updateCommand("npm-global") }),
     );
+    yield* launch(other, "external runtime", DRIVER, maintenance({ externalRuntime: true }));
+    yield* launch(
+      other,
+      "managed runtime",
+      DRIVER,
+      maintenance({ managedUpdate: { lockKey: "managed", run: () => Effect.void } }),
+    );
+    yield* launch(updating, "updating server's other installation", DRIVER);
     yield* Deferred.succeed(finishInstall, undefined);
     yield* Fiber.join(update);
     yield* TestClock.adjust("1 second");
-    yield* Fiber.join(launch);
+    yield* Fiber.join(waiting);
 
     assert.deepStrictEqual(log, [
-      "other driver launched",
-      "updating server's other installation launched",
+      "other driver",
+      "other installer",
+      "external runtime",
+      "managed runtime",
+      "updating server's other installation",
       "install finished",
-      "same driver launched",
+      "same installation",
+      "unproven owner",
+      "unknown installation",
     ]);
   }).pipe(Effect.provide(NodeServices.layer)),
 );

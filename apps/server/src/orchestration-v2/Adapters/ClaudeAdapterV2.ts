@@ -15690,7 +15690,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? openQueryRuntime
               : adapterOptions.installationGate.execute(
                   adapterOptions.instanceId,
-                  CLAUDE_PROVIDER,
+                  { driver: CLAUDE_PROVIDER },
                   openQueryRuntime,
                 )
           ).pipe(

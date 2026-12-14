@@ -169,13 +169,15 @@ export const make = Effect.gen(function* () {
     const run = resolveInstance(registry, operation, selection.instanceId).pipe(
       Effect.flatMap((service) => invoke(service, selection)),
     );
-    const driver = instances.find(
-      (instance) => instance.instanceId === selection.instanceId,
-    )?.driverKind;
+    const instance = instances.find((candidate) => candidate.instanceId === selection.instanceId);
     // An unregistered instance has no CLI to wait for; `run` reports it.
-    return yield* driver === undefined
+    return yield* instance === undefined
       ? run
-      : installationGate.execute(selection.instanceId, driver, run);
+      : installationGate.execute(
+          selection.instanceId,
+          { driver: instance.driverKind, maintenance: instance.snapshot.resolveMaintenance() },
+          run,
+        );
   });
   return TextGeneration.of({
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
