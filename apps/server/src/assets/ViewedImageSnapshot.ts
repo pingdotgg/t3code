@@ -29,9 +29,13 @@ const VIEWED_IMAGES_SUBDIR = "viewed-images";
 const SNAPSHOT_TIMEOUT = "1 second";
 const SNAPSHOT_MAX_BYTES = 25 * 1024 * 1024;
 
-export function viewedImageThreadDir(attachmentsDir: string, threadId: string): string | null {
+function viewedImageThreadDir(
+  attachmentsDir: string,
+  threadId: string,
+  path: Path.Path,
+): string | null {
   const segment = toSafeThreadAttachmentSegment(threadId);
-  return segment === null ? null : `${attachmentsDir}/${VIEWED_IMAGES_SUBDIR}/${segment}`;
+  return segment === null ? null : path.join(attachmentsDir, VIEWED_IMAGES_SUBDIR, segment);
 }
 
 export function viewedImageSnapshotPath(input: {
@@ -41,7 +45,7 @@ export function viewedImageSnapshotPath(input: {
   readonly platform: string;
   readonly path: Path.Path;
 }): string | null {
-  const dir = viewedImageThreadDir(input.attachmentsDir, input.threadId);
+  const dir = viewedImageThreadDir(input.attachmentsDir, input.threadId, input.path);
   const resolved = input.path.resolve(input.requestedPath);
   if (
     dir === null ||
@@ -86,20 +90,19 @@ export const snapshotViewedImage = Effect.fn("ViewedImageSnapshot.snapshot")(fun
     Option.isNone(config) ||
     Option.isNone(fs) ||
     Option.isNone(path) ||
-    Option.isNone(random) ||
-    Option.isNone(spawner)
+    Option.isNone(random)
   ) {
     return;
   }
   const home = yield* HostProcess.HomeDirectory;
   const platform = yield* HostProcess.Platform;
   const expand = Effect.fnUntraced(function* (raw: string) {
-    return expandHomePath(
-      yield* toHostDrivePath(raw).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
-      ),
-      home,
-    );
+    const hostPath = Option.isSome(spawner)
+      ? yield* toHostDrivePath(raw).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+        )
+      : raw;
+    return expandHomePath(hostPath, home);
   });
 
   const timedOut = { value: false };
@@ -188,8 +191,9 @@ export const deleteViewedImageSnapshots = Effect.fn("ViewedImageSnapshot.deleteT
 ) {
   const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
-  if (Option.isNone(config) || Option.isNone(fs)) return;
-  const dir = viewedImageThreadDir(config.value.attachmentsDir, threadId);
+  const path = yield* Effect.serviceOption(Path.Path);
+  if (Option.isNone(config) || Option.isNone(fs) || Option.isNone(path)) return;
+  const dir = viewedImageThreadDir(config.value.attachmentsDir, threadId, path.value);
   if (dir !== null) {
     yield* fs.value.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore);
   }
