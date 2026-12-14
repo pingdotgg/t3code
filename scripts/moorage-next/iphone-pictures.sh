@@ -22,6 +22,12 @@ trap 'kill "$metro" 2>/dev/null || true' EXIT
 for _ in $(seq 1 90); do curl -sf "http://127.0.0.1:$port/status" >/dev/null && break; sleep 2; done
 curl --fail --silent --show-error --max-time 900 --output /dev/null \
   "http://127.0.0.1:$port/apps/mobile/index.bundle?platform=ios&dev=true&minify=false"
+# The app gives up on this answer after 10 seconds, and the first one takes longer.
+for _ in 1 2; do
+  curl --silent --show-error --max-time 300 --output /dev/null --header 'expo-platform: ios' \
+    --header 'accept: application/expo+json,application/json' \
+    --write-out 'manifest: %{http_code} in %{time_total}s\n' "http://127.0.0.1:$port/"
+done
 
 # Prints "x y" of the first element whose label starts with the text, or nothing.
 centre() {
@@ -34,7 +40,9 @@ def walk(node):
     elif isinstance(node, dict):
         yield node
         yield from walk(node.get("children") or [])
-for node in walk(json.load(sys.stdin)):
+try: screen = json.load(sys.stdin)
+except ValueError: sys.exit()
+for node in walk(screen):
     label = node.get("AXLabel") or ""
     frame = node.get("frame") or {}
     if label.startswith(want) and frame.get("width", 0) > 0:
@@ -42,7 +50,22 @@ for node in walk(json.load(sys.stdin)):
 ' "$1" || true
 }
 
-# Taps it, waiting for it to appear: a first launch compiles and loads for a while.
+# Opens the app on the bundle server. When that answers too slowly the app stays on Expo's own
+# start screen, so it is opened again.
+open_app() {
+  for _ in 1 2 3 4 5; do
+    xcrun simctl launch --terminate-running-process "$udid" "$bundle" --initialUrl \
+      "http://127.0.0.1:$port?disableOnboarding=1&disableFab=1&disableAutoLaunch=1"
+    for try in $(seq 1 60); do
+      [ -n "$(centre "Work")" ] && return
+      [ "$try" -gt 10 ] && [ -n "$(centre "DEVELOPMENT SERVERS")" ] && break
+      sleep 2
+    done
+    echo "Not open yet on $name"
+  done
+}
+
+# Taps it, waiting for it to appear.
 tap() {
   local spot=""
   for _ in $(seq 1 "${2:-30}"); do
@@ -77,9 +100,8 @@ for runtime in sorted(runtimes, key=lambda r: [int(n) for n in re.findall(r"\d+"
   xcrun simctl bootstatus "$udid" -b
   xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100
   xcrun simctl install "$udid" "$app"
-  xcrun simctl launch "$udid" "$bundle" --initialUrl \
-    "http://127.0.0.1:$port?disableOnboarding=1&disableFab=1&disableAutoLaunch=1"
-  tap "Work" 150
+  open_app
+  tap "Work"
   picture "1-work"
   tap "128, A trip can be shared"
   picture "2-item"
