@@ -17538,7 +17538,7 @@
   "a8db80235fa5f820": "Redefinir execuções ignoradas mantidas para o padrão",
   "b02798098387a77e": "Execuções ignoradas mantidas",
   "bb45f1f3e73b1a88": "Misto",
-  "61ed67889a2bc946": "Mostra uma próxima mensagem prevista no editor vazio após um turno. Tab a usa. Cada uma é uma requisição extra no seu plano. Funciona com Claude, Codex 0.165+, OpenCode, Pi e agentes ACP que oferecem isso. As threads do Claude e de ACP são atualizadas ao reiniciar.",
+  "4a15429af264b057": "Mostra uma próxima mensagem prevista no editor vazio após um turno. Tab a usa. Cada uma é uma requisição extra em cache no seu plano. Funciona com Claude, Codex 0.165+, OpenCode, Pi e agentes ACP que oferecem isso. As threads do Claude e de ACP são atualizadas ao reiniciar.",
   "ab8c13ed56c1c28b": "Sugerir próximo prompt",
   "bfe8496c33b2169d": "Compactação em segundo plano",
   "4674823505f89562": "Os agentes acessam servidores MCP HTTP pelo T3 Code, que faz o login neles e mantém o login fora da configuração do agente. Servidores conectados em outro lugar fazem login de novo aqui. Threads abertas mudam quando o agente reinicia.",

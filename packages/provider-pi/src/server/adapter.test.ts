@@ -3187,6 +3187,11 @@ describe("PiAdapterV2", () => {
         copyArgs[i - 1] === "--extension" ? [arg] : [],
       );
       assert.lengthOf(extensions, 2);
+      // OpenAI keys its cache on the session id, so the copy's requests carry the live one.
+      assert.equal(
+        forkFake.lastSpawn().env["T3_PI_CACHE_SESSION_ID"],
+        "00000000-0000-4000-8000-000000000002",
+      );
       assert.isTrue(extensions.some((arg) => arg.endsWith("suggestion-guard.ts")));
       assert.notEqual(copyArgs[copyArgs.indexOf("--fork") + 1], sessionFile);
       assert.deepEqual(

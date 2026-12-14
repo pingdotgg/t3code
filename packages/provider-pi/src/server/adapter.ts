@@ -89,6 +89,7 @@ import {
   PI_FILE_CHANGE_TOOLS,
   PI_T3_COMPACTION_EXTENSION_SOURCE,
   PI_T3_SUGGESTION_GUARD_EXTENSION_SOURCE,
+  T3_PI_CACHE_SESSION_ID_ENV,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
@@ -3335,13 +3336,18 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         readonly extensionArgs: ReadonlyArray<string>;
         readonly model: NonNullable<ReturnType<typeof liveModelOf>>;
         readonly liveLike?: boolean;
+        readonly environment?: NodeJS.ProcessEnv;
       }) {
         const launch = buildPiRpcLaunch({
           launchArgs: resolvedLaunchArgs.args,
           shortLived: true,
           ...(copyInput.liveLike === true
             ? {
-                environment: { ...options.environment, T3CODE_THREAD_ID: input.threadId },
+                environment: {
+                  ...options.environment,
+                  ...copyInput.environment,
+                  T3CODE_THREAD_ID: input.threadId,
+                },
                 mcpSession,
                 extensionPath,
                 // Approvals would wait on a user no one asks; the guard blocks every call instead.
@@ -3401,6 +3407,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const live = yield* request({ type: "get_state" });
           const model = liveModelOf(live);
           if (stateSessionFile(live) !== sessionFile || model === undefined) return;
+          const liveSessionId = recordString(live, "sessionId");
           const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-suggestion-" });
           const copied = yield* snapshotSessionFile(sessionFile, dir);
           if (copied === null) return;
@@ -3412,6 +3419,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             extensionArgs: ["--extension", guard],
             model,
             liveLike: true,
+            ...(liveSessionId === undefined
+              ? {}
+              : { environment: { [T3_PI_CACHE_SESSION_ID_ENV]: liveSessionId } }),
           });
           yield* copy.request({ type: "prompt", message: PROMPT_SUGGESTION_INSTRUCTION });
           yield* Stream.fromQueue(copy.events).pipe(
