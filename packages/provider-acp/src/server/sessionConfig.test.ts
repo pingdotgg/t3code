@@ -104,4 +104,32 @@ describe("acpProviderOptionDescriptors", () => {
       },
     ]);
   });
+
+  it("keeps an active choice past the display cap without duplicating mirrored modes", () => {
+    const ids = Array.from({ length: 70 }, (_, index) => `level-${index}`);
+    const descriptors = acpProviderOptionDescriptors({
+      configOptions: [
+        {
+          id: "effort",
+          name: "Effort",
+          category: "thought_level",
+          type: "select",
+          currentValue: "level-69",
+          options: ids.map((id) => ({ value: id, name: id })),
+        },
+      ],
+      modeState: {
+        currentModeId: "level-0",
+        availableModes: ids.map((id) => ({ id, name: id })),
+      },
+    });
+
+    expect(descriptors).toHaveLength(1);
+    const [effort] = descriptors;
+    expect(effort?.type === "select" && effort.currentValue).toBe("level-69");
+    expect(effort?.type === "select" && effort.options.map((choice) => choice.id)).toEqual([
+      ...ids.slice(0, 63),
+      "level-69",
+    ]);
+  });
 });
