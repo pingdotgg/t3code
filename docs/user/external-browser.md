@@ -34,7 +34,7 @@ On a supervised thread, the first time an agent wants to open a site in your bro
 
 A thread with full access is not asked about: its agent opens public sites in your browser without asking. Your local network still follows the switch below.
 
-To take back an **Always allow** answer, open the extension's popup and choose **Remove** next to the site under **Always allowed**.
+To take back an **Always allow** answer, open the extension's popup, open **Sites always allowed** under the environment, and remove the site there.
 
 An agent can never open T3 Code itself in your browser.
 
