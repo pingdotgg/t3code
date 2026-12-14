@@ -34,6 +34,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { cn } from "~/lib/utils";
 import { relayEnvironmentDiscovery } from "~/state/relay";
+import { textDirection } from "~/textDirection";
 import { useRelayEnvironmentDiscovery, useRetainedRelayEnvironments } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
@@ -64,7 +65,7 @@ export interface SavedCloudEnvironmentConnection {
   readonly serverConfig?: Pick<ServerConfig, "environment"> | null;
 }
 
-function RemoteEnvironmentRowsSkeleton() {
+export function RemoteEnvironmentRowsSkeleton() {
   return (
     <div className={ITEM_ROW_CLASSNAME}>
       <div className={ITEM_ROW_INNER_CLASSNAME}>
@@ -452,7 +453,9 @@ export function CloudEnvironmentConnectRows({
                 kind={machineKind}
                 className="size-4 shrink-0 text-muted-foreground"
               />
-              <p className="truncate text-sm font-medium">{environment.label}</p>
+              <p className="truncate text-sm font-medium" dir={textDirection(environment.label)}>
+                {environment.label}
+              </p>
             </div>
             <p
               className={cn(

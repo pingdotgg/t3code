@@ -5,7 +5,7 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { FetchHttpClient } from "effect/http";
 
-import { downloadText } from "./fullFileText";
+import { countLineBreaks, downloadText } from "./fullFileText";
 import { RENDERED_MAX_LINES } from "./largeTextProtocol";
 
 const encoder = new TextEncoder();
@@ -41,6 +41,15 @@ describe("downloadText", () => {
     }),
   );
 
+  it.effect("reads GBK split across chunks whole, and other text that is not UTF-8 as before", () =>
+    Effect.gen(function* () {
+      const read = (...chunks: Array<ArrayLike<number>>) =>
+        downloadChunks(chunks.map((chunk) => Uint8Array.from(chunk)));
+      expect((yield* read([0x41, 0xd6], [0xd0, 0xce, 0xc4, 0x0a])).text).toBe("A中文\n");
+      expect((yield* read([0x63, 0x61, 0x66, 0xe9, 0x20, 0x78])).text).toBe("caf\uFFFD x");
+    }),
+  );
+
   it.effect("keeps the signed asset URL out of spans", () =>
     Effect.gen(function* () {
       const spans: Array<string> = [];
@@ -54,4 +63,11 @@ describe("downloadText", () => {
       expect(spans).toEqual([]);
     }),
   );
+});
+
+describe("countLineBreaks", () => {
+  it("counts a CRLF split across chunks once", () => {
+    expect(countLineBreaks("a\r") + countLineBreaks("\nb\nc", true)).toBe(2);
+    expect(countLineBreaks("a\r\nb\rc\n")).toBe(3);
+  });
 });

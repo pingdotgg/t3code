@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import {
   createBottomTabNavigator,
@@ -11,12 +11,14 @@ import {
 
 import pullRequestIcon from "./assets/pull-request.png";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
+import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
 import { HardwareKeyboardCommandProvider } from "./features/keyboard/HardwareKeyboardCommandProvider.tsx";
 import { ForgeListScreen } from "./features/forge/forgeList.tsx";
 import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { installIncomingShareRuntime } from "./features/sharing/incomingShareRuntime.ts";
+import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayout.ts";
 import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
@@ -43,7 +45,7 @@ import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
 import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { beginNewChat } from "./state/newChat.ts";
-import { loadPreferences, preferencesAtom } from "./state/preferences.ts";
+import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { resolveAndroidNavigationStyle } from "./state/preferences.logic.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
@@ -148,15 +150,16 @@ const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
 };
 
 export function App() {
-  // Restore saved preferences and unsent threads once navigation mounts.
+  // Restore unsent threads once navigation mounts.
   useEffect(() => {
-    void loadPreferences();
     installAppLinks();
     void startThreadOutbox();
     const stopShortcuts = installAppShortcuts();
     const stopShares = installIncomingShareRuntime();
     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
+    const stopAgentRowLayout = installAgentThreadRowLayout();
     return () => {
+      stopAgentRowLayout();
       stopShortcuts();
       stopShares();
       stopSplitSync();
@@ -181,20 +184,20 @@ export function App() {
           <RootStack.Screen name="Tabs" component={TabsScreen} options={{ headerShown: false }} />
         </RootStack.Navigator>
       </NavigationContainer>
+      <WelcomeCoordinator />
       <GlobalVoiceInputControl />
       <HardwareKeyboardCommandProvider />
     </RegistryContext.Provider>
   );
 }
 
-function NativeChromeSync(props: { readonly visibleTabs: ReadonlyArray<NavigationTab> }) {
+function NativeChromeSync() {
   const theme = useTheme();
   const navPreference = useAtomValue(preferencesAtom, (prefs) => prefs.androidNavigationStyle);
   const hasConnections = useAtomValue(
     workspaceConnections.environmentsAtom,
     (envs) => envs.length > 0,
   );
-  const chatsTabIndex = props.visibleTabs.indexOf("threads");
   useEffect(() => {
     try {
       const manufacturer = t3Platform().deviceManufacturer();
@@ -204,13 +207,12 @@ function NativeChromeSync(props: { readonly visibleTabs: ReadonlyArray<Navigatio
           theme,
           style,
           hasConnections,
-          chatsTabIndex,
         }),
       );
     } catch {
       // Non-fatal on stub runtimes.
     }
-  }, [theme, navPreference, hasConnections, chatsTabIndex]);
+  }, [theme, navPreference, hasConnections]);
   return null;
 }
 
@@ -220,19 +222,27 @@ function TabsScreen() {
   const visibleTabs = (
     visibleTabsKey ? visibleTabsKey.split(",") : []
   ) as ReadonlyArray<NavigationTab>;
-  const [initialTabsKey] = useState(visibleTabsKey);
-  const tabsReordered = visibleTabsKey !== initialTabsKey;
-  const firstTabRoute: keyof TabRoutes = visibleTabs[0]
-    ? ROUTE_FOR_TAB[visibleTabs[0]]
-    : "SettingsTab";
-  const initialRouteName: keyof TabRoutes = tabsReordered ? "SettingsTab" : firstTabRoute;
+  // Saved tabs arrive after the first render and remount the navigator. Only a change after that,
+  // which the user makes in Settings, keeps them on Settings.
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
+  const [launchTabsKey, setLaunchTabsKey] = useState<string>();
+  const [tabsEdited, setTabsEdited] = useState(false);
+  if (preferencesLoaded && launchTabsKey === undefined) setLaunchTabsKey(visibleTabsKey);
+  else if (launchTabsKey !== undefined && launchTabsKey !== visibleTabsKey && !tabsEdited)
+    setTabsEdited(true);
+  const homeTab = visibleTabs.includes("threads") ? "threads" : visibleTabs[0];
+  const initialRouteName: keyof TabRoutes =
+    tabsEdited || !homeTab ? "SettingsTab" : ROUTE_FOR_TAB[homeTab];
 
   const composeTitle = m(msg("New chat"));
   const cancelTitle = m(msg("Cancel"));
   const okTitle = m(msg("OK"));
 
-  // The compose button floats beside the native tab bar (T3UIKit), like apps/mobile's.
-  useEffect(() => {
+  // The compose button floats beside the native tab bar (T3UIKit), like apps/mobile's. Installing
+  // it decides whether the system tab bar shows, which has to be settled before UIKit first lays
+  // the tabs out: decided later, the iPhone Duo's rail comes up without its tabs. A layout effect
+  // is queued before that first pass; a passive effect lands on either side of it.
+  useLayoutEffect(() => {
     const activeTabs = (
       visibleTabsKey ? visibleTabsKey.split(",") : []
     ) as ReadonlyArray<NavigationTab>;
@@ -248,7 +258,7 @@ function TabsScreen() {
 
   return (
     <>
-      <NativeChromeSync visibleTabs={visibleTabs} />
+      <NativeChromeSync />
       <Tabs.Navigator key={visibleTabsKey} initialRouteName={initialRouteName}>
         {visibleTabs.map((tab) => {
           switch (tab) {

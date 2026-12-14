@@ -3,7 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
+    "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./read-aloud": "./src/readAloud.ts",
+    "./welcome-motion": "./src/welcomeMotion.ts",
     "./navigation-entries": {
       "types": "./src/navigationEntries.ts",
       "default": "./src/navigationEntries.ts"
@@ -43,6 +46,10 @@
     "./workspace-basename-lookup": {
       "types": "./src/workspaceBasenameLookup.ts",
       "default": "./src/workspaceBasenameLookup.ts"
+    },
+    "./weekday-label": {
+      "types": "./src/weekdayLabel.ts",
+      "default": "./src/weekdayLabel.ts"
     },
     "./thread-row-layout": {
       "types": "./src/threadRowLayout.ts",
@@ -148,6 +155,10 @@
       "types": "./src/linkRequest.ts",
       "default": "./src/linkRequest.ts"
     },
+    "./scheduled-task-destination": {
+      "types": "./src/scheduledTaskDestination.ts",
+      "default": "./src/scheduledTaskDestination.ts"
+    },
     "./linked-thread": {
       "types": "./src/linkedThread.ts",
       "default": "./src/linkedThread.ts"
@@ -163,6 +174,10 @@
     "./scheduled-task-webhook": {
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"
+    },
+    "./scheduled-task-send-mode": {
+      "types": "./src/scheduledTaskSendMode.ts",
+      "default": "./src/scheduledTaskSendMode.ts"
     },
     "./scheduled-task-time-zone": {
       "types": "./src/scheduledTaskTimeZone.ts",
@@ -444,6 +459,10 @@
       "types": "./src/state/shell.ts",
       "default": "./src/state/shell.ts"
     },
+    "./state/unstarted-thread-model": {
+      "types": "./src/state/unstartedThreadModel.ts",
+      "default": "./src/state/unstartedThreadModel.ts"
+    },
     "./state/issue-trackers": {
       "types": "./src/state/issueTrackers.ts",
       "default": "./src/state/issueTrackers.ts"
@@ -484,9 +503,17 @@
       "types": "./src/state/workspace.ts",
       "default": "./src/state/workspace.ts"
     },
+    "./state/thread-groups": {
+      "types": "./src/state/threadGroups.ts",
+      "default": "./src/state/threadGroups.ts"
+    },
     "./state/thread-list": {
       "types": "./src/state/threadList.ts",
       "default": "./src/state/threadList.ts"
+    },
+    "./state/thread-selection": {
+      "types": "./src/state/threadSelection.ts",
+      "default": "./src/state/threadSelection.ts"
     },
     "./state/thread-status": {
       "types": "./src/state/threadStatus.ts",
@@ -782,7 +809,6 @@
     }
   },
   "scripts": {
-    "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run"
   },
   "dependencies": {

@@ -27,7 +27,7 @@ import {
 import {
   BINARY_PREVIEW_MAX_BYTES,
   compareArchiveRows,
-  formatArchiveModifiedDate,
+  createArchiveModifiedDateFormatter,
   SQLITE_PAGE_SIZE,
   type BinaryWorkerRequest,
   type BinaryWorkerResult,
@@ -73,7 +73,8 @@ function ArchiveFile(props: { readonly path: string; readonly bytes: Uint8Array<
   const [url, setUrl] = useState<string | null>(null);
   const kind = filePreviewKind({ name: props.path });
   const text = (() => {
-    if (!["text", "markdown", "html", "mermaid", "unsupported"].includes(kind)) return null;
+    if (!["text", "markdown", "html", "mermaid", "ipynb", "rtf", "unsupported"].includes(kind))
+      return null;
     try {
       return decodeFilePreviewText(props.bytes);
     } catch {
@@ -136,8 +137,8 @@ export default function BinaryViewer(props: {
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // The worker answers entry requests in order; replies to members the user left are dropped.
-  const entryRepliesRef = useRef({ pending: 0, dismissed: 0 });
+  const nextEntryIdRef = useRef(0);
+  const activeEntryIdRef = useRef<number | null>(null);
   const archiveHeaderRef = useRef<HTMLDivElement | null>(null);
   const archiveListRef = useRef<HTMLDivElement | null>(null);
   const send = (request: BinaryWorkerRequest) => {
@@ -145,6 +146,7 @@ export default function BinaryViewer(props: {
     setError(null);
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
+      activeEntryIdRef.current = null;
       setError(m(msg("This file took too long to preview. Close it and try again.")));
       setBusy(false);
       workerRef.current?.terminate();
@@ -161,6 +163,7 @@ export default function BinaryViewer(props: {
     workerRef.current = worker;
     const fail = (message: string) => {
       if (controller.signal.aborted) return;
+      activeEntryIdRef.current = null;
       setError(message);
       setBusy(false);
       controller.abort();
@@ -181,13 +184,9 @@ export default function BinaryViewer(props: {
     worker.addEventListener("message", (event: MessageEvent<BinaryWorkerResult>) => {
       if (controller.signal.aborted) return;
       const result = event.data;
-      const replies = entryRepliesRef.current;
-      if (replies.pending > 0 && (result.type === "entry" || result.type === "error")) {
-        replies.pending -= 1;
-        if (replies.dismissed > 0) {
-          replies.dismissed -= 1;
-          return;
-        }
+      if (result.type === "entry" || (result.type === "error" && result.id !== undefined)) {
+        if (result.id !== activeEntryIdRef.current) return;
+        activeEntryIdRef.current = null;
       }
       if (timerRef.current) clearTimeout(timerRef.current);
       setBusy(false);
@@ -241,6 +240,7 @@ export default function BinaryViewer(props: {
       controller.abort();
       worker.terminate();
       workerRef.current = null;
+      activeEntryIdRef.current = null;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- One worker owns this keyed file and its message stream.
@@ -253,6 +253,7 @@ export default function BinaryViewer(props: {
     setRows(null);
     send({ type: "rows", table: name, page: next });
   };
+  const formatArchiveModifiedDate = createArchiveModifiedDateFormatter(locale);
   const children = new Map<
     string,
     {
@@ -308,15 +309,16 @@ export default function BinaryViewer(props: {
             onPress={() => {
               const nextFolder = selectedPath ? folder : folder.replace(/(?:[^/]+)?\/$/, "");
               const reachesRoot = !nextFolder;
+              const cancelledId = selectedPath ? activeEntryIdRef.current : null;
+              if (cancelledId !== null) {
+                activeEntryIdRef.current = null;
+                if (timerRef.current) clearTimeout(timerRef.current);
+                workerRef.current?.postMessage({ type: "cancel-entry", id: cancelledId });
+              }
               flushSync(() => {
                 setError(null);
                 setEntry(null);
-                const replies = entryRepliesRef.current;
-                if (selectedPath && replies.pending > replies.dismissed) {
-                  replies.dismissed += 1;
-                  if (timerRef.current) clearTimeout(timerRef.current);
-                  setBusy(false);
-                }
+                if (cancelledId !== null) setBusy(false);
                 if (selectedPath) setSelectedPath(null);
                 else setFolder(nextFolder);
               });
@@ -427,6 +429,7 @@ export default function BinaryViewer(props: {
         <div
           ref={archiveListRef}
           tabIndex={-1}
+          aria-keyshortcuts="Space Shift+Space"
           onKeyDown={selectRenderedContentOnSelectAll}
           className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto outline-none"
         >
@@ -461,10 +464,11 @@ export default function BinaryViewer(props: {
                         flushSync(() => {
                           if (item.directory) setFolder(`${item.path}/`);
                           else {
+                            const id = ++nextEntryIdRef.current;
+                            activeEntryIdRef.current = id;
                             setSelectedPath(item.path);
                             setEntry(null);
-                            entryRepliesRef.current.pending += 1;
-                            send({ type: "entry", path: item.entryPath });
+                            send({ type: "entry", id, path: item.entryPath });
                           }
                         });
                         archiveHeaderRef.current
@@ -489,7 +493,7 @@ export default function BinaryViewer(props: {
                     {formatAttachmentSize(item.size, messages, locale)}
                   </td>
                   <td className="w-28 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground">
-                    {formatArchiveModifiedDate(item.modified, locale)}
+                    {formatArchiveModifiedDate(item.modified)}
                   </td>
                 </tr>
               ))}
@@ -504,6 +508,7 @@ export default function BinaryViewer(props: {
       ) : rows ? (
         <div
           tabIndex={0}
+          aria-keyshortcuts="Space Shift+Space"
           onKeyDown={selectRenderedContentOnSelectAll}
           className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto"
         >
