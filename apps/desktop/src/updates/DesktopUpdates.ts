@@ -962,7 +962,7 @@ export const make = Effect.gen(function* () {
   );
 
   const recoverFailedInstall = Effect.fn("desktop.updates.recoverFailedInstall")(function* (
-    message: string,
+    message?: string,
   ) {
     const ownsRecovery = yield* Ref.modify(activeUpdateActionRef, (activeAction) =>
       Option.isSome(activeAction) && activeAction.value === "install"
@@ -984,7 +984,9 @@ export const make = Effect.gen(function* () {
         concurrency: "unbounded",
         discard: true,
       }).pipe(Effect.exit);
-      yield* updateState((current) => reduceDesktopUpdateStateOnInstallFailure(current, message));
+      if (message !== undefined) {
+        yield* updateState((current) => reduceDesktopUpdateStateOnInstallFailure(current, message));
+      }
       if (Exit.isFailure(restartExit)) {
         yield* logUpdaterError("Desktop update install recovery could not restart every backend.");
       }
@@ -994,12 +996,6 @@ export const make = Effect.gen(function* () {
       ),
       Effect.ensuring(finishUpdateAction("install-recovery")),
     );
-  });
-
-  // The updater destroys the renderer. Once Electron starts installing it is too late to cancel.
-  const pauseForFileDrafts = Effect.gen(function* () {
-    yield* recoverFailedInstall(m(msg("Save or discard your file edits before updating.")));
-    return { accepted: true, completed: false, failed: true };
   });
 
   const installDownloadedUpdate = (expectedVersion?: string) =>
@@ -1039,22 +1035,18 @@ export const make = Effect.gen(function* () {
           return { accepted: false, completed: false, failed: false };
         }
 
-        if (yield* Ref.get(desktopState.fileDraftPending)) return yield* pauseForFileDrafts;
+        if (yield* Ref.get(desktopState.fileDraftPending)) {
+          yield* finishUpdateAction("install");
+          return "file-drafts" as const;
+        }
         yield* Ref.set(desktopState.quitting, true);
         yield* Ref.set(installRunningBackendsRef, []);
 
         return yield* Effect.gen(function* () {
           yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
-          const state = yield* Ref.get(updateStateRef);
-          if (state.downloadedVersion !== null) {
-            if (state.errorContext === "install") {
-              yield* setState(
-                reduceDesktopUpdateStateOnDownloadComplete(state, state.downloadedVersion),
-              );
-            }
-            yield* writeInstallRecord(state.downloadedVersion);
-          }
+          const { downloadedVersion } = yield* Ref.get(updateStateRef);
+          if (downloadedVersion !== null) yield* writeInstallRecord(downloadedVersion);
           // Stop pooled backends and SSH tunnels before quitAndInstall can outrun their scope finalizers.
           const instances = yield* pool.list;
           // stop clears desiredRunning, so retain the recovery set beforehand.
@@ -1075,7 +1067,10 @@ export const make = Effect.gen(function* () {
             { concurrency: "unbounded" },
           );
           // The user can start editing while the backends stop.
-          if (yield* Ref.get(desktopState.fileDraftPending)) return yield* pauseForFileDrafts;
+          if (yield* Ref.get(desktopState.fileDraftPending)) {
+            yield* recoverFailedInstall();
+            return "file-drafts" as const;
+          }
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,
@@ -1198,12 +1193,20 @@ export const make = Effect.gen(function* () {
       }
     }
     const result = yield* installDownloadedUpdate(installVersion);
-    return {
-      accepted: result.accepted,
-      completed: result.completed,
-      failed: result.failed,
-      state: yield* Ref.get(updateStateRef),
-    };
+    const state = yield* Ref.get(updateStateRef);
+    // Only this attempt was blocked. Keep the downloaded update ready for retry.
+    if (result === "file-drafts") {
+      return {
+        accepted: true,
+        completed: false,
+        failed: true,
+        state: reduceDesktopUpdateStateOnInstallFailure(
+          state,
+          m(msg("Save or discard your file edits before updating.")),
+        ),
+      };
+    }
+    return { ...result, state };
   });
 
   // A check can fire before the network is back, as right after a wake. It gets one retry.

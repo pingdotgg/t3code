@@ -432,6 +432,8 @@ describe("DesktopUpdates", () => {
         yield* Ref.set(state.fileDraftPending, true);
         const paused = yield* updates.installPrepared("1.2.5");
         assert.isTrue(paused.failed);
+        assert.equal(paused.state.errorContext, "install");
+        assert.isNull((yield* updates.getState).errorContext);
         assert.deepEqual(harness.installSteps, []);
         assert.isFalse(yield* Ref.get(state.quitting));
 
