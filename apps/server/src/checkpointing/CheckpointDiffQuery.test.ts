@@ -400,20 +400,18 @@ it.effect("diffs a moved thread's turns against its new worktree, not the one it
       firstTurnCommit.stdout,
     );
 
+    let projection: ProjectionCheckpointContext = {
+      runs: [
+        { id: firstRunId, ordinal: 1, status: "completed" },
+        { id: secondRunId, ordinal: 2, status: "completed" },
+      ],
+      checkpointScopes: [{ id: scope.id, runId: secondRunId, kind: "root_run", cwd: second }],
+      checkpoints: [firstTurn, secondTurn],
+    };
     const query = yield* CheckpointDiffQuery.make.pipe(
       Effect.provide(
         Layer.mock(ThreadManagement.ThreadManagementService)({
-          getCheckpointContext: () =>
-            Effect.succeed({
-              runs: [
-                { id: firstRunId, ordinal: 1, status: "completed" },
-                { id: secondRunId, ordinal: 2, status: "completed" },
-              ],
-              checkpointScopes: [
-                { id: scope.id, runId: secondRunId, kind: "root_run", cwd: second },
-              ],
-              checkpoints: [firstTurn, secondTurn],
-            }),
+          getCheckpointContext: () => Effect.sync(() => projection),
         }),
       ),
     );
@@ -425,6 +423,42 @@ it.effect("diffs a moved thread's turns against its new worktree, not the one it
       assert.notInclude(diff, "b-only.txt");
       assert.notInclude(diff, "a.txt");
     }
+
+    // Back in the first worktree for a third turn, then a rewind to the end of the first and a
+    // new turn there. Run ordinals keep counting, and the discarded turns keep their rows.
+    const thirdRunId = RunId.make("run:checkpoint-diff-v2:3");
+    const fourthRunId = RunId.make("run:checkpoint-diff-v2:4");
+    yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 2, takenElsewhere: true });
+    yield* fs.writeFileString(path.join(first, "discarded.txt"), "third turn\n");
+    const thirdTurn = yield* checkpoints.capture({
+      scope,
+      ...turn(thirdRunId, 3),
+      baselineTakenElsewhere: true,
+    });
+    yield* checkpoints.deleteStaleRefs({ scope, checkpoints: [secondTurn, thirdTurn] });
+    yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 3 });
+    const resendBaseline = yield* checkpoints.materializeBaselineCheckpoint({
+      scope,
+      ordinalWithinScope: 3,
+      nodeId: scope.nodeId,
+      capturedAt: scope.createdAt,
+    });
+    yield* fs.writeFileString(path.join(first, "resent.txt"), "fourth turn\n");
+    const fourthTurn = yield* checkpoints.capture({ scope, ...turn(fourthRunId, 4) });
+    projection = {
+      runs: [
+        { id: firstRunId, ordinal: 1, status: "completed" },
+        { id: secondRunId, ordinal: 2, status: "rolled_back" },
+        { id: thirdRunId, ordinal: 3, status: "rolled_back" },
+        { id: fourthRunId, ordinal: 4, status: "completed" },
+      ],
+      checkpointScopes: [{ id: scope.id, runId: fourthRunId, kind: "root_run", cwd: first }],
+      checkpoints: [firstTurn, { ...secondTurn, status: "stale" }, resendBaseline, fourthTurn],
+    };
+    const afterRewind = (yield* query.getFullThreadDiff({ threadId, toTurnCount: 4 })).diff;
+    assert.include(afterRewind, "a.txt");
+    assert.include(afterRewind, "resent.txt");
+    assert.notInclude(afterRewind, "b-only.txt");
   }).pipe(
     Effect.provide(
       CheckpointService.layer.pipe(

@@ -408,6 +408,8 @@ export const make = Effect.gen(function* () {
       const takenElsewhere = projection.checkpoints
         .filter(
           (checkpoint) =>
+            // A rewind keeps the rows of the turns it discarded; the thread was never there.
+            checkpoint.status !== "stale" &&
             checkpoint.scopeId === toCheckpoint.scopeId &&
             checkpoint.ordinalWithinScope >= input.fromTurnCount &&
             checkpoint.ordinalWithinScope < toCheckpoint.ordinalWithinScope &&
@@ -423,13 +425,26 @@ export const make = Effect.gen(function* () {
               scopeId: toCheckpoint.scopeId,
               ordinalWithinScope: takenElsewhere,
             }).pipe(Effect.provideService(Digest.Digest, digest));
-      // Without one (its capture ran out of time) nothing here can be told from the other folder.
-      if (
-        movedBaselineRef !== undefined &&
-        !(yield* checkpointStore
-          .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef: movedBaselineRef })
-          .pipe(Effect.orElseSucceed(() => false)))
-      ) {
+      // Its capture can run out of time, and a rewind deletes it with the turn that took it: the
+      // range then starts at the first snapshot taken here, or has nothing to compare with.
+      const movedFromRef =
+        movedBaselineRef === undefined
+          ? undefined
+          : (yield* checkpointStore
+                .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef: movedBaselineRef })
+                .pipe(Effect.orElseSucceed(() => false)))
+            ? movedBaselineRef
+            : projection.checkpoints
+                .filter(
+                  (checkpoint) =>
+                    checkpoint.status === "ready" &&
+                    checkpoint.scopeId === toCheckpoint.scopeId &&
+                    checkpoint.ordinalWithinScope > takenElsewhere &&
+                    checkpoint.ordinalWithinScope < toCheckpoint.ordinalWithinScope,
+                )
+                .toSorted((left, right) => left.ordinalWithinScope - right.ordinalWithinScope)[0]
+                ?.ref;
+      if (movedBaselineRef !== undefined && movedFromRef === undefined) {
         return yield* withRepositories("");
       }
 
@@ -438,8 +453,8 @@ export const make = Effect.gen(function* () {
           ? projection.checkpointScopes.find((scope) => scope.kind === "root_run")
           : undefined;
       const fromCheckpointRef =
-        movedBaselineRef !== undefined
-          ? movedBaselineRef
+        movedFromRef !== undefined
+          ? movedFromRef
           : input.fromTurnCount === 0
             ? firstScope === undefined
               ? undefined
