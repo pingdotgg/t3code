@@ -1,9 +1,10 @@
-import type {
-  EnvironmentId,
-  MessageId,
-  OrchestrationV2ThreadProjection,
-  ScopedThreadRef,
-  ThreadId,
+import {
+  type EnvironmentId,
+  isIntermediateCheckpointBaseline,
+  type MessageId,
+  type OrchestrationV2ThreadProjection,
+  type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { useAtomValue } from "@effect/atom-react";
@@ -228,9 +229,16 @@ export function RevertConfirmHost(props: {
   const pending = useThreadOverlay(revertConfirmAtom, props.threadKey);
   const checkpoint =
     pending === null ? undefined : findRevertCheckpoint(props.projection, pending.turnCount);
+  const sameWorktree =
+    props.worktreePath !== null &&
+    props.projection?.checkpointScopes.find((scope) => scope.id === checkpoint?.scopeId)?.cwd ===
+      props.worktreePath;
   // Only a missing snapshot depends on the task folder: its repositories may still restore.
   const taskFolderQuery = useEnvironmentQuery(
-    checkpoint?.status === "missing" && props.taskFolderPath !== null
+    sameWorktree &&
+      checkpoint?.status === "missing" &&
+      !checkpoint.conversationOnly &&
+      props.taskFolderPath !== null
       ? filesystemEnvironment.taskFolder({
           environmentId: props.environmentId,
           input: { worktreePath: props.taskFolderPath },
@@ -238,10 +246,7 @@ export function RevertConfirmHost(props: {
       : null,
   );
   const fileRestore =
-    props.projection === null ||
-    props.worktreePath === null ||
-    props.projection.checkpointScopes.find((scope) => scope.id === checkpoint?.scopeId)?.cwd !==
-      props.worktreePath
+    props.projection === null || !sameWorktree
       ? null
       : rewindFileRestore({
           projection: props.projection,
@@ -266,7 +271,12 @@ export function RevertConfirmHost(props: {
             <T>Edit from here?</T>
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {fileRestore === null ? (
+            {checkpoint?.conversationOnly && !isIntermediateCheckpointBaseline(checkpoint) ? (
+              <T>
+                Older checkpoints don’t identify the original worktree. You can rewind the
+                conversation, but your files will stay unchanged.
+              </T>
+            ) : fileRestore === null ? (
               <T>
                 Only the conversation can be rewound here. Your prompt and attachments return to the
                 composer. Your files stay as they are.

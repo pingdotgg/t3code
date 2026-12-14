@@ -85,6 +85,14 @@ const make = Effect.gen(function* () {
     fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
 
   const fail = (reason: string) => (cause: unknown) => new ThreadWorkspaceError({ reason, cause });
+  const moveBlocker = (threadId: ThreadId) =>
+    threads
+      .getThreadRecords(threadId, ["runs", "runtimeRequests"], { turnItemTypes: [] })
+      .pipe(Effect.flatMap(threads.getWorkspaceMoveBlocker));
+  const blockedThread = (title: string, blocker: keyof typeof WORKSPACE_MOVE_BLOCKERS) =>
+    new ThreadWorkspaceError({
+      reason: `"${title}" cannot move. ${WORKSPACE_MOVE_BLOCKERS[blocker]}`,
+    });
 
   const promote: ThreadWorkspaceService["Service"]["promote"] = Effect.fn(
     "ThreadWorkspaceService.promote",
@@ -128,17 +136,10 @@ const make = Effect.gen(function* () {
     }
 
     for (const candidate of moveSet.values()) {
-      const blocker = yield* threads
-        .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
-        .pipe(
-          Effect.flatMap(threads.getWorkspaceMoveBlocker),
-          Effect.mapError(fail(`Could not read "${candidate.title}".`)),
-        );
-      if (blocker !== null) {
-        return yield* new ThreadWorkspaceError({
-          reason: `"${candidate.title}" cannot move. ${WORKSPACE_MOVE_BLOCKERS[blocker]}`,
-        });
-      }
+      const blocker = yield* moveBlocker(candidate.id).pipe(
+        Effect.mapError(fail(`Could not read "${candidate.title}".`)),
+      );
+      if (blocker !== null) return yield* blockedThread(candidate.title, blocker);
     }
 
     return yield* Effect.uninterruptible(
@@ -209,14 +210,9 @@ const make = Effect.gen(function* () {
           reason: "This thread cannot change workspace.",
         });
       }
-      const blocker = yield* threads
-        .getThreadRecords(threadId, ["runs", "runtimeRequests"], {
-          turnItemTypes: [],
-        })
-        .pipe(
-          Effect.flatMap(threads.getWorkspaceMoveBlocker),
-          Effect.mapError(fail("Could not read the thread's activity.")),
-        );
+      const blocker = yield* moveBlocker(threadId).pipe(
+        Effect.mapError(fail("Could not read the thread's activity.")),
+      );
       if (blocker !== null) {
         return yield* new ThreadWorkspaceError({ reason: WORKSPACE_MOVE_BLOCKERS[blocker] });
       }
@@ -272,22 +268,13 @@ const make = Effect.gen(function* () {
           if (candidate.id === threadId) continue;
           const candidateBlocker = yield* (
             candidate.archivedAt === null
-              ? threads
-                  .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], {
-                    turnItemTypes: [],
-                  })
-                  .pipe(Effect.flatMap(threads.getWorkspaceMoveBlocker))
+              ? moveBlocker(candidate.id)
               : threads
                   .hasUnsettledCheckpointCapture(candidate.id)
                   .pipe(Effect.map((pending) => (pending ? "checkpoint-capture" : null)))
           ).pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
           if (candidateBlocker !== null) {
-            return yield* new ThreadWorkspaceError({
-              reason:
-                candidateBlocker === "unfinished-work"
-                  ? `"${candidate.title}" is still working in this project. Finish or stop it first.`
-                  : `"${candidate.title}" is still saving a checkpoint. Try again after it finishes.`,
-            });
+            return yield* blockedThread(candidate.title, candidateBlocker);
           }
         }
         const repaired = yield* projects

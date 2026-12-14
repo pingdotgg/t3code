@@ -322,7 +322,12 @@ export function isSnoozed(
 
 const ProjectionCheckpointContext = Schema.Struct({
   runs: Schema.Array(
-    OrchestrationV2RunJsonSchema.mapFields(({ id, ordinal, status }) => ({ id, ordinal, status })),
+    OrchestrationV2RunJsonSchema.mapFields(({ id, ordinal, status }) => ({
+      id,
+      ordinal,
+      status,
+      checkpointScopeId: Schema.optionalKey(Schema.NullOr(CheckpointScopeId)),
+    })),
   ),
   checkpointScopes: Schema.Array(
     OrchestrationV2CheckpointScopeJsonSchema.mapFields(
@@ -7953,13 +7958,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (threads.length === 0) {
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
             }
-            // Select checkpoint metadata only; diffs need neither transcripts nor large run/checkpoint JSON.
+            // Only look up a run's root node for missing captures in a thread that moved.
+            // A restarted run can have more than one root, so use its current attempt.
             const [runs, checkpointScopes, checkpoints] = yield* Effect.all([
               sql`
-              SELECT run_id AS id, ordinal, status
-              FROM orchestration_v2_projection_runs
-              WHERE thread_id = ${threadId}
-              ORDER BY ordinal ASC
+              SELECT r.run_id AS id, r.ordinal, r.status,
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_checkpoint_scopes
+                  WHERE thread_id = ${threadId} AND kind = 'root_run' LIMIT 1 OFFSET 1
+                ) AND r.ordinal NOT IN (
+                  SELECT app_run_ordinal FROM orchestration_v2_projection_checkpoints
+                  WHERE thread_id = ${threadId} AND app_run_ordinal IS NOT NULL
+                ) THEN (
+                  SELECT json_extract(n.payload_json, '$.checkpointScopeId')
+                  FROM orchestration_v2_projection_nodes n
+                  WHERE n.node_id = json_extract(r.payload_json, '$.rootNodeId')
+                    AND n.thread_id = r.thread_id AND n.run_id = r.run_id
+                ) END AS "checkpointScopeId"
+              FROM orchestration_v2_projection_runs r
+              WHERE r.thread_id = ${threadId}
+              ORDER BY r.ordinal ASC
             `,
               sql`
               SELECT scope_id AS id, run_id AS "runId", kind,

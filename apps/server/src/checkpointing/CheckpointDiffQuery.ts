@@ -326,11 +326,11 @@ export const make = Effect.gen(function* () {
           )
           .map((checkpoint) => [checkpoint.runId, checkpoint]),
       );
-      // Runs are in ordinal order. Rewind separates two visits even if it finished
-      // before the discarded run could publish a checkpoint.
-      let lastRewind = 0;
+      // A rewind or a run in another checkout can interrupt a visit without leaving a checkpoint.
+      let previousScope: ContextCheckpoint["scopeId"] | undefined;
+      let visitStart = 0;
       const turnCheckpoints = projection.runs.flatMap((run) => {
-        if (run.status === "rolled_back") lastRewind = run.ordinal;
+        if (run.status === "rolled_back") visitStart = run.ordinal;
         if (
           run.status !== "completed" &&
           run.status !== "failed" &&
@@ -339,9 +339,15 @@ export const make = Effect.gen(function* () {
         )
           return [];
         const checkpoint = byRun.get(run.id);
+        const scopeId = checkpoint?.scopeId ?? run.checkpointScopeId;
+        if (scopeId != null) {
+          if (previousScope !== undefined && scopeId !== previousScope)
+            visitStart = run.ordinal - 1;
+          previousScope = scopeId;
+        }
         return checkpoint === undefined
           ? []
-          : [{ ...checkpoint, appRunOrdinal: run.ordinal, lastRewind }];
+          : [{ ...checkpoint, appRunOrdinal: run.ordinal, visitStart }];
       });
       // A folder without Git records a missing root but can still have tracked repositories.
       const isAvailable = (checkpoint: ContextCheckpoint) =>
@@ -382,10 +388,7 @@ export const make = Effect.gen(function* () {
       const byScope = Map.groupBy(projection.checkpoints, (checkpoint) => checkpoint.scopeId);
       const roots: Comparison[] = [];
       const repositories: RepositoryComparison[] = [];
-      const visits = Arr.groupWith(
-        turns,
-        (a, b) => a.scopeId === b.scopeId && a.lastRewind === b.lastRewind,
-      );
+      const visits = Arr.groupWith(turns, (a, b) => a.visitStart === b.visitStart);
       for (const visit of visits) {
         // Even a failed capture can have a valid starting snapshot.
         const first = visit[0];
@@ -403,7 +406,7 @@ export const make = Effect.gen(function* () {
         // A runless baseline at the same ordinal may belong to a discarded visit.
         const fromTurnCount =
           first === turns[0] &&
-          first.lastRewind <= input.fromTurnCount &&
+          first.visitStart <= input.fromTurnCount &&
           first.appRunOrdinal > input.fromTurnCount + 1 &&
           checkpoints.some(
             (checkpoint) =>

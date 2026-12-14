@@ -9586,6 +9586,7 @@
   "2ce5b965862599cc": "Vous avez des modifications non commitées. Elles seront reportées sur l’autre branche, ou bloqueront le changement en cas de conflit.",
   "c4280e2f9ff0e319": "Changer de branche",
   "2369e92930d2d529": "Modifier à partir d’ici ?",
+  "70fe191dfe41ae94": "Les anciens points de contrôle n’identifient pas l’arbre de travail d’origine. Vous pouvez revenir en arrière dans la conversation, mais vos fichiers resteront inchangés.",
   "6e5faa724afe399b": "Vous pouvez uniquement revenir en arrière dans la conversation. Votre message et vos pièces jointes reviennent dans la zone de saisie. Vos fichiers restent inchangés.",
   "987f9aa263ef7cfd": "Ramène la discussion avant ce message. Votre prompt et vos pièces jointes reviennent dans la zone de saisie. « Annuler aussi les dépôts » annule également vos propres modifications dans les worktrees de dépôt de ce fil. Les fichiers du dossier du projet lui-même restent tels quels.",
   "2028c02df18f2ccd": "Ramène la discussion avant ce message. Votre prompt et vos pièces jointes reviennent dans la zone de saisie. « Annuler aussi les fichiers » annule également vos propres modifications.",
