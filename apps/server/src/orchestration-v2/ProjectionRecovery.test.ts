@@ -13,6 +13,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -55,6 +56,22 @@ const layerRecoveryTest = ProviderRuntimeRecovery.layer.pipe(
     ),
   ),
   Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(NodeCrypto.layerSecureRandom),
+);
+const layerRecoveryTestWithRestart = ProviderRuntimeRecovery.layer.pipe(
+  Layer.provideMerge(
+    EventSink.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          EventStore.layer,
+          ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+          EffectOutbox.layer,
+          IdAllocator.layer,
+        ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+      ),
+    ),
+  ),
+  Layer.provide(ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true })),
   Layer.provide(NodeCrypto.layerSecureRandom),
 );
 const providerInstanceId = ProviderInstanceId.make("codex");
@@ -213,6 +230,126 @@ it.effect.each(["startup", "shutdown"] as const)(
       }
       assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), []);
     }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect.each([
+  { name: "ambiguous Pi start", driver: "pi", started: true, linked: true, held: true },
+  {
+    name: "ambiguous Pi start without run thread link",
+    driver: "pi",
+    started: true,
+    linked: false,
+    held: true,
+  },
+  { name: "unsent Pi start", driver: "pi", started: false, linked: true, held: false },
+  { name: "ambiguous Codex start", driver: "codex", started: true, linked: true, held: false },
+] as const)("reconciles an $name", ({ name, driver: driverName, started, linked, held }) =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const now = yield* DateTime.now;
+    const prompt = "Continue the unattended task";
+    const instanceId = ProviderInstanceId.make(`custom-${driverName}`);
+    const providerDriver = ProviderDriverKind.make(driverName);
+    const threadId = yield* createThread(name, {
+      providerInstanceId: instanceId,
+      modelSelection: { instanceId, model: "default" },
+    });
+    const providerThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
+    yield* projections.apply({
+      id: EventId.make(`event:${threadId}:provider-thread`),
+      type: "provider-thread.updated",
+      threadId,
+      driver: providerDriver,
+      providerInstanceId: instanceId,
+      occurredAt: now,
+      payload: {
+        id: providerThreadId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        driver: providerDriver,
+        providerInstanceId: instanceId,
+        providerSessionId: null,
+        nativeThreadRef: {
+          driver: providerDriver,
+          nativeId: "/fake/session.jsonl",
+          strength: "strong",
+        },
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    const runId = yield* createRun(threadId, started ? "running" : "starting", {
+      activeAttemptId: RunAttemptId.make(`attempt:${threadId}`),
+      providerThreadId: linked ? providerThreadId : null,
+      providerInstanceId: instanceId,
+      modelSelection: { instanceId, model: "default" },
+      startedAt: started ? now : null,
+    });
+    const messageId = MessageId.make(`message:${runId}`);
+    yield* projections.apply({
+      id: EventId.make(`event:${messageId}:created`),
+      type: "message.updated",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: {
+        id: messageId,
+        threadId,
+        runId,
+        nodeId: null,
+        role: "user",
+        text: prompt,
+        attachments: [],
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: "agent",
+        creationSource: "mcp",
+      },
+    });
+
+    const originalCommandId = CommandId.make(`command:${runId}:start`);
+    yield* outbox.enqueue([
+      {
+        id: `effect:${runId}:start`,
+        commandId: originalCommandId,
+        threadId,
+        request: { type: "provider-turn.start", runId },
+      },
+    ]);
+    yield* recovery.reconcile("startup");
+
+    const resendCommandId = CommandId.make(`command:restart-resend:${runId}`);
+    const resendEffects = yield* outbox.listByCommandId(resendCommandId);
+    assert.equal(
+      resendEffects.filter((effect) => effect.request.type === "provider-turn.start").length,
+      held ? 0 : 1,
+    );
+    assert.equal((yield* outbox.listByCommandId(originalCommandId))[0]?.status, "cancelled");
+    const projection = yield* projections.getThreadProjection(threadId);
+    assert.equal(projection.messages.find((message) => message.id === messageId)?.text, prompt);
+    if (held) {
+      assert.deepInclude(
+        projection.runs.find((run) => run.id === runId),
+        { status: "queued", queueHeld: true },
+      );
+      assert.isTrue(
+        projection.turnItems.some(
+          (item) => item.type === "system_notice" && item.message.includes("could repeat work"),
+        ),
+      );
+      yield* recovery.reconcile("startup");
+      assert.lengthOf(yield* outbox.listByCommandId(resendCommandId), 0);
+    }
+  }).pipe(Effect.provide(layerRecoveryTestWithRestart)),
 );
 
 it.effect.each(["startup", "shutdown"] as const)(

@@ -440,6 +440,32 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
+      // Pi does not persist the RPC prompt id, so a crash after send but before the
+      // provider-turn event leaves acceptance ambiguous. Hold it for review instead of resending.
+      const ambiguousPiRunIds = new Set(
+        unstartedRuns
+          .filter(
+            (run) =>
+              stored.runs.some(
+                (original) =>
+                  original.id === run.id &&
+                  (original.status === "running" ||
+                    (original.status === "starting" && original.startedAt !== null)),
+              ) &&
+              projection.providerThreads.some(
+                (providerThread) =>
+                  providerThread.driver === "pi" &&
+                  providerThread.providerInstanceId === run.providerInstanceId &&
+                  (providerThread.id === run.providerThreadId ||
+                    (run.providerThreadId === null &&
+                      providerThread.lastRunOrdinal === run.ordinal)),
+              ),
+          )
+          .map((run) => run.id),
+      );
+      for (const run of unstartedRuns) {
+        if (ambiguousPiRunIds.has(run.id)) retryableMessageIds.add(run.userMessageId);
+      }
       // A saved user message the provider never accepted stays available through the held queue.
       const retryableRuns = unstartedRuns.filter((run) =>
         retryableMessageIds.has(run.userMessageId),
@@ -604,6 +630,38 @@ export const make = Effect.gen(function* () {
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
+        if (ambiguousPiRunIds.has(run.id)) {
+          const message =
+            "Pi may have received this prompt before the server stopped. Check the session before resuming the held queue; resuming could repeat work.";
+          events.push({
+            id: yield* allocateEventId(),
+            type: "turn-item.updated",
+            threadId: projection.thread.id,
+            runId: run.id,
+            ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "pi-ambiguous-prompt" }),
+              threadId: projection.thread.id,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: run.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "completed",
+              title: "Prompt held for review",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "system_notice",
+              level: "warning",
+              message,
+            },
+          });
+        }
       }
       const unsentResumeRunIds = runs.flatMap((run) =>
         run.startedAt === null && run.usageLimitContinuationOfRunId !== undefined ? [run.id] : [],
