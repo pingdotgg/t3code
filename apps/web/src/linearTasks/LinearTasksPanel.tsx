@@ -15,6 +15,7 @@ import { memo, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "~/components/ui/button";
 import {
   Menu,
+  MenuCheckboxItem,
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
@@ -39,10 +40,12 @@ import { appendToActivePrompt, useHasActiveComposer } from "./composerBridge";
 import type { LinearTask } from "./linearApi";
 import { splitTaskText, useLinearTasksStore } from "./linearTasksStore";
 import {
-  filteredLinearProject,
+  filteredProjectIds,
   groupTasks,
   linearProjectForT3,
-  type TaskFilter,
+  targetLinearProject,
+  toggleProjectChoice,
+  type ProjectChoice,
   type TaskGroup,
   type TaskSort,
 } from "./linearTasksView";
@@ -189,7 +192,7 @@ function SignedInPanel({
     sort: view.sort,
     t3ProjectId,
   });
-  const narrowTo = filteredLinearProject(view.filter, workspace, t3ProjectId);
+  const narrowTo = targetLinearProject(view.filter, workspace, t3ProjectId);
   const visibleCount = groups.reduce((total, group) => total + group.tasks.length, 0);
 
   const submit = (event: FormEvent) => {
@@ -264,35 +267,60 @@ function GroupHeader({ group }: { group: TaskGroup }) {
   );
 }
 
-/** A menu choice with an optional project color, a trailing detail and a check when picked. */
-function Option({
-  value,
-  color,
-  detail,
-  children,
-}: {
-  value: string;
+interface OptionProps {
   color?: string | undefined;
   detail?: string | undefined;
   children: ReactNode;
-}) {
+}
+
+/** A menu choice's label: an optional project color, the name and a trailing detail. */
+function OptionLabel({ color, detail, children }: OptionProps) {
+  return (
+    <>
+      {color ? (
+        <span
+          aria-hidden
+          className="size-2 shrink-0 rounded-full"
+          style={{ backgroundColor: color }}
+        />
+      ) : null}
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+      {detail ? (
+        <span className="max-w-40 shrink-0 truncate text-muted-foreground">{detail}</span>
+      ) : null}
+    </>
+  );
+}
+
+/** One choice of several, with a check when picked. */
+function Option({ value, ...label }: OptionProps & { value: string }) {
   return (
     <MenuRadioItem value={value} closeOnClick>
       <span className="flex items-center gap-2">
-        {color ? (
-          <span
-            aria-hidden
-            className="size-2 shrink-0 rounded-full"
-            style={{ backgroundColor: color }}
-          />
-        ) : null}
-        <span className="min-w-0 flex-1 truncate">{children}</span>
-        {detail ? (
-          <span className="max-w-40 shrink-0 truncate text-muted-foreground">{detail}</span>
-        ) : null}
+        <OptionLabel {...label} />
         <MenuRadioItemIndicator />
       </span>
     </MenuRadioItem>
+  );
+}
+
+/** A choice that can be picked together with others. The menu stays open. */
+function CheckOption({
+  checked,
+  onCheckedChange,
+  ...label
+}: OptionProps & { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+  return (
+    <MenuCheckboxItem
+      checked={checked}
+      onCheckedChange={onCheckedChange}
+      closeOnClick={false}
+      indicatorPlacement="end"
+    >
+      <span className="flex items-center gap-2">
+        <OptionLabel {...label} />
+      </span>
+    </MenuCheckboxItem>
   );
 }
 
@@ -303,6 +331,10 @@ function ViewMenu({ t3Project }: { t3Project: T3ProjectRef | null }) {
   const setView = useLinearTasksStore((state) => state.setView);
   const projects = useProjects();
   const t3Title = (id: string | undefined) => projects.find((project) => project.id === id)?.title;
+  const narrowed = filteredProjectIds(view.filter, workspace, t3Project?.id ?? null) !== undefined;
+  const picked = (choice: ProjectChoice) => view.filter.includes(choice);
+  const toggle = (choice: ProjectChoice) => (on: boolean) =>
+    setView({ filter: toggleProjectChoice(view.filter, choice, on) });
   return (
     <Menu>
       <SharedTooltipTrigger
@@ -313,7 +345,7 @@ function ViewMenu({ t3Project }: { t3Project: T3ProjectRef | null }) {
                 variant="ghost-muted"
                 size="icon-xs"
                 aria-label={gt`Filter and sort tasks`}
-                aria-pressed={view.filter !== "all" && !(view.filter === "this" && !t3Project)}
+                aria-pressed={narrowed}
               />
             }
           />
@@ -325,28 +357,35 @@ function ViewMenu({ t3Project }: { t3Project: T3ProjectRef | null }) {
       <MenuPopup align="end" className="max-h-[min(28rem,60vh)]">
         <MenuGroup>
           <MenuGroupLabel>{gt`Show`}</MenuGroupLabel>
-          <MenuRadioGroup
-            value={view.filter}
-            onValueChange={(value) => setView({ filter: value as TaskFilter })}
+          <CheckOption
+            checked={view.filter.length === 0}
+            onCheckedChange={() => setView({ filter: [] })}
           >
-            {t3Project ? (
-              <Option value="this" detail={t3Project.title}>
-                {gt`This project`}
-              </Option>
-            ) : null}
-            <Option value="all">{gt`All projects`}</Option>
-            {workspace?.projects.map((project) => (
-              <Option
-                key={project.id}
-                value={`linear:${project.id}`}
-                color={project.color}
-                detail={t3Title(project.t3Link?.projectId)}
-              >
-                {project.name}
-              </Option>
-            ))}
-            <Option value="none">{gt`No Linear project`}</Option>
-          </MenuRadioGroup>
+            {gt`All projects`}
+          </CheckOption>
+          {t3Project ? (
+            <CheckOption
+              checked={picked("this")}
+              onCheckedChange={toggle("this")}
+              detail={t3Project.title}
+            >
+              {gt`This project`}
+            </CheckOption>
+          ) : null}
+          {workspace?.projects.map((project) => (
+            <CheckOption
+              key={project.id}
+              checked={picked(`linear:${project.id}`)}
+              onCheckedChange={toggle(`linear:${project.id}`)}
+              color={project.color}
+              detail={t3Title(project.t3Link?.projectId)}
+            >
+              {project.name}
+            </CheckOption>
+          ))}
+          <CheckOption checked={picked("none")} onCheckedChange={toggle("none")}>
+            {gt`No Linear project`}
+          </CheckOption>
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>

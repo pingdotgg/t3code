@@ -19,7 +19,7 @@ import {
   signInWithLinear,
   signOutOfLinear,
 } from "./linearAuth";
-import type { TaskFilter, TaskSort } from "./linearTasksView";
+import type { ProjectChoice, TaskFilter, TaskSort } from "./linearTasksView";
 
 const TEAM_STORAGE_KEY = "t3code:linear-tasks:team:v1";
 const VIEW_STORAGE_KEY = "t3code:linear-tasks:view:v1";
@@ -29,14 +29,25 @@ interface TaskView {
   readonly sort: TaskSort;
 }
 
+const DEFAULT_VIEW: TaskView = { filter: ["this"], sort: "updated" };
+
+/** Reads the saved view. Older versions saved one project choice, or `all`, as a string. */
 function readStoredView(): TaskView {
   try {
-    const stored = JSON.parse(
-      localStorage.getItem(VIEW_STORAGE_KEY) ?? "null",
-    ) as Partial<TaskView>;
-    return { filter: stored?.filter ?? "this", sort: stored?.sort ?? "updated" };
+    const stored = JSON.parse(localStorage.getItem(VIEW_STORAGE_KEY) ?? "null") as {
+      filter?: unknown;
+      sort?: TaskSort;
+    } | null;
+    const filter = Array.isArray(stored?.filter)
+      ? (stored.filter as TaskFilter)
+      : typeof stored?.filter === "string"
+        ? stored.filter === "all"
+          ? []
+          : [stored.filter as ProjectChoice]
+        : DEFAULT_VIEW.filter;
+    return { filter, sort: stored?.sort ?? DEFAULT_VIEW.sort };
   } catch {
-    return { filter: "this", sort: "updated" };
+    return DEFAULT_VIEW;
   }
 }
 /** A list younger than this is shown as is when the panel opens again. */

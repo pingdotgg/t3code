@@ -2,10 +2,12 @@
 import type { LinearProject, LinearTask, LinearWorkspace } from "./linearApi";
 
 /**
- * `this`: the Linear project linked to the open thread's T3 Code project, or every task when
- * that project has no link. `none`: tasks outside any Linear project.
+ * One project the panel can show. `this`: the Linear project linked to the open thread's T3 Code
+ * project. `none`: tasks outside any Linear project.
  */
-export type TaskFilter = "this" | "all" | "none" | `linear:${string}`;
+export type ProjectChoice = "this" | "none" | `linear:${string}`;
+/** The projects the panel shows together; empty shows every task. */
+export type TaskFilter = ReadonlyArray<ProjectChoice>;
 export type TaskSort = "updated" | "project" | "priority";
 
 export interface TaskGroup {
@@ -22,17 +24,50 @@ export function linearProjectForT3(
   return workspace.projects.find((project) => project.t3Link?.projectId === t3ProjectId) ?? null;
 }
 
-/** The Linear project the filter narrows to; `null` for none, `undefined` for no narrowing. */
-export function filteredLinearProject(
+/**
+ * The Linear project ids the filter keeps, with `null` for tasks outside a project; `undefined`
+ * when nothing narrows the list. `this` without a linked project, and projects that no longer
+ * exist, narrow nothing.
+ */
+export function filteredProjectIds(
   filter: TaskFilter,
   workspace: LinearWorkspace | null,
   t3ProjectId: string | null,
-): LinearProject | null | undefined {
-  if (filter === "all") return undefined;
-  if (filter === "none") return null;
-  if (filter === "this") return linearProjectForT3(workspace, t3ProjectId) ?? undefined;
-  const id = filter.slice("linear:".length);
-  return workspace?.projects.find((project) => project.id === id) ?? undefined;
+): ReadonlySet<string | null> | undefined {
+  const ids = new Set<string | null>();
+  for (const choice of filter) {
+    if (choice === "none") ids.add(null);
+    else if (choice === "this") {
+      const linked = linearProjectForT3(workspace, t3ProjectId);
+      if (linked) ids.add(linked.id);
+    } else {
+      const id = choice.slice("linear:".length);
+      if (workspace?.projects.some((project) => project.id === id)) ids.add(id);
+    }
+  }
+  return ids.size > 0 ? ids : undefined;
+}
+
+/** Where new tasks from the panel go: the one Linear project the filter narrows to, if any. */
+export function targetLinearProject(
+  filter: TaskFilter,
+  workspace: LinearWorkspace | null,
+  t3ProjectId: string | null,
+): LinearProject | null {
+  const ids = filteredProjectIds(filter, workspace, t3ProjectId);
+  if (ids?.size !== 1) return null;
+  const [id] = ids;
+  return workspace?.projects.find((project) => project.id === id) ?? null;
+}
+
+/** Turns one project on or off in the filter. */
+export function toggleProjectChoice(
+  filter: TaskFilter,
+  choice: ProjectChoice,
+  on: boolean,
+): TaskFilter {
+  const rest = filter.filter((item) => item !== choice);
+  return on ? [...rest, choice] : rest;
 }
 
 // Linear's priority 0 means none; 1 is urgent, 4 is low.
@@ -45,10 +80,10 @@ export function groupTasks(input: {
   readonly sort: TaskSort;
   readonly t3ProjectId: string | null;
 }): ReadonlyArray<TaskGroup> {
-  const narrowTo = filteredLinearProject(input.filter, input.workspace, input.t3ProjectId);
-  const visible = input.tasks.filter((task) =>
-    narrowTo === undefined ? true : (task.project?.id ?? null) === (narrowTo?.id ?? null),
-  );
+  const keep = filteredProjectIds(input.filter, input.workspace, input.t3ProjectId);
+  const visible = keep
+    ? input.tasks.filter((task) => keep.has(task.project?.id ?? null))
+    : input.tasks;
   const ordered =
     input.sort === "priority"
       ? [...visible].sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority))
