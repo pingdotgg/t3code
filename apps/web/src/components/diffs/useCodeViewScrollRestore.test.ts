@@ -92,7 +92,10 @@ describe("createCodeViewScrollRestore", () => {
     left.leave();
 
     const again = viewer(10_160);
-    mount("line-scope", again);
+    const restore = mount("line-scope", again, false, () => {});
+    expect(again.targets).toEqual([]);
+    restore.update("line-scope", true, null);
+    restore.flush();
     expect(again.targets).toEqual([
       { type: "line", id: "notes.txt", lineNumber: 18, side: "additions", align: "start" },
     ]);

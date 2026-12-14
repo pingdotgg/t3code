@@ -73,21 +73,17 @@ export function createCodeViewScrollRestore() {
   let pending: SavedPosition | null = null;
   // The user scrolled first: the saved position still loads its files but no longer moves them.
   let userScrolled = false;
-  let loadScheduled = false;
-  let loadGeneration = 0;
+  let loadTimer: ReturnType<typeof setTimeout> | undefined;
   const cancelScheduledLoad = () => {
-    loadGeneration += 1;
-    loadScheduled = false;
+    clearTimeout(loadTimer);
+    loadTimer = undefined;
   };
   const scheduleLoadMore = () => {
-    if (loadScheduled || !loadMore) return;
-    loadScheduled = true;
-    const generation = loadGeneration;
-    // Defer out of commit/passive-effect flushes so restoring 200+ cached files
-    // never exceeds React's nested update limit.
-    queueMicrotask(() => {
-      if (generation !== loadGeneration) return;
-      loadScheduled = false;
+    if (loadTimer !== undefined || !loadMore) return;
+    // A task of its own, not a microtask: cached batches settle at once, and loading each from
+    // the commit (or the click that remounted the viewer) nests React updates past its limit.
+    loadTimer = setTimeout(() => {
+      loadTimer = undefined;
       if (pending === null || settled || !handle) return;
       loadMore?.();
     });
@@ -95,7 +91,8 @@ export function createCodeViewScrollRestore() {
   const flush = () => {
     if (pending === null || !viewer || !handle || viewer.getHeight() === 0) return;
     const { line } = pending;
-    if (!userScrolled && line !== null && viewer.getTopForItem(line.id) !== undefined) {
+    // A file's row exists before its patch loads, and a line in it cannot be scrolled to yet.
+    if (!userScrolled && line !== null && settled && viewer.getTopForItem(line.id) !== undefined) {
       cancelScheduledLoad();
       pending = null;
       handle.scrollTo({ type: "line", ...line, align: "start" });
