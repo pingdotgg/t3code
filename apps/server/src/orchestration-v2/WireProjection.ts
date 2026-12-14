@@ -30,6 +30,8 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 
+import { graphemePrefix } from "../utils/graphemePrefix.ts";
+
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
 const MAX_DETAIL_STRING_BYTES = 32_768;
@@ -57,20 +59,6 @@ function isSettledTurnItemStatus(status: OrchestrationV2TurnItemStatus): boolean
   );
 }
 
-const previewGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-function cutPreviewGraphemes(text: string, limit: number): string {
-  const boundaries = [0];
-  for (const { index, segment } of previewGraphemes.segment(text)) {
-    if (index + segment.length > limit) break;
-    boundaries.push(index + segment.length);
-  }
-  // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
-  let end = boundaries.pop() ?? 0;
-  while (end > 0 && /^\p{M}/u.test(text.slice(end, end + 2))) end = boundaries.pop() ?? 0;
-  return `${text.slice(0, end).trimEnd()}…`;
-}
-
 function compactSingleLinePreview(value: string, maxChars: number): string {
   let out = "";
   let pendingSpace = false;
@@ -87,7 +75,7 @@ function compactSingleLinePreview(value: string, maxChars: number): string {
     out += ch;
     if (out.length > maxChars) break;
   }
-  return out.length <= maxChars ? out : cutPreviewGraphemes(out, Math.max(0, maxChars - 1));
+  return out.length <= maxChars ? out : `${graphemePrefix(out, maxChars - 1).trimEnd()}…`;
 }
 
 // Preserve a leading `**Heading**\n` boundary so `liveThoughtLine` still extracts the heading.

@@ -100,7 +100,7 @@ const continuationDispatches = (
             recoverDelegatedTask: () => Effect.void,
             dispatch: (command) => {
               if (command.type === "message.dispatch") dispatches.push(command);
-              return Effect.succeed({} as never);
+              return Effect.succeed({ sequence: 0, storedEvents: [] });
             },
           }),
           ServerSettings.layerTest({

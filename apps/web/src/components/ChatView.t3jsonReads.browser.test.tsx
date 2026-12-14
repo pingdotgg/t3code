@@ -35,11 +35,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 it("a viewed chat reads the project's t3.json once, through streaming and a failed session check", async () => {
   const style = document.createElement("style");
   style.textContent = stylesheet;

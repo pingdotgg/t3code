@@ -128,7 +128,7 @@ export function resolveLocalVersionStatusLabel(
       ? resolve(msg`Update ${{ version }} downloaded`)
       : resolve(msg("Update downloaded"));
   }
-  if (action === "download") {
+  if (action === "download" || state.status === "manual") {
     return state.availableVersion
       ? resolve(msg`Update ${{ version: state.availableVersion }} available`)
       : resolve(msg("Update available"));

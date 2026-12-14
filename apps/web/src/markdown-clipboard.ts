@@ -469,14 +469,17 @@ function escapeTablePipes(text: string, inTableCell: boolean): string {
 // `<li>a<ul>` puts one right after text, with no line break between them, and
 // `<dl><dt>a</dt><dd>b</dd>` puts each definition right after its term.
 const LINE_START_TAGS = new Set([
+  "ARTICLE",
   "BLOCKQUOTE",
   "DD",
+  "DIV",
   "DL",
   "DT",
   "HR",
   "OL",
   "P",
   "PRE",
+  "SECTION",
   "TABLE",
   "UL",
 ]);

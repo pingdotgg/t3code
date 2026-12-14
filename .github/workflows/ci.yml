@@ -210,6 +210,10 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node apps/desktop/scripts/verify-preload-bundle.mjs
 
+      - name: Check the web app's startup chunk budget
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node apps/web/scripts/verify-eager-chunks.ts
+
       # Release-only otherwise; build-exe rejects imports a single-executable cannot resolve.
       # Forks ship the dist runtime, not the executable, so they run it only with releases on.
       - name: Build CLI single-executable

@@ -353,6 +353,7 @@ const pullRequestCore = Effect.gen(function* () {
       required: true,
       requestedReviewers: 100,
       mergeQueue: true,
+      branchRules: true,
     })
     .pipe(GitHubGraphQlClient.call(github));
 });

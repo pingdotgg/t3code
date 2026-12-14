@@ -35,7 +35,7 @@ import {
 import {
   OrchestrationV2DispatchCommandResult,
   OrchestrationV2RunStatus,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  ThreadLaunchWorkspaceStrategy,
 } from "./orchestrationV2.ts";
 import { Project } from "./project.ts";
 import { ThreadMetadataMcpUpdateResult } from "./threadMetadataMcp.ts";
@@ -163,7 +163,7 @@ export const FleetThreadLaunchInput = Schema.Struct({
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
   workspaceStrategy: Schema.optional(
-    OrchestrationV2ThreadLaunchWorkspaceStrategy.annotate({
+    ThreadLaunchWorkspaceStrategy.annotate({
       description:
         "Choose where this thread runs before starting its agent: worktree creates and binds a new checkout from baseRef; existing_worktree binds worktreePath; root uses the project checkout. Omitted means root, not the caller's worktree. For a PR stack use the parent branch as baseRef and startFromOrigin:false. Uncommitted changes are not copied.",
     }),

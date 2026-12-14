@@ -2,6 +2,7 @@ import {
   CommandId,
   type EnvironmentId,
   HOME_LAUNCHED_THREAD_ID_PREFIX,
+  GitRefName,
   linkOriginIsFenced,
   MessageId,
   type ModelSelection,
@@ -22,6 +23,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import { defaultLaunchBase, defaultWorktreeStrategy } from "../../launchWorkspace.ts";
 import { refuseHomeFolder } from "../../../home/FleetService.ts";
 import * as HomeService from "../../../home/HomeService.ts";
 import {
@@ -162,54 +164,6 @@ const projectFileThreadEnvMode = Effect.fn("mcp.projectFileThreadEnvMode")(funct
     null,
     contents === null ? null : parseT3ProjectFile(contents),
   ).value;
-});
-
-// Anchored to the fatal line: other diagnostics, such as a dubious-ownership refusal, quote the path.
-const NON_REPOSITORY_FATAL =
-  /^fatal: (?:not a git repository|gitfile does not point to a valid repository)/im;
-
-/** Branches from the checkout's current branch, as the composer does; a checkout with no commit or a detached HEAD stays shared. */
-const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(function* (
-  workspaceRoot: string,
-): Effect.fn.Return<
-  OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined,
-  OrchestratorMcpFailure,
-  GitVcsDriver.GitVcsDriver
-> {
-  const git = yield* GitVcsDriver.GitVcsDriver;
-  const unreadable = new OrchestratorMcpFailure({
-    code: "orchestration_error",
-    message:
-      "Could not read the project's current branch for the new worktree. No thread was created. Retry, or pass workspaceStrategy.",
-  });
-  const commit = yield* git
-    .execute({
-      operation: "mcp.defaultWorktreeStrategy",
-      cwd: workspaceRoot,
-      // Not peeled: a branch whose tip object is missing still resolves, so only an unborn HEAD exits 1.
-      args: ["rev-parse", "--verify", "--quiet", "HEAD"],
-      allowNonZeroExit: true,
-      timeoutMs: 5_000,
-    })
-    .pipe(Effect.orElseSucceed(() => null));
-  // Only Git saying "no commit yet" (exit 1) or "not a repository" keeps the launch shared.
-  if (commit?.exitCode === 1 || (commit !== null && NON_REPOSITORY_FATAL.test(commit.stderr)))
-    return undefined;
-  if (commit?.exitCode !== 0) return yield* unreadable;
-  // symbolic-ref skips the index, so a held index lock cannot drop the launch into the shared checkout.
-  const head = yield* git
-    .execute({
-      operation: "mcp.defaultWorktreeStrategy",
-      cwd: workspaceRoot,
-      args: ["symbolic-ref", "--quiet", "--short", "HEAD"],
-      allowNonZeroExit: true,
-      timeoutMs: 5_000,
-    })
-    .pipe(Effect.orElseSucceed(() => null));
-  if (head?.exitCode === 1) return undefined;
-  const branch = head?.exitCode === 0 ? head.stdout.trim() : "";
-  if (branch.length === 0) return yield* unreadable;
-  return { type: "worktree" as const, baseRef: branch };
 });
 
 /** A fixed-length id, so a long key fits in the scratch folder name derived from it. */
@@ -524,16 +478,36 @@ const launchesThread = viaFleet(
                   }),
                 ),
               );
-        const workspaceStrategy =
-          project !== undefined && input.workspaceStrategy?.type === "existing_worktree"
-            ? {
-                ...input.workspaceStrategy,
-                worktreePath: yield* projectWorktreePath(
-                  project.workspaceRoot,
-                  input.workspaceStrategy.worktreePath,
-                ),
-              }
-            : input.workspaceStrategy;
+        let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+        if (project !== undefined && input.workspaceStrategy?.type === "existing_worktree") {
+          workspaceStrategy = {
+            ...input.workspaceStrategy,
+            worktreePath: yield* projectWorktreePath(
+              project.workspaceRoot,
+              input.workspaceStrategy.worktreePath,
+            ),
+          };
+        } else if (input.workspaceStrategy?.type === "worktree") {
+          if (input.workspaceStrategy.baseRef !== undefined) {
+            workspaceStrategy = {
+              ...input.workspaceStrategy,
+              baseRef: input.workspaceStrategy.baseRef,
+            };
+          } else if (replaying) {
+            workspaceStrategy = {
+              ...input.workspaceStrategy,
+              baseRef: GitRefName.make("HEAD"),
+            };
+          } else if (project !== undefined) {
+            const baseRef = yield* defaultLaunchBase(project.workspaceRoot);
+            workspaceStrategy = {
+              ...input.workspaceStrategy,
+              baseRef,
+            };
+          }
+        } else {
+          workspaceStrategy = input.workspaceStrategy;
+        }
         let validatedModelSelection = input.modelSelection;
         if (!replaying && input.modelSelection !== undefined) {
           const requestedSelection = input.modelSelection;

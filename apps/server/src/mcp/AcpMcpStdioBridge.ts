@@ -3,6 +3,7 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -424,15 +425,31 @@ export async function runAcpMcpCliFastPath(
     process.exitCode = 2;
     return;
   }
-  let result = await Effect.runPromise(
-    callAcpMcpTool({
-      endpoint,
-      authorization,
-      ...(toolExposure === undefined ? {} : { toolExposure }),
-      tool,
-      arguments: parsed as Record<string, unknown>,
-    }),
+  const outcome = await Effect.runPromise(
+    Effect.result(
+      callAcpMcpTool({
+        endpoint,
+        authorization,
+        ...(toolExposure === undefined ? {} : { toolExposure }),
+        tool,
+        arguments: parsed as Record<string, unknown>,
+      }),
+    ),
   );
+  // Agents often pipe or truncate terminal output, so a failure is one line, never a stack.
+  if (Result.isFailure(outcome)) {
+    const { rpcError, message } = outcome.failure;
+    // Effect's MCP server words an unknown or hidden tool exactly this way.
+    const missing = rpcError?.code === -32602 && rpcError.message === `Tool '${tool}' not found`;
+    process.stderr.write(
+      missing
+        ? `acp-mcp-call: Tool '${tool}' not found. This command reaches only T3 Code's own tools; tools of other MCP servers are not served here.\n`
+        : `acp-mcp-call ${tool} failed: ${message.replaceAll(/\s*\n\s*/g, " ")}\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  let result = outcome.success;
   // Terminal callers see both fields, unlike native MCP clients that choose one.
   if (
     typeof result === "object" &&

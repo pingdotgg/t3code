@@ -301,7 +301,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
 const resolveWelcomeBase = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const segments = serverConfig.cwd.split(/[/\\]/).filter(Boolean);
-  const projectName = segments[segments.length - 1] ?? "project";
+  const projectName = segments.at(-1)?.trim() || "project";
 
   return {
     cwd: serverConfig.cwd,

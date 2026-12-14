@@ -22,12 +22,13 @@ import {
 import type * as ServerConfig from "../config.ts";
 import type * as DocumentText from "../provider/DocumentText.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
-import type * as ThreadLaunchService from "./ThreadLaunchService.ts";
+import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import type * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 
 const refusedForGoodTags: ReadonlySet<string> = new Set([
   "AttachmentClaimError",
+  "ThreadLaunchBaseRefRequiredError",
   "OrchestratorCommandRejectedError",
   "OrchestratorCommandPreviouslyRejectedError",
   "OrchestratorCommandIdConflictError",
@@ -57,11 +58,12 @@ const withoutUndefined = <T extends object>(value: T) =>
   ) as WithoutUndefined<T>;
 
 /** The launch a client asked for, every decoded field kept; `creationSource` defaults to server. */
-const clientLaunchInput = ({
-  initialMessage,
-  ...input
-}: OrchestrationV2ThreadLaunchInput): ThreadLaunchService.ThreadLaunchInput => ({
+const clientLaunchInput = (
+  { initialMessage, ...input }: OrchestrationV2ThreadLaunchInput,
+  workspaceStrategy: ThreadLaunchService.ThreadLaunchWorkspaceStrategy,
+): ThreadLaunchService.ThreadLaunchInput => ({
   ...withoutUndefined(input),
+  workspaceStrategy,
   ...(initialMessage === undefined ? {} : { initialMessage: withoutUndefined(initialMessage) }),
   createdBy: "user",
   creationSource: input.creationSource ?? "server",
@@ -69,6 +71,7 @@ const clientLaunchInput = ({
 
 /** The `launchThread` endpoint's handler body, built once with the layer's services. */
 export const makeHostLaunchThread = Effect.gen(function* () {
+  const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
   const intakeContext = yield* Effect.context<
     | ThreadManagementService.ThreadManagementService
@@ -83,7 +86,10 @@ export const makeHostLaunchThread = Effect.gen(function* () {
     yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
     const result = yield* startup
       .enqueueCommand(
-        ThreadMessageIntake.launchThread(clientLaunchInput(payload)).pipe(
+        threadLaunch.resolveClientWorkspaceStrategy(payload).pipe(
+          Effect.flatMap((workspaceStrategy) =>
+            ThreadMessageIntake.launchThread(clientLaunchInput(payload, workspaceStrategy)),
+          ),
           Effect.provide(intakeContext),
         ),
       )

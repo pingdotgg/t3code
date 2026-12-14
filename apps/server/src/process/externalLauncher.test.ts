@@ -742,13 +742,19 @@ it.effect.each([
     reveal: "powershell",
     desktopHosted: true,
   },
+  {
+    name: "fails instead of starting an invisible Explorer from session 0",
+    session: 0,
+    reveal: "no-desktop",
+  },
 ] as const satisfies ReadonlyArray<{
   readonly name: string;
   readonly registry?: MockSpawnResult;
   readonly handler?: MockSpawnResult;
   readonly only?: string;
   readonly opener?: WindowsShellOpen.WindowsFolderOpenResult;
-  readonly reveal: "explorer" | "desktop-select" | "folder" | "powershell";
+  readonly reveal: "explorer" | "desktop-select" | "folder" | "powershell" | "no-desktop";
+  readonly session?: number;
   readonly desktopHosted?: boolean;
   readonly lookups?: number;
 }>)("$name", (testCase) =>
@@ -795,6 +801,10 @@ it.effect.each([
             return "opener" in testCase ? testCase.opener : "failed";
           },
           spawnResult: (command) => {
+            if (command.command === "C:\\Windows\\System32\\tasklist.exe") {
+              const session = "session" in testCase ? testCase.session : 1;
+              return { stdout: `"node.exe","4724","Services","${session}","60,464 K"\r\n` };
+            }
             if (!command.command.endsWith("reg.exe")) return undefined;
             const key = String(command.args[1]);
             if (key.endsWith("\\command")) return handler ?? registry;
@@ -808,7 +818,12 @@ it.effect.each([
 
     assert.deepEqual(
       spawned.map((command) => command.command),
-      Array("lookups" in testCase ? testCase.lookups : 3).fill("C:\\Windows\\System32\\reg.exe"),
+      [
+        "C:\\Windows\\System32\\tasklist.exe",
+        ...Array(
+          testCase.reveal === "no-desktop" ? 0 : "lookups" in testCase ? testCase.lookups : 3,
+        ).fill("C:\\Windows\\System32\\reg.exe"),
+      ],
     );
     assert.deepEqual(
       desktopReveals,
@@ -823,7 +838,15 @@ it.effect.each([
         : [],
     );
     assert.deepEqual(folderOpens, "opener" in testCase ? ["C:\\Users\\t3\\my project"] : []);
-    if (testCase.reveal !== "powershell") {
+    if (testCase.reveal === "no-desktop") {
+      assert.isTrue(Exit.isFailure(exit));
+      if (Exit.isFailure(exit)) {
+        assert.instanceOf(
+          Cause.squash(exit.cause),
+          ExternalLauncher.ExternalLauncherNoDesktopSessionError,
+        );
+      }
+    } else if (testCase.reveal !== "powershell") {
       assert.isTrue(Exit.isSuccess(exit));
     } else {
       // The PowerShell launch is reached; this host has no powershell.exe to run it.
@@ -1064,6 +1087,42 @@ it.effect.skipIf(windowsHost)("opens the macOS Kiro launcher on PATH without ide
       [router, ["ide", ...open]],
     ]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
+  "resolves IntelliJ IDEA's idea.sh launcher on Linux PATH after Toolbox scripts",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-idea-sh-" });
+      const bin = path.join(home, "IntelliJ IDEA 2023.3/bin");
+      yield* fs.makeDirectory(bin, { recursive: true });
+      yield* fs.writeFileString(path.join(bin, "idea.sh"), "#!/bin/sh\n");
+      yield* fs.chmod(path.join(bin, "idea.sh"), 0o755);
+      const env = { HOME: home, PATH: bin, DISPLAY: ":0" };
+      const idea = EDITORS.find((editor) => editor.id === "idea")!;
+      const resolve = () =>
+        resolveEditorCommand(idea, env).pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            stat: (f) => fs.stat(f.startsWith(home) ? f : path.join(home, "missing")),
+          }),
+        );
+
+      assert.deepEqual(yield* resolve(), Option.some({ command: "idea.sh", baseArgs: [] }));
+
+      // A numbered Toolbox launcher keeps opening the Toolbox install, as before.
+      const toolbox = path.join(home, ".local/share/JetBrains/Toolbox/scripts");
+      yield* fs.makeDirectory(toolbox, { recursive: true });
+      yield* fs.writeFileString(path.join(toolbox, "idea2"), "#!/bin/sh\n");
+      yield* fs.chmod(path.join(toolbox, "idea2"), 0o755);
+      assert.deepEqual(
+        yield* resolve(),
+        Option.some({ command: path.join(toolbox, "idea2"), baseArgs: [] }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect(

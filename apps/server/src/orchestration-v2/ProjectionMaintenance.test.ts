@@ -1249,6 +1249,7 @@ it.effect("an upgrade from the first turn blob build expires the refs that build
         WHERE turn_item_id = 'turn-item:blob:upgrade-open'
       `;
       yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 14`;
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 136`;
       yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (136, 'TurnItemBlobs')`;
 
       yield* runMigrations();
