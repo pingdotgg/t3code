@@ -1,3 +1,4 @@
+import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
 import { assert, it } from "@effect/vitest";
 import {
@@ -117,7 +118,7 @@ const mcpRules = [
 ];
 const t3Rules = [rule("*", "*", "allow"), ...mcpRules];
 const buildPaths = [
-  rule("external_directory", "/home/.local/share/opencode/tool-output/*", "allow"),
+  rule("external_directory", `${NodeOS.homedir()}/.local/share/opencode/tool-output/*`, "allow"),
 ];
 const supervisedRules = [
   rule("shell", "*", "ask"),

@@ -2245,6 +2245,10 @@ export const layer = Layer.effect(
         (input.commandId
           ? scheduledTaskIdForCommand(input.commandId)
           : ScheduledTaskId.make(`scheduled-task:${uuid}`));
+      const workspaceStrategy = yield* resolveWorkspaceStrategy(
+        input.projectId,
+        input.workspaceStrategy,
+      );
       const savedTask = yield* withEnabledCapacityLock(
         input.enabled,
         Effect.gen(function* () {
@@ -2380,10 +2384,6 @@ export const layer = Layer.effect(
           } else {
             webhook = { token: null, secret: null, secretChanged: true };
           }
-          const workspaceStrategy = yield* resolveWorkspaceStrategy(
-            input.projectId,
-            input.workspaceStrategy,
-          );
           const scheduleUnchanged =
             existingTask !== null &&
             existingTask.enabled === input.enabled &&
