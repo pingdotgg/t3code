@@ -428,7 +428,7 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
-  it("flags the parent while a live subagent waits on a secret card", () => {
+  it("flags the parent while a subagent waits on a user-only card, even after its run ends", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;
     const child = {
@@ -451,6 +451,17 @@ describe("v2 thread shell lists", () => {
       },
     };
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, child] });
+    expect(
+      registry.get(threads.threadShellAtom({ environmentId, threadId: root.id }))
+        ?.pendingSubagentRequest,
+    ).toBe("user_input");
+
+    // A link card outlives the run that posted it.
+    const finished = { ...child, status: "completed" as const, activityRunStatus: null };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [root, finished],
+    });
     expect(
       registry.get(threads.threadShellAtom({ environmentId, threadId: root.id }))
         ?.pendingSubagentRequest,
@@ -546,6 +557,30 @@ describe("v2 thread shell lists", () => {
     disposeInputs();
     disposeParent();
     registry.dispose();
+  });
+
+  it("shows a provider-native subagent working while its runless work is active", () => {
+    const child = (activityRunStatus: "running" | null) =>
+      presentThreadShell(environmentId, {
+        ...v2ThreadShell,
+        lineage: {
+          parentThreadId: ThreadId.make("thread:native-parent"),
+          relationshipToParent: "subagent",
+          rootThreadId: ThreadId.make("thread:native-parent"),
+        },
+        creationSource: "provider",
+        latestRunId: null,
+        activeRunId: null,
+        status: "idle",
+        activityRunStatus,
+      });
+    const working = child("running");
+    expect(working.runtime?.status).toBe("running");
+    expect(isThreadWorking(working)).toBe(true);
+    expect(resolveThreadListStatus(working)).toBe("working");
+    const done = child(null);
+    expect(done.runtime).toBeNull();
+    expect(resolveThreadListStatus(done)).toBe("ready");
   });
 
   it("asks for input while the agent waits on work only the user can finish", () => {

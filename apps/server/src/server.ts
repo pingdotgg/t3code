@@ -29,12 +29,14 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -945,6 +947,31 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstanceService.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      // A removed or disabled server won't start again to report recovery.
+      const changes = yield* settings.subscribeChanges;
+      let previous = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+      yield* changes.pipe(
+        Stream.runForEach((current) => {
+          const before = previous;
+          previous = current;
+          return sessions.clearStartupFailures(({ name, definedBy, projectId }) => {
+            if (definedBy === "agent") return isAgentMcpServerOff(current, name);
+            if (before === undefined) return false;
+            const config = (value: typeof current) =>
+              projectId === null
+                ? value.mcpServers[name]
+                : value.projectSettingsOverrides[projectId]?.mcpServers?.[name];
+            return JSON.stringify(config(before)) !== JSON.stringify(config(current));
+          });
+        }),
+        Effect.forkScoped,
+      );
+    }),
+  ),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
@@ -1180,6 +1207,7 @@ const layerMakeServer = Layer.unwrap(
     const layerActivation = Layer.succeed(ServerActivation.ServerActivation, awaitActivation);
     const runtimeStateParked = yield* Deferred.make<void>();
     const tailscaleParked = yield* Deferred.make<void>();
+    const tailscaleServePublished = yield* Deferred.make<boolean>();
     const cloudLinkParked = yield* Deferred.make<void>();
     const routesReady = yield* Deferred.make<void>();
     const layerLauncher = ServiceLauncherClient.layer;
@@ -1240,16 +1268,22 @@ const layerMakeServer = Layer.unwrap(
           Effect.gen(function* () {
             yield* Deferred.succeed(tailscaleParked, undefined).pipe(Effect.orDie);
             yield* awaitActivation;
-            const server = yield* HttpServer.HttpServer;
-            const address = server.address;
-            if (typeof address === "string" || !("port" in address)) {
-              return;
-            }
-            yield* manageTailscaleServe({
-              localPort: address.port,
-              servePort: config.tailscaleServePort,
-              localHost: loopbackUrlHostForAddress(address),
-            });
+            yield* Effect.gen(function* () {
+              const server = yield* HttpServer.HttpServer;
+              const address = server.address;
+              if (typeof address === "string" || !("port" in address)) {
+                return false;
+              }
+              return yield* manageTailscaleServe({
+                localPort: address.port,
+                servePort: config.tailscaleServePort,
+                localHost: loopbackUrlHostForAddress(address),
+              });
+            }).pipe(
+              Effect.onExit((exit) =>
+                Deferred.succeed(tailscaleServePublished, Exit.isSuccess(exit) && exit.value),
+              ),
+            );
           }),
         ).pipe(Layer.provide(NetService.layer))
       : Layer.empty;
@@ -1475,6 +1509,7 @@ const layerMakeServer = Layer.unwrap(
     const layerRuntimeServices = ServerRuntimeStartup.layerWithOptions({
       activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
       abort: (error) => Deferred.die(activation, error).pipe(Effect.asVoid),
+      awaitTailscaleServePublished: Deferred.await(tailscaleServePublished),
       awaitAuxiliaryParked: Effect.all(
         [
           Deferred.await(runtimeStateParked),

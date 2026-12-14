@@ -20,6 +20,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   type RunId,
+  type ServerSettings as ServerSettingsValue,
   ThreadId,
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
@@ -57,6 +58,7 @@ import {
   providerTurnsTotal,
   withMetrics,
 } from "../observability/Metrics.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
@@ -321,6 +323,18 @@ export interface ProviderSessionManagerV2Shape {
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
+   * Holds the session busy for the run's turn while `effect` runs, so a start still waiting on
+   * its checkpoint baseline is not released as idle.
+   */
+  readonly holdForTurnStart: <A, E, R>(
+    input: {
+      readonly providerSessionId: ProviderSessionId;
+      readonly providerThreadId: ProviderThreadId;
+      readonly runOrdinal: number;
+    },
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E, R>;
+  /**
    * Releases the session unless, at the moment of removal, a turn is busy on it other than one
    * of `ownProviderThreadIds` from a run up to `throughRunOrdinal`. Checked atomically with turn
    * starts. Succeeds with whether it was released.
@@ -515,6 +529,7 @@ export const layerWithOptions = (
     Effect.gen(function* () {
       const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
       const fileSystem = yield* FileSystem.FileSystem;
+      const prepareRtfText = yield* DocumentText.makeRtfAttachmentPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
@@ -545,7 +560,7 @@ export const layerWithOptions = (
             missing: expanded.missing,
           });
         }
-        return agentTools(expanded.servers, tools.disabledSkills);
+        return agentTools(expanded.servers, tools.disabledSkills, tools.disabledAgentMcpServers);
       });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
@@ -565,7 +580,7 @@ export const layerWithOptions = (
               .hasAgentServerForThreads(threadIds)
               .pipe(Effect.catchCause(() => Effect.succeed(false)));
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
-      // Labs flag, read live: Codex per turn (its shared session outlives a toggle), Claude per query.
+      // Read live: Codex per turn (its shared session outlives a toggle), Claude per query.
       // Unreadable settings keep it off.
       const promptSuggestionsEnabled = Option.isNone(serverSettings)
         ? Effect.succeed(false)
@@ -589,13 +604,24 @@ export const layerWithOptions = (
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
             return {
+              mcpProject: undefined,
               browser: true,
               device: false,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
             };
+          let settingsRead: ServerSettingsValue | undefined;
           return yield* Effect.gen(function* () {
             const settings = yield* serverSettings.value.getSettings;
+            settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
+            const mcpProject = {
+              id: thread.projectId,
+              servers: new Set(
+                Object.entries(
+                  settings.projectSettingsOverrides[thread.projectId]?.mcpServers ?? {},
+                ).flatMap(([name, config]) => (config.transport ? [name] : [])),
+              ),
+            };
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
               (entry) => entry.enableAgentBrowserAccess !== undefined,
@@ -609,6 +635,7 @@ export const layerWithOptions = (
                 : Option.none();
               if (Option.isNone(project))
                 return {
+                  mcpProject,
                   browser: browserOverridden ? false : settings.enableAgentBrowserAccess,
                   device:
                     settings.enableDeviceSupport &&
@@ -623,6 +650,7 @@ export const layerWithOptions = (
             }
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
+              mcpProject,
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
               tools: yield* withEnvironmentReferences(
@@ -637,9 +665,15 @@ export const layerWithOptions = (
                   "Could not resolve agent access; withholding browser, device and user MCP servers.",
                   { threadId, cause },
                 );
-                // Servers can be withheld, but skills belong to the provider: every skill still
-                // known to be off stays off.
-                const lastKnown = (yield* mcpSessions.read(threadId))?.tools?.disabledSkills ?? [];
+                // Servers can be withheld, but skills and the agent's own servers belong to the
+                // provider: every one still known to be off stays off.
+                const lastTools = (yield* mcpSessions.read(threadId))?.tools;
+                const lastKnown = lastTools?.disabledSkills ?? [];
+                // The agent's own servers turned off don't depend on the project or thread.
+                const serversOff =
+                  settingsRead === undefined
+                    ? lastTools?.disabledAgentMcpServers
+                    : resolveAgentTools(settingsRead, null).disabledAgentMcpServers;
                 const threadOff = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) =>
                     Object.entries(thread.toolOverrides?.skills ?? {}).flatMap(([name, on]) =>
@@ -651,7 +685,8 @@ export const layerWithOptions = (
                 return {
                   browser: false,
                   device: false,
-                  tools: agentTools([], [...lastKnown, ...threadOff]),
+                  mcpProject: undefined,
+                  tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
                 };
               }),
             ),
@@ -678,6 +713,7 @@ export const layerWithOptions = (
       const sessions = yield* Ref.make(new Map<string, LiveSessionEntry>());
       // Retry per released entry; reusing ids must not lose cleanup for earlier threads.
       const releaseRecordRetries = yield* FiberSet.make();
+      const releaseCleanups = yield* FiberSet.make();
       const nextSubscriberId = yield* Ref.make(0);
       const sessionOpen = yield* KeyedLock.make<ProviderSessionId>();
       const instanceLifecycle = yield* RcMap.make({
@@ -784,6 +820,7 @@ export const layerWithOptions = (
           Effect.gen(function* () {
             // Live providers build MCP clients once; reuse credentials across workspace handoffs.
             const {
+              mcpProject,
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
               tools,
@@ -842,6 +879,7 @@ export const layerWithOptions = (
                 yield* Effect.gen(function* () {
                   yield* mcpSessions.set({
                     ...existing,
+                    mcpProject,
                     ...gatewaySignInRequiredFor(threadId),
                     tools: yield* routeThroughGateway(
                       threadId,
@@ -880,6 +918,7 @@ export const layerWithOptions = (
             });
             yield* mcpSessions.set({
               ...credential.config,
+              mcpProject,
               ...gatewaySignInRequiredFor(threadId),
               tools: yield* routeThroughGateway(
                 threadId,
@@ -926,6 +965,12 @@ export const layerWithOptions = (
         Effect.Effect<void>
       >();
 
+      // Queued events can persist tool calls after the release-time scan, so sweep once the last subscriber drains.
+      const shareAfterDrain = (afterDrain: Effect.Effect<void>, subscriberCount: number) => {
+        let remaining = subscriberCount;
+        return Effect.suspend(() => (--remaining === 0 ? afterDrain : Effect.void));
+      };
+
       // The pump sees every text chunk. Reject unrelated snapshots before waking other runs.
       const publishToSubscribers = Effect.fnUntraced(function* (
         subscribers: LiveSessionEntry["eventSubscribers"],
@@ -952,10 +997,11 @@ export const layerWithOptions = (
           cause: detail,
         });
         const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
+        const cleanup = shareAfterDrain(afterDrain, subscribers.size);
         yield* Effect.forEach(
           subscribers.values(),
           ({ queue }) => {
-            subscriberReleaseCleanup.set(queue, afterDrain);
+            subscriberReleaseCleanup.set(queue, cleanup);
             return Queue.offer(queue, {
               type: "failure",
               cause: cause ?? Cause.fail(error),
@@ -986,10 +1032,11 @@ export const layerWithOptions = (
         afterDrain: Effect.Effect<void>,
       ) {
         const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
+        const cleanup = shareAfterDrain(afterDrain, subscribers.size);
         yield* Effect.forEach(
           subscribers.values(),
           ({ queue }) => {
-            subscriberReleaseCleanup.set(queue, afterDrain);
+            subscriberReleaseCleanup.set(queue, cleanup);
             return Queue.end(queue);
           },
           { discard: true },
@@ -1793,7 +1840,6 @@ export const layerWithOptions = (
                   if (input.cancelIdleFiber !== false) {
                     yield* cancelIdleFiber(entry.idleFiber);
                   }
-                  // Queued events can persist tool calls after the release-time scan.
                   const afterDrain = Effect.forEach(
                     releasedProviderThreads,
                     (thread) =>
@@ -2726,7 +2772,7 @@ export const layerWithOptions = (
               Effect.suspend(() => {
                 const cleanup = subscriberReleaseCleanup.get(queue);
                 subscriberReleaseCleanup.delete(queue);
-                return cleanup === undefined ? Effect.void : Effect.forkDetach(cleanup);
+                return cleanup === undefined ? Effect.void : FiberSet.run(releaseCleanups, cleanup);
               }),
             ),
           );
@@ -2947,7 +2993,10 @@ export const layerWithOptions = (
             ),
           startTurn: (input) =>
             busyTurn(input, () =>
-              runtime.startTurn(input).pipe(turnMetrics("send", input.modelSelection.model)),
+              prepareRtfText(input.message.attachments).pipe(
+                Effect.andThen(runtime.startTurn(input)),
+                turnMetrics("send", input.modelSelection.model),
+              ),
             ),
           ...(runtime.resumeTurn === undefined
             ? {}
@@ -2971,6 +3020,7 @@ export const layerWithOptions = (
               }),
           steerTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+              Effect.andThen(prepareRtfText(input.message.attachments)),
               Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
             ),
           // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
@@ -3854,6 +3904,33 @@ export const layerWithOptions = (
             }),
           ),
         release: releaseEntry,
+        holdForTurnStart: Effect.fn("ProviderSessionManager.holdForTurnStart")(function* <A, E, R>(
+          input: {
+            readonly providerSessionId: ProviderSessionId;
+            readonly providerThreadId: ProviderThreadId;
+            readonly runOrdinal: number;
+          },
+          effect: Effect.Effect<A, E, R>,
+        ): Effect.fn.Return<A, E, R> {
+          return yield* Effect.acquireUseRelease(
+            Effect.gen(function* () {
+              const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+              if (entry === undefined) return false;
+              return yield* markBusy(
+                input.providerSessionId,
+                busyTurnKey(input.providerThreadId, input.runOrdinal),
+                entry.runtime,
+              );
+            }).pipe(Effect.orElseSucceed(() => false)),
+            () => effect,
+            (marked) =>
+              marked
+                ? markIdle(input.providerSessionId, input.providerThreadId, input.runOrdinal).pipe(
+                    Effect.ignore,
+                  )
+                : Effect.void,
+          );
+        }),
         releaseUnlessBusy: Effect.fn("ProviderSessionManager.releaseUnlessBusy")(function* (input) {
           const key = sessionKey(input.providerSessionId);
           const before = (yield* Ref.get(sessions)).get(key);

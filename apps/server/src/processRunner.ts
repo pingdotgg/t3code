@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -154,6 +155,8 @@ export class ProcessRunner extends Context.Service<
 const DEFAULT_TIMEOUT = "60 seconds";
 // Keep SIGTERM-ignoring helpers from blocking timeouts or graceful shutdown.
 const FORCE_KILL_AFTER = "1 second";
+// SIGTERM grace plus the spawner's one-second wait after SIGKILL, with slack.
+const RELEASE_AFTER_TIMEOUT = "3 seconds";
 const FD3_DRAIN_TIMEOUT = "100 millis";
 const DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
@@ -241,14 +244,38 @@ function finalizeRunProcess<R>(
   const timeout = Duration.fromInputUnsafe(input.timeout ?? DEFAULT_TIMEOUT);
   const timeoutBehavior = input.timeoutBehavior ?? "error";
 
-  return effect.pipe(
-    Effect.timeoutOption(timeout),
+  const timed = Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const exit = yield* restore(
+        effect.pipe(Scope.provide(scope), Effect.timeoutOption(timeout)),
+      ).pipe(Effect.exit);
+      if (Exit.isSuccess(exit)) {
+        if (Option.isNone(exit.value)) {
+          // A child in uninterruptible sleep (macOS `U`, Linux `D`) survives SIGKILL and never
+          // reports exit, so the release's kill may never finish; stop waiting for it.
+          const release = yield* Scope.close(scope, exit).pipe(Effect.forkDetach);
+          yield* Fiber.await(release).pipe(Effect.timeoutOption(RELEASE_AFTER_TIMEOUT));
+          return Option.none<ProcessRunOutput>();
+        }
+        const { output, fd3 } = exit.value.value;
+        const drained = fd3
+          ? yield* restore(
+              Fiber.join(fd3).pipe(Effect.timeoutOption(FD3_DRAIN_TIMEOUT), Effect.as(output)),
+            ).pipe(Effect.exit)
+          : Exit.succeed(output);
+        yield* Scope.close(scope, exit);
+        return Option.some(yield* drained);
+      }
+      yield* Scope.close(scope, exit);
+      return yield* Effect.failCause(exit.cause);
+    }),
+  );
+
+  return timed.pipe(
     Effect.flatMap((result) => {
       if (Option.isSome(result)) {
-        const { output, fd3 } = result.value;
-        return fd3
-          ? Fiber.join(fd3).pipe(Effect.timeoutOption(FD3_DRAIN_TIMEOUT), Effect.as(output))
-          : Effect.succeed(output);
+        return Effect.succeed(result.value);
       }
       if (timeoutBehavior === "timedOutResult") {
         return Effect.succeed({
@@ -272,7 +299,6 @@ function finalizeRunProcess<R>(
         }),
       );
     }),
-    Effect.scoped,
   );
 }
 

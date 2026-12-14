@@ -557,22 +557,35 @@ const make = Effect.gen(function* () {
       yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS)),
       input.projectId,
     ).settings;
-    const baseResolves =
-      hasBaseCommit ||
-      (yield* Effect.gen(function* () {
-        if (strategy.startFromOrigin ?? projectSettings.newWorktreesStartFromOrigin) {
-          const remote = yield* git.resolveWorktreeBaseRemote({ cwd, refName: baseRef });
-          // The remote may have deleted the branch; ask it rather than trusting the name.
-          if (
-            remote !== null &&
-            (yield* git.fetchWorktreeBaseCommit({ cwd, refName: baseRef, remote })) !== null
-          )
-            return true;
-        }
-        // git worktree add accepts remote-tracking branches; let Git decide when any matching ref exists.
-        if (yield* git.hasRefNamed({ cwd, refName: baseRef })) return true;
-        return !(yield* git.hasCommit({ cwd, refName: "HEAD" }));
-      }).pipe(Effect.orElseSucceed(() => true)));
+    const resolvesIn = Effect.fnUntraced(function* (repository: string) {
+      if (strategy.startFromOrigin ?? projectSettings.newWorktreesStartFromOrigin) {
+        const remote = yield* git.resolveWorktreeBaseRemote({ cwd: repository, refName: baseRef });
+        // The remote may have deleted the branch; ask it rather than trusting the name.
+        if (
+          remote !== null &&
+          (yield* git.fetchWorktreeBaseCommit({ cwd: repository, refName: baseRef, remote })) !==
+            null
+        )
+          return true;
+      }
+      // git worktree add accepts remote-tracking branches; let Git decide when any matching ref exists.
+      if (yield* git.hasRefNamed({ cwd: repository, refName: baseRef })) return true;
+      return !(yield* git.hasCommit({ cwd: repository, refName: "HEAD" }));
+    });
+    let baseResolves =
+      hasBaseCommit || (yield* resolvesIn(cwd).pipe(Effect.orElseSucceed(() => true)));
+    // A selected repository with the base starts there; the project folder falls back to its default branch.
+    for (const repository of taskPlan?.repositories ?? []) {
+      if (baseResolves) break;
+      baseResolves = yield* git
+        .hasCommit({ cwd: repository.path, refName: baseRef === "-" ? "@{-1}" : baseRef })
+        .pipe(
+          Effect.flatMap((hasCommit) =>
+            hasCommit ? Effect.succeed(true) : resolvesIn(repository.path),
+          ),
+          Effect.orElseSucceed(() => true),
+        );
+    }
     if (!baseResolves)
       return yield* new ThreadLaunchBaseRefError({
         projectId: project.id,
@@ -1096,9 +1109,9 @@ const make = Effect.gen(function* () {
           Effect.map((settings) => resolveProjectSettings(settings, input.projectId).settings),
           Effect.orElseSucceed(() => null),
         );
-        if (settings?.branchNamingMode === "static") {
+        if (settings?.branchNamingMode === "static" || settings?.branchNamingMode === "custom") {
           branch = formatGeneratedBranchName(branch.slice(-8), {
-            mode: "static",
+            mode: settings.branchNamingMode,
             prefix: settings.branchNamePrefix,
             instructions: "",
           });
@@ -1831,10 +1844,11 @@ const make = Effect.gen(function* () {
     reservation: CommandId = input.commandId,
   ) {
     // Hold before forking, so a message sent once the launch returns sees the pending worktree.
-    const releaseWorkspace =
-      input.workspaceStrategy.type === "worktree" || input.reusedWorktree !== undefined
-        ? yield* setupTracker.holdWorkspace(threadId)
-        : Effect.void;
+    const holdsWorkspace =
+      input.workspaceStrategy.type === "worktree" || input.reusedWorktree !== undefined;
+    const releaseWorkspace = holdsWorkspace
+      ? yield* setupTracker.holdWorkspace(threadId)
+      : Effect.void;
     const preparation = Effect.gen(function* () {
       const prepare = prepareInBackground(input, threadId, runId, releaseWorkspace);
       if (
@@ -1863,11 +1877,17 @@ const make = Effect.gen(function* () {
     });
     return yield* preparation.pipe(
       Effect.onError((cause) =>
-        failPreparedRun(
-          input,
-          threadId,
-          runId,
-          Cause.hasInterruptsOnly(cause) ? "Worktree setup cancelled." : Cause.squash(cause),
+        Effect.andThen(
+          // No run carries this failure, so the next message must not start in the checkout.
+          runId === null && holdsWorkspace && !Cause.hasInterruptsOnly(cause)
+            ? setupTracker.failWorkspace(threadId, failureDetail(Cause.squash(cause)))
+            : Effect.void,
+          failPreparedRun(
+            input,
+            threadId,
+            runId,
+            Cause.hasInterruptsOnly(cause) ? "Worktree setup cancelled." : Cause.squash(cause),
+          ),
         ),
       ),
       Effect.ignoreCause,

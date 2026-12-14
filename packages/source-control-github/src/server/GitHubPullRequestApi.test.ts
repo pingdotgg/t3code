@@ -82,6 +82,8 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
         headRef: null,
         author: null,
         autoMergeRequest: null,
+        isInMergeQueue: false,
+        mergeQueueEntry: null,
         headRefName: "feature",
         baseRefName: "main",
         headRefOid: "abc123",
@@ -269,6 +271,7 @@ function rows(
     } & Record<string, unknown>;
     return {
       ...rowDefaults,
+      id: `PR_${number}`,
       number,
       title: `Pull request ${number}`,
       url: `https://github.com/acme/web/pull/${number}`,
@@ -462,6 +465,7 @@ function searchOfCall(index: number): string | undefined {
 function searchItem(number: number, repository: string, updatedAt: string) {
   return {
     ...rowDefaults,
+    id: `PR_${number}`,
     number,
     title: `Pull request ${number}`,
     url: `https://github.com/${repository}/pull/${number}`,
@@ -1092,6 +1096,34 @@ layer("GitHubPullRequestApi.layer", (it) => {
         _0_number: 7,
         _1_number: 8,
       });
+    }),
+  );
+
+  it.effect("keeps other merge verdicts when a node is inaccessible", () =>
+    Effect.gen(function* () {
+      const node = {
+        __typename: "PullRequest",
+        id: "PR_1",
+        state: "OPEN",
+        mergeable: "CONFLICTING",
+        updatedAt: "2026-07-02T00:00:00Z",
+        headRefName: "feature",
+        baseRefName: "main",
+      };
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson({
+              data: { nodes: [node, null] },
+              errors: [{ type: "NOT_FOUND", message: "Missing pull request", path: ["nodes", 1] }],
+            }),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      expect(
+        yield* cli.listMergeability({ cwd: "/w", host: "github.com", ids: ["PR_1", "PR_2"] }),
+      ).toEqual([node]);
     }),
   );
 
@@ -1798,13 +1830,18 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  const actionState = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
+  const actionState = (
+    pullRequest: Readonly<Record<string, unknown>> = {},
+    autoMergeAllowed = true,
+  ) => ({
     data: {
       repository: {
+        autoMergeAllowed,
         pullRequest: {
           id: "PR_7",
           headRefOid: "abc123",
           isMergeQueueEnabled: false,
+          isInMergeQueue: false,
           mergeStateStatus: "BLOCKED",
           baseRef: { compare: { behindBy: 2 } },
           ...pullRequest,
@@ -1854,6 +1891,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
                     headRefOid: "response-head",
                     author: { __typename: "User", login: "alice", avatarUrl: "", name: null },
                     autoMergeRequest,
+                    isInMergeQueue: false,
+                    mergeQueueEntry: null,
                   },
                 },
               },
@@ -1920,6 +1959,67 @@ layer("GitHubPullRequestApi.layer", (it) => {
         );
         expect(variablesOf("ViewerPermissions")).toHaveLength(1);
         expect(variablesOf("PullRequestCore")).toHaveLength(1);
+      }),
+  );
+
+  it.effect("enqueues the reviewed head when the repository disallows auto-merge", () =>
+    Effect.gen(function* () {
+      const answer = coreResponse({
+        mergeStateStatus: "CLEAN",
+        autoMergeRequest: null,
+        isInMergeQueue: true,
+        mergeQueueEntry: { state: "AWAITING_CHECKS", position: 1 },
+      });
+      route(
+        [
+          "query PullRequestActionState",
+          actionState({ isMergeQueueEnabled: true, mergeStateStatus: "CLEAN" }, false),
+        ],
+        [
+          "enqueuePullRequest(",
+          {
+            data: {
+              enqueuePullRequest: {
+                mergeQueueEntry: { pullRequest: answer.data.repository.pullRequest },
+              },
+            },
+          },
+        ],
+        ["query PullRequestCore", answer],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const summary = yield* cli.runPullRequestAction({
+        ...pullRequestInput,
+        action: "merge",
+        mergeMethod: "squash",
+        expectedHeadSha: "reviewed",
+      });
+      expect(variablesOf("enqueuePullRequest(")).toEqual([
+        { input: { pullRequestId: "PR_7", expectedHeadOid: "reviewed" } },
+      ]);
+      const queued = {
+        autoMergeEnabled: true,
+        mergeQueue: { state: "awaiting-checks", position: 1 },
+      };
+      expect(summary).toMatchObject(queued);
+      expect(yield* cli.getPullRequestDetail(pullRequestInput)).toMatchObject(queued);
+    }),
+  );
+
+  it.effect.each([
+    { isInMergeQueue: true, field: "dequeuePullRequest" },
+    { isInMergeQueue: false, field: "disablePullRequestAutoMerge" },
+  ] as const)(
+    "turns off auto-merge with $field when isInMergeQueue is $isInMergeQueue",
+    ({ isInMergeQueue, field }) =>
+      Effect.gen(function* () {
+        route(
+          ["query PullRequestActionState", actionState({ isInMergeQueue })],
+          [field + "(", { data: { [field]: null } }],
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        yield* cli.runPullRequestAction({ ...pullRequestInput, action: "disable-auto-merge" });
+        expect(queryAt(1)).toContain(`${field}(input:`);
       }),
   );
 

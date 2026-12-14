@@ -452,7 +452,7 @@ patchedDependencies:
   mdast-util-math@3.0.0: afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c
   mdast-util-to-hast@13.2.1: 57ea46c73aea3c876ab8d351fe0482ddd081dcb4a0610576e399dbe5eb59d2b1
   micromark-extension-gfm-table@2.1.1: 9ad23a530e45d9f83cba1da8654fe16d5af8b59d5c73d5c7a7c91fd25b9be1d8
-  micromark-extension-llm-math@3.1.0: bd1903a22f742aad86fdf789b3eeb54e95af74c382dec168a47bbb460c512a6b
+  micromark-extension-llm-math@3.1.0: 0ac034238b662e56c3a5bda79d499ff8e2a2bf8b6ac33fc78bfa1e367fffaa25
   micromark@4.0.2: cb79edde7eca83bbcaaafb6ceb7b044b81b987314cde4910823b15257ecada67
   react-native-gesture-handler@3.5.0: 171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98
   react-native-image-viewing@0.2.2: 33fa15c27a8814179b75b49b54004c7d2575e1a76db3988815d5c1253e04905a
@@ -2485,8 +2485,8 @@ importers:
         specifier: workspace:*
         version: link:../packages/tailscale
       agent-device:
-        specifier: 0.21.41
-        version: 0.21.41
+        specifier: 0.22.0
+        version: 0.22.0
       e2e:
         specifier: 0.24.0
         version: 0.24.0
@@ -8933,8 +8933,8 @@ packages:
       ai:
         optional: true
 
-  agent-device@0.21.41:
-    resolution: {integrity: sha512-VQMYEXzcNBwCPLrWHDM0ic1pWD+GroWukj0jHCzS9zob9eeHSVYJTVSgydLaDn2c2aMH3NuCHr1vLvZ2Bgl7Uw==}
+  agent-device@0.22.0:
+    resolution: {integrity: sha512-NFcWfsypSHlH1uZ7AejwtC5RLzmYTHyvPoqNezdgr5ONB/tie5ZeFni8Di5ZXkKSMf0EegM8BnjkcUercghngg==}
     engines: {node: '>=22.12'}
     hasBin: true
     peerDependencies:
@@ -20278,7 +20278,7 @@ snapshots:
 
   agent-device@0.21.36: {}
 
-  agent-device@0.21.41: {}
+  agent-device@0.22.0: {}
 
   agent-install@0.0.5:
     dependencies:
@@ -24212,7 +24212,7 @@ snapshots:
       micromark-util-combine-extensions: 2.0.1
       micromark-util-types: 2.0.2
 
-  micromark-extension-llm-math@3.1.0(patch_hash=bd1903a22f742aad86fdf789b3eeb54e95af74c382dec168a47bbb460c512a6b):
+  micromark-extension-llm-math@3.1.0(patch_hash=0ac034238b662e56c3a5bda79d499ff8e2a2bf8b6ac33fc78bfa1e367fffaa25):
     dependencies:
       '@types/katex': 0.16.8
       devlop: 1.1.0
@@ -25745,7 +25745,7 @@ snapshots:
     dependencies:
       '@types/mdast': 4.0.4
       mdast-util-math: 3.0.0(patch_hash=afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c)(supports-color@8.1.1)
-      micromark-extension-math: micromark-extension-llm-math@3.1.0(patch_hash=bd1903a22f742aad86fdf789b3eeb54e95af74c382dec168a47bbb460c512a6b)
+      micromark-extension-math: micromark-extension-llm-math@3.1.0(patch_hash=0ac034238b662e56c3a5bda79d499ff8e2a2bf8b6ac33fc78bfa1e367fffaa25)
       unified: 11.0.5
     transitivePeerDependencies:
       - supports-color

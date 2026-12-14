@@ -1051,7 +1051,18 @@ export const layer: Layer.Layer<
           Effect.forEach(
             snapshots.toReversed(),
             (snapshot) =>
-              withWorkspaceLock(snapshot.cwd, checkpointStore.restoreCheckpoint(snapshot)).pipe(
+              withWorkspaceLock(
+                snapshot.cwd,
+                checkpointStore
+                  .restoreCheckpoint(snapshot)
+                  .pipe(
+                    Effect.flatMap((restored) =>
+                      restored
+                        ? Effect.void
+                        : Effect.fail("Pre-rewind checkpoint ref is unavailable."),
+                    ),
+                  ),
+              ).pipe(
                 Effect.catchCause((cause) => {
                   unrecovered.add(snapshot.checkpointRef);
                   return Effect.logWarning("A failed rewind left a folder partly restored", {
@@ -1077,12 +1088,13 @@ export const layer: Layer.Layer<
             return Effect.forEach(
               cleanupRefs.values(),
               (ref) =>
-                checkpointStore
-                  .deleteCheckpointRefs({
+                withWorkspaceLock(
+                  ref.cwd,
+                  checkpointStore.deleteCheckpointRefs({
                     cwd: ref.cwd,
                     checkpointRefs: [ref.checkpointRef],
-                  })
-                  .pipe(Effect.ignore),
+                  }),
+                ).pipe(Effect.ignore),
               { discard: true },
             );
           }),

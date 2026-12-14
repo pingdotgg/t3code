@@ -8,6 +8,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   applyPullRequestSummaryEdits,
+  acceptsObservedMergeability,
   comparePullRequestSummaries,
   createLinkedPullRequestSummaryAtomFamily,
   newestPullRequestSummary,
@@ -244,6 +245,27 @@ const pullRequestObservationsAtom = Atom.family((key: string) =>
     Atom.withLabel(`web-pull-requests:observations:${key}`),
   ),
 );
+
+// Checks poll independently and should not regroup the list.
+const observedMetadataAtom = Atom.family((key: string) =>
+  Atom.make((get) => get(pullRequestObservationsAtom(key)).metadata?.summary),
+);
+
+// A detail read can settle a conflict while the page still holds an older list or continuation.
+export function withObservedMergeability<Entry extends PullRequestListEntry>(
+  get: <A>(atom: Atom.Atom<A>) => A,
+  environmentId: EnvironmentId,
+  entry: Entry,
+): Entry {
+  if (entry.state !== "open") return entry;
+  const reference = entry.repository.includes("/")
+    ? entry
+    : pullRequestObservationReference(entry, projectRepositoryIdentity(get, environmentId, entry));
+  const summary = get(observedMetadataAtom(pullRequestSummaryKey(environmentId, reference)));
+  return summary?.mergeability === undefined || !acceptsObservedMergeability(entry, summary)
+    ? entry
+    : { ...entry, mergeability: summary.mergeability };
+}
 
 export function observePullRequestChecks(
   current: PullRequestObservations,

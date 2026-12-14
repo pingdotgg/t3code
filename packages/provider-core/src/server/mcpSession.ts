@@ -1,5 +1,6 @@
 import type {
   EnvironmentId,
+  ProjectId,
   ProviderInstanceId,
   ResolvedMcpServer,
   ThreadId,
@@ -39,6 +40,8 @@ export interface McpProviderSessionTools {
   readonly servers: ReadonlyArray<ResolvedMcpServer>;
   /** Skill names hidden from the agent, sorted. */
   readonly disabledSkills: ReadonlyArray<string>;
+  /** Servers of the agent's own config the session skips, sorted; absent means none. */
+  readonly disabledAgentMcpServers?: ReadonlyArray<string>;
   /**
    * Changes whenever `servers` or `disabledSkills` do, without exposing a
    * secret. Adapters compare it to decide when a live process is stale.
@@ -67,9 +70,12 @@ export interface McpProviderSessionConfig {
   readonly hasPendingWake?: Effect.Effect<boolean>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
+  readonly mcpProject?:
+    | { readonly id: ProjectId; readonly servers: ReadonlySet<string> }
+    | undefined;
   /**
    * Labs MCP gateway: whether T3 must sign this routed server in again before it can serve it.
-   * Its failed startup then gets a Sign in card, which a plain gateway refusal never shows.
+   * Only then should Settings offer sign-in for a failed startup.
    */
   readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
 }

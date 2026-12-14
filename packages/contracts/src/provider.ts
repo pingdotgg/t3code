@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { IsoDateTime, ProviderThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { ThreadId } from "./baseSchemas.ts";
+import { ProjectId, ThreadId } from "./baseSchemas.ts";
 import {
   getProviderAttachmentLimitError,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -130,6 +130,13 @@ export type McpServerIcons = typeof McpServerIcons.Type;
 
 export const McpGatewayServerInput = Schema.Struct({ server: McpServerName });
 export type McpGatewayServerInput = typeof McpGatewayServerInput.Type;
+
+export const McpGatewaySignOutInput = Schema.Struct({
+  server: McpServerName,
+  /** When removing a config, keep grants shared with other configs. Null means the environment. */
+  removingFrom: Schema.optionalKey(Schema.NullOr(ProjectId)),
+});
+export type McpGatewaySignOutInput = typeof McpGatewaySignOutInput.Type;
 
 export const McpGatewaySignInStartResult = Schema.Struct({ authorizationUrl: SignInUrl });
 export type McpGatewaySignInStartResult = typeof McpGatewaySignInStartResult.Type;

@@ -225,7 +225,7 @@ describe("DesktopRendererHistory", () => {
         const history = yield* DesktopRendererHistory.DesktopRendererHistory;
         yield* history.register(renderer as unknown as Electron.WebContents, {
           surface: "preview",
-          tabId: "t".repeat(1_000),
+          tabId: `${"h".repeat(500)}${"t".repeat(500)}`,
         });
         yield* Deferred.await(written);
       }).pipe(Effect.provide(layer));
@@ -244,8 +244,9 @@ describe("DesktopRendererHistory", () => {
       assert.include(yield* fileSystem.readFileString(`${filePath}.1`), '"seed":"current"');
       assert.include(yield* fileSystem.readFileString(`${filePath}.2`), '"seed":"previous"');
       const current = yield* fileSystem.readFileString(filePath);
-      assert.include(current, `"tabId":"${"t".repeat(512)}"`);
-      assert.notInclude(current, "t".repeat(513));
+      assert.include(current, `"tabId":"${"h".repeat(255)}…${"t".repeat(256)}"`);
+      assert.notInclude(current, "h".repeat(256));
+      assert.notInclude(current, "t".repeat(257));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

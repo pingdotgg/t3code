@@ -270,7 +270,7 @@ it.effect("routes an unknown remote to the integration that claims its server", 
       baseUrl: "https://self-hosted.example.test",
     });
     assert.deepStrictEqual(asked, ["gitlab-cli auth status --hostname self-hosted.example.test"]);
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
 it.effect("asks only the host that claims a remote to place it", () =>
@@ -305,18 +305,19 @@ it.effect("asks only the host that claims a remote to place it", () =>
 
     assert.strictEqual(handle.provider.kind, "github");
     assert.deepStrictEqual(asked, ["github"]);
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
-it.effect("leaves a remote no integration claims unknown, with its server's address", () =>
+it.effect("leaves an unknown remote at its server's address without running a missing CLI", () =>
   Effect.gen(function* () {
     const registry = yield* makeRegistry({
       remotes: [{ name: "origin", url: "git@code.example.test:team/project.git" }],
+      run: () => Effect.die("A missing CLI must not be launched"),
     });
     const handle = yield* registry.resolveHandle({ cwd: "/repo" });
     assert.strictEqual(handle.provider.kind, kind("unknown"));
     assert.strictEqual(handle.context?.provider.baseUrl, "https://code.example.test");
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, () => undefined)),
 );
 
 it.effect.each([
@@ -487,7 +488,10 @@ it.effect("asks once for every checkout of a server no integration claims", () =
     yield* TestClock.adjust("1 minute");
     yield* resolveUnknown(registry, "a");
     assert.deepStrictEqual(asked, [...once, ...once]);
-  }).pipe(Effect.provideService(HostProcess.Environment, { PATH: "/usr/bin" })),
+  }).pipe(
+    Effect.provideService(SpawnExecutableResolution, onPath),
+    Effect.provideService(HostProcess.Environment, { PATH: "/usr/bin" }),
+  ),
 );
 
 it.effect.each(["./bin", ""])("identifies the same host per checkout for PATH entry %j", (entry) =>
@@ -507,6 +511,7 @@ it.effect.each(["./bin", ""])("identifies the same host per checkout for PATH en
     assert.strictEqual((yield* resolveUnknown(registry, "without-cli")).provider.kind, "unknown");
     assert.deepEqual(asked, ["/without-cli", "/with-cli"]);
   }).pipe(
+    Effect.provideService(SpawnExecutableResolution, onPath),
     Effect.provideService(HostProcess.Environment, {
       PATH: `/usr/bin:${entry}`,
     }),
@@ -552,7 +557,7 @@ it.effect("asks again after a check that could not answer", () =>
       })
       .pipe(Effect.result);
     assert.strictEqual(strict._tag, "Failure");
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
 it.effect("asks again once Settings change", () =>

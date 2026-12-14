@@ -1,6 +1,8 @@
+import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import { Command, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
@@ -20,6 +22,16 @@ import {
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
+class IncompatibleDatabaseError extends Schema.TaggedError<IncompatibleDatabaseError>()(
+  "IncompatibleDatabaseError",
+  { cause: Schema.Defect() },
+) {
+  override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE;
+  override get message() {
+    return "This build cannot use the database's migration history.";
+  }
+}
+
 // Untraced: a span that lasts the whole process would parent everything the server does.
 const runServerCommand = Effect.fnUntraced(function* (
   flags: CliServerFlags,
@@ -35,18 +47,19 @@ const runServerCommand = Effect.fnUntraced(function* (
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
   const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
   const run = Effect.raceFirst(
-    runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
-    awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
-  ).pipe(
-    // Settings' Reclaim stops the server; repair once the database is closed, before the restart.
-    Effect.ensuring(
-      DatabaseMaintenance.runRequestedReclaim(config.dbPath).pipe(
-        Effect.provide(DatabaseMaintenance.layer),
-      ),
+    DatabaseMaintenance.withReclaimOnExit(
+      config,
+      runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
     ),
+    awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
   );
   if (config.mode !== "desktop" || config.desktopBootstrapToken === undefined) return yield* run;
-  return yield* stopOnLauncherLoss(run);
+  return yield* stopOnLauncherLoss(run).pipe(
+    Effect.catchTags({
+      MigrationError: (cause) =>
+        Effect.fail(cause.kind === "BadState" ? new IncompatibleDatabaseError({ cause }) : cause),
+    }),
+  );
 });
 
 export const runDefaultServerCommand = Effect.fnUntraced(function* (flags: CliServerFlags) {

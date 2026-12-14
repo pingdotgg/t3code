@@ -62,6 +62,7 @@ interface FakeCodexInput {
   requireInstructions?: string;
   requireMcpServersOff?: ReadonlyArray<string>;
   requireOriginator?: string;
+  requireCanonicalOutputPath?: boolean;
   requireDaybreakOff?: boolean;
   cliProbeVersion?: string | null | undefined;
 }
@@ -81,6 +82,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     requireInstructions: input.requireInstructions ?? null,
     requireMcpServersOff: input.requireMcpServersOff ?? [],
     requireOriginator: input.requireOriginator ?? null,
+    requireCanonicalOutputPath: input.requireCanonicalOutputPath ?? false,
     requireDaybreakOff: input.requireDaybreakOff ?? false,
     cliProbeVersion: input.cliProbeVersion === undefined ? "0.174.0" : input.cliProbeVersion,
     stderr: input.stderr ?? null,
@@ -177,6 +179,9 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         '  fail("unexpected originator: " + process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE, 14);',
         "}",
         'if (check.requiredCwd !== null && process.cwd() !== check.requiredCwd) fail("cannot inspect checkout", 10);',
+        "if (check.requireCanonicalOutputPath && outputPath !== null && NodeFS.realpathSync(outputPath) !== outputPath) {",
+        '  fail("output path is not canonical: " + outputPath, 16);',
+        "}",
         'if (check.requireInstructions !== null && !instructions.includes(check.requireInstructions)) fail("missing writer task", 11);',
         "if (check.requireArg !== null && !originalArgs.includes(` ${check.requireArg} `)) {",
         '  fail("missing arg: " + check.requireArg, 8);',
@@ -213,6 +218,15 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
       ].join("\n"),
     });
   });
+}
+
+function setTempDirectory(directory: string): () => void {
+  const previous = process.env.TMPDIR;
+  process.env.TMPDIR = directory;
+  return () => {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+  };
 }
 
 function withFakeCodexEnv<A, E, R>(
@@ -492,6 +506,34 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
           expect(generated.branch).toBe("feat/background-generation");
         }),
     ),
+  );
+
+  it.effect("passes Codex a canonical output path when the temp directory is a symlink", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realTemp = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-codex-real-" });
+      const linkParent = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-codex-link-" });
+      const linkedTemp = path.join(linkParent, "tmp");
+      yield* fs.symlink(realTemp, linkedTemp);
+      const restoreTempDirectory = setTempDirectory(linkedTemp);
+      yield* Effect.addFinalizer(() => Effect.sync(restoreTempDirectory));
+      yield* withFakeCodexEnv(
+        {
+          output: JSON.stringify({ title: "Canonical title" }),
+          requireCanonicalOutputPath: true,
+        },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const result = yield* textGeneration.generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Describe this change",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            });
+            expect(result.title).toBe("Canonical title");
+          }),
+      );
+    }),
   );
 });
 

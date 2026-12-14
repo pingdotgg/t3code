@@ -32,7 +32,7 @@ type EnvironmentPatch = Record<string, string>;
 
 interface ProbeBudget {
   readonly timeout: Duration.Duration;
-  // One longer wait for the first login shell that times out.
+  // Spent on candidates until one times out; the rest get `timeout`.
   readonly slowTimeout?: Duration.Duration;
   readonly terminateGrace: Duration.Duration;
 }
@@ -380,29 +380,22 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
     let answeredBy: string | undefined;
     let waitedForSlowShell = false;
     for (const shell of listLoginShellCandidates(config.platform, config.env.SHELL)) {
-      const read = (timeout: Duration.Duration) =>
-        readLoginShellEnvironment(
+      const { budget } = config;
+      const timeout = waitedForSlowShell ? budget.timeout : (budget.slowTimeout ?? budget.timeout);
+      Object.assign(
+        shellEnvironment,
+        yield* readLoginShellEnvironment(
           shell,
           LOGIN_SHELL_ENV_NAMES,
           config.env,
           timeout,
           config.budget.terminateGrace,
-        );
-      Object.assign(
-        shellEnvironment,
-        yield* read(config.budget.timeout).pipe(
+        ).pipe(
           Effect.catchTags({
             DesktopShellEnvironmentCommandTimeoutError: (error) => {
-              const slowTimeout = waitedForSlowShell ? undefined : config.budget.slowTimeout;
               waitedForSlowShell = true;
-              return logShellEnvironmentCommandError(error).pipe(
-                Effect.andThen(slowTimeout ? read(slowTimeout) : Effect.succeed({})),
-              );
+              return logShellEnvironmentCommandError(error).pipe(Effect.as({}));
             },
-          }),
-          Effect.catchTags({
-            DesktopShellEnvironmentCommandTimeoutError: (error) =>
-              logShellEnvironmentCommandError(error).pipe(Effect.as({})),
           }),
         ),
       );

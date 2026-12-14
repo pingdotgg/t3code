@@ -41,8 +41,8 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
 import {
+  withTurnStartLease,
   withTurnStartReservation,
-  withWorkspaceLease,
   withWorkspaceLeases,
 } from "../workspace/workspaceLease.ts";
 import {
@@ -178,6 +178,34 @@ function abandonedProviderTurns(
       ? [{ turn, run: previous }]
       : [];
   });
+}
+
+/**
+ * A turn sent before Stop can be stored after a later attempt starts. Each started attempt after
+ * the newest one with a stored turn may still store one, so it keeps an ordinal of its own.
+ */
+function nextProviderTurnOrdinal(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
+  providerThreadId: OrchestrationV2ProviderThread["id"],
+  attemptId: OrchestrationV2RunAttempt["id"],
+) {
+  const turns = projection.providerTurns.filter(
+    (turn) => turn.providerThreadId === providerThreadId,
+  );
+  const storedAttemptIds = new Set(turns.map((turn) => turn.runAttemptId));
+  const runOrdinals = new Map(projection.runs.map((run) => [run.id, run.ordinal]));
+  const ordinalOf = (attempt: OrchestrationV2RunAttempt) => runOrdinals.get(attempt.runId) ?? 0;
+  const started = projection.attempts
+    .filter(
+      (attempt) =>
+        attempt.providerThreadId === providerThreadId &&
+        attempt.id !== attemptId &&
+        attempt.startedAt !== null,
+    )
+    .toSorted((a, b) => ordinalOf(a) - ordinalOf(b) || a.attemptOrdinal - b.attemptOrdinal);
+  const unstored =
+    started.length - 1 - started.findLastIndex((attempt) => storedAttemptIds.has(attempt.id));
+  return Math.max(0, ...turns.map((turn) => turn.ordinal)) + 1 + unstored;
 }
 
 /**
@@ -960,7 +988,7 @@ export const layer: Layer.Layer<
       if (run === undefined) {
         return yield* new ProviderTurnStartError({ runId, cause: `Run ${runId} was not found.` });
       }
-      if (run.status !== "starting") {
+      if (projection.thread.deletedAt != null || run.status !== "starting") {
         return;
       }
       captureStartingRun(run);
@@ -2026,6 +2054,11 @@ export const layer: Layer.Layer<
               )
               .map((source) => source.id),
           );
+          const rolledBackRunIds = new Set(
+            projection.runs
+              .filter((source) => source.status === "rolled_back")
+              .map((source) => source.id),
+          );
           // Row identity survives recovery; only accepted native input and delivered history occupy the new session.
           const nativeContextEstimate = Effect.gen(function* () {
             return sameNativeThread
@@ -2036,7 +2069,8 @@ export const layer: Layer.Layer<
                     (nativeInputRunIds.has(item.runId) ||
                       (legacyInputRunIds.has(item.runId) &&
                         !coveredItemIds.has(item.id) &&
-                        !legacyRecoveredRunIds.has(item.runId)));
+                        !legacyRecoveredRunIds.has(item.runId) &&
+                        !rolledBackRunIds.has(item.runId)));
                   if (
                     item.runId === run.id ||
                     (!acceptedNatively && !deliveredItemIds.has(item.id))
@@ -2171,6 +2205,18 @@ export const layer: Layer.Layer<
             const history = yield* projectionStore.getTurnStartHistory(input.threadId);
             const boundary = contextBoundaryOrdinal({ runs: projection.runs, turnItems: history });
             const from = Math.max(1, boundary);
+            // One kept-run predicate feeds both the stored range and the item filter below, so
+            // coverage cannot claim a run the filter excludes. Seeding at `from` preserves
+            // `to >= from` when no kept run exists.
+            const isIncludedRun = (source: OrchestrationV2Run) =>
+              source.ordinal >= boundary &&
+              source.ordinal < run.ordinal &&
+              source.status !== "rolled_back";
+            const to = projection.runs.reduce(
+              (largest, source) =>
+                isIncludedRun(source) ? Math.max(largest, source.ordinal) : largest,
+              from,
+            );
             const handoff = yield* contextHandoffService.prepareProviderHandoff({
               threadId: projection.thread.id,
               targetRunId: run.id,
@@ -2179,7 +2225,7 @@ export const layer: Layer.Layer<
               toProviderThreadId: providerThread.id,
               fromProviderInstanceId: providerThread.providerInstanceId,
               toProviderInstanceId: run.providerInstanceId,
-              coveredRunOrdinals: { from, to: Math.max(from, run.ordinal - 1) },
+              coveredRunOrdinals: { from, to },
               strategy: "full_thread_summary",
               runs: projection.runs,
               items: [
@@ -2193,11 +2239,7 @@ export const layer: Layer.Layer<
                   item.runId === null
                     ? boundary === 0
                     : projection.runs.some(
-                        (source) =>
-                          source.id === item.runId &&
-                          source.ordinal >= boundary &&
-                          source.ordinal < run.ordinal &&
-                          source.status !== "rolled_back",
+                        (source) => source.id === item.runId && isIncludedRun(source),
                       ),
                 ),
               ],
@@ -3435,7 +3477,14 @@ export const layer: Layer.Layer<
           providerThread: runningProviderThread,
           attempt: runningAttempt,
           attemptId: attempt.id,
-          baseline,
+          baseline: providerSessions.holdForTurnStart(
+            {
+              providerSessionId,
+              providerThreadId: runningProviderThread.id,
+              runOrdinal: runningRun.ordinal,
+            },
+            baseline,
+          ),
           recoverLostNativeSession,
           loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
           relatedThreadIds: routableSubagents.flatMap((subagent) =>
@@ -3444,13 +3493,11 @@ export const layer: Layer.Layer<
           relatedProviderThreadIds: routableSubagents.flatMap((subagent) =>
             subagent.providerThreadId === null ? [] : [subagent.providerThreadId],
           ),
-          providerTurnOrdinal:
-            Math.max(
-              0,
-              ...providerTurns
-                .filter((turn) => turn.providerThreadId === providerThread.id)
-                .map((turn) => turn.ordinal),
-            ) + 1,
+          providerTurnOrdinal: nextProviderTurnOrdinal(
+            { ...projection, providerTurns },
+            providerThread.id,
+            attempt.id,
+          ),
           resume: manualResume && unsentResumeMessage === undefined && !resendOriginalRequest,
           nativeThreadHasTurns:
             nativeInputRunIds.size > 0 ||
@@ -3567,7 +3614,7 @@ export const layer: Layer.Layer<
                 path.resolve(cwd),
                 thread.worktreePath === null
                   ? startSettled
-                  : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
+                  : withTurnStartLease(path.resolve(thread.worktreePath), startSettled),
               );
           if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
             yield* providerTurn.worktreeSetup;

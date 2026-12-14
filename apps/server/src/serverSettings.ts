@@ -69,12 +69,14 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as ServerConfig from "./config.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   applyServerSettingsPatch,
+  setProjectMcpServer,
   deriveLegacyProjectOverrides,
   fallbackTextGenerationModelSelection,
   fallbackVirtualTextGenerationModelSelection,
@@ -517,27 +519,6 @@ export function applyProviderInstanceMutation(
     removedProviderInstances: [...removedIds],
     nativeSubagentDefaults,
     delegationProfiles,
-  };
-}
-
-/** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
-function setProjectMcpServer(
-  settings: ServerSettings,
-  projectId: ProjectId,
-  name: McpServerName,
-  server: McpServerProjectOverride | null,
-): ServerSettings {
-  const entry = settings.projectSettingsOverrides[projectId];
-  const { [name]: _replaced, ...others } = entry?.mcpServers ?? {};
-  return {
-    ...settings,
-    projectSettingsOverrides: {
-      ...settings.projectSettingsOverrides,
-      [projectId]: {
-        ...entry,
-        mcpServers: server === null ? others : { ...others, [name]: server },
-      },
-    },
   };
 }
 
@@ -996,6 +977,7 @@ function decodeSettingsFile(
           defaultRuntimeMode: "approval-required",
           sidebarAutoSettleAfterDays: null,
           sidebarAutoSettleOnMerge: false,
+          promptSuggestionsEnabled: false,
         };
   return {
     settings,
@@ -2324,14 +2306,35 @@ export const layer = Layer.effect(ServerSettingsService, make).pipe(
   Layer.provide(RepositoryIdentityResolver.layer),
 );
 
-/** Whether the user turned off `server`'s MCP sign-in notice on this environment. */
-export const mcpSignInNoticeDismissed = (
+const readServerSettingsFlag = (
   settings: Option.Option<ServerSettingsService["Service"]>,
-  server: string,
+  check: (current: ServerSettings) => boolean,
 ) =>
   Option.isNone(settings)
     ? Effect.succeed(false)
     : settings.value.getSettings.pipe(
-        Effect.map((current) => current.dismissedMcpSignIns.includes(server)),
+        Effect.map(check),
         Effect.orElseSucceed(() => false),
       );
+
+/**
+ * Whether the user turned off the agent's own MCP server `server` on this environment.
+ */
+export const agentMcpServerOff = (
+  settings: Option.Option<ServerSettingsService["Service"]>,
+  server: string,
+) => readServerSettingsFlag(settings, (current) => isAgentMcpServerOff(current, server));
+
+/**
+ * Whether the user turned off `server`'s MCP sign-in notice on this environment, or turned the
+ * agent's own server of that name off.
+ */
+export const mcpSignInNoticeDismissed = (
+  settings: Option.Option<ServerSettingsService["Service"]>,
+  server: string,
+) =>
+  readServerSettingsFlag(
+    settings,
+    (current) =>
+      current.dismissedMcpSignIns.includes(server) || isAgentMcpServerOff(current, server),
+  );

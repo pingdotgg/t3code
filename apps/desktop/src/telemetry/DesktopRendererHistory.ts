@@ -120,7 +120,7 @@ const boundTabId = (tabId: string): string => {
       if (bounded.length <= MAX_TAB_ID_LENGTH) return bounded;
     }
   }
-  return tabId.slice(0, MAX_TAB_ID_LENGTH);
+  return summarizeMiddle(tabId, MAX_TAB_ID_LENGTH);
 };
 
 const make = Effect.fn("DesktopRendererHistory.make")(function* () {

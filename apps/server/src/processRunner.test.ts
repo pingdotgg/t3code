@@ -213,6 +213,29 @@ describe("runProcess", () => {
     }),
   );
 
+  // macOS `U` and Linux `D` states survive SIGKILL, so the spawner's release never sees an exit.
+  it.effect("times out on time even when the child never exits after being killed", () =>
+    Effect.gen(function* () {
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.acquireRelease(
+          Effect.succeed(makeHandle({ exitCode: Effect.never })),
+          () => Effect.never,
+        ),
+      );
+
+      const fiber = yield* runWith(spawner)({
+        command: "lsof",
+        args: [],
+        timeout: "1 second",
+      }).pipe(Effect.flip, Effect.forkDetach);
+      yield* TestClock.adjust("30 seconds");
+
+      const exit = fiber.pollUnsafe();
+      expect(exit, "run returned within its timeout").toBeDefined();
+      expect(exit && Exit.isSuccess(exit) ? exit.value._tag : exit).toBe("ProcessTimeoutError");
+    }),
+  );
+
   it.effect("marks processRunner.runProcessCore as routine only when routine is true", () =>
     Effect.gen(function* () {
       const ended: Array<Tracer.NativeSpan> = [];

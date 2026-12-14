@@ -494,6 +494,7 @@ function refineWithSpec(input: {
   if (!isCliRemoteRefinementSpec(spec)) return Effect.succeed(null);
   const args = spec.remoteRefinementArgs?.(context) ?? spec.authArgs;
   return Effect.gen(function* () {
+    if (!(yield* isExecutableOnPath(spec.executable))) return null;
     const environment = yield* HostProcess.Environment;
     const searchPath = cliSearchPathKey(environment, input.cwd);
     const now = yield* Clock.currentTimeMillis;

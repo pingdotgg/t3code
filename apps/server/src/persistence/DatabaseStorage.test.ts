@@ -1,8 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -27,38 +29,54 @@ const freePages = Effect.map(
   (rows) => rows[0]?.freelist_count ?? 0,
 );
 
-const storageLayer = <E>(
-  config: Layer.Layer<ServerConfig.ServerConfig, E, FileSystem.FileSystem | Path.Path>,
-) =>
+const testConfig = ServerConfig.layerTest(process.cwd(), { prefix: "database-storage-" });
+
+const storageLayer = (file: boolean) =>
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
-    Layer.provideMerge(Sqlite.layerMemory),
-    Layer.provideMerge(config),
+    Layer.provideMerge(file ? Sqlite.layerConfig : Sqlite.layerMemory),
+    Layer.provideMerge(testConfig),
     Layer.provide(NodeServices.layer),
   );
 
-const testConfig = ServerConfig.layerTest(process.cwd(), { prefix: "database-storage-" });
-
-// Wraps the client so a test can write between reclaim steps, the way a foreground commit reuses
+// Wraps the client so a test can write between reclaim batches, the way a foreground commit reuses
 // free pages while a pass is running.
 const reclaimStepLayer = (
-  onVacuum: (step: number, sql: SqlClient.SqlClient) => Effect.Effect<void>,
+  onVacuum: (
+    step: number,
+    executeRaw: (sqlString: string) => Effect.Effect<void>,
+  ) => Effect.Effect<void>,
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const base = yield* SqlClient.SqlClient;
       let steps = 0;
       const wrapped = Object.assign(
-        (strings: TemplateStringsArray, ...args: ReadonlyArray<unknown>) =>
-          Effect.gen(function* () {
-            const result = yield* base(strings, ...args);
-            if (strings.join("").includes("incremental_vacuum")) {
-              steps += 1;
-              yield* onVacuum(steps, base);
-            }
-            return result;
-          }),
+        (strings: TemplateStringsArray, ...args: ReadonlyArray<unknown>) => base(strings, ...args),
         base,
+        {
+          reserve: base.reserve.pipe(
+            Effect.map((conn) => ({
+              ...conn,
+              execute: (
+                sqlString: string,
+                params: ReadonlyArray<unknown>,
+                transformRows: ((rows: ReadonlyArray<any>) => ReadonlyArray<any>) | undefined,
+              ) =>
+                conn.execute(sqlString, params, transformRows).pipe(
+                  Effect.tap(() => {
+                    if (sqlString.includes("incremental_vacuum")) {
+                      steps += 1;
+                      return onVacuum(steps, (raw) =>
+                        conn.execute(raw, [], undefined).pipe(Effect.asVoid, Effect.orDie),
+                      );
+                    }
+                    return Effect.void;
+                  }),
+                ),
+            })),
+          ),
+        },
       ) as unknown as SqlClient.SqlClient;
       return DatabaseStorage.layer.pipe(
         Layer.provide(ProjectionMaintenance.layer),
@@ -71,7 +89,7 @@ const reclaimStepLayer = (
     Layer.provide(NodeServices.layer),
   );
 
-it.effect("a new database returns freed pages online without losing data", () =>
+it.effect.each([false, true])("returns freed pages online without losing data (file=%s)", (file) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const storage = yield* DatabaseStorage.DatabaseStorage;
@@ -81,7 +99,10 @@ it.effect("a new database returns freed pages online without losing data", () =>
     yield* sql`CREATE TABLE discarded (value BLOB)`;
     yield* sql`INSERT INTO discarded VALUES (zeroblob(6291456))`;
     yield* sql`DROP TABLE discarded`;
+    const initial = yield* freePages;
+    assert.lengthOf(yield* sql`PRAGMA incremental_vacuum(8)`, 8);
     const before = yield* freePages;
+    assert.equal(initial - before, 8);
     assert.isAbove(before, 1024);
     const spans: Array<Tracer.NativeSpan> = [];
     const tracer = Tracer.make({
@@ -91,18 +112,23 @@ it.effect("a new database returns freed pages online without losing data", () =>
         return span;
       },
     });
-    yield* storage.reclaim.pipe(Effect.withTracer(tracer), Effect.withTracerEnabled(true));
+    const reclaim = storage.reclaim.pipe(
+      Effect.provideService(Clock.Clock, { ...(yield* Clock.Clock), sleep: () => Effect.yieldNow }),
+      Effect.withTracer(tracer),
+      Effect.withTracerEnabled(true),
+    );
+    yield* reclaim;
     assert.equal(before - (yield* freePages), 1024);
-    assert.lengthOf(spans, 1);
     assert.deepEqual(
       spans.map((span) => span.name),
       ["DatabaseStorage.reclaim"],
     );
     assert.equal(spans[0]?.attributes.get("db.reclaimed_pages"), 1024);
-    yield* storage.reclaim;
+    yield* reclaim;
     assert.equal(yield* freePages, 0);
+    assert.equal(spans[1]?.attributes.get("db.reclaimed_pages"), before - 1024);
     assert.deepEqual(yield* sql`SELECT value FROM retained`, [{ value: "keep" }]);
-  }).pipe(Effect.provide(storageLayer(testConfig))),
+  }).pipe(Effect.provide(storageLayer(file))),
 );
 
 it.effect("rechecks the freelist and stops once a concurrent write reuses the free pages", () =>
@@ -129,10 +155,12 @@ it.effect("rechecks the freelist and stops once a concurrent write reuses the fr
         return span;
       },
     });
-    yield* storage.reclaim.pipe(Effect.withTracer(tracer), Effect.withTracerEnabled(true));
+    yield* storage.reclaim.pipe(
+      Effect.provideService(Clock.Clock, { ...(yield* Clock.Clock), sleep: () => Effect.yieldNow }),
+      Effect.withTracer(tracer),
+      Effect.withTracerEnabled(true),
+    );
 
-    // A forecast read once at the start would keep stepping for all `before` pages. The pass now
-    // re-reads the freelist per chunk and stops right after the write consumed it.
     const reclaimed = spans[0]?.attributes.get("db.reclaimed_pages");
     assert.equal(typeof reclaimed, "number");
     assert.isAtLeast(reclaimed as number, 64);
@@ -141,10 +169,9 @@ it.effect("rechecks the freelist and stops once a concurrent write reuses the fr
     assert.deepEqual(yield* sql`SELECT value FROM retained`, [{ value: "keep" }]);
   }).pipe(
     Effect.provide(
-      reclaimStepLayer((step, base) =>
-        step === 64
-          ? base`INSERT INTO refilled VALUES (zeroblob(${8 * 1024 * 1024}))`.pipe(
-              Effect.asVoid,
+      reclaimStepLayer((step, executeRaw) =>
+        step === 16
+          ? executeRaw(`INSERT INTO refilled VALUES (zeroblob(${8 * 1024 * 1024}))`).pipe(
               Effect.orDie,
             )
           : Effect.void,
@@ -234,7 +261,7 @@ const reclaimLayer = (
           yield* sql.unsafe(`PRAGMA auto_vacuum = ${autoVacuum}`);
           yield* sql`VACUUM`;
         }),
-      ).pipe(Layer.provideMerge(Sqlite.layerMemory)),
+      ).pipe(Layer.provideMerge(Sqlite.layerConfig)),
     ),
   );
 
@@ -245,47 +272,58 @@ it.effect(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const config = yield* ServerConfig.ServerConfig;
-      const files = DatabaseMaintenance.reclaimFiles(path, config.dbPath);
-      const request = Effect.flatMap(
-        DatabaseStorage.DatabaseStorage,
-        (storage) => storage.requestReclaim,
-      );
+      const failure = DatabaseMaintenance.reclaimFailurePath(path, config.dbPath);
       const restarted = yield* Deferred.make<void>();
       const restart = Deferred.succeed(restarted, undefined).pipe(Effect.asVoid);
+      const replied = yield* Deferred.make<void>();
 
-      // Nothing starts a server run by hand again, so it keeps pointing at the command.
-      const unsupervised = yield* request.pipe(Effect.flip, Effect.provide(reclaimLayer(null)));
-      assert.equal(unsupervised._tag, "DatabaseReclaimError");
-      // A database that already shrinks on its own (or a stale dialog after another client's
-      // repair) has nothing to reclaim, so it must not restart.
-      for (const autoVacuum of ["FULL", "INCREMENTAL"] as const) {
-        const refused = yield* request.pipe(
-          Effect.flip,
-          Effect.provide(reclaimLayer(restart, autoVacuum)),
+      const server = Effect.gen(function* () {
+        const request = Effect.flatMap(
+          DatabaseStorage.DatabaseStorage,
+          (storage) => storage.requestReclaim,
         );
-        assert.equal(refused._tag, "DatabaseReclaimError", autoVacuum);
-      }
-      assert.isFalse(yield* fs.exists(files.request));
-
-      yield* fs.writeFileString(files.failure, "an earlier failure");
-      yield* Effect.gen(function* () {
-        const storage = yield* DatabaseStorage.DatabaseStorage;
-        const shownFailure = storage.status.pipe(
-          Stream.filter((status) => status !== null),
-          Stream.runHead,
-          Effect.map((status) => Option.getOrThrow(status)?.reclaimFailure),
-        );
-        assert.equal(yield* shownFailure, "an earlier failure");
-        yield* storage.requestReclaim;
-        // The retry clears it at once, so Settings shows the restart, not the old failure.
-        assert.isUndefined(yield* shownFailure);
-      }).pipe(Effect.provide(reclaimLayer(restart)));
-      assert.isTrue(yield* fs.exists(files.request));
-      assert.isFalse(yield* fs.exists(files.failure));
+        const unsupervised = yield* request.pipe(Effect.flip, Effect.provide(reclaimLayer(null)));
+        assert.equal(unsupervised._tag, "DatabaseReclaimError");
+        for (const autoVacuum of ["FULL", "INCREMENTAL"] as const) {
+          const refused = yield* request.pipe(
+            Effect.flip,
+            Effect.provide(reclaimLayer(restart, autoVacuum)),
+          );
+          assert.include(refused.reason, "already shrinks");
+        }
+        yield* fs.writeFileString(failure, "an earlier failure");
+        return yield* Effect.gen(function* () {
+          const storage = yield* DatabaseStorage.DatabaseStorage;
+          const shownFailure = storage.status.pipe(
+            Stream.filter((status) => status !== null),
+            Stream.runHead,
+            Effect.map((status) => Option.getOrThrow(status)?.reclaimFailure),
+          );
+          assert.equal(yield* shownFailure, "an earlier failure");
+          yield* storage.requestReclaim;
+          assert.isUndefined(yield* shownFailure);
+          yield* Deferred.succeed(replied, undefined);
+          return yield* Effect.never;
+        }).pipe(Effect.provide(reclaimLayer(restart)));
+      });
+      const run = yield* DatabaseMaintenance.withReclaimOnExit(config, server).pipe(
+        Effect.forkChild,
+      );
+      yield* Effect.raceFirst(Deferred.await(replied), Fiber.join(run));
+      assert.isFalse(yield* fs.exists(failure));
       assert.isFalse(yield* Deferred.isDone(restarted), "the reply must go out before the restart");
       yield* TestClock.adjust(500);
-      yield* Deferred.await(restarted);
-    }).pipe(Effect.provide(testConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
+      yield* Fiber.join(run);
+      assert.isTrue(yield* Deferred.isDone(restarted));
+      const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
+      assert.equal((yield* maintenance.inspect(config.dbPath)).autoVacuum, 2);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(testConfig, DatabaseMaintenance.layer).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
 );
 
 it.effect(
