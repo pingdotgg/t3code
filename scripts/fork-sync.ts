@@ -9,7 +9,6 @@
 // off to graybox V3, whose work on it speaks in the Owner's Slack DM - and hands
 // off again every FORK_SYNC_RENOTIFY_DAYS nights while the same failure repeats.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -83,23 +82,16 @@ export function decideRehandoff(input: {
 }
 
 /**
- * Keys a handoff by step and commit plus a digest of the resolver's own
- * failure, so a new resolver failure at that commit is handed off again.
- * The digest skips ids and large counts, which vary nightly (hcn's byte
- * counts, always comma-grouped), and keeps exit codes and HTTP statuses.
+ * Keys a handoff by step and commit, plus the resolver's failure class when
+ * the resolver failed, so a different kind of failure at the same commit is
+ * handed off again.
  */
 export function handoffKey(
   step: string,
   commit: string,
   resolverCause: string | undefined,
 ): string {
-  if (resolverCause === undefined) return `${step}:${commit}`;
-  const wording = resolverCause.replace(
-    /[0-9a-f]+(?:-[0-9a-f]+){4}|[0-9a-f]{8,}|\d{1,3}(?:,\d{3})+|\d{4,}/gi,
-    "#",
-  );
-  const digest = NodeCrypto.createHash("sha256").update(wording).digest("hex").slice(0, 12);
-  return `${step}:${commit}:${digest}`;
+  return resolverCause === undefined ? `${step}:${commit}` : `${step}:${commit}:${resolverCause}`;
 }
 
 export function parseRenotifyDays(raw: string | undefined): number {
@@ -422,7 +414,7 @@ class StepFailed extends Error {
   readonly step: string;
   /** What the failed command printed, when a command failed. */
   readonly output: string | undefined;
-  /** The resolver's own failure, worded the same every night it recurs. */
+  /** The resolver's failure cause, the same every night it recurs. */
   readonly resolverCause: string | undefined;
   constructor(step: string, message: string, output?: string, resolverCause?: string) {
     super(message);
@@ -581,7 +573,14 @@ function mergeUpstream(): boolean {
   return true;
 }
 
-export function resolverFailure(output: string): string | undefined {
+/**
+ * Why the resolver's run is not a clean resolution, if it is not: the message
+ * for the log and a cause that stays the same while the failure recurs, such
+ * as hcn's failure class rather than its message.
+ */
+export function resolverFailure(
+  output: string,
+): { readonly message: string; readonly cause: string } | undefined {
   let clean = false;
   let accepted = false;
   for (const line of output.split("\n").filter(Boolean)) {
@@ -589,16 +588,19 @@ export function resolverFailure(output: string): string | undefined {
     try {
       event = JSON.parse(line);
     } catch {
-      return "invalid hcn JSON output";
+      return { message: "invalid hcn JSON output", cause: "invalid-output" };
     }
     if (typeof event !== "object" || event === null || !("kind" in event))
-      return "invalid hcn event";
+      return { message: "invalid hcn event", cause: "invalid-output" };
     if (event.kind === "failure") {
       const detail =
         "message" in event && typeof event.message === "string" ? event.message : "see hcn log";
-      return `resolver failed: ${detail}`;
+      const failureClass =
+        "class" in event && typeof event.class === "string" ? event.class : "unclassified";
+      return { message: `resolver failed: ${detail}`, cause: `hcn-${failureClass}` };
     }
-    if (event.kind === "question") return "resolver requested input";
+    if (event.kind === "question")
+      return { message: "resolver requested input", cause: "question" };
     if (
       event.kind === "message" &&
       "role" in event &&
@@ -606,7 +608,8 @@ export function resolverFailure(output: string): string | undefined {
       "text" in event &&
       typeof event.text === "string"
     ) {
-      if (/^RESOLVER-DECLINED:/m.test(event.text)) return event.text;
+      if (/^RESOLVER-DECLINED:/m.test(event.text))
+        return { message: event.text, cause: "declined" };
       if (/^RESOLVER-RESOLVED:/m.test(event.text)) accepted = true;
     }
     if (event.kind === "done")
@@ -615,7 +618,10 @@ export function resolverFailure(output: string): string | undefined {
   }
   return clean && accepted
     ? undefined
-    : "resolver did not attest a clean resolution preserving fork behavior";
+    : {
+        message: "resolver did not attest a clean resolution preserving fork behavior",
+        cause: "unattested",
+      };
 }
 
 /** Runs the unattended resolver on a prompt and throws unless it attests a clean result. */
@@ -631,12 +637,14 @@ function runResolver(step: string, prompt: string, timeoutSeconds: number) {
     },
   });
   const failure = resolverFailure(result.stdout);
-  if (result.status !== 0 || failure) {
-    const message = failure ?? `hcn exited ${result.status}; see log for timeout or failure`;
-    // A declining resolver words its reason anew each night; the decline itself is the cause.
-    const cause = /^RESOLVER-DECLINED:/m.test(message) ? "RESOLVER-DECLINED" : message;
-    throw new StepFailed(step, message, undefined, cause);
-  }
+  if (failure) throw new StepFailed(step, failure.message, undefined, failure.cause);
+  if (result.status !== 0)
+    throw new StepFailed(
+      step,
+      `hcn exited ${result.status}; see log for timeout or failure`,
+      undefined,
+      `hcn-exit-${result.status}`,
+    );
 }
 
 /**

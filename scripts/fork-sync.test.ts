@@ -178,6 +178,13 @@ describe("buildResolverPrompt", () => {
 });
 
 describe("resolverFailure", () => {
+  it("names an hcn failure by its class, whatever its message says", () => {
+    const failure = (message: string) =>
+      resolverFailure(JSON.stringify({ kind: "failure", class: "budget", message }))?.cause;
+    expect(failure("usage limit; resets 9:15 am")).toBe("hcn-budget");
+    expect(failure("usage limit; resets 9:42 am")).toBe("hcn-budget");
+  });
+
   const output = (text: string, cause = "clean") =>
     [
       JSON.stringify({ kind: "message", role: "assistant", text }),
@@ -191,6 +198,9 @@ describe("resolverFailure", () => {
     expect(resolverFailure(output("RESOLVER-RESOLVED: done", "awaiting-input"))).toBeDefined();
     expect(resolverFailure(output("RESOLVER-RESOLVED: done", "killed"))).toBeDefined();
     expect(resolverFailure("not JSON")).toBeDefined();
+    expect(resolverFailure(output("RESOLVER-DECLINED: must drop shortcut hints"))?.cause).toBe(
+      "declined",
+    );
     expect(
       resolverFailure(
         JSON.stringify({ kind: "message", role: "assistant", text: "RESOLVER-RESOLVED: done" }),
@@ -511,35 +521,10 @@ describe("handoffKey", () => {
     expect(handoffKey("merge", "abc", undefined)).toBe("merge:abc");
   });
 
-  it("tells a new resolver failure at the same commit from the one already handed off", () => {
-    const expired = handoffKey("merge", "abc", "resolver failed: Authentication failed (expired)");
-    const timeout = handoffKey("merge", "abc", "resolver failed: Timeout: run exceeded its budget");
-    expect(expired).toMatch(/^merge:abc:[0-9a-f]{12}$/);
-    expect(timeout).not.toBe(expired);
-    expect(handoffKey("merge", "abc", "resolver failed: Authentication failed (expired)")).toBe(
-      expired,
-    );
-  });
-
-  it("keeps one key for a failure whose counts and ids change from night to night", () => {
-    const overflow = (bytes: string, session: string) =>
-      handoffKey(
-        "merge",
-        "abc",
-        `resolver failed: output line overflow: stdout line of ${bytes} bytes exceeds the 1,048,576-character line limit (session ${session})`,
-      );
-    expect(overflow("1,100,000", "ba4b7378-234f-424e-bc1c-6be1b87a4ec0")).toBe(
-      overflow("1,200,000", "1c76165f-0d9e-4a5b-9f3e-2a7c1e0b9d44"),
-    );
-    expect(overflow("999,999,999", "ba4b7378")).toBe(overflow("1,000,000,000", "1c76165f"));
-  });
-
-  it("tells exit codes apart", () => {
-    expect(handoffKey("merge", "abc", "resolver failed: native exit 1")).not.toBe(
-      handoffKey("merge", "abc", "resolver failed: native exit 2"),
-    );
-    expect(handoffKey("merge", "abc", "resolver failed: nonzero exit 126")).not.toBe(
-      handoffKey("merge", "abc", "resolver failed: nonzero exit 127"),
+  it("tells a different kind of resolver failure at the same commit apart", () => {
+    expect(handoffKey("merge", "abc", "hcn-auth")).toBe("merge:abc:hcn-auth");
+    expect(handoffKey("merge", "abc", "hcn-timeout")).not.toBe(
+      handoffKey("merge", "abc", "hcn-auth"),
     );
   });
 });
