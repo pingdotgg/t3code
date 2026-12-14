@@ -20,8 +20,6 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  # Starts fork-release.yml after a successful rebuild.
-  actions: write
   contents: read
 
 jobs:
@@ -110,8 +108,9 @@ jobs:
       - name: Start the J4 Code release
         if: success()
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run fork-release.yml --repo "$GITHUB_REPOSITORY" --ref main
+          # Not github.token: completing a run it started never triggers fork-release-retry.yml.
+          GH_TOKEN: ${{ secrets.FORK_PUSH_TOKEN }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=j4-release
 
       - name: Notify via Pushover
         if: failure()
