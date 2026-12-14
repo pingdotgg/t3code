@@ -3811,7 +3811,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Each snapshot is stored as a separate row. Commands stream live through the hub.
         // Other running tools store a snapshot when output doubles or goes quiet.
         const publishToolItem = Effect.fnUntraced(function* (
-          delivery: "emit" | "append",
+          delivery: "emit" | "append" | "resume",
           owner: ActiveAcpTurn["providerTurnId"],
           toolCall: AcpToolCallState,
           event: ToolUpdate,
@@ -3830,11 +3830,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const output = item.output ?? "";
             const start = toolCall.outputStart ?? 0;
             const streamed = state.command;
-            // Once the hub holds a live tail it wins over the stored row, so every running
-            // change must reach it too, rewrites and clears included.
+            // A terminal can keep its item ID across turns. Replace the previous turn's
+            // tail before the first running snapshot reaches readers.
             const changed =
               streamed === undefined || streamed.output !== output || streamed.start !== start;
-            if (changed && (delivery === "append" || streamed !== undefined)) {
+            if (changed && (delivery !== "emit" || streamed !== undefined)) {
               const append =
                 streamed !== undefined &&
                 extendsText(streamed.output, output, streamed.start, start);
@@ -6928,12 +6928,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             acpSubagentStatusBlocksTurnSettlement(subagent.task.status),
           );
 
+        type ToolUpdateSource = {
+          readonly rawPayload?: unknown;
+          readonly resumedTerminal?: boolean;
+        };
         // let breaks circular inference from monitor hydration re-entry.
         let emitTool: (
           context: ActiveAcpTurn,
           incoming: AcpToolCallState,
           projectedStatus?: ProjectedToolStatus,
-          rawPayload?: unknown,
+          source?: ToolUpdateSource,
         ) => Effect.Effect<void> = () => Effect.void;
 
         const markAwaitingBackgroundHydration =
@@ -6986,7 +6990,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           incoming: AcpToolCallState,
           projectedStatus?: ProjectedToolStatus,
-          rawPayload?: unknown,
+          source?: ToolUpdateSource,
         ) {
           const previous = context.tools.get(incoming.toolCallId);
           const merged = mergeToolCallState(previous, incoming);
@@ -7027,7 +7031,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (
             context.interrupted &&
             toolCall.status === "failed" &&
-            flavor.isCancelledToolCall?.(rawPayload) === true &&
+            flavor.isCancelledToolCall?.(source?.rawPayload) === true &&
             (previousStatus === undefined ||
               previousStatus === "pending" ||
               previousStatus === "running" ||
@@ -7488,11 +7492,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               inputVariant,
             });
           }
-          yield* publishToolItem(delivery, context.providerTurnId, toolCall, {
-            type: "turn_item.updated",
-            driver,
-            turnItem,
-          });
+          yield* publishToolItem(
+            source?.resumedTerminal ? "resume" : delivery,
+            context.providerTurnId,
+            toolCall,
+            {
+              type: "turn_item.updated",
+              driver,
+              turnItem,
+            },
+          );
           if (
             projectedStatus === undefined &&
             flavor.subagentsOutlivingPrompt !== undefined &&
@@ -8189,7 +8198,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return false;
           }
           const terminalKey = sessionScopedId(notification.sessionId, update.terminalId);
-          const next = applyAcpAgentTerminalUpdate(agentTerminalsById.get(terminalKey), update);
+          const previous = agentTerminalsById.get(terminalKey);
+          const next = applyAcpAgentTerminalUpdate(previous, update);
           agentTerminalsById.set(terminalKey, next);
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
             yield* refreshSettledBackgroundRoster(notification.sessionId);
@@ -8232,6 +8242,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 output,
                 outputStart,
               ),
+              undefined,
+              previous !== undefined && existing === undefined
+                ? { resumedTerminal: true }
+                : undefined,
             );
           }
           return true;
@@ -8974,7 +8988,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const parsed = parseSessionUpdateEvent(notification);
               for (const event of parsed.events) {
                 if (event._tag === "ToolCallUpdated") {
-                  yield* emitTool(context, event.toolCall, undefined, event.rawPayload);
+                  yield* emitTool(context, event.toolCall, undefined, event);
                 } else if (event._tag === "PlanUpdated") {
                   yield* emitPlan(context, event.payload, update.sessionUpdate !== "plan");
                 } else if (event._tag === "NoticeReceived") {

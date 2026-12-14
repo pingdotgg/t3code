@@ -2921,12 +2921,21 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("projects only the tail of long ACP terminal output", () =>
+  it.effect("projects the bounded terminal tail across turns", () =>
     Effect.gen(function* () {
       const totalBytes = 1024 * 1024;
       const acp = yield* openAcpHarness({
         runtime: {
-          onPrompt: Effect.fn("longTerm.onPrompt")(function* (_p, _o, ctrl) {
+          onPrompt: Effect.fn("longTerm.onPrompt")(function* (payload, _o, ctrl) {
+            if (promptText(payload) === "continue") {
+              yield* emit(
+                ctrl,
+                u.termChunk("long-output", "more"),
+                u.termChunk("long-output", "!"),
+                u.term("long-output", { exitStatus: { exitCode: 0 } }),
+              );
+              return END_TURN;
+            }
             yield* ctrl.emitSessionUpdate(u.term("long-output", { command: "print long output" }));
             for (let line = 0; line * 64 < totalBytes; line += 64) {
               let chunk = "";
@@ -2940,7 +2949,6 @@ describe("AcpAdapter", () => {
                   .toString("base64"),
               });
             }
-            yield* ctrl.emitSessionUpdate(u.term("long-output", { exitStatus: { exitCode: 0 } }));
             return END_TURN;
           }),
         },
@@ -2956,6 +2964,23 @@ describe("AcpAdapter", () => {
       assert.isAtLeast(outputs.length, 2);
       assert.isAtMost(Math.max(...outputs.map((o) => o.length)), 320 * 1024);
       assert.equal(outputs.at(-1), full.slice(-320 * 1024));
+
+      // The turn settled its command row, but the terminal keeps the same ID.
+      const boundary = acp.harness.events().length;
+      yield* acp.thread.turn("continue");
+      const [reset, row, append] = acp.harness
+        .events()
+        .slice(boundary)
+        .filter(
+          (e) =>
+            e.type === "command_output.delta" ||
+            (e.type === "turn_item.updated" && e.turnItem.type === "command_execution"),
+        );
+      assert.equal(reset?.type, "command_output.delta");
+      assert.deepInclude(reset, { replace: true, chunk: (full + "more").slice(-320 * 1024) });
+      assert.equal(row?.type, "turn_item.updated");
+      assert.deepInclude(append, { type: "command_output.delta", chunk: "!" });
+      assert.notProperty(append, "replace");
     }).pipe(Effect.provide(layerTest)),
   );
 

@@ -157,6 +157,8 @@ export const make = Effect.gen(function* () {
         replace ? EMPTY_TERMINAL_OUTPUT_SCREEN : (tails.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN),
         chunk,
       );
+      // A reused item must never fall back to the previous turn's tail after eviction.
+      if (replace) finished.delete(key);
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         // Eviction invalidates viewers' state; resync on their next frame.
         for (const subscriber of subscribers.get(oldest) ?? []) {

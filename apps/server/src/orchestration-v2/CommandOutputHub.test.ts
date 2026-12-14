@@ -314,6 +314,8 @@ layer("CommandOutputHub", (it) => {
       const hub = yield* CommandOutputHub.CommandOutputHub;
       const threadId = yield* seedThread;
       const target = { threadId, itemId: ITEM_ID };
+      yield* hub.append({ ...target, chunk: "previous turn" });
+      yield* hub.finish(target);
       const running = yield* writeCommandItem(threadId, { status: "running", output: "a" });
       yield* hub.append({ ...target, chunk: "ab", replace: true });
       const existing = yield* subscribeFrames(threadId);
@@ -321,6 +323,7 @@ layer("CommandOutputHub", (it) => {
       for (let i = 0; i < 64; i++) {
         yield* hub.append({ threadId, itemId: TurnItemId.make(`other:${i}`), chunk: "x" });
       }
+      assert.deepInclude(yield* hub.withLiveOutput(running), { output: "a" });
       yield* hub.append({ ...target, chunk: "c", recoverOutput: () => "abc" });
       assert.deepInclude(yield* hub.withLiveOutput(running), { output: "abc" });
       yield* TestClock.adjust("1 second");
