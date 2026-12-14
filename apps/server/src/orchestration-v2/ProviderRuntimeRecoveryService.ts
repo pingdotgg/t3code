@@ -442,6 +442,7 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
+      const humanMessageIds = new Set(retryableMessageIds);
       // A provider may have received a started prompt before its turn event was persisted, so the
       // run stays ambiguous until the provider's own session record classifies it.
       const ambiguousRunIds = new Set<string>();
@@ -542,10 +543,6 @@ export const make = Effect.gen(function* () {
           }
         }
       }
-      // A saved user message the provider never accepted stays available through the held queue.
-      const retryableRuns = unstartedRuns.filter((run) =>
-        retryableMessageIds.has(run.userMessageId),
-      );
       // Nobody reviews a delegated, agent-sent or scheduled prompt, so it is sent again instead.
       const unattendedRuns = unstartedRuns.filter(
         (run) =>
@@ -576,8 +573,10 @@ export const make = Effect.gen(function* () {
                 }),
             ),
           ))
-        )
+        ) {
+          if (humanMessageIds.has(run.userMessageId)) retryableMessageIds.add(run.userMessageId);
           continue;
+        }
         const resendCommandId = CommandId.make(`command:restart-resend:${run.id}`);
         const earlierResends =
           earlierResendsByRunId.get(run.id) ??
@@ -597,6 +596,7 @@ export const make = Effect.gen(function* () {
             threadId: projection.thread.id,
             runId: run.id,
           });
+          if (humanMessageIds.has(run.userMessageId)) retryableMessageIds.add(run.userMessageId);
           continue;
         }
         resentRuns.push(run);
@@ -618,6 +618,10 @@ export const make = Effect.gen(function* () {
           payload: run,
         });
       }
+      // A saved user message the provider never accepted stays available through the held queue.
+      const retryableRuns = unstartedRuns.filter((run) =>
+        retryableMessageIds.has(run.userMessageId),
+      );
       const keptRuns = [...retryableRuns, ...resentRuns];
       for (const run of keptRuns) {
         for (const attempt of projection.attempts.filter(
@@ -721,7 +725,7 @@ export const make = Effect.gen(function* () {
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
             payload: {
-              id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "pi-ambiguous-prompt" }),
+              id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "ambiguous-prompt" }),
               threadId: projection.thread.id,
               runId: run.id,
               nodeId: run.rootNodeId,

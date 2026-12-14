@@ -25,6 +25,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -434,10 +435,13 @@ it.effect.each([
   { name: "unreadable session", outcome: "held", source: "mcp" },
   { name: "old matching prompt", outcome: "resend", source: "mcp" },
   { name: "crash before resend", outcome: "held", source: "server", rewound: true },
+  { name: "capped human prompt", outcome: "held", source: "server", capped: true },
 ] as const)("reconciles Pi JSONL after a crash: $name", ({ name, outcome, source, ...options }) => {
   const continueAfterRestart =
     "continueAfterRestart" in options ? options.continueAfterRestart : true;
   const rewound = "rewound" in options;
+  const capped = "capped" in options;
+  const unstarted = rewound || capped;
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pi-recovery-"));
   const file = NodePath.join(directory, "session.jsonl");
   return Effect.gen(function* () {
@@ -545,12 +549,12 @@ it.effect.each([
         updatedAt: now,
       },
     });
-    const runId = yield* createRun(threadId, rewound ? "starting" : "running", {
+    const runId = yield* createRun(threadId, unstarted ? "starting" : "running", {
       activeAttemptId: RunAttemptId.make(`attempt:${threadId}`),
       providerThreadId,
       providerInstanceId: instanceId,
       modelSelection: { instanceId, model: "default" },
-      startedAt: rewound ? null : now,
+      startedAt: unstarted ? null : now,
     });
     const messageId = MessageId.make(`message:${runId}`);
     yield* projections.apply({
@@ -574,6 +578,26 @@ it.effect.each([
         creationSource: source,
       },
     });
+    const resendCommandId = CommandId.make(`command:restart-resend:${runId}`);
+    if (capped) {
+      // Three resend attempts that each failed leave the prompt capped, so the restart holds it.
+      yield* outbox.enqueue(
+        [1, 2, 3].map((attempt) => ({
+          id: `effect:restart-resend:${runId}:${attempt}`,
+          commandId: resendCommandId,
+          threadId,
+          request: { type: "provider-turn.start", runId },
+        })),
+      );
+      for (const attempt of [1, 2, 3]) {
+        const claimed = Option.getOrThrow(yield* outbox.claimNext({ workerId: "capped-restart" }));
+        yield* outbox.fail({
+          effectId: claimed.id,
+          workerId: "capped-restart",
+          error: `Resend attempt ${attempt} was cut off by a restart.`,
+        });
+      }
+    }
     const originalCommandId = CommandId.make(`command:${runId}:start`);
     yield* outbox.enqueue([
       {
@@ -584,7 +608,6 @@ it.effect.each([
       },
     ]);
 
-    const resendCommandId = CommandId.make(`command:restart-resend:${runId}`);
     const runnableResends = Effect.map(
       outbox.listByCommandId(resendCommandId),
       (effects) =>
@@ -616,7 +639,7 @@ it.effect.each([
       const notice = projection.turnItems.find(
         (item) => item.type === "system_notice" && item.message.includes("could repeat work"),
       );
-      if (outcome === "queued" || rewound) return assert.isUndefined(notice);
+      if (outcome === "queued" || unstarted) return assert.isUndefined(notice);
       if (notice?.type !== "system_notice") return assert.fail("Missing recovery warning");
       if (name === "unanswered tool call") {
         assert.include(notice.message, "read_file");
