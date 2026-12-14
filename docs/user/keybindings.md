@@ -84,6 +84,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 
 - `thread.stop` (`Escape`): Interrupts the running turn when no dialog, menu, Find bar, or text input (except an empty composer) has focus.
 - `thread.popout` (desktop only) opens the thread in its own window or returns it to the main window. Enable **Settings → Labs → Thread pop-out windows** and assign a shortcut to use it.
+- `thread.copyLink`: Copies the focused thread’s link even when a pull request is linked or a right panel is open (unbound by default).
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
 - `thread.previousTurn` / `thread.nextTurn` (unbound by default): Jumps to the previous or next prompt in the open thread, like the minimap arrows.
 - `thread.toggleRead` (unbound by default): Marks the focused thread's latest result read or unread.

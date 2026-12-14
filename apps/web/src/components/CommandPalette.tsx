@@ -113,8 +113,7 @@ import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useActiveCopyReferenceTarget } from "../hooks/useActiveCopyReferenceTarget";
-import { configuredHostedAppUrl } from "../hostedPairing";
-import { copyActiveReference, resolveActiveReferenceCopyTarget } from "../lib/copyThreadReference";
+import { copyActiveReference, threadLinkCopyTarget } from "../lib/copyThreadReference";
 import { moveDraftToProject } from "../lib/moveDraftToProject";
 import {
   queueWorkspaceFocusFromPalette,
@@ -292,7 +291,11 @@ import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
+import {
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+  threadJumpIndexFromCommand,
+} from "../keybindings";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
@@ -638,15 +641,9 @@ function OpenCommandPaletteDialog(props: {
   };
   // The thread menu's Copy link, kept findable when the context-sensitive row copies something else.
   const activeThreadLinkCopyTarget = activeThread
-    ? resolveActiveReferenceCopyTarget(
-        {
-          activeSurface: null,
-          thread: {
-            threadRef: scopeThreadRef(activeThread.environmentId, activeThread.id),
-            title: activeThread.title,
-          },
-          hostedAppUrl: configuredHostedAppUrl(),
-        },
+    ? threadLinkCopyTarget(
+        scopeThreadRef(activeThread.environmentId, activeThread.id),
+        activeThread.title,
         messages,
       )
     : null;
@@ -1798,7 +1795,11 @@ function OpenCommandPaletteDialog(props: {
       title: activeThreadReferenceCopyTarget.paletteTitle,
       description: activeThreadReferenceCopyTarget.description,
       icon: <LinkIcon className={ITEM_ICON_CLASS} />,
-      shortcutCommand: "thread.copyReference",
+      shortcutCommand:
+        activeThreadReferenceCopyTarget.value === activeThreadLinkCopyTarget?.value &&
+        shortcutLabelForCommand(keybindings, "thread.copyLink")
+          ? "thread.copyLink"
+          : "thread.copyReference",
       run: copyActiveThreadReference,
     });
   }
@@ -1811,6 +1812,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:copy-thread-link",
+      shortcutCommand: "thread.copyLink",
       searchTerms: [...target.paletteSearchTerms],
       title: target.paletteTitle,
       description: target.description,
@@ -3252,12 +3254,16 @@ function OpenCommandPaletteDialog(props: {
       }
       return;
     }
-    if (command === "thread.copyReference") {
+    if (command === "thread.copyReference" || command === "thread.copyLink") {
       event.preventDefault();
       event.stopPropagation();
-      if (activeThreadReferenceCopyTarget === null) return;
+      const target =
+        command === "thread.copyLink"
+          ? activeThreadLinkCopyTarget
+          : activeThreadReferenceCopyTarget;
+      if (target === null) return;
       setOpen(false);
-      void copyActiveThreadReference();
+      void copyActiveReference(target, { notifySuccess: true });
       return;
     }
     // ChatView ignores shortcuts while the palette is open, so intercept find here.
