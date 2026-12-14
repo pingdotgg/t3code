@@ -267,4 +267,43 @@ describe("webhook route", () => {
       await dispose();
     }
   });
+
+  it("refuses HEAD probes and browser subresource loads without triggering the hook", async () => {
+    let calls = 0;
+    const { handler, dispose } = handlerFor(() => {
+      calls += 1;
+      return Effect.succeed({
+        _tag: "accepted",
+        deliveryId: ScheduledTaskWebhookDeliveryId.make("delivery:1"),
+        outcome: "accepted",
+      });
+    });
+    try {
+      const response = await handler(
+        new Request("http://env.local/api/hooks/id/tok", { method: "HEAD" }),
+      );
+      expect(response.status).toBe(405);
+      expect(response.headers.get("allow")).toBe("GET, POST, PUT, PATCH");
+      expect(response.headers.get("x-t3-hook-outcome")).toBe("method_not_allowed");
+      expect(calls).toBe(0);
+      for (const dest of ["image", "script", "video", "style", "iframe"]) {
+        const embedded = await handler(
+          new Request("http://env.local/api/hooks/id/tok", { headers: { "sec-fetch-dest": dest } }),
+        );
+        expect(embedded.status).toBe(403);
+      }
+      expect(calls).toBe(0);
+      const get = await handler(new Request("http://env.local/api/hooks/id/tok"));
+      expect(get.status).toBe(202);
+      for (const dest of ["document", "empty"]) {
+        const chosen = await handler(
+          new Request("http://env.local/api/hooks/id/tok", { headers: { "sec-fetch-dest": dest } }),
+        );
+        expect(chosen.status).toBe(202);
+      }
+      expect(calls).toBe(3);
+    } finally {
+      await dispose();
+    }
+  });
 });
