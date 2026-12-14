@@ -736,6 +736,7 @@ const WIDE_GRAPHEME =
 let graphemes: Intl.Segmenter | undefined;
 
 function monospaceWidth(text: string): number {
+  if (/^[ -~]*$/.test(text)) return text.length;
   graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
   let width = 0;
   for (const { segment } of graphemes.segment(text)) width += WIDE_GRAPHEME.test(segment) ? 2 : 1;
