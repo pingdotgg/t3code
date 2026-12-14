@@ -195,21 +195,28 @@ export const make = Effect.gen(function* () {
       command: "glab",
       args,
       cwd,
-      env: GitLabCli.WITHOUT_ENVIRONMENT_TOKEN,
+      // The variable would answer `ssh_host` for every host alike, so only the per-host setting counts.
+      env: { ...GitLabCli.WITHOUT_ENVIRONMENT_TOKEN, GITLAB_SSH_HOST: "" },
       allowNonZeroExit: true,
       timeoutMs: 5_000,
       maxOutputBytes: 8_000,
     });
 
   /**
-   * The glab host whose `ssh_host` setting is `sshHost`: a server that serves Git over SSH from
-   * another hostname than its web pages and API. Null when glab knows no such host.
+   * The one glab host whose `ssh_host` setting is `sshHost`: a server that serves Git over SSH from
+   * another hostname than its web pages and API. Null when glab has a login for `sshHost` itself,
+   * or when no host or more than one names it.
    */
   const webHostForSshHost = Effect.fn("GitLabSourceControlProvider.webHostForSshHost")(
     function* (cwd: string, sshHost: string) {
       const status = yield* glab("GitLabCli.authStatus", cwd, ["auth", "status", "--all"]);
-      for (const { host } of parseGitLabAuthStatusHosts(`${status.stdout}\n${status.stderr}`)) {
-        if (host === sshHost) return null;
+      const hosts = parseGitLabAuthStatusHosts(`${status.stdout}\n${status.stderr}`).map(
+        ({ host }) => host,
+      );
+      if (hosts.some((host) => GitLabCli.hostOf(host).replace(/:\d+$/u, "") === sshHost))
+        return null;
+      const matches: string[] = [];
+      for (const host of hosts) {
         const configured = yield* glab("GitLabCli.configGet", cwd, [
           "config",
           "get",
@@ -218,9 +225,9 @@ export const make = Effect.gen(function* () {
           host,
         ]);
         if (configured.exitCode === 0 && GitLabCli.hostOf(configured.stdout) === sshHost)
-          return host;
+          matches.push(host);
       }
-      return null;
+      return matches.length === 1 ? matches[0]! : null;
     },
     Effect.orElseSucceed(() => null),
   );

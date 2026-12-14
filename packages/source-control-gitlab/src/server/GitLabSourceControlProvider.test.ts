@@ -33,11 +33,15 @@ function glabHosts(hosts: ReadonlyArray<readonly [string, string]>) {
       run: ({
         command,
         args,
+        env,
       }: {
         readonly command: string;
         readonly args: ReadonlyArray<string>;
-      }) =>
-        Effect.succeed(
+        readonly env?: NodeJS.ProcessEnv;
+      }) => {
+        // glab would answer every host's `ssh_host` with an inherited GITLAB_SSH_HOST.
+        if (command === "glab") assert.strictEqual(env?.GITLAB_SSH_HOST, "");
+        return Effect.succeed(
           command === "glab" && args.join(" ") === "auth status --all"
             ? processOutput(
                 hosts
@@ -47,7 +51,8 @@ function glabHosts(hosts: ReadonlyArray<readonly [string, string]>) {
             : command === "glab" && args.slice(0, 3).join(" ") === "config get ssh_host"
               ? processOutput(`${hosts.find(([host]) => host === args[4])?.[1] ?? ""}\n`)
               : processOutput("", { exitCode: ChildProcessSpawner.ExitCode(1) }),
-        ),
+        );
+      },
     },
   };
 }
@@ -183,6 +188,22 @@ it.effect("names the web host glab serves an SSH remote from", () =>
     assert.strictEqual(definition.changeRequestHost?.(refined), "git.example.com");
     // No glab host vouches for the SSH host: nothing is guessed.
     assert.strictEqual(yield* refine([["gitlab.b.example", "ssh.gitlab.b.example"]]), identity);
+    // A login for the SSH host itself keeps it, whichever host glab lists first.
+    assert.strictEqual(
+      yield* refine([
+        ["git.example.com", "ssh.git.example.com"],
+        ["ssh.git.example.com", ""],
+      ]),
+      identity,
+    );
+    // Two hosts naming the same SSH host do not say which one serves it.
+    assert.strictEqual(
+      yield* refine([
+        ["git.example.com", "ssh.git.example.com"],
+        ["mirror.example.com", "ssh.git.example.com"],
+      ]),
+      identity,
+    );
   }),
 );
 
