@@ -792,12 +792,12 @@ export const resolveMiseProviderMaintenance = Effect.fn("resolveMiseProviderMain
       (candidate) => candidate.active === true && candidate.requested_version === "latest",
     );
     if (!install || mise.upgrade === false) return manual(binaryPath);
-    // Keep the path's case: `realPath` needs it on case-sensitive filesystems.
-    const toolDir = install.install_path
-      .replaceAll("\\", "/")
-      .replace(/\/+$/, "")
-      .replace(/\/[^/]+$/, "");
     if (!isShim) {
+      // Keep the path's case: `realPath` needs it on case-sensitive filesystems.
+      const toolDir = install.install_path
+        .replaceAll("\\", "/")
+        .replace(/\/+$/, "")
+        .replace(/\/[^/]+$/, "");
       const latestDirs = [toolDir, yield* realPath(toolDir)].map((dir) => `${dir}/latest`);
       const resolved = normalizeCommandPath(context.resolvedCommandPath);
       if (!latestDirs.some((dir) => isUnder(resolved, dir))) return manual(binaryPath);
@@ -837,8 +837,8 @@ export const resolveMiseProviderMaintenance = Effect.fn("resolveMiseProviderMain
       latestVersionCacheKey: ["mise", misePath, miseTool, environmentCacheKey(context.env)].join(
         "\0",
       ),
-      // Shared by the shim and the `latest` link, and kept across the versions an upgrade swaps.
-      commandPath: normalizeCommandPath(yield* realPath(toolDir)),
+      // The tool a shim runs, named as a launcher of its `latest` link names it.
+      commandPath: maskVersionFolders(binary),
     };
   },
 );
@@ -1463,21 +1463,29 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
   };
 });
 
+const maskVersionFolders = (commandPath: string) =>
+  commandPath
+    .split("/")
+    .map((segment) => (/\d+\.\d+/.test(segment) ? "*" : segment))
+    .join("/");
+
 /**
  * Names an installation alike across T3 servers and the versions it updates through: the real
  * file past links and PATH wrappers, with version folders masked, since an update re-points a
  * link to a new one (`claude/versions/X`, Homebrew's `Cellar/<formula>/X`, Codex `releases/X`).
+ * An npm global updates in place, and its prefix can sit in a Node version's folder.
  */
 const installationName = Effect.fn("installationName")(function* (
+  packageName: string | null,
   configuredContext: ProviderMaintenanceResolutionContext,
 ) {
   const context = yield* followVitePlusSystemFirstShim(
     yield* followOmarchyAccountDispatcher(configuredContext),
   );
-  return normalizeCommandPath(context.realCommandPath)
-    .split("/")
-    .map((segment) => (/\d+\.\d+/.test(segment) ? "*" : segment))
-    .join("/");
+  const commandPath = normalizeCommandPath(context.realCommandPath);
+  return packageName && npmGlobalPrefixFromCommandPath(context.realCommandPath, packageName)
+    ? commandPath
+    : maskVersionFolders(commandPath);
 });
 
 export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
@@ -1520,7 +1528,8 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
     const capabilities = yield* resolver.resolve(context);
     return {
       ...capabilities,
-      commandPath: capabilities.commandPath ?? (yield* installationName(context)),
+      commandPath:
+        capabilities.commandPath ?? (yield* installationName(capabilities.packageName, context)),
     };
   },
   (effect, _resolver, options) =>

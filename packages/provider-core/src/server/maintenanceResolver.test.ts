@@ -489,6 +489,19 @@ it.layer(
           },
           commandPath: normalizeCommandPath(NodeFS.realpathSync(link)),
         });
+        // A global under another Node version's prefix is another installation.
+        const otherNode = NodePath.join(tempDir, "node", "v22.14.0");
+        const otherLink = linkIntoPackage(otherNode, "package-tool", [
+          "lib",
+          "node_modules",
+          "@example",
+          "package-tool",
+        ]);
+        const other = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: otherLink,
+          env: { PATH: NodePath.join(otherNode, "bin") },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        expect(other.commandPath).toBe(normalizeCommandPath(NodeFS.realpathSync(otherLink)));
         // A server that runs the package's own script names the same installation.
         const direct = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
           binaryPath: NodeFS.realpathSync(link),
@@ -1193,12 +1206,16 @@ it.layer(
           args: ["upgrade", upgradeTool],
         });
         expect(spawned).toContainEqual([mise.misePath, "which", "package-tool"]);
-        // The shim and the `latest` link name one installation, whichever version is current.
+        // The shim, the `latest` link and a server without mise name one installation.
+        const toolDir = NodeFS.realpathSync(NodePath.resolve(mise.latestBinaryPath, "../../.."));
         expect(capabilities.commandPath).toBe(
-          normalizeCommandPath(
-            NodeFS.realpathSync(NodePath.resolve(mise.latestBinaryPath, "../../..")),
-          ),
+          `${normalizeCommandPath(toolDir)}/*/bin/package-tool`,
         );
+        const withoutMise = yield* resolveProviderMaintenanceCapabilitiesEffect(miseToolUpdate, {
+          binaryPath: mise.latestBinaryPath,
+          env: { PATH: "" },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        expect(withoutMise.commandPath).toBe(capabilities.commandPath);
         // Resolution proves ownership but never asks mise for releases.
         expect(spawned.some((args) => args[1] === "latest")).toBe(false);
       }),
