@@ -257,6 +257,7 @@ const PreviewRecordingStartTool = safeBrowserTool(
     success: Schema.Struct({
       ...PreviewAutomationRecordingStatus.fields,
       maxSizeBytes: Schema.Int,
+      note: Schema.optional(Schema.String),
       ...presentationFields,
     }),
     failure: PreviewToolFailure,

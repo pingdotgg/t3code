@@ -48,7 +48,7 @@ An agent that reaches a sign-in, a CAPTCHA, a two-factor prompt or a payment can
 
 ## Watch from T3 Code
 
-While a thread uses your browser, its Browser panel in T3 Code shows the agent's tab as it is now. It is for watching only: nothing you click or type there reaches the tab. Your browser captures the tab only while that panel is open and visible, and sends nothing while the agent has handed the tab to you. The picture stops while another tab of that window is in front. In Chrome and other Chromium browsers, watching keeps the browser's "started debugging" bar on the tab.
+While a thread uses your browser, its Browser panel in T3 Code shows the agent's tab as it is now. It is for watching only: nothing you click or type there reaches the tab. Your browser captures the tab only while that panel is open and visible, or while an agent records it, and sends nothing while the agent has handed the tab to you. The picture stops while another tab of that window is in front. In Chrome and other Chromium browsers, watching keeps the browser's "started debugging" bar on the tab.
 
 ## Hand one of your tabs to an agent
 
@@ -91,6 +91,7 @@ Safari has neither protection, so it serves an environment only while the switch
 - A paired browser that is closed shows as **Paired · not running**. Agents asked to use it tell you to open it rather than start it themselves.
 - Safari support is in beta. Safari puts the extension to sleep when it is idle, and it reconnects about once a minute, so an agent's first step in Safari can wait up to a minute.
 - Agent tabs last until the browser quits. After a restart the agent opens a new one, and sites you allowed for a thread are asked about again; **Always allow** answers are kept.
+- An agent can record a proof video of its tab, as in the built-in browser. In Firefox and Safari the video has about two frames a second, and Safari records nothing while another tab is in front.
 - In Safari a snapshot has no picture: Safari can capture only whatever tab is in front, which may be one of yours. The agent still gets the page's text and structure.
 - In Firefox and Safari, an agent tab shows no `alert`, `confirm` or `prompt` dialog: the page gets the agent's answer, or a dismissal, at once, and the agent sees what was asked. While the agent has handed you the tab, dialogs appear as usual.
 - In Chromium browsers, a page size or color scheme the agent sets keeps the "started debugging" bar on the tab until the agent resets it. Your window keeps its size.

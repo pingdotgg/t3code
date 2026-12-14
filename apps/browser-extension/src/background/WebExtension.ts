@@ -62,7 +62,7 @@ export interface WebExtensionApi {
     /** What a window shows, whichever tab that is by the time it is taken. */
     captureVisibleTab?(
       windowId: number,
-      options: { format: "jpeg"; quality: number },
+      options: { format: "png" } | { format: "jpeg"; quality: number },
     ): Promise<string>;
     readonly onUpdated: BrowserEvent<
       [

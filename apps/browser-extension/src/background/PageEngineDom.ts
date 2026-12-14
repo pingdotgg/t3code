@@ -208,6 +208,34 @@ export const layer = (api: WebExtensionApi) => {
       Effect.map(Option.getOrUndefined),
     );
 
+  /**
+   * A PNG data URL of the tab. Without `captureTab` (Safari) the capture is of whatever its
+   * window shows, so it counts only while the tab is the one showing, before and after.
+   */
+  const captureOne = Effect.fnUntraced(function* (tabId: number) {
+    const captureTab = api.tabs.captureTab?.bind(api.tabs);
+    if (captureTab !== undefined) {
+      return yield* call("tabs.captureTab", () => captureTab(tabId, { format: "png" })).pipe(
+        Effect.mapError(fromApiError),
+      );
+    }
+    const captureVisible = api.tabs.captureVisibleTab?.bind(api.tabs);
+    if (captureVisible === undefined) {
+      return yield* executionFailure("This browser cannot capture a tab.");
+    }
+    const showing = call("tabs.get", () => api.tabs.get(tabId)).pipe(Effect.mapError(fromApiError));
+    const notShowing = executionFailure(
+      "This browser captures only the tab its window shows. Ask the user to switch to the agent's tab, then retry.",
+    );
+    const before = yield* showing;
+    if (!before.active) return yield* notShowing;
+    const dataUrl = yield* call("tabs.captureVisibleTab", () =>
+      captureVisible(before.windowId, { format: "png" }),
+    ).pipe(Effect.mapError(fromApiError));
+    if (!(yield* showing).active) return yield* notShowing;
+    return dataUrl;
+  });
+
   // Each frame gets its own, so no frame of an agent tab blocks on a dialog either.
   const install = (tabId: number, native: boolean) =>
     shim(tabId, { kind: "install", native }, true).pipe(Effect.ignore);
@@ -226,17 +254,8 @@ export const layer = (api: WebExtensionApi) => {
         yield* run(page, { kind: "key", key, modifiers });
       }),
       screenshot: Effect.fnUntraced(function* (page, size) {
-        // Only a capture the browser binds to the tab is the tab's. One of "the visible tab"
-        // is of whatever the window shows by then, which the user may have changed, so a
-        // browser that offers nothing else, as Safari, gives no picture.
-        const capture = api.tabs.captureTab?.bind(api.tabs);
-        if (capture === undefined) {
-          return yield* executionFailure("This browser cannot capture one tab by itself.");
-        }
         const before = yield* address(page);
-        const dataUrl = yield* call("tabs.captureTab", () =>
-          capture(page.tabId, { format: "png" }),
-        ).pipe(Effect.mapError(fromApiError));
+        const dataUrl = yield* captureOne(page.tabId);
         // The tab is the agent's own, so only the site can have changed under the capture.
         if (before === undefined || (yield* address(page)) !== before) return yield* movedFailure;
         return yield* toScreenshot(dataUrl.slice(dataUrl.indexOf(",") + 1), size);

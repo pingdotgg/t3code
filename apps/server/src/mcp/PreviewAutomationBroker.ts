@@ -143,6 +143,11 @@ export class PreviewAutomationBroker extends Context.Service<
           readonly tabs: ReadonlyArray<ExternalBrowserTabSummary>;
           /** False for a browser that takes no agent work, such as one that cannot open a tab. */
           readonly canOpen: boolean;
+          /**
+           * Whether it shows a tab by the debugger's screencast. Only that engine also emulates a
+           * viewport; the others send a screenshot every half second.
+           */
+          readonly screencast: boolean;
         }
       >
     >;
@@ -782,6 +787,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         {
           clientId: host.clientId,
           canOpen: supportsOperation(host, "open"),
+          screencast: supportsOperation(host, "resize"),
           tabs: host.tabs,
           ...external,
         },

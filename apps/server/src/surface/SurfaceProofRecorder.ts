@@ -78,6 +78,7 @@ export interface SurfaceProofStopResult {
   readonly mimeType: "video/mp4";
   readonly sizeBytes: number;
   readonly createdAt: string;
+  readonly title?: string;
   readonly durationMs: number;
   readonly width?: number;
   readonly height?: number;
@@ -259,6 +260,8 @@ export class SurfaceProofRecorder extends Context.Service<
       readonly streamId: string;
       readonly title?: string;
       readonly allowFrame?: () => Effect.Effect<boolean>;
+      /** Stops capturing, keeping the frames so far, when the stream ends, as a closed tab's does. */
+      readonly endsWithStream?: boolean;
       readonly onStopCleanup?: () => Effect.Effect<void>;
     }) => Effect.Effect<SurfaceProofStartResult, SurfaceProofRecordingError>;
     readonly startPolling: (input: {
@@ -466,10 +469,19 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
       return { startedAt: session.startedAt };
     }
     let lastDims: { width?: number; height?: number; mimeType?: string } = {};
+    const isEnd = (record: Uint8Array) =>
+      input.endsWithStream === true &&
+      record.byteLength >= SURFACE_MEDIA_ENVELOPE_HEADER_BYTES &&
+      record[4] === SURFACE_MEDIA_RECORD_TYPE.end;
     const fiber = yield* mediaHub.subscribe(input.streamId).pipe(
+      Stream.takeUntil(isEnd),
       Stream.runForEach((record) =>
         Effect.gen(function* () {
           if (session.stopped || session.captureHalted) return;
+          if (isEnd(record)) {
+            session.captureHalted = true;
+            return;
+          }
           if (record.byteLength <= SURFACE_MEDIA_ENVELOPE_HEADER_BYTES) return;
           const recordType = record[4];
           const payload = record.subarray(SURFACE_MEDIA_ENVELOPE_HEADER_BYTES);
@@ -748,6 +760,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
           mimeType: "video/mp4" as const,
           sizeBytes,
           createdAt,
+          ...(resolvedTitle !== undefined ? { title: resolvedTitle } : {}),
           durationMs: totalDurationMs,
           ...(session.width !== undefined ? { width: session.width } : {}),
           ...(session.height !== undefined ? { height: session.height } : {}),
