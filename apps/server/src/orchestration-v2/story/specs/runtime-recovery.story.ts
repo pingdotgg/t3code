@@ -18,6 +18,7 @@ describe("Spec: Provider Runtime Recovery", () => {
         Story.emit(Provider.userInputRequest(t1, { id: "question-lost" })),
 
         Story.reconcile("startup"),
+        Story.reconcile("startup"),
         Story.runs(t1, ["cancelled"]),
         Story.projection(t1, (p) => {
           const byId = new Map<string, (typeof p.runtimeRequests)[number]>(
@@ -115,6 +116,32 @@ describe("Spec: Provider Runtime Recovery", () => {
       Story.turnStarts(t1, "queued-after-crash"),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["cancelled", "completed"]),
+    );
+  });
+
+  it.effect("settles a native subagent's child thread when its provider process is gone", () => {
+    const parent = Thread.ref("recovery-native-subagent-parent");
+    const child = Thread.ref("recovery-native-subagent-child");
+    return story(
+      Story.runningTurn(parent, "audit adapters in background"),
+      Story.emit(
+        Provider.nativeChild(parent, {
+          child,
+          status: "running",
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(parent, { childTurnsContinue: true })),
+
+      Story.reconcile("startup"),
+      Story.projection(parent, (p) => {
+        const subagent = p.subagents[0];
+        assert.isDefined(subagent);
+        assert.notEqual(subagent.status, "running");
+      }),
+      Story.projection(child, (p) => {
+        assert.isTrue(p.nodes.every((node) => node.status !== "running"));
+        assert.isTrue(p.turnItems.every((item) => item.status !== "running"));
+      }),
     );
   });
 });

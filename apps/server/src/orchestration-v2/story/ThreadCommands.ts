@@ -1,6 +1,7 @@
 import {
   type ChatAttachment,
   type CommandId,
+  IsoDateTime,
   type MessageId,
   type ModelSelection,
   type OrchestrationV2Command,
@@ -18,6 +19,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type * as Orchestrator from "../Orchestrator.ts";
@@ -582,6 +584,51 @@ export const Thread = {
         number,
         watching: true,
         link: { url: `https://github.com/pingdotgg/t3code/pull/${number}`, source: "agent" },
+      }),
+  }),
+
+  unwatchPr: (threadId: ThreadId, number: number): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `unwatchPr (#${number})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.pull-request.watch",
+        commandId: ctx.nextCommandId("unwatch-pr"),
+        threadId: tid,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number,
+        watching: false,
+        link: { url: `https://github.com/pingdotgg/t3code/pull/${number}`, source: "agent" },
+      }),
+  }),
+
+  visit: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.visit",
+    threadId,
+    build: (ctx, tid) =>
+      DateTime.now.pipe(
+        Effect.map((now) => ({
+          type: "thread.visit" as const,
+          commandId: ctx.nextCommandId("visit"),
+          threadId: tid,
+          visitedAt: IsoDateTime.make(DateTime.formatIso(now)),
+          opened: true,
+        })),
+      ),
+  }),
+
+  markUnread: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.mark-unread",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.mark-unread",
+        commandId: ctx.nextCommandId("mark-unread"),
+        threadId: tid,
       }),
   }),
 

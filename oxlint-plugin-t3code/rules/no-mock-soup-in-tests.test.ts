@@ -62,6 +62,43 @@ describe("t3code/no-mock-soup-in-tests", () => {
       assert.match(output, /Do not use Layer\.mock in tests/);
     },
   );
+
+  rule.invalid(
+    "reports Proxy service doubles passed to Layer.succeed",
+    `
+      import * as Layer from "effect/Layer";
+
+      const stub = Layer.succeed(SomeService, new Proxy({}, {}));
+    `,
+    (output) => {
+      assert.match(output, /Do not use a Proxy service double in tests/);
+    },
+  );
+
+  rule.invalid(
+    "reports Proxy helpers whose get trap dies on unimplemented methods",
+    `
+      import * as Effect from "effect/Effect";
+
+      const stub = new Proxy({}, {
+        get: () => () => Effect.die("unexpected call"),
+      });
+    `,
+    (output) => {
+      assert.match(output, /Do not use a Proxy service double in tests/);
+    },
+  );
+
+  rule.valid(
+    "allows delegating Proxy wrappers that inspect a real object",
+    `
+      const wrapped = new Proxy(sql, {
+        get(target, prop, receiver) {
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+    `,
+  );
 });
 
 const storyRule = createOxlintRuleHarness("t3code/no-mock-soup-in-tests", {
