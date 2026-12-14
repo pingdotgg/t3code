@@ -2795,9 +2795,15 @@ describe("CodexAdapterV2 retries, failure classification, reasoning & media", ()
       '{"type":"error","status":400,"error":{"message":"no active upstream websocket for response.interrupt","type":"invalid_request_error"}}',
     codexErrorInfo: "other",
   };
+  // What /v1/responses answered right after the managed ChatGPT token renewed.
+  const staleBearerError = {
+    message:
+      '{\n  "error": {\n    "message": "Bad Request",\n    "type": null,\n    "code": null,\n    "param": null\n  },\n  "status": 400\n}',
+    codexErrorInfo: "other",
+  };
 
-  it.effect.each(["recover", "late-interrupt", "exhaust"] as const)(
-    "retries capacity and late-interrupt failures (%s)",
+  it.effect.each(["recover", "late-interrupt", "stale-bearer", "exhaust"] as const)(
+    "retries capacity, late-interrupt and stale-bearer failures (%s)",
     (mode) =>
       Effect.gen(function* () {
         let attempts = 0;
@@ -2808,8 +2814,13 @@ describe("CodexAdapterV2 retries, failure classification, reasoning & media", ()
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
                 const index = attempts++;
-                const err = mode === "late-interrupt" ? lateInterruptError : capacityError;
-                if (mode === "late-interrupt" && index === 0) {
+                const err =
+                  mode === "late-interrupt"
+                    ? lateInterruptError
+                    : mode === "stale-bearer"
+                      ? staleBearerError
+                      : capacityError;
+                if ((mode === "late-interrupt" || mode === "stale-bearer") && index === 0) {
                   yield* controller.emitItem({
                     phase: "completed",
                     threadId,
@@ -2861,7 +2872,38 @@ describe("CodexAdapterV2 retries, failure classification, reasoning & media", ()
         );
         const retryItems = harness.turnItems().filter((item) => item.type === "error");
         assert.lengthOf(new Set(retryItems.map((item) => item.id)), 1);
+        // Only a stale bearer reloads the thread, so the retry carries the renewed token.
+        const methods = controller.requests().map((r) => r.method);
+        const retryStart = methods.lastIndexOf("turn/start");
+        assert.equal(
+          methods.slice(0, retryStart).includes("thread/resume"),
+          mode === "stale-bearer",
+        );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("does not retry a stale-bearer failure before Codex records the prompt", () =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "stale-bearer-unrecorded-prompt",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            controller.completeTurn({
+              threadId,
+              turnId,
+              status: "failed",
+              error: staleBearerError,
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Continue.");
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "failed");
+      assert.lengthOf(
+        controller.requests().filter((r) => r.method === "turn/start"),
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each(["during-backoff", "during-retried-turn"] as const)(

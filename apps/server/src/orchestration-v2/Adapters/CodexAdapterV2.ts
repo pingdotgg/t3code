@@ -1447,6 +1447,22 @@ const decodeLateInterrupt = Schema.decodeUnknownOption(
   ),
 );
 
+// A loaded Codex thread keeps the bearer it loaded with. Once the managed ChatGPT token
+// renews, /v1/responses rejects that bearer with a bare 400 (not a 401, so Codex never
+// refreshes it) on every turn until the thread is loaded again.
+const decodeStaleBearer = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      status: Schema.Literal(400),
+      error: Schema.Struct({
+        message: Schema.Literal("Bad Request"),
+        type: Schema.Null,
+        code: Schema.Null,
+      }),
+    }),
+  ),
+);
+
 function codexErrorInfoCode(value: unknown): string | null {
   if (typeof value === "string") {
     return value;
@@ -1560,7 +1576,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   promptPending?: boolean;
   hookStopReason?: string;
   appliedServiceTier?: string;
-  turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
+  turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt" | "staleBearer", number>>;
   turnRetryPending?: Deferred.Deferred<ActiveCodexTurnContext | undefined>;
   closedCommandItemIds?: ReadonlySet<string>;
   /** Auto-review rationale by the command it denied; the declined item arrives after it. */
@@ -2691,6 +2707,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         );
         /** Completed by thread/closed after this connection unsubscribes from the native thread. */
         const threadClosings = new Map<string, Deferred.Deferred<void>>();
+        /** Native threads whose next turn must reload them to pick up a renewed bearer. */
+        const staleBearerThreads = new Set<string>();
         // Codex keeps a loaded thread's config overrides across an in-place thread/resume, and
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const loadedConfig = new Map<
@@ -8344,9 +8362,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             code === "other" &&
             context.promptPending === false &&
             Option.isSome(decodeLateInterrupt(message));
-          if (code !== "serverOverloaded" && !lateInterrupt) return false;
-          const reason = lateInterrupt ? "lateInterrupt" : "capacity";
-          const maxAttempts = lateInterrupt ? 1 : CODEX_CAPACITY_MAX_RETRIES;
+          // The retry sends no input, so it must not drop a prompt Codex never recorded.
+          const staleBearer =
+            code === "other" &&
+            context.promptPending !== true &&
+            Option.isSome(decodeStaleBearer(message));
+          if (code !== "serverOverloaded" && !lateInterrupt && !staleBearer) return false;
+          const reason = lateInterrupt ? "lateInterrupt" : staleBearer ? "staleBearer" : "capacity";
+          const maxAttempts = lateInterrupt ? 1 : staleBearer ? 2 : CODEX_CAPACITY_MAX_RETRIES;
 
           return yield* turnTerminalizationPermit.withPermits(1)(
             Effect.gen(function* () {
@@ -8410,6 +8433,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       }),
                     );
                     if (!claimed) return;
+                    if (staleBearer) staleBearerThreads.add(nativeThreadId);
                     // Notifications before the RPC response also take the terminalization permit.
                     yield* startNativeTurn(
                       {
@@ -8822,14 +8846,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               config === undefined ? undefined : codexMcpServerNames(config.mcp_servers);
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
+            const staleBearerReload = staleBearerThreads.delete(threadId);
             // Reloading without the server list would lose the user's disabled MCP overrides.
             if (
               pinned !== undefined &&
               mcpServerNames !== undefined &&
-              (pinned.backgroundCompaction !== asyncCompaction ||
+              (staleBearerReload ||
+                pinned.backgroundCompaction !== asyncCompaction ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
             ) {
-              // Only a fresh load drops the removed server's override or changes async compaction.
+              // Only a fresh load picks up a renewed bearer, drops the removed server's override
+              // or changes async compaction.
               // Like withLoadedThread, resume with the thread's saved model and cwd.
               yield* unsubscribeNativeThread(threadId);
               loadedConfig.delete(threadId);
