@@ -304,29 +304,37 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         }
         released = null;
       }
-      if (follow && scroller !== null) {
-        let node: Element | null = follow;
-        while (node !== null && node.parentElement !== parent) node = node.parentElement;
-        const before = node instanceof HTMLElement ? positions?.get(node) : undefined;
-        const after = node instanceof HTMLElement ? next.get(node) : undefined;
-        if (before && after && before.top !== after.top) {
+      if (follow && scroller !== null && positions !== null) {
+        let row: Element | null = follow;
+        while (row !== null && row.parentElement !== parent) row = row.parentElement;
+        const before = row instanceof HTMLElement ? positions.get(row) : undefined;
+        const after = row instanceof HTMLElement ? next.get(row) : undefined;
+        // Only a reorder that sorts the row ahead of rows it used to follow, such as a send.
+        // Rows inserted or removed around it (Show more, Show less) leave the scroll alone.
+        const passedAbove = (moved: HTMLElement) =>
+          oldOrder
+            .slice(0, oldOrder.indexOf(moved))
+            .some(
+              (other) => next.has(other) && nextOrder.indexOf(other) > nextOrder.indexOf(moved),
+            );
+        if (
+          row instanceof HTMLElement &&
+          before !== undefined &&
+          after !== undefined &&
+          after.top < before.top &&
+          passedAbove(row)
+        ) {
           // The list itself never animates, so its box gives row offsets in scroll content.
           const listTop =
             parent.getBoundingClientRect().top -
             scroller.getBoundingClientRect().top +
             scroller.scrollTop;
-          const inView = (top: number, height: number, viewTop: number) =>
-            listTop + top >= viewTop && listTop + top + height <= viewTop + scroller.clientHeight;
+          const top = listTop + after.top;
           // Follow only a row the user could see, so one they scrolled away from stays away.
-          if (
-            inView(before.top, before.height, scrollTop) &&
-            !inView(after.top, after.height, scroller.scrollTop)
-          ) {
-            scroller.scrollTop =
-              listTop + after.top < scroller.scrollTop
-                ? listTop + after.top
-                : listTop + after.top + after.height - scroller.clientHeight;
-          }
+          const wasInView =
+            listTop + before.top >= scrollTop &&
+            listTop + before.top + before.height <= scrollTop + scroller.clientHeight;
+          if (wasInView && top < scroller.scrollTop) scroller.scrollTop = top;
         }
       }
       positions = next;

@@ -33,4 +33,49 @@ describe("sidebar list motion", () => {
     expect(viewport.scrollTop).toBe(0);
     motion.dispose();
   });
+
+  // regression: #56171 following the open row must not jump when Show more or Show less resizes the list above it
+  it("follows the open row only when a reorder sorts it ahead", async () => {
+    await using screen = await render(null);
+    const viewport = document.createElement("div");
+    viewport.dataset.slot = "scroll-area-viewport";
+    viewport.style.cssText = "height: 200px; overflow: auto; overflow-anchor: none";
+    const list = document.createElement("ul");
+    list.style.cssText = "position: relative; margin: 0; padding: 0";
+    const rows = Array.from({ length: 20 }, () => {
+      const row = document.createElement("li");
+      row.style.height = "40px";
+      return row;
+    });
+    list.append(...rows);
+    viewport.append(list);
+    screen.container.append(viewport);
+    const open = rows[10]!;
+    const motion = createSidebarListMotion(list);
+    viewport.scrollTop = 400;
+    motion.update(false, open);
+
+    // Show more above pushes the open row down.
+    const shown = Array.from({ length: 10 }, () => {
+      const row = document.createElement("li");
+      row.style.height = "40px";
+      return row;
+    });
+    open.before(...shown);
+    motion.update(false, open);
+    expect(viewport.scrollTop).toBe(400);
+
+    // Show less above pulls it up past the viewport top.
+    for (const row of [...shown, ...rows.slice(2, 10)]) row.remove();
+    motion.update(false, open);
+    expect(viewport.scrollTop).toBe(280);
+
+    // A send sorts it to the top.
+    viewport.scrollTop = 80;
+    motion.update(false, open);
+    list.prepend(open);
+    motion.update(false, open);
+    expect(viewport.scrollTop).toBe(0);
+    motion.dispose();
+  });
 });
