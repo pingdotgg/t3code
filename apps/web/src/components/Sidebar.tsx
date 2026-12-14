@@ -251,6 +251,7 @@ import {
 } from "./Sidebar.snooze";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { useThreadRouteTargetTab } from "../hooks/useThreadRouteTargetTab";
 import {
   resolveSidebarRouteReveal,
   type SidebarRouteReveal,
@@ -1358,12 +1359,7 @@ export default function Sidebar({
   const excludeAgentCreated = inNoProjectTab && !showAgentStartedThreads;
   const viewedThread = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
   // Each tab returns to the page it showed last, so the open page is recorded under its tab.
-  const viewedThreadTab: ThreadListTab | null =
-    viewedThread == null || !projectsResolved
-      ? null
-      : noProjectTabKeys.has(`${viewedThread.environmentId}:${viewedThread.projectId}`)
-        ? "no-project"
-        : "projects";
+  const viewedThreadTab = useThreadRouteTargetTab(routeTarget);
   if (viewedThreadTab !== null && routeTarget !== null && routeRevealKey !== null) {
     rememberSidebarTabRoute(tabMemory, viewedThreadTab, routeTarget, routeRevealKey);
   }

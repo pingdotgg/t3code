@@ -37,7 +37,10 @@ type SwipeIndicatorState = {
 };
 
 function readMainContentBounds(): SwipeBounds {
-  const main = document.querySelector('[data-slot="sidebar-inset"]');
+  // A thread list tab's page stays mounted but hidden while the other tab shows.
+  const main = Array.from(document.querySelectorAll('[data-slot="sidebar-inset"]')).find(
+    (inset) => inset.getClientRects().length > 0,
+  );
   if (!main) return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
   const { left, top, width, height } = main.getBoundingClientRect();
   return { left, top, width, height };
