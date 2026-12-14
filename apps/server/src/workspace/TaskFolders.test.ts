@@ -1562,6 +1562,42 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
     ),
 );
 
+it.live("restores a worktree, never a link, for a repository the project stopped discovering", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, isLink } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      const web = yield* repository("shop/web");
+      state.workspaceRoot = shop;
+      const { taskFolder } = yield* create("feature");
+      assert.lengthOf(taskFolder.repositories, 2);
+      const apiWorktree = path.join(taskFolder.projectPath, "api");
+
+      // Storage cleanup removes the thread's folder; the record and branches stay.
+      yield* fileSystem.remove(taskFolder.root, { recursive: true });
+      for (const source of [api, web]) yield* run(source, "worktree", "prune");
+      yield* fileSystem.writeFileString(
+        path.join(shop, "t3.json"),
+        JSON.stringify({ ignoreRepositories: ["api"] }),
+      );
+
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      yield* taskFolders.restore({
+        taskFolder,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: (checkout) =>
+          run(checkout.repositoryPath, "worktree", "add", "-q", checkout.worktreePath, "feature"),
+      });
+
+      assert.isFalse(yield* isLink(apiWorktree));
+      assert.equal(yield* run(apiWorktree, "symbolic-ref", "--short", "HEAD"), "feature");
+      assert.equal(yield* run(api, "symbolic-ref", "--short", "HEAD"), "main");
+    }),
+  ),
+);
+
 it.live(
   "drops stale auto-discovered repositories on restore without weakening explicit tracking",
   () =>
@@ -1669,7 +1705,7 @@ it.live(
 
         // 6. A project root that cannot be scanned, or is gone, never wipes recorded entries.
         if (!(yield* HostProcess.isWindows)) {
-          yield* fileSystem.chmod(project, 0o111);
+          yield* fileSystem.chmod(project, 0o000);
           const keptOnScanError = yield* taskFolders
             .pruneStale(taskFolder.root)
             .pipe(Effect.ensuring(fileSystem.chmod(project, 0o755).pipe(Effect.ignore)));

@@ -1921,8 +1921,8 @@ const make = Effect.gen(function* () {
   });
 
   // Drops auto-discovered nested repositories whose source was deleted, or that discovery no
-  // longer finds (a gitignored dependency directory, `ignoreRepositories`) and whose checkout is
-  // no longer their worktree. Hand-tracked repositories and ones discovery still lists stay.
+  // longer finds (a gitignored dependency directory, `ignoreRepositories`) and whose checkout was
+  // replaced by a separate clone. A missing checkout of a live source is recreated, never linked.
   const pruneStaleRepositories = Effect.fn("TaskFolders.pruneStaleRepositories")(function* (
     taskFolder: TaskFolder,
   ) {
@@ -1949,19 +1949,30 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
     // A scan that failed says nothing about which repositories the project still has.
-    const discovered =
-      found === null ? null : new Set(found.map((folder) => path.resolve(folder.path)));
+    if (found === null) return taskFolder;
+    const discovered = new Set(found.map((folder) => path.resolve(folder.path)));
+    // Only a definite NotFound means gone: an access error may pass.
+    const isGone = (target: string) =>
+      fileSystem.stat(target).pipe(
+        Effect.as(false),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(true)),
+        Effect.orElseSucceed(() => false),
+      );
+    const isSeparateClone = (worktreePath: string) =>
+      fileSystem.stat(path.join(worktreePath, ".git", "HEAD")).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
     const dropped: Array<{
       readonly repository: TaskFolderRepository;
       readonly reason: "source-missing" | "undiscovered";
     }> = [];
     for (const repository of candidates) {
-      if (!(yield* isRepository(repository.repositoryPath))) {
+      if (yield* isGone(path.join(repository.repositoryPath, ".git"))) {
         dropped.push({ repository, reason: "source-missing" });
       } else if (
-        discovered !== null &&
         !discovered.has(path.resolve(repository.repositoryPath)) &&
-        (yield* linkedGitDir(repository)) === null
+        (yield* isSeparateClone(repository.worktreePath))
       ) {
         dropped.push({ repository, reason: "undiscovered" });
       }
