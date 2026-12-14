@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { UiSchema } from "effect/ui";
 import { HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
 import { Html } from "effect/ui/html";
@@ -96,7 +97,10 @@ export const ScheduledTaskEnvironmentSelect = Html.component({
                     "class",
                     "pointer-events-none size-3.5 shrink-0 text-muted-foreground",
                   ),
-                  select.itemText(h.div.class("min-w-0 truncate")).children(choice.label),
+                  select
+                    .itemText(h.div.class("min-w-0 truncate"))
+                    .attr("dir", textDirection(choice.label))
+                    .children(choice.label),
                 ),
             ),
           }),
