@@ -177,6 +177,7 @@ const REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {
   xhigh: "Extra High",
   max: "Max",
   ultra: "Ultra",
+  persistent: "Persistent",
 };
 
 const DEFAULT_SERVICE_TIER_ID = "default";
@@ -353,6 +354,7 @@ function parseCodexModelListResponse(
     name: model.displayName,
     isCustom: false,
     ...(model.isDefault ? { isDefault: true } : {}),
+    ...(model.inputModalities?.includes("audio") ? { supportsAudioInput: true } : {}),
     capabilities: mapCodexModelCapabilities(model),
   }));
 }
@@ -833,7 +835,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
 });
 
 // Old CLIs can exit before initialize reports the version needed for compatibility advice.
-const probeCodexCliVersion = Effect.fn("probeCodexCliVersion")(
+export const probeCodexCliVersion = Effect.fn("probeCodexCliVersion")(
   function* (input: {
     readonly binaryPath: string;
     readonly homePath?: string | undefined;

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - drives agent-device and the Hermes inspector; the probe types its own JSON.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- drives agent-device and the Hermes inspector; the probe types its own JSON.
 /**
  * One simulator, driven two ways: T3's `agent-device` CLI for real touches and system actions,
  * and the dev-only behavior probe (`apps/mobile/src/features/development/behavior-probe.ts`)
@@ -139,7 +139,8 @@ export function makeDevice(options: DeviceOptions) {
         Effect.flatMap(HttpClientResponse.schemaBodyJson(InspectorTargets)),
         Effect.provide(FetchHttpClient.layer),
         Effect.mapError(
-          () => new DeviceError({ message: `Metro at ${options.metro} did not answer.` }),
+          (cause) =>
+            new DeviceError({ message: `Metro at ${options.metro} did not answer.`, cause }),
         ),
       );
       // Pool simulators carry generated names; a run's own Metro then serves only its device.
