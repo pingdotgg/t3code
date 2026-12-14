@@ -411,7 +411,10 @@ export function deriveSidebar(
     hiddenSettledCount: Math.max(0, partition.settled.length - firstSettled.length) + olderHidden,
     settledCount: partition.settled.length + olderHidden,
     olderLoading: older.some((env) => env.loading),
-    olderFailed: older.some((env) => env.failed),
+    // A failed page blocks Show more only while it leaves the shelf short; other environments'
+    // loaded rows still reveal, as apps/web.
+    olderFailed:
+      older.some((env) => env.failed) && listedSettledAll.length < model.settledVisibleCount,
     olderToLoad,
     orderedProjects,
     scopedProjects: props.projects.filter(
