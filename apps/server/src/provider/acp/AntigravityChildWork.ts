@@ -2016,6 +2016,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
       for (const childId of childIds) {
         const swarmMember = swarmMembers.get(childId);
         if (swarmMember !== undefined && (swarmMember.killed || swarmMember.stopped)) continue;
+        if (swarmMember !== undefined && !swarmMember.parked && !swarmMember.working) continue;
         const matched = swarmMember?.parked === true ? parked : atWork;
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
@@ -2135,6 +2136,7 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
       const swarmMember = swarmMembers.get(childId);
       if (swarmMember?.killed || swarmMember?.stopped) continue;
+      if (swarmMember !== undefined && !swarmMember.parked && !swarmMember.working) continue;
       const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
       if (childInbox === undefined) continue;
       // Board posts are not completion notices. The roster decides for swarm workers.
