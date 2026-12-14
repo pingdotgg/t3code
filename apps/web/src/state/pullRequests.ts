@@ -677,7 +677,7 @@ export function deriveSavedPullRequestSummaries(
 
 const savedPullRequestSummariesAtom = Atom.make((get) =>
   deriveSavedPullRequestSummaries(
-    get(environmentThreadShells.quietThreadShellsAtom),
+    get(environmentThreadShells.threadShellsAtom),
     Option.getOrNull(get.self<SavedPullRequestSummariesState>()),
   ),
 );
