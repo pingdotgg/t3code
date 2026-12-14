@@ -823,7 +823,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         yield* Fiber.interrupt(reading);
         return Result.fail(opened.failure);
       }
-      const descriptor = yield* Fiber.join(reading);
+      const descriptorResult = yield* Fiber.join(reading).pipe(Effect.result);
+      if (Result.isFailure(descriptorResult)) {
+        return Result.fail(descriptorResult.failure);
+      }
+      const descriptor = descriptorResult.success;
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
         staleRelayDescriptor = true;
         return Result.fail(
@@ -972,7 +976,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
             removeRejectedToken(input.expectedEnvironmentId, input.accessToken),
           );
         } else if (recoverableStaleToken) {
-          yield* directDpopToken(input.directConnection, input.accessToken).pipe(Effect.ignore);
+          const renewal = yield* directDpopToken(input.directConnection, input.accessToken).pipe(
+            Effect.result,
+          );
+          if (Result.isFailure(renewal) && renewal.failure._tag === "ConnectionBlockedError") {
+            return yield* renewal.failure;
+          }
         }
         // A stale/expired cached token should trigger an automatic retry with a fresh token
         // rather than blocking the supervisor on a permanent authentication error.
