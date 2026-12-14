@@ -340,7 +340,7 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  it.effect("auto-updates eligible providers once per release when idle", () => {
+  it.effect("auto-updates eligible providers when idle and leaves a failed update alone", () => {
     const installed: string[] = [];
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -371,7 +371,7 @@ describe("providerMaintenanceRunner", () => {
         },
       ]);
       const runner = yield* makeTestRunner(registry);
-      const sweep = ProviderAutoUpdate.sweep(new Map()).pipe(
+      const sweep = ProviderAutoUpdate.sweep().pipe(
         Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
         Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
       );

@@ -7,9 +7,7 @@ import * as Settings from "../serverSettings.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
-export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
-  attempted: Map<string, string>,
-) {
+export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* () {
   const settings = yield* Settings.ServerSettingsService;
   const isEligible = Effect.gen(function* () {
     const current = yield* settings.getSettings;
@@ -22,38 +20,31 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   if (!(yield* isEligible)) return;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const runner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
-  for (const { driver: provider, instanceId, ...next } of yield* registry.refresh()) {
-    const latest = next.versionAdvisory?.latestVersion;
-    const compatibility = next.compatibilityAdvisory?.latestVersionStatus;
+  for (const { instanceId } of yield* registry.refresh()) {
+    // Re-read: an update's result lands on every instance sharing its installation.
+    const next = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
+    const compatibility = next?.compatibilityAdvisory?.latestVersionStatus;
     if (
-      !next.enabled ||
+      !next?.enabled ||
       next.versionAdvisory?.status !== "behind_latest" ||
       !next.versionAdvisory.canUpdate ||
-      !latest ||
+      // An attempt that did not land stays on the card until a manual retry or a restart.
+      next.updateState?.status === "failed" ||
+      next.updateState?.status === "unchanged" ||
       compatibility === "broken" ||
       compatibility === "unsupported"
     )
       continue;
-    const capabilities = yield* registry.getProviderMaintenanceCapabilitiesForInstance(
-      instanceId,
-      provider,
-    );
-    // Keyed by installation, so instances sharing a binary update once per release.
-    const key = ProviderMaintenanceRunner.installationTargetKey(provider, capabilities);
-    if (!key || attempted.get(key) === latest) continue;
     if (!(yield* isEligible)) return;
-    attempted.set(key, latest);
-    yield* runner.updateProvider({ provider, instanceId }).pipe(Effect.ignore);
+    yield* runner.updateProvider({ provider: next.driver, instanceId }).pipe(Effect.ignore);
   }
 });
 
 export const layer = Layer.effectDiscard(
-  Effect.suspend(() => {
-    const attempted = new Map<string, string>();
-    return Effect.sleep("30 minutes").pipe(
-      Effect.andThen(sweep(attempted)),
-      Effect.catchCause((cause) => Effect.logWarning("Provider auto-update failed", { cause })),
-      Effect.forever,
-    );
-  }).pipe(forkParked),
+  Effect.sleep("30 minutes").pipe(
+    Effect.andThen(sweep()),
+    Effect.catchCause((cause) => Effect.logWarning("Provider auto-update failed", { cause })),
+    Effect.forever,
+    forkParked,
+  ),
 );
