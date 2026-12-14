@@ -999,7 +999,11 @@ export const layer: Layer.Layer<
                   )
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
-                  const model = input.analyticsContext?.modelSelection.model;
+                  // Codex can reroute a turn to another model; its limit is the one reached.
+                  const model =
+                    (yield* storedProviderTurn(input.threadId, input.event.providerTurnId).pipe(
+                      Effect.orElseSucceed(() => undefined),
+                    ))?.model ?? input.analyticsContext?.modelSelection.model;
                   if (model !== undefined) {
                     // The stored failure includes the reset recovered from the hub, if any.
                     const item = storedEvents.findLast(
@@ -1107,7 +1111,7 @@ export const layer: Layer.Layer<
                     const instance = yield* instances.getInstance(input.providerInstanceId);
                     cooldowns.clear(
                       input.providerInstanceId,
-                      input.analyticsContext.modelSelection.model,
+                      providerTurn.model ?? input.analyticsContext.modelSelection.model,
                       yield* instance?.snapshot.getSnapshot ?? Effect.undefined,
                     );
                   }

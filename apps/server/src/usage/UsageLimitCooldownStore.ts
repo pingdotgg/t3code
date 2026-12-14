@@ -112,14 +112,11 @@ export const layer = Layer.sync(UsageLimitCooldownStore, () => {
       const id = key(provider.instanceId, slug);
       const limit = activeLimit(id, provider, now);
       let until = limit ? Math.max(limit.confirmedUntil, limit.estimatedUntil) : 0;
-      const windows = exhaustedUsageWindows(provider, now, slug);
-      for (const window of windows) {
+      const checkedAt = Date.parse(provider.usageLimits?.checkedAt ?? "");
+      for (const window of exhaustedUsageWindows(provider, now, slug)) {
         const reset = Date.parse(window.resetsAt ?? "");
-        if (Number.isFinite(reset)) until = Math.max(until, reset);
-      }
-      // A stale snapshot without a reset must not block delegation indefinitely.
-      if (!until && windows.length > 0 && provider.usageLimits) {
-        until = Date.parse(provider.usageLimits.checkedAt) + unknownResetMs;
+        // A stale snapshot without a reset must not block delegation indefinitely.
+        until = Math.max(until, Number.isFinite(reset) ? reset : checkedAt + unknownResetMs);
       }
       return until > now ? DateTime.formatIso(DateTime.makeUnsafe(until)) : undefined;
     },
