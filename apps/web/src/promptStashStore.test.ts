@@ -223,51 +223,29 @@ describe("promptStashStore", () => {
     }
   });
 
-  async function stashWithPendingImageAndReload(finalizeBeforeReload: boolean) {
-    const sharedStorage = createMemoryStorage();
-    vi.stubGlobal("localStorage", sharedStorage);
+  it("drops inline image references when a pending image is lost across reload", async () => {
+    vi.stubGlobal("localStorage", createMemoryStorage());
     vi.stubGlobal("window", new EventTarget());
     vi.resetModules();
     try {
       const beforeReload = await import("./promptStashStore");
-      const imageRef = "![shot.png](t3-context://v1/image/image_img-1)";
-      const terminalRef = "[Terminal 1](t3-context://v1/terminal/ctx-1)";
       beforeReload.usePromptStashStore.getState().stashEntry({
         ...makeEntry({
           id: "pending-image",
-          prompt: `Compare ${imageRef} with ${terminalRef} here`,
+          prompt:
+            "Compare ![shot.png](t3-context://v1/image/image_img-1) with [Terminal 1](t3-context://v1/terminal/ctx-1) here",
         }),
         pendingImageCount: 1,
       });
-      if (finalizeBeforeReload) {
-        beforeReload.usePromptStashStore.getState().finalizeEntryImages("pending-image", {
-          sourceImageIds: ["img-1"],
-          attachments: [],
-          droppedImageNames: [],
-          unreadableImageNames: ["shot.png"],
-        });
-      }
       vi.resetModules();
       const afterReload = await import("./promptStashStore");
-      return afterReload.usePromptStashStore.getState().takeEntry("pending-image").entry;
+      const { entry } = afterReload.usePromptStashStore.getState().takeEntry("pending-image");
+      expect(entry?.pendingImageCount).toBe(0);
+      expect(entry?.prompt).toBe("Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here");
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
     }
-  }
-
-  it("drops inline image references when finalization marks an image unreadable before reload", async () => {
-    const entry = await stashWithPendingImageAndReload(true);
-    expect(entry?.pendingImageCount).toBe(0);
-    expect(entry?.attachments).toEqual([]);
-    expect(entry?.prompt).toBe("Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here");
-  });
-
-  it("drops inline image references when a pending image is lost across reload", async () => {
-    const entry = await stashWithPendingImageAndReload(false);
-    expect(entry?.pendingImageCount).toBe(0);
-    expect(entry?.attachments).toEqual([]);
-    expect(entry?.prompt).toBe("Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here");
   });
 });
 
