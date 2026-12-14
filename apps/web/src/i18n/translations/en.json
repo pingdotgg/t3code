@@ -19761,6 +19761,17 @@
     " login."
   ],
   "5b477f9fe68cfe61": ["Saved for ", ["hosts"], "."],
+  "825be2ac12c0207a": ["These credentials are saved on ", ["environment"], "."],
+  "386b078b44bca100": [
+    "No token saved on ",
+    ["environment"],
+    "; its server uses ",
+    ["envVar"],
+    " or the ",
+    ["cliName"],
+    " login."
+  ],
+  "6c12942d0279a08f": ["Saved on ", ["environment"], " for ", ["hosts"], "."],
   "915b8067988c0cf0": [
     "A token saved here is used before",
     " ",

@@ -470,6 +470,8 @@ export function SourceControlSettingsPanel() {
         <span dir={textDirection(environment.label)}>{environment.label}</span>
       </>
     ) : null;
+  // Each expanded form repeats the name: the heading scrolls away before its Save and Remove.
+  const environmentLabel = aggregate ? environment?.label : undefined;
   const discovery = useEnvironmentQuery(
     environmentId === null
       ? null
@@ -535,6 +537,7 @@ export function SourceControlSettingsPanel() {
               environmentId={environmentId}
               definition={definition}
               credentials={credentials}
+              environmentLabel={environmentLabel}
               onSaved={handleScan}
             />
             {item.status === "available" ? (
@@ -544,6 +547,7 @@ export function SourceControlSettingsPanel() {
                 definition={definition}
                 credentials={credentials}
                 auth={item.auth}
+                environmentLabel={environmentLabel}
                 onSaved={handleScan}
               />
             ) : null}
@@ -557,6 +561,7 @@ export function SourceControlSettingsPanel() {
           key={environmentId}
           environmentId={environmentId}
           definition={{ ...definition, settings: definition.settings }}
+          environmentLabel={environmentLabel}
           onSaved={handleScan}
         />
       </SettingsSearchTarget>

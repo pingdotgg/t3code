@@ -19875,6 +19875,17 @@
     "-inloggningen."
   ],
   "5b477f9fe68cfe61": ["Sparad för ", ["hosts"], "."],
+  "825be2ac12c0207a": ["De här uppgifterna sparas på ", ["environment"], "."],
+  "386b078b44bca100": [
+    "Ingen token sparad på ",
+    ["environment"],
+    "; dess server använder ",
+    ["envVar"],
+    " eller ",
+    ["cliName"],
+    "-inloggningen."
+  ],
+  "6c12942d0279a08f": ["Sparad på ", ["environment"], " för ", ["hosts"], "."],
   "915b8067988c0cf0": [
     "En token som sparas här används före",
     " ",

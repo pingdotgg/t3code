@@ -419,6 +419,13 @@ function useDetailEnvironment(environmentId: EnvironmentId) {
   return { environment, canWrite };
 }
 
+/** ` · <environment>` while several are connected, so a credential form names where it saves. */
+function useDestinationSuffix(environmentId: EnvironmentId) {
+  const targets = useAtomValue(settingsTargetsAtom);
+  const target = targets.find((entry) => entry.environmentId === environmentId);
+  return targets.length > 1 && target ? ` · ${target.label}` : "";
+}
+
 function Unavailable() {
   const m = useMessages();
   return <Note>{m(msg("Connect this environment to change its settings."))}</Note>;
@@ -639,6 +646,7 @@ function SourceControlTokenForm(props: {
   const m = useMessages();
   const { definition, credentials } = props;
   const { environmentId } = props.environment;
+  const destination = useDestinationSuffix(environmentId);
   // Translates the GitHub definition's English `tokenAccess`, as apps/mobile does.
   const tokenAccess =
     definition.kind === "github"
@@ -686,7 +694,7 @@ function SourceControlTokenForm(props: {
   const locked = props.disabled || saving;
   return (
     <>
-      <GroupedSection title={props.title}>
+      <GroupedSection title={`${props.title}${destination}`}>
         <TextBlock
           lines={[
             m(
@@ -702,6 +710,7 @@ function SourceControlTokenForm(props: {
         />
         <SecretRow
           title={m(msg`${{ provider: definition.label }} token`)}
+          promptTitle={`${m(msg`${{ provider: definition.label }} token`)}${destination}`}
           {...(saved ? { subtitle: m(msg("Saved. Enter a new token to replace it")) } : {})}
           placeholder={m(msg({ context: "access token field" })`Token`)}
           confirmText={m(msg("Save"))}
@@ -750,6 +759,7 @@ function SourceControlHostFieldsForm(props: {
   const m = useMessages();
   const { definition } = props;
   const { environmentId } = props.environment;
+  const destination = useDestinationSuffix(environmentId);
   const saved: Readonly<Record<string, unknown>> =
     props.environment.serverConfig.settings.sourceControlHosts[definition.kind] ?? {};
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
@@ -782,12 +792,13 @@ function SourceControlHostFieldsForm(props: {
   const locked = props.disabled || saving;
   return (
     <>
-      <GroupedSection title={m(msg("Credentials"))}>
+      <GroupedSection title={`${m(msg("Credentials"))}${destination}`}>
         {fields.map((field) =>
           field.secret ? (
             <SecretRow
               key={field.key}
               title={field.label}
+              promptTitle={`${field.label}${destination}`}
               {...(drafts[field.key]
                 ? { subtitle: m(msg("Entered. Save to keep it")) }
                 : isSet(field.key)

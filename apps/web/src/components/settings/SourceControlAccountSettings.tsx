@@ -4,6 +4,7 @@ import { useState } from "react";
 import { T, useGT, Var } from "gt-react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { textDirection } from "../../textDirection";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -61,12 +62,15 @@ export function SourceControlAccountSettings({
   definition,
   credentials,
   auth,
+  environmentLabel,
   onSaved,
 }: {
   readonly environmentId: EnvironmentId;
   readonly definition: SourceControlDefinition;
   readonly credentials: SourceControlHostCredentials;
   readonly auth: SourceControlProviderAuth;
+  /** Set when several environments are in view, so the host rows name the one they change. */
+  readonly environmentLabel: string | undefined;
   readonly onSaved: () => void;
 }) {
   const gt = useGT();
@@ -147,7 +151,15 @@ export function SourceControlAccountSettings({
           <div key={group.host} className="grid gap-2">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 space-y-0.5">
-                <span className="text-xs font-medium text-foreground">{group.host}</span>
+                <span className="text-xs font-medium text-foreground">
+                  {group.host}
+                  {environmentLabel === undefined ? null : (
+                    <>
+                      {" · "}
+                      <span dir={textDirection(environmentLabel)}>{environmentLabel}</span>
+                    </>
+                  )}
+                </span>
                 {group.selectable.length === 1 && group.selectable[0] !== undefined ? (
                   <p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
                     <span>

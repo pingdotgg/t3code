@@ -19978,6 +19978,17 @@
     "."
   ],
   "5b477f9fe68cfe61": ["Guardado para ", ["hosts"], "."],
+  "825be2ac12c0207a": ["Estas credenciales se guardan en ", ["environment"], "."],
+  "386b078b44bca100": [
+    "No hay token guardado en ",
+    ["environment"],
+    "; su servidor usa ",
+    ["envVar"],
+    " o el inicio de sesión de ",
+    ["cliName"],
+    "."
+  ],
+  "6c12942d0279a08f": ["Guardado en ", ["environment"], " para ", ["hosts"], "."],
   "915b8067988c0cf0": [
     "Un token guardado aquí se usa antes que",
     " ",

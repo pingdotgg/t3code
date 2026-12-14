@@ -18663,6 +18663,16 @@
   "eca00c837b4b287f": [["host"], " token"],
   "e35363e1e444e3b5": ["未保存 token；服务器使用 ", ["envVar"], " 或 ", ["cliName"], " 登录。"],
   "5b477f9fe68cfe61": ["已为 ", ["hosts"], " 保存。"],
+  "825be2ac12c0207a": ["这些凭据保存在 ", ["environment"], " 上。"],
+  "386b078b44bca100": [
+    ["environment"],
+    " 上未保存 token；其服务器使用 ",
+    ["envVar"],
+    " 或 ",
+    ["cliName"],
+    " 登录。"
+  ],
+  "6c12942d0279a08f": ["已在 ", ["environment"], " 上为 ", ["hosts"], " 保存。"],
   "915b8067988c0cf0": [
     "此处保存的 token 优先于",
     " ",

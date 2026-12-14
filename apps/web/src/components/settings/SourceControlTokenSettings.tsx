@@ -28,11 +28,14 @@ export function SourceControlTokenSettings({
   environmentId,
   definition,
   credentials,
+  environmentLabel,
   onSaved,
 }: {
   readonly environmentId: EnvironmentId;
   readonly definition: SourceControlDefinition;
   readonly credentials: SourceControlHostCredentials;
+  /** Set when several environments are in view, so the form names the one it saves to. */
+  readonly environmentLabel: string | undefined;
   readonly onSaved: () => void;
 }) {
   const gt = useGT();
@@ -155,9 +158,13 @@ export function SourceControlTokenSettings({
         </div>
         <div className="flex items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">
-            {savedHosts.length === 0
-              ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
-              : gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`}
+            {environmentLabel === undefined
+              ? savedHosts.length === 0
+                ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
+                : gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`
+              : savedHosts.length === 0
+                ? gt`No token saved on ${{ environment: environmentLabel }}; its server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
+                : gt`Saved on ${{ environment: environmentLabel }} for ${{ hosts: savedHosts.join(", ") }}.`}
           </p>
           <div className="flex shrink-0 gap-2">
             {isSaved ? (

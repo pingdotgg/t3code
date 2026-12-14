@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { SourceControlDefinition } from "@t3tools/client-runtime/source-control-clients";
 import * as Equal from "effect/Equal";
-import { T } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -13,14 +13,18 @@ import { ProviderSettingsForm } from "./ProviderSettingsForm";
 export function SourceControlHostSettings({
   environmentId,
   definition,
+  environmentLabel,
   onSaved,
 }: {
   readonly environmentId: EnvironmentId;
   readonly definition: SourceControlDefinition & {
     readonly settings: NonNullable<SourceControlDefinition["settings"]>;
   };
+  /** Set when several environments are in view, so the form names the one it saves to. */
+  readonly environmentLabel: string | undefined;
   readonly onSaved: () => void;
 }) {
+  const gt = useGT();
   const saved = useEnvironmentSettings(
     environmentId,
     (settings) => settings.sourceControlHosts[definition.kind],
@@ -45,6 +49,11 @@ export function SourceControlHostSettings({
   return (
     // Locked while saving, so an edit made mid-request is not overwritten by the saved value.
     <fieldset disabled={saving} className="contents">
+      {environmentLabel === undefined ? null : (
+        <p className="pb-2 text-xs text-muted-foreground">
+          {gt`These credentials are saved on ${{ environment: environmentLabel }}.`}
+        </p>
+      )}
       <ProviderSettingsForm
         definition={formDefinition}
         value={saved ?? {}}
