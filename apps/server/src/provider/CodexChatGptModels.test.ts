@@ -1,7 +1,12 @@
 import { assert, it } from "@effect/vitest";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { chatGptCodexCatalog, chatGptModelsFromCatalog } from "./CodexChatGptModels.ts";
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import {
+  chatGptCatalogSetupError,
+  chatGptCodexCatalog,
+  chatGptModelsFromCatalog,
+} from "./CodexChatGptModels.ts";
 
 it.effect(
   "uses each selected profile's token and the server's visible catalog order and names",
@@ -115,5 +120,43 @@ it.effect("does not present a cached catalog as account entitlements when discov
       ),
     );
     assert.strictEqual(error._tag, "ChatGptCatalogError");
+  }),
+);
+
+it.effect.each([
+  { name: "a ChatGPT outage", status: 503, retryable: true },
+  { name: "rate limiting", status: 429, retryable: true },
+  { name: "a request that timed out", status: 408, retryable: true },
+  { name: "a lost connection", status: undefined, retryable: true },
+  { name: "a request ChatGPT rejects", status: 400, retryable: false },
+  { name: "a catalog this version cannot read", status: 200, retryable: false },
+])("keeps why the catalog failed and retries after $name: $retryable", ({ status, retryable }) =>
+  Effect.gen(function* () {
+    const http = HttpClient.make((request) =>
+      status === undefined
+        ? Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({
+                request,
+                cause: new Error("socket hang up"),
+              }),
+            }),
+          )
+        : Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(JSON.stringify({ models: "unreadable" }), { status }),
+            ),
+          ),
+    );
+    const cause = yield* Effect.flip(
+      chatGptCodexCatalog("account-a", "0.172.0").pipe(
+        Effect.provideService(HttpClient.HttpClient, http),
+      ),
+    );
+    const error = chatGptCatalogSetupError(ProviderInstanceId.make("codex"), cause);
+    assert.strictEqual(error.operation, "models");
+    assert.strictEqual(error.retryable, retryable);
+    assert.strictEqual(error.cause, cause);
   }),
 );

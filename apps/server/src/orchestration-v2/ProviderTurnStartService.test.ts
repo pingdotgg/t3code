@@ -5714,6 +5714,35 @@ effectIt.effect.each(["owned", "restored", "pinned"] as const)(
     }),
 );
 
+const routeThroughAuto = (
+  harness: ReturnType<typeof makeLocalCommandHarness>,
+  driver: ProviderDriverKind,
+  workClass: "interactive" | "scheduled",
+) => {
+  const projection = harness.projection();
+  const run = projection.runs.at(-1)!;
+  const decision = {
+    version: 1 as const,
+    driver,
+    selection: run.modelSelection,
+    entitlement: null,
+    workClass,
+    decidedAt: "2026-11-01T00:00:00Z",
+    reason: "only_available" as const,
+    alternative: null,
+    observedAt: null,
+    resetsAt: null,
+    inventory: "unknown" as const,
+  };
+  harness.setProjection({
+    ...projection,
+    runs: projection.runs.map((current) =>
+      current.id === run.id ? { ...current, autoRoute: decision } : current,
+    ),
+  });
+  return decision;
+};
+
 effectIt.effect.each([
   { step: "open", known: true, tag: "CursorModelUnavailableError" },
   { step: "load", known: true, tag: "CursorModelUnavailableError" },
@@ -5734,27 +5763,7 @@ effectIt.effect.each([
         retryAuto,
         ...(row.step === "open" ? { openFailure: local } : { ensureThreadFailure: local }),
       });
-      const projection = harness.projection();
-      const run = projection.runs.at(-1)!;
-      const decision = {
-        version: 1 as const,
-        driver: ProviderDriverKind.make("codex"),
-        selection: run.modelSelection,
-        entitlement: null,
-        workClass: "interactive" as const,
-        decidedAt: "2026-11-01T00:00:00Z",
-        reason: "only_available" as const,
-        alternative: null,
-        observedAt: null,
-        resetsAt: null,
-        inventory: "unknown" as const,
-      };
-      harness.setProjection({
-        ...projection,
-        runs: projection.runs.map((current) =>
-          current.id === run.id ? { ...current, autoRoute: decision } : current,
-        ),
-      });
+      const decision = routeThroughAuto(harness, ProviderDriverKind.make("codex"), "interactive");
       yield* harness.start;
       expect(retryAuto).toHaveBeenCalledTimes(row.known ? 1 : 0);
       expect(harness.projection().runs.at(-1)?.autoRouteRefusals).toEqual(
@@ -5805,27 +5814,8 @@ effectIt.effect.each([
           },
         }),
       });
-      const projection = harness.projection();
-      const run = projection.runs.at(-1)!;
-      const decision = {
-        version: 1 as const,
-        driver,
-        selection: run.modelSelection,
-        entitlement: null,
-        workClass: "scheduled" as const,
-        decidedAt: "2026-11-01T00:00:00Z",
-        reason: "only_available" as const,
-        alternative: null,
-        observedAt: null,
-        resetsAt: null,
-        inventory: "unknown" as const,
-      };
-      harness.setProjection({
-        ...projection,
-        runs: projection.runs.map((current) =>
-          current.id === run.id ? { ...current, autoRoute: decision } : current,
-        ),
-      });
+      routeThroughAuto(harness, driver, "scheduled");
+      const run = harness.projection().runs.at(-1)!;
       yield* harness.start;
       expect(retryAuto).toHaveBeenCalledTimes(1);
       expect(harness.recordedSilentRefusals).toMatchObject([
@@ -5839,19 +5829,34 @@ effectIt.effect.each([
     }),
 );
 
-effectIt.effect("leaves the run starting when a session-open failure will be retried", () =>
-  Effect.gen(function* () {
-    const harness = makeLocalCommandHarness({
-      text: "Continue",
-      openFailure: new Error("provider session rejected"),
-    });
+const catalogNotLoaded = new ProviderSetupError({
+  instanceId: ProviderInstanceId.make("codex-personal"),
+  operation: "models",
+  detail: "Could not load your ChatGPT models. Check your connection and retry.",
+  retryable: true,
+});
 
-    const error = yield* harness.startWithRetry.pipe(Effect.flip);
+effectIt.effect.each([
+  { name: "an unknown failure", openFailure: new Error("provider session rejected"), auto: false },
+  { name: "a ChatGPT model list that did not load", openFailure: catalogNotLoaded, auto: false },
+  { name: "a ChatGPT model list that did not load", openFailure: catalogNotLoaded, auto: true },
+])(
+  "leaves the run starting when $name at session open will be retried (Auto with no other route: $auto)",
+  ({ openFailure, auto }) =>
+    Effect.gen(function* () {
+      const retryAuto = vi.fn(() =>
+        Effect.fail(new QuotaRouteUnavailable({ message: "No alternative" })),
+      );
+      const harness = makeLocalCommandHarness({ text: "Continue", openFailure, retryAuto });
+      if (auto) routeThroughAuto(harness, ProviderDriverKind.make("codex"), "interactive");
 
-    expect(error._tag).toBe("ProviderTurnStartError");
-    expect(harness.writeIfRunCurrent).not.toHaveBeenCalled();
-    expect(harness.projection().runs.at(-1)?.status).toBe("starting");
-  }),
+      const error = yield* harness.startWithRetry.pipe(Effect.flip);
+
+      expect(error._tag).toBe("ProviderTurnStartError");
+      expect(retryAuto).toHaveBeenCalledTimes(auto ? 1 : 0);
+      expect(harness.writeIfRunCurrent).not.toHaveBeenCalled();
+      expect(harness.projection().runs.at(-1)?.status).toBe("starting");
+    }),
 );
 
 effectIt.effect(
@@ -6415,30 +6420,36 @@ effectIt.effect("fails rather than starts a fresh thread when a resume outcome i
   }),
 );
 
-effectIt.effect("fails the run without a retry when the provider needs sign-in", () =>
+effectIt.effect.each([
+  {
+    name: "the provider needs sign-in",
+    openFailure: new ProviderAdapter.ProviderAdapterOpenSessionError({
+      driver: ProviderDriverKind.make("antigravity"),
+      providerSessionId: ProviderSessionId.make("new-provider-session"),
+      requiresSignIn: true,
+    }),
+    message: "Failed to open antigravity provider session new-provider-session.",
+  },
+  {
+    name: "provider setup refuses the session",
+    openFailure: new ProviderSetupError({
+      instanceId: ProviderInstanceId.make("codex"),
+      operation: "models",
+      detail: "Could not load your ChatGPT models. Check your connection and retry.",
+      retryable: false,
+    }),
+    message: "Could not load your ChatGPT models. Check your connection and retry.",
+  },
+])("fails the run without a retry when $name", ({ openFailure, message }) =>
   Effect.gen(function* () {
-    const harness = makeLocalCommandHarness({
-      text: "Continue",
-      openFailure: new ProviderAdapter.ProviderAdapterOpenSessionError({
-        driver: ProviderDriverKind.make("antigravity"),
-        providerSessionId: ProviderSessionId.make("new-provider-session"),
-        requiresSignIn: true,
-      }),
-    });
+    const harness = makeLocalCommandHarness({ text: "Continue", openFailure });
 
     yield* harness.startWithRetry;
 
     expect(harness.open).toHaveBeenCalledOnce();
     expect(harness.projection().runs.at(-1)?.status).toBe("failed");
     expect(harness.projection().turnItems).toMatchObject([
-      {
-        type: "error",
-        status: "failed",
-        failure: {
-          class: "provider_error",
-          message: "Failed to open antigravity provider session new-provider-session.",
-        },
-      },
+      { type: "error", status: "failed", failure: { class: "provider_error", message } },
     ]);
   }),
 );

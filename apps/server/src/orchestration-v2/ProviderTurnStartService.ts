@@ -497,6 +497,12 @@ const isClaudeSettingsTimeout = (cause: object) =>
   Predicate.hasProperty(cause, "kind") &&
   cause.kind === "timeout";
 
+// A setup step that failed on the way to its service, such as a lost connection, says so.
+const isRetryableSetupError = (cause: object) =>
+  Predicate.isTagged(cause, "ProviderSetupError") &&
+  Predicate.hasProperty(cause, "retryable") &&
+  cause.retryable === true;
+
 /** A sign-in, an account the provider turns away (HTTP 401 or 403), or a setup refusal: no retry fixes it. */
 const refusedUntilChanged = (error: unknown): boolean =>
   causedBy(
@@ -506,7 +512,8 @@ const refusedUntilChanged = (error: unknown): boolean =>
         (cause.requiresSignIn === true ||
           cause.failure?.code === AUTH_REFRESH_FAILED_FAILURE_CODE)) ||
       (SETUP_REFUSAL_TAGS.some((tag) => Predicate.isTagged(cause, tag)) &&
-        !isClaudeSettingsTimeout(cause)) ||
+        !isClaudeSettingsTimeout(cause) &&
+        !isRetryableSetupError(cause)) ||
       (Predicate.hasProperty(cause, "status") && (cause.status === 401 || cause.status === 403)),
   );
 
@@ -3124,20 +3131,28 @@ export const layer: Layer.Layer<
           }
           const refusal = yield* recoverSetupRefusal(failure);
           if (refusal === "replaced") return { _tag: "stop" as const };
-          if (refusal === "unproven" && failure._tag !== "ProviderStartStepTimeoutError") {
-            if (
-              yield* tryFailoverOnUsageLimit({
-                signal: "provider-session-open-failure",
-                title: "Provider session failed to open",
-                error: failure,
-                detachPreviousSession: false,
-              })
-            ) {
-              return { _tag: "retry_failover" as const };
-            }
-            if (failoverState.initialUsageLimitFailure === undefined && retriesLater(failure)) {
-              return yield* failure;
-            }
+          const unproven =
+            refusal === "unproven" && failure._tag !== "ProviderStartStepTimeoutError";
+          if (
+            unproven &&
+            (yield* tryFailoverOnUsageLimit({
+              signal: "provider-session-open-failure",
+              title: "Provider session failed to open",
+              error: failure,
+              detachPreviousSession: false,
+            }))
+          ) {
+            return { _tag: "retry_failover" as const };
+          }
+          // Auto had no other route, but a setup step that passes can still open this one.
+          const passes =
+            unproven || (refusal === "refused" && causedBy(failure, isRetryableSetupError));
+          if (
+            passes &&
+            failoverState.initialUsageLimitFailure === undefined &&
+            retriesLater(failure)
+          ) {
+            return yield* failure;
           }
           yield* settleWithInitialUsageLimitOr(
             {

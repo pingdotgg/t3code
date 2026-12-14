@@ -48,6 +48,21 @@ const isRefusedToken = (error: unknown) =>
   isCatalogError(error) && (error.status === 401 || error.status === 403);
 
 /**
+ * A catalog that did not load. A lost connection, a timeout, rate limiting or a ChatGPT outage
+ * passes, so only another HTTP refusal or a catalog this version cannot decode stops the session.
+ */
+export const chatGptCatalogSetupError = (instanceId: ProviderInstanceId, cause: unknown) =>
+  new ProviderSetupError({
+    instanceId,
+    operation: "models",
+    detail: "Could not load your ChatGPT models. Check your connection and retry.",
+    retryable: isCatalogError(cause)
+      ? cause.status === 408 || cause.status === 429 || cause.status >= 500
+      : !Schema.isSchemaError(cause),
+    cause,
+  });
+
+/**
  * Runs `load` with the connection's token. ChatGPT can revoke a session before its token
  * expires, so a refused token gets one forced renewal and one retry before it means sign in again.
  * The auth saves that outcome with the sign-in until one of its tokens works again.
