@@ -214,32 +214,46 @@ describe("global voice input", () => {
     await session.controller.stop();
   });
 
-  it("can stop while disabled but only records again after re-enabling dictation", async () => {
-    let enabled = true;
-    const { session, recorder, prepare } = createSession({ canStart: () => enabled });
-    prepare.mockResolvedValueOnce({
-      locale: "en-US",
-      transcribe: async () => {
-        throw new Error("Transcription failed");
-      },
-    });
-    const target = createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 });
-    await session.start(target);
-    enabled = false;
-    await session.controller.stop();
-    expect(recorder.stop).toHaveBeenCalledOnce();
-    expect(session.getSnapshot().state.phase).toBe("error");
+  it.each([false, true])(
+    "can stop while disabled but only records again after re-enabling dictation (raw audio %s)",
+    async (rawAudio) => {
+      let enabled = true;
+      const { session, recorder, prepare } = createSession({ canStart: () => enabled });
+      prepare.mockResolvedValueOnce({
+        locale: "en-US",
+        transcribe: async () => {
+          throw new Error("Transcription failed");
+        },
+      });
+      const target = {
+        ...createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }),
+        recordingHandler: rawAudio
+          ? async () => {
+              throw new Error("Recording failed");
+            }
+          : null,
+      };
+      await session.start(target);
+      enabled = false;
+      await session.controller.stop();
+      expect(recorder.stop).toHaveBeenCalledOnce();
+      expect(session.getSnapshot().state.phase).toBe("error");
 
-    await session.retry();
-    await session.start(target);
-    expect(recorder.record).toHaveBeenCalledOnce();
-    expect(session.getSnapshot().state.phase).toBe("error");
+      await session.retry();
+      await session.start(target);
+      expect(recorder.record).toHaveBeenCalledOnce();
+      expect(session.getSnapshot().state.phase).toBe("error");
 
-    enabled = true;
-    await session.retry();
-    expect(recorder.record).toHaveBeenCalledTimes(2);
-    session.cancel("first");
-  });
+      enabled = true;
+      await session.retry();
+      if (rawAudio) {
+        expect(recorder.record).toHaveBeenCalledOnce();
+        await session.start(target);
+      }
+      expect(recorder.record).toHaveBeenCalledTimes(2);
+      session.cancel("first");
+    },
+  );
 
   it("finishes the original draft at the recording limit while it is off screen", async () => {
     const { session, recorder } = createSession();
