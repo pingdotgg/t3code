@@ -2146,9 +2146,17 @@ function ThreadSubtitleLine(
             projectTitle !== null &&
               subtitle.project !== undefined &&
               ProjectAvatar(h, withFavicon(subtitle.project, look.favicons), 12),
-            projectTitle !== null && h.span.class("min-w-0 truncate").children(projectTitle),
+            projectTitle !== null &&
+              h.span
+                .class("min-w-0 truncate")
+                .attr("dir", textDirection(projectTitle))
+                .children(projectTitle),
             projectTitle !== null && environment !== null && metaDot(h),
-            environment !== null && h.span.class("shrink-0").children(environment),
+            environment !== null &&
+              h.span
+                .class("shrink-0")
+                .attr("dir", textDirection(environment))
+                .children(environment),
           ),
       branch !== null && [
         located && metaDot(h),

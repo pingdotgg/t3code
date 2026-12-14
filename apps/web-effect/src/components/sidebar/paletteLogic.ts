@@ -1,3 +1,4 @@
+import { isolateRightToLeft } from "../../lib/bidi.ts";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { ThreadGroup } from "@t3tools/contracts";
 import {
@@ -733,7 +734,7 @@ function newThreadInItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
       project?.environmentId === undefined
         ? m(msg({ context: "machine location" })`Local`)
         : (project.environmentLabel ?? m(msg({ context: "machine location" })`Remote`));
-    const location = `${machine} · ${row.description ?? ""}`;
+    const location = `${isolateRightToLeft(machine)} · ${row.description ?? ""}`;
     return project && isCurrentProject(project.ref)
       ? {
           ...row,
@@ -1264,6 +1265,7 @@ function threadRowContext(
       : undefined;
   const context = [projectTitleOrUndefined(input, findProject(input, thread.groupProject)), machine]
     .filter((part): part is string => !!part && part !== hintText)
+    .map(isolateRightToLeft)
     .join(" · ");
   return context.length > 0 ? context : undefined;
 }

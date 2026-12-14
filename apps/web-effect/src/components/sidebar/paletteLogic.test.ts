@@ -228,6 +228,21 @@ describe("command palette rows", () => {
     assert.strictEqual(row?.context, "App");
   });
 
+  it("isolates a right-to-left project name beside a message match, as apps/web (#54904)", () => {
+    const matched = thread("Unrelated title");
+    const row = buildPaletteGroups(
+      input({
+        projects: [project("app", "פרויקט 2", "/work/app")],
+        threads: [matched],
+        query: "migration",
+        messageMatches: [{ thread: matched.ref, snippet: "the Migrations ran", messageId: "m-1" }],
+      }),
+    )
+      .find((group) => group.id === "messages")
+      ?.items.at(0);
+    assert.strictEqual(row?.context, "\u2067פרויקט 2\u2069");
+  });
+
   it("rank an exact phrase in a thread's messages above a partial name match, as apps/web", () => {
     const named = thread("Fix flaky tests");
     const phrase = thread("Unrelated");

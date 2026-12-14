@@ -1,5 +1,6 @@
 import type { Html } from "effect/ui/html";
 import {
+  hasRightToLeftLetter,
   POP_DIRECTIONAL_ISOLATE,
   textDirection,
   textDirectionIsolate,
@@ -22,3 +23,7 @@ export const withIsolatedName = <M>(h: Html.H<M>, label: string, name: string) =
     label.slice(start + name.length),
   ];
 };
+
+/** `text` isolated only when it holds a right-to-left letter, for a name joined into a line. */
+export const isolateRightToLeft = (text: string) =>
+  hasRightToLeftLetter(text) ? bidiTitle(text) : text;
