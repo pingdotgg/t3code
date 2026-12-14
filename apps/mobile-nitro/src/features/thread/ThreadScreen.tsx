@@ -432,6 +432,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
     "windows";
+  const windowsDrivePaths = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.windowsDrivePaths,
+  );
   const {
     hasMoreHistory,
     loading: historyLoading,
@@ -513,6 +517,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   };
 
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
+  const openAtLastUserMessage = useAtomValue(
+    preferencesAtom,
+    (p) => p.openThreadsAtLastUserMessage,
+  );
+  // Latched from the first rows: the user message the thread opens at, or null for its end.
+  const [openAnchorKey, setOpenAnchorKey] = useState<string | null | undefined>();
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
   const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
@@ -1384,6 +1394,22 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       });
     }
 
+    const lastUserMessage = listed.findLast((item) => item.type === "user-message");
+    // Setup and pending rows can arrive before the feed; only its own rows decide the anchor.
+    if (openAnchorKey === undefined && presented.length > 0) {
+      const anchor = openAtLastUserMessage ? lastUserMessage : undefined;
+      // oxlint-disable-next-line react/set-state-in-effect -- The feed is built here for the native List; its first rows decide the opening anchor once.
+      setOpenAnchorKey(anchor?.key ?? null);
+      // The anchor reaches the list before its first rows, so it never paints the end first.
+      if (anchor) return;
+    } else if (
+      typeof openAnchorKey === "string" &&
+      lastUserMessage !== undefined &&
+      lastUserMessage.key !== openAnchorKey
+    ) {
+      // A message sent after opening takes the anchor, so its turn comes into view.
+      setOpenAnchorKey(lastUserMessage.key);
+    }
     // Retaining row versions alone still queues a UIKit snapshot.
     if (
       rows.itemCount !== listed.length ||
@@ -1436,10 +1462,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           !entry.message.streaming &&
           entry.message.text.trim().length > 0
         ) {
-          prewarmMarkdown(entry.message.text, theme, m, { splitImages: true, width: embedWidth });
+          prewarmMarkdown(entry.message.text, theme, m, {
+            splitImages: true,
+            width: embedWidth,
+            windowsDrivePaths,
+          });
           prewarmed += 1;
         } else if (entry.type === "sent-message" && entry.text.trim().length > 0) {
-          prewarmMarkdown(entry.text, theme, m, { splitImages: true, width: embedWidth });
+          prewarmMarkdown(entry.text, theme, m, {
+            splitImages: true,
+            width: embedWidth,
+            windowsDrivePaths,
+          });
           prewarmed += 1;
         }
       }
@@ -1461,6 +1495,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     historyError,
     historyLoading,
     items,
+    openAnchorKey,
+    openAtLastUserMessage,
     latestRun,
     locale,
     m,
@@ -1475,6 +1511,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     theme,
     threadId,
     toolCallVisibility,
+    windowsDrivePaths,
     windowsHost,
     worktreeSetupProps,
   ]);
@@ -1539,6 +1576,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={140}
+        {...(openAnchorKey ? { anchorItem: { type: "user-message", key: openAnchorKey } } : {})}
         // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
         contentPadding={{
           left: contentSides.left,
@@ -1549,7 +1587,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         layout={{ flex: 1 }}
       />
     ),
-    [rows, contentSides.left, contentSides.right],
+    [rows, openAnchorKey, contentSides.left, contentSides.right],
   );
 
   const providerSubagentProvider =
