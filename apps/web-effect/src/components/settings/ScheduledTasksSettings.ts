@@ -1,4 +1,9 @@
-import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
+import {
+  POP_DIRECTIONAL_ISOLATE,
+  markdownProseDirection,
+  textDirection,
+  textDirectionIsolate,
+} from "@t3tools/shared/textDirection";
 import type { View } from "effect/ui";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -1357,6 +1362,7 @@ export const ScheduledTasksSettings = Html.component({
                         ),
                         h.span
                           .class("min-w-0 flex-1 truncate text-left")
+                          .attr("dir", textDirection(currentThreadLabel))
                           .children(currentThreadLabel),
                         LucideIcon(h, ChevronDown, { size: 14 }).attr(
                           "class",
@@ -1751,7 +1757,7 @@ export const ScheduledTasksSettings = Html.component({
                       FormField(h, m(msg("Name")), [
                         field("title", m(msg("Name")), {
                           placeholder: m(msg("e.g. Check for Sentry issues")),
-                        }),
+                        }).attr("dir", textDirection(draft.title)),
                       ]),
                       destination,
                       h.div.class("grid gap-3 sm:grid-cols-2").children(
@@ -2101,7 +2107,9 @@ export const ScheduledTasksSettings = Html.component({
               children: [
                 Dialog.Header(h).children(
                   Dialog.Title(h, dialog).children(
-                    m(msg`Deliveries · ${{ title: deliveriesTask?.title ?? "" }}`),
+                    m(
+                      msg`Deliveries · ${{ title: isolateDirection(deliveriesTask?.title ?? "") }}`,
+                    ),
                   ),
                   Dialog.Description(h, dialog).children(
                     m(msg("Recent requests to this task's webhook URL.")),
@@ -2264,3 +2272,7 @@ export const ScheduledTasksSettings = Html.component({
     Component.provide(FetchProviderModels.layer),
     Component.provide(ReadTaskDeepLink.layer),
   );
+
+/** apps/web's `<bdi dir>` for a title placed inside a translated sentence. */
+const isolateDirection = (text: string) =>
+  `${textDirectionIsolate(text)}${text}${POP_DIRECTIONAL_ISOLATE}`;
