@@ -16,7 +16,7 @@ import { repositoryLabel } from "./repository";
  * Prototype stand-in for Moorage Next keeping Products and Projects itself: edits and new
  * Projects are kept in this browser, starting from the sample list.
  */
-const KEY = "moorage:products:v4";
+const KEY = "moorage:products:v5";
 const LAST_PROJECT = "moorage:last-project";
 const listeners = new Set<() => void>();
 

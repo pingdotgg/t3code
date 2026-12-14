@@ -52,7 +52,10 @@ export interface Goal {
 }
 
 /** One reading a week, oldest first; the last one was taken `hoursAgo`. */
-const weekly = (hoursAgo: number, ...values: ReadonlyArray<number>): ReadonlyArray<GoalReading> =>
+export const weekly = (
+  hoursAgo: number,
+  ...values: ReadonlyArray<number>
+): ReadonlyArray<GoalReading> =>
   values.map((value, index) => ({
     hoursAgo: hoursAgo + (values.length - 1 - index) * 168,
     value,

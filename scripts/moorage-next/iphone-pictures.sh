@@ -109,12 +109,12 @@ for runtime in sorted(runtimes, key=lambda r: [int(n) for n in re.findall(r"\d+"
   open_app
   tap "Work"
   picture "1-work"
-  tap "128, A trip can be shared"
+  tap "14, A Project's folders"
   picture "2-item"
   if [ "$name" = iphone ]; then tap "Back"; fi
   tap "Milestones"
   picture "3-milestones"
-  tap "Share a trip"
+  tap "A day of work"
   picture "4-milestone"
   xcrun simctl shutdown "$udid"
 }

@@ -3,6 +3,11 @@
  * Prototype stand-in for the server's Products, Projects and Work: made-up items, the same ones on
  * the web, desktop and phone, until the server keeps them.
  */
+import {
+  MOORAGE_NEXT_GOALS,
+  MOORAGE_NEXT_ITEMS,
+  MOORAGE_NEXT_MILESTONES,
+} from "./moorageSampleMoorageNext.ts";
 import { WAYFARER_GOALS, type Goal } from "./moorageSampleGoals.ts";
 import { API_RECORDS, APP_RECORDS, type WorkRecord } from "./moorageSampleRecords.ts";
 
@@ -531,6 +536,30 @@ const API_ITEMS: ReadonlyArray<WorkRow> = [
 ];
 
 export const PRODUCTS: ReadonlyArray<ProductEntry> = [
+  {
+    slug: "moorage-next",
+    name: "Moorage Next",
+    areas: ["projects", "work", "runs", "checks", "apps"],
+    goals: MOORAGE_NEXT_GOALS,
+    projects: [
+      {
+        slug: "moorage-next",
+        name: "Moorage Next",
+        monogram: "MN",
+        product: "Moorage Next",
+        repository: "github.com/herki18/moorage-next",
+        branch: "main",
+        setup: "vp i",
+        checks: "vp run check:changed",
+        items: MOORAGE_NEXT_ITEMS.map((entry) => ({
+          ...entry,
+          stateLabel: STATE_LABEL[entry.state],
+          hoursAgo: Math.min(...entry.record.events.map((event) => event.hoursAgo)),
+        })),
+        milestones: MOORAGE_NEXT_MILESTONES,
+      },
+    ],
+  },
   {
     slug: "wayfarer",
     name: "Wayfarer",

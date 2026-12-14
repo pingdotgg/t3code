@@ -91,8 +91,8 @@ export interface WorkRecord {
   readonly events?: ReadonlyArray<WorkEvent>;
 }
 
-/** A drawn phone screen, so a sample picture needs no file. */
-const screen = (alt: string, inside: string): SamplePicture => ({
+/** A drawn screen, so a sample picture needs no file. */
+export const screen = (alt: string, inside: string): SamplePicture => ({
   alt,
   src: `data:image/svg+xml,${encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270" font-family="sans-serif"><rect width="480" height="270" fill="#e8eef4"/>${inside}</svg>`,
@@ -119,14 +119,14 @@ const PHOTO_TWICE = screen(
     .join("")}`,
 );
 
-const filed = (by: string, hoursAgo: number, thread?: string): WorkEvent => ({
+export const filed = (by: string, hoursAgo: number, thread?: string): WorkEvent => ({
   kind: "filed",
   by,
   hoursAgo,
   ...(thread === undefined ? {} : { thread }),
 });
 
-const accepted = (by: string, hoursAgo: number, words: string): WorkEvent => ({
+export const accepted = (by: string, hoursAgo: number, words: string): WorkEvent => ({
   kind: "accepted",
   by,
   hoursAgo,
