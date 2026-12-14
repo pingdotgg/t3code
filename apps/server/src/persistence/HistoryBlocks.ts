@@ -238,8 +238,8 @@ export const readHistoryBlock = Effect.fn("HistoryBlocks.read")(function* (
       AND raw_bytes BETWEEN 1 AND ${MAX_HISTORY_BLOCK_BYTES}
       AND compressed_bytes BETWEEN 1 AND ${MAX_COMPRESSED_BYTES}
       AND length(payload) = compressed_bytes AND length(checksum) = 32
-      AND octet_length(thread_id) <= ${MAX_KEY_BYTES}
-      AND (run_id IS NULL OR octet_length(run_id) <= ${MAX_KEY_BYTES})
+      AND octet_length(thread_id) <= ${MAX_KEY_BYTES} AND instr(thread_id, char(0)) = 0
+      AND (run_id IS NULL OR (octet_length(run_id) <= ${MAX_KEY_BYTES} AND instr(run_id, char(0)) = 0))
   `.pipe(Effect.provideService(SqlClient.SafeIntegers, false));
   if (!row) return yield* new HistoryBlockError({ reason: "identity" });
   if (!row.supported) return yield* new HistoryBlockError({ reason: "format" });
@@ -262,7 +262,7 @@ const requireTransaction = Effect.fnUntraced(function* (sql: SqlClient.SqlClient
 export function makeHistoryBlockReader(sql: SqlClient.SqlClient) {
   const pages = new WeakMap<
     SqlClient.TransactionConnection.Service,
-    Map<number, ReturnType<typeof readHistoryBlock>>
+    Map<string, ReturnType<typeof readHistoryBlock>>
   >();
   return Effect.fnUntraced(function* (family: HistoryFamily, blockId: number) {
     const transaction = yield* requireTransaction(sql);
@@ -271,14 +271,19 @@ export function makeHistoryBlockReader(sql: SqlClient.SqlClient) {
       cache = new Map();
       pages.set(transaction, cache);
     }
-    let read = cache.get(blockId);
+    const key = `${family}:${blockId}`;
+    let read = cache.get(key);
     if (!read) {
-      read = yield* Effect.cached(readHistoryBlock(sql, family, blockId));
-      cache.set(blockId, read);
+      const pending = yield* Effect.cached(
+        readHistoryBlock(sql, family, blockId).pipe(
+          Effect.onError(() => Effect.sync(() => cache.delete(key))),
+        ),
+      );
+      // Another fiber can install its read while this one creates the cached effect.
+      read = cache.get(key) ?? pending;
+      cache.set(key, read);
     }
-    const block = yield* read;
-    if (block.family !== family) return yield* new HistoryBlockError({ reason: "identity" });
-    return block;
+    return yield* read;
   });
 }
 

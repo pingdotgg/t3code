@@ -76,13 +76,15 @@ it.effect("round trips SQLite scalar types and rolls a late restore back with th
     const read = makeHistoryBlockReader(sql);
     const attempt = sql.withTransaction(
       Effect.gen(function* () {
-        const first = yield* read("items", id);
-        assert.strictEqual(yield* read("items", id), first);
-        assert.deepStrictEqual(first.rows, rows);
         assert.equal(
           (yield* Effect.orDie(Effect.flip(read("nodes", id))))._tag,
           "HistoryBlockError",
         );
+        const [first, second] = yield* Effect.all([read("items", id), read("items", id)], {
+          concurrency: 2,
+        });
+        assert.strictEqual(first, second);
+        assert.deepStrictEqual(first.rows, rows);
         yield* restoreHistoryBlock(sql, "items", id, restore);
         assert.deepStrictEqual(yield* ordinary, rows);
         return yield* Effect.fail("late write failed");
@@ -164,7 +166,9 @@ it.effect(
         assert.equal(failure._tag, "HistoryBlockError");
         assert.isFalse(yield* fs.exists(destination));
         assert.equal(
-          yield* recoverHistoryDatabase({ sql, destination, handlers: { items: restore } }),
+          yield* recoverHistoryDatabase({ sql, destination, handlers: { items: restore } }).pipe(
+            Effect.provideService(SqlClient.SafeIntegers, true),
+          ),
           1,
         );
         assert.deepStrictEqual(yield* ordinary, [newer]);

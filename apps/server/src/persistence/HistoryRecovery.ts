@@ -35,7 +35,10 @@ const processBlocks = Effect.fn("HistoryRecovery.processBlocks")(function* (
   handlers: Handlers,
   mode: "verify" | "restore",
 ) {
-  if ((yield* sql`SELECT 1 FROM history_blocks WHERE block_id < 1 LIMIT 1`).length) {
+  const invalid = yield* sql`
+    SELECT 1 FROM history_blocks WHERE block_id < 1 OR block_id > ${Number.MAX_SAFE_INTEGER} LIMIT 1
+  `;
+  if (invalid.length) {
     return yield* new HistoryBlockError({ reason: "identity" });
   }
   let after = 0;
@@ -44,7 +47,7 @@ const processBlocks = Effect.fn("HistoryRecovery.processBlocks")(function* (
     const page = yield* sql<{ block_id: number; family: HistoryFamily | null }>`
       SELECT block_id, CASE WHEN family IN ('nodes', 'items', 'order') THEN family END AS family
       FROM history_blocks WHERE block_id > ${after} ORDER BY block_id LIMIT 128
-    `;
+    `.pipe(Effect.provideService(SqlClient.SafeIntegers, false));
     if (!page.length) return count;
     for (const { block_id, family } of page) {
       const handler = family && handlers[family];
@@ -76,14 +79,25 @@ const unpack = Effect.fn("HistoryRecovery.unpack")(function* (handlers: Handlers
   const restored = yield* processBlocks(sql, handlers, "restore");
   yield* sql`DELETE FROM history_packing_progress`;
   yield* rebuildMessageSearch(sql);
-  const [checkpoint] = yield* sql<{ busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
-  if (checkpoint?.busy !== 0) return yield* new HistoryBlockError({ reason: "integrity" });
+  const [checkpoint] = yield* sql<{
+    busy: number;
+    log: number;
+    checkpointed: number;
+  }>`PRAGMA wal_checkpoint(TRUNCATE)`.pipe(Effect.provideService(SqlClient.SafeIntegers, false));
+  if (checkpoint?.busy !== 0 || checkpoint.log !== 0 || checkpoint.checkpointed !== 0) {
+    return yield* new HistoryBlockError({ reason: "integrity" });
+  }
+  // Publish the main file alone. Leave WAL mode before verifying it without sidecars.
+  const [journal] = yield* sql<{ journal_mode: string }>`PRAGMA journal_mode = DELETE`;
+  if (journal?.journal_mode !== "delete") {
+    return yield* new HistoryBlockError({ reason: "integrity" });
+  }
   return restored;
 });
 
 const verifyRestored = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  yield* checkMigrations();
+  yield* checkMigrations().pipe(Effect.provideService(SqlClient.SafeIntegers, false));
   yield* checkIntegrity(sql);
   if ((yield* sql`SELECT 1 FROM history_blocks LIMIT 1`).length) {
     return yield* new HistoryBlockError({ reason: "integrity" });
@@ -103,9 +117,13 @@ export const recoverHistoryDatabase = Effect.fn("HistoryRecovery.recover")(funct
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const [lock] = yield* sql<{ locking_mode: string }>`PRAGMA main.locking_mode`;
-  if (lock?.locking_mode !== "exclusive")
+  if (lock?.locking_mode !== "exclusive") {
     return yield* new HistoryBlockError({ reason: "transaction" });
-  yield* checkMigrations().pipe(Effect.provideService(SqlClient.SqlClient, sql));
+  }
+  yield* checkMigrations().pipe(
+    Effect.provideService(SqlClient.SqlClient, sql),
+    Effect.provideService(SqlClient.SafeIntegers, false),
+  );
   yield* checkIntegrity(sql);
   const directory = yield* fs.makeTempDirectoryScoped({
     directory: path.dirname(destination),
@@ -118,13 +136,13 @@ export const recoverHistoryDatabase = Effect.fn("HistoryRecovery.recover")(funct
   const restored = yield* unpack(handlers).pipe(
     Effect.provide(NodeSqliteClient.layer({ filename })),
   );
-  yield* verifyRestored.pipe(Effect.provide(NodeSqliteClient.layer({ filename, readonly: true })));
-
-  // Publish only a verified main file. link fails atomically if the destination exists.
   for (const suffix of ["-wal", "-shm", "-journal"]) {
-    if (yield* fs.exists(destination + suffix))
+    if ((yield* fs.exists(filename + suffix)) || (yield* fs.exists(destination + suffix))) {
       return yield* new HistoryBlockError({ reason: "integrity" });
+    }
   }
+  yield* verifyRestored.pipe(Effect.provide(NodeSqliteClient.layer({ filename, readonly: true })));
+  // link fails atomically if the destination exists.
   yield* fs.link(filename, destination);
   return restored;
 }, Effect.scoped);
