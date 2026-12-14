@@ -1875,6 +1875,8 @@ it("lets a one-line placeholder's button take clicks and passes the rest to the 
 // regression: #55105 pasting lines into an empty item kept only the first pasted line in the list
 it.each([
   ["- a\n- b\n- c", "- a\n- b\n- c"],
+  ["- a\n- b\n", "- a\n- b\n- "],
+  ["- a\n- b\n\n", "- a\n- b\n- \n- "],
   [
     "First example line.\nSecond example line.\nThird example line.\nFourth example line.",
     "- First example line.\n- Second example line.\n- Third example line.\n- Fourth example line.",
