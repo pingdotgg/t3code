@@ -68,7 +68,11 @@ const containsEffectFailureOrThrow = (node: unknown): boolean => {
   if (node.type === "ThrowStatement") return true;
   if (node.type === "CallExpression" && "callee" in node) {
     const callee = unwrapExpression(node.callee);
-    if (Option.isSome(callee) && callee.value.type === "MemberExpression") {
+    if (
+      Option.isSome(callee) &&
+      callee.value.type === "MemberExpression" &&
+      !(callee.value.computed && callee.value.property.type === "Identifier")
+    ) {
       const prop = getPropertyName(callee.value.property);
       if (
         isIdentifier(unwrapExpression(callee.value.object), "Effect") &&
@@ -104,6 +108,7 @@ const isProxyServiceDouble = (node: {
   if (Option.isNone(handler) || handler.value.type !== "ObjectExpression") return false;
   return handler.value.properties.some((prop) => {
     if (prop.type !== "Property") return false;
+    if (prop.computed && prop.key.type === "Identifier") return false;
     const key = getPropertyName(prop.key);
     return Option.isSome(key) && key.value === "get" && containsEffectFailureOrThrow(prop.value);
   });

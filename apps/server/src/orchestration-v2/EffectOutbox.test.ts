@@ -517,9 +517,17 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       const layerWorker = makeWorkerLayer("concurrency-worker", trackedOutbox, (effect) => {
         const gate = gates.get(effect.id);
         if (gate === undefined) return Effect.die(`Missing gate for ${effect.id}`);
-        return Deferred.succeed(gate.started, undefined).pipe(
-          Effect.andThen(Deferred.await(gate.release)),
-        );
+        return Effect.gen(function* () {
+          if (effect.id === effectA2) {
+            const firstOnThreadA = yield* outbox.get(effectA1).pipe(Effect.orDie);
+            assert.isTrue(Option.isSome(firstOnThreadA));
+            if (Option.isSome(firstOnThreadA)) {
+              assert.equal(firstOnThreadA.value.status, "succeeded");
+            }
+          }
+          yield* Deferred.succeed(gate.started, undefined);
+          yield* Deferred.await(gate.release);
+        });
       });
 
       yield* Effect.gen(function* () {

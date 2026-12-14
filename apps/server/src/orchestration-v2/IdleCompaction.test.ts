@@ -484,17 +484,10 @@ describe("IdleCompactionService", () => {
         const service = yield* IdleCompactionService.make;
         yield* service.start();
         yield* Effect.yieldNow;
-        // A delegated completion on the earlier run lands after the later run completed.
+        // Run 2 is already completed in storage; emit only run 1's late completion so dispatch
+        // proves IdleCompactionService retargeted from run 1 to run 2.
         yield* sink.write({
           events: [
-            {
-              id: EventId.make(`completed-${laterRun.id}`),
-              type: "run.updated",
-              threadId,
-              runId: laterRun.id,
-              occurredAt: at(),
-              payload: laterRun,
-            },
             {
               id: EventId.make(`completed-${earlierRun.id}`),
               type: "run.updated",

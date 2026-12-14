@@ -16,6 +16,7 @@ import {
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -326,20 +327,23 @@ it.effect("controls and replies read only their exact durable targets", () =>
         subscribePromptSuggestion: () => Stream.empty,
       }),
     );
-    const subscribed = yield* Queue.unbounded<void>();
-    const delivered = yield* Queue.unbounded<EventId>();
+    // Each pull is announced, so a second pull proves Stop evaluated the first event and kept waiting.
+    const pulls = yield* Queue.unbounded<void>();
     const layerEvents = Layer.succeed(
       EventSink.EventSinkV2,
       EventSink.EventSinkV2.of({
         ...eventSink,
         stream: (input) =>
           Stream.unwrap(
-            Queue.offer(subscribed, undefined).pipe(
-              Effect.as(
-                eventSink
-                  .stream(input)
-                  .pipe(Stream.tap((stored) => Queue.offer(delivered, stored.event.id))),
-              ),
+            Effect.map(
+              Stream.toQueue(eventSink.stream(input), { capacity: "unbounded" }),
+              (queue) =>
+                Stream.fromEffectRepeat(
+                  Queue.offer(pulls, undefined).pipe(
+                    Effect.andThen(Queue.take(queue)),
+                    Effect.catchIf(Cause.isDone, () => Effect.never),
+                  ),
+                ),
             ),
           ),
       }),
@@ -355,7 +359,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
       });
       // The provider never reports the turn settled, so Stop returns at the bound.
       const unconfirmed = yield* Effect.forkChild(interrupt);
-      yield* Queue.take(subscribed);
+      yield* Queue.take(pulls);
       yield* TestClock.adjust("2 seconds");
       yield* Fiber.join(unconfirmed);
       yield* control.steer({
@@ -392,8 +396,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
       );
       assert.lengthOf(calls, 3);
       const confirmed = yield* Effect.forkChild(interrupt);
-      yield* Queue.take(subscribed);
-      yield* Effect.yieldNow;
+      yield* Queue.take(pulls);
       yield* eventSink.write({
         events: [
           {
@@ -405,9 +408,12 @@ it.effect("controls and replies read only their exact durable targets", () =>
           },
         ],
       });
-      // A settled provider turn is not enough; Stop waits for its attempt to finalize.
-      assert.equal(yield* Queue.take(delivered), EventId.make("control:turn-completed"));
-      yield* Effect.yieldNow;
+      // A settled provider turn is not enough; Stop must pull again rather than finishing early.
+      const outcome = yield* Effect.raceFirst(
+        Queue.take(pulls).pipe(Effect.as("kept-waiting" as const)),
+        Fiber.await(confirmed).pipe(Effect.as("finished-early" as const)),
+      );
+      assert.equal(outcome, "kept-waiting");
       assert.isUndefined(confirmed.pollUnsafe());
       yield* eventSink.write({
         events: [

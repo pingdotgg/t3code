@@ -115,6 +115,19 @@ describe("t3code/no-mock-soup-in-tests", () => {
       );
     `,
   );
+
+  rule.valid(
+    "ignores computed identifier keys in Proxy traps and Effect lookups",
+    `
+      import * as Effect from "effect/Effect";
+
+      const get = "set" as const;
+      const fail = "succeed" as const;
+      const wrapped = new Proxy(realService, {
+        [get]: () => Effect[fail](undefined),
+      });
+    `,
+  );
 });
 
 const storyRule = createOxlintRuleHarness("t3code/no-mock-soup-in-tests", {
