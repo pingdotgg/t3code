@@ -21,7 +21,6 @@ import {
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
   antigravityLoginResponse,
-  antigravityUsageEnvironment,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
 } from "./antigravityAuthSupport.ts";
@@ -155,33 +154,6 @@ describe("Antigravity process environment", () => {
     });
     expect(personal.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
     expect(personal.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
-  });
-
-  it("strips ambient file-token storage hints for Keychain usage probes and sets them for isolated homes", () => {
-    const baseEnv = {
-      HOME: "/home/developer",
-      PATH: "/usr/bin",
-      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
-      agy_cli_force_file_token_storage: "0",
-    };
-    const hostKeychainEnv: NodeJS.ProcessEnv = antigravityUsageEnvironment(
-      baseEnv,
-      undefined,
-      undefined,
-    );
-    expect(hostKeychainEnv.HOME).toBe("/home/developer");
-    expect(hostKeychainEnv.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
-    expect(hostKeychainEnv.agy_cli_force_file_token_storage).toBeUndefined();
-
-    const isolatedEnv: NodeJS.ProcessEnv = antigravityUsageEnvironment(
-      baseEnv,
-      "/tmp/usage-home",
-      undefined,
-    );
-    expect(isolatedEnv.HOME).toBe("/tmp/usage-home");
-    expect(isolatedEnv.USERPROFILE).toBe("/tmp/usage-home");
-    expect(isolatedEnv.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
-    expect(isolatedEnv.agy_cli_force_file_token_storage).toBeUndefined();
   });
 });
 

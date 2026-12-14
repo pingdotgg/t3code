@@ -225,9 +225,8 @@ function antigravityEnvironment(
       ? { SSL_CERT_FILE: profile.caBundlePath }
       : {}),
     // The 1.5 CLI ignores AGY_ACP_FORCE_FILE_STORAGE and keeps Google sign-ins in one OS keyring
-    // entry for every profile (and 1.5.30+ refuses `agy acp --login` when a terminal unified
-    // Google session is active). Force file token storage so `--login`, ACP sessions, and logout
-    // stay isolated in the profile directory; keep SSH_CONNECTION for older 1.5 runtimes.
+    // entry for every profile; 1.5.30+ also refuses `--login` while a terminal session is active.
+    // Forced file storage keeps sign-in, chat and logout in the profile; older 1.5 needs SSH_CONNECTION.
     ...(auth.authMethod === "oauth-personal"
       ? {
           SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
