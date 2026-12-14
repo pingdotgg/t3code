@@ -57,6 +57,7 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
+import { createSidebarThreadTabMemory } from "./sidebar/threadTabMemory";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
@@ -142,7 +143,10 @@ describe("sidebar header new thread", () => {
     vi.mocked(openCommandPalette).mockClear();
     await using screen = await render(
       <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        <Sidebar
+          routeReveal={{ observedKey: null, pendingKey: null }}
+          tabMemory={createSidebarThreadTabMemory()}
+        />
       </SidebarProvider>,
     );
 
@@ -194,7 +198,10 @@ describe("sidebar numbered jumps", () => {
 
     await using screen = await render(
       <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        <Sidebar
+          routeReveal={{ observedKey: null, pendingKey: null }}
+          tabMemory={createSidebarThreadTabMemory()}
+        />
       </SidebarProvider>,
     );
     const draftRow = screen.getByTestId("sidebar-draft-row");
@@ -268,7 +275,10 @@ describe("sidebar render isolation", () => {
     stack.defer(() => useTerminalUiStateStore.getState().setTerminalOpen(routeThreadRef, false));
     await using screen = await render(
       <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        <Sidebar
+          routeReveal={{ observedKey: null, pendingKey: null }}
+          tabMemory={createSidebarThreadTabMemory()}
+        />
       </SidebarProvider>,
     );
     await expect.element(screen.getByText("Thread 4").first()).toBeInTheDocument();
@@ -356,7 +366,10 @@ describe("sidebar render isolation", () => {
     await using screen = await render(
       <SidebarProvider>
         <div className="flex h-[640px] w-72 min-w-0 flex-col overflow-hidden">
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          <Sidebar
+            routeReveal={{ observedKey: null, pendingKey: null }}
+            tabMemory={createSidebarThreadTabMemory()}
+          />
         </div>
       </SidebarProvider>,
     );
@@ -521,7 +534,10 @@ describe("sidebar render isolation", () => {
     const root = createRootRoute({
       component: () => (
         <SidebarProvider>
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          <Sidebar
+            routeReveal={{ observedKey: null, pendingKey: null }}
+            tabMemory={createSidebarThreadTabMemory()}
+          />
         </SidebarProvider>
       ),
     });
@@ -616,7 +632,10 @@ describe("sidebar settle sweep", () => {
 
     await using screen = await render(
       <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        <Sidebar
+          routeReveal={{ observedKey: null, pendingKey: null }}
+          tabMemory={createSidebarThreadTabMemory()}
+        />
       </SidebarProvider>,
       { router: "/" },
     );
@@ -676,7 +695,10 @@ describe("sidebar thread click", () => {
     });
     await using screen = await render(
       <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        <Sidebar
+          routeReveal={{ observedKey: null, pendingKey: null }}
+          tabMemory={createSidebarThreadTabMemory()}
+        />
       </SidebarProvider>,
       { router: "/local/thread-0" },
     );
@@ -747,7 +769,10 @@ describe("sidebar settled pagination", () => {
     );
     await using screen = await render(
       <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        <Sidebar
+          routeReveal={{ observedKey: null, pendingKey: null }}
+          tabMemory={createSidebarThreadTabMemory()}
+        />
       </SidebarProvider>,
     );
     const shelf = screen.container.querySelector<HTMLElement>(
@@ -1103,7 +1128,10 @@ describe("sidebar thread card layout", () => {
       <SidebarProvider>
         {/* The app sidebar's width, so crowded lines have to fit it. */}
         <div className="flex w-64 min-w-0 flex-col overflow-hidden">
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          <Sidebar
+            routeReveal={{ observedKey: null, pendingKey: null }}
+            tabMemory={createSidebarThreadTabMemory()}
+          />
         </div>
       </SidebarProvider>,
     );
@@ -1269,7 +1297,10 @@ describe("sidebar thread card layout", () => {
     await using screen = await render(
       <SidebarProvider>
         <div className="flex w-64 min-w-0 flex-col overflow-hidden">
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          <Sidebar
+            routeReveal={{ observedKey: null, pendingKey: null }}
+            tabMemory={createSidebarThreadTabMemory()}
+          />
         </div>
       </SidebarProvider>,
     );
@@ -1351,7 +1382,10 @@ describe("sidebar thread group collapse", () => {
     await using screen = await render(
       <SidebarProvider>
         <div className="flex w-64 min-w-0 flex-col overflow-hidden">
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          <Sidebar
+            routeReveal={{ observedKey: null, pendingKey: null }}
+            tabMemory={createSidebarThreadTabMemory()}
+          />
         </div>
       </SidebarProvider>,
     );
@@ -1381,7 +1415,10 @@ describe("sidebar thread hover card", () => {
     await using screen = await render(
       <SharedTooltipProvider>
         <SidebarProvider>
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          <Sidebar
+            routeReveal={{ observedKey: null, pendingKey: null }}
+            tabMemory={createSidebarThreadTabMemory()}
+          />
         </SidebarProvider>
       </SharedTooltipProvider>,
     );

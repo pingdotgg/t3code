@@ -36,6 +36,18 @@ function completeSidebarRouteReveal(reveal: SidebarRouteReveal): void {
   reveal.pendingKey = null;
 }
 
+/**
+ * Drops a reveal still waiting for its row, and with `routeKey` marks that route as seen, so
+ * arriving at it neither scrolls to its row nor moves the list to another tab or scope.
+ */
+export function settleSidebarRouteReveal(
+  reveal: SidebarRouteReveal,
+  routeKey: string | null = null,
+): void {
+  if (routeKey !== null) reveal.observedKey = routeKey;
+  completeSidebarRouteReveal(reveal);
+}
+
 // Each route change and each mount scroll to the open thread once. Render records
 // the route, so a thread left before its row mounted still counts as a change.
 // The row can mount after the route, once its shells arrive, so its ref scrolls.

@@ -30,8 +30,11 @@ export function useOlderSettledShelf(input: {
 }) {
   const scopes = sortOlderSettledScopes(input.scopes);
   const scopeKey = JSON.stringify(scopes);
-  const [requested, setRequested] = useState({ scopeKey, pages: NO_PAGES });
-  const pages = requested.scopeKey === scopeKey && input.expanded ? requested.pages : NO_PAGES;
+  // Kept per scope, so a list shown again asks for the pages it had at once.
+  const [requested, setRequested] = useState<
+    ReadonlyMap<string, ReadonlyMap<EnvironmentId, number>>
+  >(() => new Map());
+  const pages = input.expanded ? (requested.get(scopeKey) ?? NO_PAGES) : NO_PAGES;
   const shelfScopes = scopes.map((scope) => ({
     scope,
     pages: pages.get(scope.environmentId) ?? 0,
@@ -65,7 +68,8 @@ export function useOlderSettledShelf(input: {
     environments: shelf,
     visibleCount: input.expanded ? input.visibleCount : 0,
     pages,
-    grow: (next: ReadonlyMap<EnvironmentId, number>) => setRequested({ scopeKey, pages: next }),
+    grow: (next: ReadonlyMap<EnvironmentId, number>) =>
+      setRequested((current) => new Map(current).set(scopeKey, next)),
     isListed: (thread: EnvironmentThreadShell) => isListedSettledThread(thread.source, frontier),
     /** Older settled threads in scope that are not local; add it to the local Settled rows. */
     unloadedCount: (threads: ReadonlyArray<EnvironmentThreadShell>) =>

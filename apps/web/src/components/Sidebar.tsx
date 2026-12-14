@@ -254,8 +254,17 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import {
   resolveSidebarRouteReveal,
   type SidebarRouteReveal,
+  settleSidebarRouteReveal,
   useActiveRowReveal,
 } from "./sidebar/routeReveal";
+import {
+  rememberSidebarTabRoute,
+  rememberSidebarTabScroll,
+  restoreSidebarScrollAnchor,
+  type SidebarScrollAnchor,
+  sidebarScrollViewport,
+  type SidebarThreadTabMemory,
+} from "./sidebar/threadTabMemory";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
@@ -552,17 +561,12 @@ function useSidebarThreads(input: {
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
   const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [settledTail, setSettledTail] = useState({
-    scopeKey: projectScopeKey,
-    count: THREAD_LIST_SETTLED_INITIAL_COUNT,
-  });
-  if (settledTail.scopeKey !== projectScopeKey) {
-    setSettledTail({ scopeKey: projectScopeKey, count: THREAD_LIST_SETTLED_INITIAL_COUNT });
-  }
+  // Each tab and project filter keeps how far its Settled list was opened.
+  const [settledCountByScope, setSettledCountByScope] = useState<
+    ReadonlyMap<string | null, number>
+  >(() => new Map());
   const settledVisibleCount =
-    settledTail.scopeKey === projectScopeKey
-      ? settledTail.count
-      : THREAD_LIST_SETTLED_INITIAL_COUNT;
+    settledCountByScope.get(projectScopeKey) ?? THREAD_LIST_SETTLED_INITIAL_COUNT;
 
   const partition = partitionSidebarThreads({
     threads,
@@ -672,10 +676,13 @@ function useSidebarThreads(input: {
     olderSettledShelf,
     hiddenSettledCount,
     showMoreSettled: () =>
-      setSettledTail((current) => ({
-        scopeKey: current.scopeKey,
-        count: current.count + THREAD_LIST_SETTLED_PAGE_COUNT,
-      })),
+      setSettledCountByScope((current) =>
+        new Map(current).set(
+          projectScopeKey,
+          (current.get(projectScopeKey) ?? THREAD_LIST_SETTLED_INITIAL_COUNT) +
+            THREAD_LIST_SETTLED_PAGE_COUNT,
+        ),
+      ),
     settledShelfExpanded,
     toggleSettledShelf: () => setSettledShelfExpanded((value) => !value),
     snoozedShelfExpanded,
@@ -999,7 +1006,13 @@ function readRouteThreadKey(router: AnyRouter): string | null {
   return ref === null ? null : scopedThreadKey(ref);
 }
 
-export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
+export default function Sidebar({
+  routeReveal,
+  tabMemory,
+}: {
+  routeReveal: SidebarRouteReveal;
+  tabMemory: SidebarThreadTabMemory;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const {
@@ -1093,7 +1106,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
-  const { scratchEnvironmentId, startScratchThread, startScratchThreadNear } = useScratchProject();
+  const { scratchEnvironmentId, openScratchProject, startScratchThreadNear } = useScratchProject();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -1344,22 +1357,79 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const settledScopeProjectKeys = scopedProjectKeys ?? projectsTabKeys;
   const excludeAgentCreated = inNoProjectTab && !showAgentStartedThreads;
   const viewedThread = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
+  // Each tab returns to the page it showed last, so the open page is recorded under its tab.
+  const viewedThreadTab: ThreadListTab | null =
+    viewedThread == null || !projectsResolved
+      ? null
+      : noProjectTabKeys.has(`${viewedThread.environmentId}:${viewedThread.projectId}`)
+        ? "no-project"
+        : "projects";
+  if (viewedThreadTab !== null && routeTarget !== null && routeRevealKey !== null) {
+    rememberSidebarTabRoute(tabMemory, viewedThreadTab, routeTarget, routeRevealKey);
+  }
+  // Rows the open thread keeps listed, such as its parked Settled row, can shift the list once
+  // the tab's page lands, so the anchor goes back once more then.
+  const pendingTabScrollRef = useRef<{
+    readonly revealKey: string;
+    readonly anchor: SidebarScrollAnchor | undefined;
+  } | null>(null);
+  const openNoProjectDraft = async (fallback: EnvironmentId | null) => {
+    const environmentId = scratchEnvironmentId(fallback);
+    if (environmentId === null) return;
+    const project =
+      projects.find(
+        (candidate) =>
+          candidate.isScratch === true &&
+          candidate.environmentId === environmentId &&
+          candidate.archivedAt == null,
+      ) ?? (await openScratchProject(environmentId));
+    // Making the folder takes a round trip; a tab picked meanwhile keeps its page.
+    if (project === null || useUiStateStore.getState().sidebarThreadTab !== "no-project") return;
+    await handleNewThread(scopeProjectRef(project.environmentId, project.id));
+  };
   const setThreadTab = useStableCallback((tab: ThreadListTab) => {
     if (tab === threadTab) return;
+    const viewport = sidebarScrollViewport(sidebarContentRef.current);
+    if (viewport !== null) rememberSidebarTabScroll(tabMemory, threadTab, viewport);
     clearSelection();
-    setPersistedThreadTab(tab);
-    scrollSidebarToTop(sidebarContentRef.current);
-    // The phone sheet covers the main pane, so the draft would open unseen behind it.
-    if (tab !== "no-project" || isMobile) return;
-    if (
-      viewedThread != null &&
-      noProjectTabKeys.has(`${viewedThread.environmentId}:${viewedThread.projectId}`)
-    ) {
+    // A reveal still waiting for its row would move the list back to the tab that lists it.
+    settleSidebarRouteReveal(routeReveal);
+    listMotionRef.current?.suspend();
+    flushSync(() => setPersistedThreadTab(tab));
+    const anchor = tabMemory.scroll[tab];
+    if (viewport !== null) restoreSidebarScrollAnchor(viewport, anchor);
+    // The phone sheet covers the main pane, so the page behind it stays.
+    if (isMobile) return;
+    const remembered = tabMemory.route[tab];
+    if (remembered === undefined) {
+      if (tab === "no-project") void openNoProjectDraft(viewedThread?.environmentId ?? null);
       return;
     }
-    const environmentId = scratchEnvironmentId(viewedThread?.environmentId ?? null);
-    if (environmentId !== null) void startScratchThread(environmentId);
+    if (remembered.revealKey === routeRevealKey) return;
+    settleSidebarRouteReveal(routeReveal, remembered.revealKey);
+    pendingTabScrollRef.current = { revealKey: remembered.revealKey, anchor };
+    if (remembered.target.kind === "server") {
+      void router.navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(remembered.target.threadRef),
+      });
+    } else {
+      void router.navigate({
+        to: "/draft/$draftId",
+        params: { draftId: remembered.target.draftId },
+      });
+    }
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts the list back on its anchor once the tab's remembered page renders
+  useLayoutEffect(() => {
+    const pending = pendingTabScrollRef.current;
+    if (pending === null || routeRevealKey === null) return;
+    pendingTabScrollRef.current = null;
+    const viewport = sidebarScrollViewport(sidebarContentRef.current);
+    if (pending.revealKey === routeRevealKey && viewport !== null) {
+      restoreSidebarScrollAnchor(viewport, pending.anchor);
+    }
+  }, [routeRevealKey]);
   const awaitingUserCount = (tab: ThreadListTab) =>
     countThreadsAwaitingUser(threads, {
       scopedProjectKeys: tab === "no-project" ? noProjectTabKeys : null,
