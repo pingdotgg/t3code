@@ -31,11 +31,11 @@ test("a script batches policy-checked calls, keeps state per thread and returns 
     sessionKey: "thread-1",
     call,
     code: `
-      const [two] = await computer.find("Calculator", "ID: Two");
-      await computer.click({ app: "Calculator", elementIndex: two.index });
-      globalThis.clicked = two.index;
+      await computer.click({ app: "Calculator", match: /ID: Two$/ });
+      globalThis.clicked = (await computer.find("Calculator", "ID: Two"))[0].index;
       print(typeof require, typeof process);
-      await computer.typeText({ app: "Calculator", text: "x" });
+      await computer.typeText({ app: "Calculator", text: "x" }).catch((error) => print(error.message));
+      await computer.click({ app: "Calculator", match: "button" });
       print("unreachable");
     `,
   });
@@ -44,10 +44,21 @@ test("a script batches policy-checked calls, keeps state per thread and returns 
   NodeAssert.deepEqual(calls, [
     ["computer_get_app_state", { app: "Calculator" }],
     ["computer_click", { app: "Calculator", elementIndex: 2 }],
+    ["computer_get_app_state", { app: "Calculator" }],
     ["computer_type_text", { app: "Calculator", text: "x" }],
+    ["computer_get_app_state", { app: "Calculator" }],
   ]);
   NodeAssert.equal(first.isError, true);
-  NodeAssert.match(first.output, /^undefined undefined\nError: Error: No focused text field\./);
+  NodeAssert.equal(
+    first.output,
+    [
+      "undefined undefined",
+      "No focused text field.",
+      "Error: 2 elements in Calculator match button; make the match specific enough for one:",
+      "1 button 1 ID: One",
+      "2 button 2 ID: Two",
+    ].join("\n"),
+  );
   NodeAssert.equal(second.output, "2");
 });
 

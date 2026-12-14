@@ -43,6 +43,9 @@ const ACTION_TOOLS = {
   secondaryAction: "computer_secondary_action",
 } as const;
 
+const MATCHABLE_METHODS = new Set(["click", "scroll", "setValue", "secondaryAction"]);
+const MAX_LISTED_MATCHES = 10;
+
 const METHODS = ["listApps", "getState", "find", "screenshot", ...Object.keys(ACTION_TOOLS)];
 
 // Model-written code runs in its own Node process under the permission model (no file system,
@@ -84,13 +87,15 @@ process.on("message", async (message) => {
   if (message.type !== "run") return;
   output = [];
   try {
-    const value = await vm.runInContext("(async () => {\\n" + message.code + "\\n})()", context, {
+    const value = await vm.runInContext("(async () => {" + message.code + "\\n})()", context, {
       filename: "computer.js",
     });
     if (value !== undefined) print(value);
     process.send({ type: "done", id: message.id, output: output.join("\\n") });
   } catch (error) {
-    const detail = error && error.stack ? String(error.stack).split("\\n").slice(0, 3).join("\\n") : String(error);
+    const head = error && typeof error.message === "string" ? (error.name || "Error") + ": " + error.message : "Error: " + String(error);
+    const frames = String(error && error.stack || "").split("\\n").filter((line) => /^\\s+at .*computer\\.js:/.test(line));
+    const detail = [head, ...frames].join("\\n");
     process.send({ type: "done", id: message.id, output: output.join("\\n"), error: detail });
   }
 });
@@ -118,6 +123,19 @@ function parseComputerUseElements(text: string): ComputerUseReplElement[] {
     }
   }
   return elements;
+}
+
+function matchElements(text: string, query: unknown): ComputerUseReplElement[] {
+  if (typeof query === "string") {
+    const needle = query.toLowerCase();
+    return parseComputerUseElements(text).filter((element) =>
+      element.text.toLowerCase().includes(needle),
+    );
+  }
+  if (query instanceof RegExp) {
+    return parseComputerUseElements(text).filter((element) => query.test(element.text));
+  }
+  throw new Error("A match needs a string or RegExp.");
 }
 
 /** Line diff of two app-state trees, as `+ added` and `- removed` lines. */
@@ -245,7 +263,7 @@ class ReplSession {
       const output = typeof data.output === "string" ? data.output : "";
       const error = typeof data.error === "string" ? data.error : undefined;
       this.finish(run.id, {
-        output: capOutput(error ? [output, `Error: ${error}`].filter(Boolean).join("\n") : output),
+        output: capOutput(error ? [output, error].filter(Boolean).join("\n") : output),
         images: run.images,
         isError: error !== undefined,
       });
@@ -278,6 +296,24 @@ class ReplSession {
     return { app, text, previous };
   }
 
+  // Resolved from a fresh read right before acting: earlier indexes go stale as the app changes.
+  private async resolveMatch(run: RunState, app: unknown, match: unknown): Promise<number> {
+    const { text } = await this.readState(run, app);
+    const matches = matchElements(text, match);
+    if (matches.length === 1) return matches[0]!.index;
+    if (matches.length === 0)
+      throw new Error(`No element in ${String(app)} matches ${String(match)}.`);
+    const listed = matches
+      .slice(0, MAX_LISTED_MATCHES)
+      .map((element) => `${element.index} ${element.text}`);
+    if (matches.length > MAX_LISTED_MATCHES) {
+      listed.push(`… and ${matches.length - MAX_LISTED_MATCHES} more`);
+    }
+    throw new Error(
+      `${matches.length} elements in ${String(app)} match ${String(match)}; make the match specific enough for one:\n${listed.join("\n")}`,
+    );
+  }
+
   private async dispatch(run: RunState, method: string, args: unknown[]): Promise<unknown> {
     switch (method) {
       case "listApps":
@@ -295,17 +331,8 @@ class ReplSession {
         };
       }
       case "find": {
-        const query = args[1];
-        if (typeof query !== "string" && !(query instanceof RegExp)) {
-          throw new Error("find(app, query) needs a string or RegExp query.");
-        }
         const { text } = await this.readState(run, args[0]);
-        const needle = typeof query === "string" ? query.toLowerCase() : undefined;
-        return parseComputerUseElements(text).filter((element) =>
-          needle === undefined
-            ? (query as RegExp).test(element.text)
-            : element.text.toLowerCase().includes(needle),
-        );
+        return matchElements(text, args[1]);
       }
       case "screenshot": {
         const result = ensureOk(await run.call("computer_screenshot", { app: args[0] }));
@@ -324,7 +351,17 @@ class ReplSession {
         if (input === null || typeof input !== "object" || Array.isArray(input)) {
           throw new Error(`computer.${method} takes one object argument.`);
         }
-        ensureOk(await run.call(toolName, input as Record<string, unknown>));
+        const { match, ...target } = input as Record<string, unknown>;
+        if (match !== undefined) {
+          if (!MATCHABLE_METHODS.has(method)) {
+            throw new Error(`computer.${method} does not take match.`);
+          }
+          if (target.elementIndex !== undefined) {
+            throw new Error("Pass match or elementIndex, not both.");
+          }
+          target.elementIndex = await this.resolveMatch(run, target.app, match);
+        }
+        ensureOk(await run.call(toolName, target));
         return undefined;
       }
     }
