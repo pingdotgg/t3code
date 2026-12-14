@@ -14,8 +14,9 @@ const mathParser = unified()
   .freeze();
 
 export function parseMarkdownWithMath(source: string, parser = mathParser) {
-  const escaped = escapeFileLinkDollars(source);
-  if (!escaped) return parser.parse(source);
+  const original = parser.parse(source);
+  const escaped = escapeFileLinkDollars(source, () => markdownMathRanges(source, original));
+  if (!escaped) return original;
   const tree = parser.parse(escaped.source);
   const restore = (node: Root | Root["children"][number]) => {
     if (node.position) {

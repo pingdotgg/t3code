@@ -131,12 +131,12 @@ try {
   initWords(new WebAssembly.Module(wordsWasm));
 } catch {}
 
-function renderToHtml(markdown: string, options: RenderOptions): Uint8Array {
+function renderToHtml(markdown: string, options: RenderOptions, fallback = markdown): Uint8Array {
   try {
     return wordsRenderToHtml(markdown, options);
   } catch {
     return encoder.encode(
-      `<p>${markdown.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll("\n", "<br>")}</p>`,
+      `<p>${fallback.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll("\n", "<br>")}</p>`,
     );
   }
 }
@@ -414,18 +414,32 @@ function hasRawHeading(source: string, options: RenderOptions): boolean {
  * HTML escaped, and a range claimed more often than that is trusted for none of its claimants.
  */
 function parse(markdown: string, options: RenderOptions): Root {
-  const escaped = options.math && escapeFileLinkDollars(markdown);
+  const original = parseSource(markdown, options);
+  if (!options.math) return original;
+  const escaped = escapeFileLinkDollars(markdown, () => mathRanges(original));
+  return escaped ? parseSource(markdown, options, escaped) : original;
+}
+
+function parseSource(
+  markdown: string,
+  options: RenderOptions,
+  escaped?: ReturnType<typeof escapeFileLinkDollars>,
+) {
   const source = escaped ? escaped.source : markdown;
   const utf16 = utf16Offsets(source);
   const offsetOf = escaped ? (byte: number) => escaped.toOriginal(utf16(byte)) : utf16;
   const render = (escapeHtml?: true) =>
     tokenize(
       decoder.decode(
-        renderToHtml(source, {
-          ...options,
-          ...(escapeHtml ? { escapeHtml } : {}),
-          sourcePositions: true,
-        }),
+        renderToHtml(
+          source,
+          {
+            ...options,
+            ...(escapeHtml ? { escapeHtml } : {}),
+            sourcePositions: true,
+          },
+          markdown,
+        ),
       ),
       offsetOf,
     );
@@ -1617,6 +1631,10 @@ export function markdownTree(
 /** The formulas Words reads in `text`, as source offsets, for editors that keep math as source. */
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
   if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(text)) return [];
+  return mathRanges(parse(text, { math: true, texDelimiters: true }));
+}
+
+function mathRanges(tree: Root) {
   const ranges: Array<{ start: number; end: number }> = [];
   const visit = (node: Root | Element) => {
     for (const child of node.children) {
@@ -1630,7 +1648,7 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
       visit(child);
     }
   };
-  visit(parse(text, { math: true, texDelimiters: true }));
+  visit(tree);
   return ranges;
 }
 

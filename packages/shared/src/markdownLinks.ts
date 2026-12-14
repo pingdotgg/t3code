@@ -1114,20 +1114,29 @@ export function maskMultilineCodeSpans(text: string): string {
 
 // Both Words and remark can pair a dollar in a filename with one in its destination.
 // Escape only links with matching file labels and map parser offsets back to the authored Markdown.
-export function escapeFileLinkDollars(text: string) {
+export function escapeFileLinkDollars(
+  text: string,
+  mathRanges: () => ReadonlyArray<{ start: number; end: number }>,
+) {
   if (!text.includes("$") || !text.includes("](")) return null;
   let source = "";
   let cursor = 0;
   // Backslash escapes in Windows destinations become path separators in Words.
   const dollar = "&#36;";
+  let delimiters: Set<number> | undefined;
   const offsets: number[] = [];
   visitLinkTails(text, (href, from, to, start, image) => {
     if (image || !href.includes("$")) return;
     const label = text.slice(start + 1, from - 1);
     if (!label.includes("$") || label.includes("`") || !isMarkdownFileLinkLabel(label, href))
       return;
-    for (const match of text.slice(start + 1, to).matchAll(/(?<!\\)\$/g)) {
-      const index = start + 1 + match.index;
+    // A literal link inside math or raw HTML has no math delimiter of its own.
+    delimiters ??= new Set(mathRanges().flatMap(({ start, end }) => [start, end - 1]));
+    const markers = delimiters;
+    const link = text.slice(start + 1, to);
+    const dollars = Array.from(link.matchAll(/(?<!\\)\$/g), (match) => start + 1 + match.index);
+    if (!dollars.some((index) => markers.has(index))) return;
+    for (const index of dollars) {
       source += text.slice(cursor, index) + dollar;
       offsets.push(source.length);
       cursor = index + 1;
