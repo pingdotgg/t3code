@@ -26,7 +26,7 @@ type Segments = readonly string[];
 type RecordText = (attachmentId: string, segments: Segments) => void;
 const empty = new Map<string, Segments>();
 
-export function useRenderIndex(threadKey: string | null) {
+export function useRenderIndex(threadKey: string | null, query: string) {
   const [index, setIndex] = useState({ threadKey, pages: empty });
   if (index.threadKey !== threadKey) setIndex({ threadKey, pages: empty });
   const pages = index.threadKey === threadKey ? index.pages : empty;
@@ -40,7 +40,12 @@ export function useRenderIndex(threadKey: string | null) {
       return { threadKey, pages: new Map(previous.pages).set(attachmentId, segments) };
     });
   };
-  return { pages, record };
+  // Batch newly read pages into the next live refresh. A new query can use all of them now.
+  const [snapshot, setSnapshot] = useState({ threadKey, query, pages });
+  const changed = snapshot.threadKey !== threadKey || snapshot.query !== query;
+  if (changed) setSnapshot({ threadKey, query, pages });
+  const published = changed ? pages : snapshot.pages;
+  return { pages, record, published, publish: () => setSnapshot({ threadKey, query, pages }) };
 }
 
 export function countRenderMatches(pages: ReadonlyMap<string, Segments>, query: string) {
@@ -60,7 +65,7 @@ export const RenderFindContext = createContext<{
 
 export function renderFindUrl(src: string) {
   const url = new URL(src, window.location.href);
-  url.searchParams.set(HTML_RENDER_FIND_PARAM, "");
+  url.searchParams.set(HTML_RENDER_FIND_PARAM, "1");
   return url.href;
 }
 
@@ -91,13 +96,36 @@ function matchesFor(segments: Segments, query: string, active: number) {
   return { matches, active: selected };
 }
 
+const bridges = new WeakMap<Document, HTMLScriptElement>();
+
+// React portals still execute in the main window. The sandbox accepts a port only
+// from its parent, so run the port transfer in the pop-out's own document.
+function sendPort(frame: HTMLIFrameElement, port: MessagePort) {
+  const doc = frame.ownerDocument;
+  if (doc === document) {
+    frame.contentWindow?.postMessage("t3-thread-find", "*", [port]);
+    return;
+  }
+  let bridge = bridges.get(doc);
+  if (!bridge) {
+    bridge = doc.createElement("script");
+    bridge.textContent = `document.currentScript.addEventListener("connect", ({detail}) => {
+      detail.frame.contentWindow?.postMessage("t3-thread-find", "*", [detail.port]);
+    });`;
+    doc.head.append(bridge);
+    bridge.remove();
+    bridges.set(doc, bridge);
+  }
+  bridge.dispatchEvent(new CustomEvent("connect", { detail: { frame, port } }));
+}
+
 // Only the window we give the port can reply. Its text and geometry are still untrusted.
 function connect(frame: HTMLIFrameElement, receive: (data: Record<string, unknown>) => void) {
   const { port1, port2 } = new MessageChannel();
   port1.onmessage = ({ data }: MessageEvent<unknown>) => {
     if (data && typeof data === "object") receive(data as Record<string, unknown>);
   };
-  frame.contentWindow?.postMessage("t3-thread-find", "*", [port2]);
+  sendPort(frame, port2);
   return port1;
 }
 
@@ -117,7 +145,9 @@ export function HtmlRenderFind({
   const query = find?.query ?? "";
   const navigationId = find?.navigationId;
   const selection = useStableCallback(() => ({ query, active, navigationId }));
-  const paint = useRef<((current: ReturnType<typeof selection>) => void) | null>(null);
+  const paint = useRef<((current: ReturnType<typeof selection>, navigate: boolean) => void) | null>(
+    null,
+  );
   const record = find?.record;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the mounted sandbox only during Find and reconnects on navigation
   useEffect(() => {
@@ -138,16 +168,18 @@ export function HtmlRenderFind({
         if (validSegments(segments) && typeof revision === "number") {
           const texts = [...segments];
           record(attachmentId, texts);
-          paint.current = (current) => {
-            target.removeAttribute("data-find-position");
-            request += 1;
+          paint.current = (current, navigate) => {
+            if (navigate) {
+              target.removeAttribute("data-find-position");
+              request += 1;
+            }
             port?.postMessage({
               revision,
               selection: request,
               ...matchesFor(texts, current.query, current.active),
             });
           };
-          paint.current(selection());
+          paint.current(selection(), false);
         } else if (
           id === request &&
           typeof top === "number" &&
@@ -172,14 +204,14 @@ export function HtmlRenderFind({
   }, [attachmentId, frameRef, record, selection]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends only page-local offsets to the frame when Find steps
   useEffect(() => {
-    paint.current?.({ query, active, navigationId });
+    paint.current?.({ query, active, navigationId }, true);
   }, [query, active, navigationId]);
   return find ? (
     <span aria-hidden ref={marker} className="pointer-events-none absolute left-0 w-px" />
   ) : null;
 }
 
-// A virtualized row may never have loaded on this device. Read one missing page at a time,
+// A virtualized row may never have loaded on this device. Read missing pages in isolation,
 // without the inline viewer's shortcuts, forms, links or other host actions.
 export function UnmountedRenderFind({
   attachmentId,

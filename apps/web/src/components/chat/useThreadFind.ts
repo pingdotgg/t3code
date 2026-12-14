@@ -78,7 +78,7 @@ export function useThreadFind({
   const setState = (update: (previous: ThreadFindState) => Partial<ThreadFindState>) =>
     store.setState((previous) => (previous.threadKey === threadKey ? update(previous) : previous));
 
-  const renderIndex = useRenderIndex(isOpen ? threadKey : null);
+  const renderIndex = useRenderIndex(isOpen ? threadKey : null, state.query.trim());
   const remote = useServerResults(
     isOpen ? thread : null,
     state.query,
@@ -90,11 +90,12 @@ export function useThreadFind({
     providerInstanceId,
     progressive,
     theme,
-    renderIndex.pages,
+    renderIndex.published,
   );
   const status: "loading" | "error" | null = remote.error
     ? "error"
-    : (remote.isPending && remote.data === null) || remote.data?.pendingRenders !== undefined
+    : (remote.isPending && remote.data === null) ||
+        (!remote.data?.match && remote.data?.pendingRenders !== undefined)
       ? "loading"
       : null;
   const localSelection = rebaseLocalSelection(
@@ -109,10 +110,18 @@ export function useThreadFind({
   const entryId = selectedMatch?.entryId;
   const runId = selectedMatch?.runId;
   const occurrence = selectedMatch?.occurrence;
-  const pendingRender = remote.data?.pendingRenders?.find((id) => !renderIndex.pages.has(id));
-  const counting = remote.data?.complete === false || remote.data?.pendingRenders !== undefined;
+  const counting = remote.data?.complete === false;
   const navigationId = localSelection?.navigationId ?? remote.navigationId;
   const findExpanded = isOpen && state.query.trim().length > 0;
+  // The list is per thread. Keep it while a query edit is debounced so we don't
+  // restart the same sandbox scripts and their timeouts on each keystroke.
+  const scanKey = findExpanded && !remote.error ? threadKey : null;
+  const [scan, setScan] = useState({ key: scanKey, ids: remote.data?.pendingRenders });
+  const ids =
+    scan.key === scanKey && (!remote.data || counting) ? scan.ids : remote.data?.pendingRenders;
+  if (scan.key !== scanKey || scan.ids !== ids) setScan({ key: scanKey, ids });
+  // A silent page can occupy one slot without holding up the other visuals.
+  const pendingRenders = ids?.filter((id) => !renderIndex.pages.has(id)).slice(0, 2);
   const findQuery = isOpen && remote.data?.match ? state.query : "";
   const nextTimeline: TimelineFields = {
     findOpen: isOpen,
@@ -196,6 +205,7 @@ export function useThreadFind({
     });
   };
 
+  const unpublished = renderIndex.pages !== renderIndex.published;
   // Runs from the refresh timer and after a coalesced search settles, against
   // the results and selection showing by then.
   const refreshLiveResults = useEffectEvent(() => {
@@ -205,27 +215,32 @@ export function useThreadFind({
       refreshAfterSearchRef.current = true;
       return;
     }
-    if (!match || state.navigationId !== navigationId) {
-      remote.refresh();
+    if (unpublished) renderIndex.publish();
+    if (
+      !match ||
+      state.navigationId !== navigationId ||
+      (state.offset === 0 &&
+        state.start?.entryId === match.entryId &&
+        state.start.occurrence === match.occurrence &&
+        state.requestId === state.navigationId)
+    ) {
+      if (!unpublished) remote.refresh();
       return;
     }
-    const start = { entryId: match.entryId, occurrence: match.occurrence };
-    if (
-      state.offset === 0 &&
-      state.start?.entryId === start.entryId &&
-      state.start.occurrence === start.occurrence &&
-      state.requestId === state.navigationId
-    ) {
-      remote.refresh();
-    } else {
-      setState((previous) => ({
-        ...previous,
-        start,
-        offset: 0,
-        requestId: previous.navigationId,
-      }));
-    }
+    setState((previous) => ({
+      ...previous,
+      start: { entryId: match.entryId, occurrence: match.occurrence },
+      offset: 0,
+      requestId: previous.navigationId,
+    }));
   });
+  const scanning = Boolean(pendingRenders?.length);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fold frame reads into one search per batch, anchored to the current occurrence
+  useEffect(() => {
+    if (!unpublished || !state.query.trim()) return;
+    const timer = setTimeout(refreshLiveResults, scanning ? 150 : 0);
+    return () => clearTimeout(timer);
+  }, [unpublished, scanning, state.query]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reruns a live refresh that was coalesced behind a server search once that search settles
   useEffect(() => {
     if (!refreshAfterSearchRef.current || remote.isPending) return;
@@ -276,7 +291,7 @@ export function useThreadFind({
           navigationId,
         }
       : null,
-    pendingRender,
+    pendingRenders,
     barProps: {
       open: isOpen,
       query: state.query,

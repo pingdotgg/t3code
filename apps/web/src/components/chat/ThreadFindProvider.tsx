@@ -27,18 +27,22 @@ function ThreadFindProvider({
   ...options
 }: Parameters<typeof useThreadFind>[0] & { children: ReactNode }) {
   const find = useThreadFind(options);
+  const environmentId = options.thread?.environmentId;
+  const record = find.renderFind?.record;
   return (
     <ThreadFindBarContext value={find.barProps}>
       <RenderFindContext value={find.renderFind}>
         <ThreadFindTimelineContext value={find.timelineProps}>{children}</ThreadFindTimelineContext>
-        {options.thread && find.pendingRender && find.renderFind ? (
-          <UnmountedRenderFind
-            key={find.pendingRender}
-            environmentId={options.thread.environmentId}
-            attachmentId={find.pendingRender}
-            record={find.renderFind.record}
-          />
-        ) : null}
+        {environmentId &&
+          record &&
+          find.pendingRenders?.map((attachmentId) => (
+            <UnmountedRenderFind
+              key={attachmentId}
+              environmentId={environmentId}
+              attachmentId={attachmentId}
+              record={record}
+            />
+          ))}
       </RenderFindContext>
     </ThreadFindBarContext>
   );
