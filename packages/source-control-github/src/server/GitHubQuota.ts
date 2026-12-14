@@ -93,9 +93,9 @@ const make = Effect.gen(function* () {
         // GitHub can alternate between live reset windows for the same credential.
         // A healthy balance in one window must not hide an exhausted one in another.
         const previous = current.get(key) ?? [];
-        // A delayed response from before exhaustion cannot reopen a spent window.
-        if (previous.some((entry) => entry.resetAtMs === quota.resetAtMs && entry.remaining === 0))
-          return current;
+        const sameWindow = previous.find((entry) => entry.resetAtMs === quota.resetAtMs);
+        // A higher balance can be a delayed response. Only reset can lift a pause.
+        if (sameWindow && (!low || sameWindow.remaining === 0)) return current;
         const windows = previous.filter(
           (entry) => entry.resetAtMs > now && entry.resetAtMs !== quota.resetAtMs,
         );

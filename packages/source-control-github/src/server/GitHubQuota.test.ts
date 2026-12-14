@@ -33,26 +33,25 @@ describe("GitHubQuota", () => {
       yield* TestClock.setTime(RESET - 600_000);
       const later = Date.parse("2026-12-13T23:55:33-08:00");
       const healthy = headers(4000, "graphql", later);
+      const background = quota.admit("github.com", "graphql");
+      const interactive = quota.admit("github.com", "graphql", { allowReserve: true });
       yield* quota.observe("github.com", healthy);
       yield* quota.observe("github.com", headers(400));
-      const paused = yield* Effect.flip(quota.admit("github.com", "graphql"));
-      assert.strictEqual(paused.retryAt, RESET);
+      assert.strictEqual((yield* Effect.flip(background)).retryAt, RESET);
       yield* quota.observe("github.com", healthy);
-      yield* Effect.flip(quota.admit("github.com", "graphql"));
-      yield* quota.admit("github.com", "graphql", { allowReserve: true });
-      // GitHub can report more left later in the same window, from another region.
       yield* quota.observe("github.com", headers(1000));
-      yield* quota.admit("github.com", "graphql");
+      assert.strictEqual((yield* Effect.flip(background)).retryAt, RESET);
+      yield* interactive;
       yield* quota.observe("github.com", headers(0));
       yield* quota.observe("github.com", headers(800, "graphql", later));
       yield* quota.observe("github.com", headers(1000));
-      const interactive = quota.admit("github.com", "graphql", { allowReserve: true });
       assert.strictEqual((yield* Effect.flip(interactive)).retryAt, RESET);
-      assert.strictEqual((yield* Effect.flip(quota.admit("github.com", "graphql"))).retryAt, later);
+      assert.strictEqual((yield* Effect.flip(background)).retryAt, later);
       yield* TestClock.setTime(RESET);
       yield* interactive;
+      assert.strictEqual((yield* Effect.flip(background)).retryAt, later);
       yield* TestClock.setTime(later);
-      yield* quota.admit("github.com", "graphql");
+      yield* background;
     }).pipe(Effect.provide(GitHubQuota.layer)),
   );
 });
