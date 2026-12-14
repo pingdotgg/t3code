@@ -799,8 +799,9 @@ describe("Messaging collaboration", () => {
     await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
     const box = page.getByRole("textbox", { name: "Search messages" });
     await expect.element(box).toBeVisible();
+    // Typing searches on its own after a debounce. Wait for that hit: an Enter pressed once
+    // the results are current opens the hit instead of searching.
     await userEvent.fill(box, "hello");
-    await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("option")).toBeVisible();
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByText("Only in general")).toBeVisible();
