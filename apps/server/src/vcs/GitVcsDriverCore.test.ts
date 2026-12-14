@@ -5995,9 +5995,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* initRepoWithCommit(cwd);
         yield* writeTextFile(cwd, "src/old.ts", "one\ntwo\nthree\n");
         yield* writeTextFile(cwd, "café notes.md", "draft\n");
+        yield* writeTextFile(cwd, ".gitignore", "*.log\n");
         yield* git(cwd, ["add", "."]);
         yield* git(cwd, ["commit", "-m", "add files"]);
         yield* git(cwd, ["mv", "src/old.ts", "src/new.ts"]);
+        // Force-added: once out of the index, git add refuses the ignored path.
+        yield* writeTextFile(cwd, "debug.log", "log\n");
+        yield* git(cwd, ["add", "-f", "debug.log"]);
         yield* writeTextFile(cwd, "src/new.ts", "one\ntwo\nthree\nfour\n");
         yield* writeTextFile(cwd, "café notes.md", "draft\nedit\n");
         const driver = yield* GitVcsDriver.GitVcsDriver;
@@ -6006,6 +6010,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.deepEqual(status.workingTree.files, [
           { path: "café notes.md", insertions: 1, deletions: 0 },
+          { path: "debug.log", insertions: 1, deletions: 0 },
           { path: "src/new.ts", insertions: 1, deletions: 0 },
           { path: "src/old.ts", insertions: 0, deletions: 0 },
         ]);
@@ -6013,6 +6018,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           stage: { filePaths: status.workingTree.files.map((file) => file.path) },
         });
         assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+        assert.equal(yield* git(cwd, ["show", "HEAD:debug.log"]), "log");
       }),
     );
 
@@ -8791,7 +8797,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               yield* driver.prepareCommitContext(commitCwd, undefined, { includePatch: false }),
             );
           }
-          yield* driver.commit(commitCwd, "Finish merge", "", { stage: {} });
+          // Naming every change, as the commit dialog does, finishes the merge too.
+          yield* driver.commit(commitCwd, "Finish merge", "", {
+            stage: { filePaths: ["README.md", "feature.txt", "unrelated.txt"] },
+          });
           assert.equal(
             yield* git(cwd, ["show", "-s", "--format=%P", "HEAD"]),
             `${mainHead} ${featureHead}`,

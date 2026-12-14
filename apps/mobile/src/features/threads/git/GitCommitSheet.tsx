@@ -168,7 +168,8 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
       featureBranch,
       ...(commitMessage ? { commitMessage } : {}),
       ...(commitStatus?.refName ? { expectedBranch: commitStatus.refName } : {}),
-      ...(excludedFiles.size > 0 ? { filePaths: selectedFiles.map((file) => file.path) } : {}),
+      // Changes made after the list loaded were never shown, so name the files even when all are checked.
+      filePaths: selectedFiles.map((file) => file.path),
       onProgress: (event) => {
         if (event.kind === "action_failed") checkedOutBranch = event.createdBranch;
       },

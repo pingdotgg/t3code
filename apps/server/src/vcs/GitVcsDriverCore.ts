@@ -4740,6 +4740,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // git add takes --pathspec-from-file from Git 2.25; older Git keeps the argument form.
   const supportsPathspecFromFile = (cwd: string) => gitAtLeast(cwd, 25);
 
+  // Commit dialogs send every file they listed. While that is still every change, staging all of
+  // them is the same commit, and Git need not match each pathspec against the whole index.
+  const coversEveryChange = Effect.fnUntraced(function* (
+    cwd: string,
+    filePaths: readonly string[],
+  ) {
+    const selected = new Set(filePaths);
+    const status = yield* readStatusDetailsLocal(cwd, {
+      includeDivergence: false,
+      includeNumstat: false,
+    });
+    return status.workingTree.files.every((file) => selected.has(file.path));
+  });
+
   const stageCommitChanges = Effect.fnUntraced(function* (
     cwd: string,
     filePaths?: readonly string[],
@@ -4748,7 +4762,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const config = env
       ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
       : [];
-    if (filePaths && filePaths.length > 0) {
+    if (filePaths && filePaths.length > 0 && !(yield* coversEveryChange(cwd, filePaths))) {
       const fromStdin = yield* supportsPathspecFromFile(cwd);
       const selection = commitPathspecs(filePaths, fromStdin);
       if (env) {

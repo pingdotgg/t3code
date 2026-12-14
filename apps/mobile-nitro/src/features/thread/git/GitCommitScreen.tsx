@@ -156,7 +156,8 @@ export function GitCommitScreen() {
           featureBranch,
           ...(commitMessage ? { commitMessage } : {}),
           ...(status?.refName ? { expectedBranch: status.refName } : {}),
-          ...(excluded.size > 0 ? { filePaths: selected.map((file) => file.path) } : {}),
+          // Changes made after the list loaded were never shown, so name the files even when all are checked.
+          filePaths: selected.map((file) => file.path),
           onProgress: (event) => {
             if (event.kind === "action_failed") checkedOutBranch = event.createdBranch;
           },
