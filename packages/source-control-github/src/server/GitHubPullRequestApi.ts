@@ -125,6 +125,8 @@ import {
   PULL_REQUEST_SEARCH_MAX_ROWS,
   gitHubReactionContent,
   reviewThreadConversation,
+  reviewBody,
+  toConversationPage,
   type GitHubPullRequestActivity,
   type GitHubPullRequestActivityPage,
   type GitHubWorkflowRunPage,
@@ -142,6 +144,7 @@ import {
   gitHubActionsJobId,
   tailLogLines,
   type ProviderAcrossListCursor,
+  type ProviderChangeRequestActivity,
   type ProviderChangeRequestSummary,
   type ProviderCheckLog,
   type ProviderCheckReference,
@@ -485,8 +488,25 @@ const FILES_VIEWED_PER_REQUEST = 100;
 const NODE_ID_CACHE_CAPACITY = 128;
 
 const REVIEW_THREAD_PAGES = 10;
-
 const CHECK_CONTEXT_PAGES = 10;
+
+function threadConversation(
+  entries: ReadonlyArray<GitHubReviewThreadEntry>,
+  cursor: string | null,
+) {
+  const reviewThreads = entries.map((entry) => ({
+    ...entry.thread,
+    commentCount: entry.commentCount,
+    ...(entry.nextCommentCursor === null ? {} : { nextCommentsCursor: entry.nextCommentCursor }),
+  }));
+  return {
+    comments: reviewThreadConversation(reviewThreads),
+    reviewThreads,
+    commentCount: entries.reduce((total, entry) => total + entry.commentCount, 0),
+    truncated: cursor !== null || entries.some((entry) => entry.nextCommentCursor !== null),
+    reviewThreadsTruncated: cursor !== null,
+  };
+}
 
 export interface GitHubPullRequestListBatch {
   readonly items: ReadonlyArray<GitHubPullRequestListItem>;
@@ -656,6 +676,13 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly number: number;
     }) => Effect.Effect<GitHubPullRequestStack | null, GitHubPullRequestApiError>;
 
+    readonly getPullRequestConversation: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+      readonly number: number;
+    }) => Effect.Effect<ProviderChangeRequestActivity, GitHubPullRequestApiError>;
+
     readonly getPullRequestActivity: (input: {
       readonly cwd: string;
       readonly repository: string;
@@ -720,14 +747,17 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly number: number;
     }) => Effect.Effect<GitHubReviewThreadComments, GitHubPullRequestApiError>;
 
-    readonly getReviewThreadComments: (input: {
-      readonly cwd: string;
-      readonly repository: string;
-      readonly host: string;
-      readonly number: number;
-      readonly threadId: string;
-      readonly cursor: string;
-    }) => Effect.Effect<PullRequestThreadCommentsResult, GitHubPullRequestApiError>;
+    readonly getReviewThreadComments: (
+      input: {
+        readonly cwd: string;
+        readonly repository: string;
+        readonly host: string;
+        readonly number: number;
+        readonly threadId: string;
+        readonly cursor: string;
+      },
+      mode?: "conversation",
+    ) => Effect.Effect<PullRequestThreadCommentsResult, GitHubPullRequestApiError>;
 
     readonly getViewerAccess: (input: {
       readonly cwd: string;
@@ -2418,6 +2448,56 @@ export const make = Effect.gen(function* () {
       );
     }),
 
+    getPullRequestConversation: Effect.fn("GitHubPullRequestApi.getPullRequestConversation")(
+      function* (input) {
+        const { owner, name } = parseRepositorySelector(input.repository);
+        const target = { ...input, operation: "getPullRequestConversation" };
+        const remarks: PullRequestComment[] = [];
+        const entries: GitHubReviewThreadEntry[] = [];
+        const dismissals = new Map<string, string>();
+        let commentsAfter: string | null = null;
+        let reviewsAfter: string | null = null;
+        let threadsAfter: string | null = null;
+        let dismissalsAfter: string | null = null;
+        for (let page = 0; page < REVIEW_THREAD_PAGES; page++) {
+          const read: NonNullable<ReturnType<typeof toConversationPage>> = yield* client
+            .PullRequestConversation({
+              owner,
+              name,
+              number: input.number,
+              withComments: page === 0 || commentsAfter !== null,
+              commentsAfter,
+              withReviews: page === 0 || reviewsAfter !== null,
+              reviewsAfter,
+              withThreads: page === 0 || threadsAfter !== null,
+              threadsAfter,
+              withDismissals: page === 0 || dismissalsAfter !== null,
+              dismissalsAfter,
+            })
+            .pipe(graphql(target), Effect.map(toConversationPage), Effect.flatMap(found(target)));
+          remarks.push(...read.remarks);
+          entries.push(...read.threads);
+          for (const [id, message] of read.dismissals) dismissals.set(id, message);
+          ({ commentsAfter, reviewsAfter, threadsAfter, dismissalsAfter } = read);
+          if (!commentsAfter && !reviewsAfter && !threadsAfter && !dismissalsAfter) break;
+        }
+        const threads = threadConversation(entries, threadsAfter);
+        const topLevelCommentsTruncated = commentsAfter !== null || reviewsAfter !== null;
+        return {
+          comments: [
+            ...remarks.map((comment) => ({ ...comment, body: reviewBody(comment, dismissals) })),
+            ...threads.comments,
+          ].sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
+          commentCount: remarks.length + threads.commentCount,
+          commentsTruncated: topLevelCommentsTruncated || threads.truncated,
+          topLevelCommentsTruncated,
+          reviewThreads: threads.reviewThreads,
+          reviewThreadsTruncated: threads.reviewThreadsTruncated,
+          commits: [],
+        };
+      },
+    ),
+
     getPullRequestActivity: Effect.fn("GitHubPullRequestApi.getPullRequestActivity")(
       function* (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
@@ -2580,30 +2660,33 @@ export const make = Effect.gen(function* () {
     getPullRequestDiffFileContents,
 
     getReviewThreadComments: Effect.fn("GitHubPullRequestApi.getReviewThreadComments")(
-      function (input) {
+      function (input, mode) {
         const { owner, name } = parseRepositorySelector(input.repository);
-        return client
-          .ReviewThreadComments({
-            owner,
-            name,
-            number: input.number,
-            threadId: input.threadId,
-            after: input.cursor,
-          })
-          .pipe(
-            graphql({ ...input, operation: "getReviewThreadComments" }),
-            Effect.map(toReviewThreadCommentsPage),
-            Effect.flatMap(({ belongsToPullRequest, ...page }) =>
-              belongsToPullRequest
-                ? Effect.succeed(page)
-                : Effect.fail(
-                    new GitHubSubjectScopeError({
-                      cwd: input.cwd,
-                      operation: "getReviewThreadComments",
-                    }),
-                  ),
-            ),
-          );
+        const variables = {
+          owner,
+          name,
+          number: input.number,
+          threadId: input.threadId,
+          after: input.cursor,
+        };
+        const read =
+          mode === "conversation"
+            ? client.ConversationThreadComments(variables)
+            : client.ReviewThreadComments(variables);
+        return read.pipe(
+          graphql({ ...input, operation: "getReviewThreadComments" }),
+          Effect.map(toReviewThreadCommentsPage),
+          Effect.flatMap(({ belongsToPullRequest, ...page }) =>
+            belongsToPullRequest
+              ? Effect.succeed(page)
+              : Effect.fail(
+                  new GitHubSubjectScopeError({
+                    cwd: input.cwd,
+                    operation: "getReviewThreadComments",
+                  }),
+                ),
+          ),
+        );
       },
     ),
 
@@ -2624,25 +2707,36 @@ export const make = Effect.gen(function* () {
         const dismissalsByReviewId = new Map(first.dismissalsByReviewId);
         const dismissalCursor = first.nextDismissalCursor;
         let cursor = first.nextCursor;
-        let page = 1;
-        // Later pages carry the threads alone; the PR-wide fields above come from the first.
-        while (cursor !== null && page < REVIEW_THREAD_PAGES) {
-          const later: Pick<
-            GitHubReviewThreadPage,
-            "threads" | "nextCursor" | "avatarsByLogin" | "botLogins"
-          > = yield* client
-            .ReviewThreadPages({ owner, name, number: input.number, after: cursor })
+        let loaded = first.rawCount;
+        let total = first.totalThreads;
+        // Hidden threads consume rows too. Keep the old 1,000-row limit and trust a cursor
+        // past the reported count when a conversation grows during the read.
+        const limit = 100 * REVIEW_THREAD_PAGES;
+        for (
+          let page = 0;
+          cursor !== null && loaded < limit && page < REVIEW_THREAD_PAGES;
+          page++
+        ) {
+          const later: NonNullable<ReturnType<typeof toLaterReviewThreadPage>> = yield* client
+            .ReviewThreadPages({
+              owner,
+              name,
+              number: input.number,
+              after: cursor,
+              first: Math.min(100, limit - loaded, Math.max(10, total - loaded)),
+            })
             .pipe(
               graphql(target),
               Effect.map(toLaterReviewThreadPage),
               Effect.flatMap(found(target)),
             );
+          loaded += later.rawCount;
+          total = later.totalThreads;
           entries.push(...later.threads);
           for (const login of later.botLogins) botLogins.add(login);
           for (const [login, avatarUrl] of later.avatarsByLogin)
             avatarsByLogin.set(login, avatarUrl);
           cursor = later.nextCursor;
-          page += 1;
         }
 
         if (dismissalCursor !== null) {
@@ -2672,20 +2766,9 @@ export const make = Effect.gen(function* () {
               dismissalsByReviewId.set(id, message);
         }
 
-        const reviewThreads = entries.map((entry) => ({
-          ...entry.thread,
-          commentCount: entry.commentCount,
-          ...(entry.nextCommentCursor === null
-            ? {}
-            : { nextCommentsCursor: entry.nextCommentCursor }),
-        }));
         return {
-          comments: reviewThreadConversation(reviewThreads),
+          ...threadConversation(entries, cursor),
           dismissalsByReviewId,
-          reviewThreads,
-          commentCount: entries.reduce((total, entry) => total + entry.commentCount, 0),
-          truncated: cursor !== null || entries.some((entry) => entry.nextCommentCursor !== null),
-          reviewThreadsTruncated: cursor !== null,
           reactions,
           reactionsById,
           editedAtById,

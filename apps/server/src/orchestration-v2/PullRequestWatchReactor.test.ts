@@ -915,7 +915,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       }),
   );
 
-  it.effect.each(["single page", "page failure"])("wakes a watched thread once: %s", (mode) =>
+  const wakeCases = ["single page", "page failure", "top-level truncated"];
+  it.effect.each(wakeCases)("wakes a watched thread once: %s", (mode) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make(`runtime-pull-request-watch-wake-${mode}`);
@@ -1008,6 +1009,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                       : [...firstTen, { ...remark, kind: "issue-comment" }],
                   commentCount: mode === "single page" ? 1 : 13,
                   commentsTruncated: mode !== "single page",
+                  topLevelCommentsTruncated: mode === "top-level truncated" && !recovering,
                   reviewThreadsTruncated: mode === "thread list truncated" && !recovering,
                   reviewThreads:
                     mode === "single page"

@@ -3,7 +3,6 @@ import {
   isOrchestrationV2WorkActive,
   MessageId,
   type OrchestrationV2Notification,
-  type PullRequestActivity,
   type PullRequestComment,
   type PullRequestDetail,
   type PullRequestRef,
@@ -40,6 +39,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import {
+  type ProviderChangeRequestActivity,
   type ProviderChangeRequestWatchFingerprint,
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -419,12 +419,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     function* (
       key: string,
       reference: PullRequestRef,
-      activity: PullRequestActivity,
+      activity: ProviderChangeRequestActivity,
       now: number,
       rereadMs: number,
     ) {
-      // Comment cursors cannot account for missing threads. Only finish a truncated read
-      // when the host confirms that every thread was listed.
+      // Reply cursors cannot recover missing threads, issue comments or reviews.
+      if (activity.topLevelCommentsTruncated) return null;
       if (activity.commentsTruncated && activity.reviewThreadsTruncated !== false) return null;
 
       const visibleThrough = activity.comments.reduce(
@@ -461,11 +461,14 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           while (cursor !== null) {
             if (cursors.has(cursor)) return null;
             cursors.add(cursor);
-            const page: PullRequestThreadCommentsResult = yield* pullRequests.threadComments({
-              ...reference,
-              threadId: thread.id,
-              cursor,
-            });
+            const page: PullRequestThreadCommentsResult = yield* pullRequests.threadComments(
+              {
+                ...reference,
+                threadId: thread.id,
+                cursor,
+              },
+              "conversation",
+            );
             for (const comment of page.comments) {
               comments.set(comment.id, {
                 ...comment,
@@ -691,8 +694,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),
         Effect.exit(
           plan.activity
-            ? pullRequests.activity(reference).pipe(Effect.asSome)
-            : Effect.succeed(Option.none<PullRequestActivity>()),
+            ? pullRequests.activity(reference, "conversation").pipe(Effect.asSome)
+            : Effect.succeed(Option.none<ProviderChangeRequestActivity>()),
         ),
       ],
       { concurrency: 2 },
@@ -755,7 +758,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     }
     const activity = Exit.isSuccess(activityRead)
       ? activityRead.value
-      : Option.none<PullRequestActivity>();
+      : Option.none<ProviderChangeRequestActivity>();
 
     // Never advance the remark watermark past comments an incomplete read could have missed.
     const remarks = Option.isSome(activity)
