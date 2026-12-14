@@ -353,6 +353,12 @@ export const extractAntigravityElicitationForm: NonNullable<
     return { ...question, header: `Question ${index + 1}`, question: field.title.trim() };
   });
   if (answerByLabel) {
+    const rawRequired = (request.requestedSchema as { readonly required?: unknown }).required;
+    const required = new Set(
+      Array.isArray(rawRequired)
+        ? rawRequired.filter((id): id is string => typeof id === "string")
+        : [],
+    );
     return {
       questions,
       respond: (answers) => {
@@ -360,7 +366,10 @@ export const extractAntigravityElicitationForm: NonNullable<
         for (const question of questions) {
           const answer = Object.hasOwn(answers, question.id) ? answers[question.id] : undefined;
           const labelToConst = labelToConstByQuestion.get(question.id);
-          if (answer === undefined || labelToConst === undefined) continue;
+          if (answer === undefined || labelToConst === undefined) {
+            if (required.has(question.id)) return { action: "cancel" };
+            continue;
+          }
           if (question.multiSelect) {
             if (typeof answer === "string") {
               if (answer.length > 0) content[`${question.id}_other`] = answer;
@@ -379,6 +388,9 @@ export const extractAntigravityElicitationForm: NonNullable<
               if (selected.length > 0 || answer.length === 0) content[question.id] = selected;
               if (extra.length > 0) content[`${question.id}_other`] = extra.join("\n");
             }
+            if (required.has(question.id) && !Object.hasOwn(content, question.id)) {
+              return { action: "cancel" };
+            }
           } else if (typeof answer === "string") {
             const mapped = labelToConst.get(answer);
             if (mapped !== undefined) {
@@ -392,6 +404,15 @@ export const extractAntigravityElicitationForm: NonNullable<
                 content[`${question.id}_other`] = answer;
               }
             }
+            if (
+              required.has(question.id) &&
+              !Object.hasOwn(content, question.id) &&
+              !Object.hasOwn(content, `${question.id}_other`)
+            ) {
+              return { action: "cancel" };
+            }
+          } else if (required.has(question.id)) {
+            return { action: "cancel" };
           }
         }
         return { action: "accept", content };

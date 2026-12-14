@@ -632,6 +632,22 @@ describe("Antigravity permissions and questions", () => {
       action: "accept",
       content: { q1_other: "Purple" },
     });
+
+    const requiredMulti = extractAntigravityElicitationForm({
+      sessionId: "session-1",
+      mode: "form",
+      message: "The agent has 1 question.",
+      requestedSchema: {
+        type: "object",
+        required: ["q1"],
+        properties: { q1: multiChoiceField, q1_other: otherField },
+      },
+    } as EffectAcpSchema.CreateElicitationRequest);
+    expect(requiredMulti?.respond({ q1: "Purple" })).toEqual({ action: "cancel" });
+    expect(requiredMulti?.respond({ q1: ["Type checking", "Purple"] })).toEqual({
+      action: "accept",
+      content: { q1: ["1"], q1_other: "Purple" },
+    });
   });
 });
 
