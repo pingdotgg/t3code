@@ -3069,7 +3069,28 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       yield* insert("pending:", 1, "pending", null);
       yield* insert("running:", 1, "running", null);
 
-      assert.equal(yield* outbox.pruneSettled, 1_203);
+      const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+      assert.equal(
+        yield* outbox.pruneSettled.pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement.compile());
+            return Effect.succeed(statement);
+          }),
+        ),
+        1_203,
+      );
+      const [pruneQuery, pruneParams] = statements[0]!;
+      const plan = yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${pruneQuery}`,
+        pruneParams,
+      );
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes(
+            "orchestration_v2_effect_outbox_prune_settled_idx (status=? AND completed_at<?)",
+          ),
+        ),
+      );
 
       const remaining = yield* sql<{ readonly effect_id: string }>`
         SELECT effect_id FROM orchestration_v2_effect_outbox ORDER BY effect_id
