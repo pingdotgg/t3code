@@ -920,14 +920,19 @@ export const make = Effect.gen(function* () {
     request: HttpServerRequest.HttpServerRequest,
   ): Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError> => {
     const dpopToken = parseDpopToken(request);
-    const credential = resolveRequestCredential(request);
+    const resolved = resolveRequestCredential(request);
+    const crossOriginCookie =
+      resolved !== undefined &&
+      isBrowserCookieCredential(resolved.source) &&
+      !isBrowserOriginAllowed(request, trustedBrowserOrigins);
+    // A client on another origin that sends its own token, as the browser extension does from the
+    // browser where the user is signed in, is that token's session; the cookie only rode along.
+    const headerToken = crossOriginCookie ? (parseBearerToken(request) ?? dpopToken) : null;
+    const credential = headerToken === null ? resolved : { token: headerToken, source: "header" };
     if (!credential?.token) {
       return Effect.fail(new ServerAuthMissingCredentialError({}));
     }
-    if (
-      isBrowserCookieCredential(credential.source) &&
-      !isBrowserOriginAllowed(request, trustedBrowserOrigins)
-    ) {
+    if (crossOriginCookie && headerToken === null) {
       return Effect.fail(
         new ServerAuthInvalidCredentialError({
           diagnostic: "Browser sessions are only accepted from the app's own origin.",

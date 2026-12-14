@@ -950,6 +950,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           expect((yield* serverAuth.authenticateHttpRequest(request)).sessionId).toBe(
             bearer.sessionId,
           );
+
+          // The browser extension sends its own token, and the browser adds the user's cookie.
+          const sessions = yield* SessionStore.SessionStore;
+          const browser = yield* serverAuth.createBrowserSession(
+            (yield* serverAuth.issuePairingCredential()).credential,
+            requestMetadata,
+          );
+          const withCookie = {
+            cookies: { [sessions.cookieName]: browser.sessionToken },
+            headers: {
+              host: "192.168.1.50:3773",
+              origin: "chrome-extension://abcdefghijklmnop",
+              authorization: `${scheme} ${bearer.token}`,
+            },
+          } as never;
+          expect((yield* serverAuth.authenticateHttpRequest(withCookie)).sessionId).toBe(
+            bearer.sessionId,
+          );
         }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 
