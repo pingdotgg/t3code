@@ -6,7 +6,7 @@ import {
   adjacentGroupMembers,
   threadGroupCollapsed,
   threadGroups,
-  threadHasVisiblePullRequest,
+  threadGroupPullRequestCount,
 } from "./threadGroups.ts";
 import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
 import { isListedThreadLineage, isProviderNativeSubagentThread } from "@t3tools/contracts";
@@ -695,7 +695,7 @@ export function layoutThreadGroupSection(input: {
           collapsed,
           active: selected !== undefined,
           dot: collapsed ? resolveProjectFolderDot(members) : null,
-          pullRequestCount: members.filter(threadHasVisiblePullRequest).length,
+          pullRequestCount: threadGroupPullRequestCount(members),
           sharedWakeAt:
             section === "snoozed" && members.every((member) => member.snoozedUntil === wake)
               ? wake
