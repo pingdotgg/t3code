@@ -59,6 +59,7 @@ const providerTurn = (
   turn: StubTurn,
   status: OrchestrationV2ProviderTurn["status"],
   completedAt: DateTime.Utc | null,
+  usedTokens?: number,
 ): Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "provider_turn.updated" }> => ({
   type: "provider_turn.updated",
   driver: turn.driver,
@@ -76,6 +77,9 @@ const providerTurn = (
     status,
     startedAt: turn.startedAt,
     completedAt,
+    ...(usedTokens === undefined
+      ? {}
+      : { tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(turn.startedAt) } }),
   },
 });
 
@@ -173,10 +177,10 @@ const childSubagentId = (child: ThreadId) => NodeId.make(`node:native:${child}`)
 
 /** Native provider events for `Story.emit`, aimed at the latest turn of a thread. */
 export const ProviderEvents = {
-  turnRunning: (threadId: ThreadId) =>
+  turnRunning: (threadId: ThreadId, usedTokens?: number) =>
     builder(threadId, "turn running", (turn) =>
       Effect.succeed({
-        events: [providerTurn(turn, "running", null)],
+        events: [providerTurn(turn, "running", null, usedTokens)],
         ingested: providerTurnIs(turn, "running"),
       }),
     ),
@@ -595,6 +599,7 @@ export const ProviderEvents = {
     input: {
       readonly child: ThreadId;
       readonly status: "running" | "completed" | "failed" | "interrupted";
+      readonly nativeTaskId?: string;
       readonly members?: ReadonlyArray<ThreadId>;
       readonly result?: string;
       /** The model the provider reports the child running on, once it knows. */
@@ -653,7 +658,10 @@ export const ProviderEvents = {
                 providerInstanceId: turn.instanceId,
                 providerThreadId: childProviderThreadId(input.child),
                 childThreadId: input.child,
-                nativeTaskRef: null,
+                nativeTaskRef:
+                  input.nativeTaskId === undefined
+                    ? null
+                    : { driver: turn.driver, nativeId: input.nativeTaskId, strength: "strong" },
                 prompt: `work for ${input.child}`,
                 title: input.child,
                 model: input.model ?? null,
@@ -954,6 +962,20 @@ export const ProviderEvents = {
             event.type === "turn-item.updated" &&
             event.payload.status === item.status,
         };
+      }),
+    ),
+
+  restartPromptRecorded: (threadId: ThreadId) =>
+    builder(threadId, "restart prompt recorded", (turn) =>
+      Effect.succeed({
+        events: turn.carriedSteerMessageIds.map((messageId) => ({
+          type: "steer.updated" as const,
+          driver: turn.driver,
+          threadId,
+          runId: turn.runId,
+          messageId,
+          status: "completed" as const,
+        })),
       }),
     ),
 

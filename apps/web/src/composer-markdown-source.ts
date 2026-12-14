@@ -591,6 +591,12 @@ function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
   });
 }
 
+export function collapseDetachedMarkdownSource(state: EditorState): EditorState {
+  const revealed = markdownSourceKey.getState(state)?.revealed ?? [];
+  if (revealed.length === 0) return state;
+  return state.apply(collapseRevealed(state, revealed));
+}
+
 /** Keeps source `normalizeDetached` revealed out of what undo, redo and edits see. */
 const MarkdownSourceHistoryExtension = Extension.create({
   name: "composer-markdown-source-history",

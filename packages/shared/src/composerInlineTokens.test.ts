@@ -276,6 +276,46 @@ describe("collectComposerInlineTokens", () => {
       ]);
     }
     expect(collectComposerInlineTokens("Sum **$a + b$** now")).toEqual([]);
+    expect(
+      collectComposerInlineTokens("Use $review on [a.md](a.md) and **$council").map(
+        (token) => token.source,
+      ),
+    ).toEqual(["$review", "[a.md](a.md)"]);
+    for (const text of ["Use $review and *$council", "Costs $10, try ~~$review"]) {
+      expect(composerMathRanges(text, markdownMathRanges)).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["I paid $20 ($x$)", ["$x$"], []],
+    ["I paid $20 ($x$ per unit)", ["$x$"], []],
+    ["花了$20（$x$）和$30（$y$）", ["$x$", "$y$"], []],
+    ["Use $review on [a.md](a.md) and ($x$) now", ["$x$"], ["$review", "[a.md](a.md)"]],
+    ["Use $review on [a.md](a.md) and *$x$* now", ["$x$"], ["$review", "[a.md](a.md)"]],
+    ["Costs $20 or **$a + b$** now", ["$a + b$"], []],
+    ["Use $review and ~~$a + b$~~ now", ["$a + b$"], ["$review"]],
+    ["Paid $20 ($$x$$) and ($y$)", ["$$x$$", "$y$"], []],
+    ["Paid $20 ($a + *$) ok", ["$a + *$"], []],
+    ["Use $review *$x$* and *$council", ["$x$"], ["$review"]],
+  ])("keeps wrapped math after an amount or skill: %s", (text, formulas, tokens) => {
+    expect(composerMathRanges(text, markdownMathRanges).map(({ source }) => source)).toEqual(
+      formulas,
+    );
+    expect(collectComposerInlineTokens(text).map((token) => token.source)).toEqual(tokens);
+  });
+
+  it.each([
+    ["$a + *$是，$b$ 也是", ["$a + *$", "$b$"]],
+    ["$20 then $a + *$b$", ["$a + *$"]],
+    ["$2 + *$是 $x$", ["$2 + *$", "$x$"]],
+    ["$2 + *$是$*x$", ["$2 + *$", "$*x$"]],
+    ["$2 + ($是$x$", ["$2 + ($", "$x$"]],
+    ["$2 + \\text{ @README.md } + ($是$x$", ["$2 + \\text{ @README.md } + ($", "$x$"]],
+  ])("keeps a formula that ends in a marker before another: %s", (text, formulas) => {
+    expect(composerMathRanges(text, markdownMathRanges).map(({ source }) => source)).toEqual(
+      formulas,
+    );
+    expect(collectComposerInlineTokens(`${text} `)).toEqual([]);
   });
 
   it("reads math once however many emphasised skills follow a stray dollar", () => {

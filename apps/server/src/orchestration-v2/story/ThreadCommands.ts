@@ -1,9 +1,11 @@
 import {
   type ChatAttachment,
   type CommandId,
+  IsoDateTime,
   type MessageId,
   type ModelSelection,
   type OrchestrationV2Command,
+  type OrchestrationV2LinkedSender,
   type OrchestrationV2Notification,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
@@ -17,6 +19,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type * as Orchestrator from "../Orchestrator.ts";
@@ -99,6 +102,8 @@ interface SendOptions {
   readonly createdBy?: "user" | "agent";
   readonly creationSource?: "web" | "mcp" | "provider" | "server";
   readonly senderThreadId?: ThreadId;
+  readonly linkedSender?: OrchestrationV2LinkedSender;
+  readonly deliveryIntent?: "auto" | "steer" | "restart";
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
@@ -123,6 +128,8 @@ const dispatchMessage = (
   attachments: [...(options.attachments ?? [])],
   ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
   ...(options.senderThreadId === undefined ? {} : { senderThreadId: options.senderThreadId }),
+  ...(options.linkedSender === undefined ? {} : { linkedSender: options.linkedSender }),
+  ...(options.deliveryIntent === undefined ? {} : { deliveryIntent: options.deliveryIntent }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
@@ -251,6 +258,31 @@ export const Thread = {
     threadId,
     build: (ctx, tid) =>
       Effect.succeed({ type: "thread.stop", commandId: ctx.nextCommandId("stop"), threadId: tid }),
+  }),
+
+  stopSubagent: (parentThreadId: ThreadId, child: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `subagent.stop (${child})`,
+    threadId: parentThreadId,
+    peerId: child,
+    build: Effect.fn("Story.Thread.stopSubagent")(function* (ctx, tid, childTid) {
+      const projection = yield* projectionOf(ctx.orchestrator, tid);
+      const subagent = yield* orFail(
+        projection.subagents.find((candidate) => candidate.childThreadId === childTid),
+        `Thread.stopSubagent: no subagent for ${childTid} on ${tid}`,
+      );
+      const runId = yield* orFail(
+        subagent.runId ?? activeRunId(projection),
+        `Thread.stopSubagent: subagent ${subagent.id} has no run on ${tid}`,
+      );
+      return {
+        type: "subagent.stop" as const,
+        commandId: ctx.nextCommandId("stop-subagent"),
+        threadId: tid,
+        runId,
+        subagentId: subagent.id,
+      };
+    }),
   }),
 
   interrupt: (
@@ -577,6 +609,51 @@ export const Thread = {
         number,
         watching: true,
         link: { url: `https://github.com/pingdotgg/t3code/pull/${number}`, source: "agent" },
+      }),
+  }),
+
+  unwatchPr: (threadId: ThreadId, number: number): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `unwatchPr (#${number})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.pull-request.watch",
+        commandId: ctx.nextCommandId("unwatch-pr"),
+        threadId: tid,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number,
+        watching: false,
+        link: { url: `https://github.com/pingdotgg/t3code/pull/${number}`, source: "agent" },
+      }),
+  }),
+
+  visit: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.visit",
+    threadId,
+    build: (ctx, tid) =>
+      DateTime.now.pipe(
+        Effect.map((now) => ({
+          type: "thread.visit" as const,
+          commandId: ctx.nextCommandId("visit"),
+          threadId: tid,
+          visitedAt: IsoDateTime.make(DateTime.formatIso(now)),
+          opened: true,
+        })),
+      ),
+  }),
+
+  markUnread: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.mark-unread",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.mark-unread",
+        commandId: ctx.nextCommandId("mark-unread"),
+        threadId: tid,
       }),
   }),
 
