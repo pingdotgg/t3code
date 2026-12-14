@@ -513,6 +513,8 @@ function ScheduledTaskEditor(props: {
   const automaticBaseRefLoading =
     automaticBaseRefCwd !== null && !automaticBaseRefs.loaded && automaticBaseRefs.error === null;
 
+  const deliveryLabel = m(msg({ context: "how a scheduled task sends its prompt" })`Delivery`);
+  const deliveryMode = m(SCHEDULED_TASK_SEND_MODE_COPY[draft.sendMode].label);
   const destinationLabel = useScheduledTaskDestinationLabel(environmentId, draft.threadId);
   const boundThread = useScheduledTaskThread(environmentId, draft.threadId);
   // Bound runs use the thread's current model, so the locked row shows that one.
@@ -929,12 +931,13 @@ function ScheduledTaskEditor(props: {
         config?.environment.capabilities.scheduledTaskSendMode === true ? (
           <ValueRow
             key="send-mode"
-            label={m(msg({ context: "how a scheduled task sends its prompt" })`Delivery`)}
-            value={m(SCHEDULED_TASK_SEND_MODE_COPY[draft.sendMode].label)}
+            label={deliveryLabel}
+            value={deliveryMode}
             chevron="down"
             disabled={disabled}
             menu={
               <MenuOverlay
+                accessibilityTitle={`${deliveryLabel}, ${deliveryMode}`}
                 items={SCHEDULED_TASK_SEND_MODES.map((mode) => ({
                   id: mode,
                   title: m(SCHEDULED_TASK_SEND_MODE_COPY[mode].label),

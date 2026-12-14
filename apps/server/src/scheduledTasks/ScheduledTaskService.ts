@@ -1158,7 +1158,7 @@ export const layer = Layer.effect(
         // late fallback moves it to its own run, which this watch then follows.
         let undelivered = false;
         if (current.userMessageId !== messageId) {
-          yield* threadManagement.awaitActiveSteerDelivery(threadId, messageId);
+          yield* threadManagement.awaitActiveSteerDelivery(threadId, { messageId, runId });
           const beforeRead = yield* threadManagement.getThreadEventSequence(threadId);
           // The steer's item stays on the run it was sent to, even after a restart continues it.
           const { turnItems: unread } = yield* threadManagement.getProjectThreadRecords(
@@ -1190,8 +1190,8 @@ export const layer = Layer.effect(
                 Stream.runHead,
                 Effect.as(null),
               );
-            // The host turn and its delivery effect have both ended. Give a late requeue
-            // time to land, but never watch an orphaned pending item forever.
+            // The delivery and checkpoint have settled. Allow the terminal reaction to commit
+            // a follow-up without watching an orphaned pending item forever.
             const settled = yield* Effect.raceFirst(movedToNewRun, unreadSettled).pipe(
               Effect.timeoutOption("30 seconds"),
             );
@@ -1205,7 +1205,7 @@ export const layer = Layer.effect(
           const removed = yield* sql`
             DELETE FROM scheduled_tasks
             WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
-            AND pending_outcome_message_id = ${messageId}
+              AND pending_outcome_message_id = ${messageId}
               AND last_run_status = 'succeeded' AND next_run_at IS NULL
               AND json_extract(schedule_json, '$.type') = 'once'
               AND julianday(last_run_at) >= julianday(json_extract(schedule_json, '$.runAt'))
