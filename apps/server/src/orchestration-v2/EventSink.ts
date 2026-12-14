@@ -1021,12 +1021,15 @@ const layerBase: Layer.Layer<
       });
       const expectedJson = yield* ProjectionStore.encodeTurnItemPayload(input.expected);
       return yield* writeIfStoredPayloadMatches(
-        sql<{ readonly payload_json: string }>`
-          SELECT payload_json
-          FROM orchestration_v2_projection_turn_items
-          WHERE turn_item_id = ${input.expected.id}
-          LIMIT 1
-        `,
+        Effect.gen(function* () {
+          const item = yield* projectionStore.getTurnItem({
+            threadId: input.expected.threadId,
+            itemId: input.expected.id,
+          });
+          return item === null
+            ? []
+            : [{ payload_json: yield* ProjectionStore.encodeTurnItemPayload(item) }];
+        }),
         expectedJson,
         input.events,
       );

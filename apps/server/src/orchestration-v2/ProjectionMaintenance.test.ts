@@ -249,6 +249,67 @@ const remainingEventIds = (threadId: ThreadId) =>
     `,
   ).pipe(Effect.map((rows) => rows.map((row) => row.event_id)));
 
+it.effect("recovers compressed tool results and detects damaged output after maintenance", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:stored-tools");
+    yield* sink.write({ events: [threadCreated(makeThread(threadId, now), now)] });
+    const command = itemEvent(threadId, now, itemSpecs[0], 69);
+    assert(command.type === "turn-item.updated" && command.payload.type === "command_execution");
+    yield* sink.write({ events: [command] });
+    const itemId = command.payload.id;
+    const output = {
+      isError: true,
+      content: [{ type: "text", text: "Failed to load 界\n".repeat(1024) }],
+      detail: [false, null, 42],
+    };
+    const failed = {
+      ...command.payload,
+      type: "dynamic_tool",
+      id: TurnItemId.make("item:failed"),
+      status: "failed",
+      toolName: "tools.build",
+      input: {},
+      output,
+    } satisfies OrchestrationV2TurnItem;
+    yield* sink.write({
+      events: [{ ...command, id: EventId.make("event:failed"), payload: failed }],
+    });
+    const stored = () => sql<{ id: string }>`
+      SELECT turn_item_id AS id
+      FROM orchestration_v2_projection_turn_items WHERE output_zstd IS NOT NULL ORDER BY ordinal
+    `;
+    assert.deepEqual(
+      (yield* stored()).map((row) => row.id),
+      [itemId, failed.id],
+    );
+    const before = yield* projections.getThreadProjection(threadId);
+    const restored = yield* projections.getTurnItem({ threadId, itemId: failed.id });
+    assert.deepEqual(restored?.type === "dynamic_tool" ? restored.output : null, output);
+    assert.isAbove(yield* projections.getTranscriptByteFloor(threadId, 4096), 4096);
+
+    // Put the command back in the pre-upgrade format.
+    yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = (
+      SELECT payload_json FROM orchestration_events WHERE event_id = ${command.id}
+    ), output_json_bytes = NULL, output_zstd = NULL WHERE turn_item_id = ${itemId}`;
+    assert.deepEqual(yield* projections.getThreadProjection(threadId), before);
+    yield* maintenance.pruneEventStore();
+    assert.lengthOf(yield* stored(), 2);
+    assert.deepEqual(yield* projections.getThreadProjection(threadId), before);
+    yield* sql`UPDATE orchestration_v2_projection_turn_items SET output_zstd = substr(output_zstd, 1, length(output_zstd) - 1)
+      WHERE turn_item_id = ${itemId}`;
+    assert.instanceOf(
+      yield* projections.getTurnItem({ threadId, itemId }).pipe(Effect.flip),
+      ProjectionStore.ProjectionStoreReadError,
+    );
+    assert.deepEqual(yield* projections.getUnreadableThreadIds(), [threadId]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("prunes events the projections cover once the retained day has passed", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
