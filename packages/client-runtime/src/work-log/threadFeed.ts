@@ -81,6 +81,7 @@ import {
   isJavaScriptReplTool,
 } from "@t3tools/shared/toolActivity";
 import {
+  claudeToolIcon,
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
@@ -673,7 +674,9 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
     case "assistant_message":
       return "message";
     case "dynamic_tool":
-      return isJavaScriptReplTool(item.toolName) ? "code" : "wrench";
+      return (
+        claudeToolIcon(item.toolName) ?? (isJavaScriptReplTool(item.toolName) ? "code" : "wrench")
+      );
     case "subagent":
       return "hammer";
     case "system_notice":
