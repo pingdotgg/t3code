@@ -251,6 +251,7 @@ import {
 import { newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { stripTaskRolePrefix } from "../mcp/delegatedTaskModes.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
@@ -11099,9 +11100,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const taskTurnItemId = idAllocator.derive.delegatedTaskTurnItem({
         commandId: command.commandId,
       });
+      const titlePrompt = stripTaskRolePrefix(command.task);
       const taskTitle = subagentThreadTitle({
         parentTitle: parentProjection.thread.title,
-        prompt: command.task,
+        prompt: titlePrompt,
         ...(command.title === undefined ? {} : { title: command.title }),
         ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
       });
@@ -11135,7 +11137,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childThreadId,
         nativeTaskRef: null,
         prompt: command.task,
-        title: command.title ?? null,
+        // Clients title an untitled row by its prompt, which still carries the role preamble.
+        title: command.title ?? (titlePrompt === command.task ? null : taskTitle),
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
@@ -11237,6 +11240,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         senderThreadId: command.parentThreadId,
         messageId: childMessageId,
         text: command.task,
+        // An untitled task's fallback is a truncated prompt, so its child gets a generated title.
+        ...(command.title === undefined ? { titleSeed: taskTitle } : {}),
         attachments: [],
         modelSelection: command.modelSelection,
         dispatchMode:
@@ -11762,9 +11767,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const taskTurnItemId = idAllocator.derive.delegatedTaskTurnItem({
       commandId: command.commandId,
     });
+    const titlePrompt = stripTaskRolePrefix(command.task);
     const taskTitle = subagentThreadTitle({
       parentTitle: parentProjection.thread.title,
-      prompt: command.task,
+      prompt: titlePrompt,
       ...(command.title === undefined ? {} : { title: command.title }),
       ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
     });
@@ -11816,7 +11822,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         remoteChild: command.remoteChild,
         nativeTaskRef: null,
         prompt: command.task,
-        title: command.title ?? null,
+        // Clients title an untitled row by its prompt, which still carries the role preamble.
+        title: command.title ?? (titlePrompt === command.task ? null : taskTitle),
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),

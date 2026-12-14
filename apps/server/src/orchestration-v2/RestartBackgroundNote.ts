@@ -16,6 +16,7 @@ import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentP
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { stripTaskRolePrefix } from "../mcp/delegatedTaskModes.ts";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
@@ -52,7 +53,7 @@ export function cancelledTurnItemWork(
       return {
         kind: "subagent",
         label: labelWithId(
-          compactLabel(item.title) === undefined ? item.prompt : item.title,
+          compactLabel(item.title) === undefined ? stripTaskRolePrefix(item.prompt) : item.title,
           "subagent",
           nativeId == null
             ? ""
@@ -236,7 +237,7 @@ export function stoppedDelegatedTasksNote(tasks: ReadonlyArray<OrchestrationV2Su
       .map(
         (task) =>
           `- ${labelWithId(
-            compactLabel(task.title) === undefined ? task.prompt : task.title,
+            compactLabel(task.title) === undefined ? stripTaskRolePrefix(task.prompt) : task.title,
             "delegated task",
             ` (task ${task.id})`,
           )}`,
