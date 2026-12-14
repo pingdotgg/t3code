@@ -3,16 +3,30 @@ import {
   type VoiceDraftSnapshot,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 import { useIsFocused } from "../../lib/screenState.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentThreadDetails } from "../../state/threads.ts";
+import { deferDictationQuestions } from "@t3tools/client-runtime/state/pending-user-input";
 import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
 import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "../../state/voice.ts";
 import { globalVoiceSession, useGlobalVoiceInput } from "../voice/voiceSession.ts";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const EMPTY_LEVELS: ReadonlyArray<number> = [];
+
+export function isDictating(ownerKey: string): boolean {
+  const snapshot = globalVoiceSession.getSnapshot();
+  return snapshot.ownerKey === ownerKey && voiceInputBlocksSubmission(snapshot.state);
+}
+
+export function useIsDictating(ownerKey: string): boolean {
+  const read = () => isDictating(ownerKey);
+  return useSyncExternalStore(globalVoiceSession.subscribe, read, read);
+}
 
 export type Dictation = {
   readonly state: VoiceInputState;
@@ -38,6 +52,7 @@ export type Dictation = {
  * the floating edge pill).
  */
 export function useDictation(draft: {
+  readonly threadRef: ScopedThreadRef | null;
   readonly ownerKey: string;
   readonly label: string;
   readonly read: () => VoiceDraftSnapshot;
@@ -78,6 +93,14 @@ export function useDictation(draft: {
       void globalVoiceSession.start({
         ownerKey: captured.ownerKey,
         label: captured.label,
+        watchQuestions: () =>
+          captured.threadRef === null
+            ? null
+            : deferDictationQuestions(
+                appAtomRegistry,
+                captured.ownerKey,
+                environmentThreadDetails.pendingRequestsAtom(captured.threadRef),
+              ),
         readDraft: () => ({
           ownerKey: captured.ownerKey,
           text:

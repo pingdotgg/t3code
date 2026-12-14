@@ -12,6 +12,12 @@ export interface FloatingStatusAction {
 
 export type FloatingWorkingStatus =
   | {
+      readonly kind: "question";
+      readonly label: string;
+      readonly disabled: boolean;
+      readonly onPress: () => void;
+    }
+  | {
       readonly kind: "child-input";
       readonly label: string;
       readonly accessibilityLabel: string;

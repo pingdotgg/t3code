@@ -4418,6 +4418,9 @@ export default function ChatView(props: ChatViewProps) {
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}
                                 pendingUserInputs={pendingUserInputs}
+                                pendingUserInputsLoaded={
+                                  serverProjection?.thread.id === activeThreadId
+                                }
                                 questionProvider={questionProvider}
                                 activePendingIsResponding={activePendingIsResponding}
                                 respondingRequestIds={respondingRequestIds}

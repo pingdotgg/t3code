@@ -12,6 +12,7 @@ export function createComposerTypingGuardState() {
 type TypingGuardEvent =
   | { type: "requests"; requestIds: readonly string[]; now: number }
   | { type: "type"; now: number }
+  | { type: "reveal"; requestId: string }
   | { type: "focus" | "blur" | "send" | "idle" };
 
 export function updateComposerTypingGuard(
@@ -40,6 +41,12 @@ export function updateComposerTypingGuard(
             ? state.held
             : held,
       };
+    }
+    case "reveal": {
+      if (!state.held.has(event.requestId)) return state;
+      const held = new Set(state.held);
+      held.delete(event.requestId);
+      return { ...state, held };
     }
     case "type":
       return { ...state, lastTypedAt: event.now };

@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  buildPendingUserInputAnswers,
+  deferredUserInputAtom,
+  openDictationQuestion,
+  isPendingUserInputOptionSelected,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import {
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
@@ -9,7 +15,6 @@ import {
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import type { ProviderApprovalOption, ScopedThreadRef } from "@t3tools/contracts";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
@@ -17,6 +22,7 @@ import { useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import {
   dismissUserInput,
   respondingRequestsAtom,
@@ -35,6 +41,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { isDictating } from "./dictation.ts";
 import { useScreenSize } from "./embedWidth.ts";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
@@ -312,13 +319,37 @@ export function StopOverlay(props: { readonly onStop: () => void }) {
  * apps/mobile's PendingUserInputCard: the agent's questions with their options and a written
  * answer, collapsible to a bar so the thread stays readable while the user thinks.
  */
-export function PendingUserInputCard(props: {
+type PendingUserInputCardProps = {
   readonly threadRef: ScopedThreadRef;
   readonly request: ThreadPendingUserInput;
   readonly canOperate: boolean;
   readonly onStop: (() => void) | null;
   readonly composerShowsStop: boolean;
-}) {
+};
+
+export function PendingUserInputCard(
+  props: PendingUserInputCardProps & { readonly dictating: boolean },
+) {
+  const m = useMessages();
+  const key = scopedThreadKey(props.threadRef);
+  const deferred = useAtomValue(deferredUserInputAtom(key));
+  const id = props.request.requestId;
+  if (props.dictating || deferred === id) {
+    return (
+      <View layout={{ flexDirection: "row", justifyContent: "center" }}>
+        <Button
+          compact
+          label={m(msg("Agent has a question"))}
+          disabled={props.dictating}
+          onPress={() => openDictationQuestion(appAtomRegistry, key, id, isDictating(key))}
+        />
+      </View>
+    );
+  }
+  return <QuestionCard {...props} />;
+}
+
+function QuestionCard(props: PendingUserInputCardProps) {
   const theme = useTheme();
   const m = useMessages();
   const { request } = props;

@@ -1,7 +1,12 @@
+import { Atom, AtomRegistry } from "effect/reactivity";
+import { voiceInputBlocksSubmission } from "../voice-input/index.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPendingUserInputAnswers,
+  deferredUserInputAtom,
+  deferDictationQuestions,
+  openDictationQuestion,
   isPendingUserInputOptionSelected,
   resolvePendingUserInputAnswer,
   setPendingUserInputCustomAnswer,
@@ -158,5 +163,46 @@ describe("buildPendingUserInputAnswers", () => {
         scope,
       }),
     ).toBeNull();
+  });
+});
+
+const requests = (...ids: string[]) => ({ userInputs: ids.map((requestId) => ({ requestId })) });
+
+describe("dictation questions", () => {
+  it("keeps a background question deferred through unload and transcription until tapped", () => {
+    const registry = AtomRegistry.make();
+    const pending = Atom.make<ReturnType<typeof requests> | null>(requests());
+    const key = "local:thread";
+    const stop = deferDictationQuestions(registry, key, pending);
+    registry.set(pending, requests("first"));
+    registry.set(pending, null);
+    for (const phase of ["preparing", "recording", "transcribing", "post-processing"] as const) {
+      const busy = voiceInputBlocksSubmission({ phase, error: null, errorAction: null });
+      openDictationQuestion(registry, key, "first", busy);
+      expect(registry.get(deferredUserInputAtom(key))).toBe("first");
+    }
+    expect(registry.get(deferredUserInputAtom("remote:thread"))).toBeNull();
+    stop();
+    expect(registry.get(deferredUserInputAtom(key))).toBe("first");
+    openDictationQuestion(registry, key, "first", false);
+    expect(registry.get(deferredUserInputAtom(key))).toBeNull();
+    registry.set(pending, requests("later"));
+    expect(registry.get(deferredUserInputAtom(key))).toBeNull();
+    registry.dispose();
+  });
+
+  it("tracks replacements, ignores stale taps and clears resolved questions", () => {
+    const registry = AtomRegistry.make();
+    const pending = Atom.make(requests("first"));
+    const key = "local:thread";
+    const stop = deferDictationQuestions(registry, key, pending);
+    expect(registry.get(deferredUserInputAtom(key))).toBe("first");
+    registry.set(pending, requests("next"));
+    openDictationQuestion(registry, key, "first", false);
+    expect(registry.get(deferredUserInputAtom(key))).toBe("next");
+    registry.set(pending, requests());
+    expect(registry.get(deferredUserInputAtom(key))).toBeNull();
+    stop();
+    registry.dispose();
   });
 });

@@ -1,11 +1,32 @@
-import { useEffect, useState } from "react";
+import { useAtom } from "@effect/atom-react";
+import {
+  deferredUserInputAtom,
+  deferredUserInputId,
+  openDictationQuestion,
+} from "@t3tools/client-runtime/state/pending-user-input";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { hasActiveVoiceInput, useActiveVoiceInput } from "../../speech/voiceInputSession";
 import {
   COMPOSER_TYPING_IDLE_MS,
   createComposerTypingGuardState,
   updateComposerTypingGuard,
 } from "./composerTypingGuard";
 
-export function useComposerTypingGuard(scope: string, requestIds: readonly string[]) {
+export function useComposerTypingGuard(
+  scope: string,
+  requestIds: readonly string[],
+  threadKey: string,
+  questionId: string | null | undefined,
+) {
+  const dictating = useActiveVoiceInput(scope);
+  const [savedId, setSavedId] = useAtom(deferredUserInputAtom(threadKey));
+  const deferredId = deferredUserInputId(savedId, questionId, dictating);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain the hold across composer remounts before the recording can finish
+  useLayoutEffect(() => {
+    if (deferredId !== savedId) setSavedId(deferredId);
+  }, [deferredId, savedId, setSavedId]);
+
   const requestsKey = JSON.stringify(requestIds);
   const [snapshot, setSnapshot] = useState(() => ({
     scope,
@@ -48,5 +69,22 @@ export function useComposerTypingGuard(scope: string, requestIds: readonly strin
     );
     return () => window.clearTimeout(timeout);
   }, [state.held, state.lastTypedAt, dispatch]);
-  return { heldRequestIds: state.held, onDraftChange, onFocus, onBlur, onSend };
+  const questionDeferred = deferredId !== null && deferredId === questionId;
+  const openQuestion = () => {
+    if (
+      !questionDeferred ||
+      !openDictationQuestion(appAtomRegistry, threadKey, deferredId, hasActiveVoiceInput(scope))
+    )
+      return;
+    dispatch({ type: "reveal", requestId: deferredId });
+  };
+  return {
+    heldRequestIds: state.held,
+    questionDeferred,
+    openQuestion,
+    onDraftChange,
+    onFocus,
+    onBlur,
+    onSend,
+  };
 }

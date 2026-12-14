@@ -121,6 +121,7 @@ const appleTranscriber: VoiceTranscriber = {
 export type VoiceInputTarget = {
   readonly ownerKey: string;
   readonly label: string;
+  readonly watchQuestions: () => (() => void) | null;
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
 };
@@ -164,6 +165,7 @@ class GlobalVoiceSession {
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
+  private unsubscribeQuestions: (() => void) | null = null;
   private unsubscribeRoute: (() => void) | null = null;
   private unsubscribeDictation: (() => void) | null = null;
   private unsubscribeAppState: (() => void) | null = null;
@@ -319,6 +321,12 @@ class GlobalVoiceSession {
 
   private handleStateChange(state: VoiceInputState): void {
     const previousPhase = this.snapshot.state.phase;
+    if (state.phase === "preparing" && previousPhase !== "preparing") {
+      this.unsubscribeQuestions = this.target?.watchQuestions() ?? null;
+    } else if (!voiceInputBlocksSubmission(state)) {
+      this.unsubscribeQuestions?.();
+      this.unsubscribeQuestions = null;
+    }
     let elapsedSeconds = this.snapshot.elapsedSeconds;
     let levels = this.snapshot.levels;
     if (state.phase !== previousPhase) {

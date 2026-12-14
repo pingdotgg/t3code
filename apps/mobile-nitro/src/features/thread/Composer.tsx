@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import {
   isProviderSkillUserInvocable,
@@ -19,6 +20,7 @@ import {
   wouldTextPasteExceedLimit,
   PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES,
 } from "@t3tools/client-runtime/text-paste";
+import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
 import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
@@ -143,7 +145,7 @@ import {
 } from "./composerLocalCommands.ts";
 import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
-import { useDictation } from "./dictation.ts";
+import { isDictating, useDictation } from "./dictation.ts";
 import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
@@ -514,31 +516,30 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
 }
 
 // Each mounted thread composer, so the queue sheet's Edit and quote actions can update its draft.
-const draftLoaders = new Map<string, (text: string) => void>();
+const draftLoaders = new Map<string, (text: string, caret?: number) => void>();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
-
-const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
 /** Puts `text` in the thread's composer, if it is on screen. */
 export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
-  draftLoaders.get(draftKeyOf(ref))?.(text);
+  draftLoaders.get(scopedThreadKey(ref))?.(text);
 }
 
 /** Puts `text` in the thread's composer now if it is on screen, else its saved draft. */
 export function queueComposerDraft(ref: ScopedThreadRef, text: string): void {
-  const loader = draftLoaders.get(draftKeyOf(ref));
+  const loader = draftLoaders.get(scopedThreadKey(ref));
   if (loader) loader(text);
-  else setComposerDraftText(draftKeyOf(ref), text);
+  else setComposerDraftText(scopedThreadKey(ref), text);
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
 export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): void {
-  const inserter = citationInserters.get(draftKeyOf(ref));
+  const key = scopedThreadKey(ref);
+  if (isDictating(key)) return;
+  const inserter = citationInserters.get(key);
   if (inserter) {
     inserter(citation);
     return;
   }
-  const key = draftKeyOf(ref);
   const current = readComposerDraft(key).text;
   const prefix = current.length > 0 && !/\s$/.test(current) ? " " : "";
   const next = `${current}${prefix}${serializeAssistantCitation(citation)} `;
@@ -607,7 +608,7 @@ export function Composer(props: {
       : props.bottomInset + 8;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const editor = useRef<ComposerEditorHandle | null>(null);
-  const composerKey = draftKeyOf(props.threadRef);
+  const composerKey = scopedThreadKey(props.threadRef);
   const [draft, setDraft] = useState(() => readComposerDraft(composerKey).text);
   const draftRef = useRef(draft);
   const selection = useRef<Selection | null>(null);
@@ -753,10 +754,12 @@ export function Composer(props: {
   );
 
   const dictation = useDictation({
+    threadRef: props.run ? props.threadRef : null,
     ownerKey: composerKey,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     read: () => {
-      const text = draftRef.current;
+      // The recording can outlive this editor. A remounted composer writes to the same store.
+      const text = readComposerDraft(composerKey).text;
       return {
         ownerKey: composerKey,
         text,
@@ -766,7 +769,7 @@ export function Composer(props: {
     commit: (text, nextSelection) => {
       const loader = draftLoaders.get(composerKey);
       if (loader) {
-        replaceDraft(text, nextSelection.end);
+        loader(text, nextSelection.end);
       } else {
         setComposerDraftText(composerKey, text);
       }
@@ -775,7 +778,7 @@ export function Composer(props: {
   const phase = dictation.state.phase;
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
-  const dictating = phase === "preparing" || phase === "recording" || transcribing;
+  const dictating = voiceInputBlocksSubmission(dictation.state);
   // The bars stand in for an empty draft until the transcript lands, so stopping never flashes the
   // placeholder. A draft that already had text stays readable, and its level floats above instead.
   const coversDraft = !dictation.draftHadText && (recording || transcribing);
@@ -1313,7 +1316,7 @@ export function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, (text) => latestReplaceDraft.current(text));
+        draftLoaders.set(composerKey, (text, caret) => latestReplaceDraft.current(text, caret));
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);
@@ -1343,6 +1346,7 @@ export function Composer(props: {
           key={props.run.userInput.requestId}
           threadRef={props.threadRef}
           request={props.run.userInput}
+          dictating={dictating}
           canOperate={canOperate}
           onStop={onStop}
           composerShowsStop={showStop}

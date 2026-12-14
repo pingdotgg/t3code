@@ -17,6 +17,7 @@ const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: n
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
 
 export type VoiceInputTarget = {
+  readonly watchQuestions?: (() => () => void) | undefined;
   readonly ownerKey: string;
   readonly label?: string;
   /** Brings the draft being dictated into back on screen. */
@@ -79,6 +80,7 @@ export class VoiceInputSession {
   readonly controller: VoiceInputController;
   private readonly dependencies: VoiceInputSessionDependencies;
   private target: VoiceInputTarget | null = null;
+  private unsubscribeQuestions: (() => void) | null = null;
   private startText: string | null = null;
   private pendingSend: {
     readonly ownerKey: string;
@@ -136,15 +138,6 @@ export class VoiceInputSession {
   };
 
   readonly getSnapshot = (): VoiceInputSnapshot => this.snapshot;
-
-  /** A question replaces the editor but the recording still belongs to its original draft. */
-  focusQuestionRecording(draftKey: string): (() => void) | undefined {
-    if (this.ownerKey !== draftKey || !voiceInputBlocksSubmission(this.controller.currentState)) {
-      return undefined;
-    }
-    this.setOwnerFocused(draftKey, true);
-    return () => this.setOwnerFocused(draftKey, false);
-  }
 
   setOwnerFocused(ownerKey: string, focused: boolean): void {
     // A draft the user left never sends on its own; its transcript still lands in it.
@@ -209,6 +202,8 @@ export class VoiceInputSession {
   dispose(): void {
     clearTimeout(this.silenceTimer);
     this.pendingSend = null;
+    this.unsubscribeQuestions?.();
+    this.unsubscribeQuestions = null;
     this.controller.dispose();
     this.stopRecordingActivity();
     this.listeners.clear();
@@ -218,6 +213,12 @@ export class VoiceInputSession {
     if (this.silenceTimer !== undefined && this.snapshot.state !== state) {
       clearTimeout(this.silenceTimer);
       this.silenceTimer = undefined;
+    }
+    if (voiceInputBlocksSubmission(state)) {
+      this.unsubscribeQuestions ??= this.target?.watchQuestions?.() ?? null;
+    } else {
+      this.unsubscribeQuestions?.();
+      this.unsubscribeQuestions = null;
     }
     const previousPhase = this.snapshot.state.phase;
     let elapsedSeconds = this.snapshot.elapsedSeconds;

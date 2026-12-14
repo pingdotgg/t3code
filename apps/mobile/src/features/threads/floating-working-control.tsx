@@ -162,6 +162,7 @@ export function FloatingWorkingControl(props: {
     props.status?.kind === "connection" ||
     props.status?.kind === "extension" ||
     props.status?.kind === "child-input" ||
+    props.status?.kind === "question" ||
     props.status?.kind === "goal";
   const capsuleInteractive =
     statusInteractive || extensionStatus !== null || actions.length > 0 || hasQueue || hasPreview;
@@ -388,17 +389,24 @@ function FloatingStatusLabel(props: {
       </StatusLabelRow>
     );
   }
-  if (props.status.kind === "child-input") {
+  if (props.status.kind === "child-input" || props.status.kind === "question") {
+    const status = props.status;
+    const disabled = status.kind === "question" && status.disabled;
     return (
       <StatusLabelRow
-        key="child-input"
-        accessibilityLabel={props.status.accessibilityLabel}
+        key={status.kind}
+        accessibilityLabel={status.kind === "question" ? status.label : status.accessibilityLabel}
+        disabled={disabled}
         accessibilityRole="button"
         className="gap-2"
         onLayout={props.onLayout}
         onPress={props.status.onPress}
       >
-        <SymbolView name="text.bubble" size={13} tintColorClassName="accent-foreground" />
+        <SymbolView
+          name={status.kind === "question" ? "questionmark.bubble" : "text.bubble"}
+          size={13}
+          tintColorClassName="accent-foreground"
+        />
         <Text className="shrink font-t3-medium text-xs text-foreground" numberOfLines={1}>
           {props.status.label}
         </Text>
@@ -514,6 +522,7 @@ function FloatingStatusLabel(props: {
 
 function StatusLabelRow(props: {
   readonly animated?: boolean;
+  readonly disabled?: boolean;
   readonly accessibilityLabel?: string;
   readonly accessibilityHint?: string;
   readonly accessibilityRole?: "button";
@@ -536,7 +545,9 @@ function StatusLabelRow(props: {
           accessibilityLabel={props.accessibilityLabel}
           accessibilityHint={props.accessibilityHint}
           accessibilityRole={props.accessibilityRole}
-          className={`${rowClassName} active:opacity-70`}
+          accessibilityState={{ disabled: props.disabled }}
+          disabled={props.disabled}
+          className={`${rowClassName} active:opacity-70 ${props.disabled ? "opacity-60" : ""}`}
           onPress={props.onPress}
         >
           {props.children}

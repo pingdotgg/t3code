@@ -273,6 +273,7 @@ function Probe(props: {
   readonly showWizard?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
+  readonly watchQuestions?: (() => () => void) | undefined;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
@@ -282,6 +283,7 @@ function Probe(props: {
     ownerKey: props.ownerKey ?? "draft",
     persistentDraft: props.persistent
       ? {
+          watchQuestions: props.watchQuestions,
           readStoredText: () => mocks.storedDraft,
           commitStoredText: (text) => {
             mocks.storedDraft = text;
@@ -425,9 +427,15 @@ it.each([["a stored thread draft keeps recording into it", true, false]])(
       chooseAudioDestination({ kind: "device" });
     }
     mocks.storedDraft = "Earlier text";
+    const stopWatching = vi.fn();
+    const watchQuestions = vi.fn(() => stopWatching);
     const view = (ownerKey: string) => (
       <>
-        <Probe ownerKey={ownerKey} persistent={persistent} />
+        <Probe
+          ownerKey={ownerKey}
+          persistent={persistent}
+          watchQuestions={ownerKey === "thread-a" ? watchQuestions : undefined}
+        />
         <GlobalVoiceInputIndicator />
       </>
     );
@@ -448,7 +456,10 @@ it.each([["a stored thread draft keeps recording into it", true, false]])(
       expect(mocks.storedDraft).toBe("Earlier text");
       return;
     }
+    expect(watchQuestions).toHaveBeenCalledTimes(1);
+    expect(stopWatching).not.toHaveBeenCalled();
     await page.getByRole("button", { name: "Stop voice input" }).click();
+    await vi.waitFor(() => expect(stopWatching).toHaveBeenCalledTimes(1));
 
     await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
     expect(mocks.transcribeCalls).toEqual([onDevice ? "apple-speech" : "env-a"]);

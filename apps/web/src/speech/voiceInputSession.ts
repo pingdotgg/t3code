@@ -57,6 +57,7 @@ export type VoiceRecordingContext = {
 };
 
 export type VoiceInputTarget = {
+  readonly watchQuestions?: (() => () => void) | undefined;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
   readonly label: string | null;
@@ -117,6 +118,7 @@ export class VoiceInputSession {
   readonly key: SessionKey;
   private readonly controller: VoiceInputController;
   private target: VoiceInputTarget | null = null;
+  private unsubscribeQuestions: (() => void) | null = null;
   private pendingSubmission: {
     readonly ownerKey: string;
     readonly submit: (text: string) => void;
@@ -267,6 +269,12 @@ export class VoiceInputSession {
       },
       onStateChange: (state) => {
         if (this.disposed) return;
+        if (voiceInputBlocksSubmission(state)) {
+          this.unsubscribeQuestions ??= this.target?.watchQuestions?.() ?? null;
+        } else {
+          this.unsubscribeQuestions?.();
+          this.unsubscribeQuestions = null;
+        }
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
         this.publish({ ...this.snapshot, state, recordingStartedAt });
@@ -377,13 +385,19 @@ export class VoiceInputSession {
   dispose(): void {
     this.disposed = true;
     this.pendingSubmission = null;
+    this.unsubscribeQuestions?.();
+    this.unsubscribeQuestions = null;
     this.controller.dispose();
     this.listeners.clear();
     this.activityListeners.clear();
   }
 
   private publish(snapshot: VoiceInputSessionSnapshot): void {
+    const phaseChanged = this.snapshot.state.phase !== snapshot.state.phase;
     this.snapshot = snapshot;
+    if (phaseChanged) {
+      for (const listener of registryListeners) listener();
+    }
     for (const listener of this.listeners) listener();
   }
 
@@ -407,6 +421,11 @@ export function hasActiveVoiceInput(ownerKey: string): boolean {
     if (session.ownerKey === ownerKey && voiceInputBlocksSubmission(session.state)) return true;
   }
   return false;
+}
+
+/** Read the thread draft's recording before choosing between that draft and an answer editor. */
+export function useActiveVoiceInput(ownerKey: string): boolean {
+  return useSyncExternalStore(subscribeRegistry, () => hasActiveVoiceInput(ownerKey));
 }
 
 export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boolean): boolean {

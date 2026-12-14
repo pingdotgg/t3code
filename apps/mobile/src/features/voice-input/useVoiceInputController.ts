@@ -18,6 +18,7 @@ import { createVoiceInputTarget } from "./voiceInputSession";
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
 export function useVoiceInputController(input: {
+  readonly watchQuestions?: (() => () => void) | undefined;
   readonly ownerKey: string | null;
   readonly label: string;
   readonly readDraftMessage: () => string | null;
@@ -69,6 +70,7 @@ export function useVoiceInputController(input: {
         captured.selection,
       ),
       label: captured.label,
+      watchQuestions: captured.watchQuestions,
       open: () => {
         // The inspector's private stack can still report its thread after the pane closes.
         const root = rootNavigationRef.getRootState();
