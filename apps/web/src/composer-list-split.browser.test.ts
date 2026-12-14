@@ -91,4 +91,17 @@ describe("Enter in a list item", () => {
     expect(splitOrLiftListItem(editor, () => true)).toBe(true);
     expect(storedDraft(editor)).toBe(expected);
   });
+
+  it.each([
+    [
+      "8. Plan\n9. Build\n   - Test\n     - Deep",
+      "8. Plan\n9. \n10. Build\n    - Test\n      - Deep",
+    ],
+    ["8. Plan\n9. Build\n\t- Test\n\t\t- Deep", "8. Plan\n9. \n10. Build\n \t- Test\n \t\t- Deep"],
+  ])("keeps the nested items of %j when renumbering 9 to 10", (value, expected) => {
+    using editor = makeEditor(value);
+    placeCaret(editor, "Plan", 4);
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    expect(storedDraft(editor)).toBe(expected);
+  });
 });

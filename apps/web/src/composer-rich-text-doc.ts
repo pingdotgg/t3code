@@ -1512,6 +1512,15 @@ export function renumberFollowingItems(
       previous = nextOrderedMarkerText(previous);
       if (child.attrs.marker !== previous) {
         tr.setNodeMarkup(pos, undefined, { ...child.attrs, marker: previous });
+        const extra = " ".repeat(Math.max(0, previous.length - String(child.attrs.marker).length));
+        if (extra) {
+          const own = String(child.attrs.indent);
+          child.descendants((node, offset) => {
+            if (!LIST_ITEM_NODE_NAMES.has(node.type.name)) return;
+            const indent = `${own}${extra}${String(node.attrs.indent).slice(own.length)}`;
+            tr.setNodeMarkup(pos + 1 + offset, undefined, { ...node.attrs, indent });
+          });
+        }
       }
     }
     pos += child.nodeSize;
