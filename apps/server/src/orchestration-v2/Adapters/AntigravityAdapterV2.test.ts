@@ -2746,6 +2746,20 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.equal(agy.controller().cancels(), cancels);
       }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect("says how the agent exited when it dies while a command holds the run open", () =>
+    Effect.gen(function* () {
+      const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
+      const turn = yield* agy.thread.startTurn("chart");
+      yield* agy.awaitPromptSettled();
+      yield* agy
+        .controller()
+        .terminate(new EffectAcpErrors.AcpProcessExitedError({ signal: "SIGKILL" }));
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "failed");
+      assert.include(terminal.failure?.message ?? "", "SIGKILL");
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapterV2 executed model", () => {
