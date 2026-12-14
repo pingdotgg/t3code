@@ -1,3 +1,4 @@
+import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
 import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
 import {
   createAtomCommandScheduler,
@@ -5,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import { connectionAtomRuntime } from "./runtime";
 
@@ -33,6 +35,20 @@ export const connectSshEnvironment = createRuntimeCommand(connectionAtomRuntime,
   execute: (input: ConnectionOnboarding.SshConnectionInput) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.registerSsh(input)),
+    ),
+});
+
+export const checkLinkAddress = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:connection:check-link-address",
+  execute: (origin: string) =>
+    fetchRemoteEnvironmentDescriptor({ httpBaseUrl: origin, timeoutMs: 6_000 }).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, {
+        cache: "no-store",
+        credentials: "omit",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+      }),
+      Effect.map(({ environmentId, label }) => ({ environmentId, label })),
     ),
 });
 

@@ -17629,8 +17629,9 @@
     },
     ". Eine Alpha-Version, die sich ändern oder kaputtgehen kann. T3 Code installiert Simlock nie."
   ],
-  "3836976622328d61": "Was Agenten von hier dort tun dürfen",
-  "b20c269e7ad96f42": "Ein Agent bekommt dort nie mehr Zugriff als sein eigener Modus hier. Unterhalb von Vollzugriff kann er nur Threads ändern, die diese Verknüpfung gestartet hat, nicht die eigenen Threads, Projekte oder Einstellungen dieses Rechners.",
+  "3697f07fbe4798a5": ["Agentenzugriff auf ", ["target"]],
+  "e6fa8d0aac4c2955": "Agentenzugriff",
+  "8b6a9927d45aceea": "Die Berechtigungen des Agenten gelten weiterhin. Ohne Vollzugriff kann er nur Threads ändern, die über diesen Link gestartet wurden.",
   "3aea27773d2ebc38": "Andere Adresse…",
   "9cab5bd6475291cf": "Diese Adresse prüfen",
   "03ce9bea5f88ddbd": "Diese App kann nicht bestätigen, dass es einer deiner Rechner ist. Der eingefügte Kopplungscode wird dorthin gesendet.",
@@ -17728,7 +17729,6 @@
     ["target"],
     " verknüpft und holt daher den Kopplungscode. Kein Code zum Einfügen nötig."
   ],
-  "d7417ba9f3a49bf5": "Unter „Freigabe & Zugriff“ dort oder mit t3 pair",
   "6cb06b0b48367329": ["Auch ", ["target"], " zurück mit ", ["source"], " verknüpfen"],
   "0af6c0790a164197": [
     "Agenten auf ",
@@ -17751,7 +17751,39 @@
   ],
   "135dc50eb50cd920": "Verknüpfung konnte nicht vergessen werden",
   "130e51beb6cf5aad": "Umgebung verknüpfen",
-  "122c3e355699e69d": "Agenten hier können dort dann Threads starten, ihnen Nachrichten senden und auf sie warten. Sie erscheint unter „Autorisierte Clients“ in „Freigabe & Zugriff“ dieser Umgebung und kann dort widerrufen werden.",
+  "b36e1cd6a23b2564": ["Wähle aus, wo Agenten auf ", ["source"], " arbeiten dürfen."],
+  "c1c02a8f50d7af1f": [
+    "Agenten auf ",
+    ["source"],
+    " können auf ",
+    ["target"],
+    " arbeiten. Du kannst diesen Link auf ",
+    ["machine"],
+    " unter „Freigabe & Zugriff“ widerrufen."
+  ],
+  "90a752f9a7a18f80": [
+    "Du hast diese Adresse für ",
+    ["expected"],
+    " gespeichert, aber ein anderer Rechner hat geantwortet. Überprüfe die Adresse."
+  ],
+  "34cf5e55ccd6125f": ["Dieses Gerät prüft ", ["origin"], ", ohne einen Kopplungscode zu senden."],
+  "36b6a16d3d4e7b38": "Gib eine HTTPS- oder Tailscale-URL mit Port ein.",
+  "0258a9d1c01043e0": "Dieses Gerät konnte die Adresse nicht prüfen",
+  "a1753bb3b43791e6": ["T3 Code hat als ", ["name"], " geantwortet"],
+  "7c80d8ef046de67c": ["Füge nur dann einen Code ein, wenn du ", ["origin"], " vertraust."],
+  "087188258e504919": ["Gespeicherte Verbindung zu ", ["name"], " verwenden"],
+  "048e1a7e9b3c70d9": "Adresse prüfen",
+  "9e43e12c61845703": "Wähle einen Rechner aus, auf dem Agenten arbeiten dürfen.",
+  "b7e8943319378102": "Wenn du auf „Verknüpfen“ klickst, ruft T3 Code den Kopplungscode automatisch ab.",
+  "bf35939a8f220f4e": [
+    "Öffne auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Einstellungen → Freigabe & Zugriff → Autorisierte Clients → Link erstellen."
+  ],
+  "a238c658272d191f": "Öffne auf dem anderen Rechner Einstellungen → Freigabe & Zugriff → Autorisierte Clients → Link erstellen.",
   "dc9a0b68d101e904": "Bereits verknüpft. Erneutes Verknüpfen verlängert sie mit dem gewählten Zugriff.",
   "9920fdb274a59504": "Bevorzugen",
   "ca272a649715dd4d": "Normal",

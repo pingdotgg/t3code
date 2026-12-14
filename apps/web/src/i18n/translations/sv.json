@@ -17449,8 +17449,9 @@
     },
     ". En alfaversion som kan ändras eller sluta fungera. T3 Code installerar aldrig Simlock."
   ],
-  "3836976622328d61": "Vad agenter här får göra där",
-  "b20c269e7ad96f42": "En agent får aldrig mer åtkomst där än sitt eget läge här. Utan full åtkomst kan den bara ändra trådar som den här länken startade, inte den datorns egna trådar, projekt eller inställningar.",
+  "3697f07fbe4798a5": ["Agentåtkomst på ", ["target"]],
+  "e6fa8d0aac4c2955": "Agentåtkomst",
+  "8b6a9927d45aceea": "Agentens egna behörigheter gäller fortfarande. Utan full åtkomst kan den bara ändra trådar som startats via den här länken.",
   "3aea27773d2ebc38": "En annan adress…",
   "9cab5bd6475291cf": "Kontrollera den här adressen",
   "03ce9bea5f88ddbd": "Appen kan inte bekräfta att det är en av dina datorer. Parkopplingskoden du klistrar in skickas dit.",
@@ -17549,7 +17550,6 @@
     ["target"],
     " med full åtkomst och hämtar därför parkopplingskoden. Ingen kod att klistra in."
   ],
-  "d7417ba9f3a49bf5": "Från Delning och åtkomst där, eller t3 pair",
   "6cb06b0b48367329": ["Länka även ", ["target"], " tillbaka till ", ["source"]],
   "0af6c0790a164197": ["Agenter på ", ["target"], " kan då också arbeta på ", ["source"], "."],
   "390b19792f7b1601": [
@@ -17567,7 +17567,43 @@
   ],
   "135dc50eb50cd920": "Kunde inte glömma länken",
   "130e51beb6cf5aad": "Länka en miljö",
-  "122c3e355699e69d": "Agenter här kan sedan starta, skicka meddelanden till och vänta på trådar där. Den visas under Auktoriserade klienter i miljöns Delning och åtkomst, där den kan återkallas.",
+  "b36e1cd6a23b2564": ["Välj var agenter på ", ["source"], " får arbeta."],
+  "c1c02a8f50d7af1f": [
+    "Agenter på ",
+    ["source"],
+    " kan arbeta på ",
+    ["target"],
+    ". Du kan återkalla länken under Delning och åtkomst på ",
+    ["machine"],
+    "."
+  ],
+  "90a752f9a7a18f80": [
+    "Du sparade adressen för ",
+    ["expected"],
+    ", men en annan dator svarade. Kontrollera adressen."
+  ],
+  "34cf5e55ccd6125f": [
+    "Den här enheten kontrollerar ",
+    ["origin"],
+    " utan att skicka en parkopplingskod."
+  ],
+  "36b6a16d3d4e7b38": "Ange en HTTPS- eller Tailscale-adress med port.",
+  "0258a9d1c01043e0": "Det gick inte att kontrollera adressen från den här enheten",
+  "a1753bb3b43791e6": ["T3 Code svarade som ", ["name"]],
+  "7c80d8ef046de67c": ["Klistra bara in en kod om du litar på ", ["origin"], "."],
+  "087188258e504919": ["Använd den sparade anslutningen till ", ["name"]],
+  "048e1a7e9b3c70d9": "Kontrollera adress",
+  "9e43e12c61845703": "Välj en dator som agenterna kan arbeta på.",
+  "b7e8943319378102": "T3 Code hämtar parkopplingskoden automatiskt när du klickar på Länka.",
+  "bf35939a8f220f4e": [
+    "På ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " öppnar du Inställningar → Delning och åtkomst → Auktoriserade klienter → Skapa länk."
+  ],
+  "a238c658272d191f": "På den andra datorn öppnar du Inställningar → Delning och åtkomst → Auktoriserade klienter → Skapa länk.",
   "dc9a0b68d101e904": "Redan länkad. Om du länkar igen förnyas den med den åtkomst du väljer.",
   "9920fdb274a59504": "Föredra",
   "ca272a649715dd4d": "Normal",

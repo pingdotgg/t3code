@@ -17338,8 +17338,9 @@
     },
     ". An alpha that may change or break. T3 Code never installs Simlock."
   ],
-  "3836976622328d61": "What agents here may do there",
-  "b20c269e7ad96f42": "An agent never gets more access there than its own mode here. Below full access, it can change only threads this link started, not that machine's own threads, projects or settings.",
+  "3697f07fbe4798a5": ["Agent access on ", ["target"]],
+  "e6fa8d0aac4c2955": "Agent access",
+  "8b6a9927d45aceea": "The agent’s own permissions still apply. Without full access, it can change only threads started through this link.",
   "3aea27773d2ebc38": "Another address…",
   "9cab5bd6475291cf": "Check this address",
   "03ce9bea5f88ddbd": "This app cannot confirm it is one of your machines. The pairing code you paste is sent there.",
@@ -17438,7 +17439,6 @@
     ["target"],
     " at full access, so it gets the pairing code. No code to paste."
   ],
-  "d7417ba9f3a49bf5": "From Sharing & access there, or t3 pair",
   "6cb06b0b48367329": ["Also link ", ["target"], " back to ", ["source"]],
   "0af6c0790a164197": ["Agents on ", ["target"], " can then work on ", ["source"], " too."],
   "390b19792f7b1601": [
@@ -17456,7 +17456,39 @@
   ],
   "135dc50eb50cd920": "Could not forget the link",
   "130e51beb6cf5aad": "Link an environment",
-  "122c3e355699e69d": "Agents here can then launch, message and wait on threads there. It appears under Authorized clients in that environment's Sharing & access, where it can be revoked.",
+  "b36e1cd6a23b2564": ["Choose where agents on ", ["source"], " can work."],
+  "c1c02a8f50d7af1f": [
+    "Agents on ",
+    ["source"],
+    " can work on ",
+    ["target"],
+    ". You can revoke this link in Sharing & access on ",
+    ["machine"],
+    "."
+  ],
+  "90a752f9a7a18f80": [
+    "You saved this address for ",
+    ["expected"],
+    ", but a different machine responded. Check the address."
+  ],
+  "34cf5e55ccd6125f": ["This device will check ", ["origin"], " without sending a pairing code."],
+  "36b6a16d3d4e7b38": "Enter an HTTPS or Tailscale URL, including the port.",
+  "0258a9d1c01043e0": "This device could not check the address",
+  "a1753bb3b43791e6": ["T3 Code responded as ", ["name"]],
+  "7c80d8ef046de67c": ["Only paste a code if you trust ", ["origin"], "."],
+  "087188258e504919": ["Use saved connection to ", ["name"]],
+  "048e1a7e9b3c70d9": "Check address",
+  "9e43e12c61845703": "Choose a machine for agents to work on.",
+  "b7e8943319378102": "T3 Code will get the pairing code automatically when you click Link.",
+  "bf35939a8f220f4e": [
+    "On ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", open Settings → Sharing & access → Authorized clients → Create link."
+  ],
+  "a238c658272d191f": "On the other machine, open Settings → Sharing & access → Authorized clients → Create link.",
   "dc9a0b68d101e904": "Already linked. Linking again renews it with the access you pick.",
   "9920fdb274a59504": "Prefer",
   "ca272a649715dd4d": "Normal",
