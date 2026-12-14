@@ -23,7 +23,7 @@ import {
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { createContext, use, useState } from "react";
 import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
@@ -51,6 +51,9 @@ type Strained = {
   readonly kinds: ReadonlyArray<HostPressureKind>;
   readonly canForceStop: boolean;
 };
+
+// Leaving the warning for another screen collapses it, as opening a thread does.
+const CollapseWarning = createContext<() => void>(() => {});
 
 /**
  * One pill however many machines are strained. It expands in place to explain and offer hide
@@ -123,16 +126,18 @@ export function HostPressurePill(props: {
       onExpandedChange={setExpanded}
       onCollapsedHeightChange={props.onCollapsedHeightChange}
     >
-      <Details
-        strained={strained}
-        machineName={only?.label ?? null}
-        canHideUntilClear={canHideUntilClear}
-        onHide={hide}
-        onOpenThread={(target) => {
-          setExpanded(false);
-          props.onOpenThread(target);
-        }}
-      />
+      <CollapseWarning value={() => setExpanded(false)}>
+        <Details
+          strained={strained}
+          machineName={only?.label ?? null}
+          canHideUntilClear={canHideUntilClear}
+          onHide={hide}
+          onOpenThread={(target) => {
+            setExpanded(false);
+            props.onOpenThread(target);
+          }}
+        />
+      </CollapseWarning>
     </Toast>
   );
 }
@@ -340,6 +345,7 @@ function HostPressureAgentRow(props: {
 }) {
   const gt = useGT();
   const navigation = useNavigation();
+  const collapseWarning = use(CollapseWarning);
   const threadId = props.agent.threadId;
   const thread = useQuietThreadShell(
     threadId === null ? null : scopeThreadRef(props.environmentId, threadId),
@@ -395,9 +401,10 @@ function HostPressureAgentRow(props: {
           accessibilityRole="button"
           accessibilityLabel={gt`Move ${{ name }} to another machine`}
           hitSlop={8}
-          onPress={() =>
-            navigation.navigate("ThreadHandoff", { environmentId: props.environmentId, threadId })
-          }
+          onPress={() => {
+            collapseWarning();
+            navigation.navigate("ThreadHandoff", { environmentId: props.environmentId, threadId });
+          }}
           className="active:opacity-70"
         >
           <AppText textRole="footnote" className="font-t3-medium text-foreground">

@@ -23,7 +23,7 @@ import {
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { createContext, use, useEffect, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -76,6 +76,9 @@ function useNowMinuteMs(): number {
 
 /** Collapsed pill height (42pt minHeight + 2pt border) + 12pt bottom offset + 8pt breathing room. */
 const HOST_PRESSURE_COLLAPSED_CLEARANCE = 64;
+
+// Leaving the warning for another screen collapses it, as opening a thread does.
+const CollapseWarning = createContext<() => void>(() => {});
 
 /**
  * apps/mobile's HostPressurePill: one warning pill however many machines are strained.
@@ -208,24 +211,26 @@ export function HostPressurePill(props: {
                 layout={{ maxHeight: 280 }}
               >
                 <ScrollViewContent layout={{ gap: 12, paddingTop: 8 }}>
-                  {only === null ? (
-                    <MachinesDetails
-                      strained={strained}
-                      onOpenThread={(target) => {
-                        setExpanded(false);
-                        props.onOpenThread(target);
-                      }}
-                    />
-                  ) : (
-                    <SingleMachineDetails
-                      entry={only}
-                      machineName={only.label}
-                      onOpenThread={(target) => {
-                        setExpanded(false);
-                        props.onOpenThread(target);
-                      }}
-                    />
-                  )}
+                  <CollapseWarning value={() => setExpanded(false)}>
+                    {only === null ? (
+                      <MachinesDetails
+                        strained={strained}
+                        onOpenThread={(target) => {
+                          setExpanded(false);
+                          props.onOpenThread(target);
+                        }}
+                      />
+                    ) : (
+                      <SingleMachineDetails
+                        entry={only}
+                        machineName={only.label}
+                        onOpenThread={(target) => {
+                          setExpanded(false);
+                          props.onOpenThread(target);
+                        }}
+                      />
+                    )}
+                  </CollapseWarning>
                 </ScrollViewContent>
               </ScrollView>
               <View layout={{ gap: 6 }}>
@@ -442,6 +447,7 @@ function HostPressureAgentRow(props: {
   );
   const [stopping, setStopping] = useState(false);
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const collapseWarning = use(CollapseWarning);
   const canMove =
     useCanMoveThreads(props.environmentId) &&
     thread !== null &&
@@ -492,9 +498,10 @@ function HostPressureAgentRow(props: {
       </Text>
       {threadId !== null && canMove ? (
         <Pressable
-          onPress={() =>
-            navigation.push("ThreadHandoff", { environmentId: props.environmentId, threadId })
-          }
+          onPress={() => {
+            collapseWarning();
+            navigation.push("ThreadHandoff", { environmentId: props.environmentId, threadId });
+          }}
         >
           <Text fontSize={13} fontWeight="medium" color={theme.foreground}>
             {m(msg("Move"))}
