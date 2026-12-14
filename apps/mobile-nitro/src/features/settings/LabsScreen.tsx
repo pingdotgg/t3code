@@ -10,10 +10,11 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { Text, View } from "nitro-ui-renderer";
 
 import {
   preferencesAtom,
@@ -203,9 +204,13 @@ function LabsSettings() {
           key="groups"
           title={m(msg`Beta: ${{ feature: m(msg("Thread groups")) }}`)}
           footer={m(
-            msg(
-              "In the web or desktop sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
-            ),
+            Platform.OS === "ios"
+              ? msg(
+                  "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
+                )
+              : msg(
+                  "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
+                ),
           )}
         >
           {threadGroups.map((entry) => (

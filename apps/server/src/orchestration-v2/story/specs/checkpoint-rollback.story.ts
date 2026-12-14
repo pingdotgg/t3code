@@ -74,6 +74,11 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
       Story.runs(t1, ["rolled_back"]),
       Story.projection(t1, (p) => {
         assert.isNull(p.providerThreads[0]?.contextUsage ?? null);
+        assert.isEmpty(p.visibleTurnItems);
+      }),
+      Story.shell(t1, (shell) => {
+        assert.isNull(shell.latestVisibleMessage);
+        assert.deepEqual(shell.pendingBackgroundTasks ?? [], []);
       }),
     );
   });
