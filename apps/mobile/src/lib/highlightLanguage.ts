@@ -1,4 +1,4 @@
-import "@t3tools/client-runtime/highlighting-extensions";
+import { highlightFenceLanguage } from "@t3tools/client-runtime/highlighting-extensions";
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 
 import { HIGHLIGHTS_LANGUAGE_IDS } from "./highlights.generated";
@@ -13,7 +13,8 @@ export function resolveHighlightLanguage(input: {
   readonly language?: string | null;
   readonly path?: string;
 }): string {
-  const hinted = input.language?.trim().toLowerCase();
+  const fence = input.language?.trim().toLowerCase();
+  const hinted = fence && highlightFenceLanguage(fence);
   if (hinted && highlightLanguageId(hinted) !== 0) return hinted;
   const detected = input.path ? getFiletypeFromFileName(input.path)?.toLowerCase() : undefined;
   if (detected && highlightLanguageId(detected) !== 0) return detected;
