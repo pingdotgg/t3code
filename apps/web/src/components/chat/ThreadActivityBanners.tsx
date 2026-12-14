@@ -129,12 +129,13 @@ export function goalNowItem(
     /** The driver of the thread's provider; it decides which controls the server accepts. */
     readonly driver: ProviderDriverKind | null;
     readonly isWorking: boolean;
+    readonly locale: string | undefined;
     readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
   },
   resolve: MessageResolver = m,
 ): ThreadNowItem {
   const { isWorking, onSendCommand } = input;
-  const presentation = presentProviderGoal(input.goal, isWorking, resolve);
+  const presentation = presentProviderGoal(input.goal, isWorking, resolve, input.locale);
   const controls = providerGoalControls({
     goal: input.goal,
     driver: input.driver,

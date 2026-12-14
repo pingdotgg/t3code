@@ -1,5 +1,6 @@
 import { msg, useGT, useMessages } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { m } from "~/i18n/messages";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -622,6 +623,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     sendInFlightRef.current = false;
   };
   const sendStandaloneCommandStable = useStableCallback(sendStandaloneCommand);
+  const formattingLocale = useFormattingLocale();
   const activeGoal = activeThreadShell?.goal ?? null;
   const goalNow =
     activeThread && activeGoal !== null
@@ -631,6 +633,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             goal: activeGoal,
             driver: threadDriver,
             isWorking,
+            locale: formattingLocale,
             onSendCommand: sendStandaloneCommandStable,
           },
           messages,
