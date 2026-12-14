@@ -1149,6 +1149,45 @@ it.effect("shares one refresh stream between independently created pull request 
   }),
 );
 
+it.effect("shows an open detail a description edited on the host, of a merged PR too", () =>
+  Effect.gen(function* () {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+    let body = "Old description";
+    let reads = 0;
+    const client = {
+      [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
+      [WS_METHODS.pullRequestsDetail]: () =>
+        Effect.sync(() => {
+          reads++;
+          return { body, state: "merged" };
+        }),
+    } as unknown as WsRpcProtocolClient;
+    const { atoms, registry } = yield* makeTestRuntime(client);
+    const detail = atoms.detail({
+      environmentId: TARGET.environmentId,
+      input: { projectId: ProjectId.make("project-1"), repository: "acme/web", number: 1 },
+    });
+    const unmount = registry.mount(detail);
+    yield* Effect.addFinalizer(() => Effect.sync(unmount));
+    expect((yield* AtomRegistry.getResult(registry, detail)).body).toBe("Old description");
+
+    const changed = Latch.makeUnsafe();
+    const stop = registry.subscribe(detail, (result) => {
+      if (AsyncResult.isSuccess(result) && result.value.body === "New description") {
+        changed.openUnsafe();
+      }
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(stop));
+    body = "New description";
+    vi.advanceTimersByTime(59_000);
+    expect(reads).toBe(1);
+    vi.advanceTimersByTime(1_000);
+    yield* changed.await;
+    expect(reads).toBe(2);
+  }),
+);
+
 it.effect("shares close, reopen, and merge with an untouched client's mounted PR readers", () =>
   Effect.gen(function* () {
     const revision = yield* SubscriptionRef.make(0);
