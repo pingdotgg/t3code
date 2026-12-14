@@ -274,6 +274,12 @@ describe("Antigravity usage limits", () => {
         expected: { reason: "unsupported", message: expect.stringContaining("Sign in") },
       },
       {
+        // Recorded from agy 1.5.30 with AGY_ACP_ENABLE_GATEWAY_AUTH and an AI API Gateway set.
+        name: "an AI API Gateway sign-in",
+        script: "echo 'Error: no quota summary is available for this account' >&2; exit 1",
+        expected: { reason: "unsupported" },
+      },
+      {
         name: "a failed read",
         script: "echo 'Error: network unreachable' >&2; exit 1",
         expected: { reason: "probeFailed" },
