@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  formatComposerModelMention,
+  type ComposerModelMentionOccurrence,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import { scopedThreadKey as draftKeyOf } from "@t3tools/client-runtime/environment";
 import {
   isProviderSkillUserInvocable,
@@ -661,6 +664,7 @@ export function Composer(props: {
   );
   const locale = useFormattingLocale();
   const inlineTokens = useRef<ReadonlyArray<ComposerInlineToken>>([]);
+  const modelTokens = useRef<ReadonlyArray<ComposerModelMentionOccurrence>>([]);
   const chipsFor = (text: string) => {
     const result = composerChips({
       text,
@@ -669,10 +673,12 @@ export function Composer(props: {
       modelLabels,
       theme,
       previous: inlineTokens.current,
+      previousModels: modelTokens.current,
       resolve: m,
       locale,
     });
     inlineTokens.current = result.inlineTokens;
+    modelTokens.current = result.models;
     return result.chips;
   };
   const chipInputsKey = `${[...skillLabels].join()}\u0000${[...modelLabels].join()}`;
