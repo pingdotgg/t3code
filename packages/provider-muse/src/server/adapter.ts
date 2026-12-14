@@ -21,6 +21,8 @@ import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import type { MuseSettings } from "../settings.ts";
 import { TERMINAL_OUTPUT_TAIL_CHARS } from "@t3tools/shared/terminalOutput";
+import { composerMathRanges, SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { trackAgentProcess, AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
@@ -46,8 +48,10 @@ import {
   MuseCompactResult,
   MuseContextUsage,
   MuseDelta,
+  isMuseItem,
   MuseItemEvent,
   MuseSessionResult,
+  MuseSkillList,
   MuseSubscriptionUsage,
   MuseTokenUsageEvent,
   MuseTodoList,
@@ -1367,6 +1371,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         const itemEvent = ["item/started", "item/updated", "item/completed"].includes(method)
           ? (yield* decode(MuseItemEvent, params)).item
           : undefined;
+        if (itemEvent && !isMuseItem(itemEvent)) return;
         if (itemEvent) {
           const owner = observedChildren.get(itemEvent.itemId);
           if (owner && owner !== active && itemEvent.turnId === owner.nativeId) {
@@ -2023,8 +2028,37 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           ),
         );
       });
+      const resolveSkillSelector = Effect.fn("MuseAdapter.resolveSkillSelector")(function* (
+        text: string,
+      ) {
+        const matches = [...text.matchAll(SKILL_MENTION_PATTERN)];
+        if (!matches.length) return undefined;
+        // The composer leaves `$name` inside TeX as formula source, so it names no skill.
+        const math = composerMathRanges(text, markdownMathRanges);
+        const mentions = matches.filter((match) => {
+          const start = match.index + (match[1]?.length ?? 0);
+          const end = match.index + match[0].length;
+          return !math.some((formula) => start < formula.end && end > formula.start);
+        });
+        if (!mentions.length) return undefined;
+        // An optional catalog timeout must not close the host needed for the text fallback.
+        return yield* Effect.tryPromise({
+          try: () => host.connection.request("skill/list", { sessionId: nativeSessionId }),
+          catch: (cause) => protocolError("Muse skill/list failed", cause),
+        }).pipe(
+          Effect.flatMap((value) => decode(MuseSkillList, value)),
+          Effect.map(({ skills }) => {
+            const selectors = new Set(skills.map((skill) => skill.selector));
+            return mentions.find((match) => match[2] !== undefined && selectors.has(match[2]))?.[2];
+          }),
+          Effect.timeout(5_000),
+          Effect.orElseSucceed(() => undefined),
+        );
+      });
       const prompt = Effect.fnUntraced(function* (
         message: ProviderAdapter.ProviderAdapterTurnMessage,
+        runtimeInstructions?: string,
+        selector?: string,
       ) {
         const parts: SendUserTurnOptions<unknown>["input"] = [];
         const text = yield* providerMessageTextWithAttachmentPaths({
@@ -2033,7 +2067,19 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           resolveAttachmentPath: providerHost.resolveAttachmentPath,
           resolveExtractedTextPath: providerHost.resolveExtractedTextPath,
         });
-        if (text) parts.push({ type: "text", text });
+        if (!text && !message.attachments.some(isProviderNativeImageAttachment))
+          return yield* protocolError("Muse needs text or an image");
+        if (selector) {
+          // MSP permits one skill plus images, but rejects skill/text mixtures.
+          parts.push({
+            type: "skill",
+            selector,
+            arguments: [runtimeInstructions, text].filter(Boolean).join("\n\n"),
+          });
+        } else {
+          if (runtimeInstructions) parts.push({ type: "text", text: runtimeInstructions });
+          if (text) parts.push({ type: "text", text });
+        }
         for (const attachment of message.attachments)
           if (isProviderNativeImageAttachment(attachment)) {
             const path = providerHost.resolveAttachmentPath(attachment);
@@ -2047,7 +2093,6 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               mediaType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
             });
           }
-        if (!parts.length) return yield* protocolError("Muse needs text or an image");
         return parts;
       });
       const validateThread = (candidate: OrchestrationV2ProviderThread) =>
@@ -2088,7 +2133,6 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           turnInput.message.creationSource === "provider";
         const adopted = continuation ? wake : undefined;
         const effort = continuation ? undefined : yield* selectionEffort(turnInput.modelSelection);
-        const parts = compact || continuation ? [] : yield* prompt(turnInput.message);
         const targetModel = continuation
           ? undefined
           : yield* resolveModel(turnInput.modelSelection);
@@ -2098,6 +2142,24 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           });
           session = { ...session, model: targetModel };
         }
+        const runtimeInstructions =
+          buildRuntimeInstructions({
+            agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
+            harness: "Muse Code",
+            model: session.model ?? undefined,
+            reasoningEffort: effort,
+            runtimePolicy: turnInput.runtimePolicy,
+          }) + (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "");
+        const parts =
+          compact || continuation
+            ? []
+            : yield* prompt(
+                turnInput.message,
+                runtimeInstructions,
+                yield* resolveSkillSelector(
+                  turnInput.message.text.slice(turnInput.inlineContextLength),
+                ),
+              );
         const nativeId = adopted?.nativeId ?? host.connection.mintCommandId();
         const startedAt = yield* DateTime.now;
         const providerTurn: OrchestrationV2ProviderTurn = {
@@ -2137,7 +2199,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           interruptRequested: false,
           compact,
         };
-        yield* Effect.gen(function* () {
+        const hostUnavailable = yield* Effect.gen(function* () {
+          if (!validateThread(turnInput.providerThread) || broken || closed) return true;
           thread = turnInput.providerThread;
           active = turn;
           yield* emit({
@@ -2155,11 +2218,14 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           // Compaction cannot join a running wake, so the wake stays held for its continuation.
           const held = compact ? undefined : wake;
           if (held) wake = undefined;
-          if (continuation && !held) return yield* finish(turn, "completed");
+          if (continuation && !held) return yield* finish(turn, "completed").pipe(Effect.as(false));
           if (held && !continuation) turn.joined.add(held.nativeId);
           for (const [method, data] of held?.events ?? [])
             yield* handleNotification(method, data).pipe(Effect.catch(failHost));
+          return false;
         }).pipe(eventPermit.withPermits(1));
+        if (hostUnavailable)
+          return yield* protocolError("Muse thread is not attached to this host");
         if (continuation) return;
         yield* Effect.gen(function* () {
           if (compact) {
@@ -2186,21 +2252,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             const result = yield* request(
               "turn/start",
               {
-                input: [
-                  {
-                    type: "text",
-                    text:
-                      buildRuntimeInstructions({
-                        agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
-                        harness: "Muse Code",
-                        model: session.model ?? undefined,
-                        reasoningEffort: effort,
-                        runtimePolicy: turnInput.runtimePolicy,
-                      }) +
-                      (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : ""),
-                  },
-                  ...parts,
-                ],
+                input: parts,
                 displayText: turnInput.message.text || "Image attachment",
                 // Resumed sessions retain old roots; pin edits to the current checkouts.
                 // Extra roots list a junction and its target; both resolve to one root.
@@ -2241,7 +2293,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         );
         if (result.session.sessionId !== nativeSessionId)
           return yield* protocolError("Muse snapshot belongs to a different session");
-        const items = result.history?.items ?? result.history?.snapshot?.state.items ?? [];
+        const items = (result.history?.items ?? result.history?.snapshot?.state.items ?? []).filter(
+          isMuseItem,
+        );
         const now = yield* DateTime.now;
         return {
           providerThread: current,
