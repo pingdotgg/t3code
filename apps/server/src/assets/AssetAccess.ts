@@ -26,11 +26,7 @@ import {
   isWorkspaceVideoPreviewPath,
   WORKSPACE_BROWSER_PREVIEW_EXTENSIONS,
 } from "@t3tools/shared/filePreview";
-import {
-  IMAGE_DIMENSIONS_HEADER_BYTES,
-  readImageDimensions,
-  type ImageDimensions,
-} from "@t3tools/shared/imageDimensions";
+import { readImageDimensions, type ImageDimensions } from "@t3tools/shared/imageDimensions";
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import {
   isProjectFaviconPath,
@@ -69,9 +65,11 @@ import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { extractIcnsPng } from "./icns.ts";
 import {
+  HEADER_IMAGE_EXTENSIONS,
   mediaFileRevision,
   openMediaFile,
-  readMediaFileHeader,
+  readImageDimensionsFromHeader,
+  readImageDimensionsFromOpenFile,
   realPathWithoutNativeResolver,
   type OpenMediaFile,
 } from "./MediaFile.ts";
@@ -416,24 +414,6 @@ const resolveCanonicalWorkspaceFileForRequest = (input: {
     Effect.orElseSucceed(() => null),
   );
 
-const HEADER_IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
-
-const readImageDimensionsFromOpenFile = (filePath: string, file: OpenMediaFile) =>
-  readMediaFileHeader(filePath, file, IMAGE_DIMENSIONS_HEADER_BYTES).pipe(
-    Effect.map(readImageDimensions),
-    Effect.orElseSucceed((): ImageDimensions | null => null),
-  );
-
-// Non-blocking open prevents swapped-in FIFOs from hanging the request.
-const readImageDimensionsFromHeader = (filePath: string) =>
-  openMediaFile(filePath).pipe(
-    Effect.flatMap((file) =>
-      file === null ? Effect.succeed(null) : readImageDimensionsFromOpenFile(filePath, file),
-    ),
-    Effect.scoped,
-    Effect.orElseSucceed((): ImageDimensions | null => null),
-  );
-
 const resolveRetiredAntigravitySlotMediaFile = Effect.fn(
   "AssetAccess.resolveRetiredAntigravitySlotMediaFile",
 )(function* (requestedPath: string) {
@@ -454,7 +434,6 @@ const resolveRetiredAntigravitySlotMediaFile = Effect.fn(
   );
   return fallbackPath === undefined ? null : yield* resolveCanonicalFile(fallbackPath);
 });
-
 const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMediaFileAsset")(
   function* (input: {
     readonly requestedPath: string;

@@ -338,10 +338,7 @@ export function surroundSelectionWithMark(
   });
   const paragraph = state.schema.nodes.paragraph!.create(null, children);
   const markdown = serializeEditorDoc(state.doc.type.create(null, paragraph)).value;
-  const rebuilt = buildTiptapContent(markdown, () => null, {
-    blocks: false,
-    underscoreEmphasis: false,
-  });
+  const rebuilt = buildTiptapContent(markdown, () => null, { blocks: false });
   const restored = state.schema.nodeFromJSON({ type: "doc", content: rebuilt });
   return paragraph.content.eq(restored.firstChild!.content) ? tr : null;
 }
@@ -932,7 +929,6 @@ export function buildTiptapContent(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
-    underscoreEmphasis?: boolean;
   },
 ): Record<string, unknown>[] {
   const chips = { skill: skillLabelFor, model: options?.isKnownModel ?? NO_MODELS };
@@ -989,9 +985,8 @@ export function buildTiptapContent(
     .join("");
   let atomIndex = 0;
   const buildInline = (content: string): InlineJson[] => {
-    const spans = styling
-      ? parseInlineMarkdown(content, options?.underscoreEmphasis ?? true)
-      : [{ text: content, marks: [] }];
+    // The composer writes emphasis with `*`, so `_` stays text: pasted `__init__` must not become `**init**`.
+    const spans = styling ? parseInlineMarkdown(content, false) : [{ text: content, marks: [] }];
     const inline: InlineJson[] = [];
     for (const span of spans) {
       span.text.split(sentinel).forEach((piece, index) => {
@@ -1118,16 +1113,25 @@ export function buildTiptapContent(
     }
     // The serializer separates a quote or list from the prose after it with one blank line; it is not an empty paragraph.
     // After a list it precedes any empty paragraphs the user left, so those survive.
+    // Markdown reads a numbered item that does not start at 1 straight after a line as more of that line.
+    const afterProse = isProseLine(entries[entryIndex - 1], false) && isProseLine(entry, true);
     let proseIndex = entryIndex + 1;
-    if (openQuote === null && rootLists.length > 0 && isProseLine(entry, true)) {
+    if (afterProse || (openQuote === null && rootLists.length > 0 && isProseLine(entry, true))) {
       while (isProseLine(entries[proseIndex], true)) proseIndex += 1;
     }
     const blockSeparator =
       (openQuote !== null || rootLists.length > 0) &&
       isProseLine(entry, true) &&
       isProseLine(entries[proseIndex], false);
+    const next = entries[proseIndex];
+    const laterListSeparator =
+      afterProse &&
+      next !== undefined &&
+      "line" in next &&
+      next.line.list?.kind === "ordered" &&
+      Number.parseInt(next.line.list.marker, 10) !== 1;
     flushQuote();
-    if (blockSeparator) {
+    if (blockSeparator || laterListSeparator) {
       flushLists();
       continue;
     }
@@ -1201,11 +1205,7 @@ export function buildDocJson(
   skillLabelFor: (name: string) => SkillMeta | null,
   options?: { styling?: boolean; literalText?: boolean; isKnownModel?: IsKnownModel },
 ) {
-  // The composer writes emphasis with `*`, so an underscore in its draft was typed as text.
-  const content = buildTiptapContent(value, skillLabelFor, {
-    ...options,
-    underscoreEmphasis: false,
-  });
+  const content = buildTiptapContent(value, skillLabelFor, options);
   if (content.at(-1)?.type === "horizontalRule") content.push({ type: "paragraph" });
   return { type: "doc", content };
 }
@@ -1293,6 +1293,12 @@ function needsBlankLineBetween(blocks: readonly ProseMirrorNode[], index: number
   }
   if (previous.type.name === "blockquote") {
     return block.type.name === "paragraph" && block.content.size > 0;
+  }
+  if (previous.type.name === "paragraph" && previous.content.size > 0) {
+    let next = index;
+    while (isEmptyParagraph(blocks[next])) next += 1;
+    const marker = String(blocks[next]?.firstChild?.attrs.marker ?? "");
+    if (blocks[next]?.type.name === "orderedList" && Number.parseInt(marker, 10) !== 1) return true;
   }
   return (
     block.type.name === "horizontalRule" &&
@@ -1492,6 +1498,10 @@ function alignListItemWithSiblings(tr: Transaction, itemType: string): void {
     attrs.marker = index > 0 && /^\d+[.)]$/.test(marker) ? nextOrderedMarkerText(marker) : marker;
   }
   tr.setNodeMarkup($pos.before(-1), undefined, attrs);
+  // Split-off nested items move with the item, so a wider marker (`9.` to `10.`) moves them too.
+  const shift =
+    itemContentColumn(item.type.name, attrs) - itemContentColumn(item.type.name, item.attrs);
+  if (shift > 0) shiftNestedItems(tr, item, $pos.before(-1), itemIndent(attrs), shift);
   if (typeof attrs.marker === "string" && /^\d+[.)]$/.test(attrs.marker)) {
     renumberFollowingItems(tr, $pos.before(-2), index, attrs.marker);
   }
