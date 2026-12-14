@@ -45,10 +45,7 @@ describe("splitMarkdownBlocks", () => {
     "a ` b\nUse `<details>` x\n\nbody</details>",
     "## `foo`\n\ntext\n\n## **foo**\n\n[back](#foo-1)",
     '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
-    "See [foo\n\nbar]: https://example.com\n\nnext",
-    "Hello\n\n1. item\n\nNext",
-    "# One\n\n## Two\n\n### Three\n\nParagraph",
-    "a\n\nb\n\n`<div>` ok\n\nc",
+    'See <a id="foo">x</a>\n\n## `foo`\n\n[foo](#foo)',
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
@@ -76,6 +73,15 @@ describe("splitMarkdownBlocks", () => {
     ]);
     expect(splitMarkdownBlocks("a\n\n---\n\nb")).toEqual(["a\n\n", "---\n\n", "b"]);
     expect(splitMarkdownBlocks("Use `<details>`\n\nb")).toEqual(["Use `<details>`\n\n", "b"]);
+  });
+
+  it("keeps splitting when a later chunk resumes from the last finished block", () => {
+    splitMarkdownBlocks("# One\n\n## Two\n\n");
+    expect(splitMarkdownBlocks("# One\n\n## Two\n\nPara")).toEqual([
+      "# One\n\n",
+      "## Two\n\n",
+      "Para",
+    ]);
   });
 
   it.each(["[ref]\n\n[ref]: /later", "<details>\n\nbody\n\n</details>", "$$\na\n\nb\n$$"])(

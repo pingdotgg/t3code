@@ -23,15 +23,13 @@ const ATX_HEADING_PATTERN =
 const SETEXT_UNDERLINE_PATTERN =
   /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:=+|-+)[ \t]*$/;
 
+// The finished blocks of a streamed reply, so the next chunk only rescans from the last block start.
 interface StreamBlockCheckpoint {
-  prefix: string;
-  firstChar: number;
-  blockStart: number;
-  finishedBlocks: ReadonlyArray<string>;
-  headingKeys: ReadonlySet<string>;
-  hadFormattedHeading: boolean;
-  mayHaveHtml: boolean;
-  hasOpenBracket: boolean;
+  readonly prefix: string;
+  readonly finishedBlocks: ReadonlyArray<string>;
+  readonly headingKeys: ReadonlySet<string>;
+  readonly hadFormattedHeading: boolean;
+  readonly mayHaveHtml: boolean;
 }
 
 const MAX_CACHED_STREAMS = 8;
@@ -39,29 +37,16 @@ const MAX_CACHED_PREFIX_CHARS = 512_000;
 const streamCheckpoints: Array<StreamBlockCheckpoint> = [];
 let cachedPrefixChars = 0;
 
-function evictOldestCheckpoint() {
-  const removed = streamCheckpoints.shift();
-  if (removed) cachedPrefixChars -= removed.prefix.length;
-}
-
-function saveStreamCheckpoint(existingIndex: number, next: StreamBlockCheckpoint) {
-  if (next.prefix.length > MAX_CACHED_PREFIX_CHARS) {
-    if (existingIndex !== -1) {
-      const [removed] = streamCheckpoints.splice(existingIndex, 1);
-      if (removed) cachedPrefixChars -= removed.prefix.length;
-    }
-    return;
+function saveStreamCheckpoint(replacedIndex: number, next: StreamBlockCheckpoint) {
+  if (replacedIndex !== -1) {
+    cachedPrefixChars -= streamCheckpoints.splice(replacedIndex, 1)[0]!.prefix.length;
   }
-  if (existingIndex !== -1) {
-    const [removed] = streamCheckpoints.splice(existingIndex, 1);
-    if (removed) cachedPrefixChars -= removed.prefix.length;
-  }
+  if (next.prefix.length > MAX_CACHED_PREFIX_CHARS) return;
   while (
     streamCheckpoints.length >= MAX_CACHED_STREAMS ||
     cachedPrefixChars + next.prefix.length > MAX_CACHED_PREFIX_CHARS
   ) {
-    if (streamCheckpoints.length === 0) break;
-    evictOldestCheckpoint();
+    cachedPrefixChars -= streamCheckpoints.shift()!.prefix.length;
   }
   streamCheckpoints.push(next);
   cachedPrefixChars += next.prefix.length;
@@ -95,18 +80,14 @@ interface ScanResult {
 }
 
 function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): ScanResult | null {
-  const startOffset = base?.blockStart ?? 0;
+  const startOffset = base?.prefix.length ?? 0;
   const source = startOffset === 0 ? text : text.slice(startOffset);
   const tailMayHaveHtml = source.includes("<");
   const mayHaveHtml = (base?.mayHaveHtml ?? false) || tailMayHaveHtml;
 
-  if (base !== null) {
-    if (!base.mayHaveHtml && tailMayHaveHtml && base.hadFormattedHeading) return null;
-    // A multiline reference definition can open `[` in the finished prefix and close `]:` in the tail.
-    if (base.hasOpenBracket && source.includes("]:") && REFERENCE_DEFINITION_PATTERN.test(text)) {
-      return null;
-    }
-  }
+  // The finished headings were split assuming no raw HTML could reuse their ids.
+  if (base !== null && !base.mayHaveHtml && tailMayHaveHtml && base.hadFormattedHeading)
+    return null;
 
   // remark-parse strips a leading BOM before recognizing the first heading.
   if (
@@ -233,34 +214,22 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
     const newlyFinished = source.slice(0, checkpointStart);
     checkpoint = {
       prefix: text.slice(0, newBlockStart),
-      firstChar: text.charCodeAt(0),
-      blockStart: newBlockStart,
       finishedBlocks: blocks.slice(0, -1),
       headingKeys,
       hadFormattedHeading: checkpointHadFormattedHeading,
       mayHaveHtml: (base?.mayHaveHtml ?? false) || newlyFinished.includes("<"),
-      hasOpenBracket: (base?.hasOpenBracket ?? false) || newlyFinished.includes("["),
     };
   }
   return { blocks, checkpoint };
 }
 
+// The cut is only valid while the line after it still starts a new block, which streaming can undo.
 function findMatchingCheckpoint(text: string): number {
-  if (text.length === 0) return -1;
-  const firstChar = text.charCodeAt(0);
   for (let index = streamCheckpoints.length - 1; index >= 0; index--) {
-    const entry = streamCheckpoints[index]!;
-    if (
-      text.length > entry.blockStart &&
-      entry.firstChar === firstChar &&
-      text.charCodeAt(entry.blockStart - 1) === 10 &&
-      text.startsWith(entry.prefix)
-    ) {
-      const firstNewline = text.indexOf("\n", entry.blockStart);
-      const firstLine =
-        firstNewline === -1
-          ? text.slice(entry.blockStart)
-          : text.slice(entry.blockStart, firstNewline);
+    const { prefix } = streamCheckpoints[index]!;
+    if (text.length > prefix.length && text.startsWith(prefix)) {
+      const firstNewline = text.indexOf("\n", prefix.length);
+      const firstLine = text.slice(prefix.length, firstNewline === -1 ? undefined : firstNewline);
       if (
         !BLANK_LINE_PATTERN.test(firstLine) &&
         !CONTINUATION_PATTERN.test(firstLine) &&
