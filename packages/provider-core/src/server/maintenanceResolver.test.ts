@@ -487,7 +487,8 @@ it.layer(
             lockKey: `npm-global:${normalizeCommandPath(tempDir)}`,
             env: providerEnv,
           },
-          commandPath: normalizeCommandPath(link),
+          // The link's target, which a server launching the package's own script also names.
+          commandPath: normalizeCommandPath(NodeFS.realpathSync(link)),
         });
       }),
   );
@@ -522,6 +523,9 @@ it.layer(
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
 
         expect(capabilities.update?.lockKey).toBe(`npm-global:${normalizeCommandPath(tempDir)}`);
+        expect(capabilities.commandPath).toBe(
+          normalizeCommandPath(NodeFS.realpathSync(NodePath.join(tempDir, "bin", "package-tool"))),
+        );
       }),
   );
 
@@ -1022,7 +1026,7 @@ it.layer(
           args: ["update"],
           lockKey: "nativePackageTool-native",
         },
-        commandPath: normalizeCommandPath(nativePath),
+        commandPath: normalizeCommandPath(NodeFS.realpathSync(nativePath)),
       });
     }),
   );
@@ -1068,7 +1072,7 @@ it.layer(
         expect(capabilities).toEqual({
           ...manualPackageTool,
           installPath: NodeFS.realpathSync(customPath),
-          commandPath: normalizeCommandPath(customPath),
+          commandPath: normalizeCommandPath(NodeFS.realpathSync(customPath)),
         });
       }),
   );

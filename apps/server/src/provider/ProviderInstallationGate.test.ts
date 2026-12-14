@@ -17,6 +17,7 @@ const INSTANCE_ID = ProviderInstanceId.make("codex");
 const MISSING_CLI_ID = ProviderInstanceId.make("codexMissing");
 const OTHER_BUN_ID = ProviderInstanceId.make("codexOtherBun");
 const UNRELATED_ID = ProviderInstanceId.make("claudeAgent");
+const NO_UPDATER_ID = ProviderInstanceId.make("codexNoUpdater");
 const PI = ProviderDriverKind.make("pi");
 const PI_PACKAGE = "@earendil-works/pi-coding-agent";
 
@@ -108,6 +109,18 @@ it.effect("waits while another server on the machine replaces the installation i
         OTHER_BUN_ID,
         ProviderInstallationGate.launchedInstallation(bunInstall("/opt/b/.bun/bin/pi")),
       ],
+      // This server's PATH lacks bun, so it cannot update the same command itself.
+      [
+        NO_UPDATER_ID,
+        ProviderInstallationGate.launchedInstallation({
+          ...makeManualOnlyProviderMaintenanceCapabilities({
+            provider: PI,
+            packageName: PI_PACKAGE,
+          }),
+          installPath: "/opt/a/.bun/bin/pi",
+          commandPath: "/opt/a/.bun/bin/pi",
+        }),
+      ],
     ]);
     yield* thisServer.setInstallationResolver((instanceId) =>
       Effect.succeed(launched.get(instanceId) ?? null),
@@ -134,7 +147,7 @@ it.effect("waits while another server on the machine replaces the installation i
           Effect.sync(() => log.push(instanceId)),
         )
         .pipe(Effect.forkScoped({ startImmediately: true }));
-    const waiting = yield* Effect.forEach([INSTANCE_ID, MISSING_CLI_ID], launch);
+    const waiting = yield* Effect.forEach([INSTANCE_ID, MISSING_CLI_ID, NO_UPDATER_ID], launch);
     const unaffected = yield* Effect.forEach([OTHER_BUN_ID, UNRELATED_ID], launch);
     yield* Fiber.joinAll(unaffected);
     yield* TestClock.adjust("1 second");
@@ -145,7 +158,7 @@ it.effect("waits while another server on the machine replaces the installation i
     yield* TestClock.adjust("1 second");
     yield* Fiber.joinAll(waiting);
     assert.strictEqual(log[2], "install finished");
-    assert.sameMembers(log.slice(3), [INSTANCE_ID, MISSING_CLI_ID]);
+    assert.sameMembers(log.slice(3), [INSTANCE_ID, MISSING_CLI_ID, NO_UPDATER_ID]);
   }),
 );
 

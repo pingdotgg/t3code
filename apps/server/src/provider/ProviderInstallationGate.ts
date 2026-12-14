@@ -98,7 +98,9 @@ export const launchedInstallation = (
     capabilities.managedUpdate !== undefined ||
     capabilities.installPath !== undefined;
   if (!found) return { packageKey: packageKey(capabilities), location: null };
-  return installingIdentity(capabilities);
+  return capabilities.commandPath !== undefined
+    ? { packageKey: packageKey(capabilities), location: capabilities.commandPath }
+    : installingIdentity(capabilities);
 };
 
 const hash = (value: string) =>

@@ -932,6 +932,16 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
   const context = yield* followVitePlusSystemFirstShim(
     yield* followOmarchyAccountDispatcher(configuredContext),
   );
+  const capabilities = yield* resolveFollowedPackageManagedProviderMaintenance(definition, context);
+  return { ...capabilities, commandPath: normalizeCommandPath(context.realCommandPath) };
+});
+
+const resolveFollowedPackageManagedProviderMaintenance = Effect.fn(
+  "resolveFollowedPackageManagedProviderMaintenance",
+)(function* (
+  definition: PackageManagedProviderMaintenanceDefinition,
+  context: ProviderMaintenanceResolutionContext,
+) {
   const manual = makeManualOnlyProviderMaintenanceCapabilities({
     provider: definition.provider,
     packageName: definition.npmPackageName,
@@ -1498,7 +1508,10 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
       env,
       platform: yield* HostProcess.Platform,
     });
-    return { ...capabilities, commandPath: normalizeCommandPath(resolvedCommandPath) };
+    return {
+      ...capabilities,
+      commandPath: capabilities.commandPath ?? normalizeCommandPath(realCommandPath),
+    };
   },
   (effect, _resolver, options) =>
     Effect.flatMap(effect, (capabilities) =>
