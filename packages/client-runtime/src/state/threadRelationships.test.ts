@@ -75,6 +75,39 @@ describe("thread relationships", () => {
     },
   );
 
+  it("does not show an unloaded fork that never ran as its pending fork transfer", () => {
+    const parent = ThreadId.make("parent");
+    const fork = ThreadId.make("never-ran-fork");
+    const projection = {
+      thread: { id: parent, forkedFrom: null, lineage: { parentThreadId: null } },
+      subagents: [],
+      contextTransfers: [
+        {
+          type: "fork",
+          sourceThreadId: parent,
+          targetThreadId: fork,
+          targetRunId: null,
+          status: "pending",
+        },
+      ],
+    } as never;
+    const forkShell = {
+      id: fork,
+      status: "idle",
+      activityRunStatus: null,
+      latestRunId: null,
+      forkedFrom: { type: "run", threadId: parent, runId: "source-run" },
+      lineage: { parentThreadId: parent, relationshipToParent: "fork" },
+    } as never;
+    const rowStatus = (threads: ReadonlyArray<never>) => {
+      const graph = deriveThreadRelationshipGraph({ threads, projection });
+      return threadRelationshipRowStatus(graph, immediateThreadRelationships(graph, parent)[0]!);
+    };
+
+    expect(rowStatus([forkShell])).toBe("idle");
+    expect(rowStatus([])).toBe("idle");
+  });
+
   it("combines subagent and transfer edges with archived shell state", () => {
     const parent = ThreadId.make("thread-parent");
     const child = ThreadId.make("thread-child");
