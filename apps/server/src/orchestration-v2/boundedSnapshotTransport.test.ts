@@ -36,6 +36,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -50,7 +51,9 @@ import { subscribeOrchestrationV2Thread } from "../ws.ts";
 import * as OrchestrationHttp from "./http.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 const decodeBounded = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot)),
@@ -74,27 +77,42 @@ const parentRun = RunId.make("run:compact-transport:parent");
 const longRun = RunId.make("run:compact-transport:long");
 const bodiesRun = RunId.make("run:compact-transport:bodies");
 
-const store = Layer.mergeAll(
-  ProjectionStore.layer.pipe(
-    Layer.provide(NodeCrypto.layerDigest),
-    Layer.provideMerge(SqlitePersistence.layerMemory),
-  ),
-  SqlitePersistence.layerMemory,
+const databaseLayer = SqlitePersistence.layerMemory;
+const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+  { name: "bounded-snapshot-transport" },
+  ProviderAdapterRegistry.layerFromAdapters([]),
+  { databaseLayer, runEffectWorker: false },
 );
-const management = Layer.unwrap(
+const management = Layer.effect(
+  ThreadManagementService.ThreadManagementService,
   Effect.gen(function* () {
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    return Layer.mock(ThreadManagementService.ThreadManagementService)({
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    return ThreadManagementService.ThreadManagementService.of({
+      ...threads,
       ensureLegacyTranscript: () => Effect.void,
-      getThreadSnapshot: (id) => projections.getThreadSnapshot(id).pipe(Effect.orDie),
-      getThreadSnapshotWindow: (id, options) =>
-        projections.getThreadSnapshotWindow(id, options).pipe(Effect.orDie),
-      getThreadHistoryPage: (id, cursor, throughEntryId, conversationOnly) =>
-        projections
-          .getThreadHistoryPage(id, cursor, throughEntryId, conversationOnly)
-          .pipe(Effect.orDie),
       streamStoredEventsFrom: (input) =>
         input?.threadId === BODIES ? Stream.fromIterable(bodiesLiveTail()) : Stream.empty,
+    });
+  }),
+).pipe(Layer.provide(baseRuntime));
+
+const noopEnrichment = {
+  repositoryIdentity: null,
+  faviconPath: null,
+  repositoryIdentityResolved: false,
+};
+const layerNoopProjectEnrichment = Layer.effect(
+  ProjectEnrichmentService.ProjectEnrichmentService,
+  Effect.gen(function* () {
+    const changes = yield* PubSub.unbounded<ProjectEnrichmentService.ProjectEnrichmentChange>();
+    return ProjectEnrichmentService.ProjectEnrichmentService.of({
+      peek: () => Effect.succeed(noopEnrichment),
+      request: () => Effect.void,
+      getAvailable: () => Effect.succeed(noopEnrichment),
+      readRepositoryIdentity: () => Effect.succeed(null),
+      invalidate: () => Effect.void,
+      refreshRepositoryIdentity: () => Effect.void,
+      subscribeChanges: PubSub.subscribe(changes),
     });
   }),
 );
@@ -396,15 +414,17 @@ const seed = Effect.gen(function* () {
 });
 
 const TestLayer = Layer.mergeAll(
+  databaseLayer,
+  baseRuntime,
   management,
   Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(EnvironmentId.make("compact-transport")),
   }),
-  Layer.effectDiscard(seed),
-  Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
-  Layer.mock(ProjectStore.ProjectStoreV2)({}),
-  Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({}),
-).pipe(Layer.provideMerge(store));
+  Layer.effectDiscard(seed).pipe(Layer.provide(baseRuntime)),
+  OrchestrationEventStore.layer.pipe(Layer.provide(databaseLayer)),
+  ProjectStore.layer.pipe(Layer.provide(databaseLayer)),
+  layerNoopProjectEnrichment,
+);
 
 const withHttp = <A>(use: (get: (path: string) => Promise<Response>) => Promise<A>) =>
   Effect.gen(function* () {
@@ -415,7 +435,7 @@ const withHttp = <A>(use: (get: (path: string) => Promise<Response>) => Promise<
       Layer.provide(Layer.succeedContext(context)),
       Layer.provide(NodeHttpPlatform.layer),
       Layer.provide(Etag.layerWeak),
-      Layer.provide(NodeServices.layer),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest)),
     );
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => HttpRouter.toWebHandler(appLayer, { disableLogger: true })),

@@ -1,4 +1,5 @@
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { CheckIcon, MessageSquareIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
@@ -7,6 +8,7 @@ import { useState } from "react";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useConnectedEnvironmentIds, useEnvironment } from "~/state/environments";
 import { useThreadSearch } from "~/state/queries";
+import { textDirection } from "~/textDirection";
 
 import { threadLinkCandidates, threadLinkMatcher } from "./ThreadLinkPicker.logic";
 import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
@@ -44,8 +46,10 @@ export function ThreadLinkPicker({
   const projectNameFor = (thread: ThreadShell) =>
     projectNames.get(scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)));
   const matches = threadLinkMatcher(query);
-  const { candidates, matchesElsewhere } = threadLinkCandidates(threads, environmentId, (thread) =>
-    matches(`${thread.title} ${projectNameFor(thread) ?? ""}`),
+  const { candidates, matchesElsewhere } = threadLinkCandidates(
+    filterSearchableThreads(threads),
+    environmentId,
+    (thread) => matches(`${thread.title} ${projectNameFor(thread) ?? ""}`),
   );
   // An older match elsewhere only reaches the shells once its environment's search answers.
   const searchStatus = localSearch.isPending
@@ -91,10 +95,19 @@ export function ThreadLinkPicker({
               >
                 <PickerRowContent
                   icon={<MessageSquareIcon aria-hidden className="size-4 shrink-0" />}
-                  title={<span className="truncate">{thread.title || gt`Untitled thread`}</span>}
+                  title={
+                    <span className="truncate" dir={textDirection(thread.title)}>
+                      {thread.title || gt`Untitled thread`}
+                    </span>
+                  }
                   description={
                     projectName ? (
-                      <span className="truncate text-xs text-muted-foreground">{projectName}</span>
+                      <span
+                        className="truncate text-xs text-muted-foreground"
+                        dir={textDirection(projectName)}
+                      >
+                        {projectName}
+                      </span>
                     ) : null
                   }
                 />

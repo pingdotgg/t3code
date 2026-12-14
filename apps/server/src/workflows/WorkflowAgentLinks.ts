@@ -35,8 +35,8 @@ import {
 // only ceiling on what it starts there is the access the link was paired with.
 const LIMITS = { runtimeMode: "full-access", interactionMode: "default" } as const;
 
-// T3 Connect's edge drops a request that is idle for about 100 s, so a wait goes out in pieces.
-const WAIT_PIECE = Duration.seconds(50);
+// T3 Connect's edge drops a request that is idle for about 100 s, and t3_thread_wait caps at 45 s.
+const WAIT_PIECE = Duration.seconds(45);
 
 /** The link is gone or the thread is: asking again cannot help. */
 const isFinal = (error: OrchestratorMcpFailure) =>
@@ -95,13 +95,12 @@ export const make = Effect.gen(function* () {
     const target = normalizeProjectPathForComparison(path);
     let cursor: number | null = 0;
     while (cursor !== null) {
-      const page: Schema.Schema.Type<typeof ProjectToolkit.tools.t3_project_list.successSchema> =
-        yield* call(
-          environment,
-          "t3_project_list",
-          ProjectToolkit.tools.t3_project_list.successSchema,
-          { cursor, limit: 100 },
-        );
+      const page: typeof ProjectToolkit.tools.t3_project_list.successSchema.Type = yield* call(
+        environment,
+        "t3_project_list",
+        ProjectToolkit.tools.t3_project_list.successSchema,
+        { cursor, limit: 100 },
+      );
       const found = page.projects.find(
         (project) => normalizeProjectPathForComparison(project.workspaceRoot) === target,
       );
@@ -178,6 +177,7 @@ export const make = Effect.gen(function* () {
         itemId: last.itemId,
         textOffset,
         maxCharsPerItem: 50_000,
+        runLimit: 1,
       });
       const part = rest.items[0];
       if (part === undefined) break;
@@ -193,11 +193,8 @@ export const make = Effect.gen(function* () {
     requestId: string,
     here: EnvironmentId,
   ) {
-    if (!(yield* links.enabled)) {
-      return yield* new WorkflowAgentError({
-        reason:
-          "Linked environments is off on this machine, so an agent step cannot run in another one. Turn it on in Settings → Labs.",
-      });
+    if (links.disabled !== undefined) {
+      return yield* new WorkflowAgentError({ reason: links.disabled });
     }
     const outputSchema =
       input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
@@ -305,12 +302,8 @@ export const make = Effect.gen(function* () {
         limit: 1,
         runLimit: 50,
       });
-      const status = read.recentRuns.find((run) => run.runId === turnId)?.status;
-      if (status === undefined) {
-        return yield* new WorkflowAgentError({
-          reason: `Thread ${turn.threadId} in ${environment} no longer lists turn ${turnId}.`,
-        });
-      }
+      // The read lists only the newest runs; an older turn's status is the one the wait gave.
+      const status = read.recentRuns.find((run) => run.runId === turnId)?.status ?? waited.status;
       if (status === "completed") {
         const output =
           waited.output !== undefined || options?.quiet === undefined

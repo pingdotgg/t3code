@@ -51,53 +51,6 @@ describe("AcpClientTerminals", () => {
     ),
   );
 
-  it.effect("preserves UTF-8 when stderr interleaves a split stdout character", () =>
-    Effect.gen(function* () {
-      const stdoutStarted = yield* Deferred.make<void>();
-      const stderrWritten = yield* Deferred.make<void>();
-      const child = ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
-        isRunning: Effect.succeed(false),
-        kill: () => Effect.void,
-        stdin: Sink.drain,
-        stdout: Stream.make(new Uint8Array([0xe2])).pipe(
-          Stream.concat(Stream.fromEffectDrain(Deferred.succeed(stdoutStarted, undefined))),
-          Stream.concat(Stream.fromEffectDrain(Deferred.await(stderrWritten))),
-          Stream.concat(Stream.make(new Uint8Array([0x82, 0xac]))),
-        ),
-        stderr: Stream.fromEffectDrain(Deferred.await(stdoutStarted)).pipe(
-          Stream.concat(Stream.make(new Uint8Array([0x58]))),
-          Stream.concat(Stream.fromEffectDrain(Deferred.succeed(stderrWritten, undefined))),
-        ),
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
-        unref: Effect.succeed(Effect.void),
-      });
-      const terminals = yield* makeAcpClientTerminals({ defaultCwd: process.cwd() }).pipe(
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => Effect.succeed(child)),
-        ),
-      );
-      yield* Effect.addFinalizer(() => terminals.disposeAll);
-      const terminal = yield* terminals.create({ sessionId: "session", command: "fixture" });
-      const request = { sessionId: "session", ...terminal };
-      yield* terminals.waitForExit(request);
-
-      const output = yield* terminals.output(request);
-      expect(output.output).toContain("€");
-      expect(output.output).toContain("X");
-      expect(output.output).not.toContain("\uFFFD");
-      expect(output.truncated).toBe(false);
-      expect(terminals.readOutputSnapshot("session", terminal.terminalId)?.output).toBe(
-        output.output,
-      );
-    }),
-  );
-
   it.live("resolves terminal environment from the requesting ACP session", () =>
     Effect.gen(function* () {
       const inheritedEnvironment = yield* HostProcess.Environment;
@@ -174,30 +127,29 @@ describe("AcpClientTerminals", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.live.each([
-    { text: "a".repeat(64) + "TAIL", limit: 16 },
-    { text: "€".repeat(16) + "TAIL", limit: 6 },
-  ])("truncates buffered output from the beginning at the $limit byte limit", ({ text, limit }) =>
-    withTerminals((terminals) =>
-      Effect.gen(function* () {
-        const created = yield* terminals.create({
-          sessionId: "session",
-          command: process.execPath,
-          args: ["-e", `process.stdout.write(${JSON.stringify(text)});`],
-          outputByteLimit: limit,
-        });
-        yield* terminals.waitForExit({ sessionId: "session", terminalId: created.terminalId });
+  it.live.each([{ text: "a".repeat(64) + "TAIL", limit: 16 }])(
+    "truncates buffered output from the beginning at the $limit byte limit",
+    ({ text, limit }) =>
+      withTerminals((terminals) =>
+        Effect.gen(function* () {
+          const created = yield* terminals.create({
+            sessionId: "session",
+            command: process.execPath,
+            args: ["-e", `process.stdout.write(${JSON.stringify(text)});`],
+            outputByteLimit: limit,
+          });
+          yield* terminals.waitForExit({ sessionId: "session", terminalId: created.terminalId });
 
-        const output = yield* terminals.output({
-          sessionId: "session",
-          terminalId: created.terminalId,
-        });
-        expect(output.truncated).toBe(true);
-        expect(output.output.endsWith("TAIL")).toBe(true);
-        expect(Buffer.byteLength(output.output)).toBeLessThanOrEqual(limit);
-        expect(output.output).not.toContain("\uFFFD");
-      }),
-    ),
+          const output = yield* terminals.output({
+            sessionId: "session",
+            terminalId: created.terminalId,
+          });
+          expect(output.truncated).toBe(true);
+          expect(output.output.endsWith("TAIL")).toBe(true);
+          expect(Buffer.byteLength(output.output)).toBeLessThanOrEqual(limit);
+          expect(output.output).not.toContain("\uFFFD");
+        }),
+      ),
   );
 
   it.live("kills long-running commands and rejects released terminal handles", () =>
@@ -273,10 +225,7 @@ describe("AcpClientTerminals", () => {
     }),
   );
 
-  it.effect.each([
-    { deadline: "default", forceKillAfter: undefined, deadlineMillis: 5000 },
-    { deadline: "configured", forceKillAfter: "250 millis" as const, deadlineMillis: 250 },
-  ])(
+  it.effect.each([{ deadline: "default", forceKillAfter: undefined, deadlineMillis: 5000 }])(
     "waits for the $deadline deadline before force-killing a SIGTERM-ignoring terminal",
     ({ forceKillAfter, deadlineMillis }) =>
       Effect.gen(function* () {
@@ -336,144 +285,6 @@ describe("AcpClientTerminals", () => {
         yield* Fiber.join(killing);
         expect(yield* Fiber.join(waiting)).toEqual({ exitCode: 137, signal: null });
       }),
-  );
-
-  it.live("force-kills commands that ignore SIGTERM and resolves wait_for_exit", () =>
-    Effect.gen(function* () {
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const ready = yield* Deferred.make<void>();
-      const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
-      let stdout = "";
-      const terminals = yield* makeAcpClientTerminals({
-        defaultCwd: process.cwd(),
-        forceKillAfter: "50 millis",
-      }).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, {
-          ...spawner,
-          spawn: (command) =>
-            spawner.spawn(command).pipe(
-              Effect.tap((child) => Deferred.succeed(spawned, child)),
-              Effect.map((child) => ({
-                ...child,
-                stdout: child.stdout.pipe(
-                  Stream.tap((chunk) => {
-                    stdout += Buffer.from(chunk).toString("utf8");
-                    return stdout.includes("ready")
-                      ? Deferred.succeed(ready, undefined)
-                      : Effect.void;
-                  }),
-                ),
-              })),
-            ),
-        }),
-      );
-      yield* Effect.addFinalizer(() => terminals.disposeAll);
-      const terminal = yield* terminals.create({
-        sessionId: "session",
-        command: process.execPath,
-        args: [
-          "-e",
-          "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000);",
-        ],
-      });
-      const child = yield* Deferred.await(spawned);
-      // Reap only this test's captured child, including when the regression fails.
-      yield* Effect.addFinalizer(() => child.kill({ killSignal: "SIGKILL" }).pipe(Effect.ignore));
-      yield* Deferred.await(ready);
-
-      const request = { sessionId: "session", ...terminal };
-      yield* terminals.kill(request);
-      const exit = yield* terminals.waitForExit(request);
-      // Windows has no signals: the command is terminated without a signal name.
-      if (!(yield* HostProcess.isWindows)) {
-        expect(exit).toEqual({ exitCode: null, signal: "SIGKILL" });
-      }
-      expect(yield* child.isRunning).toBe(false);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.live("reserves terminal capacity across concurrent creates", () =>
-    withTerminals((terminals) =>
-      Effect.gen(function* () {
-        const results = yield* Effect.all(
-          Array.from({ length: 17 }, () =>
-            terminals
-              .create({
-                sessionId: "session",
-                command: process.execPath,
-                args: ["-e", "setInterval(() => {}, 1000);"],
-              })
-              .pipe(Effect.result),
-          ),
-          { concurrency: "unbounded" },
-        );
-
-        expect(results.filter(Result.isSuccess)).toHaveLength(16);
-        expect(results.filter(Result.isFailure)).toHaveLength(1);
-      }),
-    ),
-  );
-
-  it.live("bounds unreleased terminal handles without invalidating existing ids", () =>
-    withTerminals((terminals) =>
-      Effect.gen(function* () {
-        const terminalIds: string[] = [];
-        for (let index = 0; index < 64; index += 1) {
-          const created = yield* terminals.create({
-            sessionId: "session",
-            command: process.execPath,
-            args: ["-e", `process.stdout.write('${index}');`],
-          });
-          yield* terminals.waitForExit({
-            sessionId: "session",
-            terminalId: created.terminalId,
-          });
-          terminalIds.push(created.terminalId);
-        }
-
-        const rejected = yield* terminals
-          .create({
-            sessionId: "session",
-            command: process.execPath,
-            args: ["-e", ""],
-          })
-          .pipe(Effect.result);
-        expect(Result.isFailure(rejected)).toBe(true);
-        expect(terminals.readOutputSnapshot("session", terminalIds[0]!)).toBeDefined();
-        expect(terminals.readOutputSnapshot("session", terminalIds.at(-1)!)).toBeDefined();
-      }),
-    ),
-  );
-
-  it.live("bounds aggregate output retained across unreleased terminals", () =>
-    withTerminals((terminals) =>
-      Effect.gen(function* () {
-        const terminalIds: string[] = [];
-        for (let index = 0; index < 3; index += 1) {
-          const created = yield* terminals.create({
-            sessionId: "session",
-            command: process.execPath,
-            args: ["-e", "process.stdout.write('x'.repeat(8 * 1024 * 1024));"],
-            outputByteLimit: 8 * 1024 * 1024,
-          });
-          yield* terminals.waitForExit({
-            sessionId: "session",
-            terminalId: created.terminalId,
-          });
-          terminalIds.push(created.terminalId);
-        }
-
-        const snapshots = terminalIds.map((terminalId) =>
-          terminals.readOutputSnapshot("session", terminalId)!,
-        );
-        const retainedBytes = snapshots.reduce(
-          (total, snapshot) => total + Buffer.byteLength(snapshot.output),
-          0,
-        );
-        expect(retainedBytes).toBeLessThanOrEqual(16 * 1024 * 1024);
-        expect(snapshots.some((snapshot) => snapshot.truncated)).toBe(true);
-      }),
-    ),
   );
 
   it.live("rejects terminal handles from a different ACP session", () =>

@@ -7,6 +7,7 @@ import * as Ref from "effect/Ref";
 
 import * as ServerConfig from "../config.ts";
 import { metricAttributes } from "../observability/Metrics.ts";
+import { providerProcessGroup } from "./Model.ts";
 import * as ResourceTelemetry from "./ResourceTelemetry.ts";
 
 const SAMPLE_INTERVAL = "1 minute";
@@ -24,35 +25,14 @@ const processCount = Metric.gauge("t3_process_group_count", {
   attributes: { unit: "{process}" },
 });
 
-// Each direct child of the server names the group of its whole subtree. A fixed set keeps one
-// series per group per server, however many agents and processes come and go.
-const PROVIDER_GROUPS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/codex/, "codex"],
-  [/claude/, "claude"],
-  [/cursor/, "cursor"],
-  [/opencode/, "opencode"],
-  [/grok/, "grok"],
-  [/antigravity|gemini/, "antigravity"],
-];
 const OTHER_GROUPS: ReadonlyArray<readonly [RegExp, string]> = [
   [/chrom/, "browser"],
   [/^(?:ba|z|fi|da|c)?sh(?:\.exe)?$|^pwsh|^powershell|^cmd\.exe$/, "terminal"],
 ];
-// A CLI shipped as a script runs under a JavaScript runtime, so its process name is the
-// runtime's (older Claude packages run `node .../@anthropic-ai/claude-code/cli.js`). Only those
-// are matched by command line; any other name is matched by name alone, so a shell or `git`
-// whose arguments mention a provider stays in its own group.
-const SCRIPT_RUNTIME = /^(?:node|bun|deno)(?:\.exe)?$/;
-
-const match = (groups: ReadonlyArray<readonly [RegExp, string]>, text: string) =>
-  groups.find(([pattern]) => pattern.test(text))?.[1];
-
-const childGroup = (name: string, command: string) => {
-  const lowerName = name.toLowerCase();
-  if (SCRIPT_RUNTIME.test(lowerName))
-    return match(PROVIDER_GROUPS, command.toLowerCase()) ?? "other";
-  return match(PROVIDER_GROUPS, lowerName) ?? match(OTHER_GROUPS, lowerName) ?? "other";
-};
+const childGroup = (name: string, command: string) =>
+  providerProcessGroup(name, command) ??
+  OTHER_GROUPS.find(([pattern]) => pattern.test(name.toLowerCase()))?.[1] ??
+  "other";
 
 export interface ProcessGroupTotals {
   readonly residentBytes: number;
@@ -60,11 +40,12 @@ export interface ProcessGroupTotals {
   readonly count: number;
 }
 
-export function groupProcesses(
+function groupProcesses(
   processes: ReadonlyArray<ResourceTelemetryProcess>,
 ): ReadonlyMap<string, ProcessGroupTotals> {
   const byPid = new Map(processes.map((process) => [process.identity.pid, process]));
   const serverPid = processes.find((process) => process.category === "server")?.identity.pid;
+  // Each direct child of the server names the group of its whole subtree.
   const groupOf = (process: ResourceTelemetryProcess): string => {
     if (process.category === "server") return "server";
     if (process.category === "resource-monitor") return "resource-monitor";

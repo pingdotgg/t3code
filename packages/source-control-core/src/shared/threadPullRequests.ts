@@ -122,8 +122,10 @@ export function makeThreadPullRequests(
   ): ThreadPullRequestKey {
     const parsed = parse(linked.url);
     if (parsed !== null && parsed.number === linked.number) {
+      // A host whose pages live on another hostname, like Cursor Origin, names the repository's.
       if (
         parsed.authority !== undefined ||
+        parsed.host !== new URL(linked.url).hostname.toLowerCase() ||
         registry.findByRepositoryKey(`${parsed.host}/${parsed.repository}`) !== undefined
       ) {
         return normalizeThreadPullRequestKey(parsed);
@@ -437,11 +439,17 @@ export function makeThreadPullRequests(
     thread: OrchestrationV2AppThread,
     updated: ThreadPullRequestLink,
   ): OrchestrationV2AppThread {
+    // Links stored before a forge's key canonicalization widened (a TanStack Source companion
+    // repository) can name one pull request twice; the update stands for both.
+    let replaced = false;
     return {
       ...thread,
-      pullRequests: threadPullRequestsOf(thread).map((link) =>
-        threadPullRequestKeysEqual(link, updated) ? updated : link,
-      ),
+      pullRequests: threadPullRequestsOf(thread).flatMap((link) => {
+        if (!threadPullRequestKeysEqual(link, updated)) return [link];
+        if (replaced) return [];
+        replaced = true;
+        return [updated];
+      }),
     };
   }
 

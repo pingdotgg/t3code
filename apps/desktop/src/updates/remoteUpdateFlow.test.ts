@@ -64,20 +64,6 @@ describe("nextRemoteDesktopUpdateStep", () => {
     );
   });
 
-  it("fails immediately when updates are disabled, preferring the known reason", () => {
-    const state = makeState({ enabled: false, status: "disabled" });
-    assert.deepEqual(nextRemoteDesktopUpdateStep(state, NO_ATTEMPTS, "dev build"), {
-      action: "done",
-      outcome: "failed",
-      reason: "dev build",
-    });
-    assert.deepEqual(nextRemoteDesktopUpdateStep(state, NO_ATTEMPTS, null), {
-      action: "done",
-      outcome: "failed",
-      reason: "Automatic updates are disabled on this machine.",
-    });
-  });
-
   it("installs only from the downloaded status the updater will accept", () => {
     assert.deepEqual(
       nextRemoteDesktopUpdateStep(

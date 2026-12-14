@@ -210,8 +210,8 @@ export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconNa
 // Look past the visible label so long destinations and inline delimiters can close.
 // This is bounded lookahead, not document-wide Markdown parity: a closing delimiter
 // or reference definition beyond this prefix remains unresolved by the parser.
-export const THOUGHT_PREVIEW_SOURCE_MAX_LENGTH = 8_192;
-export const THOUGHT_PREVIEW_MAX_LENGTH = 2_048;
+const THOUGHT_PREVIEW_SOURCE_MAX_LENGTH = 8_192;
+const THOUGHT_PREVIEW_MAX_LENGTH = 2_048;
 
 export function sliceThoughtPreviewSource(text: string): string {
   return text.slice(
@@ -224,12 +224,18 @@ export function sliceThoughtPreviewSource(text: string): string {
 
 const thoughtPreviews = new Map<string, MarkdownExtensions>();
 
-/** Compact reasoning keeps formulas while flattening other Markdown into label text. */
-export function thoughtPreviewMarkdown(fallback: string): MarkdownExtensions {
-  let extensions = thoughtPreviews.get(fallback);
+/**
+ * Compact reasoning keeps formulas while flattening other Markdown into label text.
+ * Already-flattened text passes "text", so a `<Button>` from its code spans still shows.
+ */
+export function thoughtPreviewMarkdown(fallback: string, html?: "text"): MarkdownExtensions {
+  const key = `${html ?? ""}:${fallback}`;
+  let extensions = thoughtPreviews.get(key);
   if (!extensions) {
-    extensions = { preview: { fallback, maxLength: THOUGHT_PREVIEW_MAX_LENGTH } };
-    thoughtPreviews.set(fallback, extensions);
+    extensions = {
+      preview: { fallback, maxLength: THOUGHT_PREVIEW_MAX_LENGTH, ...(html && { html }) },
+    };
+    thoughtPreviews.set(key, extensions);
   }
   return extensions;
 }

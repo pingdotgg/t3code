@@ -1,20 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   readHostCredentialSettings,
   sourceControlClients,
+  sourceControlHostSettingsFields,
+  sourceControlProviderReady,
+  sourceControlProviderSummary,
   type SourceControlDefinition,
   type SourceControlHostCredentials,
+  type SourceControlHostSettings,
 } from "@t3tools/client-runtime/source-control-clients";
-import type {
-  EnvironmentId,
-  SettingsSecretValue,
-  SourceControlProviderDiscoveryItem,
-} from "@t3tools/contracts";
+import type { EnvironmentId, SettingsSecretValue } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -24,7 +22,7 @@ import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { SecretTextInput } from "../../../components/ui/SecretTextInput";
-import { m, type MessageResolver } from "../../../i18n/messages";
+import { m } from "../../../i18n/messages";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
 import { sourceControlEnvironment } from "../../../state/sourceControl";
@@ -42,39 +40,6 @@ const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => 
 
 const hasToken = (token: SettingsSecretValue | undefined) =>
   typeof token === "string" ? token.length > 0 : token !== undefined;
-
-export const sourceControlProviderReady = (item: SourceControlProviderDiscoveryItem) =>
-  item.status === "available" && item.auth.status === "authenticated";
-
-/** The line under a provider's name: whether it works on this server, and what to do if not. */
-export function sourceControlProviderSummary(
-  item: SourceControlProviderDiscoveryItem,
-  resolve: MessageResolver = m,
-): string {
-  const installHint = sourceControlInstallHintText(item.installHint, resolve);
-  if (item.status !== "available")
-    return resolve(msg`Not available on this server: ${{ hint: installHint }}`);
-  const { auth } = item;
-  const detail = Option.getOrNull(auth.detail);
-  if (auth.status === "authenticated") {
-    const account = Option.getOrNull(auth.account);
-    if (account && detail) return resolve(msg`Authenticated as ${{ account }} · ${{ detail }}`);
-    if (account) return resolve(msg`Authenticated as ${{ account }}`);
-    if (detail) return resolve(msg`Authenticated · ${{ detail }}`);
-    return resolve(msg("Authenticated"));
-  }
-  if (auth.status === "unauthenticated") {
-    if (!item.executable) return resolve(msg`Available. ${{ hint: installHint }}`);
-    if (auth.accounts?.some((entry) => entry.authenticated))
-      return detail ?? resolve(msg`Every ${{ provider: item.label }} host is turned off.`);
-    return resolve(
-      msg`Not authenticated on this server. Sign in with the ${{ tool: item.executable }} tool on the server host, or save a token here.`,
-    );
-  }
-  return resolve(
-    msg`Could not verify ${{ provider: item.label }}. ${{ detail: detail ?? installHint }}`,
-  );
-}
 
 /**
  * Every hosting integration each selected environment knows: whether it works there, whether
@@ -307,37 +272,11 @@ export function SourceControlTokenForm(props: {
   );
 }
 
-type HostSettings = NonNullable<SourceControlDefinition["settings"]>;
-
-/** The fields a host declares, in its own order, with what its schema says about each. */
-function hostSettingsFields(settings: HostSettings) {
-  const order = Schema.resolveAnnotations(settings)?.providerSettingsFormSchema?.order ?? [];
-  const position = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
-  return Object.keys(settings.fields)
-    .sort((left, right) => position(left) - position(right))
-    .flatMap((key) => {
-      const field = settings.fields[key]!;
-      const annotations = Schema.resolveAnnotationsKey(field) ?? Schema.resolveAnnotations(field);
-      const form = annotations?.providerSettingsForm ?? {};
-      if (form.hidden) return [];
-      return [
-        {
-          key,
-          label: typeof annotations?.title === "string" ? annotations.title : key,
-          description:
-            typeof annotations?.description === "string" ? annotations.description : undefined,
-          placeholder: form.placeholder,
-          secret: form.control === "password",
-        },
-      ];
-    });
-}
-
 /** Credentials for a host that names its own fields rather than one token per host. */
 export function SourceControlHostFieldsForm(props: {
   readonly environment: SettingsTarget;
   readonly definition: SourceControlDefinition;
-  readonly settings: HostSettings;
+  readonly settings: SourceControlHostSettings;
   readonly disabled: boolean;
   readonly onSaved: () => void;
 }) {
@@ -352,7 +291,7 @@ export function SourceControlHostFieldsForm(props: {
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const fields = hostSettingsFields(props.settings);
+  const fields = sourceControlHostSettingsFields(props.settings);
   const isSet = (key: string) => {
     const value = saved[key];
     return typeof value === "string" ? value.length > 0 : value !== undefined;

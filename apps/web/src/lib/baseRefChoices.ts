@@ -1,4 +1,5 @@
 import type { VcsRef } from "@t3tools/contracts";
+import { refSearchMatches } from "@t3tools/shared/git";
 
 export interface BaseRefChoice {
   readonly id: string;
@@ -50,12 +51,12 @@ export function filterBaseRefChoices(
   choices: ReadonlyArray<BaseRefChoice>,
   query: string,
 ): ReadonlyArray<BaseRefChoice> {
-  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const normalizedQuery = query.trim();
   if (normalizedQuery.length === 0) return choices;
   return choices.filter(
     (choice) =>
-      choice.label.toLocaleLowerCase().includes(normalizedQuery) ||
-      choice.local?.name.toLocaleLowerCase().includes(normalizedQuery) === true ||
-      choice.remote?.name.toLocaleLowerCase().includes(normalizedQuery) === true,
+      refSearchMatches(choice.label, normalizedQuery) ||
+      (choice.local !== null && refSearchMatches(choice.local.name, normalizedQuery)) ||
+      (choice.remote !== null && refSearchMatches(choice.remote.name, normalizedQuery)),
   );
 }

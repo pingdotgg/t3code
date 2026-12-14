@@ -1,9 +1,16 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { createModelSelection } from "@t3tools/shared/model";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { moveDraftToProject } from "./moveDraftToProject";
 
@@ -63,21 +70,23 @@ describe("moveDraftToProject", () => {
     expect(store.getComposerDraft(draftId)?.prompt).toBe("Plan the next project");
   });
 
-  it("moves an empty draft with active voice input", () => {
-    voiceInput.ownerKey = composerTargetKey(draftId);
-
-    expect(moveDraftToProject(draftId, added)).toBe(true);
+  it("keeps the draft's multiple-model selections when the project is on another machine", () => {
     const store = useComposerDraftStore.getState();
-    expect(store.getDraftSessionByProjectRef(addedRef)?.draftId).toBe(draftId);
-    expect(store.getDraftSessionByProjectRef(currentRef)).toBeNull();
-  });
+    store.setPrompt(draftId, "Plan the next project");
+    const threadId = store.getDraftSession(draftId)!.threadId;
+    const remote = { ...added, environmentId: EnvironmentId.make("environment-remote") };
+    const selectionsOn = (id: EnvironmentId) =>
+      draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(id, threadId)));
+    const selections = ["model-a", "model-b"].map((model) =>
+      createModelSelection(ProviderInstanceId.make("codex"), model),
+    );
+    appAtomRegistry.set(selectionsOn(remote.environmentId), null);
+    appAtomRegistry.set(selectionsOn(environmentId), selections);
 
-  it("leaves an empty draft in its project", () => {
-    expect(moveDraftToProject(draftId, added)).toBe(false);
+    moveDraftToProject(draftId, remote);
 
-    const store = useComposerDraftStore.getState();
-    expect(store.getDraftSessionByProjectRef(currentRef)?.draftId).toBe(draftId);
-    expect(store.getDraftSessionByProjectRef(addedRef)).toBeNull();
+    expect(store.getDraftSession(draftId)?.environmentId).toBe(remote.environmentId);
+    expect(appAtomRegistry.get(selectionsOn(remote.environmentId))).toEqual(selections);
   });
 
   it("applies the destination's workspace default, which a send waits for", async () => {

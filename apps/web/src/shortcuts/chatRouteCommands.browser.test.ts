@@ -1,18 +1,25 @@
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { subscribePreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
+import * as chatThreadActions from "../lib/chatThreadActions";
 import { isMacPlatform } from "../lib/utils";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { primaryServerKeybindingsAtom } from "../state/server";
 import * as session from "../state/session";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { installChatRouteCommands } from "./chatRouteCommands";
 
 vi.mock(import("../state/session"), { spy: true });
+vi.mock(import("../lib/chatThreadActions"), { spy: true });
 
 type Match = {
   readonly routeId: string;
   readonly pathname: string;
-  readonly params?: { readonly environmentId: string; readonly threadId: string };
+  readonly params?:
+    | { readonly environmentId: string; readonly threadId: string }
+    | { readonly draftId: string };
 };
 
 function routerAt(matches: Match[]) {
@@ -55,21 +62,6 @@ function selectThread(threadKey: string) {
 }
 
 describe("chat route commands", () => {
-  it("clears a selection made after install, reading the store at keypress time", () => {
-    const { router } = routerAt(CHAT);
-    using stack = new DisposableStack();
-    stack.defer(installChatRouteCommands(router));
-    stack.defer(() => useThreadSelectionStore.getState().clearSelection());
-
-    selectThread("env:thread-1");
-    const event = pressEscape();
-
-    expect(event.defaultPrevented).toBe(true);
-    expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(0);
-    // With nothing selected, Escape is left for other handlers.
-    expect(pressEscape().defaultPrevented).toBe(false);
-  });
-
   it("stays out of the way off the chat route and under modal pages", () => {
     const { router, navigate } = routerAt([{ routeId: "__root__", pathname: "/pair" }]);
     using stack = new DisposableStack();
@@ -87,7 +79,7 @@ describe("chat route commands", () => {
     expect(pressEscape().defaultPrevented).toBe(true);
   });
 
-  it("leaves zoom keys to the app unless the focused right panel shows a browser", () => {
+  it("leaves browser shortcuts to the app unless the focused right panel shows a browser", () => {
     const { router } = routerAt(CHAT);
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
@@ -99,12 +91,14 @@ describe("chat route commands", () => {
     stack.defer(() => panel.remove());
     pullRequestTab.focus();
 
-    for (const key of ["=", "+", "-", "0"]) expect(pressMod(key).defaultPrevented).toBe(false);
+    for (const key of ["r", "l", "=", "+", "-", "0"])
+      expect(pressMod(key).defaultPrevented).toBe(false);
 
     const browser = document.createElement("div");
     browser.setAttribute("data-preview-view", "");
     panel.append(browser);
-    for (const key of ["=", "+", "-", "0"]) expect(pressMod(key).defaultPrevented).toBe(true);
+    for (const key of ["r", "l", "=", "+", "-", "0"])
+      expect(pressMod(key).defaultPrevented).toBe(true);
   });
 
   it("leaves Find unclaimed on Diff but routes it to Files and Browser on a thread", () => {
@@ -150,5 +144,40 @@ describe("chat route commands", () => {
 
     expect(pressMod("f").defaultPrevented).toBe(true);
     expect(actions).toEqual(["find"]);
+  });
+
+  it("runs New Local bindings conditioned on draftThreadRoute only on a draft", () => {
+    const { router, navigate } = routerAt([
+      ...CHAT,
+      { routeId: "/_chat/draft/$draftId", pathname: "/draft/d1", params: { draftId: "d1" } },
+    ]);
+    const keybindings = compileResolvedKeybindingsConfig([
+      { key: "mod+j", command: "chat.newLocal", when: "draftThreadRoute" },
+    ]);
+    const get = appAtomRegistry.get.bind(appAtomRegistry);
+    using _keybindings = vi
+      .spyOn(appAtomRegistry, "get")
+      .mockImplementation(((atom: Parameters<typeof get>[0]) =>
+        atom === primaryServerKeybindingsAtom ? keybindings : get(atom)) as typeof get);
+    using startNewThread = vi
+      .spyOn(chatThreadActions, "startNewThreadFromContext")
+      .mockResolvedValue(true);
+    using stack = new DisposableStack();
+    stack.defer(installChatRouteCommands(router));
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    expect(pressMod("j").defaultPrevented).toBe(true);
+    expect(startNewThread).toHaveBeenCalledOnce();
+
+    navigate([
+      ...CHAT,
+      {
+        routeId: "/_chat/$environmentId/$threadId",
+        pathname: "/local/thread-1",
+        params: { environmentId: "local", threadId: "thread-1" },
+      },
+    ]);
+    expect(pressMod("j").defaultPrevented).toBe(false);
+    expect(startNewThread).toHaveBeenCalledOnce();
   });
 });

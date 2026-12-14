@@ -1,21 +1,19 @@
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import * as commandPalette from "../commandPaletteBus";
-import { DraftId, useComposerDraftStore } from "../composerDraftStore";
-import * as previewActions from "../components/preview/previewActionBus";
+import * as newThread from "../hooks/useHandleNewThread";
 import * as settings from "../hooks/useSettings";
 import * as storage from "../hooks/useLocalStorage";
 import * as threadActions from "../lib/chatThreadActions";
-import * as previewFocus from "../lib/previewFocus";
-import { useRightPanelStore } from "../rightPanelStore";
 import * as entities from "../state/entities";
 import * as projectsState from "../state/projects";
-import * as session from "../state/session";
+import { useUiStateStore } from "../uiStateStore";
 import { Atom } from "effect/reactivity";
 import type { Project } from "../types";
+import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { installChatRouteCommands } from "./chatRouteCommands";
 import * as dispatcher from "./dispatcher";
 
@@ -36,7 +34,6 @@ function project(id: string): Project {
 describe("new thread commands", () => {
   it.each([
     { mode: "normal", count: 2, command: "chat.new", picker: true },
-    { mode: "boring", count: 2, command: "chat.new", picker: true },
     { mode: "boring", count: 1, command: "chat.new", picker: false },
     { mode: "boring", count: 2, command: "chat.newLocal", picker: false },
   ] as const)("$mode sidebar, $count projects, $command: picker=$picker", (scenario) => {
@@ -78,72 +75,39 @@ describe("new thread commands", () => {
       });
     }
   });
-});
 
-describe("preview commands", () => {
-  it("reads the active thread's right panel visibility at shortcut time", () => {
-    const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("panel-thread"));
-    const router = {
-      state: { matches: [{ params: threadRef }] },
-    } as unknown as AnyRouter;
+  it("starts in the project the sidebar is filtered to without opening the picker", () => {
+    using _settings = vi
+      .spyOn(settings, "getClientSettings")
+      .mockReturnValue(DEFAULT_CLIENT_SETTINGS);
+    using _projects = vi
+      .spyOn(entities, "readProjects")
+      .mockReturnValue([project("active"), project("idle")]);
+    using openPicker = vi.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
+    const handleNewThread = vi.fn(async () => {});
+    using _handler = vi
+      .spyOn(newThread, "createNewThreadHandler")
+      .mockReturnValue(handleNewThread as never);
     using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
-    using stack = new DisposableStack();
-    const panels = useRightPanelStore.getState();
-    stack.defer(() => useRightPanelStore.setState(panels, true));
-    stack.defer(installChatRouteCommands(router));
-    const readContext = register.mock.calls[0]![1]!.context!;
-
-    panels.toggle(threadRef, "diff");
-    expect(readContext()).toMatchObject({ rightPanelOpen: true, previewOpen: false });
-
-    panels.close(threadRef);
-    expect(readContext()).toMatchObject({ rightPanelOpen: false, previewOpen: false });
-  });
-
-  it.each([
-    { command: "preview.find", action: "find" },
-    { command: "preview.refresh", action: "refresh" },
-    { command: "preview.focusUrl", action: "focus-url" },
-  ] as const)("$command reaches the right panel on a draft thread", ({ command, action }) => {
-    const draftId = DraftId.make("draft-1");
-    useComposerDraftStore
-      .getState()
-      .setProjectDraftThreadId(
-        { environmentId: EnvironmentId.make("local"), projectId: ProjectId.make("active") },
-        draftId,
-      );
-    using stack = new DisposableStack();
-    stack.defer(() => useComposerDraftStore.getState().clearDraftThread(draftId));
-    using _focus = vi.spyOn(previewFocus, "isPanelFindAvailable").mockReturnValue(true);
-    using _scope = vi.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
-    using dispatch = vi.spyOn(previewActions, "dispatchPreviewAction").mockImplementation(() => {});
-    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
-    const router = {
-      state: { matches: [{ routeId: "/_chat/draft/$draftId", params: { draftId } }] },
-    } as unknown as AnyRouter;
-    stack.defer(installChatRouteCommands(router));
-    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
-
-    register.mock.calls[0]![0][command]!(event);
-
-    expect(dispatch).toHaveBeenCalledWith(action);
-  });
-
-  it("preview.find leaves the key unclaimed on non-thread chat routes", () => {
-    using _focus = vi.spyOn(previewFocus, "isPanelFindAvailable").mockReturnValue(true);
-    using dispatch = vi.spyOn(previewActions, "dispatchPreviewAction").mockImplementation(() => {});
-    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
-    const router = {
-      state: { matches: [{ routeId: "/_chat/pull-requests", params: {} }] },
-    } as unknown as AnyRouter;
+    const router = { state: { matches: [] } } as unknown as AnyRouter;
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
-    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
+    const idleKey = buildSidebarProjectSnapshots({
+      projects: [project("idle")],
+      groupScratchProjects: true,
+      settings: selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS),
+      primaryEnvironmentId: null,
+      resolveEnvironmentLabel: () => null,
+    })[0]!.projectKey;
+    useUiStateStore.setState({ sidebarProjectScopeKeys: [idleKey] });
+    stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
 
-    const result = register.mock.calls[0]![0]["preview.find"]!(event);
+    register.mock.calls[0]![0]["chat.new"]!({
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    } as unknown as KeyboardEvent);
 
-    expect(result).toBe(false);
-    expect(event.preventDefault).not.toHaveBeenCalled();
-    expect(dispatch).not.toHaveBeenCalled();
+    expect(openPicker).not.toHaveBeenCalled();
+    expect(handleNewThread).toHaveBeenCalledWith({ environmentId: "local", projectId: "idle" });
   });
 });

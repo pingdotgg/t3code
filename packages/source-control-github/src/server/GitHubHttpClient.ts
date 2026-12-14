@@ -2,6 +2,7 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { HttpBody, HttpClient, HttpClientRequest } from "effect/http";
@@ -80,5 +81,17 @@ export const layer = Layer.effect(
         }
       }),
     );
-  }),
+  }).pipe(
+    // Resolve the gh CLI socket concurrently with server boot; only GitHub requests await it.
+    Effect.forkScoped,
+    Effect.map((configuredClient) =>
+      HttpClient.makeWith(
+        (request: Effect.Effect<HttpClientRequest.HttpClientRequest>) =>
+          Effect.flatMap(Fiber.join(configuredClient), (client) =>
+            Effect.flatMap(request, client.execute),
+          ),
+        Effect.succeed,
+      ),
+    ),
+  ),
 );
