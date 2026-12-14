@@ -9081,22 +9081,13 @@
   "8e4277cf7192b12d": "Something went wrong.",
   "1fe9a5c2812caf0c": ["Exclude .t3 from Spotlight (", ["environment"], ")"],
   "7af10609c0109d8c": "Exclude .t3 from Spotlight",
-  "3cc727a95ac1bd32": "Prevent macOS Spotlight from indexing the T3 data directory. Recommended because this folder changes frequently with databases, logs, and worktrees.",
-  "5b9714b094fe85e7": [
-    "Automatic Spotlight exclusion is unavailable on this macOS version. Exclude ",
-    ["directory"],
-    " manually in System Settings → Spotlight → Search Privacy."
-  ],
-  "a204b6da78d386fe": [
-    "Already excluded from macOS Spotlight via parent folder ",
+  "f09a7a8332e3d775": "Unavailable on this macOS version. Exclude .t3 in System Settings → Spotlight → Search Privacy.",
+  "11adcdb5c1da2876": [
+    "Already excluded via parent folder ",
     ["directory"],
     " in System Settings."
   ],
-  "b9ebdffd9dd9fd49": [
-    "Prevent macOS Spotlight from indexing ",
-    ["directory"],
-    ". Recommended because this folder changes frequently with databases, logs, and worktrees."
-  ],
+  "e1709511719b1949": "Prevent macOS Spotlight from indexing the frequently written .t3 folder.",
   "e6eaa47897ab1b1a": "System",
   "dc07aa37cbf0c321": "Project grouping",
   "6274c9c302ffafc6": "Sidebar",

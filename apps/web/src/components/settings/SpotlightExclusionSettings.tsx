@@ -70,23 +70,15 @@ export function SpotlightExclusionSettings() {
 
   const description =
     controlState.mode === "error" ? (
-      <T>Could not check macOS Spotlight Search Privacy status.</T>
-    ) : controlState.mode === "loading" ? (
-      <T>
-        Prevent macOS Spotlight from indexing the T3 data directory. Recommended because this folder
-        changes frequently with databases, logs, and worktrees.
-      </T>
+      <T>Could not check Spotlight Search Privacy status.</T>
     ) : controlState.mode === "unavailable" ? (
       <T>
-        Automatic Spotlight exclusion is unavailable on this macOS version. Exclude{" "}
-        <code className="font-mono text-xs">
-          <Var>{controlState.status.directory}</Var>
-        </code>{" "}
-        manually in System Settings → Spotlight → Search Privacy.
+        Unavailable on this macOS version. Exclude <code className="font-mono text-xs">.t3</code> in
+        System Settings → Spotlight → Search Privacy.
       </T>
     ) : controlState.mode === "inherited" ? (
       <T>
-        Already excluded from macOS Spotlight via parent folder{" "}
+        Already excluded via parent folder{" "}
         <code className="font-mono text-xs">
           <Var>{controlState.status.excludedByParent}</Var>
         </code>{" "}
@@ -94,11 +86,8 @@ export function SpotlightExclusionSettings() {
       </T>
     ) : (
       <T>
-        Prevent macOS Spotlight from indexing{" "}
-        <code className="font-mono text-xs">
-          <Var>{controlState.status.directory}</Var>
-        </code>
-        . Recommended because this folder changes frequently with databases, logs, and worktrees.
+        Prevent macOS Spotlight from indexing the frequently written{" "}
+        <code className="font-mono text-xs">.t3</code> folder.
       </T>
     );
 

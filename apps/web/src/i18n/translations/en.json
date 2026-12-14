@@ -14847,24 +14847,18 @@
   "96be9fc0fc203108": "Could not update Spotlight exclusion",
   "e6eaa47897ab1b1a": "System",
   "7af10609c0109d8c": "Exclude .t3 from Spotlight",
-  "83e1802524f22226": "Could not check macOS Spotlight Search Privacy status.",
-  "53abdc58136f3277": "Prevent macOS Spotlight from indexing the T3 data directory. Recommended because this folder changes frequently with databases, logs, and worktrees.",
-  "8da05459434d44db": [
-    "Automatic Spotlight exclusion is unavailable on this macOS version. Exclude",
-    " ",
+  "13b7f014412dfc74": "Could not check Spotlight Search Privacy status.",
+  "edaca017af00497d": [
+    "Unavailable on this macOS version. Exclude ",
     {
       "t": "code",
       "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
+      "c": ".t3"
     },
-    " ",
-    "manually in System Settings → Spotlight → Search Privacy."
+    " in System Settings → Spotlight → Search Privacy."
   ],
-  "abc04fa5ce0e4fb6": [
-    "Already excluded from macOS Spotlight via parent folder",
+  "14fd363745c5c5be": [
+    "Already excluded via parent folder",
     " ",
     {
       "t": "code",
@@ -14877,18 +14871,15 @@
     " ",
     "in System Settings."
   ],
-  "49cf4df2736dbbdd": [
-    "Prevent macOS Spotlight from indexing",
+  "9f5d5ff4b676ea4c": [
+    "Prevent macOS Spotlight from indexing the frequently written",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
+      "c": ".t3"
     },
-    ". Recommended because this folder changes frequently with databases, logs, and worktrees."
+    " folder."
   ],
   "a075d846d0c9faef": "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.",
   "d8db23c37e3b4683": "Reset worktree location to default",

@@ -8345,18 +8345,9 @@
   "8e4277cf7192b12d": "发生错误，请重试。",
   "1fe9a5c2812caf0c": ["从 Spotlight 搜索中排除 .t3（", ["environment"], "）"],
   "7af10609c0109d8c": "从 Spotlight 搜索中排除 .t3",
-  "3cc727a95ac1bd32": "阻止 macOS Spotlight 索引 T3 数据目录。该目录包含数据库、日志和工作树，写入较频繁，建议排除。",
-  "5b9714b094fe85e7": [
-    "当前 macOS 版本无法自动修改 Spotlight 搜索隐私，请在“系统设置 → 聚焦 → 搜索隐私”中手动添加 ",
-    ["directory"],
-    "。"
-  ],
-  "a204b6da78d386fe": ["已通过系统设置中的父目录 ", ["directory"], " 从 macOS Spotlight 排除。"],
-  "b9ebdffd9dd9fd49": [
-    "阻止 macOS Spotlight 索引 ",
-    ["directory"],
-    "。该目录包含数据库、日志和工作树，写入较频繁，建议排除。"
-  ],
+  "f09a7a8332e3d775": "当前 macOS 版本无法自动设置，请在“系统设置 → 聚焦 → 搜索隐私”中手动排除 .t3。",
+  "11adcdb5c1da2876": ["已通过系统设置中的父目录 ", ["directory"], " 排除。"],
+  "e1709511719b1949": "阻止 macOS Spotlight 索引高频写入的 .t3 目录，避免额外系统开销。",
   "e6eaa47897ab1b1a": "系统",
   "dc07aa37cbf0c321": "跨环境仓库分组",
   "6274c9c302ffafc6": "侧边栏",

@@ -107,13 +107,11 @@ function SpotlightExclusionTargetRow({
   }
 
   const subtitle =
-    controlState.mode === "loading"
-      ? gt`Prevent macOS Spotlight from indexing the T3 data directory. Recommended because this folder changes frequently with databases, logs, and worktrees.`
-      : controlState.mode === "unavailable"
-        ? gt`Automatic Spotlight exclusion is unavailable on this macOS version. Exclude ${{ directory: controlState.status.directory }} manually in System Settings → Spotlight → Search Privacy.`
-        : controlState.mode === "inherited"
-          ? gt`Already excluded from macOS Spotlight via parent folder ${{ directory: controlState.status.excludedByParent }} in System Settings.`
-          : gt`Prevent macOS Spotlight from indexing ${{ directory: controlState.status.directory }}. Recommended because this folder changes frequently with databases, logs, and worktrees.`;
+    controlState.mode === "unavailable"
+      ? gt`Unavailable on this macOS version. Exclude .t3 in System Settings → Spotlight → Search Privacy.`
+      : controlState.mode === "inherited"
+        ? gt`Already excluded via parent folder ${{ directory: controlState.status.excludedByParent }} in System Settings.`
+        : gt`Prevent macOS Spotlight from indexing the frequently written .t3 folder.`;
 
   const handleToggle = async (nextChecked: boolean) => {
     if (controlState.mode !== "ready" || controlState.disabled) return;
