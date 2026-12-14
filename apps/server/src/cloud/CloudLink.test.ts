@@ -1,7 +1,11 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 import { EnvironmentId } from "@t3tools/contracts";
-import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
+import {
+  RELAY_HEALTH_REQUEST_TYP,
+  RELAY_MINT_REQUEST_TYP,
+  signRelayJwt,
+} from "@t3tools/shared/relayJwt";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -60,6 +64,7 @@ const withService = <A, E>(
   body: (input: {
     readonly preferences: { readonly update: CloudLink.CloudLink["Service"]["updatePreferences"] };
     readonly mintCredential: CloudLink.CloudLink["Service"]["mintCredential"];
+    readonly answerHealthRequest: CloudLink.CloudLink["Service"]["answerHealthRequest"];
     readonly unlink: CloudLink.CloudLink["Service"]["unlink"];
     readonly applyRelayConfig: CloudLink.CloudLink["Service"]["applyRelayConfig"];
     readonly linkFromHostRequest: CloudLink.CloudLink["Service"]["linkFromHostRequest"];
@@ -76,6 +81,16 @@ const withService = <A, E>(
       [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("credential")],
       [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, encode("false")],
       [PUBLISH_AGENT_ACTIVITY_SECRET, encode("false")],
+      [
+        CLOUD_ENDPOINT_RUNTIME_CONFIG,
+        encode(
+          JSON.stringify({
+            providerKind: "cloudflare_tunnel",
+            connectorToken: "test-token",
+            tunnelId: "tunnel-1",
+          }),
+        ),
+      ],
       [CLOUD_MINT_PUBLIC_KEY, encode(cloudMintKeys.publicKey)],
       [CLOUD_LINKED_USER_ID, encode("cloud-user-1")],
     ]);
@@ -138,6 +153,7 @@ const withService = <A, E>(
       Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
         withLinkStateLock: (effect) => effect,
         applyConfig: () => Effect.succeed({ state: "idle" } as never),
+        inspectConnector: Effect.succeed(null),
       }),
       ManagedPolicy.layerTest(),
       Layer.mock(ConnectReachability.ConnectReachability)({
@@ -173,6 +189,7 @@ const withService = <A, E>(
       return yield* body({
         preferences: { update: link.updatePreferences },
         mintCredential: link.mintCredential,
+        answerHealthRequest: link.answerHealthRequest,
         unlink: link.unlink,
         applyRelayConfig: link.applyRelayConfig,
         linkFromHostRequest: link.linkFromHostRequest,
@@ -419,4 +436,79 @@ it.effect("keeps a new link retryable when the tunnel config cannot be saved", (
       assert.isFalse(stored.has(CLOUD_LINKED_USER_ID));
     }),
   ),
+);
+
+it.effect(
+  "drops the mint public key and rejects relay mint and health requests in publish_only mode",
+  () =>
+    withService(
+      {},
+      ({
+        applyRelayConfig,
+        mintCredential,
+        answerHealthRequest,
+        connectCredentialRequests,
+        stored,
+      }) =>
+        Effect.gen(function* () {
+          assert.isTrue(stored.has(CLOUD_MINT_PUBLIC_KEY));
+
+          yield* applyRelayConfig({
+            relayUrl: "https://relay.test",
+            cloudUserId: "cloud-user-1",
+            environmentCredential: "t3env_publish_only",
+            cloudMintPublicKey: cloudMintKeys.publicKey,
+            endpointRuntime: null,
+          });
+
+          assert.isFalse(stored.has(CLOUD_ENDPOINT_RUNTIME_CONFIG));
+          assert.isFalse(stored.has(CLOUD_MINT_PUBLIC_KEY));
+
+          // Also guard upgraded publish_only installs that still carry a previously saved mint key.
+          stored.set(CLOUD_MINT_PUBLIC_KEY, encode(cloudMintKeys.publicKey));
+
+          const mintProof = yield* signRelayJwt({
+            privateKey: cloudMintKeys.privateKey,
+            typ: RELAY_MINT_REQUEST_TYP,
+            payload: {
+              iss: "https://relay.test",
+              aud: "t3-env:environment-1",
+              sub: "cloud-user-1",
+              jti: "publish-only-mint-jti",
+              iat: 0,
+              exp: 60,
+              environmentId: "environment-1",
+              clientProofKeyThumbprint: "client-jkt",
+              cnf: { jkt: "client-jkt" },
+              nonce: "publish-only-mint-nonce",
+              scope: ["environment:connect"],
+            },
+          }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
+
+          const healthProof = yield* signRelayJwt({
+            privateKey: cloudMintKeys.privateKey,
+            typ: RELAY_HEALTH_REQUEST_TYP,
+            payload: {
+              iss: "https://relay.test",
+              aud: "t3-env:environment-1",
+              sub: "cloud-user-1",
+              jti: "publish-only-health-jti",
+              iat: 0,
+              exp: 60,
+              environmentId: "environment-1",
+              nonce: "publish-only-health-nonce",
+              scope: ["environment:status"],
+            },
+          }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
+
+          const keysBefore = new Set(stored.keys());
+          const mintError = yield* mintCredential({ proof: mintProof }).pipe(Effect.flip);
+          const healthError = yield* answerHealthRequest({ proof: healthProof }).pipe(Effect.flip);
+
+          assert.strictEqual(mintError._tag, "CloudLinkManagedTunnelDisabledError");
+          assert.strictEqual(healthError._tag, "CloudLinkManagedTunnelDisabledError");
+          assert.deepEqual(connectCredentialRequests, []);
+          assert.deepEqual([...stored.keys()].toSorted(), [...keysBefore].toSorted());
+        }),
+    ),
 );

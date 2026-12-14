@@ -221,6 +221,15 @@ export class CloudLinkTunnelSupersededError extends Schema.TaggedError<CloudLink
   }
 }
 
+export class CloudLinkManagedTunnelDisabledError extends Schema.TaggedError<CloudLinkManagedTunnelDisabledError>()(
+  "CloudLinkManagedTunnelDisabledError",
+  {},
+) {
+  override get message(): string {
+    return "T3 Connect remote access is not enabled for this environment.";
+  }
+}
+
 export class CloudLinkEndpointUnavailableError extends Schema.TaggedError<CloudLinkEndpointUnavailableError>()(
   "CloudLinkEndpointUnavailableError",
   {
@@ -289,6 +298,7 @@ const isPermanentLinkError = Schema.is(
     CloudLinkProofRejectedError,
     CloudLinkProofReplayedError,
     CloudLinkTunnelSupersededError,
+    CloudLinkManagedTunnelDisabledError,
   ]),
 );
 
@@ -388,6 +398,7 @@ export type CloudLinkError =
   | CloudLinkAuthorizationMissingError
   | CloudLinkEndpointUnavailableError
   | CloudLinkInternalError
+  | CloudLinkManagedTunnelDisabledError
   | CloudLinkNotLinkedError
   | CloudLinkOriginInvalidError
   | CloudLinkProofRejectedError
@@ -460,6 +471,7 @@ export class CloudLink extends Context.Service<
       request: RelayCloudEnvironmentHealthRequest,
     ) => Effect.Effect<
       RelayEnvironmentHealthResponse,
+      | CloudLinkManagedTunnelDisabledError
       | CloudLinkProofRejectedError
       | CloudLinkProofReplayedError
       | CloudLinkInternalError
@@ -470,6 +482,7 @@ export class CloudLink extends Context.Service<
       request: RelayCloudMintCredentialRequest,
     ) => Effect.Effect<
       RelayEnvironmentMintResponse,
+      | CloudLinkManagedTunnelDisabledError
       | CloudLinkProofRejectedError
       | CloudLinkProofReplayedError
       | CloudLinkInternalError
@@ -601,6 +614,16 @@ const make = Effect.gen(function* () {
           : Effect.fail(new EnvironmentAuth.ServerAuthLinkedCloudAccountMissingError({})),
       ),
     );
+
+  const requireManagedTunnelEnabled = Effect.gen(function* () {
+    const runtimeConfig = yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG);
+    const decoded = Option.isSome(runtimeConfig)
+      ? Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeConfig.value)))
+      : null;
+    if (decoded?.providerKind !== "cloudflare_tunnel") {
+      return yield* new CloudLinkManagedTunnelDisabledError({});
+    }
+  });
 
   // The tunnel must reach this server, so the signed origin is its own loopback address, never the caller's.
   const serverLoopbackOrigin = Effect.gen(function* () {
@@ -823,6 +846,7 @@ const make = Effect.gen(function* () {
       yield* endpointRuntime.applyConfig(null);
       yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
       yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
+      yield* secrets.remove(CLOUD_MINT_PUBLIC_KEY);
 
       yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
       yield* secrets.set(
@@ -834,8 +858,8 @@ const make = Effect.gen(function* () {
         stringToBytes(payload.environmentCredential),
       );
       yield* secrets.remove(CLOUD_LINK_REVOKED);
-      yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
       if (endpointRuntimeJson !== null) {
+        yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
       }
       // The linked user goes last: it marks a complete link that startup can recover. After a
@@ -969,7 +993,11 @@ const make = Effect.gen(function* () {
         timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
       });
       yield* setCliDesiredCloudLink(true, mode).pipe(withSecrets);
-      yield* installLink(relayUrl, link, { confirmedOrigin: parsedOrigin.origin });
+      yield* installLink(
+        relayUrl,
+        managedTunnelsEnabled ? link : { ...link, endpointRuntime: null },
+        { confirmedOrigin: parsedOrigin.origin },
+      );
       return mode;
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("persist-desired-link")),
@@ -1589,6 +1617,7 @@ const make = Effect.gen(function* () {
 
   const answerHealthRequest = Effect.fn("environment.cloud.health")(
     function* (request: RelayCloudEnvironmentHealthRequest) {
+      yield* requireManagedTunnelEnabled;
       const cloudMintPublicKey = yield* secrets
         .get(CLOUD_MINT_PUBLIC_KEY)
         .pipe(
@@ -1691,6 +1720,7 @@ const make = Effect.gen(function* () {
 
   const mintCredential = Effect.fn("environment.cloud.mintCredential")(
     function* (request: RelayCloudMintCredentialRequest) {
+      yield* requireManagedTunnelEnabled;
       const cloudMintPublicKey = yield* secrets
         .get(CLOUD_MINT_PUBLIC_KEY)
         .pipe(
