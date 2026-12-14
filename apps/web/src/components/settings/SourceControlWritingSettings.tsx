@@ -117,7 +117,6 @@ export function SourceControlWritingSettingsSection() {
   const textGenerationProviders = serverProviders.filter(
     (provider) => provider.supportsTextGeneration !== false,
   );
-  // Servers before `investigatesCheckout` omit it; keep their agents as before.
   const reviewGuideProviders = textGenerationProviders.filter(
     isProviderCheckoutInvestigationCapable,
   );

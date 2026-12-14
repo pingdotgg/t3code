@@ -140,20 +140,14 @@ export function resolveSourceControlWriterModelSelection(
 }
 
 function isReviewGuideTargetUsable(
+  settings: ServerSettings,
   providers: ReadonlyArray<ServerProvider> | undefined,
   instanceId: ProviderInstanceId,
 ): boolean {
-  if (providers === undefined) {
-    return true;
-  }
-
-  const provider = providers.find((candidate) => candidate.instanceId === instanceId);
-
+  const provider = providers?.find((candidate) => candidate.instanceId === instanceId);
   return (
-    provider?.enabled === true &&
-    isProviderAvailable(provider) &&
-    isProviderTextGenerationCapable(provider) &&
-    isProviderCheckoutInvestigationCapable(provider)
+    isTextGenerationTargetUsable(settings, providers, instanceId) &&
+    (provider === undefined || isProviderCheckoutInvestigationCapable(provider))
   );
 }
 
@@ -167,7 +161,7 @@ export function resolveReviewGuideModelSelection(
   return selection &&
     textGeneratorForSelection(settings, selection.instanceId) === undefined &&
     resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
-    isReviewGuideTargetUsable(providers, selection.instanceId)
+    isReviewGuideTargetUsable(settings, providers, selection.instanceId)
     ? selection
     : resolveSourceControlWriterModelSelection(settings, providers, projectId);
 }
