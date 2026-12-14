@@ -522,7 +522,7 @@ const occurrences = (text: string, find: string) => {
   return count;
 };
 
-const blockCues = new WeakMap<ReadAloudBlock, ReadAloudCue[]>();
+const blockEdges = new WeakMap<ReadAloudBlock, ReadAloudPosition["block"]>();
 
 /** The block and word at a spoken range, or null when the range has no markdown source. */
 export function readAloudPosition(
@@ -553,34 +553,32 @@ export function readAloudPosition(
   };
   // The block's outermost words with shown text, past any formula at either end. A mark the reply
   // sets apart at the end, as in "prêt ?", is in many blocks; the word before it finds this one.
-  let cues = blockCues.get(block);
-  if (!cues) {
+  let edges = blockEdges.get(block);
+  if (!edges) {
     const spoken = speech.text.slice(block.spokenStart, block.spokenEnd);
     const words = [...spoken.replace(/(?:\s[,.;:!?…]+)+$/, "").matchAll(/\S+/g)];
-    cues = [];
-    for (const step of [1, -1]) {
-      for (let i = step === 1 ? 0 : words.length - 1; words[i]; i += step) {
-        const word = words[i]!;
+    const edge = (ordered: typeof words) => {
+      for (const word of ordered) {
         const start = block.spokenStart + word.index;
-        const edge = cue(start, start + word[0].length);
-        if (!edge) continue;
-        cues.push(edge);
-        break;
+        const found = cue(start, start + word[0].length);
+        if (found) return found;
       }
-    }
-    blockCues.set(block, cues);
+      return null;
+    };
+    edges = {
+      start: block.sourceStart,
+      end: block.sourceEnd,
+      first: edge(words),
+      last: edge([...words].reverse()),
+    };
+    blockEdges.set(block, edges);
   }
   const wordSources = speech.sources
     .slice(spokenStart, spokenEnd)
     .filter((source) => source !== ADDED);
   if (wordSources.length === 0) return null;
   return {
-    block: {
-      start: block.sourceStart,
-      end: block.sourceEnd,
-      first: cues[0] ?? null,
-      last: cues.at(-1) ?? null,
-    },
+    block: edges,
     word: {
       start: Math.min(...wordSources),
       end: Math.max(...wordSources) + 1,
