@@ -17,6 +17,7 @@ import {
   clearComposerDraft,
   composerDraftsAtom,
   questionAttachmentDraftsAtom,
+  useComposerDraftSettings,
 } from "./use-composer-drafts";
 import {
   composerAttachmentUploadsAtom,
@@ -213,6 +214,11 @@ export function useSelectedThreadRequests() {
   );
   const { selectedThread: selectedThreadShell } = useThreadSelection();
   const pendingRequests = useSelectedThreadPendingRequests();
+  const { modelSelection } = useComposerDraftSettings(
+    selectedThreadShell
+      ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
+      : null,
+  );
   const userInputDraftsByRequestKey = useAtomValue(userInputDraftsByRequestKeyAtom);
   const userInputResponsesInFlight = useRef(new Set<string>());
   const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
@@ -444,6 +450,7 @@ export function useSelectedThreadRequests() {
         threadId: selectedThreadShell.id,
         requestId: activePendingUserInput.requestId,
         answers: activePendingUserInputAnswers,
+        ...(modelSelection === undefined ? {} : { modelSelection }),
         ...(attachmentsByQuestionId.size > 0
           ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
           : {}),

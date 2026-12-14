@@ -483,12 +483,14 @@ export function usePendingThreadRequests(input: {
         );
         return;
       }
+      const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
       const result = await respondToThreadUserInput({
         environmentId,
         input: {
           threadId: activeThreadId,
           requestId,
           answers: providerAnswers,
+          ...(modelSelection === undefined ? {} : { modelSelection }),
           ...(attachmentsByQuestionId.size > 0
             ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
             : {}),

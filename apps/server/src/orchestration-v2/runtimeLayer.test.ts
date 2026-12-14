@@ -2562,7 +2562,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           threadId,
           requestId,
           answers: { color: "Blue", sizes: ["Small"], note: "" },
-          // @ts-expect-error -- the answer does not carry the composer's model selection yet
           modelSelection,
         })
         .pipe(Effect.result);
