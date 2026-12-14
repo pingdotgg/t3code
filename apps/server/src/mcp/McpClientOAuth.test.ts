@@ -182,6 +182,16 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
       },
     };
     assert.strictEqual(yield* oauth.status(keyed), "noSignIn");
+    // A stored secret that resolved to nothing signs nothing.
+    const blank: ResolvedMcpServer = {
+      ...server,
+      transport: {
+        type: "http",
+        url: mock.url,
+        headers: [{ name: "Authorization", value: " ", sensitive: true }],
+      },
+    };
+    assert.strictEqual(yield* oauth.status(blank), "signedOut");
 
     const { authorizationUrl } = yield* oauth.start(server);
     const approved = new URL(authorizationUrl);
