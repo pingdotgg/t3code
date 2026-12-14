@@ -284,7 +284,7 @@ function htmlTagMarkdown(
   if (/^<summary\b/i.test(tag)) return `${blockBreak}**`;
   if (/^<\/summary\s*>/i.test(tag)) return `**${blockBreak}`;
   // An HTML parser reads `</br>` as `<br>`.
-  if (/^<\/?br\b/i.test(tag)) return options.inTableCell ? cellBreak : "  \n";
+  if (/^<\/?br[\s/>]/i.test(tag)) return options.inTableCell ? cellBreak : "  \n";
   if (/^<\/?(?:p|div|details)\b/i.test(tag)) return blockBreak;
   return "";
 }
