@@ -7,6 +7,8 @@ import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
+import { markdownWithInertLinkLabels } from "@t3tools/shared/markdownLinks";
+import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import {
   fileBasename,
   isAbsolutePath,
@@ -705,7 +707,15 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     },
     [mentionTarget, openLink, navigation, threadRef],
   );
-  const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
+  const text = useMemo(
+    () =>
+      markdownWithInertLinkLabels(
+        renderCodexInlineDirectivesAsMarkdown(props.text),
+        (href) => messageLinkTarget(href).kind !== "none" || mentionTarget?.(href) != null,
+        props.variant === "userBubble" ? undefined : markdownMathRanges,
+      ),
+    [props.text, props.variant, mentionTarget],
+  );
 
   const mediaContext = useMemo<MessageImageContext>(
     () => ({
