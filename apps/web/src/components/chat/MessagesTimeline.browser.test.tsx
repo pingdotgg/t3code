@@ -37,6 +37,16 @@ import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
+import {
+  baseProps,
+  message,
+  work,
+  CREATED_AT,
+  ENVIRONMENT_ID,
+  type Entry,
+  type TimelineProps,
+} from "./timelineTestFixtures";
+import { makeTestLocalBot } from "../sidebar/sidebarTestFixtures";
 import { ScrollToEndButton } from "./TimelineOverlays";
 import { useTimelineFollow } from "./useTimelineFollow";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
@@ -144,74 +154,6 @@ vi.mock(import("~/state/session"), async (original) => {
       actual.readEnvironmentScope(...args)) as typeof actual.readEnvironmentScope,
   };
 });
-
-const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
-const CREATED_AT = "2026-03-17T19:12:28.000Z";
-
-type TimelineProps = ComponentProps<typeof MessagesTimeline>;
-type Entry = TimelineProps["timelineEntries"][number];
-
-// The timeline remembers scroll position and open disclosures per thread key,
-// so every render gets a fresh thread.
-function baseProps(): Omit<TimelineProps, "timelineEntries"> {
-  return {
-    isWorking: false,
-    listRef: createRef<LegendListRef | null>(),
-    latestRun: null,
-    turnDiffSummaries: [],
-    runs: [],
-    routeThreadKey: `environment-local:thread-${Math.random().toString(36).slice(2)}`,
-    onOpenThread: () => {},
-    onForkFromRun: async () => {},
-    supportsConversationRollback: false,
-    onRevertToTurnCount: () => {},
-    isRevertingCheckpoint: false,
-    onImageExpand: () => {},
-    activeThreadEnvironmentId: ENVIRONMENT_ID,
-    markdownCwd: undefined,
-    resolvedTheme: "light",
-    timestampFormat: "locale",
-    workspaceRoot: undefined,
-    anchorMessageId: null,
-    onAnchorReady: () => {},
-    onAnchorSizeChanged: () => {},
-    contentInsetEndAdjustment: 0,
-    emptyPlaceholderInset: 0,
-    liveFollowEnabled: true,
-    onIsAtEndChange: () => {},
-  };
-}
-
-function message(
-  text: string,
-  overrides: Partial<Extract<Entry, { kind: "message" }>["message"]> = {},
-  id = "message-1",
-): Entry {
-  return {
-    id: `entry-${id}`,
-    kind: "message",
-    createdAt: CREATED_AT,
-    message: {
-      id: MessageId.make(id),
-      role: "user",
-      text,
-      runId: null,
-      createdAt: CREATED_AT,
-      updatedAt: CREATED_AT,
-      streaming: false,
-      ...overrides,
-    },
-  };
-}
-
-function work(id: string, entry: Record<string, unknown>): Entry {
-  return {
-    id,
-    kind: "work",
-    createdAt: CREATED_AT,
-    entry: { id, createdAt: CREATED_AT, ...entry },
-  } as Entry;
-}
 
 function v2Item(type: string, fields: Record<string, unknown>) {
   const id = (fields.id as string | undefined) ?? type;
@@ -909,6 +851,40 @@ describe("MessagesTimeline messages", () => {
     expect(screen.text()).toContain(source);
     expect(screen.container.querySelector("script, img")).toBeNull();
     expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
+  });
+
+  it("groups bot replies and leaves the same conversation unwrapped in Code", async () => {
+    const props = baseProps();
+    const entries: Entry[] = [
+      message("What changed?", {}, "question"),
+      {
+        kind: "sent-message",
+        id: "update",
+        text: "I checked.",
+        runId: null,
+        createdAt: CREATED_AT,
+      },
+      message("**Two** updates.", { role: "assistant" }, "answer"),
+    ];
+    await using screen = await renderElement(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={entries}
+        botConversation={makeTestLocalBot(1, "Scout")}
+      />,
+    );
+    const bubbles = () => screen.container.querySelectorAll("[data-bot-message-bubble]");
+    await expect.element(screen.getByText("Two", { exact: true })).toBeVisible();
+    expect(bubbles()).toHaveLength(2);
+    expect(screen.container.querySelectorAll("[data-bot-avatar]")).toHaveLength(1);
+    expect(screen.container.querySelector("[data-user-message-bubble]")?.textContent).toContain(
+      "What changed?",
+    );
+    expect(bubbles()[1]?.querySelector("strong")?.textContent).toBe("Two");
+    await screen.rerender(<MessagesTimeline {...props} timelineEntries={entries} />);
+    await expect.element(screen.getByText("Two", { exact: true })).toBeVisible();
+    expect(bubbles()).toHaveLength(0);
+    expect(screen.container.querySelector("[data-bot-avatar]")).toBeNull();
   });
 
   it("renders sanitized raw HTML in assistant messages", async () => {

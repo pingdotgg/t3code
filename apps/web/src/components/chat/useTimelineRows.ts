@@ -133,3 +133,30 @@ export function useStableRows(
   const [project] = useState(createStableRowsProjector);
   return project(rows, identity);
 }
+
+export function createTimelineKeyExtractor() {
+  return (item: MessagesTimelineRow) => item.id;
+}
+
+// LegendList estimates unmeasured rows from their type's average. Long messages of equal length
+// can differ in height by orders of magnitude, so each gets its own type to avoid nested-update loops.
+export function getItemType(item: MessagesTimelineRow) {
+  if (item.kind !== "message") return item.kind;
+  const lengthBucket = Math.max(0, Math.floor(Math.log2(item.message.text.length / 1000)));
+  return lengthBucket < 2
+    ? `message:${item.message.role}:${lengthBucket}`
+    : `message:${item.message.id}`;
+}
+
+// Rows between the selected ones are covered too, even if not mounted right now.
+export function timelineRowSpanIndices(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+  rowIds: ReadonlyArray<string>,
+): number[] {
+  if (rowIds.length === 0) return [];
+  const selected = new Set(rowIds);
+  const first = rows.findIndex((row) => selected.has(row.id));
+  const last = rows.findLastIndex((row) => selected.has(row.id));
+  if (first < 0) return [];
+  return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+}

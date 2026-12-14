@@ -10,8 +10,10 @@ import { MessageId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
-import { use, useState } from "react";
+import { use, useState, type ReactNode } from "react";
 import { type ChatMessage } from "../../types";
+import { botAvatarProps } from "../bots/botConversation";
+import { BotAvatar } from "../bots/botPresentation";
 import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
@@ -32,7 +34,51 @@ import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./time
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+export function isBotReply(row: TimelineRow | undefined) {
+  return (
+    row?.kind === "sent-message" || (row?.kind === "message" && row.message.role === "assistant")
+  );
+}
+
+function AssistantBody({ children, continuesBot }: { children: ReactNode; continuesBot: boolean }) {
+  const { botConversation: bot, activeThreadEnvironmentId } = use(TimelineRowCtx);
+  if (!bot)
+    return (
+      <>
+        <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        {children}
+      </>
+    );
+  return (
+    <div className="flex min-w-0 items-start gap-2.5">
+      <MessageAuthorHeading>{bot.name}</MessageAuthorHeading>
+      <div className="w-8 shrink-0">
+        {!continuesBot ? (
+          <BotAvatar
+            {...botAvatarProps(bot, activeThreadEnvironmentId)}
+            size="md"
+            className="size-8"
+            animated={false}
+          />
+        ) : null}
+      </div>
+      <div
+        data-bot-message-bubble=""
+        className="min-w-0 max-w-full overflow-x-auto rounded-2xl rounded-ss-md bg-muted/70 px-3.5 py-2.5 text-foreground ring-1 ring-inset ring-border/50 [overflow-wrap:anywhere]"
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function AssistantTimelineRow({
+  row,
+  continuesBot,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  continuesBot: boolean;
+}) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   // The timeline holds a streaming message's row while only its text grows.
@@ -48,9 +94,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
       : text;
 
   return (
-    <>
-      <div className="relative min-w-0 px-1 py-0.5">
-        <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+    <div className="relative min-w-0 px-1 py-0.5">
+      <AssistantBody continuesBot={continuesBot}>
         <div
           data-thread-find-text="true"
           ref={readAloudHighlightRoot(readAloudId)}
@@ -91,59 +136,62 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
-        {!row.showAssistantMeta &&
-        !row.assistantMetaBelow &&
-        row.projectedItem?.item.status === "interrupted" ? (
-          <div className="mt-1.5 flex">
-            <AssistantStatusBadge status="interrupted" />
-          </div>
-        ) : null}
-        {row.showAssistantMeta ? (
-          <AssistantMessageMeta
-            className="mt-1.5"
-            projectedItem={row.projectedItem}
-            message={row.message}
-            showCopyButton={row.showAssistantCopyButton}
-            copyStreaming={row.assistantCopyStreaming}
-          />
-        ) : null}
-      </div>
-    </>
+      </AssistantBody>
+      {!row.showAssistantMeta &&
+      !row.assistantMetaBelow &&
+      row.projectedItem?.item.status === "interrupted" ? (
+        <div className="mt-1.5 flex">
+          <AssistantStatusBadge status="interrupted" />
+        </div>
+      ) : null}
+      {row.showAssistantMeta ? (
+        <AssistantMessageMeta
+          className={cn("mt-1.5", ctx.botConversation && "ms-10.5 flex-wrap")}
+          projectedItem={row.projectedItem}
+          message={row.message}
+          showCopyButton={row.showAssistantCopyButton}
+          copyStreaming={row.assistantCopyStreaming}
+        />
+      ) : null}
+    </div>
   );
 }
 
 /** Text an agent sent with `send_to_user`, shown as its own words. */
 export function SentMessageTimelineRow({
   row,
+  continuesBot,
 }: {
+  continuesBot: boolean;
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
 
   return (
     <div className="min-w-0 px-1 py-0.5">
-      <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
-      {/* Sent messages have no message id; citations name their turn item instead. */}
-      <AssistantCitationSource
-        messageId={MessageId.make(row.id)}
-        {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
-        itemKey={row.id}
-        request={ctx.citationRequest}
-        listRef={ctx.listRef}
-      >
-        <ChatMarkdown
-          text={row.text}
-          previewMarkdownFences
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
-          skills={ctx.skills}
-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
-          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-          onRunShellCommand={ctx.onRunShellCommand}
-          onImageExpand={ctx.onImageExpand}
-        />
-      </AssistantCitationSource>
+      <AssistantBody continuesBot={continuesBot}>
+        {/* Sent messages have no message id; citations name their turn item instead. */}
+        <AssistantCitationSource
+          messageId={MessageId.make(row.id)}
+          {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+          itemKey={row.id}
+          request={ctx.citationRequest}
+          listRef={ctx.listRef}
+        >
+          <ChatMarkdown
+            text={row.text}
+            previewMarkdownFences
+            cwd={ctx.markdownCwd}
+            threadRef={ctx.threadRef ?? undefined}
+            lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
+            skills={ctx.skills}
+            headingLevelOffset={MESSAGE_HEADING_LEVEL}
+            onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+            onRunShellCommand={ctx.onRunShellCommand}
+            onImageExpand={ctx.onImageExpand}
+          />
+        </AssistantCitationSource>
+      </AssistantBody>
     </div>
   );
 }

@@ -4,9 +4,7 @@ import {
   resolveSideThreadOpenTarget,
   type SideThreadOpenIntent,
 } from "@t3tools/client-runtime/side-thread";
-import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
-import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   isSubagentShellActive,
   normalizeSubagentStatus,
@@ -19,15 +17,13 @@ import {
   type Bot,
   type BotId,
   type EnvironmentId,
-  type EnvironmentMachineKind,
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
   type TeamRelayBot,
 } from "@t3tools/contracts";
 import { Link, useMatches, useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult } from "effect/reactivity";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
   AlertCircleIcon,
   CheckCircle2Icon,
@@ -41,9 +37,7 @@ import {
   SquarePenIcon,
   UsersIcon,
 } from "lucide-react";
-import type { CSSProperties } from "react";
 
-import { useNowMinute } from "~/hooks/useNowMinute";
 import { getClientSettings } from "~/hooks/useSettings";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { cn } from "~/lib/utils";
@@ -56,10 +50,8 @@ import {
   useQuietThreadShell,
 } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
-import { serverEnvironment } from "~/state/server";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { formatRelativeTime } from "~/timestampFormat";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useUiStateStore } from "~/uiStateStore";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
@@ -74,20 +66,16 @@ import { splitDragSourceProps } from "../split/useSplitDrag";
 import type { PaneTarget } from "../split/paneTargets";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
-import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { SidebarSearchRow } from "../sidebar/SidebarSearchRow";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
-import { sidebarCardHeightRem, type SidebarProviderEntry } from "../sidebar/SidebarThreadRow";
+import type { SidebarProviderEntry } from "../sidebar/SidebarThreadRow";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuItem, useSidebarMobile } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
-import {
-  BotAvatar,
-  botPreviewText,
-  buildBotRouteParams,
-  type BotSpriteState,
-} from "./botPresentation";
+import { botAvatarProps } from "./botConversation";
+import { BotAvatar, buildBotRouteParams } from "./botPresentation";
+import { pendingBotSubagentRequest, useBotActivity, useRunningBotRoutines } from "./useBotActivity";
 
 export function SidebarBotsHeader({
   searchQuery,
@@ -127,14 +115,12 @@ export function SidebarBotsHeader({
 export function SidebarBotsList({
   environmentIds,
   environmentLabelById,
-  environmentMachineById,
   providerEntriesByEnvironment,
   searchQuery,
   onNewBot,
 }: {
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   readonly environmentLabelById: ReadonlyMap<EnvironmentId, string>;
-  readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
   readonly providerEntriesByEnvironment: ReadonlyMap<
     string,
     ReadonlyMap<string, SidebarProviderEntry>
@@ -173,7 +159,6 @@ export function SidebarBotsList({
           environmentId={environmentId}
           environmentLabel={environmentLabelById.get(environmentId) ?? null}
           showEnvironmentHeader={showEnvironmentLabels}
-          environmentMachine={environmentMachineById.get(environmentId) ?? "server"}
           providerEntryByInstanceId={
             providerEntriesByEnvironment.get(environmentId) ?? EMPTY_PROVIDER_ENTRIES
           }
@@ -200,7 +185,6 @@ function EnvironmentBotsList({
   environmentId,
   environmentLabel,
   showEnvironmentHeader,
-  environmentMachine,
   providerEntryByInstanceId,
   activeBotId,
   searchQuery,
@@ -210,7 +194,6 @@ function EnvironmentBotsList({
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string | null;
   readonly showEnvironmentHeader: boolean;
-  readonly environmentMachine: EnvironmentMachineKind;
   readonly providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   readonly activeBotId: BotId | null;
   readonly searchQuery: string;
@@ -221,18 +204,7 @@ function EnvironmentBotsList({
   const query = useEnvironmentQuery(botsEnvironment.list({ environmentId, input: {} }));
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const bots = query.data?.bots ?? [];
-  // One live subscription per environment, shared by every row, for routines running now.
-  const tasksResult = useAtomValue(
-    serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
-  );
-  const runningRoutineTitleByBotId = new Map<BotId, string>();
-  if (AsyncResult.isSuccess(tasksResult)) {
-    for (const task of tasksResult.value.tasks) {
-      if (task.botId !== undefined && task.lastRunStatus === "running") {
-        runningRoutineTitleByBotId.set(task.botId, task.title);
-      }
-    }
-  }
+  const runningRoutineTitleByBotId = useRunningBotRoutines(environmentId);
   const filtered =
     normalizedQuery === ""
       ? bots
@@ -280,9 +252,7 @@ function EnvironmentBotsList({
               key={bot.id}
               environmentId={environmentId}
               bot={bot}
-              runningRoutineTitle={runningRoutineTitleByBotId.get(bot.id) ?? null}
-              environmentLabel={environmentLabel ?? environmentId}
-              environmentMachine={environmentMachine}
+              runningRoutineTitle={runningRoutineTitleByBotId.get(bot.id)}
               providerEntryByInstanceId={providerEntryByInstanceId}
               isActive={activeBotId === bot.id}
               onSelect={onSelect}
@@ -298,23 +268,18 @@ function SidebarBotRow({
   environmentId,
   bot,
   runningRoutineTitle,
-  environmentLabel,
-  environmentMachine,
   providerEntryByInstanceId,
   isActive,
   onSelect,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
-  readonly runningRoutineTitle: string | null;
-  readonly environmentLabel: string;
-  readonly environmentMachine: EnvironmentMachineKind;
+  readonly runningRoutineTitle: string | undefined;
   readonly providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   readonly isActive: boolean;
   readonly onSelect: () => void;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const navigate = useNavigate();
   const threadRef =
     bot.latestThreadId === undefined ? null : scopeThreadRef(environmentId, bot.latestThreadId);
@@ -337,11 +302,8 @@ function SidebarBotRow({
     (store) => store.botSubagentsExpandedByKey[botKey] ?? true,
   );
   const setBotSubagentsExpanded = useUiStateStore((store) => store.setBotSubagentsExpanded);
-  const working = threadShell !== null && isThreadWorking(threadShell);
   const unread =
     threadShell !== null && !isActive && hasUnseenCompletion({ ...threadShell, lastVisitedAt });
-  const activityTimestamp =
-    (threadShell === null ? null : resolveThreadActivityTimestamp(threadShell)) ?? bot.updatedAt;
 
   const delegatedChildren = descendantSubagents
     .filter(
@@ -359,7 +321,7 @@ function SidebarBotRow({
   const activeDelegatedCount = delegatedChildren.filter((child) =>
     isSubagentShellActive(child),
   ).length;
-  const subagentsNeedAttention = delegatedChildren.some((child) => subagentRequest(child) !== null);
+  const pendingRequest = pendingBotSubagentRequest(delegatedChildren);
   const visibleDelegatedChildren = delegatedChildren.slice(
     0,
     Math.max(activeDelegatedCount, MAX_VISIBLE_BOT_SUBAGENTS),
@@ -371,88 +333,14 @@ function SidebarBotRow({
       : null;
   const hasDelegatedChildren = threadRef !== null && delegatedChildren.length > 0;
 
-  const startingLabel = threadShell?.latestRun?.providerStartingLabelMsg;
-  const goalObjective = threadShell?.goal?.objective.trim() ?? "";
-  const lastError = threadShell?.runtime?.lastError ?? null;
-  const threadTitle = threadShell?.title.trim() ?? "";
-  // The server keeps a bot thread's title on what the bot is doing (BotActivity).
-  const activityTitle =
-    threadTitle !== "" && threadTitle !== bot.name && threadTitle !== "New thread"
-      ? threadTitle
-      : null;
-  const activity = threadShell?.hasPendingApprovals
-    ? gt`Waiting for approval`
-    : threadShell?.hasPendingUserInput
-      ? gt`Waiting for input`
-      : startingLabel !== undefined
-        ? messages(startingLabel)
-        : goalObjective !== ""
-          ? goalObjective
-          : runningRoutineTitle !== null
-            ? runningRoutineTitle
-            : !working && lastError !== null
-              ? threadShell?.runtime?.lastErrorClass === "usage_limit"
-                ? gt`Usage limit reached`
-                : gt`Error occurred`
-              : activityTitle !== null
-                ? activityTitle
-                : working
-                  ? gt({ context: "bot activity" })`Working…`
-                  : botPreviewText(bot);
-
-  const avatarState: BotSpriteState = !bot.enabled
-    ? "off"
-    : working || runningRoutineTitle !== null
-      ? "working"
-      : unread || threadShell?.hasPendingApprovals || threadShell?.hasPendingUserInput
-        ? "ready"
-        : "idle";
-
-  const status = !bot.enabled ? (
-    <span>
-      <T>Off</T>
-    </span>
-  ) : threadShell?.hasPendingApprovals ? (
-    <span className="inline-flex items-center gap-1 font-medium text-warning-foreground">
-      <ShieldQuestionIcon aria-hidden className="size-4 shrink-0" />
-      {gt({ context: "bot status: needs approval" })`Approval`}
-    </span>
-  ) : threadShell?.hasPendingUserInput ? (
-    <span className="inline-flex items-center gap-1 font-medium text-warning-foreground">
-      <MessageCircleQuestionIcon aria-hidden className="size-4 shrink-0" />
-      {gt({ context: "bot status: needs user input" })`Input`}
-    </span>
-  ) : working || runningRoutineTitle !== null ? (
-    <span className="inline-flex items-center gap-1 font-medium text-info-foreground">
-      <CircleDashedIcon aria-hidden className="size-4 shrink-0" />
-      {gt({ context: "bot status" })`Working`}
-    </span>
-  ) : unread ? (
-    <>
-      <span className="inline-flex items-center gap-1 font-medium text-info-foreground">
-        <span aria-hidden className="size-2 shrink-0 rounded-full bg-info" />
-        <T context="bot status: unread message ready">Ready</T>
-      </span>
-      <BotRelativeTime timestamp={activityTimestamp} />
-    </>
-  ) : (
-    <BotRelativeTime timestamp={activityTimestamp} />
-  );
-
-  const providerEntry = providerEntryByInstanceId.get(bot.modelSelection.instanceId) ?? null;
-  const showInstanceBadge =
-    providerEntry !== null &&
-    shouldShowInstanceBadge(providerEntry, providerEntryByInstanceId.values());
-  const selectedModel = providerEntry?.models.find(
-    (model) => model.slug === bot.modelSelection.model,
-  );
-  const modelLabel = selectedModel
-    ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
-    : formatModelSlugName(bot.modelSelection.model);
-  const modelTooltip =
-    showInstanceBadge && providerEntry
-      ? `${modelLabel} · ${providerEntry.displayName}`
-      : modelLabel;
+  const activity = useBotActivity({
+    bot,
+    thread: threadShell,
+    routine: runningRoutineTitle,
+    subagentsWorking: activeDelegatedCount > 0,
+    subagentRequest: pendingRequest,
+    unread,
+  });
 
   const splitTarget: PaneTarget = {
     kind: "bot-hub",
@@ -465,12 +353,10 @@ function SidebarBotRow({
     <SidebarMenuItem>
       <div
         className={cn(
-          "group/sidebar-row relative w-full overflow-hidden rounded-md",
+          "group/sidebar-row flex w-full items-center rounded-xl text-sidebar-foreground",
           isActive
-            ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
-            : unread
-              ? "bg-info/8 text-sidebar-foreground ring-1 ring-inset ring-info/25 hover:bg-info/12"
-              : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+            ? "bg-sidebar-row-active ring-1 ring-inset ring-sidebar-border/70"
+            : "hover:bg-sidebar-row-hover",
         )}
       >
         <Link
@@ -491,80 +377,42 @@ function SidebarBotRow({
           onContextMenu={(event) => {
             void showSplitContextMenu(event, splitTarget, bot.name);
           }}
-          className="block w-full text-left outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-(--sidebar-row-content-inset) py-1.5 text-start outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <div
-            className="h-(--sidebar-card-height) px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)"
-            style={{ "--sidebar-card-height": BOT_CARD_HEIGHT } as CSSProperties}
-          >
-            <div className="flex h-5 min-w-0 items-center gap-1.5">
-              <BotAvatar
-                seed={bot.id}
-                bot={bot}
-                provider={providerEntry?.driverKind}
-                state={avatarState}
-                size="xs"
-              />
-              <span
-                className={cn(
-                  "truncate text-xs",
-                  unread
-                    ? "font-semibold text-sidebar-foreground"
-                    : "font-medium text-secondary-label",
-                )}
-              >
-                {bot.name}
-              </span>
+          <BotAvatar
+            {...botAvatarProps(bot, environmentId)}
+            state={activity.state}
+            size="md"
+            className="size-9"
+            animated={false}
+          />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="flex items-center gap-1.5">
+              <span className="truncate text-base leading-5 font-semibold">{bot.name}</span>
               {bot.kind === "team" ? (
-                <UsersIcon aria-label={gt`Team bot`} className="size-3 shrink-0 text-icon-muted" />
+                <UsersIcon
+                  aria-label={gt`Team bot`}
+                  className="size-3.5 shrink-0 text-icon-muted"
+                />
               ) : null}
-              <span className="ml-auto flex h-5 shrink-0 items-center gap-1.5 text-xs tabular-nums text-secondary-label">
-                {status}
-              </span>
-            </div>
-            <div className="mt-1 flex h-5 min-w-0 items-center gap-1.5 overflow-hidden">
-              <span
-                className={cn(
-                  "truncate text-sm",
-                  !bot.enabled
-                    ? "font-medium text-sidebar-muted-foreground"
-                    : unread
-                      ? "font-semibold text-sidebar-foreground"
-                      : "font-medium text-sidebar-foreground",
-                )}
-              >
-                {activity}
-              </span>
-            </div>
-            <div className="mt-0.5 flex h-4 min-w-0 items-center gap-1.5 text-xs text-secondary-label">
-              <EnvironmentMachineIcon
-                aria-hidden
-                kind={environmentMachine}
-                className="size-3.5 shrink-0 text-icon-muted"
-              />
-              <span className={cn("truncate", hasDelegatedChildren && "pr-12")}>
-                {environmentLabel}
-              </span>
-              {providerEntry !== null ? (
-                <SharedTooltipTrigger
-                  render={<span className="ms-auto inline-flex shrink-0 items-center" />}
-                  label={modelTooltip}
-                  side="top"
-                >
-                  <ProviderInstanceIcon
-                    driverKind={providerEntry.driverKind}
-                    displayName={providerEntry.displayName}
-                    accentColor={providerEntry.accentColor}
-                    acpRegistryAgentId={providerEntry.acpRegistryAgentId}
-                    acpRegistryIconUrl={providerEntry.acpRegistryIconUrl}
-                    showBadge={showInstanceBadge}
-                    size="compact"
-                    iconClassName="opacity-60"
-                  />
-                </SharedTooltipTrigger>
-              ) : null}
-            </div>
-          </div>
+            </span>
+            <SharedTooltipTrigger
+              render={
+                <span className="truncate text-sm leading-4.5 text-sidebar-muted-foreground" />
+              }
+              label={activity.label}
+              side="right"
+            >
+              {activity.label}
+            </SharedTooltipTrigger>
+          </span>
+          {activity.needsYou && !pendingRequest ? (
+            <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+          ) : unread ? (
+            <span className="size-2 shrink-0 rounded-full bg-info">
+              <span className="sr-only">{gt`Unread`}</span>
+            </span>
+          ) : null}
         </Link>
         {hasDelegatedChildren ? (
           <SharedTooltipTrigger
@@ -578,15 +426,9 @@ function SidebarBotRow({
                     : gt`Show subagents for ${{ name: bot.name }}`
                 }
                 onClick={() => setBotSubagentsExpanded(botKey, !subagentsExpanded)}
-                className={cn(
-                  "absolute bottom-(--sidebar-content-inset) z-10 inline-flex h-4 cursor-pointer items-center gap-0.5 rounded px-1 text-2xs tabular-nums text-secondary-label transition-colors hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  unread ? "hover:bg-info/16" : "hover:bg-sidebar-row-active",
-                  providerEntry !== null
-                    ? "right-[calc(var(--sidebar-row-content-inset)+1.35rem)]"
-                    : "right-(--sidebar-row-content-inset)",
-                )}
+                className="me-1 inline-flex h-8 shrink-0 cursor-pointer items-center gap-0.5 rounded-md px-1 text-xs tabular-nums text-sidebar-muted-foreground hover:bg-sidebar-row-active hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
-                {subagentsNeedAttention ? (
+                {pendingRequest ? (
                   <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
                 ) : activeDelegatedCount > 0 ? (
                   <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-info" />
@@ -596,7 +438,7 @@ function SidebarBotRow({
                 <ChevronDownIcon
                   aria-hidden
                   className={cn(
-                    "size-3 shrink-0 transition-transform",
+                    "size-3 shrink-0 motion-safe:transition-transform",
                     !subagentsExpanded && "-rotate-90",
                   )}
                 />
@@ -792,22 +634,6 @@ function SidebarBotSubagentRow({
   );
 }
 
-const BOT_CARD_HEIGHT = `${sidebarCardHeightRem({
-  middleFolds: false,
-  bottomFolds: false,
-  titleLine: "middle",
-  reservesWrappedTitle: false,
-})}rem`;
-
-// Subscribes to the minute tick itself, so only the label re-renders each minute.
-function BotRelativeTime({ timestamp }: { readonly timestamp: string }) {
-  const nowMinute = useNowMinute();
-  const messages = useMessages();
-  const parts = formatRelativeTime(timestamp, Date.parse(`${nowMinute}:00.000Z`), messages);
-  if (parts === null) return null;
-  return parts.suffix === null ? messages(msg({ context: "relative time" })`now`) : parts.value;
-}
-
 function OrgRelayBotsSection({
   environmentId,
   searchQuery,
@@ -909,10 +735,13 @@ function OrgRelayBotsSection({
               onContextMenu={(event) => {
                 void showSplitContextMenu(event, { kind: "bot-org", tab: "bots" }, bot.name);
               }}
-              className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-(--sidebar-row-content-inset) py-1.5 text-start text-sidebar-foreground hover:bg-sidebar-row-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <BotAvatar seed={bot.pubkey} size="xs" />
-              <span className="min-w-0 flex-1 truncate text-xs font-medium">{bot.name}</span>
+              <BotAvatar seed={bot.pubkey} size="md" className="size-9" animated={false} />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-base leading-5 font-semibold">{bot.name}</span>
+                <span className="truncate text-sm leading-4.5 text-sidebar-muted-foreground">{gt`Available`}</span>
+              </span>
               <UsersIcon aria-hidden className="size-3 shrink-0 text-sidebar-muted-foreground" />
             </button>
           </li>

@@ -6,12 +6,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   filterNonRolledBackSubagentShells,
   partitionProjectionSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import {
   AuthPreviewOperateScope,
   BROWSER_PROFILE_MAX_COUNT,
@@ -81,13 +79,14 @@ import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { WorkspacePaneContext } from "../split/splitViewContext";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Skeleton } from "../ui/skeleton";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Toggle } from "../ui/toggle";
+import { botAvatarProps } from "./botConversation";
+import { pendingBotSubagentRequest, useBotActivity, useRunningBotRoutines } from "./useBotActivity";
 import { BotComposer } from "./BotComposer";
 import { BotDetailsCard } from "./BotDetailsCard";
 import {
@@ -286,14 +285,7 @@ function BotHubBody({
     childSubagentShells,
     reopenedRemoteTaskIds: reopenedRemoteTasks,
   });
-  const childSubagentPendingRequest = childSubagentShells.reduce<"approval" | "user_input" | null>(
-    (acc, shell) => {
-      if (acc === "approval") return acc;
-      const kind = subagentRequest(shell);
-      return kind === "approval" ? "approval" : (acc ?? kind);
-    },
-    null,
-  );
+  const childSubagentPendingRequest = pendingBotSubagentRequest(childSubagentShells);
   const subagentsTabStatus =
     childSubagentPendingRequest === "approval"
       ? ("approval" as const)
@@ -303,17 +295,18 @@ function BotHubBody({
           ? ("running" as const)
           : null;
 
-  const botWorking =
-    (activeThreadShell !== null && isThreadWorking(activeThreadShell)) || hasActiveSubagents;
-  const botState: BotSpriteState = !bot.enabled
-    ? "off"
-    : botWorking
-      ? "working"
-      : activeThreadShell?.hasPendingApprovals ||
-          activeThreadShell?.hasPendingUserInput ||
-          childSubagentPendingRequest !== null
-        ? "ready"
-        : "idle";
+  const routines = useRunningBotRoutines(environmentId);
+  const {
+    state: botState,
+    label: activity,
+    needsYou,
+  } = useBotActivity({
+    bot,
+    thread: activeThreadShell,
+    routine: routines.get(bot.id),
+    subagentsWorking: hasActiveSubagents,
+    subagentRequest: childSubagentPendingRequest,
+  });
 
   const supportedSurfaces = rightPanelState.surfaces.filter(
     (surface) =>
@@ -524,23 +517,29 @@ function BotHubBody({
       <WorkspacePageHeader electron={isElectron} className="relative bg-background">
         <div className="flex min-w-0 items-center gap-3">
           <BotAvatar
-            seed={bot.id}
-            avatar={bot.avatar}
-            enabled={bot.enabled}
+            {...botAvatarProps(bot, environmentId)}
             state={botState}
-            size="md"
+            size="lg"
+            className="size-11 max-h-(--workspace-topbar-height)"
             interactive
           />
           <WorkspaceBreadcrumb ariaLabel={gt`Bot breadcrumb`}>
             <WorkspaceBreadcrumbItem current>
-              <h1 className="truncate text-lg font-semibold tracking-tight">{bot.name}</h1>
+              <div className="min-w-0">
+                <h1 className="truncate text-lg leading-5 font-semibold tracking-tight">
+                  {bot.name}
+                </h1>
+                <p
+                  className={cn(
+                    "mt-0.5 truncate text-sm leading-4 font-normal",
+                    needsYou ? "text-warning-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {activity}
+                </p>
+              </div>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
-          {!bot.enabled ? (
-            <Badge variant="outline">
-              <T>Off</T>
-            </Badge>
-          ) : null}
         </div>
 
         <div className="ms-auto flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
@@ -796,7 +795,6 @@ function BotChatCanvas({
   readonly onStartedThread: (threadId: ThreadId) => void;
   readonly onResumeLatest?: (() => void) | undefined;
 }) {
-  const gt = useGT();
   const navigate = useNavigate();
 
   if (activeThreadId !== null) {
@@ -823,7 +821,7 @@ function BotChatCanvas({
               routeKind="server"
               embedded={panel}
               hideModelPicker
-              activeBotId={bot.id}
+              botConversation={bot}
             />
           </ComposerHandleContext>
         </BackgroundThreadContext>
@@ -833,35 +831,9 @@ function BotChatCanvas({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
-        <BotAvatar
-          seed={bot.id}
-          avatar={bot.avatar}
-          enabled={bot.enabled}
-          state={botState}
-          size="xl"
-          interactive
-          className="mb-3"
-        />
-        <h2 className="text-base font-medium text-foreground">{bot.name}</h2>
-        <p className="mt-1 max-w-md whitespace-pre-line text-sm text-muted-foreground line-clamp-3">
-          {bot.instructions.trim() !== ""
-            ? bot.instructions.trim()
-            : gt`Send a message to start a conversation with this bot. It uses its allowed tools without asking; see what it can do in Settings.`}
-        </p>
-        {onResumeLatest ? (
-          <Button size="xs" variant="ghost" className="mt-3" onClick={onResumeLatest}>
-            <T>Back to latest chat</T>
-          </Button>
-        ) : null}
-        {!bot.enabled ? (
-          <p className="mt-3 text-xs text-muted-foreground">
-            <T>This bot is turned off. Enable it in Bot details to start a conversation.</T>
-          </p>
-        ) : null}
-      </div>
-
       <BotComposer
+        botState={botState}
+        onResumeLatest={onResumeLatest}
         environmentId={environmentId}
         bot={bot}
         canOperate={canOperate}
