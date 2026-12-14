@@ -287,6 +287,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
 
     return Layer.mergeAll(
       seedData,
+      Layer.effect(EventSink.EventSinkV2, Effect.service(EventSink.EventSinkV2)).pipe(
+        Layer.provide(baseRuntime),
+      ),
       projectStoreLayer,
       decoratedOrchestrator,
       gitManagerTestLayer(options.gitManager),
@@ -812,7 +815,27 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         const activation = yield* Deferred.make<void>();
         const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
         const lookedUp = yield* Deferred.make<void>();
+        const turnLookedUp = yield* Deferred.make<void>();
+        let pullRequestOpen = true;
+        const pullRequest4407 = {
+          number: 4407,
+          url: "https://github.com/acme/project/pull/4407",
+          title: "perf: date hot paths",
+          baseRef: "main",
+          headRef: "perf/date-hot-paths",
+          state: "open" as const,
+          updatedAt: "2026-09-19T00:00:00.000Z",
+          closedAt: null,
+          mergedAt: null,
+          repositoryKey: "github.com/acme/project",
+        };
         const commands: Array<OrchestrationV2ServerCommand> = [];
+        const stamped = () =>
+          commands.flatMap((command) =>
+            command.type === "thread.pull-request.sync" && command.branchPullRequest !== null
+              ? [command.threadId]
+              : [],
+          );
         const dependencies = makeHarnessLayer({
           projects: [project],
           threads: [thread],
@@ -821,27 +844,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             commands.push(command);
           },
           gitManager: {
-            branchPullRequest: () =>
-              Deferred.succeed(lookedUp, undefined).pipe(
-                Effect.as({
-                  number: 4407,
-                  url: "https://github.com/acme/project/pull/4407",
-                  title: "perf: date hot paths",
-                  baseRef: "main",
-                  headRef: "perf/date-hot-paths",
-                  state: "open" as const,
-                  updatedAt: "2026-09-19T00:00:00.000Z",
-                  closedAt: null,
-                  mergedAt: null,
-                  repositoryKey: "github.com/acme/project",
-                }),
+            branchPullRequest: (_input, options) =>
+              Deferred.succeed(options?.refresh ? turnLookedUp : lookedUp, undefined).pipe(
+                Effect.map(() => (pullRequestOpen ? pullRequest4407 : null)),
               ),
           },
           resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
-          backgroundPolicy: {
-            shouldRunScopeWork: () => Effect.succeed(false),
-            shouldRunOpportunisticWork: Effect.succeed(false),
-          },
+          backgroundPolicy: { shouldRunOpportunisticWork: Effect.succeed(true) },
           activation: Deferred.await(activation),
         });
         yield* Effect.gen(function* () {
@@ -857,14 +866,22 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           });
           yield* Deferred.await(lookedUp);
           yield* service.drain;
+          expect(stamped()).toEqual([]);
+
+          // Its first edit lands while the branch has no PR; a later sweep finds the PR.
+          pullRequestOpen = false;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const captured = checkpointCapturedEvent(thread.id, undefined, changedFiles);
+          yield* eventSink.write({ events: [captured] });
+          yield* Queue.offer(domainEvents, captured);
+          yield* Deferred.await(turnLookedUp);
+          yield* service.drain;
+          pullRequestOpen = true;
+          yield* TestClock.adjust("31 minutes");
+          yield* service.drain;
         }).pipe(Effect.provide(dependencies));
 
-        expect(
-          commands.filter(
-            (command) =>
-              command.type === "thread.pull-request.sync" && command.branchPullRequest !== null,
-          ),
-        ).toEqual([]);
+        expect(stamped()).toEqual([thread.id]);
       }),
   );
 

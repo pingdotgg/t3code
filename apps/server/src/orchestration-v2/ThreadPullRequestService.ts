@@ -236,11 +236,11 @@ export const make = Effect.gen(function* () {
 
   // The project root is shared: its branch says where a thread runs, not what it worked on.
   // Tracked repositories have their own branches and are linked separately.
-  // Sweeps trust the last answer: a new checkpoint refreshes its own thread, which reads again.
+  // Sweeps trust the last answer: a thread's own refresh forgets it, so a new checkpoint is read.
   const threadsWithoutRootChanges = new Set<ThreadId>();
   const changedProjectRootFiles = Effect.fn("ThreadPullRequestServiceV2.changedProjectRootFiles")(
-    function* (threadId: ThreadId, sweep: boolean) {
-      if (sweep && threadsWithoutRootChanges.has(threadId)) return false;
+    function* (threadId: ThreadId) {
+      if (threadsWithoutRootChanges.has(threadId)) return false;
       const { checkpoints, checkpointScopes } = yield* orchestrator.getThreadRecords(threadId, [
         "checkpoints",
         "checkpointScopes",
@@ -251,8 +251,7 @@ export const make = Effect.gen(function* () {
       const changed = checkpoints.some(
         (checkpoint) => checkpoint.files.length > 0 && !repositoryScopes.has(checkpoint.scopeId),
       );
-      if (changed) threadsWithoutRootChanges.delete(threadId);
-      else threadsWithoutRootChanges.add(threadId);
+      if (!changed) threadsWithoutRootChanges.add(threadId);
       return changed;
     },
   );
@@ -260,6 +259,7 @@ export const make = Effect.gen(function* () {
   const synchronize = Effect.fn("ThreadPullRequestServiceV2.synchronize")(function* (
     request: RefreshRequest,
   ) {
+    if (request.threadId !== null) threadsWithoutRootChanges.delete(request.threadId);
     const { threads: snapshotThreads, snapshotSequence } = yield* readThreadSnapshot(request);
     const requested =
       request.threadId === null
@@ -410,7 +410,7 @@ export const make = Effect.gen(function* () {
                 thread.worktreePath === null &&
                 !samePullRequest(thread.branchPullRequest, branchPullRequest) &&
                 !linksDetected(thread) &&
-                !(yield* changedProjectRootFiles(thread.id, request.threadId === null))
+                !(yield* changedProjectRootFiles(thread.id))
               ) {
                 branchPullRequest = null;
               }
