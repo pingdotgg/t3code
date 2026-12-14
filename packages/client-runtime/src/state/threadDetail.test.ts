@@ -694,6 +694,40 @@ describe("deriveWorkspaceMutationId", () => {
   });
 });
 
+const questionRequestId = RuntimeRequestId.make("request-question");
+const questionItem = (question: string): OrchestrationV2TurnItem => ({
+  ...assistant,
+  id: TurnItemId.make("item-question"),
+  ordinal: 0,
+  type: "user_input_request",
+  requestId: questionRequestId,
+  responseMode: "message",
+  questions: [
+    { id: "q", header: "Q", question, required: true, allowCustomAnswer: true, options: [] },
+  ],
+});
+const questionRequest = (
+  status: "pending" | "resolved",
+): OrchestrationV2ThreadProjection["runtimeRequests"][number] => ({
+  id: questionRequestId,
+  nodeId: NodeId.make("node"),
+  providerTurnId: null,
+  nativeRequestRef: null,
+  kind: "user_input",
+  status,
+  responseCapability: { type: "message" },
+  ...(status === "resolved" ? { answers: { q: "yes" } } : {}),
+  createdAt: v2Now,
+  resolvedAt: status === "resolved" ? v2Now : null,
+});
+const streamDelta = (target: OrchestrationV2TurnItem, text: string) => ({
+  id: EventId.make(`delta-${text}`),
+  type: "turn-item.updated" as const,
+  threadId: v2ThreadId,
+  occurredAt: later,
+  payload: { ...target, text, updatedAt: later },
+});
+
 it("finds a streaming reply's text without rescanning the thread on each delta", () => {
   const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
   let itemReads = 0;
@@ -704,42 +738,11 @@ it("finds a streaming reply's text without rescanning the thread on each delta",
   }));
   const target = items.at(-1)!;
   // A resolved question in history must not force a rescan of every row.
-  const requestId = RuntimeRequestId.make("request-answered");
-  const question: OrchestrationV2TurnItem = {
-    ...assistant,
-    id: TurnItemId.make("item-question"),
-    type: "user_input_request",
-    requestId,
-    responseMode: "message",
-    questions: [
-      {
-        id: "q",
-        header: "Q",
-        question: "Go?",
-        required: true,
-        allowCustomAnswer: true,
-        options: [],
-      },
-    ],
-  };
-  const rows = [question, ...items];
+  const rows = [questionItem("Go?"), ...items];
   const initial: OrchestrationV2ThreadProjection = {
     ...v2Projection,
     turnItems: rows,
-    runtimeRequests: [
-      {
-        id: requestId,
-        nodeId: NodeId.make("node"),
-        providerTurnId: null,
-        nativeRequestRef: null,
-        kind: "user_input",
-        status: "resolved",
-        responseCapability: { type: "message" },
-        answers: { q: "yes" },
-        createdAt: v2Now,
-        resolvedAt: v2Now,
-      },
-    ],
+    runtimeRequests: [questionRequest("resolved")],
     visibleTurnItems: rows.map((item, position) => ({
       get item() {
         itemReads++;
@@ -762,13 +765,7 @@ it("finds a streaming reply's text without rescanning the thread on each delta",
   registry.mount(textAtom);
   let projection = initial;
   for (const text of ["Hello", "Hello world"]) {
-    projection = applyOrchestrationV2ProjectionEvent(projection, {
-      id: EventId.make(`delta-${text}`),
-      type: "turn-item.updated",
-      threadId: v2ThreadId,
-      occurredAt: later,
-      payload: { ...target, text, updatedAt: later },
-    })!;
+    projection = applyOrchestrationV2ProjectionEvent(projection, streamDelta(target, text))!;
     itemReads = 0;
     registry.set(
       stateAtom,
@@ -777,5 +774,41 @@ it("finds a streaming reply's text without rescanning the thread on each delta",
     expect(registry.get(textAtom)).toBe(text);
     expect(itemReads).toBeLessThanOrEqual(2);
   }
+  registry.dispose();
+});
+
+it("keeps pending requests through streamed text and follows an edit to the pending question", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const state = (projection: OrchestrationV2ThreadProjection) =>
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) });
+  let projection: OrchestrationV2ThreadProjection = {
+    ...v2Projection,
+    turnItems: [questionItem("Go?"), assistant],
+    runtimeRequests: [questionRequest("pending")],
+  };
+  const stateAtom = Atom.make(state(projection));
+  const pending = createEnvironmentThreadDetailAtoms(() => stateAtom).pendingRequestsAtom(ref);
+  const registry = AtomRegistry.make();
+  registry.mount(pending);
+  const first = registry.get(pending);
+  expect(first?.userInputs.map((input) => input.questions[0]?.question)).toEqual(["Go?"]);
+
+  for (const text of ["Hello", "Hello world"]) {
+    projection = applyOrchestrationV2ProjectionEvent(projection, streamDelta(assistant, text))!;
+    registry.set(stateAtom, state(projection));
+    expect(registry.get(pending)).toBe(first);
+  }
+
+  projection = applyOrchestrationV2ProjectionEvent(projection, {
+    id: EventId.make("question-edit"),
+    type: "turn-item.updated",
+    threadId: v2ThreadId,
+    occurredAt: later,
+    payload: { ...questionItem("Go now?"), updatedAt: later },
+  })!;
+  registry.set(stateAtom, state(projection));
+  expect(registry.get(pending)?.userInputs.map((input) => input.questions[0]?.question)).toEqual([
+    "Go now?",
+  ]);
   registry.dispose();
 });

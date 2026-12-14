@@ -607,13 +607,10 @@ export function createQuestionHistoryProjector<
     const sameRequests = requests === previousRequests;
     if (rows === previousRows && sameRequests && previousResult) return previousResult;
     if (!sameRequests) byId = new Map(requests.map((request) => [request.id, request]));
-    // Preserve the single-index replacement hint across resolved question overlays so
-    // downstream streaming atoms stay O(1) instead of rescanning the full timeline.
+    // Re-project only the replaced row and pass the hint on, so streaming past an answered
+    // question does not rescan the timeline downstream.
     const replacedIndex =
-      sameRequests &&
-      previousRows !== undefined &&
-      previousResult !== undefined &&
-      previousResult.length === rows.length
+      sameRequests && previousRows !== undefined && previousResult !== undefined
         ? getProjectionArrayReplacementIndex(previousRows, rows)
         : undefined;
     if (replacedIndex !== undefined) {
