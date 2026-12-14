@@ -1987,7 +1987,7 @@ function TimelineHistoryGap({
             void onLoad();
           }}
         >
-          {loading ? gt`Loading skipped turns…` : gt`Load skipped turns`}
+          {loading ? gt`Loading skipped items…` : gt`Load skipped items`}
         </TimelineHistoryDivider>
       </div>
     </div>

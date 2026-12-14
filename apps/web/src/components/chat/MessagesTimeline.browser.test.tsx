@@ -2047,7 +2047,7 @@ describe("MessagesTimeline thread find", () => {
       />,
     );
     const buttons = await vi.waitFor(() => {
-      const controls = screen.buttons("Load skipped turns");
+      const controls = screen.buttons("Load skipped items");
       expect(controls).toHaveLength(2);
       return controls;
     });
