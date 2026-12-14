@@ -557,7 +557,9 @@ describe("Antigravity permissions and questions", () => {
       },
       { id: "q10", header: "Question 3", question: "Ship it?" },
     ]);
-    expect(form?.respond({ q1: "2", q2: ["1", "3"], q10: "1" })).toEqual({
+    expect(
+      form?.respond({ q1: "production", q2: ["Type checking", "Fuzzing"], q10: "Yes" }),
+    ).toEqual({
       action: "accept",
       content: { q1: "2", q2: ["1", "3"], q10: "1" },
     });
@@ -567,7 +569,7 @@ describe("Antigravity permissions and questions", () => {
       content: { q1_other: "Use canary", q2_other: "Only integration checks" },
     });
     const fileRef = 'Attached file "spec.txt": "/tmp/spec.txt"';
-    expect(form?.respond({ q2: ["1", "3", fileRef] })).toEqual({
+    expect(form?.respond({ q2: ["Type checking", "Fuzzing", fileRef] })).toEqual({
       action: "accept",
       content: { q2: ["1", "3"], q2_other: fileRef },
     });
