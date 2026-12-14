@@ -19,7 +19,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { environmentPresentations, environmentSnapshotAtom } from "../../state/environments.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
@@ -164,15 +164,6 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
         input: { projectId: member.id, ...input },
       }),
     );
-  const remove = (targets: ReadonlyArray<EnvironmentProject>) =>
-    void runAll(targets, (member) =>
-      runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
-        environmentId: member.environmentId,
-        input: { projectId: member.id, force: true },
-      }),
-    ).then((removed) => {
-      if (removed && targets.length === members.length) navigation.goBack();
-    });
   const plan = (targets: ReadonlyArray<EnvironmentProject>) =>
     planProjectRemoval(
       {
@@ -181,9 +172,23 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
         hasOtherMembers: false,
         displayName,
         threads,
+        olderSettledBefore: (environmentId) =>
+          appAtomRegistry.get(environmentSnapshotAtom(environmentId))?.olderSettled?.before,
       },
       m,
     );
+  const remove = (targets: ReadonlyArray<EnvironmentProject>) => {
+    // The plan of the render whose confirm text was pressed.
+    const { confirmedThreads } = plan(targets);
+    void runAll(targets, (member) =>
+      runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
+        environmentId: member.environmentId,
+        input: { projectId: member.id, confirmedThreads: confirmedThreads(member) },
+      }),
+    ).then((removed) => {
+      if (removed && targets.length === members.length) navigation.goBack();
+    });
+  };
   const trimmed = name.trim();
 
   return (

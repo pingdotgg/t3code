@@ -239,6 +239,19 @@ export const ProjectUpdatePayload = Schema.Struct({
 });
 export type ProjectUpdatePayload = typeof ProjectUpdatePayload.Type;
 
+/**
+ * The threads a person agreed to delete with their project. The server deletes the project only
+ * while every listed, unarchived thread it has is one of these, so a thread created after the
+ * confirm was shown is never deleted. Sent without `force`: a server older than this field then
+ * refuses a project that has threads instead of deleting them all.
+ */
+export const ProjectDeleteConfirmedThreads = Schema.Struct({
+  threadIds: Schema.Array(ThreadId),
+  /** The cut of a shell that left older settled threads out: those were counted, not held. */
+  olderSettledBefore: Schema.optional(IsoDateTime),
+});
+export type ProjectDeleteConfirmedThreads = typeof ProjectDeleteConfirmedThreads.Type;
+
 export const ProjectMutation = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("project.create"),
@@ -260,6 +273,7 @@ export const ProjectMutation = Schema.Union([
     commandId: CommandId,
     projectId: ProjectId,
     force: Schema.optional(Schema.Boolean),
+    confirmedThreads: Schema.optional(ProjectDeleteConfirmedThreads),
   }),
 ]);
 export type ProjectMutation = typeof ProjectMutation.Type;

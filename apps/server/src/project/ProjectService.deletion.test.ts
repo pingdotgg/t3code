@@ -601,3 +601,69 @@ it.effect("force-deletes a project without reading its threads' finished-run his
     }).pipe(Effect.provide(layerServices));
   }).pipe(Effect.provide(layerDatabase)),
 );
+
+it.effect("deletes only the threads a confirm named, and refuses a project that gained one", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:confirmed-delete");
+    const confirmedId = ThreadId.make("thread:confirmed-delete:confirmed");
+    const laterId = ThreadId.make("thread:confirmed-delete:later");
+    const olderSettledId = ThreadId.make("thread:confirmed-delete:older-settled");
+    const archivedId = ThreadId.make("thread:confirmed-delete:archived");
+    const settledAt = DateTime.makeUnsafe("2026-02-01T00:00:00.000Z");
+    const cut = "2026-03-01T00:00:00.000Z";
+    yield* seedProject(projectId);
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const service = yield* ProjectService.make;
+      const created = (threadId: ThreadId, payload: Partial<OrchestrationV2AppThread> = {}) => {
+        const event = nativeThreadCreated(projectId, threadId);
+        return { ...event, payload: { ...event.payload, ...payload } };
+      };
+      yield* eventSink.write({
+        events: [
+          created(confirmedId),
+          created(olderSettledId, { settledOverride: "settled", settledAt }),
+          created(archivedId, { archivedAt: settledAt }),
+        ],
+      });
+      const remove = (
+        commandId: string,
+        confirmedThreads: { readonly threadIds: ThreadId[]; readonly olderSettledBefore?: string },
+      ) => service.delete({ commandId: CommandId.make(commandId), projectId, confirmedThreads });
+      const isLive = (threadId: ThreadId) =>
+        projections.getThread(threadId).pipe(Effect.map((thread) => thread.deletedAt === null));
+
+      // A client whose shell held every thread never counted the settled one.
+      assert.instanceOf(
+        yield* remove("command:confirmed-delete:no-cut", { threadIds: [confirmedId] }).pipe(
+          Effect.flip,
+        ),
+        ProjectService.ProjectNotEmptyError,
+      );
+
+      yield* eventSink.write({ events: [created(laterId)] });
+      assert.instanceOf(
+        yield* remove("command:confirmed-delete:stale", {
+          threadIds: [confirmedId],
+          olderSettledBefore: cut,
+        }).pipe(Effect.flip),
+        ProjectService.ProjectNotEmptyError,
+      );
+      for (const threadId of [confirmedId, laterId, olderSettledId, archivedId]) {
+        assert.isTrue(yield* isLive(threadId));
+      }
+      assert.isTrue(Option.isSome(yield* service.getById(projectId)));
+
+      yield* remove("command:confirmed-delete:current", {
+        threadIds: [confirmedId, laterId],
+        olderSettledBefore: cut,
+      });
+      for (const threadId of [confirmedId, laterId, olderSettledId, archivedId]) {
+        assert.isFalse(yield* isLive(threadId));
+      }
+      assert.isTrue(Option.isNone(yield* service.getById(projectId)));
+    }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.provide(layerDatabase)),
+);

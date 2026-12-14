@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId, SourceControlProviderKind, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type OrchestrationV2AppThreadLineage,
+  ProjectId,
+  SourceControlProviderKind,
+  ThreadId,
+} from "@t3tools/contracts";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
@@ -112,29 +118,37 @@ describe("project removal confirmation", () => {
   const child = { rootThreadId: parentId, parentThreadId: parentId };
 
   it("limits a checkout's thread count to its listed threads in that environment and project", () => {
+    const thread = (
+      id: string,
+      member: typeof local,
+      lineage: OrchestrationV2AppThreadLineage = listed,
+    ) => ({
+      id: ThreadId.make(id),
+      environmentId: member.environmentId,
+      projectId: member.id,
+      lineage,
+    });
     const plan = planProjectRemoval({
       members: [local],
       groupMemberCount: 2,
       hasOtherMembers: false,
       displayName: "Repo",
       threads: [
-        { environmentId: local.environmentId, projectId: local.id, lineage: listed },
-        {
-          environmentId: local.environmentId,
-          projectId: local.id,
-          lineage: { ...child, relationshipToParent: "subagent" },
-        },
-        {
-          environmentId: local.environmentId,
-          projectId: local.id,
-          lineage: { ...child, relationshipToParent: "fork", sideChat: true },
-        },
-        { environmentId: remote.environmentId, projectId: remote.id, lineage: listed },
+        thread("parent", local),
+        thread("subagent", local, { ...child, relationshipToParent: "subagent" }),
+        thread("side-chat", local, { ...child, relationshipToParent: "fork", sideChat: true }),
+        thread("remote", remote),
       ],
+      olderSettledBefore: () => "2026-03-01T00:00:00.000Z",
     });
     expect(plan.projectThreads).toHaveLength(3);
     expect(plan.confirmationMessage).toBe(
       'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from T3 Code. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
     );
+    // The delete is bounded to what this confirm showed, so a thread created later is refused.
+    expect(plan.confirmedThreads(local)).toEqual({
+      threadIds: ["parent", "subagent", "side-chat"],
+      olderSettledBefore: "2026-03-01T00:00:00.000Z",
+    });
   });
 });

@@ -17,6 +17,7 @@ import {
   type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
   type PlanId,
+  type ProjectDeleteConfirmedThreads,
   type ProjectId,
   type ProjectIconOverride,
   type ProjectScript,
@@ -94,6 +95,8 @@ export interface UpdateProjectInput extends CommandMetadata {
 export interface DeleteProjectInput extends CommandMetadata {
   readonly projectId: ProjectId;
   readonly force?: boolean;
+  /** The threads the person agreed to delete; the server refuses if the project has others. */
+  readonly confirmedThreads?: ProjectDeleteConfirmedThreads;
 }
 
 export interface CreateThreadInput extends CommandMetadata {
@@ -501,6 +504,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
         readonly commandId: CommandId;
         readonly projectId: ProjectId;
         readonly force?: boolean;
+        readonly confirmedThreads?: ProjectDeleteConfirmedThreads;
       },
 ) {
   return yield* request(WS_METHODS.projectsMutate, mutation);
@@ -561,6 +565,7 @@ export const deleteProject = Effect.fn("EnvironmentCommands.deleteProject")(func
     commandId: yield* allocateCommandId(input),
     projectId: input.projectId,
     ...(input.force === undefined ? {} : { force: input.force }),
+    ...(input.confirmedThreads === undefined ? {} : { confirmedThreads: input.confirmedThreads }),
   });
 });
 

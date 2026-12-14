@@ -1,10 +1,13 @@
 import {
   CommandId,
+  isListedThreadLineage,
+  isOlderSettledThreadShell,
   type OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectId,
   type Project,
   type ProjectCreatePayload,
+  type ProjectDeleteConfirmedThreads,
   type ProjectTrackedFolder,
   type ProjectUpdatePayload,
   type ProjectSnapshot,
@@ -74,8 +77,31 @@ export interface ProjectBootstrapInput extends ProjectCreateInput {}
 export interface ProjectDeleteInput {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
+  /** Deletes every thread the project has when the command runs. */
   readonly force?: boolean;
+  /** Without `force`, deletes the project only while it has no listed, unarchived thread but these. */
+  readonly confirmedThreads?: ProjectDeleteConfirmedThreads;
 }
+
+/**
+ * A thread the confirm did not cover. Archived threads, side chats and subagents go with the
+ * project unseen, and the older settled threads a shell leaves out were counted, not held.
+ */
+const isUnconfirmedThread = (confirmed: ProjectDeleteConfirmedThreads) => {
+  const threadIds = new Set(confirmed.threadIds);
+  // An unreadable cut covers no thread, so the delete is refused rather than widened.
+  const olderSettledBeforeMs =
+    confirmed.olderSettledBefore === undefined
+      ? undefined
+      : Option.getOrUndefined(
+          Option.map(DateTime.make(confirmed.olderSettledBefore), DateTime.toEpochMillis),
+        );
+  return (thread: Parameters<typeof isOlderSettledThreadShell>[0] & { readonly id: ThreadId }) =>
+    !threadIds.has(thread.id) &&
+    isListedThreadLineage(thread.lineage) &&
+    (olderSettledBeforeMs === undefined ||
+      !isOlderSettledThreadShell(thread, olderSettledBeforeMs));
+};
 
 export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundError>()(
   "ProjectNotFoundError",
@@ -881,7 +907,12 @@ export const make = Effect.gen(function* () {
     const projectThreads = [...snapshot.threads, ...snapshot.archivedThreads].sort(
       (a, b) => DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt),
     );
-    if (projectThreads.length > 0 && input.force !== true) {
+    if (
+      projectThreads.length > 0 &&
+      input.force !== true &&
+      (input.confirmedThreads === undefined ||
+        snapshot.threads.some(isUnconfirmedThread(input.confirmedThreads)))
+    ) {
       return yield* new ProjectNotEmptyError({ projectId });
     }
     // Delete children durably before the project so a failed cascade can be retried.

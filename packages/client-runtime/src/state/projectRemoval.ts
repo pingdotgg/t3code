@@ -1,11 +1,16 @@
-import { isListedThreadLineage } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  isListedThreadLineage,
+  type ProjectDeleteConfirmedThreads,
+  type ProjectId,
+} from "@t3tools/contracts";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export function planProjectRemoval<
-  Thread extends Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "lineage">,
+  Thread extends Pick<EnvironmentThreadShell, "id" | "environmentId" | "projectId" | "lineage">,
 >(
   options: {
     readonly members: ReadonlyArray<
@@ -19,6 +24,8 @@ export function planProjectRemoval<
     readonly threads: ReadonlyArray<Thread>;
     /** The members' threads this client does not hold: older settled threads its shell left out. */
     readonly unloadedThreadCount?: number;
+    /** The cut below which an environment's shell left settled threads out, when it did. */
+    readonly olderSettledBefore?: (environmentId: EnvironmentId) => string | null | undefined;
   },
   resolve: M = mFallback,
 ) {
@@ -86,5 +93,28 @@ export function planProjectRemoval<
     resolve(msg("This action cannot be undone.")),
   ].join("\n");
 
-  return { projectThreads, isWholeGroup, targetKind, confirmationMessage };
+  /** What this confirm covers for one member, read now so a later thread is not part of it. */
+  const olderSettledBefore = new Map(
+    members.map(
+      (member) =>
+        [member.environmentId, options.olderSettledBefore?.(member.environmentId)] as const,
+    ),
+  );
+  const confirmedThreads = (member: {
+    readonly environmentId: EnvironmentId;
+    readonly id: ProjectId;
+  }): ProjectDeleteConfirmedThreads => {
+    const before = olderSettledBefore.get(member.environmentId);
+    return {
+      threadIds: projectThreads
+        .filter(
+          (thread) =>
+            thread.environmentId === member.environmentId && thread.projectId === member.id,
+        )
+        .map((thread) => thread.id),
+      ...(before == null ? {} : { olderSettledBefore: before }),
+    };
+  };
+
+  return { projectThreads, isWholeGroup, targetKind, confirmationMessage, confirmedThreads };
 }
