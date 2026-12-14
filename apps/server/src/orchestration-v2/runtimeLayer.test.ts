@@ -3425,6 +3425,20 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           .pipe(Effect.flip),
         Orchestrator.OrchestratorDispatchError,
       );
+      // A rule edit read before an icon change is refused, so it never writes the old icon back.
+      assert.instanceOf(
+        yield* orchestrator
+          .dispatch({
+            type: "thread.group.set",
+            commandId: CommandId.make("lifecycle-rule-stale-icon"),
+            threadId: archivedMemberId,
+            group: { ...group, icon: { kind: "emoji", emoji: "🧪" } },
+            expectedGroup: { ...group, icon: { kind: "emoji", emoji: "🧪" } },
+            rule: ruled.rule,
+          })
+          .pipe(Effect.flip),
+        Orchestrator.OrchestratorDispatchError,
+      );
       // An older client's rename sends no rule, and the group keeps it.
       const renamed = { ...group, name: "Remote handoff" };
       yield* orchestrator.dispatch({
