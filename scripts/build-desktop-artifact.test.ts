@@ -46,6 +46,7 @@ import {
   WSL_RUNTIME_ARCHIVE_NAME,
   wslRuntimeArchiveStem,
 } from "./build-desktop-artifact.ts";
+import { SAFARI_EXTENSION_BUNDLE, withSafariExtension } from "./sign-macos.ts";
 import {
   ReleasePackageManifestError,
   releasePackageFiles,
@@ -197,6 +198,14 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
   yield* Effect.promise(() =>
     createPackageWithOptions(sourceDir, path.join(resourcesDir, "app.asar"), {}),
   );
+  const extensionPlist = path.join(
+    resourcesDir,
+    "../PlugIns",
+    SAFARI_EXTENSION_BUNDLE,
+    "Contents/Info.plist",
+  );
+  yield* fs.makeDirectory(path.dirname(extensionPlist), { recursive: true });
+  yield* fs.writeFileString(extensionPlist, "<plist/>");
   return { stageDistDir } as const;
 });
 
@@ -1000,6 +1009,63 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       /<key>com\.apple\.developer\.web-browser\.public-key-credential<\/key>\s*<true\/>/u,
     );
   });
+
+  it.effect(
+    "places the Safari extension in the Mac app and signs it with its own entitlements",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const extraFiles = (platform: "mac" | "linux" | "win") =>
+            createBuildConfig(platform, "dir", "1.2.3", false, false, undefined, undefined).pipe(
+              Effect.map((config) => config.extraFiles),
+            );
+          assert.deepStrictEqual(yield* extraFiles("mac"), [
+            { from: "apps/desktop/prod-resources/safari-extension", to: "PlugIns" },
+          ]);
+          assert.isUndefined(yield* extraFiles("linux"));
+          assert.isUndefined(yield* extraFiles("win"));
+
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const app = path.join(
+            yield* fs.makeTempDirectoryScoped({ prefix: "t3-sign-macos-" }),
+            "T3 Code.app",
+          );
+          const extension = path.join(app, "Contents/PlugIns", SAFARI_EXTENSION_BUNDLE);
+          const executable = path.join(extension, "Contents/MacOS/T3SafariExtension");
+          yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+          // electron-builder's own rule, which skips every plug-in.
+          const options = withSafariExtension(
+            {
+              app,
+              ignore: (file) => file.startsWith("/Contents/PlugIns", app.length),
+              optionsForFile: () => ({ entitlements: "app.plist", hardenedRuntime: true }),
+            },
+            "extension.plist",
+          );
+          const ignored = options.ignore as (file: string) => boolean;
+          const entitlements = (file: string) =>
+            options.optionsForFile?.(file, { platform: "darwin" }).entitlements;
+
+          assert.deepStrictEqual(options.binaries, [extension]);
+          for (const file of [extension, executable]) {
+            assert.isFalse(ignored(file), file);
+            assert.equal(entitlements(file), "extension.plist");
+          }
+          assert.isTrue(ignored(path.join(extension, "Contents/Resources/icons/16.png")));
+          assert.isTrue(ignored(path.join(app, "Contents/PlugIns/Other.plugin")));
+          const main = path.join(app, "Contents/MacOS/T3 Code");
+          assert.isFalse(ignored(main));
+          assert.equal(entitlements(main), "app.plist");
+        }),
+      ).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+          ),
+        ),
+      ),
+  );
 
   it.effect("signs Windows builds with signtool on Windows and the jsign hook elsewhere", () =>
     Effect.gen(function* () {

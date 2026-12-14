@@ -15,7 +15,8 @@ Then load it:
 
 - **Chromium**: open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and pick the folder. After an update, press the extension's reload button.
 - **Firefox**: open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and pick `manifest.json` in the folder. Firefox forgets a temporary add-on when it quits, so load it again after a restart.
-- **Safari**: Safari runs an extension only from inside an app, which Xcode builds. Run `xcrun safari-web-extension-converter <folder> --macos-only --app-name "T3 Code for Safari"`, run the Xcode project it opens, allow unsigned extensions in Safari's **Develop** menu, and turn the extension on in **Settings → Extensions**.
+- **Safari**: the T3 Code desktop app for Mac carries the extension. Open Safari's **Settings → Extensions** and turn on **T3 Code**. If it is not listed, quit and reopen T3 Code once.
+  - On a Mac without the desktop app, Safari runs the extension only from inside an app, which Xcode builds. Run `xcrun safari-web-extension-converter <folder> --macos-only --app-name "T3 Code for Safari"`, run the Xcode project it opens, allow unsigned extensions in Safari's **Develop** menu, and turn the extension on in **Settings → Extensions**.
 
 ## Pair it with an environment
 

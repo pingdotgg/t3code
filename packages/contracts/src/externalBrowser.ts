@@ -154,6 +154,11 @@ export const ExternalBrowserInstallResult = Schema.Struct({
   target: ExternalBrowserTarget,
   /** The unpacked extension on the environment's machine, for the browser to load. */
   directory: TrimmedNonEmptyString,
+  /**
+   * Safari only: the T3 Code app on that machine carries the extension, so Safari lists it in
+   * Settings > Extensions and `directory` is the app extension inside the app.
+   */
+  inApp: Schema.optionalKey(Schema.Boolean),
 });
 export type ExternalBrowserInstallResult = typeof ExternalBrowserInstallResult.Type;
 

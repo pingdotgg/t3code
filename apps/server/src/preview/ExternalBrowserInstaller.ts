@@ -113,9 +113,23 @@ const make = Effect.gen(function* () {
     return yield* new ExternalBrowserInstallError({ target, reason: "notBundled" });
   });
 
+  // The macOS desktop app carries the Safari build as a signed app extension, which Safari
+  // lists on its own (see scripts/build-desktop-artifact.ts).
+  const macApp = /^(.+\.app)\/Contents\/Resources\/app\.asar\//.exec(import.meta.dirname)?.[1];
+  const safariAppExtension =
+    macApp === undefined
+      ? undefined
+      : path.join(macApp, "Contents/PlugIns/T3SafariExtension.appex");
+
   const install: ExternalBrowserInstaller["Service"]["install"] = Effect.fn(
     "ExternalBrowserInstaller.install",
   )(function* (target) {
+    if (target === "safari" && safariAppExtension !== undefined) {
+      const inApp = yield* fileSystem
+        .exists(path.join(safariAppExtension, "Contents/Info.plist"))
+        .pipe(Effect.orElseSucceed(() => false));
+      if (inApp) return { target, directory: safariAppExtension, inApp };
+    }
     const { directory: source } = yield* locate(target);
     const directory = path.join(config.baseDir, "browser-extension", target);
     // Copied over the last install, so a browser that loaded this folder only needs a reload.

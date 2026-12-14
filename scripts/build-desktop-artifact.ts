@@ -44,6 +44,7 @@ import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
+import { SAFARI_EXTENSION_BUNDLE } from "./sign-macos.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1014,6 +1015,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
+  "!apps/desktop/prod-resources/safari-extension",
+  "!apps/desktop/prod-resources/safari-extension/**/*",
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
@@ -1147,6 +1150,10 @@ export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
 ] as const;
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
+] as const;
+// Mac extraFiles land in Contents/, so the extension reaches Contents/PlugIns before signing.
+export const MAC_SAFARI_EXTENSION_EXTRA_FILES = [
+  { from: "apps/desktop/prod-resources/safari-extension", to: "PlugIns" },
 ] as const;
 
 export interface MacPasskeySigningConfiguration {
@@ -2588,6 +2595,37 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
   );
 });
 
+export const stageSafariExtension = Effect.fn("stageSafariExtension")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly version: string;
+  readonly verbose: boolean;
+}) {
+  if (input.platform !== "mac") return;
+  const path = yield* Path.Path;
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
+        path.join(input.repoRoot, "apps/desktop/scripts/build-safari-extension.mjs"),
+        "--arch",
+        input.arch,
+        "--version",
+        input.version,
+        // The server's copy, which the packaged server hands out for every other browser too.
+        "--extension",
+        path.join(input.repoRoot, "apps/server/dist/browser-extension/safari"),
+        "--output",
+        path.join(input.stageResourcesDir, "safari-extension", SAFARI_EXTENSION_BUNDLE),
+      ],
+      { cwd: input.repoRoot },
+    ),
+    { label: "build macOS Safari extension", verbose: input.verbose },
+  );
+});
+
 const generateMacIconSet = Effect.fn("build-desktop-artifact.generateMacIconSet")(function* (
   sourcePng: string,
   targetIcns: string,
@@ -2952,6 +2990,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
+    ...(platform === "mac" ? { extraFiles: [...MAC_SAFARI_EXTENSION_EXTRA_FILES] } : {}),
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
@@ -3710,14 +3749,15 @@ export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMac
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const asarPaths: string[] = [];
+    const appPaths: string[] = [];
     for (const entry of yield* fs.readDirectory(input.stageDistDir)) {
       if (!entry.startsWith("mac")) continue;
       const outputDir = path.join(input.stageDistDir, entry);
       const apps = yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []));
       for (const app of apps) {
-        if (app.endsWith(".app")) {
-          asarPaths.push(path.join(outputDir, app, "Contents/Resources/app.asar"));
-        }
+        if (!app.endsWith(".app")) continue;
+        appPaths.push(path.join(outputDir, app));
+        asarPaths.push(path.join(outputDir, app, "Contents/Resources/app.asar"));
       }
     }
     if (asarPaths.length === 0) {
@@ -3726,11 +3766,32 @@ export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMac
     for (const asarPath of asarPaths) {
       yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
     }
+    // Settings tells Safari users to turn the extension on, so an app without it is broken.
+    for (const appPath of appPaths) {
+      const plist = path.join(
+        appPath,
+        "Contents/PlugIns",
+        SAFARI_EXTENSION_BUNDLE,
+        "Contents/Info.plist",
+      );
+      if (!(yield* fs.exists(plist))) {
+        return yield* new MacSafariExtensionMissingError({ appPath });
+      }
+    }
     yield* Effect.log(
       `[desktop-artifact] Validated macOS payload (${String(asarPaths.length)} app bundle(s)).`,
     );
   },
 );
+
+export class MacSafariExtensionMissingError extends Schema.TaggedError<MacSafariExtensionMissingError>()(
+  "MacSafariExtensionMissingError",
+  { appPath: Schema.String },
+) {
+  override get message(): string {
+    return `Expected the Safari extension at ${this.appPath}/Contents/PlugIns/${SAFARI_EXTENSION_BUNDLE}.`;
+  }
+}
 
 export class LinuxPackagedAppMissingError extends Schema.TaggedError<LinuxPackagedAppMissingError>()(
   "LinuxPackagedAppMissingError",
@@ -4100,6 +4161,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     stageResourcesDir,
     platform: options.platform,
     arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageSafariExtension({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    version: appVersion,
     verbose: options.verbose,
   });
 

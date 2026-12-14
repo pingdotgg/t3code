@@ -23346,5 +23346,6 @@
   "1a314090313cde5b": "This browser runs on another machine. Copy a pairing link and paste it in the extension's popup there.",
   "210fb15851e41271": "Disconnect",
   "1e951d5a6faa6e31": "Done",
-  "1aeab1d5a9d82800": "No environment matches."
+  "1aeab1d5a9d82800": "No environment matches.",
+  "263994226044747d": "Open Safari > Settings > Extensions and turn on T3 Code. If it is not listed, quit and reopen T3 Code once."
 }

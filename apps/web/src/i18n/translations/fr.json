@@ -23758,5 +23758,6 @@
   "1a314090313cde5b": "Ce navigateur s'exécute sur une autre machine. Copiez un lien d'appairage et collez-le là-bas dans la fenêtre de l'extension.",
   "210fb15851e41271": "Déconnecter",
   "1e951d5a6faa6e31": "Terminé",
-  "1aeab1d5a9d82800": "Aucun environnement ne correspond."
+  "1aeab1d5a9d82800": "Aucun environnement ne correspond.",
+  "263994226044747d": "Ouvrez Safari > Réglages > Extensions et activez T3 Code. S'il n'apparaît pas, quittez T3 Code puis rouvrez-le une fois."
 }

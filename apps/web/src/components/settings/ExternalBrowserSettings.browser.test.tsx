@@ -38,6 +38,29 @@ describe("ExternalBrowserInstallMenuView", () => {
     expect(onInstall).not.toHaveBeenCalled();
   });
 
+  it("sends Safari to its settings when the Mac app carries the extension", async () => {
+    await using screen = await render(
+      <ExternalBrowserInstallMenuView
+        local
+        httpBaseUrl="http://127.0.0.1:3773"
+        canInstall
+        onInstall={async () => ({
+          status: "installed",
+          directory: "/Applications/T3 Code.app/Contents/PlugIns/T3SafariExtension.appex",
+          inApp: true,
+        })}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Install extension" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Safari" }));
+
+    await expect
+      .element(screen.getByText(/^Open Safari > Settings > Extensions and turn on T3 Code\./))
+      .toBeVisible();
+    expect(screen.getByRole("button", { name: "Copy command" }).query()).toBeNull();
+  });
+
   it("offers no command to pipe into a shell over an unencrypted connection", async () => {
     await using screen = await render(
       <ExternalBrowserInstallMenuView
