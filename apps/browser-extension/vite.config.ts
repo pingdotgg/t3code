@@ -56,8 +56,9 @@ const manifest = (target: Target) => ({
     target === "firefox"
       ? { scripts: ["background.js"], type: "module" }
       : target === "safari"
-        ? // Safari runs no module service worker, so it gets one classic script.
-          { service_worker: "background.js" }
+        ? // Safari lists a service worker but never ran ours, so it gets a background page, as
+          // Apple's own template does, with one classic script.
+          { scripts: ["background.js"], persistent: false }
         : { service_worker: "background.js", type: "module" },
   ...(target === "firefox"
     ? {

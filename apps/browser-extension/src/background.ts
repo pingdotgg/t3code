@@ -70,6 +70,9 @@ const wake = () => undefined;
 api.runtime.onStartup.addListener(wake);
 api.runtime.onInstalled.addListener(wake);
 api.alarms?.onAlarm.addListener(wake);
+// A tab that finished loading may be a pairing page; started for it, the worker's startup scan
+// finds the page. Safari stops an idle worker and wakes it only for listeners added here.
+api.tabs.onUpdated.addListener(wake);
 
 const Main = RpcServer.layer(PopupRpcs).pipe(
   Layer.provide(RpcServer.layerProtocolSocketServer),
