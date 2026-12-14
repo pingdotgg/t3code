@@ -60,3 +60,10 @@ using retained terminal sessions or captured PIDs.
 When sharing is requested, start with `vp run dev --share` and give the user
 a fresh complete pairing URL that you have not consumed. Keep other credentials
 out of screenshots, commits, and replies.
+
+## The installed app
+
+To update, restart or replace the app the user runs every day, or to build a
+desktop app from a branch, read
+[references/installed-app.md](references/installed-app.md) first. Restarting
+that app ends your own session.
