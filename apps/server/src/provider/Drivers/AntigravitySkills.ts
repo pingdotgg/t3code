@@ -7,6 +7,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { parse as parseYamlDocument } from "yaml";
 
+import { quoteColonPlainScalars } from "./skillFrontmatter.ts";
+
 /** Match Python os.path.expanduser: USERPROFILE, then HOMEDRIVE+HOMEPATH on Windows; HOME elsewhere. */
 export function resolveAntigravityUserHome(
   platform: NodeJS.Platform,
@@ -33,6 +35,9 @@ export function antigravityUserSkillDirectories(
     path.join(geminiHome, "antigravity-cli", "skills"),
   ];
 }
+
+/** Scope of the skills agy bundles. agy activates only some of them, and lists those as commands. */
+export const ANTIGRAVITY_BUILTIN_SKILL_SCOPE = "system";
 
 const MAX_SKILL_BYTES = 1_000_000;
 const MAX_SCAN_BYTES = 8_000_000;
@@ -136,14 +141,19 @@ function parseSkillFrontmatter(contents: string, fileName: string) {
   if (start === -1) return undefined;
   const end = contents.indexOf("---", start + 3);
   if (end === -1) return undefined;
+  const yaml = contents.slice(start + 3, end).trim();
+  // Antigravity reads plain scalar names and descriptions as text.
+  const parse = (source: string) =>
+    parseYamlDocument(source, { schema: "failsafe", customTags: ["null"] }) ?? {};
   try {
-    const frontmatter = decodeSkillFrontmatter(
-      // Antigravity reads plain scalar names and descriptions as text.
-      parseYamlDocument(contents.slice(start + 3, end).trim(), {
-        schema: "failsafe",
-        customTags: ["null"],
-      }) ?? {},
-    );
+    let document: unknown;
+    try {
+      document = parse(yaml);
+    } catch {
+      // agy loads plain scalars containing ': ', which YAML rejects.
+      document = parse(quoteColonPlainScalars(yaml));
+    }
+    const frontmatter = decodeSkillFrontmatter(document);
     const name = frontmatter.name || fileName.slice(0, -3);
     const description = frontmatter.description?.trim();
     // Native names are not trimmed. Do not rename one to fit the picker contract.
@@ -526,5 +536,12 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       }
     }
   }
+  // agy unpacks its bundled skills into GEMINI_HOME. Scanned last so a user's skill of the same name
+  // wins, and optional: one it cannot read, or a budget already spent, keeps the skills found so far.
+  yield* scanDirectory(
+    path.join(input.profileDirectory, "antigravity-acp", "builtin", "skills"),
+    ANTIGRAVITY_BUILTIN_SKILL_SCOPE,
+    "directory",
+  ).pipe(Effect.catchTags({ AntigravitySkillsProbeError: () => Effect.void }));
   return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
 });

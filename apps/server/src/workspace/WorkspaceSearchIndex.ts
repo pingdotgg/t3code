@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - readdir with file types avoids an lstat per child
+// oxlint-disable effecttsgo/node-builtin-import -- readdir with file types avoids an lstat per child
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
@@ -285,6 +285,38 @@ function codePointBefore(line: string, index: number): string | undefined {
   return codePointAt(line, previousIndex);
 }
 
+// fff's grep filter grammar. A glob needs a wildcard plus a `/` or a lettered `{a,b}`, so
+// `api/users` is text but `(?i)api/users` is a glob. A word that starts with `\` is always text.
+function isGrepGlob(word: string): boolean {
+  const braces = /\{(.*)\}/s.exec(word)?.[1] ?? "";
+  return (
+    /[*?[{]/.test(word) && (word.includes("/") || (braces.includes(",") && /[A-Za-z]/.test(braces)))
+  );
+}
+
+function isGrepFilterWord(word: string): boolean {
+  if (word.startsWith("\\")) return false;
+  if (word.startsWith("*")) return /^\*\.[^*?[{]+$/.test(word) || isGrepGlob(word);
+  if (word.startsWith("!")) {
+    const inner = word.slice(1);
+    return (
+      isGrepFilterWord(inner) || (Buffer.byteLength(inner) >= 3 && /[\p{L}\p{N}]/u.test(inner))
+    );
+  }
+  if (word.startsWith("/")) return /[^/]/.test(word);
+  return word.endsWith("/") || word.startsWith("type:") || isGrepGlob(word);
+}
+
+function buildCaseInsensitiveRegexQuery(query: string): string {
+  const words = [...query.matchAll(/\S+/g)];
+  // fff greps a lone `src/` or `/src` folder word as text.
+  const lonePath = words.length === 1 && /^\/.*[^/]|^[^*!].*\/$/s.test(words[0]![0]);
+  const searchWord = lonePath ? words[0] : words.find(([word]) => !isGrepFilterWord(word));
+  if (!searchWord) return query;
+  const flag = isGrepFilterWord(`(?i)${searchWord[0]}`) ? String.raw`\x00{0}(?i)` : "(?i)";
+  return `${query.slice(0, searchWord.index)}${flag}${query.slice(searchWord.index)}`;
+}
+
 function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">): {
   readonly searchQuery: string;
   readonly regexMode: boolean;
@@ -292,26 +324,44 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
   if (input.caseSensitive) {
     return { searchQuery: input.query, regexMode: input.useRegex };
   }
-  if (input.useRegex) return { searchQuery: `(?i)${input.query}`, regexMode: true };
-  return hasNonAsciiCapital(input.query) && !/(?:^|\s)!|[*?{]/.test(input.query)
-    ? { searchQuery: foldAsciiAndCapitals(input.query), regexMode: true }
+  if (input.useRegex) {
+    return { searchQuery: buildCaseInsensitiveRegexQuery(input.query), regexMode: true };
+  }
+  return foldsCase(input.query)
+    ? { searchQuery: foldCaseForLiteralSearch(input.query), regexMode: true }
     : { searchQuery: input.query.toLowerCase(), regexMode: false };
 }
 
-// fff folds ASCII letters only, so a lowered `Ü` or `О` would miss the very text that was typed.
-// Queries with filter words (`*.ts`, `!dist`) stay plain, as fff reads those itself.
-const hasNonAsciiCapital = (query: string) =>
-  Array.from(query).some((letter) => letter > "\x7f" && letter.toLowerCase() !== letter);
+// fff's plain search only folds ASCII, so accented letters need an explicit pattern.
+// Queries with filter words (`*.ts`, `!dist`) stay plain, as fff reads those itself. A query that
+// lowercasing cannot break also leaves `src/` and `type:` words to fff; a slash inside one word is text.
+function foldsCase(query: string): boolean {
+  if (/(?:^|\s)!|[*?{]/.test(query)) return false;
+  const letters = Array.from(query).filter((letter) => letter > "\x7f");
+  if (letters.some((letter) => letter.toLowerCase() !== letter)) return true;
+  return (
+    letters.some((letter) => caseForms(letter).length > 1) &&
+    !/(?:^|\s)type:|\/$|\/.*\s|\s.*\//.test(query)
+  );
+}
 
-// ASCII letters fold as in plain search; any other capital finds itself or its lowercase form.
-// `Σ` also finds the final `ς`, which lowering the whole query used to produce at a word's end.
-function foldAsciiAndCapitals(query: string): string {
+function caseForms(letter: string): ReadonlyArray<string> {
+  const lower = letter.toLowerCase();
+  const upper = letter.toUpperCase();
+  if (upper === "Σ") return ["Σ", "σ", "ς"];
+  if (lower === "ß") return ["ß", "ẞ"];
+  const forms = [letter];
+  if (lower !== letter) forms.push(lower);
+  // Don't turn a literal letter into a different word (for example, ß into SS).
+  if (upper !== letter && upper !== lower && upper.toLowerCase() === lower) forms.push(upper);
+  return forms;
+}
+
+function foldCaseForLiteralSearch(query: string): string {
   return Array.from(query, (letter) => {
     if (/[a-z]/i.test(letter)) return `[${letter.toLowerCase()}${letter.toUpperCase()}]`;
-    const lower = letter.toLowerCase();
-    if (lower === letter) return escapeRegExp(letter);
-    const forms = letter === "Σ" ? [letter, lower, "ς"] : [letter, lower];
-    return `(?:${forms.map(escapeRegExp).join("|")})`;
+    const forms = caseForms(letter);
+    return forms.length === 1 ? escapeRegExp(letter) : `(?:${forms.map(escapeRegExp).join("|")})`;
   }).join("");
 }
 
@@ -323,7 +373,7 @@ const REGEX_WORD_BRANCH = /^(?:[\p{Letter}\p{Mark}\p{Number}_]\+?)+$/u;
 function simplifyWholeWordRegex(query: string): string | undefined {
   const branches = query.split("|").filter((branch) => !REGEX_ASSERTIONS_ONLY.test(branch));
   if (branches.length > 1 && branches.every((branch) => BARE_WORD.test(branch))) {
-    // fff picks the first alternative before the whole-word filter can reject a prefix.
+    // git grep and fff pick the first alternative before the whole-word check rejects a prefix.
     return branches.sort((left, right) => right.length - left.length).join("|");
   }
   return branches.every((branch) => REGEX_WORD_BRANCH.test(branch))
@@ -392,11 +442,11 @@ function buildWholeWordPrefilter(
     };
   }
   if (!BARE_WORD.test(input.query)) return undefined;
-  const { searchQuery } = buildContentSearchQuery(input);
+  const { searchQuery, regexMode } = buildContentSearchQuery(input);
   // As plain search does: fff folds ASCII letters only, and not at all while an uppercase
   // character is left in the lowercased query.
   const word =
-    input.caseSensitive || hasNonAsciiCapital(input.query) || /\p{Uppercase}/u.test(searchQuery)
+    input.caseSensitive || regexMode || /\p{Uppercase}/u.test(searchQuery)
       ? searchQuery
       : searchQuery.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
   const pattern = `${WORD_START}${word}${WORD_END}`;
@@ -716,6 +766,11 @@ function decideByIgnoreFiles(
 const GLOB_WORD = /[*?]|\{[^}]*,/;
 const EXTENSION_GLOB = /^\*\.([^*?{}/]+)$/;
 
+// fff matches plain words smart-case but globs case-sensitively, so only plain words fold.
+function lowercasePlainWords(query: string): string {
+  return query.replace(/\S+/g, (word) => (GLOB_WORD.test(word) ? word : word.toLowerCase()));
+}
+
 /**
  * Reads filter words out of a query the way fff does: bare `*.ext` words are case-insensitive
  * extensions ORed together, other globs must each match the whole path, and a leading `!`
@@ -984,10 +1039,11 @@ function isIgnoredPath(
   relativePath: string,
   hostIsWindows: boolean,
 ): boolean {
+  const posixPath = trimDirectorySeparator(toPosixPath(relativePath, hostIsWindows));
+  // fff skips `.git` folders but indexes the `.git` file of a linked worktree or submodule.
+  if (posixPath.split("/").includes(".git")) return true;
   if (ignoredPaths.size === 0) return false;
-  let candidate: string | undefined = trimDirectorySeparator(
-    toPosixPath(relativePath, hostIsWindows),
-  );
+  let candidate: string | undefined = posixPath;
   while (candidate) {
     if (ignoredPaths.has(candidate)) return true;
     candidate = parentPathOf(candidate);
@@ -1343,6 +1399,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const searchContentsWithGit = Effect.fn("WorkspaceSearchIndex.searchContentsWithGit")(function* (
     input: Omit<ProjectSearchContentsInput, "cwd">,
   ): Effect.fn.Return<Option.Option<ProjectSearchContentsResult>> {
+    // Git would search a filter word (`src/ foo`, `foo *.ts`) as text, so filtered queries wait for
+    // fff. A lone word is never a filter to fff.
+    const words = input.query.trim().split(/\s+/);
+    if (words.length > 1 && words.some(isGrepFilterWord)) return Option.none();
     // Sized once per search: the regex runs below read the same files.
     const passes = yield* sharedGitGrepPasses;
     if (Option.isNone(passes)) return Option.none();
@@ -1731,10 +1791,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     while (true) {
       const fetchSize = size;
       const result = yield* runSearch(query, fetchSize, operation, () => execute(fetchSize));
-      if (ignoredPaths.size === 0) return result;
       const items = result.items.filter(
         (item) => !isIgnoredPath(ignoredPaths, pathOf(item), hostIsWindows),
       );
+      if (ignoredPaths.size === 0 && items.length === result.items.length) return result;
       if (
         items.length >= pageSize ||
         result.items.length >= result.totalMatched ||
@@ -1907,11 +1967,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     // fff parses any word containing "[" or "{" as a glob and has no escape for them; fuzzy
     // matching is subsequence-based, so dropping them still matches "[id]" and "a{b}" paths.
     // "{" is dropped only when the query finds nothing as a glob, so "*.{ts,tsx}" keeps working.
-    const query = rawQuery.replaceAll("[", "");
+    const query = lowercasePlainWords(rawQuery.replaceAll("[", ""));
     const incompleteBeforeQuery = yield* hasIncompleteInitialScan();
     let mapped = yield* searchNames(query, limit, kind, imageOnly);
     if (mapped.entries.length === 0 && query.includes("{")) {
-      mapped = yield* searchNames(query.replaceAll("{", ""), limit, kind, imageOnly);
+      const fuzzyQuery = lowercasePlainWords(query.replaceAll("{", ""));
+      mapped = yield* searchNames(fuzzyQuery, limit, kind, imageOnly);
     }
     return { ...mapped, truncated: incompleteBeforeQuery || mapped.truncated };
   });
@@ -1922,11 +1983,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const wordRegex =
       input.wholeWord && input.useRegex ? simplifyWholeWordRegex(input.query) : undefined;
     if (wordRegex === "") return { matches: [], truncated: false };
+    const searchInput = wordRegex === undefined ? input : { ...input, query: wordRegex };
     // Path reads subscribe through the symlink scan; content reads never reach it.
     yield* ensureWatching();
     yield* reloadIgnoredPaths(true);
     if (!(yield* isContentIndexReady())) {
-      const gitResult = yield* searchContentsWithGit(input);
+      const gitResult = yield* searchContentsWithGit(searchInput);
       if (Option.isSome(gitResult)) return gitResult.value;
       yield* waitForIndexReady(
         cwd,
@@ -1946,7 +2008,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const wholeWordPrefilter = buildWholeWordPrefilter(input);
     let { searchQuery, regexMode } = wholeWordPrefilter
       ? { searchQuery: wholeWordPrefilter.pattern, regexMode: true }
-      : buildContentSearchQuery(wordRegex === undefined ? input : { ...input, query: wordRegex });
+      : buildContentSearchQuery(searchInput);
     const deadline = performance.now() + CONTENT_SEARCH_TIME_BUDGET_MS;
     // Wrapping makes some invalid regexes valid (`a)|(b`), so fff compiles the regex as typed first.
     // It reports an invalid one whenever it returns lines for it.

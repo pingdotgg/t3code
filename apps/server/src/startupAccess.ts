@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The private-network gate guards the node:http server.
+// oxlint-disable effecttsgo/node-builtin-import -- The private-network gate guards the node:http server.
 import type * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -13,12 +13,14 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { QrCode } from "@t3tools/shared/qrCode";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 
 export interface HeadlessServeAccessInfo {
   readonly connectionString: string;
@@ -260,7 +262,8 @@ const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string 
     `Token: ${accessInfo.token}`,
     `Pairing URL: ${accessInfo.pairingUrl}`,
     `App link: ${buildPairingAppLink(accessInfo.pairingUrl)}`,
-    ...(isLoopbackHost(new URL(accessInfo.connectionString).hostname)
+    ...(accessInfo.connectionString.startsWith("https://") ||
+    isLoopbackHost(new URL(accessInfo.connectionString).hostname)
       ? []
       : [
           "",
@@ -283,9 +286,43 @@ const resolveServeConnectionString = Effect.gen(function* () {
   );
 });
 
-const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(function* () {
+// Tailscale's first HTTPS request may take seconds to provision a certificate.
+const TAILSCALE_SERVE_ENDPOINT_ATTEMPTS = 5;
+const TAILSCALE_SERVE_ENDPOINT_RETRY_DELAY = Duration.seconds(1);
+
+/**
+ * The Tailscale Serve HTTPS origin once Serve setup has ended and the address answers as this
+ * server. Setup runs beside startup, so reading the address before it ends finds nothing.
+ */
+const resolveTailscaleServeConnectionString = Effect.fn("resolveTailscaleServeConnectionString")(
+  function* (awaitPublished: Effect.Effect<boolean>) {
+    const serverConfig = yield* ServerConfig.ServerConfig;
+    if (!serverConfig.tailscaleServeEnabled || !(yield* awaitPublished)) {
+      return undefined;
+    }
+    const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
+    for (let attempt = 0; attempt < TAILSCALE_SERVE_ENDPOINT_ATTEMPTS; attempt += 1) {
+      if (attempt > 0) {
+        yield* Effect.sleep(TAILSCALE_SERVE_ENDPOINT_RETRY_DELAY);
+      }
+      const served = (yield* directEndpoints.resolve()).find(
+        (endpoint) => endpoint.kind === "tailnet" && endpoint.httpBaseUrl.startsWith("https://"),
+      );
+      if (served) {
+        return new URL(served.httpBaseUrl).origin;
+      }
+    }
+    return undefined;
+  },
+);
+
+const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(function* (
+  awaitTailscaleServePublished: Effect.Effect<boolean>,
+) {
   const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-  const connectionString = yield* resolveServeConnectionString;
+  const connectionString =
+    (yield* resolveTailscaleServeConnectionString(awaitTailscaleServePublished)) ??
+    (yield* resolveServeConnectionString);
   const issued = yield* serverAuth.issueStartupPairingCredential();
 
   return {
@@ -301,9 +338,15 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
  */
 export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (options: {
   readonly serviceManaged: boolean;
+  /** Ends with whether Tailscale Serve setup published this server. */
+  readonly awaitTailscaleServePublished?: Effect.Effect<boolean>;
 }) {
   if (!options.serviceManaged) {
-    return formatHeadlessServeOutput(yield* issueHeadlessServeAccessInfo());
+    return formatHeadlessServeOutput(
+      yield* issueHeadlessServeAccessInfo(
+        options.awaitTailscaleServePublished ?? Effect.succeed(true),
+      ),
+    );
   }
   return [
     "T3 Code server is ready.",

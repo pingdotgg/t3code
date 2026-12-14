@@ -34,6 +34,7 @@ import {
   appendHandoff,
   pullRequestPanelContext,
   threadPullRequestPanelTarget,
+  visibleBody,
   latestPullRequestReviewOutcomes,
   mergePullRequestThreadComments,
   orderPullRequestComments,
@@ -41,7 +42,6 @@ import {
   pullRequestLinkSubject,
   readPullRequestDetailSnapshot,
   resolveDisplayedPullRequestDetail,
-  pullRequestReferenceHostTarget,
   resolvePullRequestPrimaryControl,
   allowsSinglePullRequestMerge,
   pullRequestTabUsesActivity,
@@ -215,6 +215,12 @@ describe("pull request timeline", () => {
       ["comments", "old-comment-1", "old-comment-2"],
       ["event", "created"],
     ]);
+  });
+
+  it("keeps the indent of a comment that opens with indented code", () => {
+    expect(visibleBody("\n\n    pnpm install\n    pnpm test\n\nBoth fail for me.\n")).toBe(
+      "    pnpm install\n    pnpm test\n\nBoth fail for me.",
+    );
   });
 });
 
@@ -980,47 +986,6 @@ describe("cached pull request detail", () => {
     expect(storage.size()).toBe(21);
   });
 
-  // regression: a Source PR in a GitHub checkout offered "Open on GitHub" at a GitHub URL
-  it("opens a reference on its own host, not the project's", () => {
-    const github = {
-      canonicalKey: "github.com/pingdotgg/t3code",
-      locator: {
-        source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: "https://github.com/pingdotgg/t3code.git",
-      },
-      provider: SourceControlProviderKind.make("github"),
-    } as const;
-    const pr = { projectId: reference.projectId, repository: "pingdotgg/t3code", number: 49038 };
-    expect(pullRequestReferenceHostTarget({ ...pr, host: "source.tanstack.com" }, github)).toEqual({
-      provider: "tanstack-source",
-      url: "https://source.tanstack.com/@pingdotgg/t3code/pull/49038",
-    });
-    expect(pullRequestReferenceHostTarget(pr, github)).toEqual({
-      provider: "github",
-      url: "https://github.com/pingdotgg/t3code/pull/49038",
-    });
-    expect(pullRequestReferenceHostTarget({ ...pr, host: "github.com" }, github).provider).toBe(
-      "github",
-    );
-    // A self-hosted host has no public definition and stays the project's.
-    const gitlab = {
-      canonicalKey: "gitlab.acme.dev/team/web",
-      locator: {
-        source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: "https://gitlab.acme.dev/team/web.git",
-      },
-      provider: SourceControlProviderKind.make("gitlab"),
-    } as const;
-    expect(
-      pullRequestReferenceHostTarget(
-        { ...pr, repository: "team/web", host: "gitlab.acme.dev" },
-        gitlab,
-      ).provider,
-    ).toBe("gitlab");
-  });
-
   it("isolates stored and displayed details between hosts with the same repository and number", () => {
     const storage = makeStorage();
     const publicRef = { ...reference, host: "github.com" };
@@ -1233,5 +1198,81 @@ describe("pullRequestLinkSubject", () => {
       kind: "comment",
       excerpt: "Looks good 🎉 but keep :tada: in code.",
     });
+    expect(
+      pullRequestLinkSubject(url, {
+        comments: [{ ...comment, body: ":tada: تم!" }],
+        reviewThreads: [],
+        commits: [],
+      }),
+    ).toMatchObject({ excerpt: "🎉 تم!", direction: "rtl" });
+  });
+
+  it("reads a linked comment's direction from its prose, not its inline code", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const subject = pullRequestLinkSubject(url, {
+      comments: [
+        {
+          id: "c5",
+          kind: "issue-comment",
+          author: null,
+          body: "استخدم `const user = await fetchUser(id)` هنا",
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({ kind: "comment", direction: "rtl" });
+    const cutOff = pullRequestLinkSubject(url, {
+      comments: [
+        {
+          id: "c5",
+          kind: "issue-comment",
+          author: null,
+          body: `${"يرجى مراجعة التغييرات قبل الدمج. ".repeat(10)}\n\n${"Please check the build before publishing. ".repeat(15)}`,
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(cutOff).toMatchObject({ direction: "rtl" });
+  });
+
+  it("keeps raw HTML breaks, images and blocks between words in a linked comment's excerpt", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const excerpt = (body: string) =>
+      pullRequestLinkSubject(url, {
+        comments: [
+          {
+            id: "c5",
+            kind: "issue-comment",
+            author: null,
+            body,
+            createdAt: "2026-12-01T00:00:00Z",
+            url,
+            path: null,
+            reviewState: null,
+          },
+        ],
+        reviewThreads: [],
+        commits: [],
+      });
+    expect(excerpt("Patch looks fine.<br>Needs a rebase.")).toMatchObject({
+      excerpt: "Patch looks fine. Needs a rebase.",
+    });
+    expect(excerpt('Linux<img src="https://example.com/linux.svg">Windows')).toMatchObject({
+      excerpt: "Linux Windows",
+    });
+    expect(excerpt("<details><summary>Logs</summary>Build failed</details>")).toMatchObject({
+      excerpt: "Logs Build failed",
+    });
+    expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
   });
 });

@@ -5,6 +5,7 @@ import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
+import { base64Bytes } from "../../lib/base64";
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
 import { officeXmlDecoder } from "./officeArchive";
@@ -28,12 +29,6 @@ const NOTEBOOK_OSC_PATTERN =
 const notebookPlainText = (text: string) =>
   terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
 
-function base64Bytes(base64: string) {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-  return bytes;
-}
 function base64ImageFits(base64: string) {
   if (
     !/^[a-z\d+/]*={0,2}$/i.test(base64) ||
@@ -210,12 +205,11 @@ async function odfHtml(
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
       boundedMarkup,
     );
-  if (node.name === "text:s" || node.name === "text:tab")
-    return boundedMarkup(
-      decorate(
-        `<span data-odf-whitespace>${node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100))}</span>`,
-      ),
-    );
+  if (node.name === "text:s" || node.name === "text:tab") {
+    const space =
+      node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100, 0));
+    return space && boundedMarkup(decorate(`<span data-odf-whitespace>${space}</span>`));
+  }
   if (node.name === "text:line-break") return boundedMarkup("<br>");
   if (node.name === "text:hidden-text") {
     const value = node.attrs["text:string-value"];
@@ -822,6 +816,19 @@ const rtfCodePageLabel = (codePage: number) =>
       874: "windows-874",
       10000: "macintosh",
       10007: RTF_MAC_CYRILLIC,
+      20866: "koi8-r",
+      21866: "koi8-u",
+      28591: "iso-8859-1",
+      28592: "iso-8859-2",
+      28593: "iso-8859-3",
+      28594: "iso-8859-4",
+      28595: "iso-8859-5",
+      28596: "iso-8859-6",
+      28597: "iso-8859-7",
+      28598: "iso-8859-8",
+      28599: "iso-8859-9",
+      28603: "iso-8859-13",
+      28605: "iso-8859-15",
       54936: "gb18030",
     } as Record<number, string>
   )[codePage] ?? `windows-${codePage}`;
@@ -853,7 +860,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
   // \fontfile encodes the font's file name instead.
-  const fonts = new Map<number, TextDecoder>();
+  const fontCharsets = new Map<number, TextDecoder>();
+  const fontCodePages = new Map<number, TextDecoder>();
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
   let html = "";
@@ -895,7 +903,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let encodedLength = 0;
   const decodeBytes = () => {
     if (!encodedLength) return;
-    const decoder = fonts.get(state.font) ?? state.decoder;
+    const decoder = fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
     const text = decoder.decode(encoded.subarray(0, encodedLength));
     // Microsoft CP10007 and the browser's Mac Cyrillic decoder differ at three byte values.
     run += escape(
@@ -1036,8 +1044,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         state.fontTable = true;
         state.skip = true;
       } else if (word === "deff") state.font = defaultFont = arg;
-      else if (word === "f") state.font = arg;
-      else if (word === "fcharset" && state.fontTable) {
+      else if (word === "f") {
+        state.font = arg;
+        if (state.fontTable) {
+          fontCharsets.delete(arg);
+          fontCodePages.delete(arg);
+        }
+      } else if (word === "fcharset" && state.fontTable) {
         const label = (
           {
             0: "windows-1252",
@@ -1059,8 +1072,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
             255: "ibm866",
           } as Record<number, string>
         )[arg];
-        if (label) fonts.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
-        else if (arg === 1) fonts.delete(state.font);
+        if (label) fontCharsets.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
+        else if (arg === 1) fontCharsets.delete(state.font);
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
@@ -1071,7 +1084,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "cpg" && state.fontTable && !state.fontFile) {
         try {
-          fonts.set(state.font, new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true }));
+          fontCodePages.set(
+            state.font,
+            new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true }),
+          );
         } catch {
           // An unknown font code page leaves the font on its \fcharset.
         }

@@ -22,6 +22,7 @@ import {
   shouldRenderMarkdownImageAsFileLink,
 } from "./markdownLinks.ts";
 import { mediaKindFromPath } from "./mediaPreview.ts";
+import { fileBasename } from "./path.ts";
 import { upgradeLegacyContextMessage } from "./composerContextLegacy.ts";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -104,9 +105,41 @@ interface TextTree {
     readonly id?: unknown;
     readonly className?: unknown;
     readonly href?: unknown;
+    readonly alt?: unknown;
     readonly dataInlineCode?: unknown;
   };
   readonly children?: ReadonlyArray<TextTree>;
+}
+
+// Any character or line-boundary pattern that could trigger CommonMark, GFM autolinks/tables,
+// file-path autolinking, HTML/entities, Codex directives, insights, skill mentions (`\p{Sc}`),
+// or line-whitespace trimming.
+const PLAIN_TEXT_DISQUALIFIER =
+  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|!@★\p{Sc}]|(?:^|\n)(?: |[#>=+-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
+
+function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean): string[] | null {
+  if (PLAIN_TEXT_DISQUALIFIER.test(markdown)) return null;
+  let start = 0;
+  let end = markdown.length;
+  while (start < end && markdown[start] === "\n") start++;
+  while (end > start && markdown[end - 1] === "\n") end--;
+  if (start === end) return [];
+  const trimmed = markdown.slice(start, end);
+  const segments: string[] = [];
+  for (const paragraph of trimmed.split(/\n{2,}/)) {
+    if (!preserveBreaks) {
+      const normalized = paragraph.replace(/\n/g, " ");
+      if (normalized.trim()) segments.push(normalized);
+      continue;
+    }
+    const lines = paragraph.split("\n");
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index]!;
+      if (!line.trim()) continue;
+      segments.push(index === 0 ? line : ` ${line}`);
+    }
+  }
+  return segments;
 }
 
 function markdownThreadFindText(
@@ -127,6 +160,8 @@ function markdownThreadFindText(
     theme: "dark" | "light" | undefined;
   },
 ): string[] {
+  const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
+  if (fast !== null) return fast;
   const processor = userMessage
     ? userProcessor
     : lineBreaks
@@ -139,8 +174,8 @@ function markdownThreadFindText(
     : processor;
   const tree = renderer.runSync(renderer.parse(markdown), markdown);
   const paths = [
-    ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown)).map((href) =>
-      encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true),
+    ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true })).map(
+      (href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true),
     ),
     ...extractInlineCodeSpans(markdown).flatMap((span) => inlineCodeFilePathCandidate(span) ?? []),
   ].flatMap((href) => {
@@ -214,12 +249,13 @@ function markdownThreadFindText(
       }
       const resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
       if (candidate && resolved) {
-        const label = labelText(node);
-        if (node.tagName === "a" && !isMarkdownFileLinkLabel(label, candidate)) {
+        // A descriptive link label is the link itself; path, empty, and image-only labels are chips.
+        if (node.tagName === "a" && !isMarkdownFileLinkLabel(labelText(node), candidate)) {
           node.children?.forEach((child) => visit(child, inPre, false, true, rawBreak));
-          text += " ";
-        }
-        text += fileLinkLabel(resolved.position, parentSuffixes);
+        } else if (node.tagName === "img" && inAnchor) {
+          // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
+          text += String(node.properties?.alt ?? "") || fileBasename(resolved.position.path);
+        } else text += fileLinkLabel(resolved.position, parentSuffixes);
         return;
       }
     }
@@ -269,7 +305,11 @@ function markdownThreadFindText(
       node.tagName === "li" &&
       !recoveredListItems.has(node) &&
       !String(node.properties?.id ?? "").startsWith("user-content-fn-");
-    const childBreak = userMessage && node.tagName === "p" ? "p" : rawBreak && !block ? "p" : false;
+    const childBreak =
+      (userMessage && (node.tagName === "p" || node.tagName === "h1" || node.tagName === "h2")) ||
+      (rawBreak && !block)
+        ? "p"
+        : false;
     node.children?.forEach((child, i, children) => {
       const [prev, next] = [children[i - 1], children[i + 1]];
       if (isLi && child.type === "text" && child.value === "\n" && isInline(prev) && isInline(next))

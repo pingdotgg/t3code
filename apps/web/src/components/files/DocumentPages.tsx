@@ -151,13 +151,17 @@ export default function DocumentPages(props: {
         onLoad={(event) => {
           if (!props.output) return;
           stopObserving.current?.();
-          const body = event.currentTarget.contentDocument?.body;
-          if (!body) return;
+          const doc = event.currentTarget.contentDocument;
+          const view = doc?.defaultView;
+          if (!doc?.body || !view) return;
+          const { body, documentElement: root } = doc;
           const measure = () => {
-            const height = Math.ceil(body.getBoundingClientRect().height);
+            // A classic horizontal scrollbar belongs to the frame's viewport, outside the body.
+            const scrollbar = Math.max(0, view.innerHeight - root.clientHeight);
+            const height = Math.ceil(body.getBoundingClientRect().height) + scrollbar;
             if (height > 0) setOutputHeight(height);
           };
-          stopObserving.current = observeResize(body, measure);
+          stopObserving.current = observeResize([body, root], measure);
           measure();
         }}
         style={

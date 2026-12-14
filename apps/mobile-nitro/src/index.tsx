@@ -1,9 +1,16 @@
 // Must stay first: installs the globals the shared runtime expects.
 import "./platform/globals.ts";
-import { Component, type ComponentType, type ReactNode, useEffect, useState } from "react";
+import {
+  Component,
+  type ComponentType,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useSyncExternalStore,
+} from "react";
 import { registerApp, ScrollView, ScrollViewContent, Text } from "nitro-ui-renderer";
 
-import { markStartupPhase, onLiveThreadShellSubmitted } from "./platform/startupTrace.ts";
+import { markPerf, markStartupPhase, onLiveThreadShellDrawn } from "./platform/startupTrace.ts";
 
 // Pool simulators do not stream app logs back, so startup failures render on screen.
 function FailureScreen(props: { readonly error: unknown }) {
@@ -49,9 +56,21 @@ class Boundary extends Component<{ readonly children: ReactNode }, { error: unkn
 type AppLoad = { App: ComponentType; stopPrewarming: () => void } | { error: unknown };
 
 // Start evaluating the app before the first React commit. Keep evaluation failures renderable.
-const appLoad = Promise.all([import("./state/environments.ts"), import("./state/registry.ts")])
+const appLoad = Promise.all([
+  import("./state/environments.ts"),
+  import("./state/registry.ts"),
+  import("./state/relaySessionRestore.ts"),
+  import("./state/threadList.ts"),
+  import("./state/threads.ts"),
+])
   .then(
-    async ([{ environmentCatalog, environmentShell }, { appAtomRegistry }]): Promise<AppLoad> => {
+    async ([
+      { environmentCatalog, environmentShell },
+      { appAtomRegistry },
+      { restoreRelaySession },
+      { environmentOperateScopesAtom, threadListEnvironmentsAtom, workspaceStateAtom },
+      { environmentProjects, environmentThreadShells },
+    ]): Promise<AppLoad> => {
       const prewarmStops: Array<() => void> = [];
       const prewarmedShells = new Set<string>();
       let cloudStarted = false;
@@ -72,12 +91,24 @@ const appLoad = Promise.all([import("./state/environments.ts"), import("./state/
           .catch(() => undefined);
       };
 
+      markPerf("connections-start");
       prewarmStops.push(appAtomRegistry.mount(environmentCatalog.catalogAtom));
+      // What Chats reads at its first render. Mounted here, each environment's cached config
+      // and connection state load while the app module evaluates, so the list is built once.
+      prewarmStops.push(
+        appAtomRegistry.mount(threadListEnvironmentsAtom),
+        appAtomRegistry.mount(workspaceStateAtom),
+        appAtomRegistry.mount(environmentOperateScopesAtom),
+        appAtomRegistry.mount(environmentThreadShells.navigationThreadShellsAtom),
+        appAtomRegistry.mount(environmentProjects.projectsAtom),
+      );
       prewarmStops.push(
         appAtomRegistry.subscribe(
           environmentCatalog.catalogValueAtom,
           (catalog) => {
             const entries = [...catalog.entries.values()];
+            // Before Clerk loads, so a saved relay token connects without waiting for it.
+            restoreRelaySession(entries);
             const enabled = entries.filter((entry) => entry.enabled);
             for (const entry of enabled) {
               const id = entry.target.environmentId;
@@ -99,7 +130,7 @@ const appLoad = Promise.all([import("./state/environments.ts"), import("./state/
                 if (cloudFallbackTimer !== undefined) {
                   clearTimeout(cloudFallbackTimer);
                 }
-                stopLiveListener = onLiveThreadShellSubmitted(triggerCloudStart);
+                stopLiveListener = onLiveThreadShellDrawn(triggerCloudStart);
                 cloudFallbackTimer = setTimeout(triggerCloudStart, 500);
               }
             }
@@ -128,6 +159,8 @@ const appLoad = Promise.all([import("./state/environments.ts"), import("./state/
           // Empty or still-loading catalog: ensure cloud account starts promptly if no direct target claims priority.
           cloudFallbackTimer = setTimeout(triggerCloudStart, 250);
         }
+        // Before the first render, so Chats lays out its shelves and filters once.
+        (await import("./state/preferences.ts")).loadPreferences();
         const { App } = await import("./App.tsx");
         markStartupPhase("App module evaluated");
         return { App, stopPrewarming };
@@ -147,16 +180,37 @@ const appLoad = Promise.all([import("./state/environments.ts"), import("./state/
     return { error };
   });
 
+// The app has usually loaded before the scene asks for its root, so the first commit renders
+// it. Waiting for an effect and a state update instead costs two scheduler turns at launch.
+let settledAppLoad: AppLoad | null = null;
+const appLoadListeners = new Set<() => void>();
+void appLoad.then((result) => {
+  settledAppLoad = result;
+  for (const listener of appLoadListeners) listener();
+});
+const subscribeAppLoad = (listener: () => void) => {
+  appLoadListeners.add(listener);
+  return () => {
+    appLoadListeners.delete(listener);
+  };
+};
+const readAppLoad = () => settledAppLoad;
+
 function Root() {
-  const [loaded, setLoaded] = useState<AppLoad | null>(null);
-  useEffect(() => {
-    void appLoad.then(setLoaded);
-    return () => {
+  const loaded = useSyncExternalStore(subscribeAppLoad, readAppLoad);
+  const hasLoaded = loaded !== null;
+  useLayoutEffect(() => {
+    // The launch screen's color gives way to the app here; there is no splash to hide.
+    if (hasLoaded) markPerf("splash-hidden");
+  }, [hasLoaded]);
+  useEffect(
+    () => () => {
       void appLoad.then((result) => {
         if ("App" in result) result.stopPrewarming();
       });
-    };
-  }, []);
+    },
+    [],
+  );
   // Blank while the app module loads: the window shows the launch screen's color underneath.
   if (loaded === null) return null;
   if ("error" in loaded) return <FailureScreen error={loaded.error} />;
