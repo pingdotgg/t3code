@@ -114,6 +114,10 @@ const SETTLE_PROBE_MAX_ATTEMPTS = 3;
 const SETTLE_PROBE_RETRY_DELAY = Duration.millis(100);
 /** pi-subagents batches an idle parent's completion wake for up to 1 s by default. */
 const PI_ASYNC_COMPLETION_WAKE_GRACE = Duration.seconds(5);
+// 4096 mirrors Pi's CONTEXT_SAFETY_TOKENS in pi-ai's clampMaxTokensToContext; 1024 is the smallest answer treated as a real reply.
+const PI_CONTEXT_SAFETY_TOKENS = 4096;
+const PI_MIN_ANSWER_TOKENS = 1024;
+const PI_CONTEXT_FULL_FAILURE_CODE = "context_window_full";
 
 const PiProviderCapabilitiesV2 = {
   runtimePolicy: { enforcement: "client-boundary" },
@@ -763,6 +767,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // Models a copy without extensions cannot load, such as ones an extension registers.
       const copyUnsupportedModels = new Set<string>();
       const modelContextWindows = new Map<string, number>();
+      // Configured output cap per model, so a reply that used all of it is not read as a full context.
+      const modelMaxTokens = new Map<string, number>();
       let discoveredModels: ReadonlyArray<unknown> | null = null;
       let nextPromptId = 0;
       const pendingPromptResponses: Array<PiPromptSend & { readonly id: string }> = [];
@@ -1042,6 +1048,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const provider = recordString(model, "provider");
         const id = recordString(model, "id");
         const capacity = nonNegativeInteger(model, "contextWindow");
+        const outputCap = nonNegativeInteger(model, "maxTokens");
+        if (
+          provider !== undefined &&
+          id !== undefined &&
+          outputCap !== undefined &&
+          outputCap > 0
+        ) {
+          modelMaxTokens.set(`${provider}/${id}`, outputCap);
+        }
         if (provider !== undefined && id !== undefined && capacity !== undefined && capacity > 0) {
           modelContextWindows.set(`${provider}/${id}`, capacity);
           return capacity;
@@ -1128,13 +1143,19 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const tokenUsageFromStats = (
         stats: unknown,
         fallbackUsedTokens: number | null,
+        liveUsedTokens: number | null,
         messageUsage: PiMessageTokenUsage | undefined,
         updatedAt: DateTime.Utc,
       ): OrchestrationV2ProviderTurnTokenUsage | undefined => {
         const contextUsage = recordField(stats, "contextUsage");
         const maxTokens = nonNegativeInteger(contextUsage, "contextWindow");
+        const statsTokens = nonNegativeInteger(contextUsage, "tokens");
+        // Pi's projected estimate undercounts a full prompt; without a compaction in this turn
+        // the provider's reported total is the truer number.
         const usedTokens =
-          nonNegativeInteger(contextUsage, "tokens") ?? fallbackUsedTokens ?? undefined;
+          fallbackUsedTokens === null && liveUsedTokens !== null && liveUsedTokens > 0
+            ? Math.max(statsTokens ?? 0, liveUsedTokens)
+            : (statsTokens ?? fallbackUsedTokens ?? undefined);
         if (usedTokens === undefined || maxTokens === undefined || maxTokens === 0)
           return undefined;
         // Stats `tokens` are whole-session totals; the breakdown comes from the turn's last message.
@@ -1147,6 +1168,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             tokenUsageFromStats(
               stats,
               turn.latestCompactionAfterTokens,
+              turn.lastLiveUsedTokens,
               turn.lastMessageUsage,
               updatedAt,
             ),
@@ -2622,11 +2644,50 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 class: "provider_error",
               });
             }
+            // A retried request's failure is superseded by this newer reply, so check unless already full.
+            if (
+              recordString(message, "stopReason") === "length" &&
+              turn.failure?.code !== PI_CONTEXT_FULL_FAILURE_CODE
+            ) {
+              const usage = recordField(message, "usage");
+              const promptTokens =
+                (nonNegativeInteger(usage, "input") ?? 0) +
+                (nonNegativeInteger(usage, "cacheRead") ?? 0) +
+                (nonNegativeInteger(usage, "cacheWrite") ?? 0);
+              const outputTokens = nonNegativeInteger(usage, "output");
+              // The model that produced this message sets the window; an extension can switch
+              // models without an RPC event, so the session's current window may be stale.
+              const messageModel =
+                reportedProvider && reportedModelId
+                  ? `${reportedProvider}/${reportedModelId}`
+                  : undefined;
+              const window =
+                (messageModel === undefined ? undefined : modelContextWindows.get(messageModel)) ??
+                contextWindow;
+              const outputCap =
+                messageModel === undefined ? undefined : modelMaxTokens.get(messageModel);
+              if (
+                window !== null &&
+                window > 0 &&
+                outputTokens !== undefined &&
+                outputTokens < Math.min(PI_MIN_ANSWER_TOKENS, outputCap ?? PI_MIN_ANSWER_TOKENS) &&
+                promptTokens + PI_CONTEXT_SAFETY_TOKENS + PI_MIN_ANSWER_TOKENS >= window
+              ) {
+                turn.failure = makeProviderFailure({
+                  message: `Context window full: the prompt is ${promptTokens} of ${window} tokens, so Pi left the model only ${outputTokens} tokens to answer. Start a new thread, raise this model's contextWindow, or load fewer tools and instructions.`,
+                  code: PI_CONTEXT_FULL_FAILURE_CODE,
+                  class: "provider_error",
+                });
+              }
+            }
             // Some providers stream zero usage and report it only on the finished message, whose
             // totalTokens is the context Pi compares to its compaction point.
             if (yield* backgroundCompactionEnabled) {
               yield* reportLiveUsage(turn, recordField(message, "usage"));
             }
+            // Some providers report usage only here; the meter needs it either way.
+            const finalTotal = nonNegativeInteger(recordField(message, "usage"), "totalTokens");
+            if (finalTotal !== undefined && finalTotal > 0) turn.lastLiveUsedTokens = finalTotal;
             return;
           }
           case "tool_execution_start":
@@ -2760,7 +2821,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 yield* emitProviderRetry(turn, recoveredRetry, "completed", emittedAt);
                 turn.activeProviderRetry = null;
               }
-              turn.failure = null;
+              // A transport retry recovered the request, not a reply the full context truncated.
+              if (turn.failure?.code !== PI_CONTEXT_FULL_FAILURE_CODE) turn.failure = null;
               return;
             }
             const failure = makeProviderFailure({
