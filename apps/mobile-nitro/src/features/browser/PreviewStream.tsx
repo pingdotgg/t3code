@@ -2,6 +2,7 @@ import {
   previewStreamControlLabel,
   previewStreamHostSetupMessage,
   type PreviewStreamControl,
+  type PreviewStreamCopyOffer,
   type PreviewStreamDownload,
   type PreviewStreamFileChooser,
   type PreviewStreamInput,
@@ -81,6 +82,22 @@ async function answerFileChooser(chooser: PreviewStreamFileChooser) {
   }).catch(() => null);
   if (response !== null && !response.ok) {
     void showAlert(m(msg("Could not send the files to the page")), await response.text());
+  }
+}
+
+async function offerPageCopy({ text, host }: PreviewStreamCopyOffer) {
+  const title = host
+    ? m(msg`${{ host }} wants to copy text`)
+    : m(msg("This page wants to copy text"));
+  const index = await showAlert(title, "", [
+    { title: m(msg("Not now")), style: "cancel" },
+    { title: m(msg({ context: "verb, copies text to the clipboard" })`Copy`) },
+  ]);
+  if (index !== 1) return;
+  try {
+    copyText(text);
+  } catch {
+    void showAlert(m(msg("Could not copy the text")), "");
   }
 }
 
@@ -378,6 +395,9 @@ function PreviewStreamDocumentView(
         return;
       case "clipboard":
         copyText(message.text);
+        return;
+      case "copyOffer":
+        void offerPageCopy(message);
         return;
       case "download":
         void offerDownload(message);
