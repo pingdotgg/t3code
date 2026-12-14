@@ -101,6 +101,7 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
           ReadonlyArray<OrchestrationV2ProviderThread>
         >();
         const checkedPaths = new Set<string>();
+        const sessionCwds = yield* projections.getLiveSessionCwds();
         for (const otherThread of threads) {
           if (otherThread.id === thread.id || otherThread.deletedAt !== null) continue;
           // An idle side chat that only answered questions never touched the shared worktree.
@@ -193,19 +194,12 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
               }
             }
           }
-          const providerContext = yield* projections.getThreadProviderContext(otherThread.id);
           const paths = [
             otherThread.worktreePath,
             ...other.checkpointScopes.map((candidate) => candidate.cwd),
             // Errored sessions can still stream. Shared sessions retain another thread's opening cwd;
             // turn worktrees and project roots are already covered here.
-            ...providerContext.providerSessions
-              .filter(
-                (session) =>
-                  session.status !== "stopped" &&
-                  !session.capabilities.sessions.supportsMultipleProviderThreadsPerSession,
-              )
-              .map((session) => session.cwd),
+            ...(sessionCwds.get(otherThread.id) ?? []).map((session) => session.cwd),
           ].filter((value): value is string => value !== null);
           if (otherThread.worktreePath === null) {
             const project = yield* projects.get(otherThread.projectId, { includeDeleted: true });
