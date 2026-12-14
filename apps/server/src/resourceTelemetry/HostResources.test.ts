@@ -19,6 +19,7 @@ import { vi } from "vite-plus/test";
 import * as Config from "../config.ts";
 import * as HostResources from "./HostResources.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
+import * as WindowsFixedDrives from "./windowsFixedDrives.ts";
 
 // An 8-CPU host; every cpus() call advances each CPU by 100 ms at `host.busy` utilization.
 const host = vi.hoisted(() => ({
@@ -406,18 +407,93 @@ describe("HostResources.layer", () => {
     ),
   );
 
-  it.effect("runs Windows PowerShell by absolute system path when discovering fixed drives", () =>
+  it.effect(
+    "runs Windows PowerShell by absolute system path when native drive discovery is unavailable",
+    () =>
+      Effect.gen(function* () {
+        setup();
+        const commands: Array<string> = [];
+        const winLayer = HostResources.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              FileSystem.layerNoop({}),
+              Layer.succeed(HostProcess.Platform, "win32"),
+              Layer.succeed(HostProcess.Environment, { SystemRoot: "D:\\WinSys" }),
+              Layer.succeed(WindowsFixedDrives.NativeBinding, null),
+              NativeTelemetryClient.layerTest(),
+              layerConfig,
+              Layer.succeed(
+                ChildProcessSpawner.ChildProcessSpawner,
+                ChildProcessSpawner.make((command) => {
+                  if (command._tag === "StandardCommand") commands.push(command.command);
+                  return Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "NotFound",
+                      module: "ChildProcess",
+                      method: "spawn",
+                    }),
+                  );
+                }),
+              ),
+            ),
+          ),
+        );
+        yield* read.pipe(Effect.provide(winLayer));
+        expect(commands).toEqual([
+          String.raw`D:\WinSys\System32\WindowsPowerShell\v1.0\powershell.exe`,
+        ]);
+      }),
+  );
+
+  it.effect("discovers Windows fixed drives via native FFI without spawning PowerShell", () =>
     Effect.gen(function* () {
       setup();
+      const config = yield* Config.ServerConfig;
+      host.realPaths = {
+        [config.baseDir]: "C:\\t3-state",
+        [config.worktreesDir]: "C:\\t3-state\\worktrees",
+      };
+      host.disksByPath["C:\\"] = { bavail: 100, blocks: 500, bsize: 1024 };
+      host.disksByPath["D:\\"] = { bavail: 200, blocks: 1000, bsize: 1024 };
       const commands: Array<string> = [];
+      const fakeBinding = {
+        DataType: { U32: 1, I32: 2, U8Array: 3, BigInt: 4 },
+        load: ({
+          funcName,
+          paramsValue,
+        }: {
+          funcName: string;
+          paramsValue: ReadonlyArray<unknown>;
+        }) => {
+          if (funcName === "GetLogicalDrives") {
+            // Drives C (bit 2), D (bit 3), E (bit 4 removable), F (bit 5 not ready)
+            return (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5);
+          }
+          if (funcName === "GetDriveTypeW") {
+            const root = (paramsValue[0] as Buffer).toString("utf16le").replace(/\0+$/, "");
+            return root === "E:\\" ? 2 : 3;
+          }
+          if (funcName === "GetVolumeInformationW") {
+            const root = (paramsValue[0] as Buffer).toString("utf16le").replace(/\0+$/, "");
+            if (root === "F:\\") return 0;
+            const buf = paramsValue[1] as Buffer;
+            const label = root === "C:\\" ? "System" : "";
+            buf.write(`${label}\0`, 0, "utf16le");
+            return 1;
+          }
+          throw new Error(`Unexpected FFI call: ${funcName}`);
+        },
+      } as unknown as typeof import("ffi-rs");
       const winLayer = HostResources.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             FileSystem.layerNoop({}),
             Layer.succeed(HostProcess.Platform, "win32"),
-            Layer.succeed(HostProcess.Environment, { SystemRoot: "D:\\WinSys" }),
+            Layer.succeed(HostProcess.Architecture, "x64"),
+            Layer.succeed(HostProcess.Environment, { SystemRoot: "C:\\Windows" }),
+            Layer.succeed(WindowsFixedDrives.NativeBinding, fakeBinding),
             NativeTelemetryClient.layerTest(),
-            layerConfig,
+            Layer.succeed(Config.ServerConfig, config),
             Layer.succeed(
               ChildProcessSpawner.ChildProcessSpawner,
               ChildProcessSpawner.make((command) => {
@@ -434,11 +510,19 @@ describe("HostResources.layer", () => {
           ),
         ),
       );
-      yield* read.pipe(Effect.provide(winLayer));
-      expect(commands).toEqual([
-        String.raw`D:\WinSys\System32\WindowsPowerShell\v1.0\powershell.exe`,
+      const snapshot = yield* read.pipe(Effect.provide(winLayer));
+      expect(commands).toEqual([]);
+      expect(snapshot.disks).toEqual([
+        {
+          mount: "C:\\",
+          label: "System",
+          freeBytes: 100 * 1024,
+          totalBytes: 500 * 1024,
+          isT3Storage: true,
+        },
+        { mount: "D:\\", freeBytes: 200 * 1024, totalBytes: 1000 * 1024 },
       ]);
-    }),
+    }).pipe(Effect.provide(layerConfig)),
   );
 });
 
