@@ -5942,6 +5942,41 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             "SEARCH item USING COVERING INDEX orchestration_v2_projection_turn_items_window_idx",
             runMetaPlan.join("\n"),
           );
+          // A covered scan can still seek every row for the payload join. Each row seek must
+          // take a key that work rows leave NULL, which SeekRowid skips without a read.
+          const { rootpage } = copy
+            .prepare("SELECT rootpage FROM sqlite_schema WHERE name = ?")
+            .get("orchestration_v2_projection_turn_items") as { rootpage: number };
+          const program = copy
+            .prepare(`EXPLAIN ${runMetaQuery![0]}`)
+            .all(...(runMetaQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>)) as Array<{
+            addr: number;
+            opcode: string;
+            p1: number;
+            p2: number;
+            p3: number;
+          }>;
+          const rowCursors = new Set(
+            program
+              .filter((op) => op.opcode === "OpenRead" && op.p2 === rootpage)
+              .map((op) => op.p1),
+          );
+          const rowSeeks = program.filter(
+            (op) => op.opcode === "SeekRowid" && rowCursors.has(op.p1),
+          );
+          assert.isNotEmpty(rowSeeks);
+          for (const seek of rowSeeks) {
+            assert.isTrue(
+              program.some(
+                (op) =>
+                  op.opcode === "Null" &&
+                  op.addr < seek.addr &&
+                  op.p2 <= seek.p3 &&
+                  seek.p3 <= Math.max(op.p2, op.p3),
+              ),
+              `unconditional row seek at ${seek.addr}`,
+            );
+          }
         }
         const stepsFor = ([text, values]: (typeof turnFoldStatements)[number]) => {
           const statement = copy.prepare(text);

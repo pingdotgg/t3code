@@ -4417,8 +4417,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 -- their payloads. A cold open otherwise reads every command's output.
                 FROM orchestration_v2_projection_turn_items AS item
                   INDEXED BY orchestration_v2_projection_turn_items_window_idx
-                LEFT JOIN orchestration_v2_projection_turn_items AS body ON body.rowid = item.rowid
-                  AND item.type IN ('user_message', 'assistant_message', 'subagent', 'user_input_request')
+                -- The type test sits in the key: as a separate ON term, SQLite seeks first.
+                LEFT JOIN orchestration_v2_projection_turn_items AS body ON body.rowid = CASE
+                  WHEN item.type IN ('user_message', 'assistant_message', 'subagent', 'user_input_request')
+                  THEN item.rowid END
                 LEFT JOIN orchestration_v2_projection_nodes AS node
                   INDEXED BY orchestration_v2_projection_nodes_root_idx
                   ON node.node_id = item.node_id
