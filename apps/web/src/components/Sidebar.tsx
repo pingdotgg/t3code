@@ -1061,6 +1061,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   });
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const manualProjectOrder = useClientSettings(
+    (settings) => settings.sidebarProjectSortOrder === "manual",
+  );
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
@@ -1297,6 +1300,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
   const { canPinProjectGroup: canPinProject, setProjectGroupPinned } = useProjectPin();
+  const [draggedProjectKey, setDraggedProjectKey] = useState<string | null>(null);
+  const draggedProject =
+    draggedProjectKey === null
+      ? undefined
+      : projectGroups.find((group) => group.projectKey === draggedProjectKey);
+  const dropProject = useStableCallback((target: SidebarProjectSnapshot) => {
+    if (!draggedProject) return;
+    useUiStateStore
+      .getState()
+      .reorderProjects(
+        projectGroups,
+        projectGroups.indexOf(draggedProject),
+        projectGroups.indexOf(target),
+      );
+    setDraggedProjectKey(null);
+  });
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
     const [entry] = buildSidebarProjectPickerEntries({
@@ -4036,6 +4055,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               group={folder.group}
                               collapsed={folder.collapsed}
                               hiddenThreads={folder.hiddenThreads}
+                              onDragProject={manualProjectOrder ? setDraggedProjectKey : undefined}
+                              draggedProject={draggedProject}
+                              onDropProject={dropProject}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
                               onContextMenu={handleProjectFolderContextMenu}
