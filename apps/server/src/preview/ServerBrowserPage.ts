@@ -71,7 +71,11 @@ export const toOperationError = (
       detail: timeoutMs === undefined ? undefined : { timeoutMs },
     });
   }
-  if (/while parsing selector|Unknown engine|Unexpected token/i.test(message)) {
+  if (
+    /while parsing selector|Unknown engine|Unexpected token|is not a valid selector/i.test(
+      firstLine,
+    )
+  ) {
     return new ServerBrowserOperationError({
       tag: "PreviewAutomationInvalidSelectorError",
       message: firstLine,

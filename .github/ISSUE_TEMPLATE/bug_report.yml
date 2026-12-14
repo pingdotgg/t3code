@@ -9,7 +9,7 @@ body:
     attributes:
       value: |
         Use this form for broken behavior, regressions, crashes, or reliability problems.
-        Feature requests belong in [Discussions](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
+        For improvements or new capabilities, use the [feature request form](https://github.com/ScriptedAlchemy/t3code/issues/new?template=feature_request.yml).
         Search existing issues first and keep the report focused on one problem.
 
   - type: checkboxes

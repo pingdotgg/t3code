@@ -145,7 +145,7 @@ const PreviewSetAppearanceTool = safeBrowserTool(
 export const PreviewSnapshotTool = safeBrowserTool(
   Tool.make("preview_snapshot", {
     description:
-      "Only for browser work requested now, not unsolicited edit verification or a repeat of an earlier turn. Works on user-driven tabs. Returns state, elements, diagnostics and screenshot size. Target accessibilityTree refs with locator=aria-ref:<ref>, including frames; refs expire on navigation, snapshot or handoff. Text cap ~20 KB; preview_evaluate reads more on own/unclaimed tabs. Requested image: save=true, embed ![alt](screenshotPath).",
+      "Only for browser work requested now, not unsolicited edit verification or a repeat of an earlier turn. Works on user-driven tabs. Returns state, elements, diagnostics and screenshot size. Target accessibilityTree refs with locator=aria-ref=<ref>, including frames; refs expire on navigation, snapshot or handoff. Text cap ~20 KB; preview_evaluate reads more on own/unclaimed tabs. Requested image: save=true, embed ![alt](screenshotPath).",
     parameters: Schema.Struct({
       ...PreviewAutomationTabTargetInput.fields,
       includeImage: Schema.optional(
@@ -168,7 +168,7 @@ export const PreviewSnapshotTool = safeBrowserTool(
 const PreviewActTool = browserTool(
   Tool.make("preview_act", {
     description:
-      "Act on the tab using locator=aria-ref:<ref> from preview_snapshot, or x and y together. timeoutMs: 15000. click: button, clickCount 1-3. type: literal text, clear=true replaces. hover: menus/tooltips. select: values/labels in one native <select>; click custom menus and options. drag: source onto target. upload: absolute paths for a preview_status picker ([] cancels), or locator for a file input. press: key and modifiers on focus; click first to focus. scroll: page or locator container, positive deltaY down/deltaX right.",
+      "Act on the tab using locator=aria-ref=<ref> from preview_snapshot, or x and y together. timeoutMs: 15000. click: button, clickCount 1-3. type: literal text, clear=true replaces. hover: menus/tooltips. select: values/labels in one native <select>; click custom menus and options. drag: source onto target. upload: absolute paths for a preview_status picker ([] cancels), or locator for a file input. press: key and modifiers on focus; click first to focus. scroll: page or locator container, positive deltaY down/deltaX right.",
     parameters: PreviewAutomationActInput,
     success: Schema.Union([
       Schema.Struct({ ...PreviewAutomationSelectResult.fields, ...presentationFields }),

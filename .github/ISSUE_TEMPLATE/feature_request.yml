@@ -1,0 +1,31 @@
+name: Feature request
+description: Suggest an improvement or new capability for this fork.
+title: "[Feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for feature requests for the ScriptedAlchemy fork of T3 Code.
+        Search existing issues first and keep each request focused on one improvement.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Describe the behavior that would help and how you would use it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Include any workarounds or other approaches you have tried.

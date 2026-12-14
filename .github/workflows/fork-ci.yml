@@ -85,7 +85,7 @@ jobs:
       - name: Validate full repository
         if: github.event_name != 'pull_request'
         run: |
-          vp check
+          vp run check
           vp run knip:check
           vp run --filter t3 generate --check
           vp run --filter @t3tools/source-control-github generate --check
