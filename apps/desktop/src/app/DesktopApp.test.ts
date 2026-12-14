@@ -208,13 +208,19 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.succeed(ZenCookieAutoSync.ZenCookieAutoSync, {
             configure: () => Effect.void,
             syncNow: () =>
-              Effect.succeed({ imported: 0, skipped: 0, syncedAt: "1970-01-01T00:00:00.000Z" }),
+              Effect.succeed({
+                imported: 0,
+                totalSynced: 0,
+                skipped: 0,
+                syncedAt: "1970-01-01T00:00:00.000Z",
+              }),
             syncBeforeNavigate: () => Effect.void,
             getStatus: Effect.succeed({
               enabled: false,
               syncing: false,
               lastSyncedAt: null,
               lastImported: 0,
+              totalSynced: 0,
               lastError: null,
             }),
           }),

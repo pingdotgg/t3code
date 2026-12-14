@@ -139,12 +139,14 @@ export const ZenCookieAutoSyncStatus = Schema.Struct({
   syncing: Schema.Boolean,
   lastSyncedAt: Schema.NullOr(Schema.String),
   lastImported: Schema.Int,
+  totalSynced: Schema.Int,
   lastError: Schema.NullOr(Schema.String),
 });
 export type ZenCookieAutoSyncStatus = typeof ZenCookieAutoSyncStatus.Type;
 
 export const ZenCookieAutoSyncNowResult = Schema.Struct({
   imported: Schema.Int,
+  totalSynced: Schema.Int,
   skipped: Schema.Int,
   syncedAt: Schema.String,
 });

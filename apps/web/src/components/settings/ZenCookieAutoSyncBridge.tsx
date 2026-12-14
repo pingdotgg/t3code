@@ -11,6 +11,23 @@ import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
 export const mappingSignature = (mapping: ZenCookieAutoSyncMapping) =>
   `${mapping.sourceId}\u0000${mapping.sourceProfileDirectory}\u0000${mapping.sourceContainerId}\u0000${mapping.targetProfileId}`;
 
+type ConfigureCompletedListener = (completed: Promise<void>) => void;
+const configureCompletedListeners = new Set<ConfigureCompletedListener>();
+let pendingConfigure: Promise<void> = Promise.resolve();
+
+export function awaitZenCookieAutoSyncConfigured(): Promise<void> {
+  return pendingConfigure;
+}
+
+export function subscribeZenCookieAutoSyncConfigured(
+  listener: ConfigureCompletedListener,
+): () => void {
+  configureCompletedListeners.add(listener);
+  return () => {
+    configureCompletedListeners.delete(listener);
+  };
+}
+
 /**
  * Keeps the desktop main process in step with this device's opt-in Zen cookie sync setting.
  * Mounted at the app root so a restart or reconnect starts the watchers without opening Settings.
@@ -33,13 +50,18 @@ export function ZenCookieAutoSyncBridge() {
     if (previewBridge === null || environmentId === null) return;
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- `mappingsKey` represents `current.mappings`, so an unrelated settings update does not restart the watchers.
     const mappings = denial === undefined ? current.mappings : [];
-    void previewBridge
+    const request = previewBridge
       .configureZenCookieAutoSync({
         environmentId,
         enabled: enabledForSync,
         mappings: [...mappings],
       })
       .catch(() => undefined);
+    pendingConfigure = request;
+    void request.then(() => {
+      if (pendingConfigure !== request) return;
+      for (const listener of configureCompletedListeners) listener(request);
+    });
   }, [environmentId, enabledForSync, mappingsKey, denial]);
 
   return null;
