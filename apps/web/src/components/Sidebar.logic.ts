@@ -1601,3 +1601,20 @@ export function threadGroupDestinations(input: {
       machines.size > 1 ? input.environmentLabel(destination.projectRef.environmentId) : null,
   }));
 }
+
+/**
+ * Candidate thread keys to open after settling or snoozing `anchorKey`: prefer threads below it in
+ * list order, and when nothing remains below (and `fallbackToPrevious` is true), walk backward to
+ * the nearest preceding thread so the bottom of the list stays in view instead of jumping to the top.
+ */
+export function resolveForwardNavigationKeys(
+  orderedKeys: ReadonlyArray<string>,
+  anchorKey: string,
+  fallbackToPrevious = true,
+): ReadonlyArray<string> {
+  const currentIndex = orderedKeys.indexOf(anchorKey);
+  if (currentIndex === -1) return [];
+  const after = orderedKeys.slice(currentIndex + 1);
+  if (!fallbackToPrevious) return after;
+  return [...after, ...orderedKeys.slice(0, currentIndex).toReversed()];
+}

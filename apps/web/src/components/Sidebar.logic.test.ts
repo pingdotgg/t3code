@@ -24,6 +24,7 @@ import {
   sidebarMarkerId,
   planSidebarGroupMove,
   planSidebarThreadDrop,
+  resolveForwardNavigationKeys,
   resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
   shouldNavigateAfterThreadPark,
@@ -1111,5 +1112,21 @@ describe("resolveScopedNewThreadProjectRef", () => {
         viewed: { environmentId: "env-remote", projectId: "api-remote" },
       }),
     ).toBe(remote);
+  });
+});
+
+describe("resolveForwardNavigationKeys", () => {
+  const ordered = ["t1", "t2", "t3", "t4"];
+
+  it("prefers threads below, then walks backward to the nearest preceding thread", () => {
+    expect(resolveForwardNavigationKeys(ordered, "t2")).toEqual(["t3", "t4", "t1"]);
+    expect(resolveForwardNavigationKeys(ordered, "t4")).toEqual(["t3", "t2", "t1"]);
+    expect(resolveForwardNavigationKeys(ordered, "t1")).toEqual(["t2", "t3", "t4"]);
+  });
+
+  it("omits preceding threads when fallbackToPrevious is false and handles missing anchors", () => {
+    expect(resolveForwardNavigationKeys(ordered, "t2", false)).toEqual(["t3", "t4"]);
+    expect(resolveForwardNavigationKeys(ordered, "t4", false)).toEqual([]);
+    expect(resolveForwardNavigationKeys(ordered, "missing")).toEqual([]);
   });
 });
