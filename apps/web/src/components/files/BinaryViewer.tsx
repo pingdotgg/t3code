@@ -265,7 +265,7 @@ export default function BinaryViewer(props: {
       link?: string | undefined;
     }
   >();
-  for (const item of archive?.entries ?? []) {
+  for (const item of selectedPath ? [] : (archive?.entries ?? [])) {
     // Give directories a trailing slash so the root marker "." normalizes like "./".
     const memberPath = item.directory ? `${item.path}/` : item.path;
     const name = memberPath
