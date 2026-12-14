@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 export interface ThreadViewersShape {
   /** Counts a client viewing `threadId` until the enclosing scope closes. */
   readonly view: (threadId: string) => Effect.Effect<void, never, Scope.Scope>;
+  readonly whenViewed: (threadId: string) => Effect.Effect<void>;
   readonly isViewed: (threadId: string) => boolean;
   readonly track: <A, E, R>(
     threadId: string,
@@ -20,9 +21,15 @@ export interface ThreadViewersShape {
 
 export const make = (): ThreadViewersShape => {
   const counts = new Map<string, number>();
+  const waiting = new Map<string, Set<() => void>>();
   const previewThemes = new Map<string, Set<HtmlPreviewTheme>>();
   const acquire = (threadId: string) => {
     counts.set(threadId, (counts.get(threadId) ?? 0) + 1);
+    const listeners = waiting.get(threadId);
+    if (listeners) {
+      waiting.delete(threadId);
+      for (const wake of listeners) wake();
+    }
   };
   const release = (threadId: string) => {
     const remaining = (counts.get(threadId) ?? 1) - 1;
@@ -36,6 +43,19 @@ export const make = (): ThreadViewersShape => {
         () => Effect.sync(() => release(threadId)),
       );
     }),
+    whenViewed: Effect.fn("ThreadViewers.whenViewed")((threadId) =>
+      Effect.callback<void>((resume) => {
+        if (counts.has(threadId)) return resume(Effect.void);
+        const listeners = waiting.get(threadId) ?? new Set<() => void>();
+        waiting.set(threadId, listeners);
+        const wake = () => resume(Effect.void);
+        listeners.add(wake);
+        return Effect.sync(() => {
+          listeners.delete(wake);
+          if (listeners.size === 0 && waiting.get(threadId) === listeners) waiting.delete(threadId);
+        });
+      }),
+    ),
     isViewed: (threadId) => counts.has(threadId),
     track: (threadId, stream) =>
       Stream.suspend(() => {

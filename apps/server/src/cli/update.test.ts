@@ -109,9 +109,14 @@ it.effect("reads the newest version from the update feed file a mirror publishes
       yield* resolve("nightly", "linux", "arm64", "version: '1.5.0-nightly.20261101.2'\n"),
       "1.5.0-nightly.20261101.2",
     );
+    assert.equal(
+      yield* resolve("stable", "win32", "x64", "'version': '1.4.0'\nfiles: []\n"),
+      "1.4.0",
+    );
     assert.deepStrictEqual(requested, [
       "https://updates.example.com/t3code/latest-mac.yml?token=abc",
       "https://updates.example.com/t3code/nightly-linux-arm64.yml?token=abc",
+      "https://updates.example.com/t3code/latest.yml?token=abc",
     ]);
     // A feed for the wrong track is not trusted to mean the requested one.
     assert.include(
@@ -300,6 +305,36 @@ it.layer(NodeServices.layer)("cue update launcher", (it) => {
         const repointed = yield* repointLauncher({
           launchedAs,
           baseDir: linkedHome,
+          targetEntryPath,
+        }).pipe(Effect.provideService(HostProcess.Environment, { PATH: path.dirname(shim) }));
+
+        assert.equal(Option.getOrUndefined(repointed), shim);
+        assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${targetEntryPath}" %*`);
+      }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "repoints a Windows launcher that names the home through a link",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const physicalHome = path.join(root, "physical");
+        const linkedHome = path.join(root, "linked");
+        const physicalVersions = path.join(physicalHome, "runtime", "versions");
+        yield* fs.makeDirectory(path.join(physicalVersions, "1.0.0"), { recursive: true });
+        yield* fs.writeFileString(path.join(physicalVersions, "1.0.0", "t3.exe"), "");
+        yield* fs.symlink(physicalHome, linkedHome);
+        const launchedAs = path.join(linkedHome, "runtime", "versions", "1.0.0", "t3.exe");
+        const targetEntryPath = path.join(physicalVersions, "2.0.0", "t3.exe");
+        const shim = path.join(root, "bin", "t3.cmd");
+        yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
+        yield* fs.writeFileString(shim, `@echo off\r\n"${launchedAs}" %*`);
+
+        const repointed = yield* repointLauncher({
+          launchedAs,
+          baseDir: physicalHome,
           targetEntryPath,
         }).pipe(Effect.provideService(HostProcess.Environment, { PATH: path.dirname(shim) }));
 

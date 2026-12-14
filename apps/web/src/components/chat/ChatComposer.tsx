@@ -1,6 +1,8 @@
 import { copySnapshot } from "./copySnapshot";
 import { useAgentSetupOfferTyping } from "../../onboardingSurface/agentSetupOffer.logic";
 import { AGENT_SETUP_OFFER_COPY } from "../../onboardingSurface/agentSetupOfferCopy";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { recordingFile } from "../files/voiceWaveform";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -74,7 +76,7 @@ import { composerRecipientMention } from "../../composerRecipients/composerRecip
 import { useComposerRecipientBanner } from "../../composerRecipients/composerRecipients";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { isTriggerAtPromptStart, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import {
   canFallbackLocalFileToPath,
   type FolderDropTarget,
@@ -176,6 +178,7 @@ import {
   readComposerImageBytes,
   clipboardImageNotReady,
 } from "./composerAttachmentFiles";
+import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { prepareImageForAttachment } from "../../lib/imageCompression";
 import {
   releaseAttachmentUpload,
@@ -345,6 +348,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
 import { useSoftwareKeyboardOpen } from "../../hooks/useSoftwareKeyboardOpen";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import type { TimelineScrollKey } from "./pageScrollController";
 import { usePanelAnimationSettings } from "../../panelAnimations";
 import { readHostEnvironmentId } from "../../state/primaryEnvironment";
 import {
@@ -573,7 +577,7 @@ export interface ChatComposerProps {
   composerFilesRef: React.RefObject<ComposerFileAttachment[]>;
   composerTerminalContextsRef: React.RefObject<TerminalContextDraft[]>;
   composerRef: React.RefObject<ChatComposerHandle | null>;
-  onPageScrollKeyDown: (key: "PageUp" | "PageDown") => void;
+  onPageScrollKeyDown: (key: TimelineScrollKey, repeat: boolean) => boolean;
   onPageScrollKeyUp: (key: string) => void;
   onPageScrollRelease: () => void;
 
@@ -868,6 +872,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const queuedEditOwnsComposer =
     questionAttachmentTarget === null && pendingUserInputs.length === 0;
   const activeEditingQueuedAttachments = queuedEditOwnsComposer ? editingQueuedAttachments : null;
+  const queuedTiles = activeEditingQueuedAttachments?.filter(
+    ({ attachment, contextIds }) =>
+      !contextIds?.length ||
+      !isQueuedFileAttachment(attachment) ||
+      voiceMessageDuration(attachment) === null,
+  );
   const activeRemovedEditingQueuedAttachments = queuedEditOwnsComposer
     ? removedEditingQueuedAttachments
     : undefined;
@@ -971,27 +981,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const openPrLink = useOpenPrLink(routeThreadRef);
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
-  const composerContextActions = {
+  const expandComposerImage = (imageId: string) => {
+    const preview =
+      buildExpandedImagePreview(
+        composerImages,
+        imageId,
+        copyComposerSnapshotStable,
+        saveComposerImageEditStable,
+      ) ??
+      buildExpandedImagePreview(
+        (activeEditingQueuedAttachments ?? []).flatMap(({ attachment, url }) =>
+          isQueuedImageAttachment(attachment) && url ? [{ ...attachment, previewUrl: url }] : [],
+        ),
+        imageId,
+      );
+    if (preview) onExpandImage(preview);
+  };
+  const composerContextActionsBase = {
     environmentId,
     threadId: activeThreadId,
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,
-    expandImage: (imageId: string) => {
-      const preview =
-        buildExpandedImagePreview(
-          composerImages,
-          imageId,
-          copyComposerSnapshotStable,
-          saveComposerImageEditStable,
-        ) ??
-        buildExpandedImagePreview(
-          (activeEditingQueuedAttachments ?? []).flatMap(({ attachment, url }) =>
-            isQueuedImageAttachment(attachment) && url ? [{ ...attachment, previewUrl: url }] : [],
-          ),
-          imageId,
-        );
-      if (preview) onExpandImage(preview);
-    },
     openFile: (fileId: string) => {
       if (composerFiles.some((file) => file.id === fileId)) {
         setPreviewFileId(fileId);
@@ -1505,9 +1515,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerEnvironmentContexts.length,
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
+  const slashCommandAtPromptStart =
+    composerTrigger?.kind === "slash-command" &&
+    isTriggerAtPromptStart(
+      activePendingProgress ? activePendingProgress.customAnswer : prompt,
+      composerTrigger,
+    );
   const compactSlashCommandAvailable =
     composerTrigger?.kind === "slash-command" &&
-    prompt.slice(0, composerTrigger.rangeStart).trim() === "" &&
     !compactThreadUnavailable &&
     prompt.slice(composerTrigger.rangeEnd).trim() === "" &&
     composerImages.length + composerFiles.length === 0 &&
@@ -1533,6 +1548,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
     compactSlashCommandAvailable,
+    slashCommandAtPromptStart,
     selectedProvider,
     selectedProviderSkills,
     selectedProviderSlashCommands,
@@ -1769,10 +1785,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const copyComposerSnapshotStable = useStableCallback(copyComposerSnapshot);
   const saveComposerImageEdit = async (imageId: string, file: File) => {
     if (questionAttachmentTarget && activePendingIsResponding) return null;
-    const prepared = await prepareImageForAttachment(
-      file,
-      PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-    ).catch(() => null);
+    const prepared = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
+      resize: readResizeImageAttachments(),
+    }).catch(() => null);
     if (!prepared?.ok) return null;
     await readComposerImageBytes(prepared.file);
     // The edited bytes replace the old ones under the same id, so its finished upload is stale.
@@ -1784,6 +1799,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return stored ? { src: stored.previewUrl, file: stored.file } : null;
   };
   const saveComposerImageEditStable = useStableCallback(saveComposerImageEdit);
+  // Stable after the callbacks it reads, so the compiler can cache the actions every chip reads.
+  const expandImageStable = useStableCallback(expandComposerImage);
+  const composerContextActions = { ...composerContextActionsBase, expandImage: expandImageStable };
   const buildContextClipboardFragmentStable = useStableCallback(buildContextClipboardFragment);
   const {
     loadThreadTranscript,
@@ -2329,7 +2347,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             }),
         })
       : undefined;
+  const acceptsAudio =
+    !activePendingProgress &&
+    fileStagingLimit !== null &&
+    multipleModelSelections === null &&
+    selectedProviderStatus !== null &&
+    selectedProviderStatus.models.some(
+      (model) => model.slug === selectedModel && model.supportsAudioInput === true,
+    );
   const speechInput = useEnvironmentSpeechInput({
+    acceptsAudio,
+    attachAudio: async (wav) => {
+      const { staged } = await stageComposerAttachments([recordingFile(wav)]);
+      if (!staged) throw new Error(gt`Could not finish voice recording.`);
+    },
     environmentId,
     projectId: activeProjectId,
     projectName,
@@ -2338,6 +2369,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     readsActivity: false,
+    offerSetup: false,
     inlineSetup: true,
     persistentDraft: questionAttachmentTarget
       ? questionVoicePersistentDraft
@@ -2492,31 +2524,38 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     </div>
   ) : null;
   const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
+  // Another draft's recording dims this mic in place, so the footer keeps its width.
+  const showMic = speechInput.available || speechDownload || speechInput.busyElsewhere;
   const speechControls =
-    // Another draft's recording dims this mic in place, so the footer keeps its width.
-    speechInput.available || speechDownload || speechInput.busyElsewhere ? (
+    showMic || speechInput.state.phase === "error" ? (
       <>
         <ComposerSpeechNotice
           state={speechInput.state}
           download={speechDownload}
-          disabled={dictationDisabled}
+          disabled={
+            dictationDisabled ||
+            (!speechInput.available && speechInput.state.errorAction !== "settings")
+          }
           onStart={() => void speechInput.start()}
           onCancel={() => speechInput.cancel()}
           onCancelDownload={() => void speechInput.setup.cancelDownload()}
           onSkipPostProcessing={() => speechInput.skipPostProcessing()}
         />
-        <ComposerSpeechControls
-          floatingStatus
-          download={speechDownload}
-          state={speechInput.state}
-          shortcutLabel={dictationShortcutLabel}
-          disabled={dictationDisabled || speechInput.busyElsewhere}
-          onStart={() => void speechInput.start()}
-          onPrewarm={speechInput.prewarm}
-          onStop={() => void speechInput.stop()}
-          onCancel={() => speechInput.cancel()}
-          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-        />
+        {showMic ? (
+          <ComposerSpeechControls
+            floatingStatus
+            download={speechDownload}
+            state={speechInput.state}
+            shortcutLabel={dictationShortcutLabel}
+            rawAudio={speechInput.rawAudio}
+            disabled={dictationDisabled || speechInput.busyElsewhere}
+            onStart={() => void speechInput.start()}
+            onPrewarm={speechInput.prewarm}
+            onStop={() => void speechInput.stop()}
+            onCancel={() => speechInput.cancel()}
+            onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+          />
+        ) : null}
       </>
     ) : null;
 
@@ -4983,14 +5022,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 />
               </DeferredComposerCommandMenuLayer>
 
-              {!isComposerCollapsedMobile &&
-                activeEditingQueuedAttachments !== null &&
-                activeEditingQueuedAttachments.length > 0 && (
-                  <ComposerQueuedAttachmentRow
-                    attachments={activeEditingQueuedAttachments}
-                    onRemove={onRemoveEditingQueuedAttachment}
-                  />
-                )}
+              {!isComposerCollapsedMobile && queuedTiles && queuedTiles.length > 0 && (
+                <ComposerQueuedAttachmentRow
+                  attachments={queuedTiles}
+                  environmentId={environmentId}
+                  onOpen={onFileOpen}
+                  onRemove={onRemoveEditingQueuedAttachment}
+                />
+              )}
 
               {composerAttachmentMediaRow}
 
@@ -5101,7 +5140,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             type="button"
                             tabIndex={-1}
                             aria-label={gt`Use suggested prompt`}
-                            className="pointer-events-auto relative ms-2 inline-flex cursor-pointer rounded align-[1px] pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
+                            className="pointer-events-auto relative ms-2 -top-px inline-flex cursor-pointer rounded pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
                             onPointerDown={(event) => event.preventDefault()}
                             onClick={() => {
                               const accepted = promptSuggestionToAccept(

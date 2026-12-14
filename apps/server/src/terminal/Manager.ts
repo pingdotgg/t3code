@@ -90,6 +90,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
 import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProcessRunner from "../processRunner.ts";
+import * as WindowsProcessTable from "../process/windowsProcessTable.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
@@ -1145,6 +1146,10 @@ const windowsProcessTableSnapshot = Effect.fn("terminal.windowsProcessTableSnaps
   TerminalSubprocessCheckError,
   ProcessRunner.ProcessRunner
 > {
+  const native = yield* WindowsProcessTable.readWindowsProcessTableNative();
+  if (native !== null) {
+    return processTableSnapshotFromProcesses(native);
+  }
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const powershell = windowsPowerShellPath(yield* HostProcess.Environment);
   const command =
@@ -1626,6 +1631,9 @@ function findEscapeSequenceEndIndex(input: string, start: number): number | null
 // libghostty prints UTF-8 C1 code points (U+0080-U+009F) as text, so only ESC starts a sequence.
 const HISTORY_SEQUENCE_START = /\u001b/;
 const NEXT_HISTORY_SEQUENCE_START = new RegExp(HISTORY_SEQUENCE_START.source, "g");
+// Most output only colours text: a chunk whose every sequence is a whole CSI that history keeps
+// passes through as it came.
+const UNKEPT_SEQUENCE_START = /\u001b(?!\[[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))/;
 
 // Clients keep this much output and drop a sequence their trim cuts through, so none of them
 // could replay a longer string or CSI whole.
@@ -1697,7 +1705,7 @@ export function sanitizeTerminalHistoryChunk(
   data: string,
   omitted?: string[],
 ): { visibleText: string; pendingControlSequence: string } {
-  if (pendingControlSequence.length === 0 && !HISTORY_SEQUENCE_START.test(data)) {
+  if (pendingControlSequence.length === 0 && !UNKEPT_SEQUENCE_START.test(data)) {
     return { visibleText: data, pendingControlSequence: "" };
   }
 
@@ -2833,6 +2841,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const persistedHistory = new WeakMap<BoundedTerminalHistory, TerminalHistoryPersistenceCursor>();
   const closedHistories = new WeakSet<BoundedTerminalHistory>();
+  const liveHistories = new WeakMap<BoundedTerminalHistory, Deferred.Deferred<void>>();
+  const finishOutput = (history: BoundedTerminalHistory) => {
+    const stopped = liveHistories.get(history);
+    if (!stopped) return;
+    liveHistories.delete(history);
+    Deferred.doneUnsafe(stopped, Effect.void);
+  };
   // Flushes run outside the worker's dispatcher; writes stay one at a time, as when it ran them
   // all. Distinct terminal ids can also share a file on case-insensitive filesystems.
   const historyWrites = yield* Semaphore.make(1);
@@ -2854,8 +2869,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       if (closedHistories.has(request.history)) {
         return;
       }
-      if (!request.immediate) {
-        yield* Effect.sleep(DEFAULT_PERSIST_DEBOUNCE_MS);
+      // Waiting for more output after the PTY stops holds evicted histories in
+      // the queue and stalls close or reopen for the full debounce interval.
+      const stopped = liveHistories.get(request.history);
+      if (!request.immediate && stopped) {
+        yield* Deferred.await(stopped).pipe(Effect.timeoutOption(DEFAULT_PERSIST_DEBOUNCE_MS));
       }
       if (closedHistories.has(request.history)) {
         return;
@@ -3239,6 +3257,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         cleanupProcessHandles(session);
         session.process = null;
         releasePaste(process);
+        finishOutput(session.history);
         session.pid = null;
         session.hasRunningSubprocess = false;
         session.childCommandLabel = null;
@@ -3313,6 +3332,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       cleanupProcessHandles(session);
       session.process = null;
       releasePaste(process);
+      finishOutput(session.history);
       session.pid = null;
       session.hasRunningSubprocess = false;
       session.childCommandLabel = null;
@@ -3552,6 +3572,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               session.shell = spawnResult.shell;
               session.pid = processPid;
               session.status = "running";
+              liveHistories.set(session.history, Deferred.makeUnsafe<void>());
               // onExit may replay an exit immediately; accept it before subscribing.
               session.unsubscribeData = spawnResult.process.onData((data) => {
                 if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {

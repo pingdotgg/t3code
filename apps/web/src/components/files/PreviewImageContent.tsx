@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -54,7 +54,41 @@ export default function PreviewImageContent(props: {
         )
       : 1;
   const scale = zoom ?? fit;
-  const changeZoom = (factor: number) => setZoom(Math.max(0.05, Math.min(8, scale * factor)));
+  // Several pinch events can land before a render, so each one scales the pending zoom.
+  const changeZoom = (factor: number) =>
+    setZoom((current) => Math.max(0.05, Math.min(8, (current ?? fit) * factor)));
+  // A trackpad pinch arrives as a ctrl wheel (Chromium, Electron) or as gesture events with a
+  // cumulative scale (Safari). Without these the browser zooms the whole app instead of the image.
+  const gestureScale = useRef(1);
+  const wheelZoom = useEffectEvent((event: WheelEvent) => {
+    if (!event.ctrlKey || !natural.width) return;
+    event.preventDefault();
+    changeZoom(Math.exp(-Math.max(-25, Math.min(25, event.deltaY)) / 100));
+  });
+  const gestureZoom = useEffectEvent((event: Event) => {
+    if (!natural.width) return;
+    event.preventDefault();
+    const next = (event as Event & { scale?: number }).scale;
+    if (typeof next !== "number" || !Number.isFinite(next) || next <= 0) return;
+    if (event.type === "gesturechange") changeZoom(next / gestureScale.current);
+    gestureScale.current = next;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React wheel listeners are passive and React has no gesture events, so only native listeners can stop a pinch from zooming the page.
+  useEffect(() => {
+    if (error) return;
+    const node = ref.current;
+    if (!node) return;
+    const onWheel = (event: WheelEvent) => wheelZoom(event);
+    const onGesture = (event: Event) => gestureZoom(event);
+    node.addEventListener("wheel", onWheel, { passive: false });
+    node.addEventListener("gesturestart", onGesture, { passive: false });
+    node.addEventListener("gesturechange", onGesture, { passive: false });
+    return () => {
+      node.removeEventListener("wheel", onWheel);
+      node.removeEventListener("gesturestart", onGesture);
+      node.removeEventListener("gesturechange", onGesture);
+    };
+  }, [error]);
   if (error)
     return (
       <FileSurfaceFailure

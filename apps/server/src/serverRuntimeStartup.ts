@@ -4,7 +4,6 @@ import {
   DEFAULT_MODEL,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
-  isListedThreadLineage,
   type ModelSelection,
   type Project,
   ProjectId,
@@ -14,6 +13,7 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -45,6 +45,8 @@ import * as ProjectService from "./project/ProjectService.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { VcsAutomaticFetchInterval } from "./vcs/VcsAutomaticFetchInterval.ts";
+import { remoteRefreshFailureDelay } from "./vcs/VcsStatusBroadcaster.ts";
+import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -195,6 +197,16 @@ interface AutoBootstrapWelcomeTargets {
   readonly bootstrapThreadCreated?: boolean;
 }
 
+// A slow scan that succeeds (e.g. a dirty checkout that stays behind) waits this many times its own
+// duration, so a huge checkout cannot keep Git busy around the clock.
+const AUTO_PULL_DURATION_PACING_FACTOR = 4;
+const AUTO_PULL_MAX_PACING_DELAY = Duration.minutes(15);
+
+export interface AutoPullPacing {
+  readonly interval: Duration.Duration;
+  readonly roots: Map<string, { readonly consecutiveFailures: number; readonly retryAtMs: number }>;
+}
+
 /**
  * Pulls each enabled project root that is behind on its default branch. A root on another branch
  * is left alone, and its default branch is moved forward instead. `skips` holds why each root was
@@ -203,6 +215,7 @@ interface AutoBootstrapWelcomeTargets {
 export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull">>,
   settings = DEFAULT_SERVER_SETTINGS,
+  pacing?: AutoPullPacing,
   skips = new Map<string, string>(),
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
@@ -214,6 +227,10 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         .map((project) => project.workspaceRoot),
     ),
   ];
+  const passStartedAtMs = yield* Clock.currentTimeMillis;
+  const dueRoots = pacing
+    ? workspaceRoots.filter((cwd) => (pacing.roots.get(cwd)?.retryAtMs ?? 0) <= passStartedAtMs)
+    : workspaceRoots;
 
   /** Pulls `cwd` when it can, and returns why not otherwise; null when there is nothing to say. */
   const pull = Effect.fn("autoPullProjects.pull")(function* (cwd: string) {
@@ -251,24 +268,50 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   });
 
   yield* Effect.forEach(
-    workspaceRoots,
+    dueRoots,
     (cwd) =>
-      pull(cwd).pipe(
-        Effect.flatMap((reason) => {
-          if (reason === null) return Effect.sync(() => skips.delete(cwd));
-          const standing = skips.get(cwd) === reason;
-          skips.set(cwd, reason);
-          return standing
-            ? Effect.logDebug("Skipped automatic project pull", { cwd, reason })
-            : Effect.logInfo("Skipped automatic project pull", { cwd, reason });
-        }),
-        Effect.catch((cause) =>
-          Effect.logWarning("Automatic project pull failed", {
-            cwd,
-            cause,
+      Effect.gen(function* () {
+        const startedAtMs = yield* Clock.currentTimeMillis;
+        const failure = yield* pull(cwd).pipe(
+          Effect.flatMap((reason) => {
+            if (reason === null) return Effect.sync(() => skips.delete(cwd));
+            const standing = skips.get(cwd) === reason;
+            skips.set(cwd, reason);
+            return standing
+              ? Effect.logDebug("Skipped automatic project pull", { cwd, reason })
+              : Effect.logInfo("Skipped automatic project pull", { cwd, reason });
           }),
-        ),
-      ),
+          Effect.as(undefined),
+          Effect.catch((cause) => Effect.succeed({ cause })),
+        );
+        if (!pacing) {
+          if (failure)
+            yield* Effect.logWarning("Automatic project pull failed", { cwd, ...failure });
+          return;
+        }
+        const finishedAtMs = yield* Clock.currentTimeMillis;
+        const consecutiveFailures = failure
+          ? (pacing.roots.get(cwd)?.consecutiveFailures ?? 0) + 1
+          : 0;
+        const nextDelayMs = Math.max(
+          Math.min(
+            (finishedAtMs - startedAtMs) * AUTO_PULL_DURATION_PACING_FACTOR,
+            Duration.toMillis(AUTO_PULL_MAX_PACING_DELAY),
+          ),
+          failure
+            ? Duration.toMillis(remoteRefreshFailureDelay(consecutiveFailures, pacing.interval))
+            : 0,
+        );
+        pacing.roots.set(cwd, { consecutiveFailures, retryAtMs: finishedAtMs + nextDelayMs });
+        if (failure) {
+          yield* Effect.logWarning("Automatic project pull failed", {
+            cwd,
+            ...failure,
+            consecutiveFailures,
+            nextDelayMs,
+          });
+        }
+      }),
     { concurrency: 4, discard: true },
   );
 });
@@ -276,7 +319,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
 const resolveWelcomeBase = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const segments = serverConfig.cwd.split(/[/\\]/).filter(Boolean);
-  const projectName = segments[segments.length - 1] ?? "project";
+  const projectName = segments.at(-1)?.trim() || "project";
 
   return {
     cwd: serverConfig.cwd,
@@ -289,7 +332,7 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
   const randomUUID = random.uuidV4();
   const serverConfig = yield* ServerConfig.ServerConfig;
   const projects = yield* ProjectService.ProjectService;
-  const threads = yield* ThreadManagement.ThreadManagementService;
+  const threads = yield* ProjectionStore.ProjectionStoreV2;
   const threadLaunch = yield* ThreadLaunch.ThreadLaunchService;
   const path = yield* Path.Path;
 
@@ -319,10 +362,8 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
     if (bootstrapped === undefined) return {} satisfies AutoBootstrapWelcomeTargets;
     const { project } = bootstrapped;
     bootstrapProjectCreated = bootstrapped.created;
-    const existingThread = (yield* threads.listActiveShellIndex()).find(
-      (thread) => thread.projectId === project.id && isListedThreadLineage(thread.lineage),
-    );
-    if (existingThread === undefined) {
+    const existingThreadId = yield* threads.findWelcomeThreadId(project.id);
+    if (existingThreadId === null) {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const settings = yield* serverSettings.getSettings;
       const launched = yield* threadLaunch
@@ -360,7 +401,7 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
       bootstrapThreadCreated = launched !== undefined;
     } else {
       bootstrapProjectId = project.id;
-      bootstrapThreadId = existingThread.id;
+      bootstrapThreadId = existingThreadId;
     }
   }
 
@@ -609,11 +650,21 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
     const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+    const autoPullRoots: AutoPullPacing["roots"] = new Map();
     const autoPullSkips = new Map<string, string>();
     const autoPullEnabledProjects = Effect.gen(function* () {
       const projects = yield* projectStore.listShells();
       const settings = yield* serverSettings.getSettings;
-      yield* autoPullProjects(projects, settings, autoPullSkips);
+      const interval = yield* automaticFetchInterval;
+      yield* autoPullProjects(
+        projects,
+        settings,
+        {
+          interval: Duration.isZero(interval) ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL : interval,
+          roots: autoPullRoots,
+        },
+        autoPullSkips,
+      );
     }).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Failed to load projects for automatic pull", { cause }),

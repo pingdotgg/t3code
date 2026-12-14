@@ -265,13 +265,23 @@ describe("OpenCode2Client usage limits", () => {
       assert.isTrue(
         first?.windows.every((window) => window.resetsAt === "2026-11-01T00:00:00.000Z"),
       );
-      assert.include(first?.windows[3]?.label ?? "", "Shared");
-      assert.include(first?.windows[4]?.label ?? "", "Model A");
+      assert.deepStrictEqual(
+        first?.windows.map((window) => window.label),
+        [
+          "Go session",
+          "Go weekly",
+          "Go monthly",
+          "Shared Console budget for all spend",
+          "Model A on the individual Console budget",
+          "Model B on the individual Console budget",
+          "Individual Console budget for all spend",
+          "Most used model across Unknown spend on the individual Console budget",
+        ],
+      );
       assert.deepStrictEqual(first?.windows[4]?.modelIds, ["opencode/a"]);
       assert.strictEqual(first?.windows[3]?.modelIds, undefined);
       assert.deepStrictEqual(first?.windows[3]?.providerIds, ["opencode", "console-custom"]);
       assert.deepStrictEqual(first?.windows[7]?.modelIds, []);
-      assert.include(first?.windows[7]?.label ?? "", "Most used model");
       // OpenCode reports no account email, so the workspace is what lets environments share a row.
       assert.isString(first?.credentialFingerprint);
       workspace = "wrk_switched";

@@ -19,6 +19,7 @@ import {
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
+import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { productSurface } from "../../product/productFlags";
@@ -256,6 +257,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   // this sidebar, rather than a path whose page is still loading.
   const locationPathname = useLocation({ select: (location) => location.pathname });
   const isOnUtilityPage = isSidebarUtilityPage(useShownPathname() ?? locationPathname);
+  const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
     if (isMobile) {
@@ -284,7 +286,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
 
   return (
-    <SidebarMenu className="flex-row items-center">
+    // Keep room for undo and updates at the minimum sidebar width.
+    <SidebarMenu className="flex-row items-center @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=icon]]:max-w-6">
       {isOnUtilityPage ? (
         <SidebarMenuItem className="min-w-0 flex-1">
           <SidebarMenuButton data-track="sidebar.back" onClick={handleBackClick}>
@@ -297,7 +300,17 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       ) : (
         <>
           <SidebarUtilityItem
-            icon={<SettingsIcon />}
+            icon={
+              <>
+                <SettingsIcon />
+                {hasMcpFailures ? (
+                  <span
+                    aria-hidden
+                    className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
+                  />
+                ) : null}
+              </>
+            }
             label={gt`Settings`}
             track="sidebar.settings"
             onClick={handleSettingsClick}
@@ -322,21 +335,28 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       {/* Cue: the undo notice sits above this row (SidebarFooterNotices). */}
       {productSurface("sidebarNotifications") === "cue" ? null : <SidebarThreadUndoNotice />}
       <SidebarUpdatePill />
+      <SidebarHostPressureWarning />
     </SidebarMenu>
   );
 });
 
-export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+  isElectron = false,
+}: {
+  // Cue: optional so the uiStates fixtures render the footer without the desktop shell.
+  isElectron?: boolean;
+}) {
   return (
-    <SidebarFooter ref={observeSidebarFooterHeight}>
-      <SidebarHostPressureWarning />
+    <SidebarFooter ref={observeSidebarFooterHeight} className="@container">
       <SidebarProviderUpdatePill />
       {productSurface("sidebarNotifications") === "cue" ? (
         <SidebarFooterNotices />
       ) : (
         <SidebarUpdateArchitectureWarning />
       )}
-      <SidebarUtilityMenu />
+      <div className={cn(isElectron && "drag-region")}>
+        <SidebarUtilityMenu />
+      </div>
     </SidebarFooter>
   );
 });

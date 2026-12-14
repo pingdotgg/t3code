@@ -1,4 +1,3 @@
-import * as Option from "effect/Option";
 import { mFallback, msg, select, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type {
@@ -17,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { sameData } from "./sameData.ts";
 
@@ -24,6 +24,7 @@ import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts
 import {
   delegatedChildIsWorking,
   presentThreadShell,
+  shellRuntime,
   threadFollowsConnection,
   threadRuntimeIsActive,
 } from "./models.ts";
@@ -90,20 +91,17 @@ export function isShownUnderParent(
  * `movedCopyKeysAtom` dropped it because the continuation was archived or deleted.
  */
 export function movedThreadCopyKeys(
-  threads: Iterable<
+  threads: ReadonlyArray<
     Pick<EnvironmentThreadShell, "environmentId" | "id"> & {
       readonly handoff?: EnvironmentThreadShell["handoff"];
     }
   >,
 ): ReadonlySet<string> {
   const departed: Array<{ readonly key: string; readonly continuesAs: string }> = [];
-  const listed = new Set<string>();
   for (const thread of threads) {
-    const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
-    listed.add(key);
     if (thread.handoff?.state === "departed") {
       departed.push({
-        key,
+        key: threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
         continuesAs: threadKey({
           environmentId: thread.handoff.environmentId,
           threadId: thread.handoff.threadId,
@@ -111,6 +109,12 @@ export function movedThreadCopyKeys(
       });
     }
   }
+  if (departed.length === 0) return new Set();
+  const listed = new Set(
+    threads.map((thread) =>
+      threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+    ),
+  );
   return new Set(departed.flatMap((copy) => (listed.has(copy.continuesAs) ? [copy.key] : [])));
 }
 
@@ -173,9 +177,11 @@ export function subagentRequest(thread: OrchestrationV2ThreadShell): PendingSuba
   ) {
     return null;
   }
+  // A link card still asks the user after the run that posted it ends.
   return (
-    (isChildRunLive(thread) ? requestOf(thread) : null) ??
-    (waitsOnUser(thread) ? "user_input" : null)
+    (isChildRunLive(thread) || thread.pendingRuntimeRequest?.userOnly === true
+      ? requestOf(thread)
+      : null) ?? (waitsOnUser(thread) ? "user_input" : null)
   );
 }
 
@@ -498,19 +504,22 @@ export function createEnvironmentThreadShellAtoms(input: {
   const ungrouped = new WeakMap<OrchestrationV2ThreadShell, OrchestrationV2ThreadShell>();
   const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ReadonlyArray<OrchestrationV2ThreadShell> => {
-      const threads = get(input.snapshotAtom(environmentId))?.threads ?? EMPTY_THREADS;
-      const listed =
-        get(input.threadGroupsEnabledAtom(environmentId)) || !threads.some((thread) => thread.group)
-          ? threads
-          : threads.map((thread) => {
-              if (!thread.group) return thread;
-              let copy = ungrouped.get(thread);
-              if (!copy) ungrouped.set(thread, (copy = { ...thread, group: null }));
-              return copy;
-            });
-      // Publish the family and its visibility filter in the same batch.
-      Atom.batch(() => get.setSelf(listed));
-      return listed;
+      let threads = get(input.snapshotAtom(environmentId))?.threads ?? EMPTY_THREADS;
+      if (
+        !get(input.threadGroupsEnabledAtom(environmentId)) &&
+        threads.some((thread) => thread.group)
+      ) {
+        threads = threads.map((thread) => {
+          if (!thread.group) return thread;
+          let copy = ungrouped.get(thread);
+          if (!copy) ungrouped.set(thread, (copy = { ...thread, group: null }));
+          return copy;
+        });
+      }
+      // A family changes the list and its visibility filter together. Publish inside
+      // the batch so subscribers never see new children with the old hidden keys.
+      Atom.batch(() => get.setSelf(threads));
+      return threads;
     }).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
   );
 
@@ -856,6 +865,7 @@ export function createEnvironmentThreadShellAtoms(input: {
             thread.title === next[index]?.title &&
             thread.hasPendingApprovals === next[index]?.hasPendingApprovals &&
             thread.hasPendingUserInput === next[index]?.hasPendingUserInput &&
+            thread.pendingGuestMessageCount === next[index]?.pendingGuestMessageCount &&
             thread.pendingSubagentRequest === next[index]?.pendingSubagentRequest,
         )
       ) {
@@ -917,7 +927,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     return refs;
   }).pipe(Atom.withLabel("environment-thread-refs"));
 
-  const threadShellsAtom = Atom.make((get) => {
+  const threadShellsAtom = Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
     const next: EnvironmentThreadShell[] = [];
     const remote = get(remoteWorkAtom);
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
@@ -1074,7 +1084,7 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   // Lists that arrange threads read navigationThreadShellsAtom; search paths read
   // liveNavigationThreadShellsAtom so open recency stays current while searching.
-  const liveNavigationThreadShellsAtom = Atom.make((get) => {
+  const liveNavigationThreadShellsAtom = Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
     const next: EnvironmentThreadShell[] = [];
     const underParent = get(delegatedUnderParentAtom);
     const hidden = get(hiddenThreadKeysAtom);
@@ -1098,9 +1108,15 @@ export function createEnvironmentThreadShellAtoms(input: {
       }
     }
     const movedCopies = movedThreadCopyKeys(next);
-    return movedCopies.size === 0
-      ? next
-      : next.filter((thread) => !movedCopies.has(shellKey(thread)));
+    if (movedCopies.size > 0) {
+      const listed = next.filter(
+        (thread) =>
+          !movedCopies.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id })),
+      );
+      next.length = 0;
+      next.push(...listed);
+    }
+    return next;
   }).pipe(
     Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>),
     Atom.withLabel("environment-live-navigation-thread-shells"),
@@ -1114,48 +1130,40 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   // Quiet subagent children grouped by parent thread; suppresses streaming ticks on running subagents.
   const subagentChildrenByParentAtomFamily = Atom.family((environmentId: EnvironmentId) => {
-    let previous = new Map<ThreadId, ReadonlyArray<OrchestrationV2ThreadShell>>();
-    return Atom.make((get) => {
-      const threads = get(environmentThreadsAtom(environmentId));
+    const quietThreads = quietRows(
+      environmentThreadsAtom(environmentId),
+      (thread) => thread.id,
+      (before, after) => sameQuietThread(before, after, threadRuntimeIsActive(shellRuntime(after))),
+    );
+    const grouped = Atom.make((get) => {
       const next = new Map<ThreadId, OrchestrationV2ThreadShell[]>();
-      for (const thread of threads) {
+      for (const thread of get(quietThreads)) {
         if (thread.lineage.relationshipToParent !== "subagent") continue;
         if (thread.lineage.sideChat === true) continue;
         const parentId = thread.lineage.parentThreadId;
         if (parentId === null || parentId === thread.id) continue;
-        const quiet =
-          get(quietThreadShellAtomFamily(threadKey({ environmentId, threadId: thread.id })))
-            ?.source ?? thread;
         const existing = next.get(parentId);
-        if (existing) existing.push(quiet);
-        else next.set(parentId, [quiet]);
+        if (existing) existing.push(thread);
+        else next.set(parentId, [thread]);
       }
-      let same = next.size === previous.size;
-      if (same) {
-        for (const [parentId, children] of next) {
-          const prevChildren = previous.get(parentId);
-          if (prevChildren === undefined || !arrayElementsEqual(prevChildren, children)) {
-            same = false;
-            break;
-          }
-        }
-      }
-      if (same) return previous;
-      previous = next;
       return next;
+    });
+    return Atom.withEquality(grouped, (previous, next) => {
+      if (next.size !== previous.size) return false;
+      for (const [parentId, children] of next) {
+        const prevChildren = previous.get(parentId);
+        if (prevChildren === undefined || !arrayElementsEqual(prevChildren, children)) return false;
+      }
+      return true;
     }).pipe(Atom.withLabel(`environment-subagent-children-by-parent:${environmentId}`));
   });
 
   // Descendant subagent shells under a thread (direct children and nested sub-subagents).
   const descendantSubagentsAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
-    let previous = EMPTY_THREADS;
     return Atom.make((get) => {
       const childrenByParent = get(subagentChildrenByParentAtomFamily(ref.environmentId));
-      if (!childrenByParent.has(ref.threadId)) {
-        previous = EMPTY_THREADS;
-        return previous;
-      }
+      if (!childrenByParent.has(ref.threadId)) return EMPTY_THREADS;
       const seen = new Set<ThreadId>([ref.threadId]);
       const queue: ThreadId[] = [ref.threadId];
       const next: OrchestrationV2ThreadShell[] = [];
@@ -1167,10 +1175,11 @@ export function createEnvironmentThreadShellAtoms(input: {
           queue.push(child.id);
         }
       }
-      if (arrayElementsEqual(previous, next)) return previous;
-      previous = next;
       return next;
-    }).pipe(Atom.withLabel(`environment-descendant-subagents:${key}`));
+    }).pipe(
+      Atom.withEquality(arrayElementsEqual<OrchestrationV2ThreadShell>),
+      Atom.withLabel(`environment-descendant-subagents:${key}`),
+    );
   });
 
   return {

@@ -8,12 +8,50 @@
   "2fcf62b16083c240": "无法保存前端偏好设置",
   "e65bbe9fcd576a10": "确定",
   "0d4569fb5cff90e0": "正在检查新版本…",
-  "be924a534cb8ecc5": ["版本 ", ["version"], " 可用。它可能包含修复。"],
-  "72dea87608e4858d": ["更新到 ", ["version"]],
-  "c8c46d877ff28657": ["正在下载 ", ["version"], "。下载完成后 Cue 将重启。"],
-  "323b3dd40a1998b3": ["正在下载 ", ["version"], "（", ["percent"], "%）。下载完成后 Cue 将重启。"],
-  "bf2b26aeee1552f1": ["版本 ", ["version"], " 曾在此计算机上正常启动。下载并安装它即可回退。"],
-  "518893f91e445430": ["下载 ", ["version"]],
+  "be924a534cb8ecc5": [
+    "版本 ",
+    [
+      "version"
+    ],
+    " 可用。它可能包含修复。"
+  ],
+  "72dea87608e4858d": [
+    "更新到 ",
+    [
+      "version"
+    ]
+  ],
+  "c8c46d877ff28657": [
+    "正在下载 ",
+    [
+      "version"
+    ],
+    "。下载完成后 Cue 将重启。"
+  ],
+  "323b3dd40a1998b3": [
+    "正在下载 ",
+    [
+      "version"
+    ],
+    "（",
+    [
+      "percent"
+    ],
+    "%）。下载完成后 Cue 将重启。"
+  ],
+  "bf2b26aeee1552f1": [
+    "版本 ",
+    [
+      "version"
+    ],
+    " 曾在此计算机上正常启动。下载并安装它即可回退。"
+  ],
+  "518893f91e445430": [
+    "下载 ",
+    [
+      "version"
+    ]
+  ],
   "60372d4553a730fd": "从发布页面获取其他版本。",
   "c53bda742e62e95f": "打开发布页面",
   "c4a4e3f32e7c865f": "你的组织托管策略阻止了 Cue 启动。请将以下详细信息发送给你的 IT 管理员。",
@@ -21,41 +59,70 @@
   "2a1bb6d6e945a5e9": "复制详情",
   "36376190a4b2e0fa": "退出",
   "8ac85f6f6b935f15": "服务器没有输出任何内容。",
-  "466b8c158589c3b4": ["版本 ", ["version"], "。Cue 会在后台重试。日志：", ["logDir"]],
+  "466b8c158589c3b4": [
+    "版本 ",
+    [
+      "version"
+    ],
+    "。Cue 会在后台重试。日志：",
+    [
+      "logDir"
+    ]
+  ],
   "b3b32bfa7854fcce": "WSL isn't available",
   "6c3c34f7555101f9": "Cue couldn't start in WSL ({reason}), so it's running on Windows for this launch. It tries WSL again the next time the app starts.",
   "1ac9ad9a0d7df214": "Cue couldn't start in WSL ({reason}), so it's running on Windows for now. Fix WSL, then turn it back on in Settings > Sharing & access.",
   "427c56f43d4d6f0c": "Another Cue server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `cue update`. If the older launcher cannot update, run `cue service uninstall` and optionally reinstall with `cue service install` from a current CLI. Get the current CLI from https://github.com/ImLukeF/cue/releases if `cue` is missing or outdated, and pass `--base-dir` with the service's Cue home to each command. Then reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server.",
   "24dddab337fe9d90": [
     "The Cue background service is using this Cue home (PID ",
-    ["pid"],
+    [
+      "pid"
+    ],
     ", port ",
-    ["port"],
+    [
+      "port"
+    ],
     ", version ",
-    ["version"],
+    [
+      "version"
+    ],
     "). Stop it with `cue service uninstall`, passing `--base-dir` with this Cue home, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "ac37d96bf35d0a7a": [
     "The Cue background service is using this Cue home (PID ",
-    ["pid"],
+    [
+      "pid"
+    ],
     ", port ",
-    ["port"],
+    [
+      "port"
+    ],
     "). Stop it with `cue service uninstall`, passing `--base-dir` with this Cue home, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "7c0ca541577e6847": [
     "Another Cue server (for example `cue serve`, or one started over SSH) is using this Cue home (PID ",
-    ["pid"],
+    [
+      "pid"
+    ],
     ", port ",
-    ["port"],
+    [
+      "port"
+    ],
     ", version ",
-    ["version"],
+    [
+      "version"
+    ],
     "). If a Cue app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "c51f559c5d182039": [
     "Another Cue server (for example `cue serve`, or one started over SSH) is using this Cue home (PID ",
-    ["pid"],
+    [
+      "pid"
+    ],
     ", port ",
-    ["port"],
+    [
+      "port"
+    ],
     "). If a Cue app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Cue. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "90ccaf218f2b1927": "设置屏幕录制",
@@ -67,80 +134,209 @@
   "8930286b4c6e67d8": "此证书并非由受信任的机构签发。",
   "fafa28a9a0c86ad8": "此证书不适用于当前地址。",
   "534feb3050ddeb82": "此证书已过期或尚未生效。",
-  "b5c3a0e2519a5be0": [["origin"], " 想使用你的摄像头和麦克风"],
-  "b1ae3d5ae4066f18": [["origin"], " 想使用你的麦克风"],
-  "fae6dfa023d0a4a4": [["origin"], " 想使用你的摄像头"],
+  "b5c3a0e2519a5be0": [
+    [
+      "origin"
+    ],
+    " 想使用你的摄像头和麦克风"
+  ],
+  "b1ae3d5ae4066f18": [
+    [
+      "origin"
+    ],
+    " 想使用你的麦克风"
+  ],
+  "fae6dfa023d0a4a4": [
+    [
+      "origin"
+    ],
+    " 想使用你的摄像头"
+  ],
   "96d7b730a5816ed0": "macOS 已阻止 Cue 使用你的摄像头和麦克风",
   "ef19d58254ba7fa0": "macOS 已阻止 Cue 使用你的麦克风",
   "67ad4ef0750185b7": "macOS 已阻止 Cue 使用你的摄像头",
   "c345d00924a92be1": "打开",
   "744985ab3a0d1e4e": "取消",
-  "7fbe6d61df6b59b8": ["要打开此 ", ["protocol"], " 链接吗？"],
-  "e2bde7802b0fb8b2": ["浏览器中的页面想打开另一个应用：\n\n", ["url"]],
+  "7fbe6d61df6b59b8": [
+    "要打开此 ",
+    [
+      "protocol"
+    ],
+    " 链接吗？"
+  ],
+  "e2bde7802b0fb8b2": [
+    "浏览器中的页面想打开另一个应用：\n\n",
+    [
+      "url"
+    ]
+  ],
   "c4e4ae0b8fe1b147": "信任并记住",
-  "1c99bdb4ea717497": [["host"], " 的证书不受信任"],
-  "cf80c5ce72c27154": ["颁发给：", ["name"]],
-  "b6276c40af82225c": ["颁发者：", ["name"]],
-  "d6aea91e5a2a33c0": ["有效期：", ["start"], " – ", ["end"]],
-  "b6885e2f5a4dda1a": ["指纹：", ["fingerprint"]],
+  "1c99bdb4ea717497": [
+    [
+      "host"
+    ],
+    " 的证书不受信任"
+  ],
+  "cf80c5ce72c27154": [
+    "颁发给：",
+    [
+      "name"
+    ]
+  ],
+  "b6276c40af82225c": [
+    "颁发者：",
+    [
+      "name"
+    ]
+  ],
+  "d6aea91e5a2a33c0": [
+    "有效期：",
+    [
+      "start"
+    ],
+    " – ",
+    [
+      "end"
+    ]
+  ],
+  "b6885e2f5a4dda1a": [
+    "指纹：",
+    [
+      "fingerprint"
+    ]
+  ],
   "adb80c5e0028772a": "仅在确认此证书属于该网站时信任它。清除此浏览器配置的 cookies 后将不再信任此证书。",
-  "08b5d738539b7463": ["无法信任 ", ["host"], " 的证书"],
+  "08b5d738539b7463": [
+    "无法信任 ",
+    [
+      "host"
+    ],
+    " 的证书"
+  ],
   "4dfc6791eca1272b": "Cue 无法保存此次批准，因此页面仍被阻止。请检查磁盘空间和数据目录的写入权限后重试。",
   "68efd8afc5acda41": "允许",
   "b99b41c2bbd45a69": "阻止",
-  "50f30c68d9047924": [["origin"], " 想要获取你的位置"],
-  "d2531b5fc19c58b3": [["origin"], " 想查看复制到剪贴板的文字和图片"],
+  "50f30c68d9047924": [
+    [
+      "origin"
+    ],
+    " 想要获取你的位置"
+  ],
+  "d2531b5fc19c58b3": [
+    [
+      "origin"
+    ],
+    " 想查看复制到剪贴板的文字和图片"
+  ],
   "b413b6902ef39fb7": "请在“系统设置 › 隐私与安全性”中允许 Cue，然后重新启动 Cue。",
   "3dc72d36f773ee32": "离开",
   "21da1557b49dac2b": "留下",
   "91e43e48467582a4": "要离开此页面吗？",
   "024cc23f99870bbd": "所做的更改可能不会保存。",
-  "2605288cfd106cc8": ["预览 · ", ["title"]],
+  "2605288cfd106cc8": [
+    "预览 · ",
+    [
+      "title"
+    ]
+  ],
   "5fc83e63e028cfed": "浏览器预览",
   "9a977b37cce7d9ea": "未命名通行密钥",
   "8cfcc2b2943aae3e": "选择通行密钥",
   "936b24e87270b744": "Nightly 版",
   "e0b83984bb26f730": "稳定版",
   "401d077e95c45668": "已是最新版本！",
-  "1036cca19943d098": ["Cue ", ["version"], " 已是最新版本。"],
+  "1036cca19943d098": [
+    "Cue ",
+    [
+      "version"
+    ],
+    " 已是最新版本。"
+  ],
   "bc180ba81f137d59": "有可用更新",
   "b425aa9e1230a06d": "Cue 有新版本可用。",
-  "a95f264b06e5e3af": ["Cue ", ["version"], " 可用。"],
-  "6825ce1153db26bf": ["你当前运行的是 Cue ", ["version"], "。"],
+  "a95f264b06e5e3af": [
+    "Cue ",
+    [
+      "version"
+    ],
+    " 可用。"
+  ],
+  "6825ce1153db26bf": [
+    "你当前运行的是 Cue ",
+    [
+      "version"
+    ],
+    "。"
+  ],
   "716c7a6c7bba40ad": "下载",
   "e821adbeb7085e2f": "稍后",
   "6b1b0f96f8c91702": "正在下载更新",
   "7e234e0be400ae76": "Cue 的新版本已在下载中。",
-  "5adebb44c2a9d68c": ["Cue ", ["version"], " 已在下载中。"],
+  "5adebb44c2a9d68c": [
+    "Cue ",
+    [
+      "version"
+    ],
+    " 已在下载中。"
+  ],
   "e53efea34895f488": "更新已就绪",
   "c1bb1e6f10aea253": "Cue 的新版本已准备好安装。",
-  "8fb44b9a0c10b12f": ["Cue ", ["version"], " 已准备好安装。"],
+  "8fb44b9a0c10b12f": [
+    "Cue ",
+    [
+      "version"
+    ],
+    " 已准备好安装。"
+  ],
   "a62432225a27e5c5": "Cue 将重启以安装更新，正在运行的任务会被中断。",
   "2a756fa33474e953": "重启",
   "ff98238d55935e08": "检查更新失败",
   "fd5639b545281ae6": "无法检查更新。",
   "e370358afa225f8f": [
     "此 ",
-    ["build"],
+    [
+      "build"
+    ],
     " 构建无法自行从 ",
-    ["saved"],
+    [
+      "saved"
+    ],
     " 通道更新。请将更新通道切回 ",
-    ["build"],
+    [
+      "build"
+    ],
     "，或使用“更新通道”旁的“查看”重新尝试切换到 ",
-    ["saved"],
+    [
+      "saved"
+    ],
     "。"
   ],
   "1f5f812f6dfbddce": "发生未知错误，请稍后重试。",
   "21f3082feec7a4a3": "更新不可用",
   "f50c240922fc42a6": "目前无法自动更新。",
-  "461d2709ee66419a": ["关于 ", ["appName"]],
+  "461d2709ee66419a": [
+    "关于 ",
+    [
+      "appName"
+    ]
+  ],
   "7899be6b2ab267c9": "检查更新…",
   "87111169e6f002e4": "设置…",
   "4a68edd86ac8138e": "服务",
-  "ea5807311cde5ccb": ["隐藏 ", ["appName"]],
+  "ea5807311cde5ccb": [
+    "隐藏 ",
+    [
+      "appName"
+    ]
+  ],
   "ed6261c81e85b1be": "隐藏其他",
   "683ee862a8f20cb3": "全部显示",
-  "3b81d07d6c446645": ["退出 ", ["appName"]],
+  "3b81d07d6c446645": [
+    "退出 ",
+    [
+      "appName"
+    ]
+  ],
   "0d91c5bf1f88e860": "文件",
   "3d4f5cfdfbc1ee83": "关闭开发者工具",
   "2fc9e196cf9b50a6": "关闭窗口",
@@ -199,5 +395,196 @@
   "699e785bd8e7ccee": "复制邮箱地址",
   "7b82ecc522028dbb": "复制图片",
   "a99041bf11de0677": "桌面配置",
-  "4188ef53a7b02ef1": "图片"
+  "4188ef53a7b02ef1": "图片",
+  "eb8939d7f18bd058": "T3 Code 启动失败",
+  "eb7a98801da6a8d7": "此 T3 主目录不可用",
+  "a296e790f9a214aa": [
+    "切换到 ",
+    [
+      "requestedApp"
+    ],
+    "？"
+  ],
+  "0ce4afa127b42905": [
+    "切换将关闭 ",
+    [
+      "runningApp"
+    ],
+    "。本地终端中的命令将停止，正在运行的智能体可能会被中断。"
+  ],
+  "ca6445ddae9080f7": [
+    "切换到 ",
+    [
+      "requestedApp"
+    ]
+  ],
+  "a1f25b9eb19f653d": [
+    "无法切换到 ",
+    [
+      "requestedApp"
+    ]
+  ],
+  "e596d72661bcd5cc": "请确认该应用仍已安装，并且你有权限打开它。",
+  "bc6141a0927f0417": [
+    "此消息之后，",
+    [
+      "runningApp"
+    ],
+    " 将关闭。请手动打开 ",
+    [
+      "requestedApp"
+    ],
+    " 以继续。"
+  ],
+  "64e0499bb84f2dbc": "请输入正在此设备、局域网或 Tailscale 网络上运行的 T3 Code 开发服务器的根 URL。",
+  "f5d6ce2d99bfd656": [
+    "正在下载 ",
+    [
+      "version"
+    ],
+    "。下载完成后 T3 Code 将重启。"
+  ],
+  "0bd4046617777107": [
+    "正在下载 ",
+    [
+      "version"
+    ],
+    "（",
+    [
+      "percent"
+    ],
+    "%）。下载完成后 T3 Code 将重启。"
+  ],
+  "542df728e6d87def": "请前往发布页面查看更新。",
+  "d9798df2bfdb7606": "你的组织托管策略阻止了 T3 Code 启动。请将以下详细信息发送给你的 IT 管理员。",
+  "1b72f23fba113a64": "此版本的 T3 Code 不支持该数据库的迁移历史记录。请使用上次向此数据库写入数据的版本，或安装兼容的更新。",
+  "c92718b6fe31d19d": "T3 Code 无法启动",
+  "4b99117c06a10209": [
+    "版本 ",
+    [
+      "version"
+    ],
+    "。日志：",
+    [
+      "logDir"
+    ]
+  ],
+  "c7854618856ecd2f": [
+    "版本 ",
+    [
+      "version"
+    ],
+    "。T3 Code 会在后台重试。日志：",
+    [
+      "logDir"
+    ]
+  ],
+  "4f12f349194f1c68": "WSL 后端仍不可用",
+  "1f0546c43b56fda7": "本次启动 T3 Code 将使用 Windows 后端，并在下次启动应用时重试 WSL。",
+  "1d2cdba7f33a334f": "WSL 后端无法启动",
+  "c3833e8fb4e7d79b": "正在回退到 Windows 后端，以便打开 T3 Code。修复 WSL 发行版后，请在“设置 > 共享与访问”中重新启用 WSL 后端。",
+  "f2fcf18e12c0e62e": "另一个 T3 Code 服务器（例如后台服务）正在使用此数据目录，或此目录已配置旧版后台服务。请停止该服务器，或尝试 `t3 update`。如果旧版启动器无法更新，请运行 `t3 service uninstall`，并可使用当前 CLI 运行 `t3 service install` 重新安装。如果 `t3` 缺失或过旧，请使用 `npx t3@latest`，并在每条命令中通过 `--base-dir` 指定该服务的 T3 主目录。然后重新打开 T3 Code。你也可以设置单独的 T3CODE_HOME，并与正在运行的服务器配对。",
+  "f8a451b31416092a": [
+    "T3 Code 后台服务正在使用此 T3 主目录（PID ",
+    [
+      "pid"
+    ],
+    "，端口 ",
+    [
+      "port"
+    ],
+    "，版本 ",
+    [
+      "version"
+    ],
+    "）。请使用 `t3 service uninstall` 停止它，并通过 `--base-dir` 传入此 T3 主目录，然后重新打开 T3 Code。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
+  ],
+  "d330689bf4d09b3c": [
+    "T3 Code 后台服务正在使用此 T3 主目录（PID ",
+    [
+      "pid"
+    ],
+    "，端口 ",
+    [
+      "port"
+    ],
+    "）。请使用 `t3 service uninstall` 停止它，并通过 `--base-dir` 传入此 T3 主目录，然后重新打开 T3 Code。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
+  ],
+  "57a607f86f2e172e": [
+    "另一个 T3 Code 服务器（例如 `t3 serve`，或通过 SSH 启动的服务器）正在使用此 T3 主目录（PID ",
+    [
+      "pid"
+    ],
+    "，端口 ",
+    [
+      "port"
+    ],
+    "，版本 ",
+    [
+      "version"
+    ],
+    "）。如果是另一台机器上的 T3 Code 应用通过 SSH 启动了它，该应用会重新启动它：请在那里移除或断开该 SSH 环境，或退出该应用。然后停止该服务器，并重新打开 T3 Code。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
+  ],
+  "ced465c680b76749": [
+    "另一个 T3 Code 服务器（例如 `t3 serve`，或通过 SSH 启动的服务器）正在使用此 T3 主目录（PID ",
+    [
+      "pid"
+    ],
+    "，端口 ",
+    [
+      "port"
+    ],
+    "）。如果是另一台机器上的 T3 Code 应用通过 SSH 启动了它，该应用会重新启动它：请在那里移除或断开该 SSH 环境，或退出该应用。然后停止该服务器，并重新打开 T3 Code。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
+  ],
+  "66f4021184b218f3": "↑ 将 T3 Code 拖入上方列表",
+  "0ba0dfc92fae4ea6": "将 T3 Code 拖入系统设置，或点击在 Finder 中显示",
+  "30a8ef3bc97aaaae": "macOS 已阻止 T3 Code 使用你的摄像头和麦克风",
+  "124158efd50f261b": "macOS 已阻止 T3 Code 使用你的麦克风",
+  "f000bce73720651f": "macOS 已阻止 T3 Code 使用你的摄像头",
+  "ee00a5e4bf95c9bf": "T3 Code 无法保存此次批准，因此页面仍被阻止。请检查磁盘空间和数据目录的写入权限后重试。",
+  "3e5d36d1fd7f2bf4": "请在“系统设置 › 隐私与安全性”中允许 T3 Code，然后重新启动 T3 Code。",
+  "1cf3eda3c00343a1": "如果你解压了 AppImage，请将快捷方式指向原始 AppImage 文件，或在 Ubuntu 或 Debian 上安装 .deb 软件包。如果你使用包管理器安装，请通过它更新。",
+  "8fad8b3d58041567": [
+    "T3 Code ",
+    [
+      "version"
+    ],
+    " 已是最新版本。"
+  ],
+  "a26766a65f6111e3": "T3 Code 有新版本可用。",
+  "e63b9fa18a099b0c": [
+    "T3 Code ",
+    [
+      "version"
+    ],
+    " 可用。"
+  ],
+  "ea99dc48faea2f7d": [
+    "你当前运行的是 T3 Code ",
+    [
+      "version"
+    ],
+    "。"
+  ],
+  "c9d7dc5db1cde9e3": "T3 Code 的新版本已在下载中。",
+  "5145d26d268fab9c": [
+    "T3 Code ",
+    [
+      "version"
+    ],
+    " 已在下载中。"
+  ],
+  "5565c71b971fc3dd": "T3 Code 的新版本已准备好安装。",
+  "302750b9666e25e9": [
+    "T3 Code ",
+    [
+      "version"
+    ],
+    " 已准备好安装。"
+  ],
+  "20e91b9d22c2f46f": "T3 Code 将重启以安装更新，正在运行的任务会被中断。",
+  "a2177e063575e325": "T3 Code 将在启动时加载此前端。你可以随时通过“视图”菜单切换回来。",
+  "c38ec1ad5100c82e": "需要手动更新",
+  "50423d47fe8e463f": "此副本无法安装更新。请直接运行 AppImage，或在 Ubuntu 或 Debian 上安装 .deb 软件包。",
+  "9836bb67559ddebc": "打开下载页面"
 }

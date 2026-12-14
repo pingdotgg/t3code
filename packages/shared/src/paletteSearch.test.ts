@@ -742,6 +742,26 @@ describe("lifecycle, automated-thread demotion, and project path helpers", () =>
         thread("Triage pinned", { activityAt: NOW - 2 * DAY, pinned: true }),
       ]),
     ).toEqual(["Triage pinned", "Triage active", "Triage older settled", "Daily triage run"]);
+
+    // At the use cap, active threads break score ties ahead of heavily-opened settled threads,
+    // while uncapped use still orders ties within the same settled state.
+    expect(
+      rankTitles("math", [
+        thread("Math heavily opened settled", {
+          activityAt: NOW - 2 * DAY,
+          settled: true,
+          opens: { openedAt: NOW - DAY, score: 170, picks: [] },
+        }),
+        thread("Math lab design", {
+          activityAt: NOW,
+          opens: { openedAt: NOW, score: 3, picks: [] },
+        }),
+        thread("Math lab busy active", {
+          activityAt: NOW,
+          opens: { openedAt: NOW, score: 12, picks: [] },
+        }),
+      ]),
+    ).toEqual(["Math lab busy active", "Math lab design", "Math heavily opened settled"]);
   });
 
   it("trims home directory prefixes from project search paths without leaking usernames or dropping middle folders", () => {

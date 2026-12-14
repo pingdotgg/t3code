@@ -227,7 +227,7 @@ export interface CommandPaletteItem {
   /** The title as plain text, for searching, when `title` is styled. */
   readonly searchTitle?: string;
   readonly description?: ReactNode;
-  /** Keeps the description on its own line (a project's path) instead of beside the title. */
+  /** Keeps project paths and thread details on their own line. */
   readonly descriptionBelow?: boolean;
   readonly threadContentMatch?: CommandPaletteThreadContentMatch;
   readonly timestamp?: string;
@@ -456,6 +456,7 @@ export type BuildThreadActionItemsThread = Pick<
   | "environmentId"
   | "id"
   | "lineage"
+  | "latestUserMessageAt"
   | "modelSelection"
   | "projectId"
   | "runtime"
@@ -469,7 +470,6 @@ export type BuildThreadActionItemsThread = Pick<
       | "linkedPullRequest"
       | "branchPullRequest"
       | "opens"
-      | "latestUserMessageAt"
       | "latestUserAuthoredMessageAt"
       | "delegatedFrom"
       | "handoff"
@@ -480,9 +480,17 @@ export type BuildThreadActionItemsThread = Pick<
     updatedAt: string;
   };
 
-// A build without pull requests does not find threads by them.
+// A build without pull requests does not find threads by them. Kept per subject so the
+// cached subject stays reused across builds.
+const subjectsWithoutPullRequests = new WeakMap<ThreadSearchSubject, ThreadSearchSubject>();
 function withoutHiddenPullRequests(subject: ThreadSearchSubject): ThreadSearchSubject {
-  return isProductFeatureShown("pullRequests") ? subject : { ...subject, pullRequests: [] };
+  if (isProductFeatureShown("pullRequests")) return subject;
+  let stripped = subjectsWithoutPullRequests.get(subject);
+  if (!stripped) {
+    stripped = { ...subject, pullRequests: [] };
+    subjectsWithoutPullRequests.set(subject, stripped);
+  }
+  return stripped;
 }
 
 export function buildThreadActionItems<TThread extends BuildThreadActionItemsThread>(
@@ -536,19 +544,13 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
         value: `thread:${thread.environmentId}:${thread.id}`,
         threadRef: { environmentId: thread.environmentId, threadId: thread.id },
         searchTerms: [thread.title],
+        // The shell itself keys the subject cache, so a copy would rebuild it every time.
         threadSearch: withoutHiddenPullRequests(
-          threadSearchSubject(
-            {
-              ...thread,
-              latestUserMessageAt: thread.latestUserMessageAt ?? null,
-              opens: thread.opens ?? null,
-            },
-            searchableProjectTitle,
-            input.environmentLabelOf?.(thread),
-          ),
+          threadSearchSubject(thread, searchableProjectTitle, input.environmentLabelOf?.(thread)),
         ),
         title: thread.title,
         description,
+        descriptionBelow: true,
         timestamp: formatRelativeTimeLabel(
           thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
           undefined,

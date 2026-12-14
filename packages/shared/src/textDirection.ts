@@ -56,6 +56,18 @@ export function textDirection(text: string): TextDirection | undefined {
   );
 }
 
+/** Closes a `textDirectionIsolate` mark. */
+export const POP_DIRECTIONAL_ISOLATE = "\u2069";
+
+/**
+ * Opens a Unicode bidi isolate for `text`, for native text that cannot use `<bdi>`, so a value
+ * placed after a label keeps the order it has on its own. Close it with `POP_DIRECTIONAL_ISOLATE`.
+ */
+export function textDirectionIsolate(text: string): string {
+  const direction = textDirection(text);
+  return direction === "rtl" ? "\u2067" : direction === "ltr" ? "\u2066" : "\u2068";
+}
+
 const MARKDOWN_CODE_OR_URL =
   /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(`{1,2})(?!`)[\s\S]*?(?<!`)\2(?!`)|<https?:\/\/[^\s<>]+>|https?:\/\/\S+/gi;
 

@@ -209,15 +209,14 @@ export function ConnectionEnvironmentRow(props: {
               name="pin"
               size={15}
               tintColorClassName={
-                props.environment.isPinned ? "accent-foreground" : "accent-icon-subtle"
+                props.environment.isPinned ? "accent-foreground" : "accent-icon-muted"
               }
               type="monochrome"
-              style={{ opacity: props.environment.isPinned ? 1 : 0.45 }}
             />
           </Pressable>
         ) : null}
 
-        {props.opensDetails ? <View className="h-6 w-px bg-border-subtle" /> : null}
+        {props.opensDetails ? <View className="h-6 w-px bg-icon-muted opacity-60" /> : null}
         <ThemedSwitch
           accessibilityLabel={gt`Enable ${{ environment: props.environment.environmentLabel }}`}
           style={{ alignSelf: "center" }}

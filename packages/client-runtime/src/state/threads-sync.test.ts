@@ -320,7 +320,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       historyController.loadEarlier(TARGET.environmentId, THREAD_ID, undefined, anchorId),
     loadEarlier: (
       throughEntryId?: string,
-      range?: { readonly detach?: boolean; readonly gapSeamItemId?: string },
+      range?: ThreadHistoryController.ThreadHistoryRangeRequest,
     ) =>
       historyController.loadEarlier(
         TARGET.environmentId,
@@ -1472,10 +1472,11 @@ describe("EnvironmentThreads", () => {
     );
   });
 
-  it.effect.each(["complete", "replacement snapshot", "retry"] as const)(
+  it.effect.each(["complete", "replacement snapshot", "retry", "a cancelled Home jump"] as const)(
     "holds the pages of a jump until its target loads, then handles %s",
     (mode) =>
       Effect.gen(function* () {
+        const throughStart = mode === "a cancelled Home jump";
         const common = {
           threadId: THREAD_ID,
           runId: null,
@@ -1528,11 +1529,14 @@ describe("EnvironmentThreads", () => {
         });
         const targetStarted = yield* Deferred.make<void>();
         const releaseTarget = yield* Deferred.make<void>();
+        const targetInterrupted = yield* Deferred.make<void>();
         let targetRequests = 0;
         const harness = yield* makeHarness({
           historyHttpClient: HttpClient.make((request, url) =>
             Effect.gen(function* () {
-              expect(url.searchParams.get("throughEntryId")).toBe(prompt.messageId);
+              expect(url.searchParams.get("throughEntryId")).toBe(
+                throughStart ? null : prompt.messageId,
+              );
               expect(url.searchParams.get("deferWork")).toBe("1");
               expect(url.searchParams.get("view")).toBeNull();
               if (url.searchParams.get("cursor") === "jump-cursor")
@@ -1548,7 +1552,9 @@ describe("EnvironmentThreads", () => {
               expect(url.searchParams.get("cursor")).toBe("next-cursor");
               if (targetRequests++ === 0) {
                 yield* Deferred.succeed(targetStarted, undefined);
-                yield* Deferred.await(releaseTarget);
+                yield* Deferred.await(releaseTarget).pipe(
+                  Effect.onInterrupt(() => Deferred.succeed(targetInterrupted, undefined)),
+                );
                 if (mode === "retry")
                   return HttpClientResponse.fromWeb(
                     request,
@@ -1560,8 +1566,8 @@ describe("EnvironmentThreads", () => {
                 Response.json({
                   snapshotSequence: 14,
                   items: [projected(prompt, 0)],
-                  nextCursor: "before-prompt",
-                  hasMoreHistory: true,
+                  nextCursor: throughStart ? null : "before-prompt",
+                  hasMoreHistory: !throughStart,
                 }),
               );
             }),
@@ -1577,7 +1583,12 @@ describe("EnvironmentThreads", () => {
           harness.observed,
           (state) => state.history.historyCursor === "jump-cursor",
         );
-        const loading = yield* harness.loadEarlier(prompt.messageId).pipe(Effect.forkScoped);
+        const loading = yield* harness
+          .loadEarlier(
+            throughStart ? undefined : prompt.messageId,
+            throughStart ? { throughStart } : undefined,
+          )
+          .pipe(Effect.forkScoped);
         yield* Deferred.await(targetStarted);
         // The first page is in hand, and the timeline has not moved for it.
         const held = yield* SubscriptionRef.get(harness.threadState);
@@ -1585,6 +1596,19 @@ describe("EnvironmentThreads", () => {
         expect(Option.getOrThrow(held.data).visibleTurnItems).toEqual(
           BASE_PROJECTION.visibleTurnItems,
         );
+        if (throughStart) {
+          yield* Fiber.interrupt(loading);
+          expect(yield* Deferred.isDone(targetInterrupted)).toBe(true);
+          const cancelled = yield* SubscriptionRef.get(harness.threadState);
+          expect(cancelled.history).toMatchObject({ loading: false, historyCursor: "jump-cursor" });
+          expect(Option.getOrThrow(cancelled.data).visibleTurnItems).toEqual(
+            BASE_PROJECTION.visibleTurnItems,
+          );
+          expect(yield* harness.loadEarlier(undefined, { throughStart })).toEqual({
+            _tag: "loaded",
+          });
+          return;
+        }
         if (mode === "replacement snapshot") {
           yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION, 15));
           yield* awaitThreadState(
@@ -2160,6 +2184,50 @@ describe("EnvironmentThreads", () => {
       yield* Scope.close(scope, Exit.void);
       expect(yield* Ref.get(harness.savedThreads)).toHaveLength(1);
     }),
+  );
+
+  it.effect(
+    "reopening a saved thread advances its warm cursor without rewriting the transcript",
+    () =>
+      Effect.gen(function* () {
+        const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+          snapshot: undefined,
+          owner: undefined,
+        };
+        const visit = (
+          sequence: number,
+          lastVisitedAt: DateTime.Utc,
+        ): OrchestrationV2ThreadStreamItem => ({
+          kind: "event",
+          sequence,
+          event: {
+            id: EventId.make(`open-${sequence}`),
+            type: "thread.visit-recorded",
+            threadId: THREAD_ID,
+            occurredAt: v2Now,
+            payload: { lastVisitedAt, opens: { openedAt: sequence, score: 1, picks: [] } },
+          },
+        });
+        const open = (sequence: number, lastVisitedAt: DateTime.Utc) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const harness = yield* makeHarness({ cached: BASE_PROJECTION, resumeCache });
+              yield* Queue.offer(harness.inputs, visit(sequence, lastVisitedAt));
+              yield* awaitThreadState(harness.observed, (state) => state.sequence === sequence);
+              yield* TestClock.adjust("500 millis");
+              return harness.savedThreads;
+            }),
+          );
+
+        const first = yield* open(8, v2Now);
+        expect(yield* Ref.get(first)).toHaveLength(1);
+        const reopened = yield* open(9, DateTime.makeUnsafe(v2Now.epochMilliseconds));
+        expect(yield* Ref.get(reopened)).toHaveLength(0);
+        expect(resumeCache.snapshot?.sequence).toBe(9);
+        expect(Option.getOrThrow(resumeCache.snapshot!.state.data).thread.opens?.openedAt).toBe(9);
+        const read = yield* open(10, DateTime.add(v2Now, { seconds: 1 }));
+        expect(yield* Ref.get(read)).toMatchObject([{ snapshotSequence: 10 }]);
+      }),
   );
 
   it.effect("rewrites an open thread's cache at most every two minutes", () =>

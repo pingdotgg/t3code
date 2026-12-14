@@ -7,7 +7,7 @@ import * as Duration from "effect/Duration";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { OpenCodeAdapterV2Driver } from "@t3tools/provider-opencode/server";
+import { OpenCodeAdapterV2Driver, OpenCodeDriver } from "@t3tools/provider-opencode/server";
 import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -429,7 +429,7 @@ function layerOpenCodeProviderAdapterRegistryReplay(transcript: OpenCodeSdkRepla
       environment: [],
       displayName: undefined,
       enabled: true,
-      config: { ...OpenCodeAdapterV2Driver.defaultConfig(), serverUrl: "replay://opencode" },
+      config: { ...OpenCodeDriver.defaultConfig(), serverUrl: "replay://opencode" },
     }).pipe(Effect.map((adapter) => [adapter])),
   ).pipe(
     Layer.provide(

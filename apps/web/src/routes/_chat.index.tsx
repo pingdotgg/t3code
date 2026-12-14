@@ -1,5 +1,6 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
@@ -17,6 +18,7 @@ import { Button } from "../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useClientSettings } from "../hooks/useSettings";
@@ -32,7 +34,15 @@ import {
   useWorkspaceSettled,
 } from "../state/entities";
 import type { WaitingWorkspaceEnvironment } from "../state/workspace";
-import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironments,
+  usePrimaryEnvironment,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
+import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../state/shell";
+
+const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
@@ -53,6 +63,9 @@ function IndexDraftLanding() {
   const workspaceKnown = useWorkspaceKnown();
   const workspaceSettled = useWorkspaceSettled();
   const workspaceDelivery = useWorkspaceDelivery();
+  const primary = usePrimaryEnvironment();
+  const primaryHasSnapshot = useEnvironmentShellHasSnapshot(primary?.environmentId ?? null);
+  const connected = useConnectedEnvironmentIds();
   const handleNewThread = useNewThreadHandler();
   const { scratchEnvironmentId, openScratchProject } = useScratchProject();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -84,17 +97,41 @@ function IndexDraftLanding() {
     retryRequest: 0,
   });
 
-  const mostRecentProject = projectsKnown
-    ? (sortScopedProjectsForSidebar(
-        projects.filter((project) => project.archivedAt == null),
-        threads,
-        "updated_at",
-      )[0] ?? null)
-    : null;
+  // A linked machine's cache can beat primary discovery. Bound the wait in case
+  // discovery fails before the primary even has a connection state.
+  const [deadline] = useState(() => deadlineAfter(PRIMARY_STARTUP_TIMEOUT_MS));
+  const phase = primary?.connection.phase ?? "available";
+  const starting = phase === "available" || phase === "connecting";
+  const waitingForPrimary =
+    !bootstrapped &&
+    !primaryHasSnapshot &&
+    (starting || phase === "connected") &&
+    expectsPrimaryEnvironment();
+  const timedOut = useDeadlinePassed(waitingForPrimary ? deadline : null);
+  const primaryPending = waitingForPrimary && !timedOut;
+
+  const recentProjects = sortScopedProjectsForSidebar(
+    projects.filter((project) => project.archivedAt == null),
+    threads,
+    "updated_at",
+  );
+  // Keep the primary's cached projects usable while it connects. If every
+  // machine is offline, preserve the existing recency order.
+  const availableProject = recentProjects.find(
+    (project) =>
+      connected.includes(project.environmentId) ||
+      (starting && project.environmentId === primary?.environmentId),
+  );
+  const mostRecentProject =
+    !projectsKnown || primaryPending ? null : (availableProject ?? recentProjects[0] ?? null);
   // Cue: with no projects yet, home is a chat without a project, the
   // draft New thread opens, instead of upstream's "add a project" hero.
   const scratchTarget =
-    projectsKnown && mostRecentProject === null && startsWithoutProject && !startState.scratchFailed
+    projectsKnown &&
+    !primaryPending &&
+    mostRecentProject === null &&
+    startsWithoutProject &&
+    !startState.scratchFailed
       ? scratchEnvironmentId(primaryEnvironmentId)
       : null;
   const attempt = startState.retryRequest;
@@ -153,7 +190,7 @@ function IndexDraftLanding() {
 
   // Upstream renders nothing while it waits.
   const pending = startsWithoutProject ? <BlankWorkspacePage /> : null;
-  if (!projectsKnown) {
+  if (!projectsKnown || primaryPending) {
     return pending;
   }
   if (mostRecentProject !== null) {

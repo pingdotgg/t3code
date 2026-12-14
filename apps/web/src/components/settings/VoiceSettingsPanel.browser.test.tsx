@@ -306,6 +306,7 @@ it("tests the selected model after download and preserves its transcript across 
         (input) => ({
           busyElsewhere: false,
           available: true,
+          rawAudio: false,
           status,
           transcriptionEnvironmentId: target.environmentId,
           transcriptionEnvironmentLabel: target.label,
