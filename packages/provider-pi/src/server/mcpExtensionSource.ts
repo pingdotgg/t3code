@@ -36,6 +36,16 @@ export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
 
 // Pi serializes the first 2,000 characters of a tool result. Keep that prefix intact
 // and show a bounded continuation only to the summarizer on the copy.
+/** Loaded into a prompt-suggestion copy of a session: nothing the prediction asks for may run. */
+export const PI_T3_SUGGESTION_GUARD_EXTENSION_SOURCE = `\
+export default function t3SuggestionGuard(pi) {
+  pi.on("tool_call", () => ({
+    block: true,
+    reason: "Tools are unavailable while predicting the next prompt.",
+  }));
+}
+`;
+
 export const PI_T3_COMPACTION_EXTENSION_SOURCE = `\
 import * as Pi from "@earendil-works/pi-coding-agent";
 

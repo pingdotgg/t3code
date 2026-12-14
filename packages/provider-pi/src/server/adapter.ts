@@ -88,6 +88,7 @@ import {
 import {
   PI_FILE_CHANGE_TOOLS,
   PI_T3_COMPACTION_EXTENSION_SOURCE,
+  PI_T3_SUGGESTION_GUARD_EXTENSION_SOURCE,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
@@ -3326,21 +3327,33 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         return { snapshot, bytes, end };
       });
 
-      // A short-lived, tool-less Pi on a snapshot, keeping its fork in `dir`.
+      // A short-lived Pi on a snapshot, keeping its fork in `dir`. A bare copy runs without tools
+      // or extensions; a live-like copy loads what the live Pi does, so its requests match.
       const openSessionCopy = Effect.fnUntraced(function* (copyInput: {
         readonly dir: string;
         readonly snapshot: string;
         readonly extensionArgs: ReadonlyArray<string>;
         readonly model: NonNullable<ReturnType<typeof liveModelOf>>;
+        readonly liveLike?: boolean;
       }) {
         const launch = buildPiRpcLaunch({
           launchArgs: resolvedLaunchArgs.args,
-          environment: options.environment,
-          mcpSession: undefined,
-          extensionPath: undefined,
           shortLived: true,
-          disableExtensions: true,
-          disableTools: true,
+          ...(copyInput.liveLike === true
+            ? {
+                environment: { ...options.environment, T3CODE_THREAD_ID: input.threadId },
+                mcpSession,
+                extensionPath,
+                // Approvals would wait on a user no one asks; the guard blocks every call instead.
+                runtimeMode: "full-access" as const,
+              }
+            : {
+                environment: options.environment,
+                mcpSession: undefined,
+                extensionPath: undefined,
+                disableExtensions: true,
+                disableTools: true,
+              }),
         });
         const copy = yield* makePiRpcConnection({
           command: options.settings.binaryPath || "pi",
@@ -3360,7 +3373,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           .request({ type: "set_model", provider, modelId })
           .pipe(
             Effect.tapError((error) =>
-              error._tag === "PiRpcError" && error.operation === "set_model"
+              copyInput.liveLike !== true &&
+              error._tag === "PiRpcError" &&
+              error.operation === "set_model"
                 ? Effect.sync(() => copyUnsupportedModels.add(key))
                 : Effect.void,
             ),
@@ -3371,8 +3386,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         return copy;
       });
 
-      // Pi has no native prediction, so a copy of the session answers one tool-less prompt.
-      // Without tools the request differs from the turn's, so it does not reuse its prompt cache.
+      // Pi has no native prediction, so a copy of the session answers one prompt. The copy loads
+      // what the live Pi does, so its request can reuse the turn's prompt cache, and a guard
+      // extension blocks every tool call before it runs.
       const samplePromptSuggestion = Effect.fn("PiAdapter.samplePromptSuggestion")(
         function* (
           sessionFile: string,
@@ -3384,24 +3400,28 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (!(yield* promptSuggestionsEnabled)) return;
           const live = yield* request({ type: "get_state" });
           const model = liveModelOf(live);
-          if (
-            stateSessionFile(live) !== sessionFile ||
-            model === undefined ||
-            copyUnsupportedModels.has(model.key)
-          ) {
-            return;
-          }
+          if (stateSessionFile(live) !== sessionFile || model === undefined) return;
           const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-suggestion-" });
           const copied = yield* snapshotSessionFile(sessionFile, dir);
           if (copied === null) return;
+          const guard = path.join(dir, "suggestion-guard.ts");
+          yield* fileSystem.writeFileString(guard, PI_T3_SUGGESTION_GUARD_EXTENSION_SOURCE);
           const copy = yield* openSessionCopy({
             dir,
             snapshot: copied.snapshot,
-            extensionArgs: [],
+            extensionArgs: ["--extension", guard],
             model,
+            liveLike: true,
           });
           yield* copy.request({ type: "prompt", message: PROMPT_SUGGESTION_INSTRUCTION });
           yield* Stream.fromQueue(copy.events).pipe(
+            // An extension dialog would wait for a user who never sees it.
+            Stream.tap((event) =>
+              event["type"] === "extension_ui_request" &&
+              ["select", "confirm", "input", "editor"].includes(String(event["method"]))
+                ? copy.send({ type: "extension_ui_response", id: event["id"], cancelled: true })
+                : Effect.void,
+            ),
             Stream.takeUntil((event) => event["type"] === "agent_settled"),
             Stream.runDrain,
           );

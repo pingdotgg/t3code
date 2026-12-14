@@ -3142,7 +3142,7 @@ describe("PiAdapterV2", () => {
   );
 
   piTest(
-    "predicts the next prompt in a tool-less copy of the session after a completed turn",
+    "predicts the next prompt in a guarded copy of the session after a completed turn",
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const dir = yield* fs.makeTempDirectoryScoped();
@@ -3181,7 +3181,13 @@ describe("PiAdapterV2", () => {
         text: "add tests for subtract",
       });
       const copyArgs = forkFake.lastSpawn().args;
-      assert.isTrue(copyArgs.includes("--no-tools") && copyArgs.includes("--no-extensions"));
+      // Launched like the live Pi so the request can hit its cache; the guard blocks every tool.
+      assert.isFalse(copyArgs.includes("--no-tools") || copyArgs.includes("--no-extensions"));
+      const extensions = copyArgs.flatMap((arg, i) =>
+        copyArgs[i - 1] === "--extension" ? [arg] : [],
+      );
+      assert.lengthOf(extensions, 2);
+      assert.isTrue(extensions.some((arg) => arg.endsWith("suggestion-guard.ts")));
       assert.notEqual(copyArgs[copyArgs.indexOf("--fork") + 1], sessionFile);
       assert.deepEqual(
         forkFake.allRequests().map((r) => [r["type"], r["message"] ?? r["provider"]]),
