@@ -2,8 +2,10 @@ import type { OrchestrationV2FileSearchResult } from "@t3tools/contracts";
 import { groupFileSearchResults } from "@t3tools/client-runtime/work-log/item-detail";
 import { splitSearchText, type SearchRange } from "@t3tools/shared/paletteSearch";
 import { useGT, plural, part as gtPart } from "gt-react";
+import { startTransition, useState } from "react";
 
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
+import { observeIntersection } from "../../lib/observeIntersection";
 import { cn } from "../../lib/utils";
 import {
   FileToolResultPath,
@@ -15,6 +17,10 @@ import {
 
 const MAX_HIGHLIGHTS_PER_LINE = 20;
 const MAX_HIGHLIGHTED_LINE_CHARS = 1_000;
+const PROGRESSIVE_RESULTS_THRESHOLD = 150;
+const INITIAL_VISIBLE_ROWS = 150;
+const ROWS_PER_REVEAL = 100;
+const SENTINEL_ROOT_MARGIN_PX = 240;
 
 // JavaScript backtracks where ripgrep runs in linear time, and the work multiplies with every
 // quantifier and alternation. One quantifier (not on a group) and three `|` keep a match within
@@ -43,17 +49,24 @@ function compilePattern(pattern: string, flags: string) {
 // was case-insensitive. A pattern JavaScript can't parse just goes unhighlighted.
 function patternMatcher(
   pattern: string | undefined,
-  lines: ReadonlyArray<string>,
+  visibleGroups: ReadonlyArray<VisibleSearchGroup>,
 ): RegExp | undefined {
   if (!pattern?.trim() || !backtracksSafely(pattern)) return undefined;
   try {
     const caseSensitive = compilePattern(pattern, "g");
     const ignoreCase = compilePattern(pattern, "gi");
-    const ignoredCase = lines.some(
-      (text) =>
-        matchRanges(text, caseSensitive).length === 0 && matchRanges(text, ignoreCase).length > 0,
-    );
-    return ignoredCase ? ignoreCase : caseSensitive;
+    for (const group of visibleGroups) {
+      for (const result of group.lines) {
+        const text = result.preview?.trim() ?? "";
+        if (
+          matchRanges(text, caseSensitive).length === 0 &&
+          matchRanges(text, ignoreCase).length > 0
+        ) {
+          return ignoreCase;
+        }
+      }
+    }
+    return caseSensitive;
   } catch {
     return undefined;
   }
@@ -84,6 +97,63 @@ function MatchedLine(props: { readonly text: string; readonly matcher: RegExp | 
   );
 }
 
+interface VisibleSearchGroup {
+  readonly fileName: string;
+  readonly totalLines: number;
+  readonly lines: ReadonlyArray<OrchestrationV2FileSearchResult>;
+  readonly notes: ReadonlyArray<string>;
+}
+
+function sliceVisibleGroups(
+  groups: ReturnType<typeof groupFileSearchResults>,
+  rowBudget: number | null,
+): { readonly groups: ReadonlyArray<VisibleSearchGroup>; readonly hasMore: boolean } {
+  const visible: VisibleSearchGroup[] = [];
+  let remaining = rowBudget ?? Number.POSITIVE_INFINITY;
+  let hasMore = false;
+
+  for (let index = 0; index < groups.length; index += 1) {
+    if (remaining <= 0) {
+      hasMore = true;
+      break;
+    }
+    const group = groups[index]!;
+    const allLines = group.results.filter((result) => result.line !== undefined);
+    const notes = group.results.flatMap((result) =>
+      result.line === undefined && result.preview?.trim() ? [result.preview.trimEnd()] : [],
+    );
+
+    if (allLines.length === 0) {
+      visible.push({ fileName: group.fileName, totalLines: 0, lines: allLines, notes });
+      remaining -= Math.max(1, notes.length);
+      continue;
+    }
+
+    if (allLines.length <= remaining) {
+      visible.push({
+        fileName: group.fileName,
+        totalLines: allLines.length,
+        lines: allLines,
+        notes,
+      });
+      remaining -= allLines.length;
+      continue;
+    }
+
+    visible.push({
+      fileName: group.fileName,
+      totalLines: allLines.length,
+      lines: allLines.slice(0, remaining),
+      notes: [],
+    });
+    remaining = 0;
+    hasMore = true;
+    break;
+  }
+
+  return { groups: visible, hasMore };
+}
+
 const resultsClassName = cn("max-h-96 overflow-y-auto", fileToolResultTextClassName);
 
 export function FileSearchResults(props: {
@@ -92,37 +162,100 @@ export function FileSearchResults(props: {
   readonly workspaceRoot: string | undefined;
 }) {
   const gt = useGT();
+  const [revealed, setRevealed] = useState(() => ({
+    results: props.results,
+    count: INITIAL_VISIBLE_ROWS,
+  }));
+
+  const isProgressive = props.results.length > PROGRESSIVE_RESULTS_THRESHOLD;
+  const visibleRowCount =
+    revealed.results === props.results ? revealed.count : INITIAL_VISIBLE_ROWS;
   const groups = groupFileSearchResults(props.results);
+
+  function revealMore() {
+    const targetCount = Math.min(props.results.length, visibleRowCount + ROWS_PER_REVEAL);
+    startTransition(() => {
+      setRevealed((current) => {
+        const base = current.results === props.results ? current.count : INITIAL_VISIBLE_ROWS;
+        const next = Math.max(base, targetCount);
+        return current.results === props.results && next === current.count
+          ? current
+          : { results: props.results, count: next };
+      });
+    });
+  }
+
+  function attachSentinel(node: HTMLElement | null) {
+    const root = node?.parentElement;
+    if (!node || !root) return;
+    return observeIntersection(
+      node,
+      (entry) => {
+        if (entry.isIntersecting) revealMore();
+      },
+      { root, rootMargin: `0px 0px ${SENTINEL_ROOT_MARGIN_PX}px 0px` },
+    );
+  }
+
   if (props.results.every((result) => result.line === undefined && !result.preview?.trim())) {
+    const visibleFiles = isProgressive ? groups.slice(0, visibleRowCount) : groups;
+    const hasMoreFiles = visibleFiles.length < groups.length;
     return (
-      <ul className={cn("list-none", resultsClassName)}>
-        {groups.map(({ fileName }) => (
+      <ul
+        className={cn("list-none", resultsClassName)}
+        onScroll={
+          hasMoreFiles
+            ? (event) => {
+                const element = event.currentTarget;
+                if (
+                  element.scrollHeight - element.scrollTop - element.clientHeight <=
+                  SENTINEL_ROOT_MARGIN_PX
+                ) {
+                  revealMore();
+                }
+              }
+            : undefined
+        }
+      >
+        {visibleFiles.map(({ fileName }) => (
           <li key={fileName} className="wrap-anywhere">
             <FileToolResultPath path={formatWorkspaceRelativePath(fileName, props.workspaceRoot)} />
           </li>
         ))}
+        {hasMoreFiles ? (
+          <li key={visibleRowCount} ref={attachSentinel} aria-hidden className="h-px" />
+        ) : null}
       </ul>
     );
   }
 
-  const matcher = patternMatcher(
-    props.pattern,
-    props.results.flatMap((result) =>
-      result.line === undefined ? [] : [result.preview?.trim() ?? ""],
-    ),
+  const { groups: visibleGroups, hasMore } = sliceVisibleGroups(
+    groups,
+    isProgressive ? visibleRowCount : null,
   );
+  const matcher = patternMatcher(props.pattern, visibleGroups);
   return (
     <div
       className={cn("divide-y divide-border/60", fileToolResultFrameClassName, resultsClassName)}
+      onScroll={
+        hasMore
+          ? (event) => {
+              const element = event.currentTarget;
+              if (
+                element.scrollHeight - element.scrollTop - element.clientHeight <=
+                SENTINEL_ROOT_MARGIN_PX
+              ) {
+                revealMore();
+              }
+            }
+          : undefined
+      }
     >
-      {groups.map((group) => {
-        const lines = group.results.filter((result) => result.line !== undefined);
-        const notes = group.results.flatMap((result) =>
-          result.line === undefined && result.preview?.trim() ? [result.preview.trimEnd()] : [],
-        );
+      {visibleGroups.map((group) => {
+        const { lines, notes, totalLines } = group;
         const [firstNote] = notes;
         const inlineNote =
-          lines.length === 0 &&
+          totalLines === 0 &&
           notes.length === 1 &&
           firstNote !== undefined &&
           !firstNote.includes("\n");
@@ -133,13 +266,13 @@ export function FileSearchResults(props: {
                 path={formatWorkspaceRelativePath(group.fileName, props.workspaceRoot)}
                 className="min-w-0 truncate"
               />
-              {lines.length > 1 ? (
+              {totalLines > 1 ? (
                 <span className="shrink-0 text-muted-foreground/60 tabular-nums">
                   {gt`${plural(
-                    { count: lines.length },
+                    { count: totalLines },
                     {
-                      one: gtPart`${{ count: lines.length }} match`,
-                      other: gtPart`${{ count: lines.length }} matches`,
+                      one: gtPart`${{ count: totalLines }} match`,
+                      other: gtPart`${{ count: totalLines }} matches`,
                     },
                   )}`}
                 </span>
@@ -172,6 +305,9 @@ export function FileSearchResults(props: {
           </section>
         );
       })}
+      {hasMore ? (
+        <div key={visibleRowCount} ref={attachSentinel} aria-hidden className="h-px" />
+      ) : null}
     </div>
   );
 }

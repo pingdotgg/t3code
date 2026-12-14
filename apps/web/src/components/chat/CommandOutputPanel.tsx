@@ -1,16 +1,49 @@
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
+import type { TerminalSpan } from "@t3tools/shared/terminalOutput";
 import { T, Var } from "gt-react";
-import { useLayoutEffect, useRef } from "react";
+import { memo, useLayoutEffect, useRef } from "react";
 
 import { useTheme } from "../../hooks/useTheme";
 import { useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
+import { resolveOutputLines, splitTerminalLines } from "./commandOutputLines";
 import type { TurnItemSource } from "./timelineRowContext";
 
 const FOLLOW_SLACK_PX = 8;
+
+const CommandOutputLine = memo(function CommandOutputLine(props: {
+  readonly plainText: string | null;
+  readonly spans: ReadonlyArray<TerminalSpan> | null;
+  readonly newlineAfter: boolean;
+}) {
+  if (props.spans === null) {
+    const text = props.plainText ?? "";
+    if (text.length === 0) return props.newlineAfter ? "\n" : null;
+    return props.newlineAfter ? `${text}\n` : text;
+  }
+  if (props.spans.length === 0) return props.newlineAfter ? "\n" : null;
+  if (props.spans.length === 1 && props.spans[0]!.style === null) {
+    return props.newlineAfter ? `${props.spans[0]!.text}\n` : props.spans[0]!.text;
+  }
+  return (
+    <>
+      {props.spans.map((span, index) =>
+        span.style === null ? (
+          span.text
+        ) : (
+          // Spans within a cached immutable line never reorder.
+          // oxlint-disable-next-line react/no-array-index-key
+          <span key={index} style={span.style}>
+            {span.text}
+          </span>
+        ),
+      )}
+      {props.newlineAfter ? "\n" : null}
+    </>
+  );
+});
 
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
   return (
@@ -71,7 +104,7 @@ export function CommandOutputPanel(props: {
     );
   }
   // Parse after all hooks to preserve the text/theme compiler cache.
-  const spans = terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]);
+  const lines = resolveOutputLines(splitTerminalLines(text), resolvedTheme);
   return (
     <div
       ref={scrollRef}
@@ -87,17 +120,14 @@ export function CommandOutputPanel(props: {
           <T>Earlier output not shown</T>
         </div>
       ) : null}
-      {spans.map((span, index) =>
-        span.style === null ? (
-          span.text
-        ) : (
-          // Spans never reorder and are rebuilt on each update.
-          // oxlint-disable-next-line react/no-array-index-key
-          <span key={index} style={span.style}>
-            {span.text}
-          </span>
-        ),
-      )}
+      {lines.map((line) => (
+        <CommandOutputLine
+          key={line.id}
+          plainText={line.plainText}
+          spans={line.spans}
+          newlineAfter={line.newlineAfter}
+        />
+      ))}
     </div>
   );
 }
