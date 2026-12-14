@@ -6,7 +6,6 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
-  sharedUsage,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -20,7 +19,6 @@ import {
   ledgerCountdown,
   ledgerDisplay,
   ledgerLines,
-  usageShareSummary,
   ledgerMachineValues,
   ledgerScheduleLines,
   ledgerStatus,
@@ -72,91 +70,65 @@ function BalanceLines({
   return (
     <View className={wide ? "flex-row flex-wrap gap-4" : detail ? "gap-5" : "gap-2.5"}>
       {ledgerLines(row, fields, now, used, clock, m).map(
-        ({ key, cell, balance, label, stamp, fill = 0, flag, tick }) => {
-          const windows = row.account.limits.windows;
-          const muted = !cell || cell.locked || cell.stale;
-          const shared = muted ? null : sharedUsage(cell.window, windows);
-          // The shared part is the end of what is used, or sits right after what is left.
-          const solid = used ? fill - (shared?.percent ?? 0) : fill;
-          const shareSummary = usageShareSummary(cell?.window.share, windows, m);
-          return (
-            <View key={key} className={wide ? "min-w-40 flex-1 gap-1" : "gap-1"}>
-              <View className="flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                <Text className="text-xs font-t3-medium text-foreground-muted">{label}</Text>
+        ({ key, cell, balance, label, stamp, fill, flag, tick }) => (
+          <View key={key} className={wide ? "min-w-40 flex-1 gap-1" : "gap-1"}>
+            <View className="flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <Text className="text-xs font-t3-medium text-foreground-muted">{label}</Text>
+              <Text
+                className={
+                  cell?.remaining === 0 && !cell.stale
+                    ? "text-sm font-t3-medium text-danger-foreground"
+                    : !cell || cell.locked || cell.stale
+                      ? "text-xs text-foreground-muted"
+                      : "text-sm font-t3-medium tabular-nums text-foreground"
+                }
+              >
+                {balance}
+              </Text>
+              {flag ? (
                 <Text
                   className={
-                    cell?.remaining === 0 && !cell.stale
-                      ? "text-sm font-t3-medium text-danger-foreground"
-                      : !cell || cell.locked || cell.stale
-                        ? "text-xs text-foreground-muted"
-                        : "text-sm font-t3-medium tabular-nums text-foreground"
+                    cell?.late ? "text-xs text-foreground-muted" : "text-xs text-warning-foreground"
                   }
                 >
-                  {balance}
+                  {flag}
                 </Text>
-                {flag ? (
-                  <Text
-                    className={
-                      cell?.late
-                        ? "text-xs text-foreground-muted"
-                        : "text-xs text-warning-foreground"
-                    }
-                  >
-                    {flag}
-                  </Text>
-                ) : null}
-                {stamp && !cell?.locked ? (
-                  <Text className="ml-auto text-xs tabular-nums text-foreground-muted">
-                    {stamp}
-                  </Text>
-                ) : null}
-              </View>
-              {cell ? (
-                <>
-                  <View className="h-1 rounded-sm bg-foreground/15">
-                    <View
-                      className={
-                        cell.locked || cell.stale
-                          ? "h-1 rounded-sm bg-foreground-tertiary"
-                          : // A window drawing from a shared limit takes the tint of its part of it.
-                            `h-1 ${shared ? "rounded-l-sm" : "rounded-sm"} ${cell.window.share ? "opacity-40" : ""}`
-                      }
-                      style={{
-                        width: `${solid}%`,
-                        ...(!cell.locked && !cell.stale && { backgroundColor: accent }),
-                      }}
-                    />
-                    {shared ? (
-                      <View
-                        className={`absolute h-1 opacity-40 ${solid > 0 ? "rounded-r-sm" : "rounded-sm"}`}
-                        style={{
-                          left: `${solid}%`,
-                          width: `${shared.percent}%`,
-                          backgroundColor: accent,
-                        }}
-                      />
-                    ) : null}
-                    {cell.overPace && tick !== null ? (
-                      <View
-                        className="absolute -top-0.5 h-2 w-px bg-foreground"
-                        style={{ left: `${tick}%` }}
-                      />
-                    ) : null}
-                  </View>
-                  {shareSummary ? (
-                    <Text className="text-xs text-foreground-muted">{shareSummary}</Text>
-                  ) : null}
-                  {cell.locked && <Text className="text-xs text-foreground-muted">{stamp}</Text>}
-                  {detail && tick !== null ? (
-                    <Text className="text-xs text-foreground-muted">
-                      {used ? gt`Time elapsed` : gt`Time left`} · {tick}%
-                    </Text>
-                  ) : null}
-                </>
+              ) : null}
+              {stamp && !cell?.locked ? (
+                <Text className="ml-auto text-xs tabular-nums text-foreground-muted">{stamp}</Text>
               ) : null}
             </View>
-          );
-        },
+            {cell ? (
+              <>
+                <View className="h-1 rounded-sm bg-foreground/15">
+                  <View
+                    className={
+                      cell.locked || cell.stale
+                        ? "h-1 rounded-sm bg-foreground-tertiary"
+                        : "h-1 rounded-sm"
+                    }
+                    style={{
+                      width: `${fill}%`,
+                      ...(!cell.locked && !cell.stale && { backgroundColor: accent }),
+                    }}
+                  />
+                  {cell.overPace && tick !== null ? (
+                    <View
+                      className="absolute -top-0.5 h-2 w-px bg-foreground"
+                      style={{ left: `${tick}%` }}
+                    />
+                  ) : null}
+                </View>
+                {cell.locked && <Text className="text-xs text-foreground-muted">{stamp}</Text>}
+                {detail && tick !== null ? (
+                  <Text className="text-xs text-foreground-muted">
+                    {used ? gt`Time elapsed` : gt`Time left`} · {tick}%
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
+          </View>
+        ),
       )}
     </View>
   );

@@ -19,14 +19,8 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   resetCountdown,
-  sharedUsage,
 } from "@t3tools/shared/usageLimits";
-import {
-  usageShareSummary,
-  formatDuration,
-  limitsNotice,
-  resetCreditChoices,
-} from "@t3tools/shared/usageLimitsCopy";
+import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
@@ -66,7 +60,6 @@ function useBarColor(driver: Driver): string | null {
 
 function WindowRow(props: {
   readonly window: ServerProviderUsageWindow;
-  readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
   readonly color: string | null;
   readonly now: number;
 }) {
@@ -74,16 +67,10 @@ function WindowRow(props: {
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
-  const shared = sharedUsage(window, props.windows)?.percent ?? 0;
-  // The shared part is the end of what is used, or sits right after what is left.
-  const solid = showUsed ? displayed - shared : displayed;
-  const fill = remaining <= 10 ? "bg-red-500" : remaining <= 30 ? "bg-amber-500" : "bg-foreground";
-  const fillColor = remaining > 30 && props.color ? { backgroundColor: props.color } : null;
   const timeLeft = paceRemainingPercent(window, now);
   const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
   const pace = paceOf(window, now);
   const m = useMessages();
-  const shareSummary = usageShareSummary(window.share, props.windows, m);
   const resetsIn = resetLabels(window, now, m)?.full;
   const [barWidth, setBarWidth] = useState(0);
   const tickX =
@@ -96,16 +83,19 @@ function WindowRow(props: {
       style={barWidth > 0 ? { width: barWidth } : undefined}
     >
       <View
-        className={`h-full ${shared > 0 ? "rounded-l-full" : "rounded-full"} ${window.share ? "opacity-40" : ""} ${fill}`}
-        style={[{ flex: solid }, fillColor]}
+        className={
+          remaining <= 10
+            ? "h-full rounded-full bg-red-500"
+            : remaining <= 30
+              ? "h-full rounded-full bg-amber-500"
+              : "h-full rounded-full bg-foreground"
+        }
+        style={[
+          { flex: displayed },
+          remaining > 30 && props.color ? { backgroundColor: props.color } : null,
+        ]}
       />
-      {shared > 0 ? (
-        <View
-          className={`h-full opacity-40 ${solid > 0 ? "rounded-r-full" : "rounded-full"} ${fill}`}
-          style={[{ flex: shared }, fillColor]}
-        />
-      ) : null}
-      <View style={{ flex: 100 - solid - shared }} />
+      <View style={{ flex: 100 - displayed }} />
     </View>
   );
   return (
@@ -124,9 +114,6 @@ function WindowRow(props: {
           )}
         </Text>
       </View>
-      {shareSummary ? (
-        <Text className="text-xs text-foreground-tertiary">{shareSummary}</Text>
-      ) : null}
       <View
         className="h-3 justify-center"
         onLayout={(event) => setBarWidth(event.nativeEvent.layout.width)}
@@ -242,13 +229,7 @@ export function AccountLimits(props: {
       ) : (
         <View className="gap-3">
           {limits.windows.map((window) => (
-            <WindowRow
-              key={window.id}
-              window={window}
-              windows={limits.windows}
-              color={color}
-              now={now}
-            />
+            <WindowRow key={window.id} window={window} color={color} now={now} />
           ))}
         </View>
       )}
