@@ -539,6 +539,67 @@ function codexUserMessageText(
     .trim();
 }
 
+const OUTSIDE_TURN_PAGE_LIMIT = 20;
+
+const readCodexMessagesAfterTurn = Effect.fn("CodexAdapterV2.readCodexMessagesAfterTurn")(
+  function* (
+    client: Pick<CodexClient.CodexAppServerClient["Service"], "request">,
+    input: {
+      readonly appThreadId: ThreadId;
+      readonly nativeThreadId: string;
+      readonly afterNativeTurnId: string;
+    },
+  ) {
+    const threadId = input.nativeThreadId;
+    // The usual answer is that nothing ran since, so ask for the newest turn alone first.
+    const newest = yield* client.request("thread/turns/list", {
+      threadId,
+      sortDirection: "desc",
+      itemsView: "notLoaded",
+      limit: 1,
+    });
+    if (newest.data.length === 0 || newest.data[0]?.id === input.afterNativeTurnId) return [];
+
+    const turns: Array<Array<ProviderAdapter.ProviderAdapterV2OutsideMessage>> = [];
+    let cursor: string | null = null;
+    // A rewind can remove the turn. Stop after a bounded walk instead of reading a whole long chat.
+    for (let page = 0; page < OUTSIDE_TURN_PAGE_LIMIT; page++) {
+      const response: CodexSchema.V2ThreadTurnsListResponse = yield* client.request(
+        "thread/turns/list",
+        { threadId, sortDirection: "desc", itemsView: "full", limit: 10, cursor },
+      );
+      for (const turn of response.data) {
+        if (turn.id === input.afterNativeTurnId) return turns.reverse().flat();
+        if (turn.status !== "completed") continue;
+        const messages: Array<ProviderAdapter.ProviderAdapterV2OutsideMessage> = [];
+        for (const item of turn.items) {
+          if (item.type !== "userMessage" && item.type !== "agentMessage") continue;
+          const user = item.type === "userMessage";
+          const text = user ? codexUserMessageText(item.content) : item.text.trim();
+          if (text === "") continue;
+          messages.push({
+            // A fork copies its source's turns, so the T3 thread is part of the id.
+            id: IdAllocator.derive.messageFromProviderItem({
+              driver: CODEX_PROVIDER,
+              nativeItemId: [input.appThreadId, threadId, turn.id, item.id]
+                .map(encodeURIComponent)
+                .join(":"),
+            }),
+            role: user ? "user" : "assistant",
+            text,
+            createdAt: codexTimestamp(user ? turn.startedAt : (turn.completedAt ?? turn.startedAt)),
+          });
+        }
+        turns.push(messages);
+      }
+      const next = response.nextCursor ?? null;
+      if (next === null || next === cursor) break;
+      cursor = next;
+    }
+    return [];
+  },
+);
+
 function mapCodexTurnStatus(
   status: CodexSchema.V2TurnCompletedNotification__TurnStatus,
 ): OrchestrationV2ProviderTurn["status"] {
@@ -2318,7 +2379,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     Pick<CodexAdapterV2Options, "viewedIdlePolicy">,
   hooks: Pick<
     CodexAdapterV2Options,
-    "onUsageLimits" | "resolveRuntime" | "compatibility" | "models"
+    "onUsageLimits" | "resolveRuntime" | "compatibility" | "models" | "withHelperClient"
   > = {},
 ) {
   const clientFactory = yield* CodexAppServerClientFactory;
@@ -2397,6 +2458,13 @@ export interface CodexAdapterV2Options {
   };
   /** Omitting this reports a command the user stopped as one that finished by itself. */
   readonly watchCommandStops?: PortScanner.PortDiscovery["Service"]["watchAgentCommandStops"];
+  /**
+   * Runs a read on an app-server that serves no thread and outlives the read. Omitting this
+   * leaves turns made outside T3 out of the thread.
+   */
+  readonly withHelperClient?: <A, E>(
+    use: (client: CodexClient.CodexAppServerClient["Service"]) => Effect.Effect<A, E>,
+  ) => Effect.Effect<A, E | CodexErrors.CodexAppServerError>;
 }
 
 export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
@@ -2417,7 +2485,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
       );
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
-  const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
+  const { clientFactory, digest, fileSystem, idAllocator, serverConfig, withHelperClient } =
+    adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
@@ -2430,6 +2499,39 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     planSelectionTransition: Effect.fn("CodexAdapterV2.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
     }),
+    ...(withHelperClient === undefined || !adapterOptions.settings.enabled
+      ? {}
+      : {
+          readMessagesAfterTurn: Effect.fn("CodexAdapterV2.readMessagesAfterTurn")(
+            function* ({ providerThread, afterNativeTurnId }) {
+              const appThreadId = providerThread.appThreadId;
+              const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+              if (appThreadId == null || nativeThreadId == null) return [];
+              return yield* withHelperClient((client) =>
+                readCodexMessagesAfterTurn(client, {
+                  appThreadId,
+                  nativeThreadId,
+                  afterNativeTurnId,
+                }).pipe(
+                  // A refused read (a Codex without this method, a thread it cannot page) would
+                  // otherwise retire the helper, and each open would start a new one.
+                  Effect.catchTags({ CodexAppServerRequestError: () => Effect.succeed([]) }),
+                ),
+              );
+            },
+            (effect, { providerThread }) =>
+              effect.pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterReadThreadSnapshotError({
+                      driver: CODEX_PROVIDER,
+                      providerThreadId: providerThread.id,
+                      cause,
+                    }),
+                ),
+              ),
+          ),
+        }),
     openSession: Effect.fn("CodexAdapterV2.openSession")(
       function* (input) {
         const scope = yield* Scope.Scope;

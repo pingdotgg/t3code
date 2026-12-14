@@ -267,6 +267,9 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
+    const codexHelper = yield* makeCodexAppServerHelper().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
     const orchestrationAdapter = yield* createCodexAdapterV2(
       {
         instanceId,
@@ -283,6 +286,16 @@ export const CodexDriver: ProviderDriver<
           Effect.map((value) => value.models),
         ),
         compatibility: installation.compatibility,
+        withHelperClient: (use) =>
+          codexHelper.withClient(
+            {
+              binaryPath: effectiveConfig.binaryPath,
+              homePath: effectiveConfig.homePath,
+              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+              environment: processEnv,
+            },
+            use,
+          ),
       },
     ).pipe(
       Effect.mapError(
@@ -312,9 +325,6 @@ export const CodexDriver: ProviderDriver<
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, pathService),
-    );
-    const codexHelper = yield* makeCodexAppServerHelper().pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
     const checkUsageLimits = probeCodexUsageLimits({
       helper: codexHelper,
