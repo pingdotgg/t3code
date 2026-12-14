@@ -200,7 +200,7 @@ describe("task file window", () => {
     const findings = page.getByRole("dialog", { name: "File findings.md" });
     await expect.element(findings.getByRole("heading", { name: "Findings" })).toBeInTheDocument();
 
-    await userEvent.click(fileLink(findings.element() as HTMLElement, "plan.md"));
+    await userEvent.click(findings.getByRole("link", { name: "the plan" }));
     const plan = page.getByRole("dialog", { name: "File plan.md" });
     await expect.element(plan.getByRole("heading", { name: "Plan" })).toBeInTheDocument();
     expect(page.getByRole("dialog").all()).toHaveLength(1);
