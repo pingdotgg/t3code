@@ -138,6 +138,8 @@ export class OpenCodeReplayController {
     return this.cursor >= this.transcript.entries.length;
   }
   private readonly waiters = new Set<() => void>();
+  // A server sends every event to every open subscription.
+  private readonly subscribers = new Set<Array<unknown>>();
   private failure: unknown = null;
   private readonly transcript: ProviderReplayTranscript;
   private messageIds = new Map<string, string>();
@@ -247,39 +249,52 @@ export class OpenCodeReplayController {
     signal?: AbortSignal,
     beforeEmit?: (label: string | undefined) => Promise<void>,
   ): AsyncIterable<unknown> {
-    while (true) {
-      if (signal?.aborted === true) return;
-      this.throwFailure();
-      const entry = this.transcript.entries[this.cursor];
-      if (entry?.type === "emit_inbound") {
-        const frame = frameRecord(entry.frame);
-        if (frame?.type === "sdk.event") {
-          if (beforeEmit !== undefined) await beforeEmit(entry.label);
-          if (entry.afterMs !== undefined && entry.afterMs > 0) {
-            await Effect.runPromise(Effect.sleep(Duration.millis(entry.afterMs)));
-          }
-          const event = materializeMessageIds(frame.event, this.messageIds);
-          this.advance();
-          yield event;
+    const delivered: Array<unknown> = [];
+    this.subscribers.add(delivered);
+    try {
+      while (true) {
+        if (signal?.aborted === true) return;
+        this.throwFailure();
+        if (delivered.length > 0) {
+          yield delivered.shift();
           continue;
         }
-      }
-      if (entry?.type === "runtime_exit") {
-        this.advance();
-        if (entry.status === "success") {
-          this.exited = true;
-          return;
+        const entry = this.transcript.entries[this.cursor];
+        if (entry?.type === "emit_inbound") {
+          const frame = frameRecord(entry.frame);
+          if (frame?.type === "sdk.event") {
+            if (beforeEmit !== undefined) await beforeEmit(entry.label);
+            if (entry.afterMs !== undefined && entry.afterMs > 0) {
+              await Effect.runPromise(Effect.sleep(Duration.millis(entry.afterMs)));
+            }
+            // Another stream may have emitted this entry while this one waited.
+            if (this.transcript.entries[this.cursor] !== entry) continue;
+            const event = materializeMessageIds(frame.event, this.messageIds);
+            for (const other of this.subscribers) if (other !== delivered) other.push(event);
+            this.advance();
+            yield event;
+            continue;
+          }
         }
-        const mismatch = new OpenCodeReplayMismatchError({
-          scenario: this.transcript.scenario,
-          cursor: this.cursor - 1,
-          expected: { status: "success" },
-          actual: entry,
-        });
-        this.fail(mismatch);
-        throw mismatch;
+        if (entry?.type === "runtime_exit") {
+          this.advance();
+          if (entry.status === "success") {
+            this.exited = true;
+            return;
+          }
+          const mismatch = new OpenCodeReplayMismatchError({
+            scenario: this.transcript.scenario,
+            cursor: this.cursor - 1,
+            expected: { status: "success" },
+            actual: entry,
+          });
+          this.fail(mismatch);
+          throw mismatch;
+        }
+        await this.changed(signal);
       }
-      await this.changed(signal);
+    } finally {
+      this.subscribers.delete(delivered);
     }
   }
 
