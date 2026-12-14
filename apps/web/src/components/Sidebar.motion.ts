@@ -154,8 +154,34 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     );
   };
 
+  // A row that changes variant, such as a settled row returning to a folder, remounts.
+  const previousPosition = (node: HTMLElement) => {
+    const key = node.dataset.threadItem;
+    if (positions === null || positions.has(node) || key === undefined) return positions?.get(node);
+    for (const [old, position] of positions) if (old.dataset.threadItem === key) return position;
+    return undefined;
+  };
+  const followRow = (node: HTMLElement, from: RowPosition, next: Map<HTMLElement, RowPosition>) => {
+    const to = next.get(node);
+    if (scroller === null || to === undefined) return;
+    const origin =
+      parent.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top +
+      scroller.scrollTop;
+    const viewHeight = scroller.clientHeight;
+    const fromTop = origin + from.top;
+    // `scrollTop` is still the pre-commit position; a removal may have clamped the live one.
+    if (fromTop >= scrollTop + viewHeight || fromTop + from.height <= scrollTop) return;
+    const top = origin + to.top;
+    if (top < scroller.scrollTop) scroller.scrollTop = top;
+    else if (top + to.height > scroller.scrollTop + viewHeight) {
+      scroller.scrollTop = top + to.height - viewHeight;
+    }
+  };
+
   return {
-    update(animate: boolean) {
+    // `follow` is a row to keep in view through this commit if it was in view before it.
+    update(animate: boolean, follow?: HTMLElement | null) {
       if (disposed) return;
       // A hidden list (the closed narrow sheet stays mounted) reports zero
       // offsets, which would make the first pass after it opens animate every row.
@@ -163,6 +189,8 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         suspend();
         return;
       }
+      // A drag release restores its own scroll position.
+      const followFrom = follow && released === null ? previousPosition(follow) : undefined;
       if (released !== null && scroller !== null) {
         // Removing drag-only overflow can clamp the viewport. Keep only the space the release
         // position needs; scrolling back up removes it without moving any visible row.
@@ -303,6 +331,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         }
         released = null;
       }
+      if (follow && followFrom !== undefined) followRow(follow, followFrom, next);
       positions = next;
       if (scroller !== null) scrollTop = scroller.scrollTop;
     },

@@ -33,4 +33,47 @@ describe("sidebar list motion", () => {
     expect(viewport.scrollTop).toBe(0);
     motion.dispose();
   });
+
+  it("keeps a moved row in view only when it was in view before the move", async () => {
+    await using screen = await render(null);
+    const viewport = document.createElement("div");
+    viewport.dataset.slot = "scroll-area-viewport";
+    viewport.style.cssText = "height: 200px; overflow-y: auto; overflow-anchor: none";
+    const list = document.createElement("ul");
+    list.style.cssText = "position: relative; margin: 0; padding: 0; list-style: none";
+    const row = (key: number) => {
+      const item = document.createElement("li");
+      item.dataset.threadItem = String(key);
+      item.style.height = "64px";
+      return item;
+    };
+    const rows = Array.from({ length: 10 }, (_, key) => list.appendChild(row(key)));
+    viewport.append(list);
+    screen.container.append(viewport);
+    const motion = createSidebarListMotion(list);
+    using _motion = { [Symbol.dispose]: () => motion.dispose() };
+    motion.update(false);
+    const scroll = (top: number) => {
+      viewport.scrollTop = top;
+      viewport.dispatchEvent(new Event("scroll"));
+    };
+
+    scroll(440);
+    list.prepend(rows[8]!);
+    motion.update(false, rows[8]);
+    expect(viewport.scrollTop).toBe(0);
+
+    // The removal clamps the scroll to 376, where the row above the view would count as visible.
+    scroll(440);
+    rows[9]!.remove();
+    list.prepend(rows[4]!);
+    motion.update(false, rows[4]);
+    expect(viewport.scrollTop).toBe(376);
+
+    const remounted = row(7);
+    rows[7]!.remove();
+    list.prepend(remounted);
+    motion.update(false, remounted);
+    expect(viewport.scrollTop).toBe(0);
+  });
 });

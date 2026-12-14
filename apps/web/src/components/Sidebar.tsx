@@ -2463,8 +2463,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     draftIds.join("\n"),
   ].join("\0");
   const listMotionAnimate = dragState === null && sidebarListItems.length + draftIds.length > 0;
-  // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
-  const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
+  const routeRowThread =
+    routeRowThreadKey === null ? undefined : threadByKey.get(routeRowThreadKey);
+  // Cache on every field so layout-key changes trigger the effect even when animate is unchanged.
+  const listMotionPass = {
+    layoutKey: listMotionLayoutKey,
+    animate: listMotionAnimate,
+    routeRowThreadKey,
+    routeRowSentAt:
+      routeRowThread?.latestUserAuthoredMessageAt ?? routeRowThread?.latestRun?.requestedAt,
+  };
+  const previousListMotionPassRef = useRef(listMotionPass);
   const shelfLayoutKey = [
     workingShelfExpanded,
     snoozedShelfExpanded,
@@ -2478,7 +2487,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Expanding a shelf or hiding the empty state shifts offsets even for stationary rows.
     const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
-    listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
+    const previousPass = previousListMotionPassRef.current;
+    previousListMotionPassRef.current = listMotionPass;
+    // A send in the open thread can move it, and in boring mode its folder, to the top.
+    const sentInRouteThread =
+      previousPass.routeRowThreadKey === listMotionPass.routeRowThreadKey &&
+      previousPass.routeRowSentAt !== listMotionPass.routeRowSentAt;
+    listMotionRef.current?.update(
+      listMotionPass.animate && shelvesUnchanged,
+      sentInRouteThread
+        ? threadListRef.current?.querySelector('[aria-current="page"]')?.closest("li")
+        : null,
+    );
   }, [listMotionPass, shelfLayoutKey]);
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
