@@ -178,10 +178,9 @@ export const resolveClaudeAutoMemoryDirectory = Effect.fn("resolveClaudeAutoMemo
       );
     const readSetting = (filePath: string) =>
       readSettings(filePath).pipe(Effect.map((settings) => settings?.autoMemoryDirectory));
-    // resolveSettings reads the policy tier but not the remote-settings cache, so pass that in.
-    // Pass it whole: a remote tier without this key still shadows lower managed sources, and the
-    // SDK reads managedSourcesBehavior from it.
-    // Its user source is the host's home and its local source is cwd only, so those are read here.
+    // resolveSettings reads the remote cache from this process's config dir, so pass the
+    // instance's in whole: a remote tier without this key still shadows lower managed sources.
+    // Its user and local sources ignore configDir and the repository root, so read those here.
     const remote = yield* readSettings(path.join(input.configDir, "remote-settings.json"));
     const managed = yield* Effect.tryPromise({
       try: () =>
