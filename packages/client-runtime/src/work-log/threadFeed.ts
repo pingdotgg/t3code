@@ -1868,6 +1868,8 @@ function deriveThreadFeedRunFolds(
       );
     if (!hidesNonCompactionWork(group.entries)) continue;
     const latestRunMatches = latestRun?.runId === runId;
+    const completedAt =
+      latestRunMatches && latestRun.completedAt ? Date.parse(latestRun.completedAt) : null;
     const lastEntryEnd = feedEntryEnd(lastEntry);
     const runEnd =
       maxIsoTimestamp(
@@ -1927,6 +1929,12 @@ function deriveThreadFeedRunFolds(
         const segmentMs = computeElapsedMs(
           anchor.createdAt,
           entries
+            .filter(
+              (entry, offset) =>
+                !isAgentGroup(entry) ||
+                (startIndex + offset <= effectiveTerminalEntryIndex &&
+                  (completedAt === null || Date.parse(entry.createdAt) <= completedAt)),
+            )
             .map(feedEntryEnd)
             .reduce<string | null>(
               maxIsoTimestamp,
