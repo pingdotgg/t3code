@@ -44,6 +44,9 @@ describe("socketFrameParts", () => {
     const medium = "a".repeat(SOCKET_FRAME_PART_BYTES - 1);
     expect(splitSocketFrame(medium)).toEqual([medium]);
 
+    const fullPart = "a".repeat(SOCKET_FRAME_PART_BYTES - 3) + "é";
+    expect(splitSocketFrame(fullPart + "x")).toEqual([`\u001e${fullPart}`, "x"]);
+
     const large = "é€😀x".repeat(16 * 1024);
     const parts = splitSocketFrame(large);
     expect(parts.length).toBeGreaterThan(1);

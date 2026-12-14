@@ -24,18 +24,16 @@ export function parseSocketAckWindow(value: string | null | undefined): number {
   return Math.max(1, Math.min(parsed, MAX_SOCKET_ACK_WINDOW));
 }
 
-function isSurrogatePairAt(text: string, index: number, code: number): boolean {
-  if (code < 0xd800 || code > 0xdbff || index + 1 >= text.length) return false;
-  const next = text.charCodeAt(index + 1);
-  return next >= 0xdc00 && next <= 0xdfff;
-}
-
 // No JSON message starts with a record separator. It marks every part but the last.
 const PART_PREFIX = "\u001e";
 
 // The RPC client only counts frames that decode to messages as liveness, and
 // ignores pongs, so each held-back part reads to it as one.
 const PART_RECEIVED_FRAME = '{"_tag":"Pong"}';
+
+// Only the server splits frames. Mobile imports this module to join them.
+let frameEncoder: TextEncoder | undefined;
+let defaultPartBuffer: Uint8Array | undefined;
 
 /** Splits on the UTF-8 size the frame has on the wire, never inside a surrogate pair. */
 export function splitSocketFrame(
@@ -44,20 +42,30 @@ export function splitSocketFrame(
 ): Arr.NonEmptyReadonlyArray<string> {
   // UTF-8 spends at most 3 bytes on a UTF-16 code unit.
   if (frame.length * 3 <= partBytes) return [frame];
+  const capacity = partBytes - PART_PREFIX.length;
+  const encoder = (frameEncoder ??= new TextEncoder());
+  const buffer =
+    partBytes === SOCKET_FRAME_PART_BYTES
+      ? (defaultPartBuffer ??= new Uint8Array(capacity))
+      : new Uint8Array(capacity);
   const parts: Array<string> = [];
   let start = 0;
-  let bytes = PART_PREFIX.length;
-  for (let index = 0; index < frame.length;) {
-    const code = frame.charCodeAt(index);
-    const pair = isSurrogatePairAt(frame, index, code);
-    const size = pair ? 4 : code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
-    if (bytes + size > partBytes) {
-      parts.push(PART_PREFIX + frame.slice(start, index));
-      start = index;
-      bytes = PART_PREFIX.length;
+  while ((frame.length - start) * 3 > capacity) {
+    const { read, written } = encoder.encodeInto(frame.slice(start, start + capacity), buffer);
+    let end = start + read;
+    // Node can stop a few bytes early even when the next code point fits.
+    let remaining = capacity - written;
+    while (remaining > 0 && end < frame.length) {
+      const code = frame.codePointAt(end)!;
+      const size = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+      if (size > remaining) break;
+      remaining -= size;
+      end += size === 4 ? 2 : 1;
     }
-    bytes += size;
-    index += pair ? 2 : 1;
+    if (end === start) throw new RangeError("Socket part cannot fit the next code point");
+    if (end === frame.length) break;
+    parts.push(PART_PREFIX + frame.slice(start, end));
+    start = end;
   }
   return Arr.append(parts, frame.slice(start));
 }
