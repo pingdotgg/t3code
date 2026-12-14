@@ -24,6 +24,7 @@ import {
   type WorktreeKeepWhen,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { isMainOrMasterBranch } from "@t3tools/shared/git";
 import { routineSpan } from "@t3tools/shared/observability";
 import * as Context from "effect/Context";
@@ -140,6 +141,8 @@ export class ManagedWorktrees extends Context.Service<
 
 const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
+  const repoMetadataLocks = yield* KeyedLock.make<string>();
+  const containerCleanupLocks = yield* KeyedLock.make<string>();
   const sql = yield* SqlClient.SqlClient;
   const fs = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -786,7 +789,7 @@ const make = Effect.gen(function* () {
             registeredPaths.add(worktreePath);
           }
         }),
-      { concurrency: 8 },
+      { concurrency: 4 },
     );
     const saved = yield* snapshots();
     const relevantSaved =
@@ -1291,6 +1294,7 @@ const make = Effect.gen(function* () {
   ) {
     const initialGroups = input.targets.length > 0 ? yield* inventory() : [];
     const initialGroupsById = new Map(initialGroups.map((entry) => [entry.id, entry]));
+    const removedPaths = new Set<string>();
     return yield* Effect.forEach(
       input.targets,
       (target) =>
@@ -1370,11 +1374,14 @@ const make = Effect.gen(function* () {
                     };
                     for (const resource of snapshot.resources) {
                       if (yield* fs.exists(resource.identity.checkoutRoot))
-                        yield* git.execute({
-                          operation: "ManagedWorktrees.retainCommit",
-                          cwd: resource.identity.checkoutRoot,
-                          args: ["update-ref", resource.ref, resource.commit],
-                        });
+                        yield* repoMetadataLocks.withLock(
+                          resource.identity.commonDir,
+                          git.execute({
+                            operation: "ManagedWorktrees.retainCommit",
+                            cwd: resource.identity.checkoutRoot,
+                            args: ["update-ref", resource.ref, resource.commit],
+                          }),
+                        );
                     }
                     yield* save(snapshot);
                     for (const resource of snapshot.resources) {
@@ -1442,11 +1449,14 @@ const make = Effect.gen(function* () {
                         makeWritable: true,
                         execute: git.execute,
                         run: (args, cwd) =>
-                          git.execute({
-                            operation: "ManagedWorktrees.remove",
-                            cwd,
-                            args,
-                          }),
+                          repoMetadataLocks.withLock(
+                            resource.identity.commonDir,
+                            git.execute({
+                              operation: "ManagedWorktrees.remove",
+                              cwd,
+                              args,
+                            }),
+                          ),
                       }).pipe(
                         Effect.provideService(FileSystem.FileSystem, fs),
                         Effect.provideService(Path.Path, path),
@@ -1462,18 +1472,24 @@ const make = Effect.gen(function* () {
                             }).pipe(Effect.andThen(removeTree)),
                         ),
                       );
+                      removedPaths.add(resource.identity.checkoutRoot);
                       if (checkedContext.registrationsComplete) {
                         const parentDir = path.dirname(resource.identity.checkoutRoot);
-                        yield* removeEmptyWorkspaceContainer({
-                          checkoutPath: resource.identity.checkoutRoot,
-                          managedRoots: checkedContext.managedRoots,
-                          projectPaths: checkedContext.projectPaths,
-                          otherRegisteredInsideParent: [...checkedContext.registeredPaths].some(
-                            (checkout) =>
-                              contains(parentDir, checkout) && !current.paths.includes(checkout),
-                          ),
-                          idleTarget: current,
-                        });
+                        yield* containerCleanupLocks.withLock(
+                          parentDir,
+                          removeEmptyWorkspaceContainer({
+                            checkoutPath: resource.identity.checkoutRoot,
+                            managedRoots: checkedContext.managedRoots,
+                            projectPaths: checkedContext.projectPaths,
+                            otherRegisteredInsideParent: [...checkedContext.registeredPaths].some(
+                              (checkout) =>
+                                contains(parentDir, checkout) &&
+                                !current.paths.includes(checkout) &&
+                                !removedPaths.has(checkout),
+                            ),
+                            idleTarget: current,
+                          }),
+                        );
                       }
                       snapshot = Object.assign({}, snapshot, {
                         resources: snapshot.resources.map((entry) =>

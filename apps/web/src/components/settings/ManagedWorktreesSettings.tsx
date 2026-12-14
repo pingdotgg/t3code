@@ -6,14 +6,9 @@ import {
   canRestoreManagedWorktree,
   managedWorktreeSection,
 } from "@t3tools/contracts";
-import type {
-  EnvironmentId,
-  ManagedWorktreeGroup,
-  ManagedWorktreeResult,
-  ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ManagedWorktreeGroup, ProjectId } from "@t3tools/contracts";
 import { ChevronRightIcon, RefreshCwIcon, RotateCcwIcon, Trash2Icon, CopyIcon } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ResidualWorktreesSettings } from "./ResidualWorktreesSettings";
 import { CleanupResults } from "./StorageSettings";
@@ -32,37 +27,17 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
 } from "../ui/alert-dialog";
-import { toastManager } from "../ui/toast";
 import { SettingsSection } from "./settingsLayout";
 import { Badge } from "../ui/badge";
 import { useSettingsScope } from "./SettingsScopeContext";
-
-const activeWorktreeCleanups = new Set<EnvironmentId>();
-const worktreeCleanupListeners = new Set<() => void>();
-
-function subscribeActiveWorktreeCleanups(listener: () => void) {
-  worktreeCleanupListeners.add(listener);
-  return () => {
-    worktreeCleanupListeners.delete(listener);
-  };
-}
-
-function setWorktreeCleanupActive(environmentId: EnvironmentId, active: boolean) {
-  const changed = active
-    ? !activeWorktreeCleanups.has(environmentId) &&
-      (activeWorktreeCleanups.add(environmentId), true)
-    : activeWorktreeCleanups.delete(environmentId);
-  if (!changed) return;
-  for (const listener of worktreeCleanupListeners) listener();
-}
-
-function useWorktreeCleanupActive(environmentId: EnvironmentId) {
-  return useSyncExternalStore(
-    subscribeActiveWorktreeCleanups,
-    () => activeWorktreeCleanups.has(environmentId),
-    () => false,
-  );
-}
+import {
+  filterWorktreeCleanupResults,
+  notifyWorktreeCleanupBackgrounded,
+  notifyWorktreeCleanupFinished,
+  setWorktreeCleanupActive,
+  setWorktreeCleanupResults,
+  useWorktreeCleanupState,
+} from "./worktreeCleanupState";
 
 const statusLabels = {
   ready: "Ready to clean",
@@ -317,10 +292,17 @@ function EnvironmentWorktrees({
   );
   const [deleteIgnored, setDeleteIgnored] = useState(false);
   const [rebuilding, setRebuilding] = useState(false);
-  const cleaning = useWorktreeCleanupActive(environmentId);
+  const { active: cleaning, results } = useWorktreeCleanupState("managed", environmentId);
   const busy = cleaning || rebuilding;
   const backgroundedCleanupRef = useRef(false);
-  const [results, setResults] = useState<ReadonlyArray<ManagedWorktreeResult>>([]);
+  const mountedRef = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount lifetime so in-flight background cleanup notifies if the settings view closes
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const rows = query.data ?? [];
   const currentCount = rows.reduce(
     (total, group) =>
@@ -374,10 +356,7 @@ function EnvironmentWorktrees({
   const dismissConfirmation = () => {
     if (cleaning && !backgroundedCleanupRef.current) {
       backgroundedCleanupRef.current = true;
-      toastManager.add({
-        type: "info",
-        title: t("Cleaning worktrees in the background"),
-      });
+      notifyWorktreeCleanupBackgrounded(t);
     }
     setConfirmation(null);
   };
@@ -385,7 +364,7 @@ function EnvironmentWorktrees({
     if (!confirmation || busy) return;
     const targets = confirmation.map(({ id, fingerprint }) => ({ id, fingerprint }));
     backgroundedCleanupRef.current = false;
-    setWorktreeCleanupActive(environmentId, true);
+    setWorktreeCleanupActive("managed", environmentId, true);
     const result = await remove({
       environmentId,
       input: {
@@ -393,30 +372,19 @@ function EnvironmentWorktrees({
         deleteIgnoredFiles: deleteIgnored,
       },
     }).finally(() => {
-      setWorktreeCleanupActive(environmentId, false);
+      setWorktreeCleanupActive("managed", environmentId, false);
     });
-    const ranInBackground = backgroundedCleanupRef.current;
+    const ranInBackground = backgroundedCleanupRef.current || !mountedRef.current;
     backgroundedCleanupRef.current = false;
     if (result._tag === "Success") {
-      setResults(result.value);
-      setConfirmation(null);
-      setSelected(new Set());
+      setWorktreeCleanupResults("managed", environmentId, result.value);
+      if (mountedRef.current) {
+        setConfirmation(null);
+        setSelected(new Set());
+      }
       query.refresh();
       if (ranInBackground) {
-        const removedCount = result.value.filter((entry) => entry.outcome === "removed").length;
-        const failedCount = result.value.filter((entry) => entry.outcome !== "removed").length;
-        toastManager.add({
-          type: failedCount > 0 ? "warning" : "success",
-          title: t("Worktree cleanup finished"),
-          description:
-            failedCount > 0
-              ? t("Shown results: {removed} removed, {kept} retained, {failed} failed", {
-                  removed: removedCount,
-                  kept: result.value.filter((entry) => entry.outcome === "skipped").length,
-                  failed: result.value.filter((entry) => entry.outcome === "failed").length,
-                })
-              : t("{count} items removed", { count: removedCount }),
-        });
+        notifyWorktreeCleanupFinished(result.value, t);
       }
     }
   };
@@ -428,7 +396,7 @@ function EnvironmentWorktrees({
       setRebuilding(false);
     });
     if (result._tag === "Success") {
-      setResults((current) => current.filter((entry) => entry.id !== group.id));
+      filterWorktreeCleanupResults("managed", environmentId, (entry) => entry.id !== group.id);
       query.refresh();
     }
   };

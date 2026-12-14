@@ -85,8 +85,8 @@ function assertTreeRemovableSync(fs: typeof NodeFS, targetPath: string): void {
 /**
  * Removes a worktree's folder, or leaves it as it was. On POSIX, once directories are confirmed
  * removable (or `makeWritable` is set), one atomic directory rename detaches the whole tree in O(1)
- * instead of moving every file inside `node_modules` one by one; Windows and cross-device fallbacks
- * move files into a sibling folder so any mid-flight failure can move them back.
+ * instead of moving every file inside `node_modules` one by one; Windows moves files into a
+ * sibling folder so any mid-flight failure can move them back.
  */
 export function removeWorktreeContents(
   worktreePath: string,

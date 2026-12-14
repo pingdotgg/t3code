@@ -19,8 +19,9 @@ export async function runCliCommand() {
   extendConnectionAttemptTimeout();
   if (command === "__remove-worktree-contents") {
     const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
-    const makeWritable = process.argv.includes("--make-writable");
-    const targetPath = process.argv.slice(3).find((arg) => arg !== "--make-writable")!;
+    const args = process.argv.slice(3);
+    const makeWritable = args[0] === "--make-writable";
+    const targetPath = makeWritable ? args[1]! : args[0]!;
     removeWorktreeContents(targetPath, { makeWritable });
   } else if (command === "__document-text") {
     const { extractDocumentText } = await import("./provider/documentTextWorker.ts");
