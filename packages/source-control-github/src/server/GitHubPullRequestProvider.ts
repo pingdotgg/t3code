@@ -16,10 +16,8 @@ import type {
 
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
-import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import {
   PullRequestProviderError,
-  type PullRequestProviderFailure,
   type ProviderChangeRequestActivity,
   type ProviderChangeRequestDetail,
   type PullRequestProviderApi,
@@ -122,35 +120,6 @@ export function gitHubViewerPermissions(access: GitHubViewerAccess): PullRequest
     ...(access.canUpdateBranch === true ? { updateMethods: CAPABILITIES.updateMethods } : {}),
     labels: access.canTriage,
   };
-}
-
-function gitHubProviderFailure(
-  error: GitHubPullRequestApi.GitHubPullRequestApiError,
-): PullRequestProviderFailure {
-  switch (error._tag) {
-    case "GitHubCliMissingError":
-      return { reason: "missing-tool" };
-    case "GitHubNotSignedInError":
-    case "GitHubHostDisabledError":
-    case "SettingsSecretUnresolvedError":
-    case "GitHubApiAuthenticationError":
-      return { reason: "unauthenticated" };
-    case "GitHubApiRateLimitError":
-      return {
-        reason: "rate-limited",
-        ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
-      };
-    case "SourceControlRateLimitPausedError":
-      return { reason: "rate-limited", retryAt: error.retryAt };
-    case "GitHubApiResponseError":
-      return {
-        reason: GitHubRequestPolicy.isForbiddenResponse(error) ? "forbidden" : "failed",
-      };
-    case "GitHubApiNotFoundError":
-      return { reason: "not-found", accessHint: error.accessHint };
-    default:
-      return { reason: "failed" };
-  }
 }
 
 function withAvatar(
@@ -364,7 +333,7 @@ export const make = Effect.gen(function* () {
     new PullRequestProviderError({
       provider: SourceControlProviderKind.make("github"),
       operation,
-      ...gitHubProviderFailure(error),
+      ...GitHubPullRequestApi.gitHubProviderFailure(error),
       detail: error.message,
       cause: error,
     });

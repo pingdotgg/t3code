@@ -1,4 +1,7 @@
-import { markdownImageDestinations } from "@t3tools/shared/markdownDestinations";
+import {
+  appendMarkdownImages,
+  markdownImageDestinations,
+} from "@t3tools/shared/markdownDestinations";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
@@ -10,11 +13,21 @@ import { uploadPullRequestImages } from "./gitHubImageUpload.ts";
 
 export class GitHubAttachmentError extends Schema.TaggedError<GitHubAttachmentError>()(
   "GitHubAttachmentError",
-  { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
-) {}
+  { stage: Schema.Literals(["host", "markdown"]), cause: Schema.optionalKey(Schema.Defect()) },
+) {
+  override get message(): string {
+    return this.stage === "host"
+      ? "Image uploads require GitHub.com."
+      : "Cannot parse image links in the PR description.";
+  }
+}
 
-const attachmentError = (cause: Error) =>
-  new GitHubAttachmentError({ message: cause.message, cause });
+export function uploadProgress(urls: readonly string[]) {
+  return (
+    "Could not confirm the PR write. Check the PR before retrying. Uploaded images: " +
+    urls.join(" ")
+  );
+}
 
 export const preparePullRequestImages = Effect.fn("GitHub.preparePullRequestImages")(function* (
   api: GitHubRest.GitHubRest["Service"],
@@ -26,22 +39,18 @@ export const preparePullRequestImages = Effect.fn("GitHub.preparePullRequestImag
   },
 ) {
   if (input.host !== "github.com") {
-    return yield* new GitHubAttachmentError({ message: "Image uploads require GitHub.com." });
+    return yield* new GitHubAttachmentError({ stage: "host" });
   }
-  const images = yield* readPullRequestImages(input.attachments).pipe(
-    Effect.mapError(attachmentError),
-  );
+  const images = yield* readPullRequestImages(input.attachments);
   const destinations = yield* Effect.try({
     try: () => markdownImageDestinations(input.body ?? ""),
     catch: (cause) =>
       new GitHubAttachmentError({
-        message: "Cannot parse image links in the PR description.",
+        stage: "markdown",
         cause,
       }),
   });
-  const urls = yield* uploadPullRequestImages(api, input.repository, images).pipe(
-    Effect.mapError(attachmentError),
-  );
+  const urls = yield* uploadPullRequestImages(api, input.repository, images);
   const used = new Set<number>();
   let offset = 0;
   let body = "";
@@ -62,19 +71,9 @@ export const preparePullRequestImages = Effect.fn("GitHub.preparePullRequestImag
     offset = end;
   }
   body += source.slice(offset);
-  for (const [i, url] of urls.entries()) {
-    if (!used.has(i)) body += (body ? "\n\n" : "") + "![Screenshot](" + url + ")";
-  }
-  return {
-    body,
-    writeFailed: (cause: { readonly message: string; readonly detail?: string }) =>
-      new GitHubAttachmentError({
-        message:
-          "Could not confirm the PR write. Check the PR before retrying. Uploaded images: " +
-          urls.join(" ") +
-          " " +
-          (cause.detail ?? cause.message),
-        cause,
-      }),
-  };
+  const embeds = urls
+    .filter((_, i) => !used.has(i))
+    .map((url) => "![Screenshot](" + url + ")")
+    .join("\n\n");
+  return { body: appendMarkdownImages(body, embeds), urls };
 });

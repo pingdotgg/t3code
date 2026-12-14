@@ -35,7 +35,7 @@ import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
 import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
-import { preparePullRequestImages } from "./gitHubPullRequestImages.ts";
+import { preparePullRequestImages, uploadProgress } from "./gitHubPullRequestImages.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubChangeRequestTemplate from "./gitHubChangeRequestTemplate.ts";
@@ -349,6 +349,7 @@ export const makeDiscovery = Effect.gen(function* () {
 class GitHubFailure extends Schema.TaggedError<GitHubFailure>()("GitHubFailure", {
   detail: Schema.String,
   reason: Schema.optional(SourceControlFailureReason),
+  uploaded: Schema.optionalKey(Schema.Array(Schema.String)),
   cause: Schema.Defect(),
 }) {}
 
@@ -1059,7 +1060,7 @@ export const make = Effect.gen(function* () {
               ),
             }),
         ...(error.reason === undefined ? {} : { reason: error.reason }),
-        detail: error.detail,
+        detail: error.uploaded ? uploadProgress(error.uploaded) + " " + error.detail : error.detail,
         cause: error.cause,
       });
 
@@ -1259,7 +1260,7 @@ export const make = Effect.gen(function* () {
           repositoryUnreadable(locator),
         ).pipe(
           Effect.mapError((cause) =>
-            images ? failure(images.writeFailed(cause).message, cause, cause.reason) : cause,
+            images ? new GitHubFailure({ ...cause, uploaded: images.urls, cause }) : cause,
           ),
         );
       },

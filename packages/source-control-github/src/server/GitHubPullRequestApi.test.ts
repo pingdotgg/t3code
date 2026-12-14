@@ -15,6 +15,7 @@ import * as Redacted from "effect/Redacted";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as GitHubRest from "./GitHubRest.ts";
+import * as GitHubPullRequestProvider from "./GitHubPullRequestProvider.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
@@ -2204,13 +2205,47 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("keeps the retry time and uploaded image when GitHub throttles the PR edit", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const image = yield* fs.makeTempFileScoped({ suffix: ".png" });
+      yield* fs.writeFile(image, Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
+      const url = "https://github.com/user-attachments/assets/abc";
+      mockedExecute.mockImplementation((call) => {
+        const reply = (value: unknown) => Effect.succeed(output(encodeJson(value)));
+        if (matches(call, NODE_ID_QUERY)) return reply(nodeIdAnswer("PR_7"));
+        if (matches(call, "user-attachments/assets")) return reply({ url });
+        if (call.kind === "graphql" && matches(call, "updatePullRequest(")) {
+          return Effect.succeed(
+            output("{}", false, false, { "retry-after": "Thu, 01 Jan 1970 00:01:00 GMT" }, 429),
+          );
+        }
+        return reply({ id: 123, permissions: { push: true } });
+      });
+      const provider = yield* GitHubPullRequestProvider.make;
+      const error = yield* Effect.flip(
+        provider.updateChangeRequest!({
+          ...pullRequestInput,
+          body: "Example",
+          attachments: [image],
+        }),
+      );
+      expect(error).toMatchObject({ reason: "rate-limited", retryAt: 60000 });
+      expect(error.detail).toContain(url);
+      expect(error.detail).toContain("Check the PR before retrying");
+    }).pipe(
+      Effect.provide(NodeServices.layer),
+      Effect.provideService(SourceControlRateLimit.CredentialScope, "image-edit-rate-limit"),
+    ),
+  );
+
   it.effect("preserves the description across concurrent image appends", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const image = yield* fs.makeTempFileScoped({ suffix: ".png" });
       yield* fs.writeFile(image, Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
       const url = "https://github.com/user-attachments/assets/abc";
-      let body = "Existing description";
+      let body = "Existing description\n~~~js\ncode";
       const bothUploaded = yield* Deferred.make<void>();
       let uploads = 0;
       mockedExecute.mockImplementation((call) => {
@@ -2239,7 +2274,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const append = cli.updatePullRequest({ ...pullRequestInput, attachments: [image] });
       yield* Effect.all([append, append], { concurrency: 2 });
       const [description, ...images] = body.split("\n\n");
-      expect(description).toBe("Existing description");
+      expect(description).toBe("Existing description\n~~~js\ncode\n~~~");
       expect(images.sort()).toEqual(["![Screenshot](" + url + "1)", "![Screenshot](" + url + "2)"]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );

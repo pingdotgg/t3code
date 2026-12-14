@@ -51,7 +51,7 @@ function requestHint(error: GitHubApiError) {
   }
 }
 
-class GitHubImageUploadError extends Schema.TaggedError<GitHubImageUploadError>()(
+export class GitHubImageUploadError extends Schema.TaggedError<GitHubImageUploadError>()(
   "GitHubImageUploadError",
   {
     hint: Schema.String,
@@ -74,7 +74,7 @@ export const uploadPullRequestImages = Effect.fn("GitHubRest.uploadPullRequestIm
     readonly contentType: string;
     readonly bytes: Uint8Array;
   }[],
-): Effect.fn.Return<readonly string[], Error> {
+): Effect.fn.Return<readonly string[], GitHubImageUploadError> {
   if (images.length === 0) return [];
   if (!/^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/u.test(repository)) {
     return yield* new GitHubImageUploadError({ hint: "Specify a GitHub.com owner/repository." });

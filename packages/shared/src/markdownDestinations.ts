@@ -64,3 +64,38 @@ export function markdownImageDestinations(markdown: string) {
   }
   return images.reverse();
 }
+
+// An unclosed fence or raw HTML block swallows the rest of the reply. Only a root-level block
+// can swallow appended embeds; nested ones end with their container.
+function unclosedBlockEnd(text: string): string | undefined {
+  const last = commonMarkParser.parse(text).children.at(-1);
+  const source = text
+    .replace(/^\uFEFF/, "")
+    .slice(last?.position?.start.offset, last?.position?.end.offset);
+  if (last?.type === "html") {
+    const tag = /^ {0,3}<(script|pre|style|textarea)(?=[\s>]|$)/i.exec(source)?.[1];
+    if (tag !== undefined) {
+      return /<\/(?:script|pre|style|textarea)>/i.test(source) ? undefined : `</${tag}>`;
+    }
+    return /^ {0,3}<!--/.test(source) && !source.includes("-->") ? "-->" : undefined;
+  }
+  if (last?.type !== "code") return undefined;
+  const fence = /^ {0,3}(`{3,}|~{3,})/.exec(source)?.[1];
+  if (fence === undefined) return undefined;
+  const lines = source.split(/\r\n|\r|\n/);
+  const closing = /^ {0,3}(`{3,}|~{3,})[\t ]*$/.exec(lines.at(-1) ?? "")?.[1];
+  const closed =
+    lines.length > 1 &&
+    closing !== undefined &&
+    closing[0] === fence[0] &&
+    closing.length >= fence.length;
+  return closed ? undefined : fence;
+}
+
+export function appendMarkdownImages(text: string, embeds: string): string {
+  if (!embeds) return text;
+  if (!text) return embeds;
+  const end = unclosedBlockEnd(text);
+  const prefix = end === undefined ? text : `${text}${/[\r\n]$/.test(text) ? "" : "\n"}${end}`;
+  return prefix + "\n\n" + embeds;
+}

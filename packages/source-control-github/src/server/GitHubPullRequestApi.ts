@@ -52,7 +52,14 @@ import {
 
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
-import { GitHubAttachmentError, preparePullRequestImages } from "./gitHubPullRequestImages.ts";
+import { appendMarkdownImages } from "@t3tools/shared/markdownDestinations";
+import type { ImageFileError } from "./gitHubImageFiles.ts";
+import type { GitHubImageUploadError } from "./gitHubImageUpload.ts";
+import {
+  GitHubAttachmentError,
+  preparePullRequestImages,
+  uploadProgress,
+} from "./gitHubPullRequestImages.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubPullRequestEvents from "./gitHubPullRequestEvents.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -142,6 +149,8 @@ import {
   IMMEDIATELY_MERGEABLE,
 } from "./gitHubPullRequestJson.ts";
 import {
+  PullRequestProviderError,
+  type PullRequestProviderFailure,
   gitHubActionsJobId,
   tailLogLines,
   type ProviderAcrossListCursor,
@@ -340,7 +349,58 @@ class GitHubMergeMethodUnavailableError extends Schema.TaggedError<GitHubMergeMe
   }
 }
 
+export class GitHubImageWriteError extends Schema.TaggedError<GitHubImageWriteError>()(
+  "GitHubImageWriteError",
+  {
+    urls: Schema.Array(Schema.String),
+    failure: Schema.Struct({
+      reason: PullRequestProviderError.fields.reason,
+      retryAt: PullRequestProviderError.fields.retryAt,
+      accessHint: PullRequestProviderError.fields.accessHint,
+    }),
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return uploadProgress(this.urls) + " GitHub PR update failed (" + this.failure.reason + ").";
+  }
+}
+
+export function gitHubProviderFailure(
+  error: GitHubPullRequestApiError,
+): PullRequestProviderFailure {
+  switch (error._tag) {
+    case "GitHubImageWriteError":
+      return error.failure;
+    case "GitHubCliMissingError":
+      return { reason: "missing-tool" };
+    case "GitHubNotSignedInError":
+    case "GitHubHostDisabledError":
+    case "SettingsSecretUnresolvedError":
+    case "GitHubApiAuthenticationError":
+      return { reason: "unauthenticated" };
+    case "GitHubApiRateLimitError":
+      return {
+        reason: "rate-limited",
+        ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
+      };
+    case "SourceControlRateLimitPausedError":
+      return { reason: "rate-limited", retryAt: error.retryAt };
+    case "GitHubApiResponseError":
+      return {
+        reason: GitHubRequestPolicy.isForbiddenResponse(error) ? "forbidden" : "failed",
+      };
+    case "GitHubApiNotFoundError":
+      return { reason: "not-found", accessHint: error.accessHint };
+    default:
+      return { reason: "failed" };
+  }
+}
+
 export type GitHubPullRequestApiError =
+  | ImageFileError
+  | GitHubImageUploadError
+  | GitHubImageWriteError
   | GitHubAttachmentError
   | GitHubBranchDeletionRefusedError
   | GitHubMergeMethodUnavailableError
@@ -3601,7 +3661,7 @@ export const make = Effect.gen(function* () {
               operation: "updatePullRequest",
             });
           }
-          if (current.body) body = current.body + "\n\n" + images.body;
+          if (current.body) body = appendMarkdownImages(current.body, images.body);
         }
         const result = yield* client
           .UpdatePullRequest({
@@ -3620,7 +3680,18 @@ export const make = Effect.gen(function* () {
       if (!images && input.body === undefined) return yield* write;
       // An append must see the previous edit. Uploads can proceed in parallel.
       const locked = bodyWrites.withLock(pullRequestId, write);
-      return yield* images ? locked.pipe(Effect.mapError(images.writeFailed)) : locked;
+      return yield* images
+        ? locked.pipe(
+            Effect.mapError(
+              (cause) =>
+                new GitHubImageWriteError({
+                  urls: images.urls,
+                  failure: gitHubProviderFailure(cause),
+                  cause,
+                }),
+            ),
+          )
+        : locked;
     }),
 
     updateComment: Effect.fn("GitHubPullRequestApi.updateComment")(function (input) {
