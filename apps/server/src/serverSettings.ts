@@ -1527,19 +1527,30 @@ const make = Effect.gen(function* () {
         pathService,
         yield* HostProcess.HomeDirectory,
       );
-      const valid =
-        resolved !== null &&
-        (yield* fs.stat(resolved).pipe(
-          Effect.flatMap((info) =>
-            info.type === "Directory"
-              ? fs
-                  .realPath(resolved)
-                  .pipe(Effect.map((physical) => !isFilesystemRoot(physical, pathService)))
-              : Effect.succeed(false),
-          ),
-          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(true)),
-          Effect.orElseSucceed(() => false),
-        ));
+      if (resolved === null) {
+        return yield* new ServerSettingsError({
+          settingsPath,
+          operation: "validate-worktree-location",
+        });
+      }
+      const valid = yield* fs.stat(resolved).pipe(
+        Effect.flatMap((info) =>
+          info.type === "Directory"
+            ? fs
+                .realPath(resolved)
+                .pipe(Effect.map((physical) => !isFilesystemRoot(physical, pathService)))
+            : Effect.succeed(false),
+        ),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(true)),
+        Effect.mapError(
+          (cause) =>
+            new ServerSettingsError({
+              settingsPath,
+              operation: "validate-worktree-location",
+              cause,
+            }),
+        ),
+      );
       if (!valid) {
         return yield* new ServerSettingsError({
           settingsPath,

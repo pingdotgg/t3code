@@ -156,13 +156,23 @@ const make = Effect.gen(function* () {
           ),
         );
       if (projectDirectory) {
-        yield* worktreeOwnership
-          .recordCheckout(worktreePath)
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("could not record worktree ownership", { worktreePath, cause }),
+        yield* worktreeOwnership.recordCheckout(worktreePath).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("could not record worktree ownership", { worktreePath, cause }).pipe(
+              Effect.andThen(applied.undo.pipe(Effect.ignore)),
+              Effect.andThen(worktreeOwnership.forget(worktreePath).pipe(Effect.ignore)),
+              Effect.andThen(
+                Effect.fail(
+                  new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message:
+                      "Could not record worktree ownership for the imported checkout. Try moving again.",
+                  }),
+                ),
+              ),
             ),
-          );
+          ),
+        );
       }
       return {
         worktreePath,

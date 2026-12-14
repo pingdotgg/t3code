@@ -2012,9 +2012,6 @@ const make = Effect.gen(function* () {
         : []),
       ...repositories,
     ];
-    const presentCheckouts = yield* Effect.forEach(checkouts, (checkout) =>
-      exists(checkout.worktreePath),
-    );
     const present = yield* Effect.forEach(
       [taskFolder.projectPath, ...repositories.map((entry) => entry.worktreePath)],
       exists,
@@ -2028,9 +2025,8 @@ const make = Effect.gen(function* () {
         reason: layout.refusal,
       });
     } else if (layout !== null) {
-      yield* fileSystem
-        .makeDirectory(taskFolder.root, { recursive: true })
-        .pipe(Effect.mapError(restoreFailed));
+      let missingBeforeLayout: ReadonlyArray<TaskFolderCheckout> = [];
+      let layoutSucceeded = false;
       yield* runLayoutCommand(
         "create",
         layout.command,
@@ -2038,9 +2034,32 @@ const make = Effect.gen(function* () {
         branch,
         undefined,
         repositories.map((repository) => repository.repositoryPath),
-      ).pipe(Effect.ignoreCause({ log: true }));
-      for (const [index, checkout] of checkouts.entries()) {
-        if (!presentCheckouts[index]) yield* recordLayoutOwnership(checkout);
+        Effect.gen(function* () {
+          const existing = yield* Effect.forEach(checkouts, (checkout) =>
+            exists(checkout.worktreePath),
+          );
+          const missing = checkouts.filter((_, index) => !existing[index]);
+          const projectMissing = !(yield* exists(taskFolder.projectPath));
+          if (missing.length === 0 && !projectMissing) return null;
+          yield* fileSystem
+            .makeDirectory(taskFolder.root, { recursive: true })
+            .pipe(Effect.mapError(restoreFailed));
+          return () => {
+            missingBeforeLayout = missing;
+          };
+        }),
+      ).pipe(
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            if (result !== null) layoutSucceeded = true;
+          }),
+        ),
+        Effect.ignoreCause({ log: true }),
+      );
+      if (layoutSucceeded) {
+        for (const checkout of missingBeforeLayout) {
+          yield* recordLayoutOwnership(checkout);
+        }
       }
     }
     const recreateMissing = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {

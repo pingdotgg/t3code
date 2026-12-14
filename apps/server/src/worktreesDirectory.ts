@@ -120,8 +120,8 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
         segments.every((segment) => segment !== "" && segment !== "..")
       );
     });
-    if (legacy) return true;
     const record = yield* ownership.read(worktreePath);
+    if (legacy && record === null) return true;
     if (record === null) return false;
     if (options?.repositoryPath !== undefined) {
       const expectedCommonDir = yield* ownership.resolveRepositoryCommonDir(options.repositoryPath);

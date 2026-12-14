@@ -1508,15 +1508,16 @@ const make = Effect.gen(function* () {
       const realParent = yield* fs.realPath(path.dirname(worktreePath));
       if (realPath !== path.join(realParent, path.basename(worktreePath)))
         return "worktree is a symbolic link";
-      const legacy = roots.some((root) => inside(root, realPath));
-      if (!legacy && (isWorktreeDevHome || (yield* worktreeOwnership.read(worktreePath)) === null))
+      const inManagedRoot = roots.some((root) => inside(root, realPath));
+      const record = yield* worktreeOwnership.read(worktreePath);
+      if (!inManagedRoot && (isWorktreeDevHome || record === null))
         return "outside the managed worktree folder";
       const linked = yield* isLinkedWorktree(worktreePath).pipe(
         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
       );
       if (!linked) return "not a linked worktree";
       if (
-        !legacy &&
+        record !== null &&
         !(yield* worktreeOwnership.matches(worktreePath, yield* worktreeAdminDir(worktreePath)))
       )
         return "outside the managed worktree folder";

@@ -3386,6 +3386,7 @@ describe("storage cleanup reports and local file policies", () => {
         // A failing post-checkout hook keeps Git's checkout; recording ownership lets retry finish it.
         yield* command(primary, ["worktree", "remove", worktree.path]);
         const hooksDir = path.join(bare, "hooks");
+        yield* fs.makeDirectory(hooksDir, { recursive: true });
         yield* command(primary, ["config", "core.hooksPath", hooksDir]);
         const hookPath = path.join(hooksDir, "post-checkout");
         yield* fs.writeFileString(hookPath, "#!/bin/sh\nexit 1\n");
@@ -3419,6 +3420,14 @@ describe("storage cleanup reports and local file policies", () => {
         expect(replacement.entries.find((entry) => entry.path === worktree.path)?.outcome).toBe(
           "kept",
         );
+        expect(yield* fs.exists(worktree.path)).toBe(true);
+
+        // Even if the global worktree root also points at this folder, a surviving ownership record still requires its marker.
+        fixture.setSettings({ worktreesDirectory: root, projectSettingsOverrides: {} });
+        const overlappingGlobal = yield* fixture.service.runNow;
+        expect(
+          overlappingGlobal.entries.find((entry) => entry.path === worktree.path)?.outcome,
+        ).toBe("kept");
         expect(yield* fs.exists(worktree.path)).toBe(true);
       }),
     ),
