@@ -3638,6 +3638,9 @@
   "d6e16bc660376879": ["En cours · ", ["label"]],
   "82aeb2358dc16045": ["En attente de ", ["groups"]],
   "1bd9dfcadea4c554": ["Exécution de ", ["groups"]],
+  "4b4347a583a51a97": "Attend ton action",
+  "2b33fbdee40824e8": "Attend ton action",
+  "94d9357656f20c22": ["En attente de toi · ", ["tasks"]],
   "d0a56145cb89b208": "En attente d’un sous-agent",
   "b20c254fc4f4c948": "Exécution d’un sous-agent",
   "70e182db5b885c48": "En attente d’une commande",
@@ -10498,6 +10501,7 @@
   "aae1e87a3919b642": "Il manque peut-être de mémoire. Forcer l’arrêt tue ses processus.",
   "e9d48e7c2bae2f68": "Arrêt forcé...",
   "b9a547b1936fb658": "Forcer l’arrêt",
+  "b1ce6149856a7fd3": "En attente de toi",
   "3ec95125ff90f5aa": [
     "En attente · ",
     {

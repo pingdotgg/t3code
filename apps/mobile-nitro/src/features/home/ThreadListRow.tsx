@@ -477,6 +477,13 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
     icon: "questionmark.bubble",
     color: (theme) => theme.input,
   },
+  action: {
+    label: msg({
+      context: "thread status, the agent waits until the user does something outside the thread",
+    })`Needs you`,
+    icon: "user.exclamation",
+    color: (theme) => theme.input,
+  },
   request: {
     label: msg({ context: "thread status, a guest request is waiting" })`Request`,
     icon: "person.crop.circle",
