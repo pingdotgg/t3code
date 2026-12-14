@@ -518,8 +518,8 @@ export interface ChatComposerProps {
   activePendingApproval: PendingApproval | null;
   pendingApprovals: PendingApproval[];
   onHeldRequestIdsChange: (requestIds: ReadonlySet<string>) => void;
-  pendingUserInputs: PendingUserInput[];
   pendingUserInputsLoaded: boolean;
+  pendingUserInputs: PendingUserInput[];
   questionProvider?: ProviderDriverKind | undefined;
   activePendingIsResponding: boolean;
   respondingRequestIds: RuntimeRequestId[];
@@ -732,8 +732,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingApproval: incomingPendingApproval,
     pendingApprovals,
     onHeldRequestIdsChange,
-    pendingUserInputs: incomingPendingUserInputs,
     pendingUserInputsLoaded,
+    pendingUserInputs: incomingPendingUserInputs,
     questionProvider,
     activePendingIsResponding: incomingPendingIsResponding,
     respondingRequestIds,
