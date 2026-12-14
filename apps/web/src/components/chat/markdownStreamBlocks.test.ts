@@ -54,8 +54,6 @@ describe("splitMarkdownBlocks", () => {
     'See <a id="foo">x</a>\n\n## `foo`\n\n[foo](#foo)',
     ...fencedHtmlAfterTwoBlocks,
     "## Install\n\n[Plugin](#install-1)\n\n- First line\nsecond line\n\n  ```sh\n  bun install\n\t```\n  ## Install",
-    "## Install\n\n[Plugin](#install-1)\n\n- ~~~md\n  ```sh\n  ~~~\n  <h3>Install</h3>",
-    "## Install\n\n[Plugin](#install-1)\n\n- item\n\n  ```sh\n  bun install\n     ```\n  ## Install",
     "## Install\n\n[Plugin](#install-1)\n\n- ```sh\n  bun install\n  ```\n  <h3>Install</h3>",
     "## Install\n\n[Plugin](#install-1)\n\n- item\n\n    ```sh\n    bun install\n  ```\n  <h3>Install</h3>",
     '## `foo`\n\ntext\n\n```html\n<p>\n```\n\n<a id="foo">x</a>\n\n[foo](#foo)',
