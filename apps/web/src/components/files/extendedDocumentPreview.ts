@@ -69,7 +69,6 @@ async function imageData(archive: JSZip, path: string | null): Promise<string> {
 }
 let markupBytes = 0;
 const odfNotes: string[] = [];
-// Impress saves a slide number field in a slide shape as the placeholder "<number>".
 let odfSlide = 0;
 let odfPageName = "";
 // Impress marks a layer hidden on screen once in styles.xml; its objects only name the layer.
@@ -189,31 +188,28 @@ async function odfHtml(
 ): Promise<string> {
   const decorate = (value: string) =>
     decorations.reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, value);
-  const slideNumber = node.name === "text:page-number" && odfSlide && text(node) === "<number>";
-  // A slide name field is saved as "<slide-name>"; Impress shows an unnamed slide's "pageN" as "Slide N".
-  const slideName =
-    /^(?:text:|\{urn:org:documentfoundation:names:experimental:office:xmlns:loext:1\.0\})page-name$/.test(
-      node.name,
-    ) &&
-    odfSlide &&
-    text(node) === "<slide-name>"
-      ? odfPageName === `page${odfSlide}` || !odfPageName
-        ? `Slide ${odfSlide}`
-        : odfPageName
-      : undefined;
-  if (slideName !== undefined)
-    return hidden ? "" : pipe(slideName, escape, decorate, boundedMarkup);
+  // Impress saves slide fields as placeholders and shows an unnamed slide's "pageN" as "Slide N".
+  const slideField = !odfSlide
+    ? undefined
+    : node.name === "text:page-number" && text(node) === "<number>"
+      ? String(odfSlide)
+      : (node.name === "loext:page-name" || node.name === "text:page-name") &&
+          text(node) === "<slide-name>"
+        ? odfPageName && odfPageName !== `page${odfSlide}`
+          ? odfPageName
+          : `Slide ${odfSlide}`
+        : undefined;
   if (
     hidden &&
-    (slideNumber ||
+    (slideField !== undefined ||
       ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
         node.name,
       ))
   )
     return "";
-  if (node.name === "#text" || slideNumber)
+  if (node.name === "#text" || slideField !== undefined)
     return pipe(
-      slideNumber ? String(odfSlide) : text(node),
+      slideField ?? text(node),
       escape,
       (value) => (value ? decorate(value) : value),
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
