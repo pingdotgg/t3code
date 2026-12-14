@@ -60,6 +60,7 @@ const schema = getSchemaByResolvedExtensions(
       skillName: { default: "" },
       skillLabel: { default: "" },
       skillDescription: { default: null },
+      source: { default: "" },
     }),
     stubAtom("composer-model", {
       instanceId: { default: "" },
@@ -130,6 +131,7 @@ const plainSchema = getSchemaByResolvedExtensions(
       skillName: { default: "" },
       skillLabel: { default: "" },
       skillDescription: { default: null },
+      source: { default: "" },
     }),
     stubAtom("composer-model", {
       instanceId: { default: "" },
@@ -734,5 +736,42 @@ describe("surroundSelectionWithMark", () => {
     expect(formatted.doc.textBetween(formatted.selection.from, formatted.selection.to)).toBe(
       selected,
     );
+  });
+});
+
+describe("leading slash skill chips", () => {
+  const resolveReview = (name: string, options?: { readonly caseInsensitive?: boolean }) => {
+    const match = options?.caseInsensitive
+      ? name.toLowerCase() === "ponytail-review"
+      : name === "ponytail-review";
+    return match ? { name: "ponytail-review", label: "Ponytail Review", description: null } : null;
+  };
+
+  it("chips a leading /skill and preserves its slash source on round-trip", () => {
+    const doc = ProseMirrorNode.fromJSON(
+      schema,
+      buildDocJson("/Ponytail-Review check PR", resolveReview),
+    );
+    doc.check();
+    expect(doc.nodeAt(1)?.type.name).toBe("composer-skill");
+    expect(doc.nodeAt(1)?.attrs).toMatchObject({
+      skillName: "ponytail-review",
+      skillLabel: "Ponytail Review",
+      source: "/Ponytail-Review",
+    });
+    expect(serializeEditorDoc(doc).value).toBe("/Ponytail-Review check PR");
+  });
+
+  it("keeps unknown slash commands and non-leading slash paths as plain text", () => {
+    for (const input of [
+      "/compact now",
+      "see /ponytail-review now",
+      "/ponytail-review/SKILL.md ",
+    ]) {
+      const doc = ProseMirrorNode.fromJSON(schema, buildDocJson(input, resolveReview));
+      doc.check();
+      expect(doc.nodeAt(1)?.type.name).not.toBe("composer-skill");
+      expect(serializeEditorDoc(doc).value).toBe(input);
+    }
   });
 });

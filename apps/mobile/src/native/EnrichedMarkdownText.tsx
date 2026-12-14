@@ -43,7 +43,11 @@ import { Button } from "../components/ui/Button";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
 import * as Dialog from "../components/ui/Dialog";
-import { attachComposerContextClipboard } from "../lib/composerContextClipboard";
+import {
+  attachComposerContextClipboard,
+  writeComposerContextClipboard,
+  writePlainClipboardText,
+} from "../lib/composerContextClipboard";
 import { notifyClipboardWriteStart } from "../lib/clipboardWriteObserver";
 import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
@@ -54,6 +58,9 @@ import {
   enrichedModelDetails,
   enrichedModelReference,
   enrichedLinkVariantPattern,
+  parseLeadingSlashSkillHref,
+  restoreLeadingSlashSkillLinks,
+  rewriteLeadingSlashSkillForMarkdown,
 } from "../lib/enrichedLinkPresentation";
 
 function enrichedStyle(
@@ -331,7 +338,7 @@ function EnrichedMarkdownSegment(props: {
           linkUrls.map((url) => {
             const menu = shared.modelContextMenu(url) ??
               shared.props.fileContextMenu?.(url) ?? {
-                title: url,
+                title: parseLeadingSlashSkillHref(url) ?? url,
                 actions: [
                   { id: "enriched-open-link", title: t("Open link") },
                   { id: "enriched-copy-link", title: t("Copy link") },
@@ -511,17 +518,24 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }),
     [gt, t],
   );
+  const markdownSource = useMemo(
+    () =>
+      props.userMessage === true
+        ? rewriteLeadingSlashSkillForMarkdown(props.markdown, props.skills)
+        : props.markdown,
+    [props.markdown, props.skills, props.userMessage],
+  );
   const { markdown, fileHrefs } = useMemo(() => {
     if (!fileEmbedLabel) {
       return {
         markdown: markdownWithTextDirection(
-          markdownForNativeRendering(props.markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
+          markdownForNativeRendering(markdownSource, ENRICHED_INLINE_FILE_LINK_REGEX),
         ),
         fileHrefs: new Set<string>(),
       };
     }
     const content = markdownWithInlineFileLinks(
-      markdownForNativeParsing(props.markdown),
+      markdownForNativeParsing(markdownSource),
       ENRICHED_INLINE_FILE_LINK_REGEX,
     );
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
@@ -529,7 +543,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       ...files,
       markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown)),
     };
-  }, [props.markdown, fileEmbedLabel]);
+  }, [markdownSource, fileEmbedLabel]);
   const textLinkRegex = useMemo(
     () => enrichedTextLinkRegex(props.skills, props.models),
     [props.skills, props.models],
@@ -560,15 +574,23 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       : undefined;
   };
   const performMenuAction = (url: string, actionId: string) => {
+    const clipboardUrl = parseLeadingSlashSkillHref(url) ?? url;
     if (actionId === "enriched-open-link") onLinkPress(url);
-    else if (actionId === "enriched-copy-link") copyTextWithHaptic(url);
-    else if (actionId === "enriched-share-link") void Share.share({ message: url });
+    else if (actionId === "enriched-copy-link") copyTextWithHaptic(clipboardUrl);
+    else if (actionId === "enriched-share-link") void Share.share({ message: clipboardUrl });
     else onFileContextMenuAction?.(url, actionId);
   };
   const contextClipboardFragment = useMemo(
     () => decodeComposerContextFragment(props.contextClipboardFragment),
     [props.contextClipboardFragment],
   );
+  const rewriteCopiedClipboard = (text: string) => {
+    if (contextClipboardFragment) {
+      void writeComposerContextClipboard(text, contextClipboardFragment).catch(() => {});
+    } else {
+      void writePlainClipboardText(text).catch(() => {});
+    }
+  };
   const onSelectionCopy = (event: SelectionCopyEvent) => {
     notifyClipboardWriteStart();
     if (contextClipboardFragment) {
@@ -576,8 +598,13 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         event,
         contextClipboardFragment,
         attachComposerContextClipboard,
+        rewriteCopiedClipboard,
       );
+      return;
     }
+    if (event.format === "imageUrls") return;
+    const restored = restoreLeadingSlashSkillLinks(event.text);
+    if (restored !== event.text) rewriteCopiedClipboard(restored);
   };
   const { fontScale } = useWindowDimensions();
   const baseMarkdownStyle = useMemo(() => {
@@ -637,7 +664,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         ? ({ url }: { url: string }) => {
             const menu = modelContextMenu(url) ??
               props.fileContextMenu?.(url) ?? {
-                title: url,
+                title: parseLeadingSlashSkillHref(url) ?? url,
                 actions: [
                   { id: "enriched-open-link", title: t("Open link") },
                   { id: "enriched-copy-link", title: t("Copy link") },

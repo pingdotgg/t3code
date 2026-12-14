@@ -123,6 +123,7 @@ import {
   type PreviewAnnotationPayload,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderSkill,
   type OrchestrationV2ProjectedTurnItem,
   type ScopedThreadRef,
   type ThreadId,
@@ -343,6 +344,7 @@ import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import {
+  findUserInvocableProviderSkill,
   resolveProviderSkillsForCwd,
   resolveProvidersForCwd,
 } from "@t3tools/client-runtime/providerSkills";
@@ -596,8 +598,9 @@ function createPromptHistoryReader(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly renderedRows: ReturnType<typeof useQuietThreadVisibleTurnItems>;
+  readonly isLeadingSlashSkill?: (name: string) => boolean;
 }) {
-  const { threadRef, entries, renderedRows } = input;
+  const { threadRef, entries, renderedRows, isLeadingSlashSkill } = input;
   return (): ComposerPromptHistory => {
     const history =
       threadRef && appAtomRegistry.get(environmentThreadDetails.historyAtom(threadRef));
@@ -628,6 +631,7 @@ function createPromptHistoryReader(input: {
             ? [entry.message]
             : [],
         ),
+        isLeadingSlashSkill,
       ),
       earlier:
         threadRef && cursor !== null
@@ -753,6 +757,7 @@ export default function ChatView(props: ChatViewProps) {
   const promptRef = useRef("");
   const localComposerRef = useRef<ChatComposerHandle | null>(null);
   const composerRef = useComposerHandleContext() ?? localComposerRef;
+  const queuedRunEditSkillsRef = useRef<ReadonlyArray<ServerProviderSkill>>([]);
   const queuedRunEdit = useQueuedRunEdit({
     environmentId,
     routeThreadRef,
@@ -762,6 +767,10 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection,
     promptRef,
     composerRef,
+    isLeadingSlashSkill: (name) =>
+      findUserInvocableProviderSkill(queuedRunEditSkillsRef.current, name, {
+        caseInsensitive: true,
+      }) !== undefined,
   });
   const composerDraftTarget = queuedRunEdit.draftTarget;
   const reportedModelSelection = serverProjection
@@ -2050,10 +2059,32 @@ export default function ChatView(props: ChatViewProps) {
       }) as const,
   );
   const timelineEntries = isServerThread ? serverTimelineEntries : draftTimelineEntries;
+  const boundWorkspace = isServerThread ? serverThread?.workspace : undefined;
+  const pullRequestSourceRepository = boundWorkspace?.resources.find(
+    (resource) => resource.checkoutRoot === activeProject?.workspaceRoot,
+  );
+  const primaryBinding = boundWorkspace?.bindings.find(
+    (binding) => binding.rootId === boundWorkspace.primaryRootId,
+  );
+  const pinnedProjectCwd =
+    (isServerThread ? serverThread?.projectWorkspaceRoot : undefined) ??
+    activeProject?.workspaceRoot ??
+    null;
+  const gitCwd = primaryBinding?.executionPath ?? activeThread?.worktreePath ?? pinnedProjectCwd;
+  const timelineSkills = activeProviderStatus
+    ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
+    : EMPTY_PROVIDER_SKILLS;
+  const isLeadingSlashSkill = (name: string) =>
+    findUserInvocableProviderSkill(timelineSkills, name, { caseInsensitive: true }) !== undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued edits read the active provider's skills after this render
+  useEffect(() => {
+    queuedRunEditSkillsRef.current = timelineSkills;
+  }, [timelineSkills, queuedRunEditSkillsRef]);
   const readPromptHistory = createPromptHistoryReader({
     threadRef: isServerThread ? routeThreadDetailRef : null,
     entries: timelineEntries,
     renderedRows: serverVisibleTurnItems,
+    isLeadingSlashSkill,
   });
   const timelineMessages = timelineEntries.flatMap((entry) =>
     entry.kind === "message" ? [entry.message] : [],
@@ -2113,18 +2144,6 @@ export default function ChatView(props: ChatViewProps) {
     turnDiffSummaries.at(-1)?.completedAt ?? null,
   );
 
-  const boundWorkspace = isServerThread ? serverThread?.workspace : undefined;
-  const pullRequestSourceRepository = boundWorkspace?.resources.find(
-    (resource) => resource.checkoutRoot === activeProject?.workspaceRoot,
-  );
-  const primaryBinding = boundWorkspace?.bindings.find(
-    (binding) => binding.rootId === boundWorkspace.primaryRootId,
-  );
-  const pinnedProjectCwd =
-    (isServerThread ? serverThread?.projectWorkspaceRoot : undefined) ??
-    activeProject?.workspaceRoot ??
-    null;
-  const gitCwd = primaryBinding?.executionPath ?? activeThread?.worktreePath ?? pinnedProjectCwd;
   const gitStatusCwd =
     boundWorkspace?.resources.find((resource) => resource.id === primaryBinding?.resourceId)
       ?.checkoutRoot ?? gitCwd;
@@ -3404,9 +3423,6 @@ export default function ChatView(props: ChatViewProps) {
     };
   };
   const getShortcutContextStable = useStableCallback(getShortcutContext);
-  const timelineSkills = activeProviderStatus
-    ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
-    : EMPTY_PROVIDER_SKILLS;
   const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
@@ -3586,6 +3602,7 @@ export default function ChatView(props: ChatViewProps) {
       promptRef,
       composerRef,
       composerDraftTarget,
+      isLeadingSlashSkill,
       setThreadError,
     });
   const onCompactContext = () => {

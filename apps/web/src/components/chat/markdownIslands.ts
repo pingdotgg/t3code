@@ -7,7 +7,7 @@ import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 export interface MarkdownIslandOptions {
   readonly components: Partial<Components>;
   /** Elements that need their React component; everything else renders as static HTML. */
-  readonly isIsland: (node: Element) => boolean;
+  readonly isIsland: (node: Element, tree: Root) => boolean;
   /** What a static element's component would have added, or the node itself when nothing. */
   readonly staticElement: (node: Element) => Element;
   /** Separates static HTML that `staticElement` renders differently, such as a heading offset. */
@@ -180,7 +180,7 @@ export function renderHastWithIslands(tree: Root, options: MarkdownIslandOptions
     let below = false;
     for (const child of node.children) {
       if (child.type !== "element") continue;
-      const island = options.isIsland(child);
+      const island = options.isIsland(child, tree);
       signature += island ? "1" : "0";
       if (island) {
         plan.islands.add(child);

@@ -71,6 +71,13 @@ export function writeComposerContextClipboard(
   return nativeClipboard().writeContextClipboard(text, encoded);
 }
 
+/** Replaces the clipboard with plain text, clearing stale rich representations (and synthetic links). */
+export function writePlainClipboardText(text: string): Promise<void> {
+  notifyClipboardWriteStart();
+  // No records select anything, so native writes only the plain text flavor.
+  return nativeClipboard().writeContextClipboard(text, '{"version":1,"records":[]}');
+}
+
 /** Attaches context metadata to the current clipboard entry while preserving rich representations. */
 export function attachComposerContextClipboard(
   text: string,

@@ -187,16 +187,18 @@ import {
   useComposerDraft,
 } from "../state/use-composer-drafts";
 import { ComposerEditor } from "./ComposerEditor";
-import type { ComposerEditorHandle } from "../native/T3ComposerEditor.types";
+import type { ComposerEditorHandle, ComposerEditorProps } from "../native/T3ComposerEditor.types";
 
 const DRAFT_KEY = "environment:thread";
 
 function ThreadComposer({
   draftKey = DRAFT_KEY,
   editorRef,
+  skills,
 }: {
   draftKey?: string;
   editorRef?: Ref<ComposerEditorHandle>;
+  skills?: ComposerEditorProps["skills"];
 }) {
   const draft = useComposerDraft(draftKey);
   return (
@@ -204,6 +206,7 @@ function ThreadComposer({
       ref={editorRef}
       draftKey={draftKey}
       value={draft.text}
+      skills={skills}
       onChangeText={(text) => setComposerDraftText(draftKey, text)}
     />
   );
@@ -270,7 +273,9 @@ it("keeps a pending event from the previous native editor out of the selected dr
   expect(native.text).toBe("Draft B");
 });
 
-async function renderFlushableComposer() {
+async function renderFlushableComposer(options?: {
+  readonly skills?: ComposerEditorProps["skills"];
+}) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const editor = createRef<ComposerEditorHandle>();
   setComposerDraftText(DRAFT_KEY, "");
@@ -279,7 +284,7 @@ async function renderFlushableComposer() {
   await act(async () =>
     root.render(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <ThreadComposer editorRef={editor} />
+        <ThreadComposer editorRef={editor} skills={options?.skills} />
       </RegistryContext.Provider>,
     ),
   );
@@ -289,6 +294,30 @@ async function renderFlushableComposer() {
     [Symbol.asyncDispose]: async () => act(() => root.unmount()),
   };
 }
+
+it("confirms mixed-case leading /skill chips and opens their context sheet on tap", async () => {
+  const skills = [
+    { name: "ponytail-review", displayName: "Ponytail Review", enabled: true },
+  ] satisfies NonNullable<ComposerEditorProps["skills"]>;
+  await using screen = await renderFlushableComposer({ skills });
+  await act(async () => setComposerDraftText(DRAFT_KEY, "/Ponytail-Review "));
+  const document = JSON.parse(native.props!.controlledDocumentJson) as { tokensJson: string };
+  expect(JSON.parse(document.tokensJson)).toEqual([
+    expect.objectContaining({
+      type: "skill",
+      source: "/Ponytail-Review",
+      label: "Ponytail Review",
+    }),
+  ]);
+
+  await act(async () =>
+    native.props!.onComposerContextPress({
+      nativeEvent: { source: "/ponytail-review", start: 0, end: 16 },
+    }),
+  );
+  const dialogs = screen.container.querySelectorAll('[role="dialog"]');
+  expect(Array.from(dialogs, (dialog) => dialog.getAttribute("aria-label"))).toEqual(["Context"]);
+});
 
 it("sends the autocorrection the Send tap accepted, and its late event cannot refill the draft", async () => {
   await using screen = await renderFlushableComposer();

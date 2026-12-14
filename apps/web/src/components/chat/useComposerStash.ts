@@ -127,6 +127,7 @@ export function useComposerStash(input: {
     threadDraftTarget?: ChatComposerProps["composerDraftTarget"],
   ) => ReadonlyMap<string, string>;
   readonly expandMobileComposer: () => void;
+  readonly isLeadingSlashSkill?: (name: string) => boolean;
   /** Set while the composer edits a queued message: stashing moves that message to the stash. */
   readonly editingQueuedMessage?: {
     /** False when the queued message has attachments or context records the stash cannot hold. */
@@ -164,6 +165,7 @@ export function useComposerStash(input: {
     setComposerTrigger,
     importContextRecords,
     expandMobileComposer,
+    isLeadingSlashSkill,
     editingQueuedMessage,
   } = input;
   const t = useUiTranslation();
@@ -636,7 +638,12 @@ export function useComposerStash(input: {
     // Leading whitespace can be code indentation, so only trailing whitespace is dropped.
     const trimmedPrompt = promptRef.current.trimEnd();
     // A trailing chip only parses with whitespace after it, so keep one space to restore it.
-    const prompt = restoreTrailingTokenSpace(trimmedPrompt, collectComposerPromptInlineTokens);
+    const prompt = restoreTrailingTokenSpace(trimmedPrompt, (text) =>
+      collectComposerPromptInlineTokens(
+        text,
+        isLeadingSlashSkill ? { isLeadingSlashSkill } : undefined,
+      ),
+    );
     const attachmentDraft = readAttachmentDraft();
     const images = [...attachmentDraft.images];
     const files = [...attachmentDraft.files];

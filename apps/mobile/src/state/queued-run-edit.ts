@@ -154,6 +154,7 @@ export function beginQueuedRunEdit(
   threadKey: string,
   edit: QueuedRunEdit,
   runs: QueuedRunsAtom,
+  isLeadingSlashSkill?: (name: string) => boolean,
 ): void {
   const previous = getQueuedRunEdit(threadKey);
   if (previous !== null && previous.runId !== edit.runId) {
@@ -165,7 +166,10 @@ export function beginQueuedRunEdit(
   const originalText = restoreTrailingTokenSpace(
     stripAttachmentOnlyBootstrapPrompt(edit.originalText),
     (text) => [
-      ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
+      ...collectComposerInlineTokens(text, {
+        findMath: markdownMathRanges,
+        ...(isLeadingSlashSkill ? { isLeadingSlashSkill } : {}),
+      }),
       ...collectComposerModelMentions(text).filter((mention) =>
         /\s/u.test(text[mention.end] ?? ""),
       ),

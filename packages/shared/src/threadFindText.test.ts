@@ -217,3 +217,28 @@ it("searches skill chip labels inside table cells as the chat renders them", () 
     ]),
   ).toEqual(["Design", "Use Design"]);
 });
+
+it("searches leading /skill chips only at the opening of a user message", () => {
+  const skills = [{ name: "ponytail-review", displayName: "Ponytail Review" }];
+  expect(
+    searchableMessageSegments(
+      { role: "user", text: "/ponytail-review check PR\n\n/ponytail-review", streaming: false },
+      undefined,
+      skills,
+    ),
+  ).toEqual(["Ponytail Review check PR", "/ponytail-review"]);
+  expect(
+    searchableMessageSegments(
+      { role: "assistant", text: "/ponytail-review", streaming: false },
+      undefined,
+      skills,
+    ),
+  ).toEqual(["/ponytail-review"]);
+  expect(
+    searchableMessageSegments(
+      { role: "user", text: "  /ponytail-review check PR", streaming: false },
+      undefined,
+      skills,
+    ),
+  ).toEqual(["  Ponytail Review check PR"]);
+});

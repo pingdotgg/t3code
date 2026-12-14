@@ -118,6 +118,25 @@ describe("resolveQueuedEditPayload", () => {
 });
 
 describe("beginQueuedRunEdit", () => {
+  it("restores the trailing space for a bare leading /skill", () => {
+    const threadKey = "env-exit:thread-leading-slash-skill";
+    const runId = RunId.make("run-1");
+    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
+      { id: runId, status: "queued" },
+    ]);
+    beginQueuedRunEdit(
+      threadKey,
+      { ...edit([]), originalText: "/Ponytail-Review" },
+      runs,
+      (name) => name.toLowerCase() === "ponytail-review",
+    );
+
+    expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId)).text).toBe(
+      "/Ponytail-Review ",
+    );
+    expect(getQueuedRunEdit(threadKey)?.originalText).toBe("/Ponytail-Review ");
+  });
+
   it("silently drops an untouched edit when its run starts", () => {
     const threadKey = "env-exit:thread-untouched";
     const runId = RunId.make("run-1");

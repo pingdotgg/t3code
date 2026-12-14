@@ -32,6 +32,7 @@ import {
   withChipIcon,
 } from "../../native/useEnrichedLinkVariants";
 import {
+  enrichedSkillCopyText,
   enrichedSkillInstructionsPath,
   enrichedSkillReference,
 } from "../../lib/enrichedLinkPresentation";
@@ -3949,7 +3950,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         if (actionId === "open-skill" && instructionsPath) openSkillInstructions(instructionsPath);
         else if (actionId === "copy-skill") {
           cancelPendingWorkRowCopy();
-          copyTextWithHaptic(`$${skill.name}`);
+          copyTextWithHaptic(enrichedSkillCopyText(href, skill));
         }
         return;
       }

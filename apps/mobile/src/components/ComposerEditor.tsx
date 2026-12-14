@@ -1,4 +1,5 @@
 import { useUiTranslation } from "../lib/useUiTranslation";
+import { findUserInvocableProviderSkill } from "@t3tools/client-runtime/providerSkills";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "./ui/Dialog";
 import { ComposerContextId } from "@t3tools/contracts";
@@ -211,9 +212,13 @@ export function ComposerEditor({
     ? collectAssistantCitations(selected.source)[0]?.citation
     : undefined;
   const selectedSkillName = selected?.source.match(/^\p{Sc}(.+)$/u)?.[1];
-  const selectedSkill = selectedSkillName
-    ? props.skills?.find((skill) => skill.name === selectedSkillName)
-    : undefined;
+  const selectedSkill = selected?.source.startsWith("/")
+    ? findUserInvocableProviderSkill(props.skills, selected.source.slice(1), {
+        caseInsensitive: true,
+      })
+    : selectedSkillName
+      ? findUserInvocableProviderSkill(props.skills, selectedSkillName)
+      : undefined;
   const record = draft.context?.records.find(
     (entry) => entry.contextId === selectedReference?.contextId,
   );

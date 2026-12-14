@@ -233,6 +233,7 @@ export function useQueuedRunEdit(input: {
   readonly serverProjection: ThreadStructure | null;
   readonly promptRef: { current: string };
   readonly composerRef: RefObject<ChatComposerHandle | null>;
+  readonly isLeadingSlashSkill?: (name: string) => boolean;
 }) {
   const t = useUiTranslation();
   const {
@@ -244,6 +245,7 @@ export function useQueuedRunEdit(input: {
     serverProjection,
     promptRef,
     composerRef,
+    isLeadingSlashSkill,
   } = input;
   const editQueuedRunCommand = useEditQueuedRunCommand();
   const promoteQueuedRun = useAtomCommand(threadEnvironment.promoteQueuedRun);
@@ -331,7 +333,11 @@ export function useQueuedRunEdit(input: {
     const reply = records.find(isResponseContextRecord);
     const text = restoreTrailingTokenSpace(
       reply ? removeInlineContextReference(sentText, reply.contextId).prompt : sentText,
-      collectComposerPromptInlineTokens,
+      (value) =>
+        collectComposerPromptInlineTokens(
+          value,
+          isLeadingSlashSkill ? { isLeadingSlashSkill } : undefined,
+        ),
     );
     const store = useComposerDraftStore.getState();
     store.clearComposerContent(target);

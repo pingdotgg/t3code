@@ -186,6 +186,53 @@ it.each([
   }
 });
 
+it("rewrites a user message's leading /skill into a synthetic markdown link", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <MobileEnrichedMarkdownText
+          markdown="/Ponytail-Review check"
+          userMessage
+          skills={[{ name: "ponytail-review", displayName: "Ponytail Review" }]}
+          textStyle={textStyle}
+        />,
+      ),
+    );
+    expect(harness.segments.at(-1)?.markdown).toBe(
+      "[/Ponytail-Review](t3-slash-skill://v1/%2FPonytail-Review) check",
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("keeps /skill literal when the message is not a user message or not at the opening", async () => {
+  for (const [markdown, userMessage] of [
+    ["/Ponytail-Review check", false],
+    ["hello\n\n/Ponytail-Review", true],
+  ] as const) {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      await act(async () =>
+        root.render(
+          <MobileEnrichedMarkdownText
+            markdown={markdown}
+            userMessage={userMessage}
+            skills={[{ name: "ponytail-review", displayName: "Ponytail Review" }]}
+            textStyle={textStyle}
+          />,
+        ),
+      );
+      expect(harness.segments.at(-1)?.markdown).toBe(markdown);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  }
+});
+
 it("offsets a task list after a standalone image by the document-wide index", async () => {
   const onTaskListItemPress = vi.fn();
   const container = document.createElement("div");

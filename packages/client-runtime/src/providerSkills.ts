@@ -49,6 +49,26 @@ export function isProviderSkillUserInvocable(
   return skill.enabled && skill.userInvocable !== false;
 }
 
+/**
+ * Finds an enabled, user-invocable skill by exact name, or case-insensitively when asked.
+ * Exact matches win, so a case-colliding skill keeps precedence.
+ */
+export function findUserInvocableProviderSkill<
+  Skill extends Pick<ServerProviderSkill, "name" | "enabled" | "userInvocable">,
+>(
+  skills: ReadonlyArray<Skill> | undefined,
+  name: string,
+  options?: { readonly caseInsensitive?: boolean },
+): Skill | undefined {
+  if (!skills) return undefined;
+  const exact = skills.find((skill) => skill.name === name && isProviderSkillUserInvocable(skill));
+  if (exact || !options?.caseInsensitive) return exact;
+  const lower = name.toLowerCase();
+  return skills.find(
+    (skill) => skill.name.toLowerCase() === lower && isProviderSkillUserInvocable(skill),
+  );
+}
+
 export function getProviderSkillsForSlashMenu(
   skills: ReadonlyArray<ServerProviderSkill>,
   showSkillsInSlashMenu: boolean,
