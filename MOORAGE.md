@@ -59,27 +59,13 @@ fork's file.
   - Packaging: app ID, schemes, program name, `.deb` package name and paths in
     `scripts/build-desktop-artifact.ts`, and
     `apps/desktop/resources/linux/io.github.herki18.MoorageNext.metainfo.xml`.
+- `apps/server/scripts/dev-replay-agent.ts`: our example conversations, and turns that stay at work or
+  fail.
 - `README.md`, `MOORAGE.md`, the second copyright line in `LICENSE`, `.local/` in `.gitignore`, and
   `scripts/moorage-next/`.
 
 Internal names stay upstream's: package scopes (`@t3tools/*`), the server's `t3` command (the
 service runs `t3 serve`), `T3CODE_*` environment variables and ids.
-
-## GitHub Actions
-
-The repository is public, so GitHub's standard Linux, Windows and Mac machines cost nothing. T3
-Code's workflows need paid runners and their secrets, so each one is disabled on this repository.
-Only ours run, all named `moorage-*.yml`:
-
-- `moorage-checks.yml`: the checks for a pull request's changed files.
-- `moorage-nightly-tests.yml`: the full test suites, every night on `main`, by hand, or on a pull
-  request given the label `full tests`. Give every merge from upstream that label.
-
-A workflow that arrives with an upstream merge starts out enabled. After each merge, list them with
-`gh workflow list` and turn off any that is not ours with `gh workflow disable <name>`.
-
-Never use a runner label outside GitHub's standard ones: larger runners are billed for public
-repositories too.
 
 ## GitHub Actions
 
@@ -141,6 +127,27 @@ scripts/moorage-next/pair.sh
 ```
 
 and open the link it prints in the browser. The browser then stays signed in while it is used.
+
+## The dev version on this machine
+
+A second service, `moorage-next-dev.service`, always runs the newest work in T3 Code's dev mode, at
+`https://<machine>.<tailnet>.ts.net:9452`. Its code and data are in `~/.local/share/moorage-next-dev`,
+apart from the installed version and from `~/.t3`.
+
+```sh
+scripts/moorage-next/dev.sh              # puts this checkout's last commit on it
+scripts/moorage-next/dev.sh <branch>     # or another branch or commit
+scripts/moorage-next/dev.sh pair         # a sign-in link for a new browser
+scripts/moorage-next/dev.sh examples     # makes the example projects and threads again
+scripts/moorage-next/dev.sh stop
+```
+
+The examples are threads in each state: one at work, two that ask something, one that waits for a
+permission, one that failed, and finished, pinned, snoozed and settled ones. T3 Code's Replay agent
+plays them from `apps/server/scripts/dev-replay/moorageConversations.ts`, so they cost nothing. They
+carry the names the example Work Items and artifacts use, so links between them open. `examples`
+deletes only projects inside the dev version's own `examples` folder. A restart ends the thread that
+is at work; `examples` brings it back.
 
 ### Toolchain
 

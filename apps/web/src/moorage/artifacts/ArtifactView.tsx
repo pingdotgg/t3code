@@ -18,6 +18,7 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { trackRequiredChunkLoad } from "~/lib/chunkReloadGuard";
 import type { OpenMode } from "../panel/openMode";
 import { PanelHeader } from "../panel/PanelHeader";
+import { useOpenThreadNamed } from "../panel/openThreadNamed";
 import { pretend } from "../panel/pretend";
 import { itemName, projectItem } from "../panel/workItem";
 import { WorkItemWhere } from "../panel/WorkItemWhere";
@@ -164,6 +165,7 @@ function NoteTitle({ artifact }: { readonly artifact: Artifact }) {
 
 function usePlaces(artifact: Artifact, row: WorkRowView | undefined) {
   const navigate = useNavigate();
+  const openThread = useOpenThreadNamed();
   const { thread } = artifact;
   return [
     ...(thread
@@ -173,7 +175,7 @@ function usePlaces(artifact: Artifact, row: WorkRowView | undefined) {
             icon: MessageSquareIcon,
             label: "Thread",
             title: thread,
-            onOpen: () => pretend(thread),
+            onOpen: () => openThread(thread),
           },
         ]
       : []),

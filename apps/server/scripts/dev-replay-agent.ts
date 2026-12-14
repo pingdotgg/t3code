@@ -10,6 +10,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
+import { MOORAGE_CONVERSATIONS } from "./dev-replay/moorageConversations.ts";
+
 interface LogicalFrame {
   readonly kind: "notification" | "request" | "response";
   readonly method: string;
@@ -36,6 +38,8 @@ export interface ReplayTurn {
   /** Frames the agent sends: session updates and agent-to-client requests. */
   readonly frames: ReadonlyArray<{ readonly frame: LogicalFrame; readonly afterMs?: number }>;
   readonly stopReason: string;
+  /** Stays at work until it is stopped, or fails with an error. */
+  readonly end?: "hold" | { readonly error: string };
 }
 
 const FIXTURES = "../src/orchestration-v2/testkit/fixtures";
@@ -72,6 +76,7 @@ export const SCENARIOS = [
   // scripts/metrics/web/client-metrics.ts: a heavy timeline that seeds fast, and a turn that streams for minutes.
   { id: "bench-heavy", name: "Heavy turn", file: "./dev-replay/bench_heavy_transcript.ndjson" },
   { id: "bench-stream", name: "Long stream", file: "./dev-replay/bench_stream_transcript.ndjson" },
+  ...MOORAGE_CONVERSATIONS,
 ] as const;
 
 // Session setup and vendor state stay out: they would replace the replay agent's own models.
@@ -185,9 +190,10 @@ function runAgent(): void {
     const cached = turnsByScenario.get(scenarioId);
     if (cached !== undefined) return cached;
     const scenario = SCENARIOS.find((candidate) => candidate.id === scenarioId) ?? SCENARIOS[0];
-    const turns = parseReplayTurns(
-      NodeFS.readFileSync(new URL(scenario.file, import.meta.url), "utf8"),
-    );
+    const turns =
+      "turns" in scenario
+        ? scenario.turns
+        : parseReplayTurns(NodeFS.readFileSync(new URL(scenario.file, import.meta.url), "utf8"));
     turnsByScenario.set(scenarioId, turns);
     return turns;
   };
@@ -336,6 +342,8 @@ function runAgent(): void {
         let ended: "cancelled" | undefined;
         try {
           if (turn !== undefined) ended = await playTurn(sessionId, turn, controller.signal);
+          if (turn?.end === "hold") await untilAbort(new Promise(() => {}), controller.signal);
+          else if (turn?.end) throw new Error(turn.end.error);
         } finally {
           session.cancel = undefined;
         }

@@ -11,6 +11,7 @@ import { goalOfItem, type GoalView } from "../goals/goal";
 import { workOf, type MilestoneView, type WorkRowView } from "../products/model";
 import { useProducts } from "../products/store";
 import { KIND_ICON, STATUS_LOOK } from "../shared/look";
+import { useOpenThreadNamed } from "./openThreadNamed";
 import { pretend } from "./pretend";
 import { projectItem } from "./workItem";
 
@@ -65,6 +66,7 @@ export function usePlaces(
 ): ReadonlyArray<Place> {
   const resolve = useMessages();
   const products = useProducts();
+  const openThread = useOpenThreadNamed();
   const { record, project } = row;
   const goal = goalOfItem(products, row);
   const item = (label: string, number: number | undefined): ReadonlyArray<Place> => {
@@ -91,7 +93,7 @@ export function usePlaces(
         thread.state === "waiting" ? (
           <span className="text-decision-foreground">Waits for you</span>
         ) : undefined,
-      onOpen: () => pretend(thread.title),
+      onOpen: () => openThread(thread.title),
     })),
     ...(record.pullRequests ?? []).map((pullRequest) => {
       const checks = pullRequestChecksStatePresentation(pullRequest.checks, resolve);
