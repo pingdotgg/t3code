@@ -1432,6 +1432,7 @@ export function Composer(props: {
           <Pressable
             onPress={() => {
               if (savingEdit) return;
+              dictation.cancel();
               endQueuedRunEdit(props.threadRef);
               replaceDraft("");
               clearDraftAttachments(composerKey, environmentId);
@@ -1492,7 +1493,7 @@ export function Composer(props: {
           icon="exclamationmark.circle"
           text={dictation.state.error}
           tone="danger"
-          onDismiss={dictation.dismissError}
+          onDismiss={dictation.cancel}
         />
       ) : message === null ? null : (
         <Text
