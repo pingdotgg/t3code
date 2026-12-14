@@ -1,3 +1,5 @@
+import { useAtomSet } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { AuthProvidersManageScope, PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
@@ -23,6 +25,11 @@ import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
+export const providerUpdateCheckFailedAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("provider-update-check-failed"),
+);
+
 // `updatesOnly` drops cached latest versions without spawning session-based model discovery;
 // keeping `refreshModels` ensures older servers that ignore `updatesOnly` still drop that cache.
 export function useCheckProviderUpdates() {
@@ -33,6 +40,7 @@ export function useCheckProviderUpdates() {
     reportFailure: false,
   });
   const inFlight = useRef<Promise<void> | null>(null);
+  const setCheckFailed = useAtomSet(providerUpdateCheckFailedAtom);
 
   const check = async (quiet: boolean) => {
     const failures = await Promise.all(
@@ -47,12 +55,16 @@ export function useCheckProviderUpdates() {
             environmentId,
             input: { refreshModels: true, updatesOnly: true },
           });
-          if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return [];
+          if (result._tag !== "Failure") return [];
+          if (isAtomCommandInterrupted(result)) return null;
           const error = squashAtomCommandFailure(result);
           return [`${label}: ${thrownErrorMessage(error, m) ?? gt`Refresh failed.`}`];
         }),
     );
-    const lines = failures.flat();
+    const lines = failures.flatMap((failure) => failure ?? []);
+    if (lines.length > 0 || (failures.length > 0 && !failures.includes(null))) {
+      setCheckFailed(lines.length > 0);
+    }
     if (quiet || lines.length === 0) return;
     toastManager.add(
       stackedThreadToast({

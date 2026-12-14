@@ -23294,5 +23294,9 @@
   "a1cf50ddc345b7f3": "Sök arkiverade trådar",
   "7396d44bd1e6a2d7": "Rensa sökning",
   "17465962a6b31078": "Inga matchande arkiverade trådar",
-  "bf48d23c0e9359d6": "Prova en annan titel, ett annat projekt eller en annan miljö."
+  "bf48d23c0e9359d6": "Prova en annan titel, ett annat projekt eller en annan miljö.",
+  "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
+  "c38ec1ad5100c82e": "Manuell uppdatering krävs",
+  "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
+  "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."]
 }

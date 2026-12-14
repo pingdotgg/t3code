@@ -508,6 +508,8 @@ const openBgCompaction = Effect.fn("openBgCompaction")(function* (
     copy: ReadonlyArray<unknown>;
     sourceRevert?: boolean;
     copyHasChild?: boolean;
+    onCopyAbort?: (sessions: Map<string, ReadonlyArray<unknown>>, id: string) => void;
+    onCopyDelete?: () => void;
     duringTurn?: boolean;
     onPrompt?: (
       events: ReturnType<typeof asyncEventStream>,
@@ -565,7 +567,10 @@ const openBgCompaction = Effect.fn("openBgCompaction")(function* (
         );
         return ok(sess(id));
       },
-      delete: async ({ sessionID }: { sessionID: string }) => ok(sessions.delete(sessionID)),
+      delete: async ({ sessionID }: { sessionID: string }) => {
+        if (sessionID === copyId) fx.onCopyDelete?.();
+        return ok(sessions.delete(sessionID));
+      },
       summarize: async (i: unknown) => (
         calls.summarize.push(i),
         sessions.set(copyId, fx.copy),
@@ -585,7 +590,11 @@ const openBgCompaction = Effect.fn("openBgCompaction")(function* (
         return ok({});
       },
       promptAsync: async (i: { sessionID: string }) => (calls.promptAsync.push(i), ok(true)),
-      abort: async () => ((calls.abort += 1), ok(true)),
+      abort: async ({ sessionID }: { sessionID: string }) => {
+        calls.abort += 1;
+        if (sessionID === copyId) fx.onCopyAbort?.(sessions, copyId);
+        return ok(true);
+      },
       children: async ({ sessionID }: { sessionID: string }) =>
         ok(sessionID === copyId && fx.copyHasChild ? [{ id: "child" }] : []),
     },
@@ -596,6 +605,7 @@ const openBgCompaction = Effect.fn("openBgCompaction")(function* (
     providerThread: ctx.thread.currentProviderThread(),
     modelSelection: ctx.modelSelection,
   });
+  assert.isNotNull(prepared);
   sessions.set(sourceId, fx.source);
   if (!fx.duringTurn) calls.fork.length = 0;
   const apply = () =>
@@ -2166,6 +2176,103 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
         u.calls.promptAsync.map((c) => c.sessionID),
         [u.sourceId],
       );
+    }),
+  );
+
+  it.effect.each(["streaming", "completed", "edited", "replaced"])(
+    "retries a failed abort on close only for our own summary (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        let attempts = 0;
+        let sessions: Map<string, ReadonlyArray<unknown>> | undefined;
+        const copy = [
+          ...compactedCopy("copy", 4).slice(0, -1),
+          nAsst("summary", [], {
+            summary: true,
+            parentID: "copy-compaction",
+            time: { created: 4 },
+          }),
+        ];
+        yield* Effect.scoped(
+          openBgCompaction("retry", {
+            source: BG_SOURCE,
+            copy,
+            onCopyAbort: (stored, id) => {
+              sessions = stored;
+              if (++attempts === 1) {
+                if (outcome === "edited") stored.set(id, [...copy, nUser("new", "keep this")]);
+                else {
+                  const completed = outcome === "completed";
+                  stored.set(id, [
+                    ...compactedCopy("copy", 4, completed ? 2 : undefined).slice(0, -1),
+                    nAsst("summary", [{ type: "text", text: "new text" }], {
+                      summary: true,
+                      parentID: "copy-compaction",
+                      time: { created: 4, ...(completed ? { completed: 5 } : {}) },
+                    }),
+                  ]);
+                }
+                throw new Error("abort failed");
+              }
+              if (outcome === "replaced") {
+                stored.set(id, [
+                  ...copy.slice(0, -1),
+                  nAsst("replacement", [], {
+                    summary: true,
+                    parentID: "copy-compaction",
+                  }),
+                ]);
+              }
+            },
+          }).pipe(Effect.flip),
+        );
+        const edited = outcome === "edited";
+        assert.equal(attempts, edited ? 1 : 2);
+        assert.isTrue(sessions?.has("bg-retry"));
+        assert.equal(sessions?.has("bg-retry-copy"), edited || outcome === "replaced");
+      }),
+  );
+
+  it.effect("releases only unused compaction forks before the provider disconnects", () =>
+    Effect.gen(function* () {
+      for (const action of ["idle", "discard", "apply", "reject", "retry", "edited"]) {
+        const harness = yield* Effect.scoped(
+          Effect.gen(function* () {
+            let failDelete = action === "retry" || action === "edited";
+            const h = yield* openBgCompaction("idle", {
+              source: BG_SOURCE,
+              copy: compactedCopy("copy", 4),
+              sourceRevert: action === "reject",
+              onCopyDelete: () => {
+                if (!failDelete) return;
+                failDelete = false;
+                throw new Error("delete failed");
+              },
+            });
+            if (action === "discard") {
+              yield* Effect.forkChild(h.session.discardPreparedCompaction!(h.prepared), {
+                startImmediately: true,
+              });
+            } else if (failDelete) {
+              yield* h.session.discardPreparedCompaction!(h.prepared);
+              assert.isTrue(h.sessions.has(h.copyId));
+              if (action === "edited")
+                h.sessions.set(h.copyId, [...compactedCopy("copy", 4), nUser("new", "keep this")]);
+            }
+            if (action === "apply" || action === "reject" || action === "retry") {
+              const moved = yield* h.apply();
+              if (action === "apply") assert.equal(moved?.nativeThreadRef?.nativeId, h.copyId);
+              else assert.isNull(moved);
+            }
+            return h;
+          }),
+        );
+        assert.isTrue(harness.sessions.has(harness.sourceId));
+        assert.equal(
+          harness.sessions.has(harness.copyId),
+          action === "apply" || action === "edited",
+        );
+      }
     }),
   );
 
