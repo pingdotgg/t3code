@@ -1,5 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the rule builders below need a sync hash.
 import * as NodeCrypto from "node:crypto";
+import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -23,9 +24,9 @@ import {
   OpenCode2OrchestratorReplayHarness,
 } from "./Adapters/OpenCode2AdapterV2.testkit.ts";
 import { OPENCODE_PROVIDER } from "@t3tools/provider-opencode/testing";
-import { provideDeterministicTestRuntime } from "./testkit/DeterministicRuntime.ts";
-import type { OrchestratorV2ScenarioStep } from "./testkit/OrchestratorScenario.ts";
-import { runOrchestratorV2ProviderReplayScenario } from "./testkit/ProviderReplayHarness.ts";
+import { provideDeterministicTestRuntime } from "../../testkit/DeterministicRuntime.ts";
+import type { OrchestratorV2ScenarioStep } from "../../testkit/OrchestratorScenario.ts";
+import { runOrchestratorV2ProviderReplayScenario } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { readProviderReplayTranscript } from "@t3tools/provider-testing/replayTranscript";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -457,7 +458,10 @@ describe("OpenCode 2 through the orchestrator", () => {
       const name = "opencode2-fork";
       const cwd = yield* checkpointWorkspace(name);
       const recorded = yield* readProviderReplayTranscript(
-        new URL("./testkit/fixtures/opencode2_fork/opencode_transcript.ndjson", import.meta.url),
+        new URL(
+          "../../testkit/fixtures/opencode2_fork/opencode_transcript.ndjson",
+          import.meta.url,
+        ),
       );
 
       const sessionID = String(recorded.metadata?.["nativeSessionId"]);
@@ -558,7 +562,14 @@ describe("OpenCode 2 through the orchestrator", () => {
         row.item.type === "assistant_message" ? [row.item.text] : [],
       );
       assert.deepEqual(visible, ["ONE", "ONE"]);
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, IdAllocator.layer))),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        IdAllocator.layer.pipe(
+          Layer.provideMerge(Layer.merge(NodeServices.layer, NodePlatformCrypto.layerSecureRandom)),
+        ),
+      ),
+    ),
   );
 
   it.effect("never sends OpenCode a queued message that was cancelled", () =>
@@ -641,7 +652,14 @@ describe("OpenCode 2 through the orchestrator", () => {
         projection.runs.map((candidate) => candidate.status),
         ["completed", "cancelled", "completed"],
       );
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, IdAllocator.layer))),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        IdAllocator.layer.pipe(
+          Layer.provideMerge(Layer.merge(NodeServices.layer, NodePlatformCrypto.layerSecureRandom)),
+        ),
+      ),
+    ),
   );
 
   const backgroundReconnect = Effect.fn("backgroundReconnect")(function* (input: {
@@ -660,7 +678,7 @@ describe("OpenCode 2 through the orchestrator", () => {
     const cwd = yield* checkpointWorkspace(input.name);
     const recorded = yield* readProviderReplayTranscript(
       new URL(
-        "./testkit/fixtures/opencode2_background/opencode_transcript.ndjson",
+        "../../testkit/fixtures/opencode2_background/opencode_transcript.ndjson",
         import.meta.url,
       ),
     );
@@ -799,7 +817,16 @@ describe("OpenCode 2 through the orchestrator", () => {
         );
         const shell = result.shellSnapshot.threads.find((row) => row.id === projection.thread.id);
         assert.deepEqual(shell?.pendingBackgroundTasks ?? [], []);
-      }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, IdAllocator.layer))),
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          IdAllocator.layer.pipe(
+            Layer.provideMerge(
+              Layer.merge(NodeServices.layer, NodePlatformCrypto.layerSecureRandom),
+            ),
+          ),
+        ),
+      ),
   );
 
   it.effect(
@@ -811,7 +838,7 @@ describe("OpenCode 2 through the orchestrator", () => {
         const cwd = yield* checkpointWorkspace("opencode2-background-in-turn");
         const recorded = yield* readProviderReplayTranscript(
           new URL(
-            "./testkit/fixtures/opencode2_background/opencode_transcript.ndjson",
+            "../../testkit/fixtures/opencode2_background/opencode_transcript.ndjson",
             import.meta.url,
           ),
         );
@@ -892,6 +919,15 @@ describe("OpenCode 2 through the orchestrator", () => {
         );
         const shell = result.shellSnapshot.threads.find((row) => row.id === projection!.thread.id);
         assert.deepEqual(shell?.pendingBackgroundTasks ?? [], []);
-      }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, IdAllocator.layer))),
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          IdAllocator.layer.pipe(
+            Layer.provideMerge(
+              Layer.merge(NodeServices.layer, NodePlatformCrypto.layerSecureRandom),
+            ),
+          ),
+        ),
+      ),
   );
 });

@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   buildSubscriptionUsageSnapshot,
   createWidgetRefresher,
-  subscriptionUsageDeadlines,
   WIDGET_REFRESH_INTERVAL,
 } from "./subscriptionUsageSnapshot.ts";
 import {
@@ -72,22 +71,6 @@ describe("subscriptionUsageSnapshot", () => {
     expect(claude.windows[0]?.remaining).toBe(70);
     expect(claude.windows[0]?.accounts?.[0]?.name).toBe("AE");
     expect(JSON.stringify(snapshot)).not.toContain("alice@example.com");
-  });
-
-  it("computes sorted future expiry deadlines", () => {
-    const now = Date.parse("2026-12-01T10:00:00.000Z");
-    const deadlines = subscriptionUsageDeadlines(
-      {
-        checkedAt: now,
-        providers: [
-          { name: "Codex", detail: "", windows: [], expiresAt: now + 60_000, totalWindows: 0 },
-          { name: "Claude", detail: "", windows: [], expiresAt: now + 30_000, totalWindows: 0 },
-          { name: "Past", detail: "", windows: [], expiresAt: now - 1_000, totalWindows: 0 },
-        ],
-      },
-      now,
-    );
-    expect(deadlines).toEqual([now + 30_000, now + 60_000]);
   });
 
   it("throttles refreshes per environment by WIDGET_REFRESH_INTERVAL", async () => {
