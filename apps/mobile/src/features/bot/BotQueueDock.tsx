@@ -1,11 +1,12 @@
 import {
   compareBotSupervisionLanes,
+  formatBotSupervisionLaneHeadline,
   hasQueueDockContent,
   resolveBotSupervisionLaneHeadline,
   summarizeBotSupervisionLanes,
 } from "@t3tools/client-runtime/bot-inbox";
 import type { BotRouterInboxItem, ThreadId } from "@t3tools/contracts";
-import { part, plural, useGT } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { use, useState } from "react";
 import { Keyboard, Pressable, ScrollView, View } from "react-native";
 
@@ -42,6 +43,7 @@ export function BotQueueDock({
   readonly onOpenLedger?: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const keyboardVisible = use(ComposerKeyboardVisibleContext);
   const [expanded, setExpanded] = useState(false);
   const { needsYou, updates } = inbox.buckets;
@@ -91,39 +93,7 @@ export function BotQueueDock({
           },
         )}`
       : null,
-    laneHeadline === null
-      ? null
-      : laneHeadline.state === "running"
-        ? gt`${plural(
-            { count: laneHeadline.count },
-            {
-              one: part`${{ count: laneHeadline.count }} task running`,
-              other: part`${{ count: laneHeadline.count }} tasks running`,
-            },
-          )}`
-        : laneHeadline.state === "failed"
-          ? gt`${plural(
-              { count: laneHeadline.count },
-              {
-                one: part`${{ count: laneHeadline.count }} task failed`,
-                other: part`${{ count: laneHeadline.count }} tasks failed`,
-              },
-            )}`
-          : laneHeadline.state === "attention"
-            ? gt`${plural(
-                { count: laneHeadline.count },
-                {
-                  one: part`${{ count: laneHeadline.count }} task needs input`,
-                  other: part`${{ count: laneHeadline.count }} tasks need input`,
-                },
-              )}`
-            : gt`${plural(
-                { count: laneHeadline.count },
-                {
-                  one: part`${{ count: laneHeadline.count }} supervised task`,
-                  other: part`${{ count: laneHeadline.count }} supervised tasks`,
-                },
-              )}`,
+    laneHeadline === null ? null : formatBotSupervisionLaneHeadline(laneHeadline, m),
   ].filter((value): value is string => value !== null);
   const summary =
     sortedNeeds[0]?.targetTitle ??

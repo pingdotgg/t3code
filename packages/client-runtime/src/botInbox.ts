@@ -6,7 +6,7 @@ import {
   type OrchestrationV2ShellThreadStatus,
   type ThreadId,
 } from "@t3tools/contracts";
-import { msg, type Msg } from "gt-i18n";
+import { mFallback, msg, part, plural, type M, type Msg } from "gt-i18n";
 
 /** The Bot surface's views, shared by the route, page, and mobile screen. */
 export const BOT_SUPERVISION_VIEWS = ["router", "lanes", "watchdog", "ledger"] as const;
@@ -377,4 +377,54 @@ export function resolveBotSupervisionLaneHeadline(
   if (summary.attentionCount > 0) return { state: "attention", count: summary.attentionCount };
   if (summary.runningCount > 0) return { state: "running", count: summary.runningCount };
   return { state: "idle", count: summary.total };
+}
+
+/** One headline label for all four lane states, so web and mobile never drift. */
+export function formatBotSupervisionLaneHeadline(
+  headline: BotSupervisionLaneHeadline,
+  resolve: M = mFallback,
+): string {
+  const { count } = headline;
+  switch (headline.state) {
+    case "running":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ count }} task running`,
+            other: part`${{ count }} tasks running`,
+          },
+        )}`,
+      );
+    case "failed":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ count }} task failed`,
+            other: part`${{ count }} tasks failed`,
+          },
+        )}`,
+      );
+    case "attention":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ count }} task needs input`,
+            other: part`${{ count }} tasks need input`,
+          },
+        )}`,
+      );
+    case "idle":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ count }} supervised task`,
+            other: part`${{ count }} supervised tasks`,
+          },
+        )}`,
+      );
+  }
 }
