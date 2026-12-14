@@ -117,6 +117,8 @@
   "38e12614234123c2": "Ela pode já ter começado. Sua edição continua no editor de mensagens.",
   "49413c094f376c9d": "Este ambiente não conseguiu informar o uso.",
   "048e5d07e2ae001e": "Sua escolha de transcrição mudou.",
+  "5f8686e67048d25e": "Conexão perdida. Tente novamente quando reconectar.",
+  "a101a837108976a4": "Conexão perdida. Sua gravação foi salva; tente novamente quando reconectar.",
   "a10ccb794f8ad2a5": "Instale um modelo de transcrição para este ambiente em Configurações → Voz e tente novamente.",
   "8d43a9845a4ebde2": ["Aguardando ", ["environment"], " aprovar este dispositivo"],
   "710b4429b8e77959": "Você está offline",

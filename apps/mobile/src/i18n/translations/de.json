@@ -124,6 +124,8 @@
   "38e12614234123c2": "Sie wurde möglicherweise bereits gestartet. Deine Bearbeitung ist noch im Eingabefeld.",
   "49413c094f376c9d": "Diese Umgebung konnte keine Nutzung melden.",
   "048e5d07e2ae001e": "Deine Transkriptionswahl hat sich geändert.",
+  "5f8686e67048d25e": "Verbindung unterbrochen. Versuch es erneut, sobald die Verbindung wiederhergestellt ist.",
+  "a101a837108976a4": "Verbindung unterbrochen. Deine Aufnahme ist gespeichert; versuch es erneut, sobald die Verbindung wiederhergestellt ist.",
   "a10ccb794f8ad2a5": "Installiere in Einstellungen → Spracheingabe ein Transkriptionsmodell für diese Umgebung und versuch es dann erneut.",
   "8d43a9845a4ebde2": ["Warte darauf, dass ", ["environment"], " dieses Gerät genehmigt"],
   "710b4429b8e77959": "Du bist offline",

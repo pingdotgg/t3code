@@ -121,6 +121,8 @@
   "38e12614234123c2": "Il a peut-être déjà démarré. Votre modification est toujours dans la zone de saisie.",
   "49413c094f376c9d": "Cet environnement n’a pas pu signaler son utilisation.",
   "048e5d07e2ae001e": "Votre choix de transcription a changé.",
+  "5f8686e67048d25e": "Connexion perdue. Réessayez une fois reconnecté.",
+  "a101a837108976a4": "Connexion perdue. Votre enregistrement est sauvegardé ; réessayez une fois reconnecté.",
   "a10ccb794f8ad2a5": "Installez un modèle de transcription pour cet environnement dans Paramètres → Voix, puis réessayez.",
   "8d43a9845a4ebde2": ["En attente de l’approbation de cet appareil par ", ["environment"]],
   "710b4429b8e77959": "Vous êtes hors ligne",

@@ -117,6 +117,8 @@
   "38e12614234123c2": "Puede que ya haya empezado. Tu edición sigue en el cuadro de mensaje.",
   "49413c094f376c9d": "Este entorno no pudo informar del uso.",
   "048e5d07e2ae001e": "Tu elección de transcripción cambió.",
+  "5f8686e67048d25e": "Se perdió la conexión. Vuelve a intentarlo cuando se restablezca.",
+  "a101a837108976a4": "Se perdió la conexión. Tu grabación está guardada; vuelve a intentarlo cuando se restablezca.",
   "a10ccb794f8ad2a5": "Instala un modelo de transcripción para este entorno en Ajustes → Voz e inténtalo de nuevo.",
   "8d43a9845a4ebde2": ["Esperando a que ", ["environment"], " apruebe este dispositivo"],
   "710b4429b8e77959": "Estás sin conexión",
