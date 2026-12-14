@@ -5,7 +5,7 @@ import {
   pickableProjectGroups,
   type ProjectGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import { planProjectRemoval, projectDeleteInput } from "@t3tools/client-runtime/state/projects";
 import {
   runAtomCommand,
   squashAtomCommandFailure,
@@ -19,7 +19,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { environmentPresentations, environmentSnapshotAtom } from "../../state/environments.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
@@ -164,15 +164,21 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
         input: { projectId: member.id, ...input },
       }),
     );
-  const remove = (targets: ReadonlyArray<EnvironmentProject>) =>
+  const remove = (targets: ReadonlyArray<EnvironmentProject>) => {
+    const { projectThreads } = plan(targets);
     void runAll(targets, (member) =>
       runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
         environmentId: member.environmentId,
-        input: { projectId: member.id, force: true },
+        input: projectDeleteInput(
+          member,
+          projectThreads,
+          appAtomRegistry.get(environmentSnapshotAtom(member.environmentId))?.olderSettled?.before,
+        ),
       }),
     ).then((removed) => {
       if (removed && targets.length === members.length) navigation.goBack();
     });
+  };
   const plan = (targets: ReadonlyArray<EnvironmentProject>) =>
     planProjectRemoval(
       {

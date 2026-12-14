@@ -88,3 +88,24 @@ export function planProjectRemoval<
 
   return { projectThreads, isWholeGroup, targetKind, confirmationMessage };
 }
+
+/**
+ * Deletes a member with the threads its confirm counted, read when it opened. The server refuses
+ * when the project has gained a thread since, so a confirm never deletes one it did not count.
+ */
+export function projectDeleteInput(
+  member: Pick<EnvironmentProject, "id" | "environmentId">,
+  projectThreads: ReadonlyArray<Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "id">>,
+  olderSettledBefore: string | null | undefined,
+) {
+  return {
+    projectId: member.id,
+    force: true,
+    threadIds: projectThreads.flatMap((thread) =>
+      thread.environmentId === member.environmentId && thread.projectId === member.id
+        ? [thread.id]
+        : [],
+    ),
+    ...(olderSettledBefore == null ? {} : { olderSettledBefore }),
+  };
+}

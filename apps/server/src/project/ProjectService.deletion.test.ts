@@ -601,3 +601,65 @@ it.effect("force-deletes a project without reading its threads' finished-run his
     }).pipe(Effect.provide(layerServices));
   }).pipe(Effect.provide(layerDatabase)),
 );
+
+it.effect(
+  "refuses a forced delete when the project gained a thread its caller did not confirm",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:unconfirmed-thread");
+      const confirmed = ThreadId.make("thread:unconfirmed:confirmed");
+      const later = ThreadId.make("thread:unconfirmed:later");
+      const olderSettled = ThreadId.make("thread:unconfirmed:older-settled");
+      yield* seedProject(projectId);
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const service = yield* ProjectService.make;
+        const settled = nativeThreadCreated(projectId, olderSettled);
+        yield* eventSink.write({
+          events: [
+            nativeThreadCreated(projectId, confirmed),
+            nativeThreadCreated(projectId, later),
+            {
+              ...settled,
+              payload: {
+                ...settled.payload,
+                settledOverride: "settled",
+                settledAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+              },
+            },
+          ],
+        });
+        // The caller's shell held `confirmed` and counted settled threads before its cut.
+        const olderSettledBefore = "2026-02-01T00:00:00.000Z";
+
+        const refused = yield* service
+          .delete({
+            commandId: CommandId.make("command:unconfirmed:refused"),
+            projectId,
+            force: true,
+            threadIds: [confirmed],
+            olderSettledBefore,
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused._tag, "ProjectNotEmptyError");
+        assert.isTrue(Option.isSome(yield* service.getById(projectId)));
+        for (const threadId of [confirmed, later, olderSettled]) {
+          assert.isNull((yield* projections.getThread(threadId)).deletedAt);
+        }
+
+        yield* service.delete({
+          commandId: CommandId.make("command:unconfirmed:confirmed"),
+          projectId,
+          force: true,
+          threadIds: [confirmed, later],
+          olderSettledBefore,
+        });
+        assert.isTrue(Option.isNone(yield* service.getById(projectId)));
+        for (const threadId of [confirmed, later, olderSettled]) {
+          assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
+        }
+      }).pipe(Effect.provide(layerServices));
+    }).pipe(Effect.provide(layerDatabase)),
+);

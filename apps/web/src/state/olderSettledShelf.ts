@@ -126,3 +126,8 @@ export function readUnloadedThreadCount(
     ),
   });
 }
+
+/** The cut of the environment's shell: threads settled before it are counted, not held. */
+export function readOlderSettledBefore(environmentId: EnvironmentId): string | null {
+  return appAtomRegistry.get(olderSettledThreads.olderSettledAtom(environmentId))?.before ?? null;
+}

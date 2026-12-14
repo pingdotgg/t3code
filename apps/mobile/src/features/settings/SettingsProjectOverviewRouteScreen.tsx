@@ -6,7 +6,7 @@ import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import { planProjectRemoval, projectDeleteInput } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -46,7 +46,7 @@ import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-en
 import { leaveSettingsPage } from "./settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { DEFAULT_SETTINGS_PAGE } from "../layout/workspace/workspace-tab-navigation";
-import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
+import { readOlderSettledBefore, readUnloadedThreadCount } from "../../state/olderSettledShelf";
 import { m } from "../../i18n/messages";
 
 export function SettingsProjectOverviewRouteScreen() {
@@ -251,6 +251,9 @@ function ProjectOverviewContent(props: {
       },
       m,
     );
+    const deleteInputs = members.map((member) =>
+      projectDeleteInput(member, plan.projectThreads, readOlderSettledBefore(member.environmentId)),
+    );
     Dialog.confirm({
       title: plan.targetKind === "checkout" ? gt`Remove checkout` : gt`Remove project`,
       message: plan.confirmationMessage,
@@ -261,11 +264,11 @@ function ProjectOverviewContent(props: {
         void (async () => {
           setIsRemoving(true);
           if (!checkRemovalAccess(members)) return;
-          for (const member of members) {
+          for (const [index, member] of members.entries()) {
             if (!checkRemovalAccess([member])) return;
             const result = await deleteProject({
               environmentId: member.environmentId,
-              input: { projectId: member.id, force: true },
+              input: deleteInputs[index]!,
             });
             if (result._tag === "Failure") {
               if (!isAtomCommandInterrupted(result)) {

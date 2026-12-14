@@ -6,7 +6,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import { planProjectRemoval, projectDeleteInput } from "@t3tools/client-runtime/state/projects";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import {
   checkProjectAccess,
@@ -65,7 +65,7 @@ import {
   scopeProjectSettingsGroup,
 } from "./ProjectSettingsPanel.logic";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
-import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
+import { readOlderSettledBefore, readUnloadedThreadCount } from "../../state/olderSettledShelf";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TooltipPath } from "../ui/tooltip";
@@ -374,6 +374,9 @@ function ProjectDetail({
       },
       resolveMessage,
     );
+    const olderSettledBefore = Object.fromEntries(
+      members.map((member) => [member.environmentId, readOlderSettledBefore(member.environmentId)]),
+    );
     const confirmed = await settlePromise(() =>
       api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
     );
@@ -396,10 +399,11 @@ function ProjectDetail({
       const result = mapAtomCommandResult(
         await deleteProject({
           environmentId: member.environmentId,
-          input: {
-            projectId: member.id,
-            force: true,
-          },
+          input: projectDeleteInput(
+            member,
+            projectThreads,
+            olderSettledBefore[member.environmentId],
+          ),
         }),
         () => undefined,
       );

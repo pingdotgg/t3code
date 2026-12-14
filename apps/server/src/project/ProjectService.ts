@@ -9,6 +9,8 @@ import {
   type ProjectUpdatePayload,
   type ProjectSnapshot,
   type ThreadId,
+  isOlderSettledThreadShell,
+  type OrchestrationV2ThreadShellSnapshot,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -75,6 +77,8 @@ export interface ProjectDeleteInput {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   readonly force?: boolean;
+  readonly threadIds?: ReadonlyArray<ThreadId>;
+  readonly olderSettledBefore?: string;
 }
 
 export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundError>()(
@@ -204,6 +208,26 @@ export class ProjectService extends Context.Service<
 >()("t3/project/ProjectService") {}
 
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
+
+// A caller's shell holds every active thread except older settled ones and the children it reads
+// with their root, so any other thread started or moved in after the caller looked.
+function hasUnseenThread(
+  snapshot: Pick<OrchestrationV2ThreadShellSnapshot, "threads">,
+  input: Pick<ProjectDeleteInput, "threadIds" | "olderSettledBefore">,
+): boolean {
+  const seen = new Set<string>(input.threadIds);
+  const byId = new Map(snapshot.threads.map((thread) => [thread.id, thread] as const));
+  const beforeMs =
+    input.olderSettledBefore === undefined
+      ? null
+      : DateTime.toEpochMillis(DateTime.makeUnsafe(input.olderSettledBefore));
+  return snapshot.threads.some((thread) => {
+    const rootId = thread.lineage.rootThreadId;
+    if (seen.has(thread.id) || seen.has(rootId)) return false;
+    const root = byId.get(rootId) ?? thread;
+    return beforeMs === null || !isOlderSettledThreadShell(root, beforeMs);
+  });
+}
 
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -882,6 +906,9 @@ export const make = Effect.gen(function* () {
       (a, b) => DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt),
     );
     if (projectThreads.length > 0 && input.force !== true) {
+      return yield* new ProjectNotEmptyError({ projectId });
+    }
+    if (input.threadIds !== undefined && hasUnseenThread(snapshot, input)) {
       return yield* new ProjectNotEmptyError({ projectId });
     }
     // Delete children durably before the project so a failed cascade can be retried.

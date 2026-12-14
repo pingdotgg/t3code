@@ -260,6 +260,10 @@ export const ProjectMutation = Schema.Union([
     commandId: CommandId,
     projectId: ProjectId,
     force: Schema.optional(Schema.Boolean),
+    // The threads the caller confirmed: with these, any other thread it could not have seen
+    // (not archived, nor settled before its shell's `olderSettledBefore` cut) refuses the delete.
+    threadIds: Schema.optional(Schema.Array(ThreadId)),
+    olderSettledBefore: Schema.optional(IsoDateTime),
   }),
 ]);
 export type ProjectMutation = typeof ProjectMutation.Type;
