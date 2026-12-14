@@ -449,6 +449,8 @@ export interface ThreadFeedProps {
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
   readonly jumpToMessageId?: MessageId | null;
   readonly onJumpedToMessage?: () => void;
+  /** Open at the last user message instead of the end. */
+  readonly openAtLastUserMessage?: boolean;
   readonly contentInsetEndAdjustment: SharedValue<number>;
   readonly keyboardOffset: number;
   readonly sendingWithKeyboard?: boolean;
@@ -4159,13 +4161,31 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Opening at a message: once the filled list has loaded, the render that sees
+  // the jump unfolds a run hiding the message and stops following the end, so
+  // the committed list holds the target row with end maintenance off.
+  // Opening at the last user message rides the same path once, from the first rows the feed shows.
+  const [openAnchorMessageId, setOpenAnchorMessageId] = useState<MessageId | null | undefined>();
+  if (openAnchorMessageId === undefined && props.feed.length > 0) {
+    const lastUserMessage =
+      props.openAtLastUserMessage && !props.jumpToMessageId
+        ? props.feed.findLast((entry) => entry.type === "message" && entry.message.role === "user")
+        : undefined;
+    setOpenAnchorMessageId(lastUserMessage?.type === "message" ? lastUserMessage.message.id : null);
+  }
+  // An explicit jump owns the opening; the feed must not return to the anchor after it lands.
+  if (props.jumpToMessageId && openAnchorMessageId) setOpenAnchorMessageId(null);
+  const jumpToMessageId = props.jumpToMessageId ?? openAnchorMessageId ?? null;
+  const jumpsToOpenAnchor = !props.jumpToMessageId && jumpToMessageId !== null;
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
+    // Opening at the last user message lands when that scroll does, not at the end it starts from.
     if (
       settling &&
       ready &&
-      (state.distanceFromEnd <= 2 || !state.isFollowingEnd || props.jumpToMessageId)
+      !jumpsToOpenAnchor &&
+      (state.distanceFromEnd <= 2 || !state.isFollowingEnd || jumpToMessageId)
     ) {
       setLandedListKey(feedThreadKey);
     }
@@ -4216,10 +4236,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
 
-  // Opening at a message: once the filled list has loaded, the render that sees
-  // the jump unfolds a run hiding the message and stops following the end, so
-  // the committed list holds the target row with end maintenance off.
-  const { jumpToMessageId } = props;
   const jumpReady = !!jumpToMessageId && loadedListKey === feedThreadKey;
   if (jumpReady && revealedMessageId !== jumpToMessageId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
@@ -4283,9 +4299,26 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (!list) return;
     let cancelled = false;
     const positioning =
-      index === -1 ? undefined : list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
+      index === -1
+        ? undefined
+        : list.scrollToIndex(
+            jumpsToOpenAnchor
+              ? {
+                  index,
+                  viewPosition: 0,
+                  // A native content inset already clears the bars.
+                  viewOffset:
+                    (usesNativeAutomaticInsets ? 0 : anchorTopInset) + CHAT_LIST_ANCHOR_OFFSET,
+                  animated: false,
+                }
+              : { index, viewPosition: 0.2, animated: false },
+          );
     void Promise.resolve(positioning).then(() => {
-      if (!cancelled && listRef.current === list) props.onJumpedToMessage?.();
+      if (cancelled || listRef.current !== list) return;
+      if (jumpsToOpenAnchor) {
+        setOpenAnchorMessageId(null);
+        setLandedListKey(feedThreadKey);
+      } else props.onJumpedToMessage?.();
     });
     return () => {
       cancelled = true;

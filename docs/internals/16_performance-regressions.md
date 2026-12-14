@@ -41,6 +41,10 @@ Core wire invariants:
 - **Bounded windows.** Cold opens, history pages, and resume catch-ups enforce byte and row bounds
   before decoding full payloads, and exclude finished runs and duplicate message tables outside the
   active window.
+- **Detached prompt gap on long turns.** A cold open whose newest turn is longer than the window
+  can prepend the turn's prompt and emit `historyGapCursor` for clients that opt in via
+  `historyGap=1` / `acceptHistoryGap` (`TimelineHistoryGaps`). Because pages beside a gap are placed
+  by turn-item ordinal, the server never detaches a thread that shows a fork's ancestry.
 - **No raw tool bodies on thread snapshots.** Raw command output, dynamic-tool result bodies, and
   inline file-change bodies are omitted at the wire boundary (diffs and explicit transcript exports
   fetch full data on demand).

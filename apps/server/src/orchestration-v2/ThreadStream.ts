@@ -22,6 +22,7 @@ import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
 import {
   buildBoundedThreadProjection,
   type BoundedProjectionResult,
+  type DetachedPrompt,
 } from "./threadHistoryPaging.ts";
 import {
   capProjectionCheckpointFilesForWire,
@@ -81,6 +82,9 @@ export function boundedSnapshotResponseFields(input: {
     historyCursor: bounded.historyCursor,
     hasMoreHistory: bounded.hasMoreHistory,
     latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
+    ...(bounded.historyGapCursor === undefined
+      ? {}
+      : { historyGapCursor: bounded.historyGapCursor }),
     ...(compactProjection === null ? {} : { turnItemsOmitLocalVisible: true as const }),
     ...(input.compactIds ? { idTable: true as const } : {}),
   };
@@ -94,11 +98,13 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly compactIds?: boolean;
   readonly pruneOffWindowMessages?: boolean;
   readonly compactItemBodies?: boolean;
+  readonly detachedPrompt?: DetachedPrompt | undefined;
 }): ThreadSnapshotStreamItem {
   const bounded = buildBoundedThreadProjection({
     snapshotSequence: input.snapshotSequence,
     projection: projectThreadProjectionForWire(input.projection),
     pruneOffWindowMessages: input.pruneOffWindowMessages === true,
+    detachedPrompt: input.detachedPrompt,
   });
   return {
     kind: "snapshot",

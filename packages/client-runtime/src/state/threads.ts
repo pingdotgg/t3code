@@ -37,6 +37,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import { connectionProjectionPhase } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
@@ -274,6 +275,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
+  const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const historyController = yield* Effect.serviceOption(
     ThreadHistoryController.ThreadHistoryController,
   );
@@ -1324,6 +1326,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 yield* Ref.set(deferTurnsDisabled, true);
                 const reloadResult = yield* snapshotLoader.load(preparedOption.value, threadId, {
                   deferTurns: false,
+                  ...(historyGap ? { historyGap } : {}),
                 });
                 if (reloadResult._tag === "present") {
                   const applied = yield* applyLock.withPermits(1)(
@@ -1694,7 +1697,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             yield* snapshotLoader.load(
               prepared,
               threadId,
-              allowDeferredTurns ? undefined : { deferTurns: false },
+              allowDeferredTurns && !historyGap
+                ? undefined
+                : {
+                    ...(historyGap ? { historyGap } : {}),
+                    ...(allowDeferredTurns ? {} : { deferTurns: false }),
+                  },
             );
           switch (httpResult._tag) {
             case "present": {
@@ -1767,6 +1775,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                     acceptCompactTurnItems: true as const,
                     acceptCompactIds: true as const,
                     acceptPrunedOffWindowMessages: true as const,
+                    ...(historyGap ? { acceptHistoryGap: true as const } : {}),
                   }
                 : {}),
               acceptDedupedBodies: true as const,
