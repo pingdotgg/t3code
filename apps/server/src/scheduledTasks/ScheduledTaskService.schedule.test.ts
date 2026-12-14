@@ -97,6 +97,8 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
               },
             ];
           }),
+        hasUnreadSteer: (_threadId, messageId) =>
+          Effect.succeed(sentNow.includes(RunId.make(`run:${messageId}`))),
         steerQueuedRun: ({ queuedRunId }) => Effect.sync(() => sentNow.push(queuedRunId) > 0),
         getThreadRecords: (_id, fields) =>
           Effect.gen(function* () {
@@ -166,15 +168,22 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       yield* TestClock.adjust("61 seconds");
       yield* Effect.flatten(Ref.get(runDueWork));
       expect(sentNow).toHaveLength(1);
-      expect(yield* queuedOccurrences).toBe(1);
-      yield* service.upsert({ ...input, sendMode: "queue" });
 
-      yield* Ref.update(thread, (current) => ({
-        ...current,
-        runs: current.runs.map((run) =>
+      // Promotion removes the waiting run before the provider reads the message.
+      const beforePromotion = yield* Ref.get(thread);
+      yield* Ref.set(thread, { ...beforePromotion, runs: [activeRun] });
+      yield* TestClock.adjust("61 seconds");
+      yield* Effect.flatten(Ref.get(runDueWork));
+      expect((yield* Ref.get(thread)).messages).toHaveLength(1);
+
+      // The provider declines the steer and its message returns to a held queue.
+      yield* service.upsert({ ...input, sendMode: "queue" });
+      yield* Ref.set(thread, {
+        ...beforePromotion,
+        runs: beforePromotion.runs.map((run) =>
           run.status === "queued" ? { ...run, queueHeld: true } : run,
         ),
-      }));
+      });
       yield* TestClock.adjust("61 seconds");
       yield* Effect.flatten(Ref.get(runDueWork));
       const [blocked] = (yield* service.list()).tasks;
@@ -222,7 +231,10 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
           title: "Check once",
           prompt: "Check once",
           enabled: true,
-          schedule: { type: "once", runAt: "2026-07-01T09:08:00.000Z" },
+          schedule: {
+            type: "once",
+            runAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 60 })),
+          },
           projectId: "project-busy-thread",
           threadId: "thread:busy",
           workspaceStrategy: { type: "root" },
