@@ -780,6 +780,37 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       }),
   );
 
+  it.effect("holds the turn open while agy replies after an auto-compaction checkpoint", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-checkpoint-reply-" });
+      const transcript = path.join(
+        profile,
+        "antigravity-acp",
+        "brain",
+        ROOT,
+        ".system_generated",
+        "logs",
+        "transcript.jsonl",
+      );
+      yield* fs.makeDirectory(path.dirname(transcript), { recursive: true });
+      // agy writes the compaction CHECKPOINT, then streams the next PLANNER_RESPONSE.
+      yield* fs.writeFileString(
+        transcript,
+        [
+          { step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE" },
+          { step_index: 2, source: "SYSTEM", type: "CHECKPOINT", status: "DONE" },
+        ]
+          .map((line) => JSON.stringify(line))
+          .join("\n") + "\n",
+      );
+      expect(
+        yield* readAntigravityPendingReply({ profileDirectory: profile, sessionId: ROOT }),
+      ).toBe(true);
+    }),
+  );
+
   it.effect(
     "detects unread high-priority inbox wakes and trailing waking SYSTEM_MESSAGE steps",
     () =>
