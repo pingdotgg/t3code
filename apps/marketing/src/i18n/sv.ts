@@ -5,8 +5,10 @@ export const sv: Messages = {
     defaultTitle: "T3 Code",
     defaultDescription: "T3 Code. Kontrollpanelen med öppen källkod för kodagenter.",
     socialImageAlt:
-      "T3 Code: kontrollpanelen med öppen källkod för kodagenter, med Claude Code, Codex, Cursor, OpenCode, Grok och Antigravity.",
+      "T3 Code: kontrollpanelen med öppen källkod för kodagenter, med Claude Code, Codex, OpenCode, Grok Build, Muse Code och Antigravity.",
     homeLabel: "T3 Codes startsida",
+    docs: "Dokumentation",
+    webApp: "Webbapp",
     download: "Ladda ned",
     starsLabel: "Ge T3 Code en stjärna på GitHub, {stars} stjärnor",
     githubStars: "{stars} GitHub-stjärnor",
@@ -23,14 +25,14 @@ export const sv: Messages = {
     description: "T3 Code. Kontrollpanelen med öppen källkod för kodagenter.",
     heroTitle: ["Kontrollpanelen", "med öppen källkod", "för kodagenter."],
     heroSub:
-      "Styr Claude Code, Codex, Antigravity, OpenCode, Cursor och Grok från ett och samma ställe. Använd ditt eget abonnemang. Forka hela grejen.",
+      "Styr Claude Code, Codex, Antigravity, OpenCode, Grok Build och Muse Code från ett och samma ställe. Använd ditt eget abonnemang. Forka hela grejen.",
     downloadForMac: "Ladda ned för macOS",
     downloadForWindows: "Ladda ned för Windows",
     downloadForLinux: "Ladda ned för Linux",
     downloadForIos: "Ladda ned för iOS",
     downloadForAndroid: "Ladda ned för Android",
-    sourceLink: "Sno vår kod (lagligt)",
-    alsoOnPhone: "Finns även för mobilen:",
+    sourceLink: "Sno koden (lagligt)",
+    alsoOnPhone: "På mobilen:",
     screenshotAlt: "T3 Code kör subagenter från Claude, Codex, Muse och Gemini i samma tråd",
     endorsementsTitle: "Tolererat av över {users} utvecklare",
     endorsementsSub: "Några har till och med tweetat om det.",
@@ -38,7 +40,7 @@ export const sv: Messages = {
     readPost: "Läs inlägget från {handle} på X",
     harnessTitle: "Ta med eget abonnemang",
     harnessBody:
-      "T3 Code säljer inte vidare tokens. Anslut Claude Code, Codex, Antigravity, OpenCode, Cursor eller Grok med de inloggningsuppgifter du redan har. Vi orkestrerar dem, du behåller ditt abonnemang.",
+      "T3 Code säljer inte vidare tokens. Anslut Claude Code, Codex, Antigravity, OpenCode, Grok Build eller Muse Code med de inloggningsuppgifter du redan har. Vi orkestrerar dem, du behåller ditt abonnemang.",
     googleSignIn: "Inloggning med Google",
     harnessPoints: [
       "Inga vidaresålda nycklar. Inga kvottak.",
@@ -89,7 +91,8 @@ export const sv: Messages = {
     nightly: "Nightly",
     intelNote: "Har du en Mac med Intel? {link}.",
     intelLink: "Ladda ned x64-bygget",
-    armNote: "Kör du ARM? Ladda ned {deb} eller {appimage} för arm64.",
+    linuxNote:
+      "Installera .deb-paketet eller kör AppImage-filen direkt för att få uppdateringar i appen. Uppackade kopior kan inte uppdatera sig själva.",
     mobile: "Mobil",
     iphoneIpad: "iPhone & iPad",
     terminal: "Terminal",
