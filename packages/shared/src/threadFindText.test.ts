@@ -337,3 +337,16 @@ it("searches skill chip labels inside table cells as the chat renders them", () 
     ]),
   ).toEqual(["Design", "Use Design"]);
 });
+it("keeps inline drive paths as code on a host that cannot open them", () => {
+  const message = {
+    role: "assistant",
+    text: "Open `C:\\work\\app.ts:42`.",
+    streaming: false,
+  } as const;
+  expect(searchableMessageSegments(message, "/work", [], undefined, false)).toEqual([
+    "Open C:\\work\\app.ts:42.",
+  ]);
+  expect(searchableMessageSegments(message, "/work", [], undefined, true)).toEqual([
+    "Open app.ts · L42.",
+  ]);
+});

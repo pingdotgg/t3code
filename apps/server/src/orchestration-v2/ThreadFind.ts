@@ -16,11 +16,14 @@ import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/tool
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import {
   ProjectionStoreReadError,
   ProjectionStoreThreadNotFoundError,
@@ -101,9 +104,9 @@ function textKey(
   });
 }
 
-function parseText(key: TextKey): readonly string[] {
+function parseText(key: TextKey, windowsDrivePaths: boolean): readonly string[] {
   return key.role === "plan"
-    ? searchablePlanSegments(key.text, key.cwd, key.theme)
+    ? searchablePlanSegments(key.text, key.cwd, key.theme, windowsDrivePaths)
     : (searchableMessageSegments(
         {
           role: key.role,
@@ -114,6 +117,7 @@ function parseText(key: TextKey): readonly string[] {
         key.cwd,
         key.skills,
         key.theme,
+        windowsDrivePaths,
       ) ?? []);
 }
 
@@ -256,6 +260,18 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   >,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  // Chat shows inline `C:\x` as code where this host cannot open drive paths; find matches that.
+  // Without a spawner the capability is unknown, and chat links drive paths when it is unknown.
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  const windowsDrivePaths = yield* Effect.cached(
+    Option.match(spawner, {
+      onNone: () => Effect.succeed(true),
+      onSome: (service) =>
+        opensWindowsDrivePaths().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, service),
+        ),
+    }),
+  );
   const encodeCacheKey = Schema.encodeEffect(
     Schema.fromJsonString(
       Schema.Struct({
@@ -323,7 +339,11 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     });
   });
   const makeTextCache = (capacity: number) =>
-    Cache.make({ capacity, lookup: (key: TextKey) => Effect.sync(() => parseText(key)) });
+    Cache.make({
+      capacity,
+      lookup: (key: TextKey) =>
+        Effect.map(windowsDrivePaths, (drivePaths) => parseText(key, drivePaths)),
+    });
   // Text keys are message content, so entries never go stale. Cache TTL only expires on access
   // and would keep the last searched threads forever. Each search borrows this for its whole
   // stream, and all of it is dropped once Find is idle.

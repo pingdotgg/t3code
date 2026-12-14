@@ -21,7 +21,7 @@ import {
   shouldRenderMarkdownImageAsFileLink,
 } from "./markdownLinks.ts";
 import { mediaKindFromPath } from "./mediaPreview.ts";
-import { fileBasename } from "./path.ts";
+import { fileBasename, isWindowsDrivePath } from "./path.ts";
 import { upgradeLegacyContextMessage } from "./composerContextLegacy.ts";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -86,6 +86,7 @@ function markdownThreadFindText(
     lineBreaks = false,
     renderInsights = false,
     theme,
+    windowsDrivePaths,
   }: {
     userMessage?: boolean;
     cwd: string | undefined;
@@ -93,6 +94,7 @@ function markdownThreadFindText(
     lineBreaks?: boolean;
     renderInsights?: boolean;
     theme: "dark" | "light" | undefined;
+    windowsDrivePaths: boolean | undefined;
   },
 ): string[] {
   const processor = userMessage
@@ -162,7 +164,16 @@ function markdownThreadFindText(
           (node.children ?? []).map((child) => child.value ?? "").join(""),
         );
       }
-      const resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
+      let resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
+      // Chat shows inline `C:\x` as code on a host that cannot open drive paths.
+      if (
+        node.tagName === "code" &&
+        windowsDrivePaths === false &&
+        resolved &&
+        isWindowsDrivePath(resolved.position.path)
+      ) {
+        resolved = null;
+      }
       if (candidate && resolved) {
         const labelText = (node: TextTree): string =>
           node.value ?? (node.children ?? []).map(labelText).join("");
@@ -225,10 +236,15 @@ export function searchablePlanSegments(
   markdown: string,
   cwd?: string,
   theme?: "dark" | "light",
+  windowsDrivePaths?: boolean,
 ): readonly string[] {
   return [
     proposedPlanTitle(markdown) ?? "Proposed plan",
-    ...markdownThreadFindText(stripDisplayedPlanMarkdown(markdown), { cwd, theme }),
+    ...markdownThreadFindText(stripDisplayedPlanMarkdown(markdown), {
+      cwd,
+      theme,
+      windowsDrivePaths,
+    }),
   ];
 }
 
@@ -237,12 +253,19 @@ export function searchableMessageSegments(
   cwd?: string,
   skills: readonly InlineSkill[] = [],
   theme?: "dark" | "light",
+  windowsDrivePaths?: boolean,
 ): readonly string[] | null {
   if (message.role === "user") {
     // Clients hide this prompt, so find must not match text nobody can see.
     if (isAttachmentOnlyBootstrapPrompt(message.text)) return [];
     const text = message.context ? message.text : upgradeLegacyContextMessage(message.text).text;
-    return markdownThreadFindText(text, { userMessage: true, cwd, skills, theme });
+    return markdownThreadFindText(text, {
+      userMessage: true,
+      cwd,
+      skills,
+      theme,
+      windowsDrivePaths,
+    });
   }
   if (message.role !== "assistant") return null;
   return markdownThreadFindText(message.text || (message.streaming ? "" : "(empty response)"), {
@@ -251,5 +274,6 @@ export function searchableMessageSegments(
     lineBreaks: shouldPreserveAssistantLineBreaks(message.text),
     renderInsights: true,
     theme,
+    windowsDrivePaths,
   });
 }
