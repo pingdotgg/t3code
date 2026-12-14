@@ -162,6 +162,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       prefix = new Uint8Array(await new Blob(parts).arrayBuffer());
       delimiter = detected ?? detector.finish(false);
     }
+    const separator = delimiter?.charCodeAt(0);
     while (true) {
       const { value, done } = prefix ? { value: prefix, done: false } : await reader.read();
       prefix = undefined;
@@ -169,7 +170,6 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       if (size + value.length > limit) throw new PreviewError({ code: "document-too-large" });
       chunks.push({ start: size, blob: new Blob([value]) });
       await checkEncoding(value);
-      const separator = delimiter?.charCodeAt(0);
       for (let i = 0; i < value.length; i++) {
         // Past the BOM, check the record limit once per run of ordinary bytes.
         if (!cr && state === 0 && size + i >= 3 && value[i]! > 13) {
