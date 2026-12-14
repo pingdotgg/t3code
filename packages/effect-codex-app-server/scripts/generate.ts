@@ -773,13 +773,13 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
     const properties = topLevelSchema.properties;
     if (file.exportName === "V2GetAccountResponse" && isJsonSchemaNode(properties)) {
       topLevelSchema.properties = {
+        ...properties,
         workspaceRouting: {
           anyOf: [
             { type: "object", properties: { chatgptAccountId: { type: "string" } } },
             { type: "null" },
           ],
         },
-        ...properties,
       };
     }
 
