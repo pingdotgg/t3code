@@ -13,6 +13,7 @@ import {
   GlyphCache,
   rasterizeDisplayPageToBackBuffer,
   type DisplayPage,
+  type DisplayPrimitive,
   type RetainedFrame,
 } from "@betteroffice/docx/layout/render";
 import {
@@ -23,7 +24,7 @@ import {
 import { loadFace, sheetFace, wordFonts } from "./fonts";
 import { maxImageSide, type VectorBitmap } from "./vector-pictures";
 import { withWholeMissingGlyphs } from "./word-glyphs";
-import { createBitmapImageResolver } from "./word-images";
+import { createBitmapImageResolver, intrinsicSource } from "./word-images";
 import { layerFont, type WordPageSize, type WordSpan } from "./word-protocol";
 import { pageText, positionTarget, type TextMeasure } from "./word-text";
 import { PreviewError } from "../previewFailure";
@@ -279,7 +280,8 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
       if (!page) return undefined;
 
       const paintable =
-        painted.get(page) ?? (fitting ? withWholeMissingGlyphs(page, fitting) : page);
+        painted.get(page) ??
+        withIntrinsicTiles(fitting ? withWholeMissingGlyphs(page, fitting) : page);
 
       painted.set(page, paintable);
 
@@ -296,6 +298,8 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
 
       if (context) context.imageSmoothingQuality = "medium";
 
+      const sizes = pictureSizes(paintable, ratio * scale);
+
       await rasterizeDisplayPageToBackBuffer(
         surface,
         paintable,
@@ -304,7 +308,7 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
         scale,
       );
 
-      const vectors = images.vectors(pictureSizes(paintable, ratio * scale));
+      const vectors = images.vectors(sizes);
 
       images.trim();
 
@@ -381,31 +385,114 @@ async function addCanvasFaces(
   );
 }
 
-/** Each picture's drawn size on a page in device pixels at `density`, up to `maxImageSide`. */
-function pictureSizes(page: DisplayPage, density: number) {
+type CropRect = {
+  readonly left?: number;
+  readonly top?: number;
+  readonly right?: number;
+  readonly bottom?: number;
+};
+
+/** Points tiled picture fills at their own source, so a picture drawn both tiled and sized on a page keeps both. */
+export function withIntrinsicTiles(page: DisplayPage): DisplayPage {
+  const tiles = (primitives: readonly DisplayPrimitive[]) =>
+    primitives.map((primitive) => {
+      if (primitive.kind !== "shape" || primitive.fillPaint?.kind !== "picture") return primitive;
+
+      const fill = primitive.fillPaint;
+      const source = fill.pictureSrc ?? fill.pictureRelId;
+
+      if (fill.pictureFillMode !== "tile" || !source) return primitive;
+
+      return { ...primitive, fillPaint: { ...fill, pictureSrc: intrinsicSource(source) } };
+    });
+
+  return {
+    ...page,
+    primitives: tiles(page.primitives),
+    ...(page.header && { header: { ...page.header, primitives: tiles(page.header.primitives) } }),
+    ...(page.footer && { footer: { ...page.footer, primitives: tiles(page.footer.primitives) } }),
+    ...(page.noteAreas && {
+      noteAreas: page.noteAreas.map((area) => ({
+        ...area,
+        ...(area.separatorPrimitives && { separatorPrimitives: tiles(area.separatorPrimitives) }),
+        ...(area.primitives && { primitives: tiles(area.primitives) }),
+      })),
+    }),
+  };
+}
+
+/**
+ * Each picture's drawn size on a page in device pixels at `density`, before cropping and up to `maxImageSide`. Tiled
+ * fills repeat at the bitmap's own size, so they have none.
+ */
+export function pictureSizes(page: DisplayPage, density: number) {
   const sizes = new Map<string, { width: number; height: number }>();
   const primitives = [
     ...page.primitives,
     ...(page.header?.primitives ?? []),
     ...(page.footer?.primitives ?? []),
-    ...(page.noteAreas ?? []).flatMap((area) => area.primitives ?? []),
+    ...(page.noteAreas ?? []).flatMap((area) => [
+      ...(area.separatorPrimitives ?? []),
+      ...(area.primitives ?? []),
+    ]),
   ];
 
-  for (const primitive of primitives) {
-    if (primitive.kind !== "image") continue;
+  const record = (source: string, drawnWidth: number, drawnHeight: number, crop?: CropRect) => {
+    if (!source) return;
 
-    const width = (primitive.contentFrame?.w ?? primitive.w) * density;
-    const height = (primitive.contentFrame?.h ?? primitive.h) * density;
-    const shrink = Math.min(1, maxImageSide / Math.max(width, height));
-    const previous = sizes.get(primitive.relId);
+    const visibleX = 1 - finite(crop?.left) - finite(crop?.right);
+    const visibleY = 1 - finite(crop?.top) - finite(crop?.bottom);
+    const width = (drawnWidth * density) / visibleX;
+    const height = (drawnHeight * density) / visibleY;
+    const longest = Math.max(width, height);
 
-    sizes.set(primitive.relId, {
+    if (!(visibleX > 0 && visibleY > 0 && width > 0 && height > 0 && Number.isFinite(longest)))
+      return;
+
+    const shrink = Math.min(1, maxImageSide / longest);
+    const previous = sizes.get(source);
+
+    sizes.set(source, {
       width: Math.max(previous?.width ?? 1, Math.round(width * shrink)),
       height: Math.max(previous?.height ?? 1, Math.round(height * shrink)),
     });
+  };
+
+  for (const primitive of primitives) {
+    if (primitive.kind === "image") {
+      record(
+        primitive.relId,
+        finite(primitive.contentFrame?.w, primitive.w),
+        finite(primitive.contentFrame?.h, primitive.h),
+        primitive.crop,
+      );
+      continue;
+    }
+
+    if (primitive.kind !== "shape" || primitive.fillPaint?.kind !== "picture") continue;
+
+    const fill = primitive.fillPaint;
+    const source = fill.pictureSrc ?? fill.pictureRelId;
+
+    if (!source || fill.pictureFillMode === "tile" || !(primitive.w > 0) || !(primitive.h > 0))
+      continue;
+
+    const stretch = fill.pictureStretchRect;
+    const width = primitive.w * (1 - clampStretch(stretch?.left) - clampStretch(stretch?.right));
+    const height = primitive.h * (1 - clampStretch(stretch?.top) - clampStretch(stretch?.bottom));
+
+    record(source, width, height, fill.pictureSrcRect);
   }
 
   return sizes;
+}
+
+function finite(value: number | undefined, fallback = 0) {
+  return value !== undefined && Number.isFinite(value) ? value : fallback;
+}
+
+function clampStretch(value: number | undefined) {
+  return Math.min(10, Math.max(-10, finite(value)));
 }
 
 export function pageSize(page: DisplayPage): WordPageSize {

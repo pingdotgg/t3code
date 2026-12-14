@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console
 /**
  * Grades saved samples again with this checkout's cases and graders: `pnpm mcp-tool-use:regrade
  * <results.jsonl>... [--cases <file>]` prints pass counts per case, old → new. Rows with an error
