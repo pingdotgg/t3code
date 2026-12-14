@@ -124,6 +124,58 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
     }),
   );
 
+  // Workspace packages are bundled into the server, but their external imports are staged only from apps/server.
+  it.effect("stages every external package a bundled workspace package depends on", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const repoRoot = path.resolve(path.dirname(NodeURL.fileURLToPath(import.meta.url)), "../..");
+      const WorkspaceManifest = Schema.Struct({
+        name: Schema.optional(Schema.String),
+        dependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+        devDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+      });
+      const decodeWorkspace = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceManifest));
+      const readWorkspace = (relative: string) =>
+        fileSystem
+          .readFileString(path.join(repoRoot, relative, "package.json"))
+          .pipe(Effect.flatMap(decodeWorkspace));
+
+      const workspaces = new Map<string, typeof WorkspaceManifest.Type>();
+      for (const group of ["apps", "packages"]) {
+        for (const entry of yield* fileSystem.readDirectory(path.join(repoRoot, group))) {
+          const manifest = yield* readWorkspace(`${group}/${entry}`).pipe(
+            Effect.orElseSucceed(() => undefined),
+          );
+          if (manifest?.name) workspaces.set(manifest.name, manifest);
+        }
+      }
+
+      const server = yield* readWorkspace("apps/server");
+      const staged = new Set(Object.keys(server.dependencies ?? {}));
+      const visited = new Set<string>();
+      const queue = Object.keys({ ...server.dependencies, ...server.devDependencies });
+      const missing = new Set<string>();
+      for (const name of queue) {
+        const manifest = workspaces.get(name);
+        if (!manifest || visited.has(name)) continue;
+        visited.add(name);
+        for (const dependency of Object.keys(manifest.dependencies ?? {})) {
+          if (workspaces.has(dependency)) queue.push(dependency);
+          else if (isRuntimeExternal(dependency) && !staged.has(dependency)) {
+            missing.add(`${name} -> ${dependency}`);
+          }
+        }
+      }
+
+      assert.deepStrictEqual(
+        [...missing].sort(),
+        [],
+        `these external packages are imported by bundled workspace code but never staged; add them to apps/server dependencies: ${[...missing].join(", ")}`,
+      );
+    }),
+  );
+
   // The stage installs only externals the server lists, so a required peer must be reachable from them.
   it.effect("stages a provider for every required peer of a staged external", () =>
     Effect.gen(function* () {

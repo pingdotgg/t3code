@@ -30,16 +30,13 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   // The managed Chrome host. It reads its own files by resolving
   // playwright-core/package.json, as the desktop main process does.
   "playwright-core",
-  // The computer use MCP client; it imports zod, which stays on disk.
-  "@modelcontextprotocol/sdk",
   "bufferutil",
   "utf-8-validate",
 ] as const;
 
 // Match Cursor dependency boundaries so zod does not externalize zod-to-json-schema.
-// Externalizing one is global: bundled code that imports it (the MCP SDK behind
-// computer use imports zod) resolves it from apps/server, so the server declares
-// such a package itself.
+// Externalizing one is global: bundled code that imports it resolves it from
+// apps/server, so the server declares such a package itself.
 const CURSOR_RUNTIME_DEPENDENCIES = [
   "@bufbuild/protobuf",
   "@connectrpc/connect",

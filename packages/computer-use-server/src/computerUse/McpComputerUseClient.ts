@@ -1,24 +1,11 @@
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off
 import type { ComputerUseSettings } from "@t3tools/computer-use-contracts/settings";
-import * as NodeModule from "node:module";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeReadline from "node:readline";
 import { assertCoordinateClickSupported } from "./ComputerUseBackendArgs.ts";
 
-// The SDK imports zod, which the server leaves on disk; createRequire also resolves it from a
-// Node SEA executable, where a bundled ESM import of it cannot.
-const requireMcp = NodeModule.createRequire(import.meta.url);
-const loadMcp = () => ({
-  Client: (
-    requireMcp(
-      "@modelcontextprotocol/sdk/client/index.js",
-    ) as typeof import("@modelcontextprotocol/sdk/client/index.js")
-  ).Client,
-  StdioClientTransport: (
-    requireMcp(
-      "@modelcontextprotocol/sdk/client/stdio.js",
-    ) as typeof import("@modelcontextprotocol/sdk/client/stdio.js")
-  ).StdioClientTransport,
-});
+const MCP_PROTOCOL_VERSION = "2025-06-18";
+const REQUEST_TIMEOUT_MS = 60_000;
 
 interface McpTool {
   readonly name: string;
@@ -47,10 +34,119 @@ export type ComputerUseDoctorRunner = (
   settings: ComputerUseSettings,
 ) => Promise<ComputerUseDoctorCommandResult>;
 
+interface PendingRequest {
+  readonly resolve: (result: unknown) => void;
+  readonly reject: (error: Error) => void;
+  readonly timer: ReturnType<typeof setTimeout>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * The sidecar's MCP session over stdio: newline-delimited JSON-RPC with only
+ * initialize, tools/list and tools/call. Hand-rolled because the SDK would
+ * have to ship on disk, with its HTTP server stack, beside the bundled server.
+ */
+class StdioMcpSession {
+  private readonly child: NodeChildProcess.ChildProcess;
+  private readonly onClose: () => void;
+  private readonly pending = new Map<number, PendingRequest>();
+  private nextId = 1;
+  private closed = false;
+
+  constructor(settings: ComputerUseSettings, onClose: () => void) {
+    this.onClose = onClose;
+    this.child = NodeChildProcess.spawn(settings.binaryPath, [...settings.mcpArgs], {
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    NodeReadline.createInterface({ input: this.child.stdout! }).on("line", (line) =>
+      this.receive(line),
+    );
+    this.child.stdin!.on("error", () => this.close(new Error("Computer-use sidecar closed.")));
+    this.child.on("error", (error) => this.close(error));
+    this.child.on("exit", (code, signal) =>
+      this.close(new Error(`Computer-use sidecar exited (${signal ?? code}).`)),
+    );
+  }
+
+  async initialize(): Promise<void> {
+    await this.request("initialize", {
+      protocolVersion: MCP_PROTOCOL_VERSION,
+      capabilities: {},
+      clientInfo: { name: "cue-computer-use", version: "0.0.0" },
+    });
+    this.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+  }
+
+  request(method: string, params: Record<string, unknown>): Promise<unknown> {
+    if (this.closed) return Promise.reject(new Error("Computer-use sidecar is not running."));
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`Computer-use sidecar did not answer ${method} in time.`));
+      }, REQUEST_TIMEOUT_MS);
+      this.pending.set(id, { resolve, reject, timer });
+      this.send({ jsonrpc: "2.0", id, method, params });
+    });
+  }
+
+  close(error: Error = new Error("Computer-use sidecar stopped.")): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const request of this.pending.values()) {
+      clearTimeout(request.timer);
+      request.reject(error);
+    }
+    this.pending.clear();
+    this.child.kill();
+    this.onClose();
+  }
+
+  private send(message: Record<string, unknown>): void {
+    this.child.stdin!.write(`${JSON.stringify(message)}\n`);
+  }
+
+  private receive(line: string): void {
+    let message: unknown;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (!isRecord(message)) return;
+    // Server-to-client requests (ping, roots/list, ...): answer so the server never waits.
+    if (typeof message.method === "string") {
+      if (message.id !== undefined) {
+        this.send(
+          message.method === "ping"
+            ? { jsonrpc: "2.0", id: message.id, result: {} }
+            : {
+                jsonrpc: "2.0",
+                id: message.id,
+                error: { code: -32601, message: "Method not found" },
+              },
+        );
+      }
+      return;
+    }
+    const request = typeof message.id === "number" ? this.pending.get(message.id) : undefined;
+    if (!request || typeof message.id !== "number") return;
+    this.pending.delete(message.id);
+    clearTimeout(request.timer);
+    if (isRecord(message.error)) {
+      request.reject(new Error(String(message.error.message ?? "Computer-use sidecar error.")));
+    } else {
+      request.resolve(message.result);
+    }
+  }
+}
+
 export class McpComputerUseClient {
   private readonly doctorRunner: ComputerUseDoctorRunner;
-  private client: Client | null = null;
-  private transport: StdioClientTransport | null = null;
+  private session: StdioMcpSession | null = null;
   private starting: Promise<void> | null = null;
   private cachedTools: ReadonlyArray<McpTool> | null = null;
   private lastCommandKey = "";
@@ -67,7 +163,7 @@ export class McpComputerUseClient {
 
   async start(settings: ComputerUseSettings): Promise<void> {
     const commandKey = JSON.stringify([settings.binaryPath, settings.mcpArgs]);
-    if (this.client && this.lastCommandKey === commandKey) {
+    if (this.session && this.lastCommandKey === commandKey) {
       return;
     }
     if (this.starting) {
@@ -76,29 +172,22 @@ export class McpComputerUseClient {
 
     this.starting = (async () => {
       await this.stop();
-      const { Client, StdioClientTransport } = loadMcp();
-      const client = new Client({
-        name: "cue-computer-use",
-        version: "0.0.0",
-      });
-      const transport = new StdioClientTransport({
-        command: settings.binaryPath,
-        args: [...settings.mcpArgs],
-      });
-      await client.connect(transport);
       // If the sidecar exits or crashes, forget it so the next call starts a
-      // fresh one instead of failing on the dead connection until a manual
-      // restart. The failed call itself is not retried: it may already have
+      // fresh one. The failed call itself is not retried: it may already have
       // clicked or typed.
-      client.onclose = () => {
-        if (this.client !== client) return;
-        this.client = null;
-        this.transport = null;
+      const session: StdioMcpSession = new StdioMcpSession(settings, () => {
+        if (this.session !== session) return;
+        this.session = null;
         this.cachedTools = null;
         this.lastCommandKey = "";
-      };
-      this.client = client;
-      this.transport = transport;
+      });
+      try {
+        await session.initialize();
+      } catch (error) {
+        session.close();
+        throw error;
+      }
+      this.session = session;
       this.cachedTools = null;
       this.lastCommandKey = commandKey;
     })().finally(() => {
@@ -109,15 +198,11 @@ export class McpComputerUseClient {
   }
 
   async stop(): Promise<void> {
-    const client = this.client;
-    const transport = this.transport;
-    this.client = null;
-    this.transport = null;
+    const session = this.session;
+    this.session = null;
     this.cachedTools = null;
     this.lastCommandKey = "";
-
-    await maybeClose(client);
-    await maybeClose(transport);
+    session?.close();
   }
 
   async restart(settings: ComputerUseSettings): Promise<void> {
@@ -131,8 +216,11 @@ export class McpComputerUseClient {
       return this.cachedTools;
     }
 
-    const response = await this.requireClient().listTools();
-    const tools = Array.isArray(response.tools) ? (response.tools as ReadonlyArray<McpTool>) : [];
+    const response = await this.requireSession().request("tools/list", {});
+    const tools =
+      isRecord(response) && Array.isArray(response.tools)
+        ? (response.tools as ReadonlyArray<McpTool>)
+        : [];
     this.cachedTools = tools;
     return tools;
   }
@@ -150,29 +238,21 @@ export class McpComputerUseClient {
         input.args.click_method,
       );
     }
-    return (await this.requireClient().callTool({
+    const result = await this.requireSession().request("tools/call", {
       name: input.backendName,
       arguments: input.args,
-    })) as McpToolCallResult;
+    });
+    return isRecord(result) ? result : {};
   }
 
   async doctor(settings: ComputerUseSettings): Promise<ComputerUseDoctorCommandResult> {
     return this.doctorRunner(settings);
   }
 
-  private requireClient(): Client {
-    if (!this.client) {
+  private requireSession(): StdioMcpSession {
+    if (!this.session) {
       throw new Error("Computer-use MCP client is not running.");
     }
-    return this.client;
+    return this.session;
   }
-}
-
-async function maybeClose(target: unknown): Promise<void> {
-  const close =
-    target && typeof target === "object" && "close" in target ? target.close : undefined;
-  if (typeof close !== "function") {
-    return;
-  }
-  await Promise.resolve(close.call(target)).catch(() => undefined);
 }
