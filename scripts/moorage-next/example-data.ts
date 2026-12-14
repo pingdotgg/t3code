@@ -254,6 +254,15 @@ const fill = Effect.fn("moorage.exampleData")(function* (home: string) {
       );
     yield* git(folder, "init", "--quiet", "--initial-branch=main");
     yield* git(folder, "remote", "add", "origin", project.repository);
+    // One of these is the real repository: an example must never reach it.
+    yield* git(
+      folder,
+      "remote",
+      "set-url",
+      "--push",
+      "origin",
+      "file:///examples-are-never-pushed",
+    );
     yield* git(folder, "add", "--all");
     yield* git(folder, "commit", "--quiet", "--message", "Start");
     write(folder, project.changed);
