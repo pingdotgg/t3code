@@ -244,6 +244,7 @@ export const packItemsStep = Effect.fn("HistoryItems.pack")(function* (
   cutoff: string,
   cursor: string | null,
   saveProgress: (next: string | null) => Effect.Effect<void, SqlError.SqlError>,
+  mode: "offline" | "background" = "offline",
 ) {
   const previous = cursor === null ? null : yield* decodeCursor(cursor);
   const after = previous?.after;
@@ -263,7 +264,8 @@ export const packItemsStep = Effect.fn("HistoryItems.pack")(function* (
 
   // Charge all text bytes plus the maximum framing before fetching a payload.
   // A page of ineligible or oversized rows must still advance the cursor.
-  const pageSize = Math.min(128, MAX_HISTORY_BLOCK_ROWS);
+  // Each retirement updates the ordinary indexes and both count triggers under the writer lock.
+  const pageSize = Math.min(mode === "background" ? 16 : 128, MAX_HISTORY_BLOCK_ROWS);
   const size = sql`74 + octet_length(turn_item_id) + octet_length(thread_id) + octet_length(run_id)
         + coalesce(octet_length(node_id),0) + coalesce(octet_length(provider_thread_id),0)
         + coalesce(octet_length(provider_turn_id),0) + coalesce(octet_length(parent_item_id),0)

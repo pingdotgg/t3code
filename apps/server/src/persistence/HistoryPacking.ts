@@ -63,7 +63,13 @@ export const packHistory = Effect.fn("HistoryPacking.pack")(function* <E, R>(
                 ON CONFLICT (family) DO UPDATE SET cursor = excluded.cursor
               `.pipe(Effect.asVoid);
       };
-      const result = yield* packers[family](sql, cutoff, cursor, saveProgress);
+      const result = yield* packers[family](
+        sql,
+        cutoff,
+        cursor,
+        saveProgress,
+        betweenBlocks ? "background" : "offline",
+      );
       if (result.done) {
         pending.delete(family);
       } else if (result.packedRows === 0 && (cursors.get(family) ?? null) === cursor) {
