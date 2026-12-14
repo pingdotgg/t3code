@@ -743,12 +743,15 @@
         <div id="boot-shell-card" aria-label="T3 Code splash screen">
           <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="T3 Code" />
           <div id="boot-shell-progress" hidden>
-            <p id="boot-shell-progress-title" role="status">Finishing update</p>
+            <p id="boot-shell-progress-title">Finishing update</p>
             <div id="boot-shell-progress-track" aria-hidden="true">
               <div id="boot-shell-progress-step"></div>
               <div id="boot-shell-progress-done"></div>
             </div>
-            <p id="boot-shell-progress-meta"></p>
+            <p id="boot-shell-progress-meta">
+              <span id="boot-shell-progress-count" role="status"></span
+              ><span id="boot-shell-progress-elapsed" aria-hidden="true"></span>
+            </p>
             <p id="boot-shell-progress-hint" hidden>
               This step can take a while with a lot of chat history. T3 Code opens when it's done.
             </p>
@@ -761,7 +764,13 @@
       const readMigrationProgress = window.desktopBridge?.getDatabaseMigrationProgress;
       if (readMigrationProgress && migrationPanel) {
         const byId = (id) => document.getElementById(`boot-shell-progress-${id}`);
-        const [done, step, meta, hint] = ["done", "step", "meta", "hint"].map(byId);
+        const [done, step, count, elapsedLabel, hint] = [
+          "done",
+          "step",
+          "count",
+          "elapsed",
+          "hint",
+        ].map(byId);
         // The step clock shows a long migration is still working, not stuck.
         let stepKey = "";
         let stepStartedAt = 0;
@@ -780,9 +789,10 @@
           const elapsed = Date.now() - stepStartedAt;
           done.style.width = `${((progress.current - 1) / progress.total) * 100}%`;
           step.style.width = `${(progress.current / progress.total) * 100}%`;
-          meta.textContent =
-            `Step ${progress.current} of ${progress.total}` +
-            (elapsed >= 3000 ? ` · ${formatElapsed(elapsed)}` : "");
+          // Only the step count is live; announcing the clock would interrupt every second.
+          const countText = `Step ${progress.current} of ${progress.total}`;
+          if (count.textContent !== countText) count.textContent = countText;
+          elapsedLabel.textContent = elapsed >= 3000 ? ` · ${formatElapsed(elapsed)}` : "";
           hint.hidden = !progress.long && elapsed < 15000;
         };
         const updateMigrationProgress = async () => {
