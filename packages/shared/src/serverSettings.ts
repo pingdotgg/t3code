@@ -5,7 +5,11 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   type ModelCapabilities,
 } from "@t3tools/contracts/model";
-import type { AutoCapabilityTier, ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  AutoCapabilityTier,
+  type AutoRoutingConstraints,
+  type ModelSelection,
+} from "@t3tools/contracts/modelSelection";
 import {
   isProviderAvailable,
   isProviderTextGenerationCapable,
@@ -303,8 +307,8 @@ type AutoProfileModel = Pick<ServerProviderModel, "slug"> & {
 
 const QUOTA_AUTO_TIERS: ReadonlyArray<readonly [AutoCapabilityTier, RegExp]> = [
   ["frontier", /^(?:gpt-.*astra|gemini-.*neon)\b/i],
-  ["fast", /^(?:claude-.*(?:haiku|sonnet)|gpt-.*(?:luna|sol|mini)|gemini-.*(?:flash|hydrogen))\b/i],
-  ["standard", /^(?:gpt-.*terra|gemini-.*carbon)\b/i],
+  ["fast", /^(?:claude-.*haiku|gpt-.*(?:luna|sol|mini)|gemini-.*(?:flash|hydrogen))\b/i],
+  ["standard", /^(?:claude-.*sonnet|gpt-.*terra|gemini-.*carbon)\b/i],
   ["deep", /^(?:gpt-.*codex|gemini-.*(?:argon|pro))\b/i],
 ];
 
@@ -314,6 +318,26 @@ export function quotaAwareAutoModelTier(model: AutoProfileModel): AutoCapability
   const family = (antigravityModelFamily(slug) ?? slug).replace(/^openai\./i, "");
   if (CLAUDE_OPUS_FAMILY.test(family)) return "frontier";
   return QUOTA_AUTO_TIERS.find(([, pattern]) => pattern.test(family))?.[0] ?? null;
+}
+
+/**
+ * How far `model` is from the tier Auto was asked for: 0 at that tier or when none was asked for,
+ * then nearest first, the higher of two equally near, and a model without a tier last. Null when
+ * the model misses the floor.
+ */
+export function quotaAwareAutoTierDistance(
+  model: AutoProfileModel,
+  constraints: Pick<AutoRoutingConstraints, "capabilityTier" | "minTier"> | undefined,
+): number | null {
+  const tiers = AutoCapabilityTier.literals;
+  const { capabilityTier, minTier } = constraints ?? {};
+  const tier = quotaAwareAutoModelTier(model);
+  const rank = tier === null ? -1 : tiers.indexOf(tier);
+  if (minTier !== undefined && rank < tiers.indexOf(minTier)) return null;
+  if (capabilityTier === undefined) return 0;
+  if (tier === null) return 2 * tiers.length;
+  const above = rank - tiers.indexOf(capabilityTier);
+  return 2 * Math.abs(above) - Number(above > 0);
 }
 
 interface AutoProfileAccount {

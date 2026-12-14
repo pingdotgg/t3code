@@ -383,6 +383,42 @@ describe("limitFailoverCommand", () => {
     assert.isTrue(sameProviderPlan?.modelSelection?.quotaAwareAuto);
   });
 
+  it.each([
+    [undefined, "claude-opus-5-5"],
+    [{ capabilityTier: "standard" }, "claude-sonnet-5-5"],
+    [{ capabilityTier: "standard", minTier: "deep" }, "claude-opus-5-5"],
+  ] as const)("moves a limited Auto thread that asked for %o to %s", (routingConstraints, slug) => {
+    const codexId = ProviderInstanceId.make("codex");
+    const move = failover({
+      providers: [
+        provider("codex", {
+          driver: ProviderDriverKind.make("codex"),
+          models: [model("gpt-6.3-astra", "GPT-6.3 Astra")],
+        }),
+        provider("claudeAgent", {
+          models: [
+            model("claude-opus-5-5", "Claude Opus 5.5"),
+            model("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+          ],
+          usageLimits: {
+            checkedAt: "2026-10-29T11:59:00.000Z",
+            windows: [
+              { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 20, resetsAt: resetAt },
+            ],
+          },
+        }),
+      ],
+      thread: {
+        ...thread,
+        providerInstanceId: codexId,
+        latestRunProviderInstanceId: codexId,
+        modelSelection: { instanceId: codexId, model: "gpt-6.3-astra", quotaAwareAuto: true },
+        ...(routingConstraints && { routingConstraints }),
+      },
+    });
+    assert.equal(move?.modelSelection?.model, slug);
+  });
+
   it("restarts a held turn on the first account that can still run", () => {
     const command = failover({ thread: heldThread });
     assert.deepEqual(command?.dispatchMode, { type: "restart_active", targetRunId: runId });

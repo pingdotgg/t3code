@@ -4062,6 +4062,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (originalRun.autoRoute !== undefined || followsCurrentConversation(storedMessage)),
               runtimeMode: projection.thread.runtimeMode,
               sameDriverOnly: projection.thread.reviewAssignment !== undefined,
+              runId: originalRun.id,
             },
           });
           // RepoCapWakeQueue owns its own retry and its slot. Ordinary queues have no such wake.

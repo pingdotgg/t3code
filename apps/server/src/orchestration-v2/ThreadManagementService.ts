@@ -1441,6 +1441,8 @@ const make = Effect.gen(function* () {
             // (such as Claude `effort`) as cross-provider requirements, unless the caller asked
             // for a different selection explicitly.
             const { requiredOptions: _priorOptions, ...baseDestination } = destination;
+            // A later turn of the same work names no constraints of its own.
+            const routingConstraints = input.routingConstraints ?? checked.routingConstraints;
             const rerouteOptions =
               command.requestedModelSelection !== undefined
                 ? command.requestedModelSelection.options
@@ -1451,6 +1453,7 @@ const make = Effect.gen(function* () {
             const rerouted = yield* quotaRouting
               .select({
                 ...baseDestination,
+                ...(routingConstraints === undefined ? {} : { routingConstraints }),
                 ...(rerouteOptions === undefined ? {} : { requiredOptions: rerouteOptions }),
               })
               .pipe(
@@ -1468,7 +1471,7 @@ const make = Effect.gen(function* () {
                 modelSelection: autoRoute.selection,
                 requestedModelSelection: autoRequest,
                 ...(excludesQuotaVendor(
-                  input.routingConstraints,
+                  routingConstraints,
                   autoRoute.driver,
                   autoRoute.selection.model,
                 )

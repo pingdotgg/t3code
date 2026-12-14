@@ -427,6 +427,7 @@ export function limitFailoverDecision(input: FailoverInput, switching = true) {
               ...(scheduledFallbacks === undefined
                 ? {}
                 : { fallbackModelSelections: scheduledFallbacks }),
+              routingConstraints: input.thread.routingConstraints,
             },
             sameProvider,
           )
@@ -994,6 +995,7 @@ const makeSweep = Effect.gen(function* () {
             projectId: thread.projectId,
             selection: thread.modelSelection,
             ...(thread.runtimeMode === undefined ? {} : { runtimeMode: thread.runtimeMode }),
+            routingConstraints: thread.routingConstraints,
           });
           if (nextAutoRoom !== null && nextAutoRoom > nowMs) {
             targetRoomAt = Math.min(targetRoomAt, nextAutoRoom);

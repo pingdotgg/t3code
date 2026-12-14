@@ -269,7 +269,7 @@ export function chooseAutoQuotaRoute(
   candidates: readonly AutoQuotaCandidate[],
   time: AutoQuotaPolicyTime,
   reviewOfDriver?: AutoQuotaEntitlement["driver"],
-  prefersTier?: (candidate: AutoQuotaCandidate) => boolean,
+  tierDistance?: (candidate: AutoQuotaCandidate) => number,
 ) {
   if (candidates.length === 0) return null;
   let routes = [...candidates];
@@ -313,8 +313,8 @@ export function chooseAutoQuotaRoute(
       "available_capacity",
     );
   }
-  if (prefersTier) {
-    routes = minimum(routes, (r) => Number(!prefersTier(r)));
+  if (tierDistance) {
+    routes = minimum(routes, tierDistance);
   }
   if (!workflowFailure) {
     for (const route of routes) expiry.set(route, usefulAutoQuotaReset(route, time));

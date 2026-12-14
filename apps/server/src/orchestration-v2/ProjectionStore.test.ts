@@ -22,7 +22,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { AutoRoutingConstraints, ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   AUTH_REFRESH_FAILED_FAILURE_CODE,
   isListedThreadLineage,
@@ -34,6 +34,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
   type OrchestrationV2RunStatus,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ThreadHistoryPage,
@@ -12468,6 +12469,91 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         maxAgeMs: 60_000,
       })).find((row) => row.id === threadId);
       assert.equal(candidate?.authRefreshFailovers, 2);
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId}`;
+    }),
+  );
+
+  it.effect("a limited Auto chat keeps the tier its own run, else its first run, asked for", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const suffix = "limit-routing-constraints";
+      const threadId = yield* addRolledBackRecoveryCandidate(suffix);
+      yield* applyFailedRunChain(threadId, [
+        {
+          key: "later-turn",
+          providerInstanceId,
+          failure: {
+            class: "usage_limit",
+            message: "Plan limit reached.",
+            code: "usage_limit_reached",
+            retryable: true,
+            resetAt: "2099-01-01T00:00:00.000Z",
+          },
+        },
+      ]);
+      const { thread, runs } = yield* store.getThreadProjection(threadId);
+      const [first, later] = [runs[0]!, runs[1]!];
+      const routeRun = (
+        run: OrchestrationV2Run,
+        routingConstraints: AutoRoutingConstraints | undefined,
+      ) =>
+        store.apply({
+          id: EventId.make(`event:${suffix}:${run.id}:${routingConstraints?.capabilityTier}`),
+          type: "run.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...run,
+            autoRoute: {
+              version: 1,
+              selection: modelSelection,
+              driver,
+              entitlement: "codex-plan",
+              decidedAt: DateTime.formatIso(now),
+              workClass: "scheduled",
+              reason: "upcoming_reset",
+              alternative: null,
+              observedAt: DateTime.formatIso(now),
+              resetsAt: null,
+              inventory: "measured",
+              ...(routingConstraints && { routingConstraints }),
+            },
+          },
+        });
+      const limited = store
+        .getLimitRecoveryCandidates({
+          now: DateTime.add(now, { seconds: 10 }),
+          autoResume: true,
+          snooze: false,
+        })
+        .pipe(
+          Effect.map((rows) => rows.find((row) => row.id === threadId)),
+          Effect.tap((row) => Effect.sync(() => assert.equal(row?.latestRunId, later.id))),
+        );
+      const asked = { capabilityTier: "standard", minTier: "fast" } as const;
+
+      yield* routeRun(first, undefined);
+      assert.isUndefined(yield* store.getAutoRoutingConstraints(threadId, later.id));
+      yield* routeRun(first, asked);
+      yield* routeRun(later, undefined);
+      assert.deepEqual(yield* store.getAutoRoutingConstraints(threadId, later.id), asked);
+      assert.deepEqual(yield* store.getAutoRoutingConstraints(threadId), asked);
+
+      assert.isUndefined((yield* limited)?.routingConstraints);
+      yield* store.apply({
+        id: EventId.make(`event:${suffix}:auto`),
+        type: "thread.metadata-updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...thread, modelSelection: { ...thread.modelSelection, quotaAwareAuto: true } },
+      });
+      assert.deepEqual((yield* limited)?.routingConstraints, asked);
+
+      yield* routeRun(later, { capabilityTier: "deep" });
+      assert.deepEqual((yield* limited)?.routingConstraints, { capabilityTier: "deep" });
+      assert.deepEqual(yield* store.getAutoRoutingConstraints(threadId), asked);
       yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId}`;
     }),
   );

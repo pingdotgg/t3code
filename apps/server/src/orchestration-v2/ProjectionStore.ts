@@ -26,7 +26,7 @@ import {
   pendingGuestMessageCount,
   type ThreadGuestShare,
 } from "@t3tools/contracts/guestShare";
-import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { AutoRoutingConstraints, ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   applyOrchestrationV2ThreadVisit,
   AUTH_REFRESH_FAILED_FAILURE_CODE,
@@ -323,6 +323,8 @@ export type ProjectionLimitRecoveryCandidate = Pick<
    * (omitted once any run in the scheduled occurrence's continuation chain has done work).
    */
   readonly scheduledTaskFallbackModelSelections?: ReadonlyArray<ModelSelection>;
+  /** What the limited Auto run's task asked Auto for (`getAutoRoutingConstraints`). */
+  readonly routingConstraints?: AutoRoutingConstraints;
   /**
    * Set when the provider holds the running attempt until the usage limit resets, instead of
    * stopping it. The thread then reads as running.
@@ -1015,6 +1017,14 @@ export interface ProjectionStoreV2Shape {
     /** Check only this thread's failed turn before starting its next queued message. */
     readonly failedThreadId?: ThreadId;
   }) => Effect.Effect<ReadonlyArray<ProjectionLimitRecoveryCandidate>, ProjectionStoreV2Error>;
+  /**
+   * What the task behind an Auto thread asked Auto for: the constraints `runId` was routed with,
+   * else those of the thread's first run, since later turns of the same work record none.
+   */
+  readonly getAutoRoutingConstraints: (
+    threadId: ThreadId,
+    runId?: RunId,
+  ) => Effect.Effect<AutoRoutingConstraints | undefined, ProjectionStoreV2Error>;
   /** Threads whose latest run failed on a rejected login within `maxAgeMs`. */
   readonly getSignedOutCandidates: (options: {
     readonly now: DateTime.Utc;
@@ -2285,6 +2295,10 @@ const decodeContextTransferPayload = Schema.decodeUnknownEffect(
 );
 const decodeFallbackModelSelectionsOption = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(ModelSelection)),
+);
+
+const decodeAutoRoutingConstraints = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(AutoRoutingConstraints),
 );
 
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
@@ -6257,6 +6271,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const loadZeroWorkScheduledFallbacks = (threadId: ThreadId, runId: RunId) =>
       loadOriginScheduledTask(threadId, runId).pipe(Effect.map((origin) => origin.fallbacks));
 
+    const getAutoRoutingConstraints = Effect.fn("ProjectionStore.getAutoRoutingConstraints")(
+      function* (threadId: ThreadId, runId?: RunId) {
+        const [row] = yield* sql<{ readonly routing_constraints_json: string }>`
+          SELECT json_extract(payload_json, '$.autoRoute.routingConstraints')
+            AS routing_constraints_json
+          FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${threadId}
+            AND (ordinal = 1 OR run_id = ${runId ?? null})
+            AND routing_constraints_json IS NOT NULL
+          ORDER BY ordinal DESC
+          LIMIT 1
+        `;
+        return row && (yield* decodeAutoRoutingConstraints(row.routing_constraints_json));
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const stopRequestedColumn = sql`EXISTS (
@@ -6488,6 +6519,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           limitRecovery: thread.limitRecovery ?? null,
           snoozedUntil: thread.snoozedUntil ?? null,
         });
+        const autoConstraints = (thread: OrchestrationV2AppThread, runId: string) =>
+          thread.modelSelection.quotaAwareAuto || thread.autoRouteOwnerRunId
+            ? getAutoRoutingConstraints(thread.id, RunId.make(runId)).pipe(
+                Effect.map((routingConstraints) => routingConstraints && { routingConstraints }),
+              )
+            : Effect.undefined;
         for (const row of rows) {
           const thread = yield* decodeThreadPayload(row.payload_json);
           const item = yield* decodeTurnItemPayload(row.failure_payload_json);
@@ -6502,6 +6539,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               : undefined;
           candidates.push({
             ...threadFields(thread, row),
+            ...(yield* autoConstraints(thread, row.run_id)),
             ...(scheduledTaskFallbackModelSelections === undefined
               ? {}
               : { scheduledTaskFallbackModelSelections }),
@@ -6565,6 +6603,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               : undefined;
           candidates.push({
             ...threadFields(thread, row),
+            ...(yield* autoConstraints(thread, row.run_id)),
             ...(scheduledTaskFallbackModelSelections === undefined
               ? {}
               : { scheduledTaskFallbackModelSelections }),
@@ -13753,6 +13792,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getProviderControlContext: readOnReader(getProviderControlContext),
       getScheduledTaskRecoveryState: readOnReader(getScheduledTaskRecoveryState),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
+      getAutoRoutingConstraints: readOnReader(getAutoRoutingConstraints),
       getSignedOutCandidates: readOnReader(getSignedOutCandidates),
       getUsageLimitedProviderInstances: readOnReader(getUsageLimitedProviderInstances),
       liftUsageLimitHolds,

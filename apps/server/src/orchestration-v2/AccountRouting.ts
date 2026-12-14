@@ -1,6 +1,10 @@
-import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_MODEL_BY_PROVIDER, type ServerProviderFunding } from "@t3tools/contracts/model";
-import type { AutoRouteExclusion, ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  AutoRouteExclusion,
+  AutoRoutingConstraints,
+  ModelSelection,
+} from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { isProviderAvailable } from "@t3tools/contracts/provider";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -53,6 +57,7 @@ import {
   orderProviderInstancesForFailover,
   quotaAwareAutoProfiles,
   quotaAwareAutoModelTier,
+  quotaAwareAutoTierDistance,
   resolveFallbackProviderDriver,
   resolveQuotaAwareAutoProfiles,
   supportsAccountFailover,
@@ -985,34 +990,48 @@ export function nextAccountRoomAt(
 
 /**
  * The models a cross-provider failover tries on `driver`: its built-in Auto profiles ranked across
- * its accounts in the saved order, else the provider's default model.
+ * its accounts in the saved order, else the provider's default model. A task that asked for a tier
+ * or a floor also tries the catalog's other models, nearest tier first and none below the floor.
  */
 function driverFailoverModels(
   settings: AccountRoutingContext["settings"],
   providers: ReadonlyArray<ServerProvider>,
   driver: ProviderDriverKind,
-): ReadonlyArray<Pick<ModelSelection, "model" | "options">> {
+  constraints: AutoRoutingConstraints | undefined,
+): ReadonlyArray<Pick<ModelSelection, "model" | "options"> & { readonly tierDistance: number }> {
+  const tiered = constraints?.capabilityTier !== undefined || constraints?.minTier !== undefined;
   const profileLists = orderProviderInstancesForFailover(
     settings.providerInstanceFailoverOrder,
     providers.filter((provider) => provider.driver === driver),
-  ).map((account) => quotaAwareAutoProfiles(account));
-  const maxRank = Math.max(0, ...profileLists.map((profiles) => profiles.length));
-  const candidates: Array<Pick<ModelSelection, "model" | "options">> = [];
+  ).map((account) => ({
+    account,
+    profiles: tiered
+      ? resolveQuotaAwareAutoProfiles(account, () => true, [], true).map((choice) => () => choice)
+      : quotaAwareAutoProfiles(account),
+  }));
+  const maxRank = Math.max(0, ...profileLists.map(({ profiles }) => profiles.length));
+  const candidates: Array<ReturnType<typeof driverFailoverModels>[number]> = [];
   const seen = new Set<string>();
   for (let rank = 0; rank < maxRank; rank += 1) {
-    for (const profiles of profileLists) {
+    for (const { account, profiles } of profileLists) {
       const choice = profiles[rank]?.() ?? null;
       if (choice === null || seen.has(choice.model)) continue;
       seen.add(choice.model);
+      const model = account.models.find((entry) => entry.slug === choice.model);
+      const tierDistance = quotaAwareAutoTierDistance(model ?? { slug: choice.model }, constraints);
+      if (tierDistance === null) continue;
       candidates.push({
         model: choice.model,
         ...(choice.options?.length ? { options: choice.options } : {}),
+        tierDistance,
       });
     }
   }
-  if (candidates.length > 0) return candidates;
+  if (candidates.length > 0) return candidates.sort((a, b) => a.tierDistance - b.tierDistance);
   const fallback = DEFAULT_MODEL_BY_PROVIDER[driver];
-  return fallback === undefined ? [] : [{ model: fallback }];
+  if (fallback === undefined) return [];
+  const tierDistance = quotaAwareAutoTierDistance({ slug: fallback }, constraints);
+  return tierDistance === null ? [] : [{ model: fallback, tierDistance }];
 }
 
 export interface AccountRouteInput extends AccountRoutingContext, McpSignIns {
@@ -1137,9 +1156,12 @@ interface LaunchInput {
     readonly runtimeMode: RuntimeMode;
     readonly sameDriverOnly: boolean;
     readonly auto: boolean;
+    readonly runId: RunId;
   };
   readonly selection: ModelSelection;
   readonly projectId: ProjectId;
+  /** What the task asked Auto for; a move to another model keeps it. */
+  readonly routingConstraints?: AutoRoutingConstraints | undefined;
   readonly scheduled?: boolean | undefined;
   readonly background?: boolean | undefined;
   readonly fallbackModelSelections?: ReadonlyArray<ModelSelection>;
@@ -1330,7 +1352,7 @@ function crossProviderSearches(
   const searches = (input.fallbackModelSelections ?? []).flatMap((selection) => {
     const named = eligible.find((provider) => provider.instanceId === selection.instanceId);
     if (named !== undefined) {
-      return [{ selection, driver: named.driver, preferNamed: true }];
+      return [{ selection, driver: named.driver, preferNamed: true, tierDistance: 0 }];
     }
     const driver = resolveFallbackProviderDriver({
       instanceId: selection.instanceId,
@@ -1349,25 +1371,33 @@ function crossProviderSearches(
             selection: { ...selection, instanceId: fallbackAccount.instanceId },
             driver,
             preferNamed: false,
+            tierDistance: 0,
           },
         ];
   });
   const drivers = new Set<ProviderDriverKind>();
+  const autoSearches: typeof searches = [];
   for (const provider of orderProviderInstancesForFailover(
     input.settings.providerInstanceFailoverOrder,
     eligible,
   )) {
     if (!providerKnowsModelRoom(provider, input) || drivers.has(provider.driver)) continue;
     drivers.add(provider.driver);
-    for (const model of driverFailoverModels(input.settings, eligible, provider.driver)) {
-      searches.push({
+    for (const { tierDistance, ...model } of driverFailoverModels(
+      input.settings,
+      eligible,
+      provider.driver,
+      input.routingConstraints,
+    )) {
+      autoSearches.push({
         selection: { instanceId: provider.instanceId, ...model },
         driver: provider.driver,
         preferNamed: false,
+        tierDistance,
       });
     }
   }
-  return searches;
+  return [...searches, ...autoSearches.sort((a, b) => a.tierDistance - b.tierDistance)];
 }
 
 /**
@@ -1384,12 +1414,13 @@ function crossProviderRoutes(
   readonly selection: ModelSelection;
   readonly driver: ProviderDriverKind;
   readonly onCredits: boolean;
+  readonly tierDistance: number;
 }> {
   const searches = alternateLaunches(input, primaryDriver, options).map(
-    ({ selection, driver, preferNamed }) => ({
+    ({ selection, driver, ...search }) => ({
+      ...search,
       selection,
       driver,
-      preferNamed,
       accounts: accountsWithRoom({
         ...input,
         background: true,
@@ -1400,7 +1431,7 @@ function crossProviderRoutes(
     }),
   );
   return [false, true].flatMap((onCredits) =>
-    searches.flatMap(({ selection, driver, preferNamed, accounts }) => {
+    searches.flatMap(({ selection, driver, preferNamed, tierDistance, accounts }) => {
       const tier = accounts.filter((account) => account.onCredits === onCredits);
       const named = preferNamed
         ? tier.find(
@@ -1432,6 +1463,7 @@ function crossProviderRoutes(
           selection: routedSelection,
           driver,
           onCredits,
+          tierDistance,
         },
       ];
     }),
@@ -1559,8 +1591,9 @@ function supportsRuntimeMode(
 
 /**
  * Failover target for a started Auto thread whose current account/model hit a usage limit.
- * Prefers subscription plan allowance (same-provider account, same-provider Auto model, then
- * another provider's Auto model) over prepaid credits, and never selects a pay-per-use account.
+ * Prefers subscription plan allowance (same-provider account, then the Auto model nearest the
+ * task's tier, its own provider's first when equally near) over prepaid credits, and never selects
+ * a pay-per-use account.
  */
 export function autoLimitFailoverTarget(
   input: AccountRoutingContext &
@@ -1569,6 +1602,7 @@ export function autoLimitFailoverTarget(
       readonly selection: ModelSelection;
       readonly runtimeMode?: RuntimeMode | undefined;
       readonly fallbackModelSelections?: ReadonlyArray<ModelSelection>;
+      readonly routingConstraints?: AutoRoutingConstraints | undefined;
     },
   sameProvider:
     | {
@@ -1590,10 +1624,18 @@ export function autoLimitFailoverTarget(
   const current = input.providers.find(
     (provider) => provider.instanceId === input.selection.instanceId,
   );
+  let sameProviderAlternate:
+    | { readonly selection: ModelSelection; readonly tierDistance: number }
+    | undefined;
   let sameProviderAlternateCredit: ModelSelection | undefined;
   if (current !== undefined && (queue === undefined || queue.auto)) {
     const currentCanonical = canonicalModel(current, input.selection.model);
-    for (const candidate of driverFailoverModels(input.settings, input.providers, current.driver)) {
+    for (const candidate of driverFailoverModels(
+      input.settings,
+      input.providers,
+      current.driver,
+      input.routingConstraints,
+    )) {
       if (canonicalModel(current, candidate.model) === currentCanonical) continue;
       const accounts = accountsWithRoom({
         ...input,
@@ -1617,7 +1659,11 @@ export function autoLimitFailoverTarget(
           { instanceId: plan.instanceId, model: plan.model },
           acceptedOptionSelections(descriptors, candidate.options),
         );
-        return { ...base, quotaAwareAuto: true };
+        sameProviderAlternate = {
+          selection: { ...base, quotaAwareAuto: true },
+          tierDistance: candidate.tierDistance,
+        };
+        break;
       }
       if (sameProviderAlternateCredit === undefined && accounts[0] !== undefined) {
         const provider = input.providers.find(
@@ -1651,6 +1697,12 @@ export function autoLimitFailoverTarget(
           ),
         );
   const crossPlan = cross.find((route) => !route.onCredits);
+  if (
+    sameProviderAlternate !== undefined &&
+    sameProviderAlternate.tierDistance <= (crossPlan?.tierDistance ?? Infinity)
+  ) {
+    return sameProviderAlternate.selection;
+  }
   if (crossPlan !== undefined) {
     return { ...crossPlan.selection, quotaAwareAuto: true };
   }
@@ -1678,6 +1730,7 @@ export function nextAutoFailoverRoomAt(
     readonly selection: ModelSelection;
     readonly runtimeMode?: RuntimeMode | undefined;
     readonly fallbackModelSelections?: ReadonlyArray<ModelSelection>;
+    readonly routingConstraints?: AutoRoutingConstraints | undefined;
   },
 ): number | null {
   const current = input.providers.find(
@@ -1699,7 +1752,12 @@ export function nextAutoFailoverRoomAt(
     }
   };
   const currentCanonical = canonicalModel(current, input.selection.model);
-  for (const candidate of driverFailoverModels(input.settings, input.providers, current.driver)) {
+  for (const candidate of driverFailoverModels(
+    input.settings,
+    input.providers,
+    current.driver,
+    input.routingConstraints,
+  )) {
     if (canonicalModel(current, candidate.model) === currentCanonical) continue;
     recordEnds(current.driver, candidate.model);
   }
@@ -1890,7 +1948,11 @@ export function nextScheduledFallbackFailoverRoomAt(
 export type StartedAutoRoute =
   | { readonly kind: "stay"; readonly selection: ModelSelection }
   | { readonly kind: "same_provider"; readonly selection: ModelSelection }
-  | { readonly kind: "reroute" };
+  | {
+      readonly kind: "reroute";
+      /** What the chat's own task asked Auto for. */
+      readonly routingConstraints?: AutoRoutingConstraints;
+    };
 
 /**
  * Decides whether a started Auto thread's next message can stay on its current account/model,
@@ -3609,8 +3671,16 @@ export const layer = Layer.effect(
           if (!settings.failoverLimitedThreads && !backgroundDisallowed && !billingPriority) {
             return stay;
           }
+          const routingConstraints =
+            input.queue?.auto && input.requesterThreadId !== undefined
+              ? yield* projections.getAutoRoutingConstraints(
+                  input.requesterThreadId,
+                  input.queue.runId,
+                )
+              : input.routingConstraints;
           const context = {
             ...input,
+            routingConstraints,
             settings,
             providers,
             recordedLimits: yield* readLimits(now, providers),
@@ -3661,7 +3731,12 @@ export const layer = Layer.effect(
             creditAccess: yield* readCreditAccess(settings, providers, input.requesterThreadId),
           };
           const mcpSignInsNeeded = yield* readMcpSignIns(mcp, { ...context, mode: "loaded" });
-          return startedAutoRoute({ ...context, mcpSignInsNeeded });
+          const route = startedAutoRoute({ ...context, mcpSignInsNeeded });
+          if (route.kind !== "reroute" || input.requesterThreadId === undefined) return route;
+          const routingConstraints = yield* projections.getAutoRoutingConstraints(
+            input.requesterThreadId,
+          );
+          return { ...route, ...(routingConstraints && { routingConstraints }) };
         },
         (effect, input) =>
           effect.pipe(

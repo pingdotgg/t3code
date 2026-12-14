@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { NodeId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  AutoCapabilityTier,
   AutoRouteExclusion,
   type AutoRoutingConstraints,
   type ModelSelection,
@@ -10,6 +11,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ProviderWorkflowParticipant } from "@t3tools/contracts/providerWorkflow";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -21,6 +23,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as AccountRouting from "./AccountRouting.ts";
 import { buildAntigravityModelsFromSession } from "../provider/AntigravityProvider.ts";
+import { BUNDLED_MODEL_MANIFEST, resolveProviderCatalog } from "../provider/ModelManifest.ts";
 import { resolveQuotaAwareAutoProfiles } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
@@ -1163,6 +1166,91 @@ it.effect("honors Auto routing constraints over native profiles with available a
       });
     }
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+/**
+ * The family Auto picks on each bundled catalog: one row per requested tier, one column per floor.
+ * Codex has no current standard or deep model, and Claude no deep one, so those cells prove a tier
+ * the catalog lacks goes to the nearest one instead of the first model listed.
+ */
+const familyByTier: Record<string, Record<AutoCapabilityTier, ReadonlyArray<RegExp>>> = {
+  // Floor:      none      fast      standard  deep      frontier
+  claudeAgent: {
+    fast: [/haiku/, /haiku/, /sonnet/, /opus/, /opus/],
+    standard: [/sonnet/, /sonnet/, /sonnet/, /opus/, /opus/],
+    deep: [/opus/, /opus/, /opus/, /opus/, /opus/],
+    frontier: [/opus/, /opus/, /opus/, /opus/, /opus/],
+  },
+  codex: {
+    fast: [/sol|luna/, /sol|luna/, /astra/, /astra/, /astra/],
+    standard: [/sol|luna/, /sol|luna/, /astra/, /astra/, /astra/],
+    deep: [/astra/, /astra/, /astra/, /astra/, /astra/],
+    frontier: [/astra/, /astra/, /astra/, /astra/, /astra/],
+  },
+  antigravity: {
+    fast: [/flash|hydrogen/, /flash|hydrogen/, /carbon|sonnet/, /argon/, /neon/],
+    standard: [/carbon|sonnet/, /carbon|sonnet/, /carbon|sonnet/, /argon/, /neon/],
+    deep: [/argon/, /argon/, /argon/, /argon/, /neon/],
+    frontier: [/neon/, /neon/, /neon/, /neon/, /neon/],
+  },
+};
+
+it("decides every requested Auto tier for each provider with a bundled catalog", () => {
+  expect(Object.keys(familyByTier).sort()).toEqual(
+    Object.keys(BUNDLED_MODEL_MANIFEST.providers ?? {}).sort(),
+  );
+});
+
+it.effect.each(Object.entries(familyByTier))(
+  "sends each requested tier to the nearest one the bundled %s catalog has",
+  ([driver, rows]) =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const catalog = resolveProviderCatalog(
+        BUNDLED_MODEL_MANIFEST,
+        ProviderDriverKind.make(driver),
+      )!;
+      const effort = {
+        id: driver === "codex" ? "reasoningEffort" : "thought_level",
+        label: "Effort",
+        type: "select" as const,
+        options: [{ id: "xhigh", label: "Extra high" }],
+      };
+      const models = catalog.models.map((entry) => {
+        const model = ModelCatalog.catalogServerModel(catalog, entry);
+        return model.capabilities
+          ? model
+          : { ...model, capabilities: { optionDescriptors: [effort] } };
+      });
+      for (const listed of [models, models.toReversed()]) {
+        const account: ServerProvider = { ...provider(driver), models: listed };
+        for (const capabilityTier of AutoCapabilityTier.literals) {
+          for (const [column, minTier] of [undefined, ...AutoCapabilityTier.literals].entries()) {
+            const routingConstraints = { capabilityTier, ...(minTier ? { minTier } : {}) };
+            const choice = yield* chooseQuotaDestination(
+              {
+                ...context,
+                providers: [account],
+                executableInstanceIds: new Set([account.instanceId]),
+                selections: resolveQuotaAwareAutoProfiles(account).slice(0, 1),
+                settings: {
+                  ...DEFAULT_SERVER_SETTINGS,
+                  providerInstances: {
+                    [account.instanceId]: { driver: account.driver, enabled: true },
+                  },
+                },
+              },
+              "delegated",
+              { routingConstraints },
+            );
+            expect(
+              choice.kind === "selected" ? choice.decision.selection.model : choice.kind,
+              JSON.stringify({ routingConstraints, first: listed[0]?.slug }),
+            ).toMatch(rows[capabilityTier][column]!);
+          }
+        }
+      }
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 
 it.effect(

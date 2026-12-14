@@ -26,7 +26,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { assert, describe, it } from "@effect/vitest";
 import { MessageId, NodeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_MODEL } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { AutoRoutingConstraints, ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   AUTH_REFRESH_FAILED_FAILURE_CODE,
   type OrchestrationV2Run,
@@ -51,6 +51,7 @@ import {
   autoLimitFailoverTarget,
   automaticAccountEligibility,
   failoverLimitedLaunch,
+  nextAutoFailoverRoomAt,
   routeAccount,
   startedAutoRoute,
   threadLimitStand,
@@ -6564,6 +6565,182 @@ describe("startedAutoRoute and autoLimitFailoverTarget", () => {
         options: [{ id: "reasoningEffort", value: "xhigh" }],
         quotaAwareAuto: true,
       },
+    );
+  });
+
+  describe("a limited Auto chat whose task asked for a tier", () => {
+    const codex = ProviderDriverKind.make("codex");
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const codexId = ProviderInstanceId.make("codex_plan");
+    const antigravityId = ProviderInstanceId.make("antigravity_plan");
+    const listed = (...slugs: ReadonlyArray<string>) =>
+      slugs.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null }));
+    const claudeModels = [
+      ...autoOpusModels,
+      ...listed("claude-sonnet-5-5", "claude-fable-5-2", "claude-haiku-5-5"),
+    ];
+    const limitedCodex = provider(codexId, {
+      driver: codex,
+      models: listed("gpt-6.2-astra", "gpt-6.2-sol"),
+      usageLimits: limitedReading,
+    });
+    const claudeAccount = provider(primary, {
+      models: claudeModels,
+      usageLimits: healthyReading,
+    });
+    const chat = (providers: ReadonlyArray<ServerProvider>, model: string) => ({
+      settings: {
+        ...settings(providers.map((account) => account.instanceId)),
+        providerInstances: Object.fromEntries(
+          providers.map(({ instanceId, driver }) => [instanceId, { driver, enabled: true }]),
+        ),
+      },
+      providers,
+      recordedLimits: new Map(),
+      mcpSignInsNeeded: new Map(),
+      nowMs,
+      projectId,
+      selection: { instanceId: providers[0]!.instanceId, model, quotaAwareAuto: true },
+    });
+    const moved = (
+      input: ReturnType<typeof chat>,
+      routingConstraints: AutoRoutingConstraints | undefined,
+    ) => {
+      const target = autoLimitFailoverTarget({ ...input, routingConstraints }, undefined);
+      return target && [target.instanceId, target.model];
+    };
+
+    it.each<[AutoRoutingConstraints | undefined, string]>([
+      [undefined, "claude-opus-5-5"],
+      [{ excludeVendorFamily: "openai" }, "claude-opus-5-5"],
+      [{ capabilityTier: "fast" }, "claude-haiku-5-5"],
+      [{ capabilityTier: "standard" }, "claude-sonnet-5-5"],
+      [{ capabilityTier: "standard", minTier: "standard" }, "claude-sonnet-5-5"],
+      [{ capabilityTier: "standard", minTier: "deep" }, "claude-opus-5-5"],
+      [{ capabilityTier: "deep" }, "claude-opus-5-5"],
+      [{ capabilityTier: "deep", minTier: "deep" }, "claude-opus-5-5"],
+      [{ capabilityTier: "frontier", minTier: "deep" }, "claude-opus-5-5"],
+      [{ minTier: "fast" }, "claude-opus-5-5"],
+    ])("moves %o from Codex to %s on the Claude account", (constraints, model) => {
+      const input = chat([limitedCodex, claudeAccount], "gpt-6.2-astra");
+      assert.deepEqual(moved(input, constraints), [primary, model]);
+    });
+
+    it("picks the provider with the nearest tier, and its own provider when both are as near", () => {
+      const carbon = provider(antigravityId, {
+        driver: antigravity,
+        models: listed("gemini-4-carbon"),
+        usageLimits: healthyReading,
+      });
+      const opusOnly = provider(primary, { models: autoOpusModels, usageLimits: healthyReading });
+      const standard = { capabilityTier: "standard" } as const;
+      assert.deepEqual(moved(chat([limitedCodex, opusOnly, carbon], "gpt-6.2-astra"), standard), [
+        antigravityId,
+        "gemini-4-carbon",
+      ]);
+
+      // Only Sonnet is out of usage, so the same account still has Haiku and Opus.
+      const sonnetLimited = provider(primary, {
+        models: claudeModels,
+        usageLimits: {
+          ...healthyReading,
+          windows: [
+            ...healthyReading.windows,
+            {
+              ...limitedReading.windows[0]!,
+              id: "sonnet",
+              scope: { models: ["claude-sonnet-5-5"] },
+            },
+          ],
+        },
+      });
+      const started = (...others: ReadonlyArray<ServerProvider>) =>
+        chat([sonnetLimited, ...others], "claude-sonnet-5-5");
+      const sol = provider(codexId, {
+        driver: codex,
+        models: listed("gpt-6.2-sol"),
+        usageLimits: healthyReading,
+      });
+      assert.deepEqual(moved(started(carbon), standard), [antigravityId, "gemini-4-carbon"]);
+      assert.deepEqual(moved(started(sol), standard), [primary, "claude-haiku-5-5"]);
+    });
+
+    it("waits instead of moving, or waking, for a model below the floor", () => {
+      const deep = { capabilityTier: "deep", minTier: "deep" } as const;
+      const below = { models: listed("claude-sonnet-5-5", "claude-haiku-5-5") };
+      const healthy = provider(primary, { ...below, usageLimits: healthyReading });
+      assert.isUndefined(moved(chat([limitedCodex, healthy], "gpt-6.2-astra"), deep));
+
+      const limited = provider(primary, { ...below, usageLimits: limitedReading });
+      const waiting = chat([limitedCodex, limited], "gpt-6.2-astra");
+      const wakeAt = (routingConstraints: AutoRoutingConstraints) =>
+        nextAutoFailoverRoomAt({ ...waiting, routingConstraints });
+      assert.equal(wakeAt({ capabilityTier: "deep" }), Date.parse(limitedUntil));
+      assert.isNull(wakeAt(deep));
+    });
+
+    it.effect("reads the tier its task asked for before a queued or later turn moves", () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(nowMs);
+        const asked = { capabilityTier: "standard" } as const;
+        const threadId = ThreadId.make("thread:asked-for-a-tier");
+        const runId = RunId.make("run:queued");
+        const reads: Array<ReadonlyArray<string | undefined>> = [];
+        const input = chat([limitedCodex, claudeAccount], "gpt-6.2-astra");
+        const layer = AccountRouting.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              ServerSettings.layerTest({
+                providerInstances: input.settings.providerInstances,
+                failoverLimitedThreads: true,
+              }).pipe(Layer.orDie),
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.succeed(input.providers),
+              }),
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                getUsageLimitedProviderInstances: () => Effect.succeed(new Map()),
+                getAutoRoutingConstraints: (...read) =>
+                  Effect.sync(() => {
+                    reads.push(read);
+                    return asked;
+                  }),
+              }),
+              Layer.mock(ProviderMcp.ProviderMcp)({
+                listLoaded: () => Effect.succeedNone,
+                discover: () => Effect.succeedNone,
+              }),
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const routing = yield* AccountRouting.AccountRouting;
+          const launch = {
+            selection: { instanceId: codexId, model: "gpt-6.2-astra" },
+            projectId,
+            requesterThreadId: threadId,
+          };
+          const queue = {
+            threadLimited: false,
+            runtimeMode: "full-access",
+            sameDriverOnly: false,
+            runId,
+          } as const;
+          const queued = yield* routing.failoverLaunch({
+            ...launch,
+            queue: { ...queue, auto: true },
+          });
+          assert.equal(queued.selection.model, "claude-sonnet-5-5");
+          assert.deepEqual(yield* routing.routeStartedAuto!(launch), {
+            kind: "reroute",
+            routingConstraints: asked,
+          });
+          assert.deepEqual(reads, [[threadId, runId], [threadId]]);
+
+          // A pinned chat's queued turn asked Auto for nothing.
+          yield* routing.failoverLaunch({ ...launch, queue: { ...queue, auto: false } });
+          assert.lengthOf(reads, 2);
+        }).pipe(Effect.provide(layer));
+      }),
     );
   });
 

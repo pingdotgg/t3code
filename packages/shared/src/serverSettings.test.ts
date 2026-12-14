@@ -29,6 +29,7 @@ import {
   isModelSelectionProviderEnabled,
   parsePersistedServerObservabilitySettings,
   quotaAwareAutoProfiles,
+  quotaAwareAutoTierDistance,
   resolveInheritedDefaultModelSelection,
   resolveReviewGuideModelSelection,
   resolveSourceControlWriterModelSelection,
@@ -1261,6 +1262,49 @@ describe("Auto mode", () => {
     expect(decodeServerSettings(encodeServerSettings(next)).defaultModelSelection).toEqual(
       selection,
     );
+  });
+});
+
+describe("quotaAwareAutoTierDistance", () => {
+  const [haiku, sonnet, sol, argon, astra, custom] = [
+    "claude-haiku-5-5",
+    "claude-sonnet-5-5",
+    "gpt-6.2-sol",
+    "gemini-4-argon",
+    "gpt-6.2-astra",
+    "custom-model",
+  ].map((slug) => ({ slug }));
+
+  it.each<
+    [
+      Parameters<typeof quotaAwareAutoTierDistance>[1],
+      ReadonlyArray<Parameters<typeof quotaAwareAutoTierDistance>[0] | undefined>,
+    ]
+  >([
+    [{ capabilityTier: "fast" }, [haiku, sonnet, argon, astra, custom]],
+    // Equally near tiers: the stronger one is first.
+    [{ capabilityTier: "standard" }, [sonnet, argon, haiku, astra, custom]],
+    [{ capabilityTier: "deep" }, [argon, astra, sonnet, haiku, custom]],
+    [{ capabilityTier: "frontier" }, [astra, argon, sonnet, haiku, custom]],
+    [{ capabilityTier: "fast", minTier: "deep" }, [argon, astra]],
+    [{ capabilityTier: "frontier", minTier: "fast" }, [astra, argon, sonnet, haiku]],
+  ])("orders models by how near they are to %o", (constraints, expected) => {
+    const near = [custom, astra, haiku, argon, sonnet].flatMap((model) => {
+      const distance = quotaAwareAutoTierDistance(model!, constraints);
+      return distance === null ? [] : [{ model, distance }];
+    });
+    near.sort((a, b) => a.distance - b.distance);
+    expect(near.map(({ model }) => model)).toEqual(expected);
+    expect(new Set(near.map(({ distance }) => distance)).size).toBe(near.length);
+  });
+
+  it("ranks no model without a requested tier, and still applies the floor", () => {
+    for (const constraints of [undefined, {}]) {
+      expect(quotaAwareAutoTierDistance(custom!, constraints)).toBe(0);
+    }
+    expect(quotaAwareAutoTierDistance(astra!, { minTier: "standard" })).toBe(0);
+    expect(quotaAwareAutoTierDistance(sol!, { minTier: "standard" })).toBeNull();
+    expect(quotaAwareAutoTierDistance(custom!, { minTier: "fast" })).toBeNull();
   });
 });
 

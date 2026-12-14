@@ -265,7 +265,9 @@ describe("Auto quota routing", () => {
     // Tier preference drops the unknown account after it already prevented comparison.
     const third = candidate("c", [{ jobs: 4 }], { accepted: 1 });
     expect(
-      chooseAutoQuotaRoute([knownLoss, unknown, third], time, undefined, (r) => r !== unknown),
+      chooseAutoQuotaRoute([knownLoss, unknown, third], time, undefined, (r) =>
+        Number(r === unknown),
+      ),
     ).toMatchObject({
       comparisonFailure: "accepted_workflow",
       reason: "provider_rotation",

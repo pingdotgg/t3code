@@ -930,6 +930,12 @@ thinking](./providers-claude.md#usage-limits) stays on its account while that ac
 has plan usage left. A scheduled task on Auto starts its thread the same way. Pick a
 specific model to turn Auto off for a thread.
 
+A scheduled task or an agent can ask Auto for a capability tier: fast, standard, deep or
+frontier. Auto then runs each provider's model nearest that tier, such as Claude Haiku for
+fast, Claude Sonnet for standard and Claude Opus for deep work. The thread keeps its tier
+when a usage limit moves it to another provider. If the task also sets a minimum tier, Auto
+never picks a model below it.
+
 For work across providers, the coordinator can delegate to eligible peers. Independent
 review prefers a different provider when the workflow allows. A workflow that names
 particular providers keeps those requirements. Native subagents use the coordinator's

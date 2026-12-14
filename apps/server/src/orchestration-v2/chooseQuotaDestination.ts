@@ -2,7 +2,6 @@ import type { NodeId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas
 import type { DelegatedTaskRole } from "@t3tools/contracts/delegatedTaskRole";
 import { isReasoningEffortOption } from "@t3tools/contracts/model";
 import {
-  AutoCapabilityTier,
   type AutoRouteExclusion,
   ModelSelection,
   type AutoRoutingConstraints,
@@ -25,7 +24,7 @@ import {
   withLegacyThinkingLevelOption,
 } from "@t3tools/shared/model";
 import {
-  quotaAwareAutoModelTier,
+  quotaAwareAutoTierDistance,
   resolveQuotaAwareAutoProfiles,
   supportsNativeAutoOptions,
 } from "@t3tools/shared/serverSettings";
@@ -658,14 +657,15 @@ const chooseRoute = Effect.fn("AutoQuota.chooseRoute")(function* (
     .flatMap((p) => p.rounds.flatMap((r) => r.participants.filter((s) => !p.assignments.has(s.id))))
     .slice(0, 128);
   const { capabilityTier, minTier } = options.routingConstraints ?? {};
-  const tierOf = (selection: ModelSelection) => {
-    const model = context.providers
-      .find((p) => p.instanceId === selection.instanceId)
-      ?.models.find((m) => m.slug === selection.model);
-    return model ? quotaAwareAutoModelTier(model) : null;
-  };
-  const preferredTier = (candidate: AutoQuotaCandidate) =>
-    tierOf(candidate.route.selection) === capabilityTier;
+  const tierDistance = (selection: ModelSelection) =>
+    quotaAwareAutoTierDistance(
+      context.providers
+        .find((p) => p.instanceId === selection.instanceId)
+        ?.models.find((m) => m.slug === selection.model) ?? { slug: selection.model },
+      options.routingConstraints,
+    );
+  const candidateTierDistance = (candidate: AutoQuotaCandidate) =>
+    tierDistance(candidate.route.selection) ?? Infinity;
   const currentSelections = selectionsForSeat(
     context,
     seat,
@@ -674,12 +674,7 @@ const chooseRoute = Effect.fn("AutoQuota.chooseRoute")(function* (
   ).filter((selection) => {
     const provider = context.providers.find((p) => p.instanceId === selection.instanceId)!;
     if (options.accepts && !options.accepts(provider, selection)) return false;
-    if (minTier === undefined) return true;
-    const tier = tierOf(selection);
-    return (
-      tier !== null &&
-      AutoCapabilityTier.literals.indexOf(tier) >= AutoCapabilityTier.literals.indexOf(minTier)
-    );
+    return tierDistance(selection) !== null;
   });
   const future: readonly ProviderWorkflowParticipant[] = futureSeats.length
     ? futureSeats
@@ -884,9 +879,7 @@ const chooseRoute = Effect.fn("AutoQuota.chooseRoute")(function* (
   const candidates = preferredInstanceRoutes(
     protectedRoutes,
     currentSelections,
-    (a, b) =>
-      sameProtectedChoice(a, b) &&
-      (capabilityTier === undefined || preferredTier(a) === preferredTier(b)),
+    (a, b) => sameProtectedChoice(a, b) && candidateTierDistance(a) === candidateTierDistance(b),
   );
   const result = chooseAutoQuotaRoute(
     candidates,
@@ -897,7 +890,7 @@ const chooseRoute = Effect.fn("AutoQuota.chooseRoute")(function* (
       flexibleArrivalsPerHour: arrivals,
     },
     context.providers.find((p) => p.instanceId === options.reviewOfInstanceId)?.driver,
-    capabilityTier === undefined ? undefined : preferredTier,
+    candidateTierDistance,
   );
   const eligibleAccounts = accounts.map((a) => ({
     ...a,
