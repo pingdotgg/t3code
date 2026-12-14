@@ -122,9 +122,11 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
               ) : null}
             </div>
           ) : (
-            <div data-privacy="message">
-              <ExpandableText text={message} collapsedText={getThreadErrorBannerMessage(message)} />
-            </div>
+            <ExpandableText
+              text={message}
+              collapsedText={getThreadErrorBannerMessage(message)}
+              textDataPrivacy="message"
+            />
           )}
         </AlertDescription>
         {(chatGptLimit || onDismiss) && (
