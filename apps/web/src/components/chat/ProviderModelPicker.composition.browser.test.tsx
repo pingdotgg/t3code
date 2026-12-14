@@ -9,6 +9,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
+import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -56,6 +57,69 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
     </>
   );
 }
+
+function DockedPicker() {
+  const [model, setModel] = useState("original");
+  return (
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={instanceId}
+      model={model}
+      lockedProvider={null}
+      instanceEntries={deriveProviderInstanceEntries([
+        {
+          instanceId,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [],
+        },
+      ])}
+      modelOptionsByInstance={
+        new Map([
+          [
+            instanceId,
+            [
+              { slug: "original", name: "Original model" },
+              { slug: "target", name: "Target model" },
+            ],
+          ],
+        ])
+      }
+      triggerAriaLabel="Choose model"
+      effortColumn={<div>Effort</div>}
+      onInstanceModelChange={(_, selected) => setModel(selected)}
+    />
+  );
+}
+
+it("keeps a docked picker mounted between opens and resets it", async () => {
+  await using screen = await render(<DockedPicker />);
+  expect(document.querySelector("[data-model-picker-content]")).toBeNull();
+  const previousOverflow = document.body.style.overflow;
+
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  const search = page.getByPlaceholder("Search models...");
+  await expect.element(search).toHaveFocus();
+  const firstInput = search.element();
+  await search.fill("Target");
+  await userEvent.keyboard("{Escape}");
+
+  await expect.element(search).not.toBeVisible();
+  expect(document.body.style.overflow).toBe(previousOverflow);
+  expect(isModelPickerOpen()).toBe(false);
+
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  await expect.element(search).toHaveFocus();
+  expect(search.element()).toBe(firstInput);
+  await expect.element(search).toHaveValue("");
+});
 
 it("keeps composition keys out of model selection and dismissal", async () => {
   await using screen = await render(<Picker />);
