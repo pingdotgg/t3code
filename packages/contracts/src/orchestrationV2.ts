@@ -153,6 +153,8 @@ export type OrchestrationV2LinkOrigin = typeof OrchestrationV2LinkOrigin.Type;
 export const linkOriginIsFenced = (origin: OrchestrationV2LinkOrigin) =>
   origin.access !== "full-access";
 
+const GitCommitSha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40,64}$/));
+
 /**
  * The thread in a linked environment that delegated this one, when it did:
  * this thread is that parent's subagent, run here instead of there.
@@ -161,6 +163,8 @@ export const OrchestrationV2DelegatedFrom = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   title: Schema.String,
+  /** The commit a review delegated here is pinned to: its turns start only on a checkout at it. */
+  reviewHead: Schema.optional(GitCommitSha),
 });
 export type OrchestrationV2DelegatedFrom = typeof OrchestrationV2DelegatedFrom.Type;
 
@@ -1477,8 +1481,6 @@ export const DelegatedReviewNewPartReason = TrimmedNonEmptyString.check(
   Schema.isMaxLength(300),
   Schema.isPattern(/^[^\r\n\u2028\u2029]+$/),
 );
-
-const GitCommitSha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40,64}$/));
 
 /** The checkout, owned branch, tracking ref and starting tip watched for a push past HEAD. */
 export const OrchestrationV2PushWatch = Schema.Struct({

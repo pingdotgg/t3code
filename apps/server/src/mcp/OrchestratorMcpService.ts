@@ -214,7 +214,11 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isLiveThreadCheckout, reviewCheckoutProblem } from "../vcs/projectWorktree.ts";
 import { outputRequestProblem } from "../orchestration-v2/runOutput.ts";
-import { openingTurnOf, reviewVerdictSchema } from "../orchestration-v2/reviewRecord.ts";
+import {
+  instructionDigest,
+  openingTurnOf,
+  reviewVerdictSchema,
+} from "../orchestration-v2/reviewRecord.ts";
 import { makeKeyedGate } from "../keyedGate.ts";
 import { defaultWorktreeStrategy } from "../vcs/defaultWorktreeStrategy.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
@@ -2171,7 +2175,8 @@ const make = Effect.gen(function* () {
   /**
    * How a run answered its thread's only instruction, when it did so in that one turn, which only
    * the machine it ran on can tell: a linked delegation that asked for output, such as a pinned
-   * review's verdict, records that output only then.
+   * review's verdict, records that output only then, and only for the instruction it sent, which
+   * the digest lets it check, since a queued run's message can be edited here.
    */
   const openingTurnHere = Effect.fn("OrchestratorMcpService.openingTurnHere")(function* (
     threadId: ThreadId,
@@ -2190,9 +2195,11 @@ const make = Effect.gen(function* () {
       thread.providerTurns,
       run.activeAttemptId,
     )?.model;
-    return openingTurnOf({
+    const instruction = thread.messages.find(({ id }) => id === run.userMessageId);
+    if (instruction === undefined) return undefined;
+    const turn = openingTurnOf({
       thread,
-      isInstruction: (message) => message.id === run.userMessageId,
+      isInstruction: (message) => message === instruction,
       output: run.output,
       reviewer: {
         driver: providerThread.driver,
@@ -2201,6 +2208,9 @@ const make = Effect.gen(function* () {
         ...(executedModel === undefined ? {} : { executedModel }),
       },
     });
+    return turn === undefined
+      ? undefined
+      : { ...turn, instructionSha256: instructionDigest(instruction.text) };
   });
 
   const loadScopedThread = Effect.fn("OrchestratorMcpService.loadScopedThread")(function* <

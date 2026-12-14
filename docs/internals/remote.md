@@ -162,9 +162,12 @@ the peer refuses the launch without creating a checkout.
 A review pinned this way is recorded on the delegating side, but only the peer can tell
 whether its reviewer's first turn was all that happened in its thread. So the peer's
 `t3_thread_wait` reports that turn and what it submitted, and the delegating side decodes the
-verdict against its own subject, taking the turn only from the run its launch started. The
-launch passes `reviewHead`, which a peer that cannot report the turn rejects as an unknown
-argument, so a review that could not be recorded never starts.
+verdict against its own subject, taking the turn only from the run its launch started and only
+when the digest of its instruction matches the task sent, since a queued run's message can be
+edited there. The launch passes `reviewHead`, which the peer stores so each turn start checks
+the reviewer's checkout against it, as a local pinned review's does. `PeerMcpClient` sends no
+argument the peer's `t3_thread_launch` does not list, so against a peer too old to report the
+turn the task fails here with an update hint and a review that could not be recorded never starts.
 
 For a delegate pinned with `worktreeCommit`, the launch service waits for the
 configured setup action and the standard checkout installer under one 10-minute

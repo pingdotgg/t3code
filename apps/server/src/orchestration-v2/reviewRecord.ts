@@ -10,6 +10,8 @@ import type {
   OrchestrationV2SubagentReview,
 } from "@t3tools/contracts/orchestrationV2";
 import type { OrchestratorMcpReviewRecord } from "@t3tools/contracts/orchestratorMcp";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Digest is effectful; these review helpers stay plain functions.
+import * as NodeCrypto from "node:crypto";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -87,6 +89,10 @@ export interface ReviewerThread {
     Pick<OrchestrationV2RuntimeRequest, "answers" | "feedback">
   >;
 }
+
+/** How a reviewer's instruction is compared across machines without sending it back. */
+export const instructionDigest = (text: string) =>
+  NodeCrypto.createHash("sha256").update(text).digest("hex");
 
 /**
  * How the reviewer answered, when its first turn is the only thing that happened in its thread:

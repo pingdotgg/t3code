@@ -83,7 +83,7 @@ import {
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
-import { verdictRequest } from "../orchestration-v2/reviewRecord.ts";
+import { instructionDigest, verdictRequest } from "../orchestration-v2/reviewRecord.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -1735,8 +1735,19 @@ const make = Effect.gen(function* () {
       resultRun.status === "failed",
       resultRun.status === "completed",
     );
-    // A pinned review's verdict counts only from the run its launch started, as its one turn.
-    const answeredThere = waited.resultRun?.runId ?? waited.runId;
+    // A pinned review's verdict counts only from the run its launch started, as its one turn, on
+    // the instruction sent from here.
+    const opening = waited.openingTurn;
+    const openingTurn =
+      opening !== undefined &&
+      resultRun.runId === remote.runId &&
+      (waited.resultRun?.runId ?? waited.runId) === remote.runId &&
+      opening.instructionSha256 === instructionDigest(task.prompt)
+        ? {
+            reviewer: opening.reviewer,
+            ...(opening.submitted === undefined ? {} : { submitted: opening.submitted }),
+          }
+        : undefined;
     yield* complete(
       parentThreadId,
       taskId,
@@ -1747,10 +1758,7 @@ const make = Effect.gen(function* () {
       undefined,
       {
         executedModel: result.executedModel,
-        openingTurn:
-          resultRun.runId === remote.runId && answeredThere === remote.runId
-            ? waited.openingTurn
-            : undefined,
+        openingTurn,
       },
     );
     if (resultRun.status === "completed") {

@@ -1163,7 +1163,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 createdBy: "agent",
                 creationSource: "mcp",
                 ...(linkOrigin === undefined ? {} : { linkOrigin }),
-                ...(delegatedFrom === undefined ? {} : { delegatedFrom }),
+                ...(delegatedFrom === undefined
+                  ? {}
+                  : {
+                      delegatedFrom:
+                        input.reviewHead === undefined
+                          ? delegatedFrom
+                          : { ...delegatedFrom, reviewHead: input.reviewHead },
+                    }),
                 ...(caller === undefined || delegatedFrom !== undefined
                   ? {}
                   : { launchedFrom: { threadId: caller.id } }),

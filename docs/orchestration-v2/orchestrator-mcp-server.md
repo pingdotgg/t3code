@@ -107,12 +107,12 @@ for a `role: "review"` task in this environment with a verified `reviewTarget`,
 a local review whose own worktree is pinned to `worktreeCommit` or the asking
 thread's HEAD, or a linked-environment review pinned to `worktreeCommit`. The linked
 environment judges its reviewer's first turn, since only it sees that thread, and reports
-it when the run ends; the record here names it as `reviewerEnvironmentId`. A linked
-environment too old to report that turn refuses the launch, so such a review starts nowhere.
-For shared isolation, the target must have the expected HEAD and no uncommitted tracked
-changes at admission, turn start, and verdict submission. For worktree isolation, turn
-start checks the named target and the reviewer's own pinned checkout. The reviewer
-reads the committed tree at the requested HEAD.
+it when the run ends; the record here names it as `reviewerEnvironmentId`. Such a review fails
+before launch with an update hint when the linked environment runs a T3.CodeShip too old to
+report that turn. For shared isolation, the target must have the expected HEAD and no
+uncommitted tracked changes at admission, turn start, and verdict submission. For worktree
+isolation, turn start checks the named target and the reviewer's own pinned checkout, in the
+linked environment too. The reviewer reads the committed tree at the requested HEAD.
 A verdict is recorded
 only when the reviewer's first turn is all that happened in its thread: one run with one attempt,
 the task as its only instruction, unedited, and no question answered or approval commented on. So a
@@ -122,7 +122,8 @@ because each could carry a verdict about another request or an unverified checko
 told to finish in that turn, and a review that did not has to be asked again. Assignment-isolated
 reviews, linked ones without `worktreeCommit`, and failed or cancelled runs record nothing.
 The record keeps HEAD, where it left the default branch, its tree,
-the branch and the account and model that ran, written in the event that completes the task. Only
+the branch and the account and model that ran, written in the event that completes the task. A
+linked-environment record keeps only HEAD, so a consumer that compares `base` or `tree` rejects it. Only
 the delegation tool can pin that commit: a client's command cannot.
 
 The verdict is data, never read from the report: the server asks a pinned reviewer's run for

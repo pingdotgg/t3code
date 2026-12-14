@@ -367,6 +367,8 @@ function makeLocalCommandHarness(input: {
   readonly pinnedReviewHead?: string;
   readonly pinnedReviewPath?: string;
   readonly pinnedReviewWorktree?: true;
+  /** The thread runs a review a linked environment delegated here, pinned to this commit. */
+  readonly linkedReviewHead?: string;
   readonly reviewCheckoutProblem?: WorkspaceGuard.WorkspaceGuard["Service"]["reviewCheckoutProblem"];
   /** The thread is an assignment-isolated review. */
   readonly reviewAssignment?: boolean;
@@ -402,7 +404,9 @@ function makeLocalCommandHarness(input: {
       ? { automaticContinuationOfRunId: RunId.make("stopped-run") }
       : {}),
     ...(input.manualContinuation ? { manualContinuationOfRunId: RunId.make("stopped-run") } : {}),
-    ...(input.pinnedReviewHead === undefined ? {} : { outputSchema: { type: "object" } }),
+    ...(input.pinnedReviewHead === undefined && input.linkedReviewHead === undefined
+      ? {}
+      : { outputSchema: { type: "object" } }),
     id: runId,
     threadId,
     ordinal: 2,
@@ -482,6 +486,16 @@ function makeLocalCommandHarness(input: {
       ...(input.pinnedReviewHead === undefined
         ? {}
         : { forkedFrom: { type: "node", nodeId: reviewTaskId } }),
+      ...(input.linkedReviewHead === undefined
+        ? {}
+        : {
+            delegatedFrom: {
+              environmentId: EnvironmentId.make("environment-laptop"),
+              threadId: ThreadId.make("thread-laptop-parent"),
+              title: "Laptop parent",
+              reviewHead: input.linkedReviewHead,
+            },
+          }),
     } as OrchestrationV2ThreadProjection["thread"],
     runs: [
       ...(input.previousNativeSession
@@ -8673,6 +8687,31 @@ effectIt.effect.each([
     expect(harness.startRootRun).not.toHaveBeenCalled();
     expect(harness.settledRuns).toEqual(["failed"]);
   }),
+);
+
+effectIt.effect.each([
+  { head: pinnedHead, starts: 1 },
+  { head: "b".repeat(40), starts: 0 },
+] as const)(
+  "starts a linked environment's pinned reviewer only on a checkout at $head",
+  ({ head, starts }) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Review the commit",
+        nativeTurn: true,
+        linkedReviewHead: pinnedHead,
+        worktreePath: "/tmp/review",
+        gitWorkflowMock: {
+          currentBranch: () => Effect.succeed("feature/restore"),
+          resolveCommit: () => Effect.succeed({ commitSha: head }),
+        },
+      });
+
+      yield* harness.start;
+
+      expect(harness.startRootRun).toHaveBeenCalledTimes(starts);
+      expect(harness.settledRuns).toEqual(starts === 1 ? [] : ["failed"]);
+    }),
 );
 
 effectIt.effect("starts a pinned reviewer whose checkout is at the commit", () =>

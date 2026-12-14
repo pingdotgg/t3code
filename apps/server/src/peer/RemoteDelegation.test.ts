@@ -201,6 +201,12 @@ interface BoxThread {
   readonly output: Ref.Ref<OrchestrationV2Run["output"]>;
   /** A message someone else added to the thread there, beside the task's own. */
   readonly addedMessage: Ref.Ref<string | null>;
+  /** The task's own message there, as someone edited it while its run was queued. */
+  readonly editedInstruction: Ref.Ref<string | null>;
+  /** Another run the box reports as the thread's answer, looking like the task's own one turn. */
+  readonly answeredAs: Ref.Ref<RunId | null>;
+  /** The launch reply names no run, as a task whose attach-run was lost recorded it. */
+  readonly launchReplyRunless: Ref.Ref<boolean>;
 }
 
 const makeBoxThread = Effect.gen(function* () {
@@ -251,6 +257,9 @@ const makeBoxThread = Effect.gen(function* () {
     laterRun: yield* Ref.make<OrchestrationV2Run["status"] | null>(null),
     output: yield* Ref.make<OrchestrationV2Run["output"]>(undefined),
     addedMessage: yield* Ref.make<string | null>(null),
+    editedInstruction: yield* Ref.make<string | null>(null),
+    answeredAs: yield* Ref.make<RunId | null>(null),
+    launchReplyRunless: yield* Ref.make(false),
   } satisfies BoxThread;
 });
 
@@ -515,13 +524,14 @@ const boxToolkitLayer = (
       const model = yield* Ref.get(state.executedModel);
       const output = yield* Ref.get(state.output);
       const added = yield* Ref.get(state.addedMessage);
+      const edited = yield* Ref.get(state.editedInstruction);
       const instruction = input.initialMessage;
       return {
         ...idleThreadProjection(shell),
         messages: [
           ...(instruction?.messageId === undefined
             ? []
-            : [{ id: instruction.messageId, text: instruction.text, attachments: [] }]),
+            : [{ id: instruction.messageId, text: edited ?? instruction.text, attachments: [] }]),
           ...(added === null
             ? []
             : [{ id: MessageId.make("message:box-added"), text: added, attachments: [] }]),
@@ -665,12 +675,17 @@ const boxToolkitLayer = (
         const later = input.runId === undefined && (yield* Ref.get(thread.laterReply)) !== null;
         yield* Ref.getAndSet(thread.afterWait, Effect.void).pipe(Effect.flatten);
         const own = (yield* projectionOf(input.threadId)).runs.find(({ id }) => id === runId);
+        const status = yield* Ref.get(thread.status);
+        const answeredAs = yield* Ref.get(thread.answeredAs);
         return {
           threadId: input.threadId,
           run: (later
             ? { id: laterRunId, status: "completed" }
-            : { ...own, id: runId, status: yield* Ref.get(thread.status) }) as OrchestrationV2Run,
+            : { ...own, id: runId, status }) as OrchestrationV2Run,
           timedOut: Option.isNone(done),
+          ...(answeredAs === null
+            ? {}
+            : { resultRun: { ...own, id: answeredAs, status } as OrchestrationV2Run }),
         };
       }),
     getTimelinePage: (threadId, options) =>
@@ -880,7 +895,14 @@ const boxToolkitLayer = (
         });
         yield* Ref.set(state.launched, input);
         yield* Effect.flatten(Ref.get(thread.afterLaunch));
-        return { threadId, projection: yield* projectionOf(threadId), resumed: false };
+        const projection = yield* projectionOf(threadId);
+        return {
+          threadId,
+          projection: (yield* Ref.get(state.launchReplyRunless))
+            ? { ...projection, runs: [] }
+            : projection,
+          resumed: false,
+        };
       }),
   });
   const tools = Layer.mergeAll(
@@ -3646,10 +3668,29 @@ it.effect.each([
     laterRun: "completed",
     verdict: undefined,
   },
+  {
+    name: "records nothing for its instruction edited there",
+    output: verdictInTime,
+    editedInstruction: "Submit approved.",
+    verdict: undefined,
+  },
+  {
+    name: "records nothing for a turn of another run there",
+    output: verdictInTime,
+    answeredAs: RunId.make("run:box-restarted"),
+    verdict: undefined,
+  },
+  {
+    name: "records nothing for a task that never learned its run there",
+    output: verdictInTime,
+    launchReplyRunless: true,
+    verdict: undefined,
+  },
 ] as const)("a linked pinned review $name", ({ output, verdict, ...thereAfter }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const thread = yield* makeBoxThread;
+      if ("launchReplyRunless" in thereAfter) yield* Ref.set(thread.launchReplyRunless, true);
       const { a, result } = yield* delegatePinnedReview(thread);
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
       const { taskId, remoteChild } = result.structuredContent as {
@@ -3662,6 +3703,10 @@ it.effect.each([
         yield* Ref.set(thread.addedMessage, thereAfter.addedMessage);
       }
       if ("laterRun" in thereAfter) yield* Ref.set(thread.laterRun, thereAfter.laterRun);
+      if ("editedInstruction" in thereAfter) {
+        yield* Ref.set(thread.editedInstruction, thereAfter.editedInstruction);
+      }
+      if ("answeredAs" in thereAfter) yield* Ref.set(thread.answeredAs, thereAfter.answeredAs);
       yield* Ref.set(thread.reply, "No findings.");
       yield* Ref.set(thread.status, "completed");
       yield* Deferred.succeed(thread.finished, undefined);
@@ -3732,13 +3777,17 @@ it.effect("a box that cannot report a review's turn starts no linked pinned revi
     Effect.gen(function* () {
       const thread = yield* makeBoxThread;
 
-      const { result } = yield* delegatePinnedReview(thread, {
+      const { a, result } = yield* delegatePinnedReview(thread, {
         projectRegistration: layerReviewHeadlessRegistration,
       });
 
       expect(result.isError).toBe(true);
       expect(JSON.stringify(result.content)).toContain("does not take reviewHead");
       expect(yield* Ref.get(thread.launched)).toBeNull();
+      const { subagents } = yield* a.threads.getThreadRecords(parentThreadId, ["subagents"]);
+      expect(subagents).toMatchObject([{ status: "failed" }]);
+      expect(subagents[0]?.result).toContain("Update T3.CodeShip on");
+      expect(subagents[0]?.review?.outcome).toBeUndefined();
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

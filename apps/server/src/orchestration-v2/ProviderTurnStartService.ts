@@ -21,6 +21,7 @@ import {
   type OrchestrationV2ExecutionNode,
   OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ReviewSubject,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
@@ -2335,22 +2336,29 @@ export const layer: Layer.Layer<
         return runPlainWorktreeSetup(recreated);
       }
       // Every start passes here, whatever prepared, released or recreated the checkout.
-      const { lineage, forkedFrom } = projection.thread;
-      if (
-        run.outputSchema !== undefined &&
+      const { lineage, forkedFrom, delegatedFrom } = projection.thread;
+      const parentTask =
         lineage.relationshipToParent === "subagent" &&
         lineage.parentThreadId !== null &&
         forkedFrom?.type === "node"
+          ? { threadId: lineage.parentThreadId, id: run.delegatedTaskId ?? forkedFrom.nodeId }
+          : undefined;
+      // A review delegated here from a linked environment names its pinned commit itself.
+      const linkedReviewHead = delegatedFrom?.reviewHead;
+      if (
+        run.outputSchema !== undefined &&
+        (linkedReviewHead !== undefined || parentTask !== undefined)
       ) {
         const verified = yield* Effect.result(
           Effect.gen(function* () {
-            const taskId = run.delegatedTaskId ?? forkedFrom.nodeId;
-            const parent = yield* projectionStore.getThreadRecords(
-              lineage.parentThreadId!,
-              ["subagents"],
-              { subagentIds: [taskId] },
-            );
-            const subject = parent.subagents.find((task) => task.id === taskId)?.review?.subject;
+            const subject: OrchestrationV2ReviewSubject | undefined =
+              linkedReviewHead !== undefined
+                ? { head: linkedReviewHead }
+                : parentTask === undefined
+                  ? undefined
+                  : (yield* projectionStore.getThreadRecords(parentTask.threadId, ["subagents"], {
+                      subagentIds: [parentTask.id],
+                    })).subagents.find((task) => task.id === parentTask.id)?.review?.subject;
             if (subject === undefined) return;
             const required = subject.head;
             if (subject.path !== undefined) {

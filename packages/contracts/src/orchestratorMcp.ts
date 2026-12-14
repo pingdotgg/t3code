@@ -1033,8 +1033,13 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   resultRun: Schema.optional(Schema.Struct({ runId: RunId, status: OrchestrationV2RunStatus })),
   /** What the run returned against the `outputSchema` it was sent with. Absent until submitted. */
   output: Schema.optional(Schema.Json),
-  /** A linked delegation's completed run asked for output that answered in the thread's one turn. */
-  openingTurn: Schema.optional(OrchestrationV2OpeningTurn),
+  /**
+   * A linked delegation's completed run asked for output that answered in the thread's one turn,
+   * with the digest of that instruction for the delegating side to check against what it sent.
+   */
+  openingTurn: Schema.optional(
+    Schema.Struct({ ...OrchestrationV2OpeningTurn.fields, instructionSha256: Schema.String }),
+  ),
 });
 export type OrchestratorMcpThreadWaitResult = typeof OrchestratorMcpThreadWaitResult.Type;
 

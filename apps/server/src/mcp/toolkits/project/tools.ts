@@ -243,7 +243,9 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
         "Names the work, such as a work item id. While an open thread in the project carries this key, you get that thread back instead of a new one. A launch with a key runs in this environment.",
     }),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
-    delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+    delegatedFrom: Schema.optional(
+      OrchestrationV2DelegatedFrom.mapFields(Struct.omit(["reviewHead"])),
+    ),
     /** A linked delegate requires this exact worktree base. */
     requiredWorktreeCommit: Schema.optional(DelegatedWorktreeCommit),
     /**
