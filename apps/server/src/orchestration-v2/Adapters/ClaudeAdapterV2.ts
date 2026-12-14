@@ -12486,12 +12486,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
         });
 
-        const hasRunningSubagent = (liveQuery: ClaudeLiveQueryContext, except?: ThreadId) => {
+        const hasRunningSubagent = (liveQuery: ClaudeLiveQueryContext) => {
           for (const child of Ref.getUnsafe(sessionSubagentsByTaskId).values()) {
             if (
               !liveQuery.subagentsFromEarlierProcesses.has(child) &&
-              child.task.status === "running" &&
-              child.childThreadId !== except
+              child.task.status === "running"
             )
               return true;
           }
@@ -12581,21 +12580,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ? Ref.getUnsafe(sessionSubagentsByTaskId).get(parentTaskId)
             : undefined;
           // Never expose an ambiguous native ID to older clients. Keep just the file
-          // coordinates until we know the owner and have seen its tool use.
+          // coordinates until the named child registers and its tool use arrives.
           const waitingForChild =
-            child &&
+            parentTaskId !== undefined &&
             !call &&
-            child.task.status === "running" &&
-            !liveQuery.subagentsFromEarlierProcesses.has(child) &&
-            priorChild !== child.childThreadId;
+            (child === undefined ||
+              (child.task.status === "running" &&
+                !liveQuery.subagentsFromEarlierProcesses.has(child) &&
+                priorChild !== child.childThreadId));
           if (
             waitingForChild ||
             (!confirmed &&
               (pending ||
                 call === null ||
-                (ownedBySubagent === true) !== (call?.runId === null) ||
-                (priorChild !== undefined && priorChild !== call?.threadId) ||
-                hasRunningSubagent(liveQuery, call?.threadId)))
+                // A child marker alone cannot identify a subagent that has yet to register.
+                ownedBySubagent === true ||
+                call?.runId === null ||
+                priorChild !== undefined ||
+                hasRunningSubagent(liveQuery)))
           ) {
             binding.pending = {
               task_id: taskId,

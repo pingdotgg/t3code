@@ -8573,9 +8573,8 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
       yield* h.startTurn("Run both checks.");
       yield* h.claude.emitAll([
         subagentStarted({ taskId: "first", toolUseId: "launch-a" }),
-        subagentStarted({ taskId: "second", toolUseId: "launch-b" }),
         ...subagentAssistant({ parentToolUseId: "launch-a", bashToolUseId: "shared" }),
-        // Only the first Bash call has arrived. Either child could own the file.
+        // A child marker alone cannot identify the caller before the second child registers.
         F.taskStarted({
           taskId: "unknown",
           taskType: "local_bash",
@@ -8583,7 +8582,6 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
           ownedBySubagent: true,
           sessionId: NATIVE_SESSION,
         }),
-        ...subagentAssistant({ parentToolUseId: "launch-b", bashToolUseId: "shared" }),
         F.bgTasksChanged([
           { task_id: "shell-b", task_type: "local_bash", parent_task_id: "second" },
         ]),
@@ -8593,6 +8591,8 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
           toolUseId: "shared",
           isBackgrounded: false,
         }),
+        subagentStarted({ taskId: "second", toolUseId: "launch-b" }),
+        ...subagentAssistant({ parentToolUseId: "launch-b", bashToolUseId: "shared" }),
         subagentToolResult("launch-b", "shared", "B"),
         F.taskStarted({ taskId: "late", taskType: "local_bash", toolUseId: "shared" }),
         F.bgTasksChanged([
@@ -8603,6 +8603,13 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
         subagentToolResult("launch-a", "shared", "A"),
       ]);
       yield* h.finishTurn();
+      for (const { providerThread } of h.harness.eventsOf("provider_thread.updated")) {
+        const unknown = providerThread.pendingBackgroundTasks?.find((t) => t.taskId === "unknown");
+        assert.isUndefined(unknown?.sourceThreadId);
+        assert.isUndefined(unknown?.itemId);
+        assert.isUndefined(unknown?.nativeItemId);
+        assert.isUndefined(unknown?.command);
+      }
       assert.isEmpty(h.harness.eventsOf("command_output.delta").filter((e) => e.chunk));
 
       const children = new Map(
