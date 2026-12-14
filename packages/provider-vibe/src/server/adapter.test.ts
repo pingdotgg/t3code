@@ -19,6 +19,7 @@ import {
   type OrchestrationV2ProviderTurn,
   ThreadId,
   type OrchestrationV2ProviderThread,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -466,18 +467,17 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       Effect.gen(function* () {
         const methods: string[] = [];
         let configFails = true;
-        let accountFails = false;
+        let raceLive: ServerProviderUsageLimits | undefined;
         let cached: {
           auth: { status: "authenticated" | "unauthenticated" };
-          usageLimits: undefined;
+          usageLimits: ServerProviderUsageLimits | undefined;
         } = { auth: { status: "unauthenticated" }, usageLimits: undefined };
         const probeSessions: unknown[] = [];
         const { withSpawner } = yield* fakeVibeProcess((method, params) => {
           methods.push(method);
           if (method === "config/read") {
             // A usage refresh publishes a newer account while the probe waits for this reply.
-            if (accountFails)
-              cached = { auth: { status: "authenticated" }, usageLimits: undefined };
+            if (raceLive) cached = { auth: { status: "authenticated" }, usageLimits: raceLive };
             return configFails
               ? { error: { code: "internal_error", message: "Configuration unavailable" } }
               : { result: { config: {} } };
@@ -485,7 +485,6 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           if (method === "session/start") probeSessions.push(params["kind"]);
           if (method === "session/delete") probeSessions.push(params["sessionId"]);
           if (method === "account/read") {
-            if (accountFails) return { error: { code: "internal_error", message: "Unavailable" } };
             return { result: { account: { status: "ready", budget: { usagePercentage: 12 } } } };
           }
           return undefined;
@@ -526,14 +525,18 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           usageLimits: { windows: [{ usedPercent: 12 }] },
         });
         expect(probeSessions).toEqual(["ephemeral", "native-session"]);
-        accountFails = true;
+        // The probe still reads 12%, but a live update published during the probe is newer.
+        raceLive = {
+          ...healthy.usageLimits!,
+          windows: [{ ...healthy.usageLimits!.windows[0]!, usedPercent: 30 }],
+        };
         const raced = yield* checkVibeProviderStatus(
           settings,
           {},
           process.cwd(),
           Effect.sync(() => cached),
         ).pipe(withSpawner);
-        expect(raced.auth.status).toBe("authenticated");
+        expect(raced.usageLimits?.windows[0]?.usedPercent).toBe(30);
         expect(methods).toEqual([
           "initialize",
           "config/read",
@@ -547,6 +550,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           "config/read",
           "session/start",
           "account/read",
+          "identity/read",
           "session/delete",
         ]);
       }),

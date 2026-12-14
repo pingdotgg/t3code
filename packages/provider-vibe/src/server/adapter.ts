@@ -1910,12 +1910,30 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
               ),
           }),
           Effect.catch((cause) =>
-            Effect.suspend(() => {
-              if (!unconfirmedRequest(cause)) return Effect.fail(protocolError(cause));
-              if (state.startingRun !== startingRun) return Effect.undefined;
-              const failure = unconfirmedStart(cause);
-              return retireUnconfirmedStart(failure).pipe(Effect.andThen(Effect.fail(failure)));
-            }),
+            Effect.suspend(
+              (): Effect.Effect<
+                undefined,
+                | ProviderAdapter.ProviderAdapterProtocolError
+                | ProviderAdapter.ProviderAdapterTurnStartError
+              > => {
+                // An answered error means Vibe did not admit the turn, so the prompt is unsent.
+                if (!unconfirmedRequest(cause)) {
+                  return Effect.fail(
+                    new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: VIBE_PROVIDER,
+                      threadId: turnInput.threadId,
+                      providerThreadId: turnInput.providerThread.id,
+                      runId: turnInput.runId,
+                      cause: protocolError(cause),
+                      refusedBeforePrompt: true,
+                    }),
+                  );
+                }
+                if (state.startingRun !== startingRun) return Effect.undefined;
+                const failure = unconfirmedStart(cause);
+                return retireUnconfirmedStart(failure).pipe(Effect.andThen(Effect.fail(failure)));
+              },
+            ),
           ),
           Effect.onInterrupt(() =>
             Effect.suspend(() =>
