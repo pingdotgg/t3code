@@ -9,6 +9,10 @@ export interface GitRepositoryTarget {
   readonly name: string;
 }
 
+export function worktreePromotionActionId(threadId: string) {
+  return `promote-to-worktree:${threadId}`;
+}
+
 // A type alias, not an interface: route params need an implicit index signature.
 export type GitRepositoryRouteParams = {
   readonly repositoryCwd?: string;

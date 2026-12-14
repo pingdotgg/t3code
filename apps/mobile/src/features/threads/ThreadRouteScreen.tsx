@@ -951,15 +951,11 @@ function ThreadRouteContent(
     onReconnectEnvironment(environmentId);
   };
 
-  const gitActionProgressTarget = {
-    environmentId: selectedThread?.environmentId ?? null,
-    cwd: selectedThreadCwd,
-  };
   const gitActionThreadRef =
     selectedThread === null
       ? null
       : { environmentId: selectedThread.environmentId, threadId: selectedThread.id };
-  const gitActionProgress = useGitActionProgress(gitActionProgressTarget, gitActionThreadRef);
+  const gitActionProgress = useGitActionProgress(gitState.gitActionTarget, gitActionThreadRef);
 
   const handleOpenGitInspector = () => {
     navigation.setParams({ inspector: undefined });

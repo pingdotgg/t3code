@@ -25,6 +25,8 @@ import * as GitWorkflowService from "../../../git/GitWorkflowService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../../../project/ProjectSetupScriptRunner.ts";
+import * as ThreadWorktreePromotionService from "../../../project/ThreadWorktreePromotionService.ts";
+import * as WorktreeSetupTracker from "../../../project/WorktreeSetupTracker.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../../../vcs/VcsStatusBroadcaster.ts";
@@ -60,10 +62,12 @@ const belowFullAccess: ReadonlyArray<Modes> = [
 type HandoffServices =
   | McpInvocationContext.McpInvocationContext
   | ThreadManagementService.ThreadManagementService
+  | ThreadWorktreePromotionService.ThreadWorktreePromotionService
   | WorktreeMcpService.WorktreeMcpService
   | TaskFolders.TaskFolders
   | Layer.Success<ReturnType<typeof layerTaskFoldersWithGit>>
-  | FileSystem.FileSystem;
+  | FileSystem.FileSystem
+  | Path.Path;
 
 /**
  * A project folder that is one repository, and the handoff tool as a live thread in `modes`
@@ -79,6 +83,7 @@ const handoffFrom = <A, E>(
     >;
     readonly writeLayout: Effect.Effect<void>;
     readonly layoutRan: Effect.Effect<boolean>;
+    readonly projectRoot: string;
     readonly setupScriptRuns: ReadonlyArray<string>;
   }) => Effect.Effect<A, E, HandoffServices>,
   managedPolicy?: ManagedPolicySummary,
@@ -103,11 +108,14 @@ const handoffFrom = <A, E>(
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const service = WorktreeMcpService.layer.pipe(
+    Layer.provideMerge(ThreadWorktreePromotionService.layer),
+    Layer.provide(WorktreeSetupTracker.layer),
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: () =>
             Effect.succeed(McpToolAccessTestkit.idleThreadProjection(shell())),
+          getWorkspaceMoveBlocker: () => Effect.succeed(null),
           dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
         }),
         Layer.mock(ProjectService.ProjectService)({
@@ -218,6 +226,7 @@ const handoffFrom = <A, E>(
         )
         .pipe(Effect.orDie),
       layoutRan: fileSystem.exists(marker).pipe(Effect.orDie),
+      projectRoot: project,
       setupScriptRuns,
     });
   }).pipe(Effect.provide(dependencies), Effect.scoped);
@@ -322,4 +331,43 @@ it.live("t3_worktree_handoff neither runs nor approves a layout command nobody a
         assert.isFalse(yield* layoutRan);
       }),
   ),
+);
+
+it.live(
+  "user worktree promotion creates a clean worktree without moving dirty project root edits",
+  () =>
+    handoffFrom(
+      { runtimeMode: "approval-required", interactionMode: "default" },
+      ({ projectRoot, setupScriptRuns }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const promotion = yield* ThreadWorktreePromotionService.ThreadWorktreePromotionService;
+          const dirtyFile = path.join(projectRoot, "README.md");
+          const untrackedFile = path.join(projectRoot, "dirty-note.txt");
+          yield* fileSystem.writeFileString(dirtyFile, "dirty uncommitted root change\n");
+          yield* fileSystem.writeFileString(untrackedFile, "untracked root file\n");
+
+          const outcome = yield* promotion.promote({
+            threadId,
+            caller: { kind: "user" },
+            startFromOrigin: false,
+          });
+
+          assert.match(outcome.branch, /^t3\/[0-9a-f]{8}$/);
+          assert.equal(
+            yield* fileSystem.readFileString(dirtyFile),
+            "dirty uncommitted root change\n",
+          );
+          assert.isTrue(yield* fileSystem.exists(untrackedFile));
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(outcome.worktreePath, "README.md")),
+            "project\n",
+          );
+          assert.isFalse(
+            yield* fileSystem.exists(path.join(outcome.worktreePath, "dirty-note.txt")),
+          );
+          assert.deepEqual(setupScriptRuns, [outcome.worktreePath]);
+        }),
+    ),
 );

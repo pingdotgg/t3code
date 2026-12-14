@@ -19,8 +19,10 @@ import { useTheme } from "../../../ui/theme.ts";
 import { copyText } from "../../../ui/uikit.ts";
 import {
   openExistingPullRequest,
+  promoteThreadToWorktree,
   pullThreadBranch,
   refreshThreadGitStatus,
+  returnToThread,
   runThreadGitActionWithPrompt,
   termKind,
   useThreadGit,
@@ -225,6 +227,20 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
             chevron
             onPress={() => openFromInspector(() => navigation.push("GitBranches", threadRef))}
           />
+          {git.canPromoteToWorktree && target !== null && (isRepo || git.hasTrackedFolders) ? (
+            <GroupedRow
+              icon="square.split.2x1"
+              title={m(msg("Move to new worktree"))}
+              subtitle={m(msg("Isolate this thread on a new worktree branch"))}
+              disabled={busy}
+              onPress={() => {
+                void promoteThreadToWorktree(target).then((result) => {
+                  if (result === null) return;
+                  if (inspector === undefined) returnToThread(navigation, threadRef);
+                });
+              }}
+            />
+          ) : null}
         </GroupedSection>
         {worktreePath === null ? null : (
           <GroupedSection key="worktree" title={m(msg("Worktree"))}>
