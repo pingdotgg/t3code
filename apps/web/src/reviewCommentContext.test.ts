@@ -78,6 +78,7 @@ describe("review comment context parsing", () => {
     expect(comment.diff).toBe("-const retries = 1;\n+const retries = 3;");
     expect(buildReviewCommentRenderablePatch(comment)).toBe("");
   });
+
   it("keeps a decoded tab in the filename of a chat diff excerpt", () => {
     const filePath = "review\tnotes.ts";
     const patch = buildReviewCommentRenderablePatch({
