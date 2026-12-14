@@ -74,6 +74,22 @@ it("turns down peaks a model overshoots without touching quieter speech", () => 
   expect(Math.max(...drift)).toBeLessThan(0.001);
 });
 
+it("limits the same however a model splits its parts, even shorter than the lookahead", () => {
+  const rate = 24_000;
+  const audio = Float32Array.from(
+    { length: 2_000 },
+    (_, index) => (index % 300 < 40 ? 1.5 : 0.4) * Math.sin(index / 3),
+  );
+  const whole = peakLimiter(rate, 1);
+  const expected = [...whole.limit(audio), ...whole.flush()];
+  const split = peakLimiter(rate, 1);
+  const out: number[] = [];
+  for (let at = 0; at < audio.length; at += 37)
+    out.push(...split.limit(audio.subarray(at, at + 37)));
+  out.push(...split.flush());
+  expect(out).toEqual(expected);
+});
+
 it("encodes model samples as clipped mono 16-bit PCM", () => {
   const pcm = pcm16Mono(Float32Array.of(0, 1, -1, 2, -2, Number.NaN, 0.5), 1);
   expect([...pcm]).toEqual([0, 32767, -32768, 32767, -32768, 0, 16383]);

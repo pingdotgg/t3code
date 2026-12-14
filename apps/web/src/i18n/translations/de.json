@@ -1,9 +1,15 @@
 {
+  "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
+  "86e2b95d33827ca8": "Spracheinstellungen",
+  "fb3692e31c480e22": "Audio aufnehmen",
+  "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
+  "50b334d6f70f8d11": "Originalaudio",
   "58340a699c9ec941": "Nebenchat",
   "80b5e637e4e2b99b": "Kommentare müssen an einer Zeile innerhalb des Diffs verankert sein.",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread auf ", ["machine"]],
   "921d084f1108785b": "Rechner",
+  "d168aa43f84324d6": "Projekt und Basisbranch prüfen",
   "246f4ced8ab2303e": "Basis-Branch fetchen",
   "3086508951da85a5": "Dateien auschecken",
   "fcf990eb937638a9": "Submodule initialisieren",
@@ -221,6 +227,12 @@
   "883d489d2c10e9c0": ["Für ", ["machine"], " angenommen"],
   "9438f05ee269d191": "Abgelehnt",
   "d507ee6caf81d7fd": "Geschlossen",
+  "127f416f5b8ac336": "macOS kann lokale Agenten und ihre Tools zum Speicherverbrauch von T3 Code zählen.",
+  "0720c6a62e83b5b4": [
+    "Lokale Agenten und ihre Tools nutzen etwa ",
+    ["usage"],
+    ". macOS kann diesen Speicher zu T3 Code zählen."
+  ],
   "cd1f04ec5213bc69": ["hat dies als ", ["reason"], " geschlossen"],
   "37e7b53aa3d58048": "hat dies geschlossen",
   "1dde5015333c008e": "hat dies wieder geöffnet",
@@ -477,6 +489,8 @@
     " braucht einen Pfad unter body, headers oder query und einen Wert."
   ],
   "56bee13ecd65205d": "Sicher gespeichert, dem Agenten nie angezeigt",
+  "ae5217891f33d8de": "24 Std. Agentenzugriff",
+  "e2e8254c030c566c": "Vor Agent verborgen",
   "8e204ff0a93b163a": "Nicht im Chat, sondern in einer privaten Datei, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a378af4be3c2c500": "Nicht im Chat, sondern in privaten Dateien, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a5d0450a81e31cfa": "Geheimnis einfügen",
@@ -3552,6 +3566,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Aus dem Cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
@@ -6766,6 +6781,7 @@
   "518bcedca1107e81": "Projekt anheften",
   "48ac658eee08010e": "Projekteinstellungen",
   "7bb1f03cc97c271a": "Projekt konnte nicht hinzugefügt werden",
+  "49bebc42afdc9546": "Der Ordnername endet mit einem Leerzeichen oder einem anderen Leerraumzeichen. Projektpfade können diese Zeichen am Ende nicht beibehalten. Benenne den Ordner um und wähle ihn erneut aus.",
   "26e917e1e9996511": "Windows-Pfade werden nur unter Windows unterstützt.",
   "2f2d2f8df1924538": "Relative Pfade erfordern ein aktives Projekt.",
   "d147f1131d17866e": "Projekt konnte nicht aus dem Archiv geholt werden",
@@ -8002,29 +8018,6 @@
   "6392f9e0f61ae70c": "Noch keine Projekte",
   "19df05d390e2c3ae": "Alle Projekte anzeigen",
   "84fa7d3765db7e84": "Noch keine Threads",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Anfrage wartet"],
-        "other": [["count"], " Anfragen warten"]
-      }
-    ],
-    " länger als ",
-    ["thresholdSeconds"],
-    " s."
-  ],
-  "f9bc0acb1ca61d7a": "Anfragen ausblenden",
-  "6e31427d97fded16": "Anfragen anzeigen",
-  "c53fad41bd81565b": "Einige Anfragen sind langsam",
-  "66a2c5194e53910c": [
-    "Gestartet ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -8416,8 +8409,37 @@
     },
     " weitere unter Verknüpfte Elemente"
   ],
-  "56f37ff8ca568059": "Stack",
-  "6831e9a46cbd8939": "Kette",
+  "4d6f7abb7c73b034": "Stack",
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "term",
+            "select",
+            {
+              "cr": [["count"], " Änderungsanfrage"],
+              "mr": [["count"], " Merge Request"],
+              "other": [["count"], " Pull Request"]
+            }
+          ]
+        ],
+        "other": [
+          [
+            "term",
+            "select",
+            {
+              "cr": [["count"], " Änderungsanfragen"],
+              "mr": [["count"], " Merge Requests"],
+              "other": [["count"], " Pull Requests"]
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "3326a14ee3ac5341": "Zum Chat hinzufügen",
   "54346cbaeca965aa": "Kopieren",
   "e210444d674a40d1": "Einfügen",
@@ -13372,6 +13394,7 @@
   ],
   "e91952ce5869d80c": "jetzt",
   "216ab7514aea1d61": "Ohne Agenten starten",
+  "3ea437f214bc0c1d": "Zurück",
   "b089e0792d542bed": [
     "T3 Code erfasst pseudonyme Produktnutzungsdaten, um die App zu verbessern. Wie du widersprichst, steht in der",
     " ",
@@ -13712,7 +13735,7 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "49c4ec00e1d9271b": "Hänge einen Pull Request über seine URL an diesen Thread an oder über seine Nummer im Repository dieses Threads.",
+  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -14672,17 +14695,8 @@
   "0bfeccb3889fefd7": "Kommentieren",
   "c92c71007261fb79": "Review abgeschickt",
   "1549a5d96bbb3b25": "Genehmigen",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Änderungsanfrage genehmigt",
-        "mr": "Merge Request genehmigt",
-        "other": "Pull Request genehmigt"
-      }
-    ]
-  ],
+  "f398801cdffd7c63": "Von dir genehmigt",
+  "7a05b13179a956f4": "Ohne Schreibzugriff ist deine Genehmigung sichtbar, zählt aber nicht zu den erforderlichen Reviews.",
   "0521b5748d7f17ca": "Änderungen anfordern",
   "3b15f9504d621ef8": "Das Review konnte nicht abgeschickt werden",
   "796008d45d7ae861": "Der Host hat das Review abgelehnt. Dein Entwurf ist noch da, um es erneut zu versuchen.",
@@ -15293,6 +15307,7 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
+  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15320,24 +15335,11 @@
   "4b45e056cfaefaf6": "Aus dem Thread entfernen",
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
-  "7079fde621bea037": [
-    [
-      "openCount",
-      "plural",
-      {
-        "one": [["openCount"], " offen"],
-        "other": [["openCount"], " offen"]
-      }
-    ],
-    " · ",
-    [
-      "linkCount",
-      "plural",
-      {
-        "one": [["linkCount"], " verknüpft"],
-        "other": [["linkCount"], " verknüpft"]
-      }
-    ]
+  "d2645d42c8609ac7": [
+    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+  ],
+  "5b244ccb8a5d771e": [
+    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -15429,6 +15431,7 @@
   "1b604ba15b1939c0": "Auf dem Host öffnen",
   "90affb45e8855742": ["Auf ", ["host"], " öffnen"],
   "3e8600bbd366d3b6": "Link kopieren",
+  "dbffeb94bb6f66bb": "Anderes kopieren",
   "6a3ad942ccef649c": "Der Link konnte nicht kopiert werden",
   "aa33f1bf18961089": "Review angefordert",
   "01ae2533bad86ff9": "Verfasst",
@@ -15455,6 +15458,12 @@
   "573791b020560b33": "Alle Checks wurden bestanden",
   "0e5132973ebc16b0": "Einige Checks waren nicht erfolgreich",
   "9aac6b5a4c32e535": "Einige Checks sind noch nicht abgeschlossen",
+  "f123603fdca4349c": "Checks fehlgeschlagen",
+  "f73f0112ae73e143": "Dein Review",
+  "a96d64f451f486ff": "Checks laufen",
+  "c4da46c1c7f9360f": "Review erforderlich",
+  "8bab2d861adc005b": "Bereit zum Mergen",
+  "6b283ade3bc91978": "Checks erfolgreich",
   "444097f14feb63c5": "Genehmigt",
   "1c995f89461b6918": "Frühere Änderungen genehmigt",
   "359dba03e38fe003": "Änderungen an früherem Stand angefordert",
@@ -17563,10 +17572,12 @@
   "f3bab99c3035d8e4": "Agenten melden auch selbstständig Probleme mit T3 Code, auf die sie stoßen, etwa ein fehlgeschlagenes T3-Tool.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
+  "36cb362e5532a52c": "Schlichte Seitenleiste ausschalten",
+  "2538540e3b2f58ed": "Schlichte Seitenleiste einschalten",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
-  "450a2adc716f74ab": "Hält zusammengehörige Threads dieses Rechners in der Seitenleiste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Solange es aus ist, behalten seine Threads ihre Gruppen, aber nichts zeigt sie an.",
+  "163de303cac06994": "Wähle in der Seitenleiste „Zur Gruppe hinzufügen…“ oder „In Gruppe verschieben…“ (ggf. unter „Organisieren“). Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "2f50aa20dc2b1bf0": "Thread-Gruppen",
-  "cb6e8342b756a092": "beta gruppe zusammengehörige threads seitenleiste rechner",
+  "5e44213d3518a6cd": "beta gruppe zusammengehörige threads seitenleiste rechner zur Gruppe hinzufügen in Gruppe verschieben organisieren nach Thema Projekte Forks Subagenten",
   "d15c3375b72fa1de": "Ordner-Threads in zwei Zeilen anzeigen: der Titel, darunter die Elemente, die du in „Darstellung“ auf der Thread-Karte der Seitenleiste platzierst.",
   "6601877529f4e924": "Zweizeilige Ordnerzeilen",
   "53d1365efb943e75": "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Melde dich bei T3 Connect an, um Gastlinks zu nutzen.",
@@ -17578,7 +17589,7 @@
   "a8db80235fa5f820": "Behaltene übersprungene Läufe auf Standard zurücksetzen",
   "b02798098387a77e": "Behaltene übersprungene Läufe",
   "bb45f1f3e73b1a88": "Gemischt",
-  "1fdf38562bbcf86e": "Nach einer Claude- oder Codex-Runde eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen. Tab übernimmt sie. Jede ist eine zusätzliche gecachte Anfrage in deinem Tarif. Erfordert Codex 0.165+. Claude-Threads werden nach einem Neustart aktualisiert.",
+  "8c876bf61f962449": "Nach einer Runde eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen, sofern der Anbieter das unterstützt. Im Web und auf dem Desktop übernimmt Tab sie, auf Mobilgeräten die Leertaste. Jede ist eine zusätzliche gecachte Anfrage in deinem Tarif. Offene Threads übernehmen eine Änderung eventuell erst nach einem Neustart.",
   "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
   "4674823505f89562": "Agenten erreichen HTTP-MCP-Server über T3 Code, das sie anmeldet und die Anmeldung aus der Konfiguration des Agenten heraushält. Anderswo angemeldete Server werden hier neu angemeldet. Offene Threads wechseln, sobald ihr Agent neu startet.",
@@ -18367,6 +18378,7 @@
   "e466d65f3252de93": [["provider"], " konnte nicht aktualisiert werden"],
   "f3d22b20bb1626fd": "Der Update-Befehl des Anbieters konnte nicht gestartet werden.",
   "bf8dc75bfb03ff52": "Anbieterinstanz konnte nicht aktualisiert werden",
+  "16cd2351d95d9dbc": "Diese Einstellung gibt es in der T3 Code-Version dieser Umgebung nicht mehr.",
   "1e152e52e1854268": "Diese Umgebung unterstützt diese Einstellung nicht. Aktualisiere T3 Code dort.",
   "169deb753849aaea": ["Die Anbieterinstanz ", ["provider"], " entfernen?"],
   "c7cbf68c5346e288": "Anbieterinstanz konnte nicht gelöscht werden",
@@ -20718,8 +20730,21 @@
   "e63d54d19bfab6c5": [["server"], " entfernt"],
   "3945df5ce3096fc9": ["Abmelden von ", ["server"]],
   "ca1bdac0c5379462": [["server"], " erneut prüfen"],
-  "4f9386d0bebc066a": ["Mehr zu ", ["server"]],
   "68175de4e6df4d1d": [["server"], " entfernen?"],
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-Server erfordert Aufmerksamkeit"],
+        "other": [["count"], " MCP-Server erfordern Aufmerksamkeit"]
+      }
+    ]
+  ],
+  "7acaee18e3a7470e": ["Anmeldung für ", ["provider"], " erforderlich"],
+  "30a9a76e5bc07697": ["Start in ", ["provider"], " fehlgeschlagen"],
+  "961326a902d7b9df": [["server"], " aus T3 Code entfernen"],
+  "84f36e855a325b37": "Agenten in T3 Code laden diesen Server nicht mehr. Die ursprüngliche Konfiguration bleibt erhalten. Unter „In deinen Agenten gefunden“ kannst du ihn wieder aktivieren.",
   "ed16b7112186fcee": "In deinen Agenten gefunden",
   "ac0e43322ffe0fa7": "Server anzeigen von",
   "79a8700babd53540": "Bereits in T3 Code.",
@@ -20754,7 +20779,7 @@
   "09699211838572a5": "Anmeldung erforderlich",
   "4cfc9c05b5b568d7": "Weitere Server",
   "ce3e67b64d87bb9c": "Wird abgemeldet …",
-  "b8754f7527d78d38": "Agenten erhalten ihn nicht mehr über T3 Code, und T3 Code meldet sich von ihm ab.",
+  "1982fcdabf3508e7": "T3 Code meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
   "e1c877654d08f0ac": "Agenten erhalten ihn nicht mehr über T3 Code.",
   "871c4d2ef9412bb1": "Server aus den eigenen Konfigurationen deiner Agenten. Beim Hinzufügen wird ein Eintrag nach T3 Code kopiert, ohne ihre Dateien zu ändern.",
   "7d15dc75ec276b91": "Konfigurationen deiner Agenten werden gelesen …",
@@ -21468,7 +21493,6 @@
   "975137f883225ea8": "Nur Ordner können als Projekte hinzugefügt werden",
   "b1334089f58d4000": "Lege Dateien auf einem Thread ab, um sie anzuhängen.",
   "ba96aa0a018ba351": "Ordner ablegen, um Projekte hinzuzufügen",
-  "48fd5559566d388a": "Hinweis ausblenden",
   "8331636ba4228be0": [["agent"], " (geteilt)"],
   "c153f5c952ec25fd": [["count"], " Rechner brauchen Aufmerksamkeit"],
   "dbf65348c52b51c2": [["count"], " Rechner haben wenig Arbeitsspeicher"],
@@ -22140,41 +22164,40 @@
   "82f94ffdb2c10992": "Ein Reset-Guthaben verwenden?",
   "2ddc8e12899a5f25": "Guthaben verwenden",
   "41f3328940bf1211": ["Konto ", ["initials"]],
-  "21fbd82ecb2862c7": "Tarif",
-  "542b6cc324265cb6": "Über",
   "b542cf2e60ab1a0a": "Übrig",
-  "d842db45f35ec58e": "Zurücksetzung",
-  "e686e0ac1986b577": "Gleichmäßiges Tempo",
-  "9915572f1f5d2fac": [["timeLeft"], " % sollten jetzt übrig sein"],
-  "1c882890d60a10ff": "Stellt wieder her",
-  "978ddc74c8ebe025": ["+", ["percent"], " % des Kontingents"],
-  "1d276746d73a51bd": "Reset-Guthaben wird verwendet…",
-  "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], " % übrig"],
-  "a8a79aa2f38c0d46": "Segment",
+  "b6ce3d3b43671157": "Konto",
+  "b3f11f03195b5d6b": "Wöchentlich",
+  "9cdef6d684681d39": "Monatlich",
+  "bc16681dd895f297": [["ready"], " von ", ["total"], " jetzt bereit"],
+  "1d3c43da6f19c73b": "Aktualisierung nötig",
+  "e3850871b1b234e2": "Unvollständige Daten",
+  "fc18083961f52b71": "Einige Modelle verfügbar",
+  "2b6ecc8373491465": ["Limit für ", ["limit"], " erreicht"],
+  "9977241166f6d901": "Jetzt bereit",
+  "8d5e528dbc9f8bd6": [["percent"], " % gesperrt"],
+  "6fbe3421e2527dd8": "Zeitpunkt der Rücksetzung unbekannt",
+  "c869bd16674a6906": [["ready"], " bereit · ", ["blocked"], " gesperrt"],
+  "c56ece1ac6850be6": [["current"], " von ", ["accounts"], " melden Daten"],
+  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " bereit"],
+  "c89b3fb569acc63f": [["current"], " von ", ["accounts"], " aktuell"],
+  "d6139ba34dc6f626": [["percent"], " % verfügbar"],
+  "ccef55b7b4072319": [["amount"], " von ", ["capacity"], " ", ["plan"], "-Einheiten"],
+  "de16fd676666f667": [["amount"], "× das volle Kontingent"],
+  "306dd5e42c1a131d": "Nach Tarif gewichtet",
+  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " aktuell"],
+  "97c571f70aed6998": "Letzte Meldung",
+  "0f0acb687c7477c6": ["Freigabe ", ["time"]],
+  "5fa0a44d11531c75": "Freigabezeit unbekannt",
+  "4bf6211e5871f29b": ["Auffüllung ", ["time"]],
+  "bb6aa9672acc773d": "Rücksetzung später als üblich",
+  "864a3c4e018e6a72": "Wenig übrig",
+  "ee52e0a89639448b": "Verbrauch zu hoch",
+  "5cbeab7bc06cd98b": "Freigabe",
+  "8f9fffc1bb483d73": [["count"], " Geräte"],
+  "194095a54a185d97": ["Neueste Daten von ", ["machine"]],
+  "70fa821e7d835c51": "Guthaben für Rücksetzungen",
   "6bbf019322d4310a": "0-$-Limit",
   "809a44f7d19a7a67": "Nutzung verwalten",
-  "a00e74aaa421c524": "übrig",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "in ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "8bd6f07136317c8f": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
   "2bebb2c9c65ced7b": "T3 Code kann für ChatGPT-Verbindungen keine Limits anzeigen. Sieh dir deine Nutzung in ChatGPT an oder verwende ein Codex-CLI-Abo-Login, um die Limits hier zu sehen.",
   "d57eef71f53204b9": "Kosten",
   "794c799ae95f95cd": "Ohne Preis",
@@ -22217,7 +22240,6 @@
   "956bbf714c7aa12a": "Nutzung aktualisieren",
   "d2da9b34a4ad54f6": "Verbinde eine Umgebung, um Limits zu sehen.",
   "7c77c69eb7aa0d05": "Verbinde eine Umgebung, um die Nutzung zu sehen.",
-  "748868c96e771b99": "Wähle eine Umgebung, um Limits zu sehen.",
   "9f69134e21a5865e": "Wähle eine Umgebung, um die Nutzung zu sehen.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
   "fb8d1b27c581abb5": [
@@ -22365,6 +22387,7 @@
   "28b61d66af6934a2": "Cache-Lesen",
   "8a51da6d48b38844": "Cache-Schreiben",
   "0d0ebe731397aaf5": "Ausgabe",
+  "df402692553d8fd4": "Sonstige Ausgabe",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Schnell",
   "b451c62a2d45932a": "Ultraschnell",
@@ -23352,6 +23375,7 @@
   "37369a29116b293b": "Zurück zu Subagenten",
   "8d085c9ed0273724": "Gesamten Workflow stoppen",
   "e7f34f4a3a1ad8ad": "Subagent stoppen",
+  "dff03ea9a1e7f90c": "Rechtes Panel schließen",
   "06dea1c0b1c820eb": "Subagenten im Panel öffnen",
   "ab3eb29c2afd79f9": "Eingabe erforderlich",
   "bb587c71ad619254": "Subagenten konnten nicht geladen werden",
@@ -23362,7 +23386,6 @@
   "c3a48b9bbe9004ae": "Verbrauchte Nutzung anzeigen",
   "3c6389b97a0c96f7": "Nutzungsbalken von 0 % bis 100 % Verbrauch füllen, statt die verbleibende Menge zu leeren.",
   "c63e9a5eafa16acb": "Nutzung Limits Balken Richtung verbraucht verbleibend Kontingent Prozent",
-  "8df7cab528d61531": "verbraucht",
   "e0baa87d79ec7ed5": [["label"], ": ", ["used"], " % verbraucht, ", ["resetsIn"]],
   "ce5c14971ba74aae": [["label"], ": ", ["used"], " % verbraucht"],
   "cdf3d054142d3cdc": [
@@ -23383,11 +23406,9 @@
     " % des Zeitfensters übrig"
   ],
   "1ce8ed8a85af072d": [["used"], " % verbraucht · ", ["timeLeft"], " % des Zeitfensters übrig"],
-  "aaece382549a115a": [["name"], ": ", ["used"], " % verbraucht"],
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
   "291741e84bb0c0fd": "Bildanhänge skalieren",
   "0385e3e3daecde0e": "Angehängte Bilder an der längsten Seite auf höchstens 2000px skalieren. Deaktivieren, um die Originalgröße bis 10 MB beizubehalten; manche Anbieter lehnen sehr große Bilder in langen Threads ab. Auf diesem Gerät gespeichert.",
   "1665f300c7036112": "Skalierung von Bildanhängen auf Standard zurücksetzen",
@@ -23439,6 +23460,12 @@
   "a045b52b2f442f74": "Commit-SHA kopiert",
   "04e228d8ab05eeb2": "Commit-SHA konnte nicht kopiert werden",
   "10f133661b6c6ca9": "Link kopieren: Rechtes Panel oder Thread",
+  "cb6e80b32c4159b4": "Einreihen",
+  "a49146194dd37d55": "Wartet, bis die aktuelle Runde endet, und startet dann eine neue Runde.",
+  "db00c929f2ff47c0": "Umlenken oder starten",
+  "8f978068b714399f": "Lenkt die aktuelle Runde um, wenn sie neue Eingaben annehmen kann. Andernfalls verhält es sich wie „Einreihen“, das eine neue Runde startet, wenn der Thread inaktiv ist.",
+  "7434809c62781474": "In Warteschlange",
+  "bbf04c5214fca9bb": "Zustellung",
   "0f383e3376d7de0b": ["Zugriff auf ", ["target"], " wird geprüft…"],
   "375a5129f8602c27": [["target"], " ist in dieser App ausgeschaltet."],
   "99cddd640ca89e9f": "Einschalten, um ohne Kopplungscode zu verknüpfen.",
@@ -23467,7 +23494,6 @@
   "3929694003d683ca": "Löschen…",
   "fcdec2506ba52c87": "Organisieren",
   "73d28359cd450c43": "Umbenennen…",
-  "5d17cc8341b19ee1": "Thread-Link",
   "1d0c0c1419decff5": "Anheften",
   "aefb74928bd5de6a": "Erledigen",
   "4412f47232ce48f8": "Übergeben",
@@ -23506,5 +23532,20 @@
   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "6a1d62b29c4562f0": "Labs-Funktionen sind nicht stabil",
+  "d35a2f7b216acf35": "Alles in Labs ist noch in Arbeit. Die Funktionen hier können sich mit jedem Update ändern, kaputtgehen oder verschwinden, und manche wirken sich auf deine Threads und Rechner aus.",
+  "66825eec862c9c1c": "Schalte nur ein, was du ausprobieren möchtest. Du kannst alles hier später wieder ausschalten.",
+  "454bb336dd9f898e": "Zurück",
+  "0cba1f5dd57f69fe": "Verstanden",
+  "7fb7ec3e37bcad13": "Speichern fehlgeschlagen. Versuch es noch einmal.",
+  "a1cf50ddc345b7f3": "Archivierte Threads durchsuchen",
+  "7396d44bd1e6a2d7": "Suche leeren",
+  "17465962a6b31078": "Keine passenden archivierten Threads",
+  "bf48d23c0e9359d6": "Versuch einen anderen Titel, ein anderes Projekt oder eine andere Umgebung.",
+  "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
+  "c38ec1ad5100c82e": "Manuelles Update erforderlich",
+  "bfd4ecb7c3b3287e": "Downloads öffnen",
+  "f463760dbdf1e4fa": ["Aktualisiere T3 Code auf diesem Computer manuell auf ", ["version"], "."],
+  "280f5129804c69ed": [["label"], " (optional)"]
 }
