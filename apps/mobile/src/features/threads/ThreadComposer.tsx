@@ -129,6 +129,8 @@ import {
   VoiceWaveform,
 } from "../voice-input/ComposerDictationControl";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
+import { HoldToTalkLockPill, useHoldToTalk } from "../voice-input/HoldToTalkGesture";
+import { shouldAutoSendVoiceTranscript } from "../voice-input/holdToTalkMachine";
 import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
@@ -740,9 +742,28 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     sendAfterDictation(releasedDictationSend.followUp);
   }, [composerDraftKey, releasedDictationSend, voiceInput.blocksSubmission]);
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
-    if (!canSendAfterDictation) return;
+    if (!canSendAfterDictation) return false;
     const draftKey = composerDraftKey;
-    voiceInput.queueSend(() => setReleasedDictationSend({ draftKey, followUp }));
+    return voiceInput.queueSend(() => setReleasedDictationSend({ draftKey, followUp }));
+  };
+
+  const holdToTalk = useHoldToTalk();
+  // Decided when the hold starts: only a fresh message sends itself on release.
+  const holdSendsRef = useRef(false);
+  const startHoldToTalk = () => {
+    holdSendsRef.current = shouldAutoSendVoiceTranscript({
+      initialDraftText: getComposerDraftSnapshot(composerDraftKey).text,
+      hasAttachments: hasEditingAttachments,
+      hasQueuedEdit: queuedEdit !== null,
+      isApprovalRedirect: props.redirectsApproval,
+      hasActiveTurn: props.activeThreadBusy,
+    });
+    startVoiceInput();
+  };
+  const finishHoldToTalk = () => {
+    if (voiceInput.state.phase === "preparing") return voiceInput.cancel();
+    if (holdSendsRef.current && handleDictationSend()) return;
+    voiceInput.stop();
   };
 
   const lockedProviderInstanceId = props.canSwitchProvider
@@ -1189,6 +1210,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         : { top: 0, bottom: 0 }
                     }
                   >
+                    {holdToTalk.mode === "holding" ? (
+                      <SymbolView
+                        name="chevron.left"
+                        size={12}
+                        tintColorClassName="accent-icon-muted"
+                        type="monochrome"
+                      />
+                    ) : null}
                     <VoiceWaveform audioLevels={voiceInput.audioLevels} height={firstLineHeight} />
                   </View>
                 ) : null}
@@ -1237,9 +1266,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   rawAudio={acceptsAudio && rawAudioEnabled === true}
                   isAvailable={voiceInput.isAvailable}
                   disabled={isSubmissionLocked}
-                  onStart={startVoiceInput}
+                  onStart={startHoldToTalk}
                   onStop={voiceInput.stop}
                   onCancel={voiceInput.cancel}
+                  holdToTalk={{ state: holdToTalk, onFinishHold: finishHoldToTalk }}
                 />
                 {showStopAction && !dictationOwnsSend ? (
                   <ComposerActionButton
@@ -1271,6 +1301,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             </View>
           </View>
         </ComposerSurface>
+        <HoldToTalkLockPill
+          holdToTalk={holdToTalk}
+          bottomOffset={surfacePaddingVertical}
+          endOffset={usesLargeControls ? 62 : 44}
+        />
 
         {props.connectionState === "connected" && operateDenied ? (
           <Text className="pt-2 text-xs text-foreground-muted">

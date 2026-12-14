@@ -26,6 +26,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
+import { HoldToTalkGesture, type HoldToTalk } from "./HoldToTalkGesture";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { voiceInputAtom } from "./VoiceInputProvider";
 
@@ -289,6 +290,11 @@ export function ComposerDictationButton(props: {
   readonly onStart: () => void;
   readonly onStop: () => void;
   readonly onCancel: () => void;
+  /** Lets the mic be held to record, released to finish, slid up to lock or left to cancel. */
+  readonly holdToTalk?: {
+    readonly state: HoldToTalk;
+    readonly onFinishHold: () => void;
+  };
 }) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -311,7 +317,7 @@ export function ComposerDictationButton(props: {
   const busy = phase === "preparing" || phase === "transcribing" || phase === "post-processing";
   const recording = phase === "recording";
 
-  return (
+  const button = (
     <VoiceActionButton
       size={props.size}
       accessibilityLabel={
@@ -340,5 +346,18 @@ export function ComposerDictationButton(props: {
             : props.onStart
       }
     />
+  );
+  if (!props.holdToTalk) return button;
+  return (
+    <HoldToTalkGesture
+      holdToTalk={props.holdToTalk.state}
+      phase={phase}
+      canStart={(phase === "idle" || (phase === "error" && !openSettings)) && !props.disabled}
+      onStart={props.onStart}
+      onFinishHold={props.holdToTalk.onFinishHold}
+      onCancel={props.onCancel}
+    >
+      {button}
+    </HoldToTalkGesture>
   );
 }
