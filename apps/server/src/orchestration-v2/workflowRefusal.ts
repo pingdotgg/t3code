@@ -96,7 +96,7 @@ export function endedWorkflowParticipants(
   );
 }
 
-export function bounded(items: readonly string[]) {
+function bounded(items: readonly string[]) {
   const more = items.length > LISTED ? `, and ${items.length - LISTED} more` : "";
   return items.slice(0, LISTED).join(", ") + more;
 }
@@ -114,6 +114,28 @@ export function dependentsText(
       ? ""
       : ` A reassignment keeps ${keptDriver}, because Auto cannot tell which target ${bounded(unknown)} was accepted with.`;
   return ` It also needs a driver other than those of the accepted participants whose target names "${participantId}" in differentDriverFrom: ${bounded(dependents.map((d) => `${d.participant} (${d.driver})`))}.${kept}`;
+}
+
+/** Why a driver a linked destination offered breaks its seat: a dependent's independence, then the round's diversity. */
+export function linkedOfferDriverRefusal(
+  offered: string,
+  participantId: string,
+  driver: ProviderDriverKind,
+  excludedDrivers: readonly ProviderDriverKind[],
+  dependents: readonly WorkflowDependent[],
+): WorkflowRefusal | undefined {
+  const dependent = dependents.find((peer) => peer.driver === driver);
+  if (dependent)
+    return workflowRefusal(
+      "independence",
+      `${offered}, but workflow participant "${dependent.participant}" was accepted on ${dependent.driver} with a target that needs a driver other than "${participantId}"'s.`,
+    );
+  if (!excludedDrivers.includes(driver)) return undefined;
+  const diversity = excludedDrivers.filter((d) => !dependents.some((peer) => peer.driver === d));
+  return workflowRefusal(
+    "diversity",
+    `${offered}, but workflow participant "${participantId}" needs a driver other than ${bounded(diversity)} to reach its round's provider diversity.${dependentsText(participantId, dependents)}`,
+  );
 }
 
 function rosterText(roster: readonly WorkflowRosterEntry[]) {

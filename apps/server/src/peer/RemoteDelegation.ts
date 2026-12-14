@@ -831,25 +831,22 @@ const make = Effect.gen(function* () {
           { driver: observed.driver, selection: preview.modelSelection },
           new Map(seat.assignments),
         );
-        const dependent = dependents.find((peer) => peer.driver === observed.driver);
-        const refused = dependent
-          ? WorkflowRefusal.workflowRefusal(
-              "independence",
-              `${offered}, but workflow participant "${dependent.participant}" was accepted on ${dependent.driver} with a target that needs a driver other than "${seat.participant.id}"'s.`,
-            ).message
-          : seat.excludedDrivers.includes(observed.driver)
+        const refused =
+          WorkflowRefusal.linkedOfferDriverRefusal(
+            offered,
+            seat.participant.id,
+            observed.driver,
+            seat.excludedDrivers,
+            dependents,
+          )?.message ??
+          (misses !== undefined
             ? WorkflowRefusal.workflowRefusal(
-                "diversity",
-                `${offered}, but workflow participant "${seat.participant.id}" needs a driver other than ${WorkflowRefusal.bounded(seat.excludedDrivers.filter((driver) => !dependents.some((peer) => peer.driver === driver)))} to reach its round's provider diversity.${WorkflowRefusal.dependentsText(seat.participant.id, dependents)}`,
+                "target_mismatch",
+                `${offered}, outside workflow participant "${seat.participant.id}"'s permitted choices. Targets: ${misses}.`,
               ).message
-            : misses !== undefined
-              ? WorkflowRefusal.workflowRefusal(
-                  "target_mismatch",
-                  `${offered}, outside workflow participant "${seat.participant.id}"'s permitted choices. Targets: ${misses}.`,
-                ).message
-              : !workflowTargetOptionsMatch(target.options ?? [], preview.modelSelection.options)
-                ? `${offered}, without the requested target.options.`
-                : undefined;
+            : !workflowTargetOptionsMatch(target.options ?? [], preview.modelSelection.options)
+              ? `${offered}, without the requested target.options.`
+              : undefined);
         if (refused !== undefined)
           return yield* new OrchestratorMcpFailure({
             code: "provider_unavailable",

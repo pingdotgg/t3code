@@ -5,6 +5,7 @@ import type { ProviderWorkflowRounds } from "@t3tools/contracts/providerWorkflow
 import {
   acceptedWorkflowRoster,
   endedWorkflowParticipants,
+  linkedOfferDriverRefusal,
   workflowParticipantRefusal,
   type WorkflowRosterEntry,
 } from "./workflowRefusal.ts";
@@ -302,5 +303,36 @@ describe("endedWorkflowParticipants", () => {
     ]);
 
     expect([...ended]).toEqual(["failed", "cancelled", "interrupted"]);
+  });
+});
+
+describe("linkedOfferDriverRefusal", () => {
+  const offered = "The linked destination offered codex codex/gpt-large";
+  const critic = { participant: "critic", driver: claude, unknown: false };
+
+  it("refuses the driver of a participant that must stay independent of the seat", () => {
+    const refusal = linkedOfferDriverRefusal(offered, "scout", claude, [claude], [critic]);
+
+    expect(refusal).toEqual({
+      reason: "independence",
+      message: expect.stringContaining(
+        'workflow participant "critic" was accepted on claudeAgent with a target that needs a driver other than "scout"\'s.',
+      ),
+    });
+  });
+
+  it("names only the diversity exclusions as diversity, then the independent participants", () => {
+    const refusal = linkedOfferDriverRefusal(offered, "scout", codex, [codex, claude], [critic]);
+
+    expect(refusal).toEqual({
+      reason: "diversity",
+      message: expect.stringContaining(
+        'needs a driver other than codex to reach its round\'s provider diversity. It also needs a driver other than those of the accepted participants whose target names "scout" in differentDriverFrom: critic (claudeAgent).',
+      ),
+    });
+  });
+
+  it("accepts a driver no peer or diversity rule excludes", () => {
+    expect(linkedOfferDriverRefusal(offered, "scout", codex, [claude], [critic])).toBeUndefined();
   });
 });
