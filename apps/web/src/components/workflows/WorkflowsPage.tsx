@@ -589,7 +589,6 @@ export function WorkflowsPage() {
           <WorkflowInbox
             environmentIds={[firstWorkflowId, ...otherWorkflowIds]}
             scope={search.view === "queue" ? "needs-you" : (search.view ?? "all")}
-            onChangeView={(view) => go({ view })}
             selectedRun={
               search.run === undefined
                 ? null

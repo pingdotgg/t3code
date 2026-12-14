@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
@@ -57,6 +58,7 @@ import {
 } from "../../rightPanelStore";
 import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
 import { useEnvironments } from "../../state/environments";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -130,7 +132,6 @@ import {
   workflowInboxHeldRun,
   workflowInboxLinks,
   workflowInboxNext,
-  workflowInboxQueue,
   workflowInboxRows,
   workflowInboxRunList,
   workflowInboxRunKey,
@@ -139,9 +140,7 @@ import {
   workflowInboxRowKind,
   workflowInboxStep,
   workflowInboxTags,
-  workflowInboxTier,
   workflowQuestionEvidence,
-  WORKFLOW_INBOX_FILTER,
   WORKFLOW_INBOX_PAUSED_KIND,
   WORKFLOW_INBOX_TIERS,
   WORKFLOW_RUNS_FILTER,
@@ -157,6 +156,7 @@ const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_RECORD = {} as const;
 const EMPTY_MAP: ReadonlyMap<string, string> = new Map();
 const SKELETON_ROWS = Array.from({ length: 14 }, (_, index) => index);
+const CollapsedSections = Schema.Array(Schema.Literals(WORKFLOW_INBOX_TIERS));
 const FINISHED_INITIAL_COUNT = 25;
 const FINISHED_PAGE_COUNT = 30;
 const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md";
@@ -242,13 +242,16 @@ const LETTER_WIDGETS =
 const rowId = (key: string) => `workflow-inbox-${encodeURIComponent(key)}`;
 
 interface Answered {
-  /** The question's row as Needs you lists it, so it keeps its place there once answered. */
   readonly row: WorkflowInboxRow;
   readonly choice: string;
   readonly reason: string;
 }
 
 export type WorkflowsScope = "needs-you" | "approvals" | "all";
+
+// Older links select a status in the same list, with the same way to clear it.
+const filterForScope = (scope: WorkflowsScope): WorkflowRunsStatus =>
+  scope === "approvals" ? "approval" : scope === "needs-you" ? "waiting" : "all";
 
 /** A run on one environment. The address can name a run without its environment. */
 export interface WorkflowRunTarget {
@@ -273,7 +276,6 @@ const showsReference = (tab: WorkflowPaneTab | null, reference: WorkflowRunSubje
 export function WorkflowInbox({
   environmentIds,
   scope,
-  onChangeView,
   selectedRun,
   onOpenRun,
   pane,
@@ -282,7 +284,6 @@ export function WorkflowInbox({
 }: {
   readonly environmentIds: readonly [EnvironmentId, ...EnvironmentId[]];
   readonly scope: WorkflowsScope;
-  readonly onChangeView: (view: "approvals" | "all") => void;
   /** The run the address names: the list opens on it, and moves to it when it changes. */
   readonly selectedRun: {
     readonly environmentId: EnvironmentId | null;
@@ -314,18 +315,31 @@ export function WorkflowInbox({
     label: "workflow answer",
     reportFailure: false,
   });
-  const [queueFilter, setQueueFilter] = useState(WORKFLOW_INBOX_FILTER);
-  const [runsFilter, setRunsFilter] = useState(WORKFLOW_RUNS_FILTER);
-  // Mirror Threads' Settled shelf: Finished starts folded until opened, filtered, or targeted.
-  const [collapsed, setCollapsed] = useState<ReadonlySet<WorkflowInboxTier>>(
-    () => new Set<WorkflowInboxTier>(["finished"]),
+  const [runsFilter, setFilter] = useState({
+    ...WORKFLOW_RUNS_FILTER,
+    status: filterForScope(scope),
+  });
+  const [savedSections, saveSections] = useLocalStorage(
+    "t3code:workflows:collapsed-sections",
+    ["finished"],
+    CollapsedSections,
   );
+  const [filteredSections, setFilteredSections] = useState<readonly WorkflowInboxTier[]>([]);
+  const setRunsFilter = (filter: typeof runsFilter) => {
+    setFilter(filter);
+    setFilteredSections([]);
+  };
+  const [previousScope, setPreviousScope] = useState(scope);
+  if (previousScope !== scope) {
+    setPreviousScope(scope);
+    setRunsFilter({ ...runsFilter, status: filterForScope(scope) });
+  }
   const [finishedLimit, setFinishedLimit] = useState(FINISHED_INITIAL_COUNT);
-  // The row itself, not its key: one closed elsewhere stays shown where it was.
+  // Keep the run identity across status changes and live reordering.
   const [picked, setPicked] = useState<WorkflowInboxRow | null>(null);
   // On narrow screens the list and the detail take turns; a link to a run opens on the run.
   const [reading, setReading] = useState(selectedRun !== null);
-  // Decisions are kept by question, so a draft or an answer is the same in either scope.
+  // Parallel questions in the same run have separate drafts and answers.
   const [answered, setAnswered] = useState<ReadonlyMap<string, Answered>>(() => new Map());
   const [pending, setPending] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -375,29 +389,13 @@ export function WorkflowInbox({
     snapshot === null && error === null ? [environmentId] : [],
   );
   const snapshot = loaded.length > 0 ? loaded : undefined;
-  const allRuns = scope === "all";
-  const approvals = scope === "approvals";
-  const [previousScope, setPreviousScope] = useState(scope);
-  if (previousScope !== scope) {
-    setPreviousScope(scope);
-    if (approvals) setPicked(null);
-  }
-  const waitingRows = (snapshot ?? []).flatMap(({ environmentId, snapshot: entry }) =>
-    workflowInboxRows(environmentId, entry),
-  );
-  const decisions = waitingRows.filter(
-    (row) => row.ask !== null && row.ask.view.choices.length > 0,
-  );
-  const approvalCount = decisions.filter((row) => !answered.has(row.key)).length;
-  const open = approvals ? decisions : waitingRows;
+  const open = loaded
+    .flatMap(({ environmentId, snapshot: entry }) => workflowInboxRows(environmentId, entry))
+    .filter((row) => !answered.has(row.key));
   const openKeys = new Set(open.map((row) => row.key));
-  /** A question still to decide here: open on the server and not answered in this session. */
   const askOpen = (ask: WorkflowInboxAsk | null): ask is WorkflowInboxAsk =>
-    ask !== null && openKeys.has(ask.key) && !answered.has(ask.key);
-  /** A Needs you row still waiting: its question open, or its run still paused for a person. */
-  const rowWaits = (row: WorkflowInboxRow | undefined) =>
-    row !== undefined && (row.ask === null ? openKeys.has(row.key) : askOpen(row.ask));
-  const inboxSources = workflowInboxSources(snapshot ?? []);
+    ask !== null && openKeys.has(ask.key);
+  const inboxSources = workflowInboxSources(loaded);
   const nodeKey = (environmentId: EnvironmentId, runId: string) => `${environmentId}/${runId}`;
   const nodeByKey = new Map(
     inboxSources.flatMap(({ environmentId, groups }) =>
@@ -415,90 +413,58 @@ export function WorkflowInbox({
     return node?.run.runId ?? runId;
   };
   const allNodes = workflowInboxAllRuns(inboxSources);
-  const answeredRows = [...answered.values()].map((entry) => entry.row);
-  // A workflow picked under Needs you stays offered, and applied, once its questions are answered.
   const workflowNames = [
     ...new Set(
-      allRuns
-        ? inboxSources.flatMap(({ groups }) =>
-            groups.workflows.filter((section) => !section.neverRan).map((section) => section.name),
-          )
-        : [
-            ...[...open, ...answeredRows].flatMap((row) =>
-              row.run === null ? [] : [row.run.workflow],
-            ),
-            ...(queueFilter.workflow === null ? [] : [queueFilter.workflow]),
-          ],
+      inboxSources.flatMap(({ groups }) =>
+        groups.workflows.filter((section) => !section.neverRan).map((section) => section.name),
+      ),
     ),
   ].toSorted((left, right) => left.localeCompare(right));
   const tags = workflowInboxTags(allNodes);
   // A filter on what is no longer there, such as an environment that went away, filters nothing.
   const kept = <V,>(value: V | null, among: ReadonlyArray<V>) =>
     value !== null && among.includes(value) ? value : null;
-  const workflowFilter = kept(allRuns ? runsFilter.workflow : queueFilter.workflow, workflowNames);
+  const workflowFilter = kept(runsFilter.workflow, workflowNames);
   const tagFilter = kept(runsFilter.tag, tags);
-  const environmentFilter = kept(
-    allRuns ? runsFilter.environmentId : queueFilter.environmentId,
-    environmentIds,
+  const environmentFilter = kept(runsFilter.environmentId, environmentIds);
+  const queue = workflowInboxRunList(
+    allNodes,
+    {
+      ...runsFilter,
+      workflow: workflowFilter,
+      tag: tagFilter,
+      environmentId: environmentFilter,
+    },
+    open.filter((row) => row.run === null),
   );
-  const closedElsewhere =
-    !allRuns &&
-    picked !== null &&
-    picked.ask !== null &&
-    picked.key === picked.ask.key &&
-    !openKeys.has(picked.key) &&
-    !answered.has(picked.key)
-      ? picked
-      : null;
-  const queue = allRuns
-    ? workflowInboxRunList(allNodes, {
-        ...runsFilter,
-        workflow: workflowFilter,
-        tag: tagFilter,
-        environmentId: environmentFilter,
-      })
-    : workflowInboxQueue(
-        open,
-        closedElsewhere === null ? answeredRows : [...answeredRows, closedElsewhere],
-        { ...queueFilter, workflow: workflowFilter, environmentId: environmentFilter },
-      );
   const queueByKey = new Map(queue.map((row) => [row.key, row]));
-  const hasRunsFilterActive =
-    runsFilter.text.trim() !== "" ||
+  const filtering =
     runsFilter.status !== "all" ||
+    runsFilter.text.trim() !== "" ||
+    runsFilter.kind !== null ||
     workflowFilter !== null ||
     tagFilter !== null ||
-    environmentFilter !== null ||
-    runsFilter.sort !== "priority";
-  const forceFinishedOpen =
-    hasRunsFilterActive ||
-    (selectedRun !== null &&
-      queue.some(
-        (row) =>
-          row.tier === "finished" &&
-          (selectedRun.environmentId === null || row.environmentId === selectedRun.environmentId) &&
-          (row.runId === selectedRun.runId ||
-            row.runId === rootOf(row.environmentId, selectedRun.runId)),
-      )) ||
-    queue.every((row) => row.tier === "finished");
-  const tierClosed = (tier: WorkflowInboxTier) =>
-    tier === "finished" ? !forceFinishedOpen && collapsed.has(tier) : collapsed.has(tier);
-  const shown = (row: WorkflowInboxRow | undefined) =>
-    row !== undefined && !(allRuns && tierClosed(row.tier));
-  // Under Needs you the list moves over answered rows; under All runs every shown run is a stop.
-  const stops = (key: string) =>
-    allRuns ? shown(queueByKey.get(key)) : rowWaits(queueByKey.get(key));
+    environmentFilter !== null;
+  const collapsed = filtering ? filteredSections : savedSections;
+  const tierClosed = (tier: WorkflowInboxTier) => collapsed.includes(tier);
+  const toggleSection = (tier: WorkflowInboxTier) => {
+    const next = tierClosed(tier)
+      ? collapsed.filter((item) => item !== tier)
+      : [...collapsed, tier];
+    if (filtering) setFilteredSections(next);
+    else saveSections(next);
+  };
+  const shown = (row: WorkflowInboxRow | undefined) => row !== undefined && !tierClosed(row.tier);
+  const stops = (key: string) => shown(queueByKey.get(key));
+  const approvals = queue.filter((row) => row.tier === "approval" && askOpen(row.ask));
   const names = (row: WorkflowInboxRow, target: WorkflowRunTarget | null) =>
     target !== null &&
     row.environmentId === target.environmentId &&
     (row.runId === target.runId ||
       row.runId === rootOf(target.environmentId, target.runId) ||
       row.ask?.question.runId === target.runId);
-  const waiting = open.filter((row) => !answered.has(row.key)).length;
-  const shownWaiting = allRuns ? 0 : queue.filter(rowWaits).length;
-  const hiddenWaiting = waiting - shownWaiting;
   // A run the address comes to name, as from a link, shows as itself, whatever the list holds:
-  // a run another invoked, or one this scope does not list. Picking a row leaves it.
+  // a run another invoked, or one outside the filter. Picking a row leaves it.
   const selectedKey =
     selectedRun === null ? null : `${selectedRun.environmentId ?? ""}/${selectedRun.runId}`;
   const [named, setNamed] = useState(selectedRun);
@@ -530,61 +496,26 @@ export function WorkflowInbox({
     (named.environmentId === null
       ? loadingIds.length === 0
       : !loadingIds.includes(named.environmentId));
-  const namedRow =
+  const namedRows =
     namedNode === undefined || namedTarget === null
-      ? null
-      : (workflowInboxRunRows([
-          {
-            environmentId: namedTarget.environmentId,
-            node: namedNode,
-            tier: workflowInboxTier(namedNode),
-          },
-        ])[0] ?? null);
-  /** The row of the list that stands for `row`: itself, its question, or its piece of work. */
+      ? []
+      : workflowInboxRunRows([{ environmentId: namedTarget.environmentId, node: namedNode }]);
   const listedRow = (row: WorkflowInboxRow) =>
     queueByKey.get(row.key) ??
-    (row.ask === null
-      ? queue.find(
-          (candidate) =>
-            candidate.ask === null &&
-            candidate.environmentId === row.environmentId &&
-            candidate.runId === row.runId,
-        )
-      : queue.find((candidate) => candidate.ask?.key === row.ask?.key)) ??
-    (allRuns
-      ? queueByKey.get(workflowInboxRunKey(row.environmentId, rootOf(row.environmentId, row.runId)))
-      : undefined) ??
+    queueByKey.get(workflowInboxRunKey(row.environmentId, rootOf(row.environmentId, row.runId))) ??
+    queue.find((candidate) => names(candidate, row)) ??
     null;
-  // The pick follows across scopes: the same question, else the same run, else the first stop.
-  const pickedRow =
-    picked === null
-      ? null
-      : (queueByKey.get(picked.key) ??
-        queue.find(
-          (row) => names(row, picked) || (picked.ask !== null && row.ask?.key === picked.ask.key),
-        ) ??
+  // A link opens the named run itself, even when the sidebar groups it under its parent.
+  const selected =
+    named !== null
+      ? (namedRows.find((row) => row.key === picked?.key) ?? namedRows[0] ?? null)
+      : ((picked === null ? null : listedRow(picked)) ??
+        queue.find((row) => stops(row.key)) ??
         null);
-  // Opening the picked question's run names that run; the question stays the one picked, even
-  // while a filter hides it from the list.
-  const selected: WorkflowInboxRow | null =
-    namedTarget !== null &&
-    picked !== null &&
-    picked.runId === namedTarget.runId &&
-    picked.environmentId === namedTarget.environmentId
-      ? (queueByKey.get(picked.key) ?? picked)
-      : named !== null
-        ? namedRow === null
-          ? null
-          : (queueByKey.get(namedRow.key) ?? namedRow)
-        : (pickedRow ?? queue.find((row) => stops(row.key)) ?? null);
-  /** The row the list highlights and J and K move from. */
   const current = selected === null ? null : listedRow(selected);
-  const position = !approvals || current === null ? -1 : queue.indexOf(current);
-  // What shows is kept as picked, so the list reordering under it, an answer closing its question
-  // or a switch of scope never moves the detail to another run, including one a link opened.
-  const shownRow = current ?? selected;
-  if (shownRow !== null && (picked === null || (named !== null && picked.key !== shownRow.key))) {
-    setPicked(shownRow);
+  const position = current === null ? -1 : approvals.indexOf(current);
+  if (selected !== null && (picked === null || (named !== null && picked.key !== selected.key))) {
+    setPicked(selected);
   }
   const ask = selected?.ask ?? null;
   const deciding = askOpen(ask);
@@ -654,7 +585,7 @@ export function WorkflowInbox({
   const kindCounts = new Map<string, number>();
   for (const row of open) {
     const kind = workflowInboxRowKind(row);
-    if (!answered.has(row.key)) kindCounts.set(kind, (kindCounts.get(kind) ?? 0) + 1);
+    kindCounts.set(kind, (kindCounts.get(kind) ?? 0) + 1);
   }
 
   const setIn = <V,>(map: ReadonlyMap<string, V>, key: string, value: V | undefined) => {
@@ -788,7 +719,7 @@ export function WorkflowInbox({
     const active = document.activeElement;
     if (!detailSection.current?.contains(active)) return;
     if (
-      !approvals &&
+      position === -1 &&
       runBox.current?.contains(active) &&
       active !== reasonInput.current &&
       next !== null
@@ -821,30 +752,21 @@ export function WorkflowInbox({
     }
   };
 
-  const changeView = (view: "approvals" | "all") => {
-    if (scope === view) return;
-    picks.current += 1;
-    setNamed(null);
-    setInspected(null);
-    setArmed(null);
-    setReading(view === "approvals");
-    if (view === "approvals") setQueueFilter(WORKFLOW_INBOX_FILTER);
-    if (sidebarHost.managed && isMobile) setOpenMobile(false);
-    useRightPanelStore.getState().show(WORKFLOWS_PANEL_REF);
-    focusList();
-    onChangeView(view);
-  };
-
   const move = (step: 1 | -1) => {
     const next = workflowInboxStep(queue, current?.key ?? null, step, stops);
     if (next !== current?.key) pick(next);
   };
-  // Move on after answer/resume only if the user hasn't picked another row (key may already be gone).
-  const advance = useStableCallback((from: string, picksAtAnswer: number) => {
-    if (allRuns || picks.current !== picksAtAnswer) return;
-    const next = workflowInboxNext(queue, from, (key) => key !== from && stops(key));
-    show(queue.find((candidate) => candidate.key === next) ?? null);
-  });
+  // The subscription can move the run before the answer returns. Use the order at submit,
+  // but only advance to a question that still matches the user's current filters.
+  const advance = useStableCallback(
+    (from: string, picksAtAnswer: number, order: readonly WorkflowInboxRow[]) => {
+      if (picks.current !== picksAtAnswer || tierClosed("approval")) return;
+      const available = approvals.filter((row) => row.key !== from && !pending.has(row.key));
+      const keys = new Set(available.map((row) => row.key));
+      const next = workflowInboxNext(order, from, (key) => keys.has(key)) ?? available[0]?.key;
+      if (next !== undefined) show(queueByKey.get(next) ?? null);
+    },
+  );
 
   const submit = async (row: WorkflowInboxRow, choice: WorkflowQuestionChoice) => {
     const question = row.ask;
@@ -859,7 +781,7 @@ export function WorkflowInbox({
       return;
     }
     // Disabling the focused composer would hand Enter to the next run's header.
-    if (approvals) focusList();
+    focusList();
     setArmed(null);
     const picksAtAnswer = picks.current;
     setErrors((current) => setIn(current, question.key, undefined));
@@ -879,21 +801,16 @@ export function WorkflowInbox({
       setErrors((current) => setIn(current, question.key, failureText(result)));
       return;
     }
-    // Kept as Needs you lists it, whichever scope it was answered in.
-    const listed = open.find((candidate) => candidate.key === question.key) ?? row;
-    setAnswered((current) =>
-      setIn(current, question.key, { row: listed, choice: choice.value, reason }),
-    );
+    setAnswered((current) => setIn(current, question.key, { row, choice: choice.value, reason }));
     setReasons((current) => setIn(current, question.key, undefined));
-    // Needs you is worked through, so it moves on; All runs stays on the run, which goes on.
-    if (!allRuns) advance(question.key, picksAtAnswer);
+    advance(question.key, picksAtAnswer, approvals);
   };
 
   const resumeHeld = async () => {
     if (selected === null || heldNode === null || !held.canResume) return;
     const from = selected.key;
     const picksAtResume = picks.current;
-    if (await held.resume()) advance(from, picksAtResume);
+    if (await held.resume()) advance(from, picksAtResume, approvals);
   };
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
@@ -1001,9 +918,12 @@ export function WorkflowInbox({
     }
     switch (event.key) {
       case "a":
-        if (allRuns && approvalCount > 0) {
+        if (approvals[0]) {
           event.preventDefault();
-          changeView("approvals");
+          if (tierClosed("approval")) toggleSection("approval");
+          useRightPanelStore.getState().show(WORKFLOWS_PANEL_REF);
+          pick(approvals[0].key);
+          focusList();
         }
         return;
       case "j":
@@ -1457,7 +1377,7 @@ export function WorkflowInbox({
         <T>Loading the run…</T>
       </p>
     );
-  const previousAnswer = approvals ? [...answered.values()].at(-1) : undefined;
+  const previousAnswer = [...answered.values()].at(-1);
   const actionBar =
     selected === null ? null : ask !== null ? (
       <DecisionBar
@@ -1569,7 +1489,7 @@ export function WorkflowInbox({
           className="flex min-h-0 min-w-0 flex-1 flex-col"
         >
           <div
-            key={approvals ? ask?.key : undefined}
+            key={ask?.key ?? currentRunKey}
             ref={attachRunScroll}
             role="region"
             tabIndex={-1}
@@ -1589,23 +1509,23 @@ export function WorkflowInbox({
       </div>
     );
 
-  const filterText = allRuns ? runsFilter.text : queueFilter.text;
+  const filterText = runsFilter.text;
   const applyFilter = (apply: () => void) => {
     filterApplied.current = true;
     apply();
   };
   const tierLabel = (tier: WorkflowInboxTier) =>
-    tier === "needs-you"
-      ? gt({ context: "workflow runs that wait on the user" })`Needs you`
+    tier === "approval"
+      ? gt`Needs approval`
       : tier === "running"
-        ? gt({ context: "workflow runs under way" })`Running`
-        : gt({ context: "workflow runs that ended" })`Finished`;
+        ? gt({ context: "sidebar section" })`Working`
+        : gt({ context: "sidebar section" })`Settled`;
   const statusOptions: ReadonlyArray<{
     readonly value: WorkflowRunsStatus;
     readonly label: string;
   }> = [
     { value: "all", label: gt({ context: "every workflow run, whatever its status" })`All` },
-    { value: "needs-you", label: tierLabel("needs-you") },
+    { value: "approval", label: tierLabel("approval") },
     { value: "running", label: tierLabel("running") },
     {
       value: "paused",
@@ -1617,48 +1537,42 @@ export function WorkflowInbox({
       label: gt({ context: "workflow runs a workflow skipped" })`Skipped`,
     },
   ];
-  const sortOptions = allRuns
-    ? ([
-        { value: "priority", label: gt({ context: "sort order of workflow runs" })`Priority` },
-        { value: "newest", label: gt({ context: "sort order of workflow runs" })`Newest` },
-        { value: "oldest", label: gt({ context: "sort order of workflow runs" })`Oldest` },
-      ] as const)
-    : ([
-        { value: "oldest", label: gt`Oldest first` },
-        { value: "newest", label: gt`Newest first` },
-      ] as const);
+  const sortOptions = [
+    { value: "priority", label: gt({ context: "sort order of workflow runs" })`Priority` },
+    { value: "newest", label: gt({ context: "sort order of workflow runs" })`Newest` },
+    { value: "oldest", label: gt({ context: "sort order of workflow runs" })`Oldest` },
+  ] as const;
   const activeFilters: Array<{
     readonly key: string;
     readonly label: string;
     readonly clear: () => void;
   }> = [];
-  if (allRuns && runsFilter.status !== "all") {
+  const clearStatus = () => setRunsFilter({ ...runsFilter, status: "all" });
+  if (runsFilter.status !== "all" && queue[0]?.tier !== runsFilter.status) {
     const label =
-      statusOptions.find((o) => o.value === runsFilter.status)?.label ?? runsFilter.status;
+      statusOptions.find((o) => o.value === runsFilter.status)?.label ??
+      gt({ context: "workflow runs that wait on the user" })`Needs you`;
     activeFilters.push({
       key: "status",
       label,
-      clear: () => setRunsFilter({ ...runsFilter, status: "all" }),
+      clear: clearStatus,
     });
   }
-  if (!allRuns && queueFilter.kind !== null) {
+  if (runsFilter.kind !== null) {
     activeFilters.push({
       key: "kind",
-      label: kindLabel(queueFilter.kind),
-      clear: () => setQueueFilter({ ...queueFilter, kind: null }),
+      label: kindLabel(runsFilter.kind),
+      clear: () => setRunsFilter({ ...runsFilter, kind: null }),
     });
   }
   if (workflowFilter !== null) {
     activeFilters.push({
       key: "workflow",
       label: workflowFilter,
-      clear: () =>
-        allRuns
-          ? setRunsFilter({ ...runsFilter, workflow: null })
-          : setQueueFilter({ ...queueFilter, workflow: null }),
+      clear: () => setRunsFilter({ ...runsFilter, workflow: null }),
     });
   }
-  if (allRuns && tagFilter !== null) {
+  if (tagFilter !== null) {
     activeFilters.push({
       key: "tag",
       label: `#${tagFilter}`,
@@ -1669,16 +1583,12 @@ export function WorkflowInbox({
     activeFilters.push({
       key: "env",
       label: environmentLabel(environmentFilter),
-      clear: () =>
-        allRuns
-          ? setRunsFilter({ ...runsFilter, environmentId: null })
-          : setQueueFilter({ ...queueFilter, environmentId: null }),
+      clear: () => setRunsFilter({ ...runsFilter, environmentId: null }),
     });
   }
-  const hasNonDefaultSort = allRuns
-    ? runsFilter.sort !== "priority"
-    : queueFilter.sort !== "oldest";
-  const hasActiveFilter = activeFilters.length > 0 || hasNonDefaultSort;
+  const hasNonDefaultSort = runsFilter.sort !== "priority";
+  const hasActiveFilter =
+    activeFilters.length > 0 || runsFilter.status !== "all" || hasNonDefaultSort;
   const renderRow = (row: WorkflowInboxRow) => {
     const askKey = row.ask?.key ?? "";
     return (
@@ -1686,14 +1596,10 @@ export function WorkflowInbox({
         key={row.key}
         row={row}
         node={nodeOf(row.environmentId, row.runId) ?? null}
-        approvals={approvals}
         environmentLabel={severalEnvironments ? environmentLabel(row.environmentId) : null}
         asks={askOpen(row.ask)}
         current={row.key === current?.key}
-        answered={
-          answered.get(askKey)?.choice ??
-          (row.key === closedElsewhere?.key ? gt`Closed elsewhere` : null)
-        }
+        answered={answered.get(askKey)?.choice ?? null}
         pending={pending.get(askKey) ?? null}
         failed={errors.has(askKey)}
         onPick={() => pick(row.key)}
@@ -1701,18 +1607,20 @@ export function WorkflowInbox({
     );
   };
   const panelShown = panelSurface !== null && !previewHidden && panelOpen;
+  const reviewing =
+    runsFilter.status === "approval" || runsFilter.status === "waiting" || runsFilter.kind !== null;
   const clearQueue =
-    snapshot !== undefined && !allRuns && selected === null && !namedMissing ? (
+    snapshot !== undefined && reviewing && selected === null && !namedMissing ? (
       <QueueClear
         answered={answered.size}
-        hiddenWaiting={hiddenWaiting}
-        onShowAll={() => setQueueFilter({ ...WORKFLOW_INBOX_FILTER, sort: queueFilter.sort })}
+        hiddenWaiting={open.filter((row) => row.tier === "approval").length}
+        onShowAll={() => setRunsFilter(WORKFLOW_RUNS_FILTER)}
       />
     ) : null;
   const listSectionEl = (
     <section
       ref={listSection}
-      aria-label={allRuns ? gt`Workflow runs` : gt`Questions waiting on you`}
+      aria-label={gt`Workflow runs`}
       // An attribute, not a class: focus returns to the list once it is no longer hidden.
       hidden={listHidden}
       className={cn(
@@ -1740,11 +1648,10 @@ export function WorkflowInbox({
             type="search"
             value={filterText}
             placeholder={gt({ context: "search field placeholder" })`Search`}
-            aria-label={allRuns ? gt`Search runs` : gt`Search questions`}
+            aria-label={gt`Search runs`}
             onChange={(event) => {
               const text = event.currentTarget.value;
-              if (allRuns) setRunsFilter({ ...runsFilter, text });
-              else setQueueFilter({ ...queueFilter, text });
+              setRunsFilter({ ...runsFilter, text });
             }}
             onKeyDown={(event) => {
               if (event.key === "Enter" || event.key === "ArrowDown") {
@@ -1762,8 +1669,7 @@ export function WorkflowInbox({
               className="shrink-0"
               aria-label={gt`Clear search`}
               onClick={() => {
-                if (allRuns) setRunsFilter({ ...runsFilter, text: "" });
-                else setQueueFilter({ ...queueFilter, text: "" });
+                setRunsFilter({ ...runsFilter, text: "" });
                 filterInput.current?.focus();
               }}
             >
@@ -1787,55 +1693,54 @@ export function WorkflowInbox({
               }
             />
             <MenuPopup align="end" side="bottom">
-              {allRuns ? (
-                <MenuSub>
-                  <MenuSubTrigger>
-                    <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
-                      <span>
-                        <T context="filter of workflow runs by where they stand">Status</T>
-                      </span>
-                      {runsFilter.status !== "all" ? (
-                        <MenuItemDetail>
-                          {statusOptions.find((o) => o.value === runsFilter.status)?.label}
-                        </MenuItemDetail>
-                      ) : null}
+              <MenuSub>
+                <MenuSubTrigger>
+                  <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                    <span>
+                      <T context="filter of workflow runs by where they stand">Status</T>
                     </span>
-                  </MenuSubTrigger>
-                  <MenuSubPopup>
-                    <MenuRadioGroup
-                      value={runsFilter.status}
-                      onValueChange={(next) => {
-                        const picked = statusOptions.find((o) => o.value === next);
-                        if (picked)
-                          applyFilter(() => setRunsFilter({ ...runsFilter, status: picked.value }));
-                      }}
-                    >
-                      {statusOptions.map((option) => (
-                        <MenuRadioItem key={option.value} value={option.value} closeOnClick>
-                          {option.label}
-                        </MenuRadioItem>
-                      ))}
-                    </MenuRadioGroup>
-                  </MenuSubPopup>
-                </MenuSub>
-              ) : kindCounts.size > 0 || queueFilter.kind !== null ? (
+                    {runsFilter.status !== "all" ? (
+                      <MenuItemDetail>
+                        {statusOptions.find((o) => o.value === runsFilter.status)?.label}
+                      </MenuItemDetail>
+                    ) : null}
+                  </span>
+                </MenuSubTrigger>
+                <MenuSubPopup>
+                  <MenuRadioGroup
+                    value={runsFilter.status}
+                    onValueChange={(next) => {
+                      const picked = statusOptions.find((o) => o.value === next);
+                      if (picked)
+                        applyFilter(() => setRunsFilter({ ...runsFilter, status: picked.value }));
+                    }}
+                  >
+                    {statusOptions.map((option) => (
+                      <MenuRadioItem key={option.value} value={option.value} closeOnClick>
+                        {option.label}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </MenuSubPopup>
+              </MenuSub>
+              {kindCounts.size > 0 || runsFilter.kind !== null ? (
                 <MenuSub>
                   <MenuSubTrigger>
                     <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
                       <span>
                         <T context="filter of workflow questions by their kind">Kind</T>
                       </span>
-                      {queueFilter.kind !== null ? (
-                        <MenuItemDetail>{kindLabel(queueFilter.kind)}</MenuItemDetail>
+                      {runsFilter.kind !== null ? (
+                        <MenuItemDetail>{kindLabel(runsFilter.kind)}</MenuItemDetail>
                       ) : null}
                     </span>
                   </MenuSubTrigger>
                   <MenuSubPopup>
                     <MenuRadioGroup
-                      value={queueFilter.kind ?? EVERY}
+                      value={runsFilter.kind ?? EVERY}
                       onValueChange={(next) =>
                         applyFilter(() =>
-                          setQueueFilter({ ...queueFilter, kind: next === EVERY ? null : next }),
+                          setRunsFilter({ ...runsFilter, kind: next === EVERY ? null : next }),
                         )
                       }
                     >
@@ -1872,8 +1777,7 @@ export function WorkflowInbox({
                       onValueChange={(next) =>
                         applyFilter(() => {
                           const workflow = next === EVERY ? null : next;
-                          if (allRuns) setRunsFilter({ ...runsFilter, workflow });
-                          else setQueueFilter({ ...queueFilter, workflow });
+                          setRunsFilter({ ...runsFilter, workflow });
                         })
                       }
                     >
@@ -1889,7 +1793,7 @@ export function WorkflowInbox({
                   </MenuSubPopup>
                 </MenuSub>
               ) : null}
-              {allRuns && tags.length > 0 ? (
+              {tags.length > 0 ? (
                 <MenuSub>
                   <MenuSubTrigger>
                     <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
@@ -1938,8 +1842,7 @@ export function WorkflowInbox({
                       onValueChange={(next) =>
                         applyFilter(() => {
                           const picked = environmentIds.find((c) => c === next) ?? null;
-                          if (allRuns) setRunsFilter({ ...runsFilter, environmentId: picked });
-                          else setQueueFilter({ ...queueFilter, environmentId: picked });
+                          setRunsFilter({ ...runsFilter, environmentId: picked });
                         })
                       }
                     >
@@ -1962,32 +1865,17 @@ export function WorkflowInbox({
                       <T context="verb, button that sorts a list">Sort</T>
                     </span>
                     <MenuItemDetail>
-                      {
-                        sortOptions.find(
-                          (o) => o.value === (allRuns ? runsFilter.sort : queueFilter.sort),
-                        )?.label
-                      }
+                      {sortOptions.find((o) => o.value === runsFilter.sort)?.label}
                     </MenuItemDetail>
                   </span>
                 </MenuSubTrigger>
                 <MenuSubPopup>
                   <MenuRadioGroup
-                    value={allRuns ? runsFilter.sort : queueFilter.sort}
+                    value={runsFilter.sort}
                     onValueChange={(next) =>
                       applyFilter(() => {
-                        if (allRuns) {
-                          const picked = sortOptions.find((o) => o.value === next);
-                          if (
-                            picked &&
-                            (picked.value === "priority" ||
-                              picked.value === "newest" ||
-                              picked.value === "oldest")
-                          ) {
-                            setRunsFilter({ ...runsFilter, sort: picked.value });
-                          }
-                        } else if (next === "oldest" || next === "newest") {
-                          setQueueFilter({ ...queueFilter, sort: next });
-                        }
+                        const picked = sortOptions.find((o) => o.value === next);
+                        if (picked) setRunsFilter({ ...runsFilter, sort: picked.value });
                       })
                     }
                   >
@@ -2005,9 +1893,7 @@ export function WorkflowInbox({
                   <MenuItem
                     onClick={() =>
                       applyFilter(() => {
-                        if (allRuns)
-                          setRunsFilter({ ...WORKFLOW_RUNS_FILTER, text: runsFilter.text });
-                        else setQueueFilter({ ...WORKFLOW_INBOX_FILTER, text: queueFilter.text });
+                        setRunsFilter({ ...WORKFLOW_RUNS_FILTER, text: runsFilter.text });
                       })
                     }
                   >
@@ -2027,32 +1913,6 @@ export function WorkflowInbox({
             ? layoutControls
             : null}
         </div>
-      </div>
-      <div className="mx-(--sidebar-content-inset) mb-2 flex shrink-0 gap-0.5 rounded-lg bg-sidebar-row-hover p-0.5">
-        <Button
-          variant={allRuns ? "outline" : "ghost-muted"}
-          size="compact"
-          aria-pressed={allRuns}
-          className="min-w-0 flex-1"
-          onClick={() => changeView("all")}
-        >
-          <span className="truncate">
-            <T>All runs</T>
-          </span>
-        </Button>
-        <Button
-          variant={approvals ? "outline" : "ghost-muted"}
-          size="compact"
-          className="min-w-0 flex-[2]"
-          aria-pressed={approvals}
-          aria-keyshortcuts={allRuns && approvalCount > 0 ? "A" : undefined}
-          onClick={() => changeView("approvals")}
-        >
-          <span className="truncate">
-            <T>Needs approval</T>
-          </span>
-          <span className="tabular-nums">{approvalCount}</span>
-        </Button>
       </div>
       {activeFilters.length > 0 ? (
         <div className="flex shrink-0 flex-wrap items-center gap-1 px-(--sidebar-content-inset) pb-1.5">
@@ -2097,7 +1957,7 @@ export function WorkflowInbox({
             ))}
           </div>
         ) : queue.length === 0 ? (
-          allRuns ? (
+          !reviewing ? (
             <p className="px-3 py-8 text-center text-xs text-sidebar-muted-foreground">
               {gt`No run matches the filter.`}
             </p>
@@ -2110,69 +1970,73 @@ export function WorkflowInbox({
             data-workspace-focus-default
             role="listbox"
             tabIndex={0}
-            aria-label={allRuns ? gt`Runs` : gt`Questions`}
+            aria-label={gt`Runs`}
             aria-activedescendant={
               current === null || !shown(current) ? undefined : rowId(current.key)
             }
             className="group/list flex min-h-full flex-col gap-0.5 px-(--sidebar-content-inset) pt-0 pb-2 outline-none"
           >
-            {allRuns
-              ? WORKFLOW_INBOX_TIERS.map((tier) => {
-                  const rows = queue.filter((row) => row.tier === tier);
-                  if (rows.length === 0) return null;
-                  const closed = tierClosed(tier);
-                  const visibleRows = tier === "finished" ? rows.slice(0, finishedLimit) : rows;
-                  const hiddenCount = rows.length - visibleRows.length;
-                  return (
-                    <li
-                      key={tier}
-                      role="group"
-                      aria-label={tierLabel(tier)}
-                      className={tier === "finished" ? "mt-auto pt-2" : undefined}
+            {WORKFLOW_INBOX_TIERS.map((tier) => {
+              const rows = queue.filter((row) => row.tier === tier);
+              if (rows.length === 0) return null;
+              const closed = tierClosed(tier);
+              const visibleRows = tier === "finished" ? rows.slice(0, finishedLimit) : rows;
+              const hiddenCount = rows.length - visibleRows.length;
+              return (
+                <li
+                  key={tier}
+                  role="group"
+                  aria-label={tierLabel(tier)}
+                  className={tier === "finished" && !filtering ? "mt-auto pt-2" : undefined}
+                >
+                  <div className="mx-0.5 flex h-8 items-center">
+                    <CollapsibleSectionHeader
+                      expanded={!closed}
+                      onClick={() => toggleSection(tier)}
+                      accessory={<span className="font-normal tabular-nums">{rows.length}</span>}
                     >
-                      {tier === "needs-you" ? null : (
-                        <TierHeader
-                          label={tierLabel(tier)}
-                          count={rows.length}
-                          expanded={!closed}
-                          onToggle={() => {
-                            const next = new Set(collapsed);
-                            if (closed) next.delete(tier);
-                            else next.add(tier);
-                            setCollapsed(next);
-                          }}
-                        />
-                      )}
-                      {closed ? null : (
-                        <ul role="presentation" className="flex flex-col gap-0.5">
-                          {visibleRows.map(renderRow)}
-                          {hiddenCount > 0 ? (
-                            <li>
-                              <button
-                                type="button"
-                                onClick={() => setFinishedLimit((n) => n + FINISHED_PAGE_COUNT)}
-                                className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 text-left text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                              >
-                                <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
-                                {gt`${plural(
-                                  { count: Math.min(hiddenCount, FINISHED_PAGE_COUNT) },
-                                  {
-                                    one: part`Show ${{ count: Math.min(hiddenCount, FINISHED_PAGE_COUNT) }} more`,
-                                    other: part`Show ${{ count: Math.min(hiddenCount, FINISHED_PAGE_COUNT) }} more`,
-                                  },
-                                )}`}
-                              </button>
-                            </li>
-                          ) : null}
-                        </ul>
-                      )}
-                    </li>
-                  );
-                })
-              : queue.map(renderRow)}
+                      {tierLabel(tier)}
+                    </CollapsibleSectionHeader>
+                    {runsFilter.status === tier ? (
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        aria-label={gt`Show all`}
+                        onClick={clearStatus}
+                      >
+                        <XIcon aria-hidden />
+                      </Button>
+                    ) : null}
+                  </div>
+                  {closed ? null : (
+                    <ul role="presentation" className="flex flex-col gap-0.5">
+                      {visibleRows.map(renderRow)}
+                      {hiddenCount > 0 ? (
+                        <li>
+                          <button
+                            type="button"
+                            onClick={() => setFinishedLimit((n) => n + FINISHED_PAGE_COUNT)}
+                            className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 text-left text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                          >
+                            <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+                            {gt`${plural(
+                              { count: Math.min(hiddenCount, FINISHED_PAGE_COUNT) },
+                              {
+                                one: part`Show ${{ count: Math.min(hiddenCount, FINISHED_PAGE_COUNT) }} more`,
+                                other: part`Show ${{ count: Math.min(hiddenCount, FINISHED_PAGE_COUNT) }} more`,
+                              },
+                            )}`}
+                          </button>
+                        </li>
+                      ) : null}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
-        {sidebarHost.managed && approvals ? null : clearQueue}
+        {sidebarHost.managed ? null : clearQueue}
       </ScrollArea>
     </section>
   );
@@ -2203,7 +2067,7 @@ export function WorkflowInbox({
                 <div className="mr-px flex shrink-0 items-center gap-1">{layoutControls}</div>
               ) : null}
             </WorkspacePageHeader>
-            {approvals ? clearQueue : null}
+            {clearQueue}
           </div>
         ) : null
       ) : (
@@ -2216,69 +2080,27 @@ export function WorkflowInbox({
               siblings.length === 0 ? (
                 <WorkspacePageHeader data-chat-header electron={isElectron}>
                   <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
-                    <WorkspaceBreadcrumbItem
-                      current={!approvals && selected?.run?.workflow === undefined}
-                    >
-                      {approvals ? (
-                        <button
-                          type="button"
-                          className="cursor-pointer hover:text-foreground"
-                          onClick={() => changeView("all")}
-                        >
-                          <WorkspaceBreadcrumbText>
-                            <T>Workflows</T>
-                          </WorkspaceBreadcrumbText>
-                        </button>
-                      ) : (
-                        <WorkspaceBreadcrumbText>
-                          <T>Workflows</T>
-                        </WorkspaceBreadcrumbText>
-                      )}
+                    <WorkspaceBreadcrumbItem>
+                      <WorkspaceBreadcrumbText>
+                        <T>Workflows</T>
+                      </WorkspaceBreadcrumbText>
                     </WorkspaceBreadcrumbItem>
-                    {approvals ? (
-                      <>
-                        <WorkspaceBreadcrumbSeparator />
-                        <WorkspaceBreadcrumbItem current>
-                          <WorkspaceBreadcrumbText>
-                            <T>Needs approval</T>
-                          </WorkspaceBreadcrumbText>
-                        </WorkspaceBreadcrumbItem>
-                      </>
-                    ) : selected?.run?.workflow === undefined ? null : (
-                      <>
-                        <WorkspaceBreadcrumbSeparator>
-                          <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-                        </WorkspaceBreadcrumbSeparator>
-                        <WorkspaceBreadcrumbItem current>
-                          <WorkspaceBreadcrumbText>{selected.run.workflow}</WorkspaceBreadcrumbText>
-                        </WorkspaceBreadcrumbItem>
-                      </>
-                    )}
+                    <WorkspaceBreadcrumbSeparator />
+                    <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+                      <WorkspaceBreadcrumbText title={panelTitle}>
+                        {panelTitle}
+                      </WorkspaceBreadcrumbText>
+                    </WorkspaceBreadcrumbItem>
                   </WorkspaceBreadcrumb>
-                  {approvals && position >= 0 ? (
+                  {position >= 0 && approvals.length > 1 ? (
                     <div className="flex shrink-0 items-center gap-1">
-                      <span
-                        aria-hidden
-                        className="me-1 hidden h-1 w-10 overflow-hidden rounded-full bg-muted sm:block"
-                      >
-                        <span
-                          className="block h-full bg-info"
-                          style={{ width: `${((position + 1) / queue.length) * 100}%` }}
-                        />
-                      </span>
-                      <span
-                        role="status"
-                        className="me-1 text-xs text-muted-foreground tabular-nums"
-                      >
-                        {gt`${{ current: position + 1 }} of ${{ total: queue.length }}`}
-                      </span>
                       <Button
                         size="icon-xs"
                         variant="ghost-muted"
-                        disabled={!queue.slice(0, position).some(rowWaits)}
+                        disabled={position === 0}
                         aria-label={gt`Previous question`}
                         onClick={() => {
-                          move(-1);
+                          pick(approvals[position - 1]?.key ?? null);
                           focusList();
                         }}
                       >
@@ -2287,10 +2109,10 @@ export function WorkflowInbox({
                       <Button
                         size="icon-xs"
                         variant="ghost-muted"
-                        disabled={!queue.slice(position + 1).some(rowWaits)}
+                        disabled={position === approvals.length - 1}
                         aria-label={gt`Next question`}
                         onClick={() => {
-                          move(1);
+                          pick(approvals[position + 1]?.key ?? null);
                           focusList();
                         }}
                       >
@@ -2412,30 +2234,6 @@ function WorkflowsColumns({
   );
 }
 
-function TierHeader({
-  label,
-  count,
-  expanded,
-  onToggle,
-}: {
-  readonly label: string;
-  readonly count: number;
-  readonly expanded: boolean;
-  readonly onToggle: () => void;
-}) {
-  return (
-    <div className="mx-0.5 h-8">
-      <CollapsibleSectionHeader
-        expanded={expanded}
-        onClick={onToggle}
-        accessory={<span className="font-normal tabular-nums">{count}</span>}
-      >
-        {label}
-      </CollapsibleSectionHeader>
-    </div>
-  );
-}
-
 type RowTone = "input" | "failed" | "working" | "quiet";
 const ROW_TONE_DOT: Record<Exclude<RowTone, "quiet">, string> = {
   input: "bg-warning",
@@ -2444,7 +2242,7 @@ const ROW_TONE_DOT: Record<Exclude<RowTone, "quiet">, string> = {
 };
 // Waiting on you reads at full contrast, work under way slightly softer, ended work quietest.
 const TIER_TITLE: Record<WorkflowInboxTier, string> = {
-  "needs-you": "text-sidebar-foreground",
+  approval: "text-sidebar-foreground",
   running: "text-sidebar-foreground/85",
   finished: "text-sidebar-muted-foreground",
 };
@@ -2574,7 +2372,7 @@ function subjectNumberLabel(subject: WorkflowRunSubject, item: WorkflowInboxRow[
 
 /** When a row's age counts from: since it waits on you, since it started, or since it ended. */
 const rowSince = (row: WorkflowInboxRow) => {
-  if (row.tier === "needs-you" || row.ask !== null) {
+  if (row.tier === "approval" || row.ask !== null) {
     return row.ask?.question.askedAt ?? row.run?.updatedAt ?? null;
   }
   if (row.run === null) return null;
@@ -2610,7 +2408,6 @@ function AnswerMark({ choice }: { readonly choice: string }) {
 }
 
 function InboxRowItem({
-  approvals,
   row,
   node,
   environmentLabel,
@@ -2624,7 +2421,6 @@ function InboxRowItem({
   readonly row: WorkflowInboxRow;
   readonly node: WorkflowRunNode | null;
   readonly environmentLabel: string | null;
-  readonly approvals: boolean;
   /** A question is open on it, to decide here. */
   readonly asks: boolean;
   readonly current: boolean;
@@ -2687,9 +2483,7 @@ function InboxRowItem({
       onClick={onPick}
     >
       <span className="flex min-w-0 items-center gap-2">
-        <span className="flex w-2 shrink-0 items-center justify-center">
-          {approvals && state.tone === "input" ? null : state.indicator}
-        </span>
+        <span className="flex w-2 shrink-0 items-center justify-center">{state.indicator}</span>
         <span
           data-row-title
           className={cn(

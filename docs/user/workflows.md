@@ -82,11 +82,11 @@ t3 workflow store set <key> '<json>'
 
 ## Follow runs, agent threads, and failures
 
-Switch to **Workflows** under the T3 Code mark, or use **Open workflows** in the command palette (web/desktop). **All runs** lists recent runs and older ones that still need you across connected environments. Pick a run to answer a question, resume it (Enter), inspect its steps or cancel it. Press L to open a linked issue, pull request or agent thread and Esc to return.
+Switch to **Workflows** under the T3 Code mark, or use **Open workflows** in the command palette (web/desktop). The sidebar groups runs from connected environments into three collapsible sections. **Needs approval** lists open questions with choices, oldest first. **Working** includes active and paused runs, most recently updated first. Expand **Settled** to see completed runs. Use **Filter runs** to narrow the list by status, question kind, workflow, tag or environment.
 
-Choose **Needs approval** (A with the list focused) to work through open questions with choices, oldest first. Read the question and recent results, then click a choice. With the list focused, press a number to select a choice and Enter to send it. If a reason is required, type it and press Enter. Shift+Enter adds a line. Esc cancels the selection and keeps the draft. A successful answer opens the next question.
+With the list focused, press A to jump to the first matching approval. Click a choice, or press its number and then Enter. If a reason is required, type it and press Enter. Shift+Enter adds a line. Esc cancels the selection and keeps the draft with that question. After a successful answer, the next matching approval opens. Choose **View run** to revisit the previous decision.
 
-J and K move between open questions without sending an answer. Your draft reason stays with its question. Choose **View run** to revisit the last decision or **All runs** to leave the queue.
+J and K move through visible runs without sending an answer. Pick a run to inspect its steps, resume it (Enter) or cancel it. Press L to open a linked issue, pull request or agent thread and Esc to return.
 
 - **Agent steps**: Each `agent` step runs in a regular thread (hidden from sidebar lists) that you can open live from the run. Supports custom `workspace`, `runtimeMode`, `interactionMode`, `title`, typed `returns`, and [linked environments](./remote-access.md#link-another-environment).
 - **Retries & pausing**: Failed code steps auto-retry after 5, 20, and 80 minutes (or immediately on **Resume**). Failed or timed-out agent steps pause for manual resume (offline-start failures auto-retry). Cancelling stops active agent turns and child runs permanently.

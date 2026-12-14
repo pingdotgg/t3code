@@ -20892,15 +20892,12 @@
   "c39d3d15fe08b066": "此运行不再列出它。",
   "fe37795066feca8e": "还没有工作流运行",
   "7f9ba1635ae9dda1": "工作流运行",
-  "7782481f5c90d8ae": "等待你回答的问题",
   "6ab17ee6d574224b": "筛选运行",
   "1f234f546c8cb9d5": "全部工作流",
   "543a3951db444a35": "所有类型",
   "ac0aa5d12ede894b": "正在加载工作流运行",
   "3c5913885f50099a": "没有符合筛选条件的运行。",
   "9df234c85ea4dd13": "运行",
-  "cf89c8609f7d9be1": "问题",
-  "ddb4eff81475fcdd": "已在别处关闭",
   "53df0600313b6fc3": [
     [
       "count",
@@ -21840,8 +21837,6 @@
   "f299f44b785e5853": "Workflow run",
   "aef880ea5764d8c4": "Select a run first",
   "7c3fb7d13f1dca5a": "Needs you",
-  "148a1a7017316b42": "Running",
-  "988aefc07f7d05fc": "Finished",
   "f41fc02494b881b6": "All",
   "11994d8d83cefeee": "Paused",
   "39c9de9993d07d31": "Skipped",
@@ -21849,7 +21844,6 @@
   "9f401b6369957d62": "Newest",
   "f95ce2633bb3ad62": "Oldest",
   "1519dcd526ea2606": "Search runs",
-  "db9a32efaa47a7a9": "Search questions",
   "2a2714241a93ff0b": "All tags",
   "7acef5517195fa26": ["正在等待 ", ["pool"]],
   "3e52bc2b3ba49404": ["PR ", ["number"]],
@@ -22041,9 +22035,7 @@
   "fa04db605a873228": "工作流文件",
   "bc11029e29f2b1db": "无法加载",
   "cb6af3b1f18e1069": "返回运行列表",
-  "af52301cc40d02ae": [["current"], " / ", ["total"]],
   "a29147111fc8ab3b": "查看运行",
-  "4320e58d36ca42f0": "全部运行",
   "513b0e9632c47365": "已暂缓",
   "d1d97ab3eb5e3f7a": [
     [

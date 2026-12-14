@@ -5,12 +5,11 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   workflowInboxAllRuns,
   workflowInboxNext,
-  workflowInboxQueue,
+  workflowInboxSources,
   workflowInboxRows,
   workflowInboxRunList,
   workflowInboxRunRows,
   workflowInboxTags,
-  WORKFLOW_INBOX_FILTER,
   WORKFLOW_INBOX_PAUSED_KIND,
   WORKFLOW_RUNS_FILTER,
   type WorkflowRunsFilter,
@@ -91,23 +90,36 @@ describe("workflow inbox queue", () => {
     expect(rows.map((row) => row.item)).toEqual(["issue", "pr", "issue"]);
   });
 
-  it("keeps an answered row in its place so the rows around it do not move", () => {
-    const answered = rows[1]!;
-    const open = rows.filter((row) => row !== answered);
-    const queue = workflowInboxQueue(open, [answered], WORKFLOW_INBOX_FILTER);
-    expect(keys(queue)).toEqual(keys(rows));
-  });
+  const filtered = (
+    source: WorkflowRunsSnapshot,
+    filter: Partial<WorkflowRunsFilter> = {},
+    ids = [laptop],
+  ) =>
+    workflowInboxRunList(
+      workflowInboxAllRuns(
+        workflowInboxSources(ids.map((environmentId) => ({ environmentId, snapshot: source }))),
+      ),
+      { ...WORKFLOW_RUNS_FILTER, ...filter },
+    );
 
-  it("filters by kind and words, and sorts newest first", () => {
-    const queue = workflowInboxQueue(rows, [], {
-      ...WORKFLOW_INBOX_FILTER,
-      text: "crash",
-      kind: "bug",
-      sort: "newest",
-    });
-    expect(queue.map((row) => row.runId)).toEqual(["a"]);
-    const newest = workflowInboxQueue(rows, [], { ...WORKFLOW_INBOX_FILTER, sort: "newest" });
-    expect(newest.map((row) => row.runId)).toEqual(["c", "b", "a"]);
+  it("filters parallel decisions independently and orders the oldest approvals first", () => {
+    const parallel = {
+      ...snapshot,
+      questions: [
+        { ...question("a", "2026-12-01T10:01:00.000Z", "merge"), name: "publish" },
+        ...snapshot.questions,
+      ],
+    };
+    expect(filtered(parallel).map((row) => row.ask?.question.name)).toEqual([
+      "ask",
+      "publish",
+      "ask",
+      "ask",
+    ]);
+    expect(filtered(parallel, { text: "crash", kind: "bug" }).map((row) => row.runId)).toEqual([
+      "a",
+    ]);
+    expect(filtered(parallel, { kind: "merge" }).map((row) => row.runId)).toEqual(["a", "b"]);
   });
 
   it("lists a manually paused run beside the questions, but not one that retries by itself", () => {
@@ -127,33 +139,24 @@ describe("workflow inbox queue", () => {
         },
       ],
     };
-    const all = workflowInboxRows(laptop, paused);
-    const oldest = workflowInboxQueue(all, [], WORKFLOW_INBOX_FILTER);
-    // Ordered by when it paused, among the questions by when they were asked.
-    expect(oldest.map((row) => row.runId)).toEqual(["a", "held", "b", "c"]);
-    expect(oldest[1]!.ask).toBeNull();
-    const onlyPaused = workflowInboxQueue(all, [], {
-      ...WORKFLOW_INBOX_FILTER,
-      kind: WORKFLOW_INBOX_PAUSED_KIND,
-    });
+    expect(filtered(paused, { status: "waiting" }).map((row) => row.runId)).toEqual([
+      "a",
+      "b",
+      "c",
+      "held",
+    ]);
+    const onlyPaused = filtered(paused, { kind: WORKFLOW_INBOX_PAUSED_KIND });
     expect(onlyPaused.map((row) => row.runId)).toEqual(["held"]);
   });
 
   it("narrows by workflow and environment", () => {
     const server = EnvironmentId.make("server");
-    const both = [...rows, ...workflowInboxRows(server, snapshot)];
-    const review = workflowInboxQueue(both, [], {
-      ...WORKFLOW_INBOX_FILTER,
-      workflow: "pr-review",
-    });
+    const review = filtered(snapshot, { workflow: "pr-review" }, [laptop, server]);
     expect(review.map((row) => `${row.environmentId}:${row.runId}`)).toEqual([
       "laptop:b",
       "server:b",
     ]);
-    const onServer = workflowInboxQueue(both, [], {
-      ...WORKFLOW_INBOX_FILTER,
-      environmentId: server,
-    });
+    const onServer = filtered(snapshot, { environmentId: server }, [laptop, server]);
     expect(onServer.every((row) => row.environmentId === server)).toBe(true);
     expect(onServer).toHaveLength(3);
   });
@@ -209,29 +212,29 @@ describe("workflow inbox across environments", () => {
       ...filter,
     }).map((row) => `${row.tier}:${row.runId}`);
 
-  it("groups every environment's runs by priority: needs you, then running, then finished", () => {
+  it("groups every environment's runs by priority: approvals, working, settled", () => {
     // Each tier shows its latest activity first. A run retrying by itself runs quietly, and a
     // skipped one stays out until asked for.
     expect(listed()).toEqual([
-      "needs-you:held",
-      "needs-you:asks",
+      "approval:asks",
       "running:retrying",
       "running:busy",
+      "running:held",
       "finished:done",
     ]);
   });
 
   it("orders each tier by when runs started, newest or oldest first", () => {
     expect(listed({ sort: "newest" })).toEqual([
-      "needs-you:asks",
-      "needs-you:held",
+      "approval:asks",
       "running:retrying",
       "running:busy",
+      "running:held",
       "finished:done",
     ]);
     expect(listed({ sort: "oldest" })).toEqual([
-      "needs-you:held",
-      "needs-you:asks",
+      "approval:asks",
+      "running:held",
       "running:busy",
       "running:retrying",
       "finished:done",
@@ -239,9 +242,13 @@ describe("workflow inbox across environments", () => {
   });
 
   it("filters by status, including paused and skipped runs", () => {
-    expect(listed({ status: "needs-you" })).toEqual(["needs-you:held", "needs-you:asks"]);
-    expect(listed({ status: "running" })).toEqual(["running:retrying", "running:busy"]);
-    expect(listed({ status: "paused" })).toEqual(["needs-you:held", "running:retrying"]);
+    expect(listed({ status: "approval" })).toEqual(["approval:asks"]);
+    expect(listed({ status: "running" })).toEqual([
+      "running:retrying",
+      "running:busy",
+      "running:held",
+    ]);
+    expect(listed({ status: "paused" })).toEqual(["running:retrying", "running:held"]);
     expect(listed({ status: "finished" })).toEqual(["finished:done"]);
     expect(listed({ status: "skipped" })).toEqual(["finished:skip"]);
   });
@@ -257,8 +264,8 @@ describe("workflow inbox across environments", () => {
   it("keys the same run id on two environments apart", () => {
     const node = groups([changed("same", 1)]).workflows[0]!.active[0]!;
     const keyed = workflowInboxRunRows([
-      { environmentId: laptop, node, tier: "running" },
-      { environmentId: server, node, tier: "running" },
+      { environmentId: laptop, node },
+      { environmentId: server, node },
     ]);
     expect(new Set(keyed.map((row) => row.key)).size).toBe(2);
     const asked = { ...snapshot, questions: [question("a", at(0), "bug")] };

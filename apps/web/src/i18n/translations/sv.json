@@ -22267,15 +22267,12 @@
   "c39d3d15fe08b066": "Körningen listar det inte längre.",
   "fe37795066feca8e": "Inga arbetsflödeskörningar än",
   "7f9ba1635ae9dda1": "Arbetsflödeskörningar",
-  "7782481f5c90d8ae": "Frågor som väntar på dig",
   "6ab17ee6d574224b": "Filtrera körningar",
   "1f234f546c8cb9d5": "Alla arbetsflöden",
   "543a3951db444a35": "Alla typer",
   "ac0aa5d12ede894b": "Läser in arbetsflödeskörningar",
   "3c5913885f50099a": "Ingen körning matchar filtret.",
   "9df234c85ea4dd13": "Körningar",
-  "cf89c8609f7d9be1": "Frågor",
-  "ddb4eff81475fcdd": "Stängd någon annanstans",
   "53df0600313b6fc3": [
     [
       "count",
@@ -23271,8 +23268,6 @@
   "f299f44b785e5853": "Workflow run",
   "aef880ea5764d8c4": "Select a run first",
   "7c3fb7d13f1dca5a": "Needs you",
-  "148a1a7017316b42": "Running",
-  "988aefc07f7d05fc": "Finished",
   "f41fc02494b881b6": "All",
   "11994d8d83cefeee": "Paused",
   "39c9de9993d07d31": "Skipped",
@@ -23280,7 +23275,6 @@
   "9f401b6369957d62": "Newest",
   "f95ce2633bb3ad62": "Oldest",
   "1519dcd526ea2606": "Search runs",
-  "db9a32efaa47a7a9": "Search questions",
   "2a2714241a93ff0b": "All tags",
   "7acef5517195fa26": ["Väntar på ", ["pool"]],
   "3e52bc2b3ba49404": ["PR ", ["number"]],
@@ -23474,9 +23468,7 @@
   "fa04db605a873228": "Arbetsflödesfiler",
   "bc11029e29f2b1db": "Laddas inte",
   "cb6af3b1f18e1069": "Tillbaka till körningar",
-  "af52301cc40d02ae": [["current"], " av ", ["total"]],
   "a29147111fc8ab3b": "Visa körning",
-  "4320e58d36ca42f0": "Alla körningar",
   "513b0e9632c47365": "Pausad",
   "d1d97ab3eb5e3f7a": [
     [

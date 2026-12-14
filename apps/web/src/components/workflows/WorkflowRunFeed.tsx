@@ -725,16 +725,9 @@ export function WorkflowRunFeed({
         : cleanRunTitle(run.title, run.workflow);
   const status =
     ask !== null ? (
-      <>
-        {ask.environmentLabel ? (
-          <span className="font-medium text-foreground">{ask.environmentLabel}</span>
-        ) : null}
-        {run.title !== headline && run.title !== run.workflow ? (
-          <span className="font-medium text-foreground">
-            {cleanRunTitle(run.title, run.workflow)}
-          </span>
-        ) : null}
-      </>
+      ask.environmentLabel ? (
+        <span className="font-medium text-foreground">{ask.environmentLabel}</span>
+      ) : null
     ) : held ? (
       <MetaStatus tone="failed" word={gt({ context: "a workflow run is paused" })`Paused`}>
         <T>waiting for you</T>

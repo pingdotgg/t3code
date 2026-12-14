@@ -21271,15 +21271,12 @@
   "c39d3d15fe08b066": "이 실행에 더 이상 포함되지 않습니다.",
   "fe37795066feca8e": "아직 워크플로 실행이 없습니다",
   "7f9ba1635ae9dda1": "워크플로 실행",
-  "7782481f5c90d8ae": "응답을 기다리는 질문",
   "6ab17ee6d574224b": "실행 필터링",
   "1f234f546c8cb9d5": "모든 워크플로",
   "543a3951db444a35": "모든 유형",
   "ac0aa5d12ede894b": "워크플로 실행 불러오는 중",
   "3c5913885f50099a": "필터와 일치하는 실행이 없습니다.",
   "9df234c85ea4dd13": "실행",
-  "cf89c8609f7d9be1": "질문",
-  "ddb4eff81475fcdd": "다른 곳에서 닫힘",
   "53df0600313b6fc3": [
     [
       "count",
@@ -22218,8 +22215,6 @@
   "f299f44b785e5853": "Workflow run",
   "aef880ea5764d8c4": "Select a run first",
   "7c3fb7d13f1dca5a": "Needs you",
-  "148a1a7017316b42": "Running",
-  "988aefc07f7d05fc": "Finished",
   "f41fc02494b881b6": "All",
   "11994d8d83cefeee": "Paused",
   "39c9de9993d07d31": "Skipped",
@@ -22227,7 +22222,6 @@
   "9f401b6369957d62": "Newest",
   "f95ce2633bb3ad62": "Oldest",
   "1519dcd526ea2606": "Search runs",
-  "db9a32efaa47a7a9": "Search questions",
   "2a2714241a93ff0b": "All tags",
   "7acef5517195fa26": [["pool"], " 대기 중"],
   "3e52bc2b3ba49404": ["PR ", ["number"]],
@@ -22419,9 +22413,7 @@
   "fa04db605a873228": "워크플로 파일",
   "bc11029e29f2b1db": "불러올 수 없음",
   "cb6af3b1f18e1069": "실행 목록으로",
-  "af52301cc40d02ae": [["current"], " / ", ["total"]],
   "a29147111fc8ab3b": "실행 보기",
-  "4320e58d36ca42f0": "모든 실행",
   "513b0e9632c47365": "보류됨",
   "d1d97ab3eb5e3f7a": [
     [

@@ -22491,15 +22491,12 @@
   "c39d3d15fe08b066": "Diese Ausführung führt es nicht mehr auf.",
   "fe37795066feca8e": "Noch keine Workflow-Ausführungen",
   "7f9ba1635ae9dda1": "Workflow-Ausführungen",
-  "7782481f5c90d8ae": "Fragen, die auf dich warten",
   "6ab17ee6d574224b": "Läufe filtern",
   "1f234f546c8cb9d5": "Alle Workflows",
   "543a3951db444a35": "Alle Arten",
   "ac0aa5d12ede894b": "Workflow-Läufe werden geladen",
   "3c5913885f50099a": "Kein Lauf passt zum Filter.",
   "9df234c85ea4dd13": "Ausführungen",
-  "cf89c8609f7d9be1": "Fragen",
-  "ddb4eff81475fcdd": "Anderswo geschlossen",
   "53df0600313b6fc3": [
     [
       "count",
@@ -23497,8 +23494,6 @@
   "f299f44b785e5853": "Workflow run",
   "aef880ea5764d8c4": "Select a run first",
   "7c3fb7d13f1dca5a": "Needs you",
-  "148a1a7017316b42": "Running",
-  "988aefc07f7d05fc": "Finished",
   "f41fc02494b881b6": "All",
   "11994d8d83cefeee": "Paused",
   "39c9de9993d07d31": "Skipped",
@@ -23506,7 +23501,6 @@
   "9f401b6369957d62": "Newest",
   "f95ce2633bb3ad62": "Oldest",
   "1519dcd526ea2606": "Search runs",
-  "db9a32efaa47a7a9": "Search questions",
   "2a2714241a93ff0b": "All tags",
   "7acef5517195fa26": ["Wartet auf ", ["pool"]],
   "3e52bc2b3ba49404": ["PR ", ["number"]],
@@ -23700,9 +23694,7 @@
   "fa04db605a873228": "Workflow-Dateien",
   "bc11029e29f2b1db": "Wird nicht geladen",
   "cb6af3b1f18e1069": "Zurück zu Läufen",
-  "af52301cc40d02ae": [["current"], " von ", ["total"]],
   "a29147111fc8ab3b": "Lauf anzeigen",
-  "4320e58d36ca42f0": "Alle Läufe",
   "513b0e9632c47365": "Zurückgestellt",
   "d1d97ab3eb5e3f7a": [
     [
