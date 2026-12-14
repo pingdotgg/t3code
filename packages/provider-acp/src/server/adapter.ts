@@ -9336,8 +9336,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (!promptStarts(notification.update)) return;
           yield* Deferred.succeed(context.promptStarted, undefined);
         });
-        // Agents send the prediction once the prompt settles; the client offers it only while
-        // that run is the thread's latest completed run, and a new run replaces it.
+        // The client offers a suggestion only while its run is the thread's latest completed run,
+        // so one sent before the prompt response still lands on the right turn.
         const offerPromptSuggestion = Effect.fnUntraced(function* (
           sessionId: string,
           suggestions: ReadonlyArray<{
@@ -9348,7 +9348,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (
             turn === null ||
             turn.nativeThreadId !== sessionId ||
-            !(yield* Deferred.isDone(turn.promptWireSettled)) ||
             acpIsProviderContinuationMessage(turn.input.message) ||
             !(yield* promptSuggestionsEnabled)
           ) {
@@ -9358,18 +9357,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const textOnly = suggestions.find((suggestion) =>
             suggestion.prompt.every((block) => block.type === "text"),
           );
-          if (textOnly === undefined) return;
-          const text = offerablePromptSuggestion(
-            turn.input,
-            textOnly.prompt.map((block) => (block.type === "text" ? block.text : "")).join(""),
-          );
-          if (text === null) return;
+          // Each update replaces the list, so one with nothing offerable withdraws the last.
+          const text =
+            textOnly === undefined
+              ? null
+              : offerablePromptSuggestion(
+                  turn.input,
+                  textOnly.prompt
+                    .map((block) => (block.type === "text" ? block.text : ""))
+                    .join(""),
+                );
           yield* emitProviderEvent({
             type: "prompt_suggestion.updated",
             driver,
             threadId: turn.input.threadId,
             runId: turn.input.runId,
-            text,
+            text: text ?? "",
           });
         });
         const projectAcpRuntimeSessionUpdateEffect =

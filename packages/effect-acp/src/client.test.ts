@@ -1345,22 +1345,34 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
       );
       yield* Fiber.join(initializeFiber);
 
+      const malformed = { sessionUpdate: "prompt_suggestions_update", suggestions: null };
       const update = {
         sessionUpdate: "prompt_suggestions_update",
         suggestions: [{ prompt: [{ type: "text", text: "Run the tests" }] }],
       } as const;
-      yield* Queue.offer(
-        input,
-        yield* encodeJsonl(SessionUpdateNotification, {
-          jsonrpc: "2.0",
-          method: "session/update",
-          params: { sessionId: "session-1", update },
-        }),
-      );
-      const [received] = yield* acp.raw.notifications.pipe(Stream.take(1), Stream.runCollect);
+      for (const sent of [malformed, update]) {
+        yield* Queue.offer(
+          input,
+          yield* encodeJsonl(SessionUpdateNotification, {
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId: "session-1", update: sent },
+          }),
+        );
+      }
+      const received = yield* acp.raw.notifications.pipe(Stream.take(2), Stream.runCollect);
       assert.deepEqual(
-        received?._tag === "SessionUpdate" ? received.params.update : undefined,
-        update,
+        Array.from(received, (event) =>
+          event._tag === "SessionUpdate" ? event.params.update : undefined,
+        ),
+        [
+          {
+            sessionUpdate: "_t3_unknown",
+            originalSessionUpdate: "prompt_suggestions_update",
+            raw: malformed,
+          },
+          update,
+        ],
       );
       yield* Scope.close(scope, Exit.void);
     }),

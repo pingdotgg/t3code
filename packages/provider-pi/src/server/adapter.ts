@@ -48,6 +48,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
+  makeLatestPromptSampler,
   offerablePromptSuggestion,
   PROMPT_SUGGESTION_INSTRUCTION,
 } from "@t3tools/provider-core/server/promptSuggestion";
@@ -2388,7 +2389,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             !isDelegatedAppThread(turn.turnInput.appThread) &&
             !message.text.trim().startsWith("/")
           ) {
-            yield* samplePromptSuggestion(sessionFile, turn.turnInput).pipe(Effect.forkIn(scope));
+            yield* runPromptSampler(
+              turn.turnInput.threadId,
+              samplePromptSuggestion(sessionFile, turn.turnInput),
+            );
           }
         }
       });
@@ -3319,7 +3323,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       };
 
       // Complete lines only: Pi repairs a torn last line by appending to the file it reads.
-      const snapshotSessionFile = Effect.fnUntraced(function* (sessionFile: string, dir: string) {
+      const snapshotSessionFile = Effect.fn("PiAdapter.snapshotSessionFile")(function* (
+        sessionFile: string,
+        dir: string,
+      ) {
         const bytes = yield* fileSystem.readFile(sessionFile);
         const end = bytes.lastIndexOf(10);
         if (end === -1) return null;
@@ -3330,7 +3337,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
 
       // A short-lived Pi on a snapshot, keeping its fork in `dir`. A bare copy runs without tools
       // or extensions; a live-like copy loads what the live Pi does, so its requests match.
-      const openSessionCopy = Effect.fnUntraced(function* (copyInput: {
+      // `reply` settles with the text of the copy's last completed assistant message.
+      const openSessionCopy = Effect.fn("PiAdapter.openSessionCopy")(function* (copyInput: {
         readonly dir: string;
         readonly snapshot: string;
         readonly extensionArgs: ReadonlyArray<string>;
@@ -3374,6 +3382,33 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           cwd,
           env: launch.env,
         });
+        // Read from spawn on: extension hooks can open a dialog before any request returns.
+        const reply = yield* Deferred.make<string | undefined>();
+        let replyText: string | undefined;
+        yield* Stream.fromQueue(copy.events).pipe(
+          Stream.runForEach((event) => {
+            const message = recordField(event, "message");
+            if (
+              event["type"] === "extension_ui_request" &&
+              ["select", "confirm", "input", "editor"].includes(String(event["method"]))
+            ) {
+              // A dialog would wait for a user who never sees it.
+              return copy.send({ type: "extension_ui_response", id: event["id"], cancelled: true });
+            }
+            if (event["type"] === "message_end" && recordString(message, "role") === "assistant") {
+              const content = recordField(message, "content");
+              replyText =
+                recordString(message, "stopReason") === "stop" && Array.isArray(content)
+                  ? content.map((part) => recordString(part, "text") ?? "").join("")
+                  : undefined;
+            }
+            return event["type"] === "agent_settled"
+              ? Deferred.succeed(reply, replyText)
+              : Effect.void;
+          }),
+          Effect.ignore,
+          Effect.forkScoped,
+        );
         const { provider, modelId, key, thinkingLevel } = copyInput.model;
         yield* copy
           .request({ type: "set_model", provider, modelId })
@@ -3389,7 +3424,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         if (thinkingLevel !== undefined) {
           yield* copy.request({ type: "set_thinking_level", level: thinkingLevel });
         }
-        return copy;
+        return { copy, reply };
       });
 
       // Pi has no native prediction, so a copy of the session answers one prompt. The copy loads
@@ -3413,7 +3448,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (copied === null) return;
           const guard = path.join(dir, "suggestion-guard.ts");
           yield* fileSystem.writeFileString(guard, PI_T3_SUGGESTION_GUARD_EXTENSION_SOURCE);
-          const copy = yield* openSessionCopy({
+          const { copy, reply } = yield* openSessionCopy({
             dir,
             snapshot: copied.snapshot,
             extensionArgs: ["--extension", guard],
@@ -3424,19 +3459,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               : { environment: { [T3_PI_CACHE_SESSION_ID_ENV]: liveSessionId } }),
           });
           yield* copy.request({ type: "prompt", message: PROMPT_SUGGESTION_INSTRUCTION });
-          yield* Stream.fromQueue(copy.events).pipe(
-            // An extension dialog would wait for a user who never sees it.
-            Stream.tap((event) =>
-              event["type"] === "extension_ui_request" &&
-              ["select", "confirm", "input", "editor"].includes(String(event["method"]))
-                ? copy.send({ type: "extension_ui_response", id: event["id"], cancelled: true })
-                : Effect.void,
-            ),
-            Stream.takeUntil((event) => event["type"] === "agent_settled"),
-            Stream.runDrain,
-          );
-          const reply = yield* copy.request({ type: "get_last_assistant_text" });
-          const text = offerablePromptSuggestion(source, recordString(reply, "text") ?? "");
+          const text = offerablePromptSuggestion(source, (yield* Deferred.await(reply)) ?? "");
           if (text === null) return;
           yield* emit({
             type: "prompt_suggestion.updated",
@@ -3449,9 +3472,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         Effect.scoped,
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.timeout(PI_PROMPT_SUGGESTION_TIMEOUT),
-        Effect.catchCause((cause) =>
-          Effect.logDebug("orchestration-v2.pi-prompt-suggestion-failed", { cause }),
-        ),
+      );
+      const runPromptSampler = makeLatestPromptSampler(
+        scope,
+        "orchestration-v2.pi-prompt-suggestion-failed",
       );
 
       // Pi's own compaction on a copy of the session, handed to T3's extension in the live Pi,
@@ -3506,17 +3530,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             }
             const hook = path.join(dir, "compaction.ts");
             yield* fileSystem.writeFileString(hook, PI_T3_COMPACTION_EXTENSION_SOURCE);
-            const copy = yield* openSessionCopy({
+            const { copy } = yield* openSessionCopy({
               dir,
               snapshot: copied.snapshot,
               extensionArgs: ["--extension", hook],
               model,
             });
-            yield* Stream.fromQueue(copy.events).pipe(
-              Stream.runDrain,
-              Effect.ignore,
-              Effect.forkScoped,
-            );
             // Pi appends this focus to its own summary prompt, including for split turns.
             const result = yield* copy
               .request(

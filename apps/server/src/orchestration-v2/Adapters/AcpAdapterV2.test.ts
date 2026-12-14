@@ -2175,7 +2175,7 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("offers an agent's settled text prompt suggestion while the setting is on", () =>
+  it.effect("offers and withdraws an agent's text prompt suggestion while the setting is on", () =>
     Effect.gen(function* () {
       const enabled = yield* Ref.make(true);
       const acp = yield* openAcpHarness({ promptSuggestions: Ref.get(enabled) });
@@ -2204,7 +2204,10 @@ describe("AcpAdapterV2", () => {
       yield* suggest([{ type: "text", text: "run the tests" }]);
       // The next turn's terminal drains the suggestions queued before it.
       yield* acp.thread.turn("Run the tests.");
-      assert.lengthOf(acp.eventsOf("prompt_suggestion.updated"), 1);
+      assert.deepEqual(
+        acp.eventsOf("prompt_suggestion.updated").map((event) => event.text),
+        ["add tests for subtract", ""],
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 

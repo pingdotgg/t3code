@@ -68,6 +68,7 @@ import * as Stream from "effect/Stream";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
+  makeLatestPromptSampler,
   offerablePromptSuggestion,
   PROMPT_SUGGESTION_INSTRUCTION,
 } from "@t3tools/provider-core/server/promptSuggestion";
@@ -2614,44 +2615,44 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
     // OpenCode has no native prediction, so a throwaway fork answers one prompt. Ask rules
-    // keep the turn's tools, and so its prompt cache, while every request is rejected.
-    const samplePromptSuggestion = Effect.fn("OpenCode2Adapter.samplePromptSuggestion")(
-      function* (
-        sessionId: string,
-        runId: RunId,
-        source: NonNullable<ActiveTurn["suggestionSource"]>,
-      ) {
-        if (!(yield* promptSuggestionsEnabled)) return;
-        const fork = Effect.gen(function* () {
-          const forked = yield* client.session.fork({ sessionID: Session.ID.make(sessionId) });
-          yield* Effect.addFinalizer(() =>
-            client.session
-              .remove({ sessionID: forked.id })
-              .pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true })),
-          );
-          yield* client.session.update({
-            sessionID: forked.id,
-            permissions: OpenCode2TextGeneration.GENERATION_PERMISSIONS,
-          });
-          return forked.id;
+    // keep the turn's tools, and so its prompt cache, while every request is rejected; saved
+    // project approvals skip the ask, so the fork also stops at its first tool call.
+    const samplePromptSuggestion = Effect.fn("OpenCode2Adapter.samplePromptSuggestion")(function* (
+      sessionId: string,
+      runId: RunId,
+      source: NonNullable<ActiveTurn["suggestionSource"]>,
+    ) {
+      if (!(yield* promptSuggestionsEnabled)) return;
+      const fork = Effect.gen(function* () {
+        const forked = yield* client.session.fork({ sessionID: Session.ID.make(sessionId) });
+        yield* Effect.addFinalizer(() =>
+          client.session
+            .remove({ sessionID: forked.id })
+            .pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true })),
+        );
+        yield* client.session.update({
+          sessionID: forked.id,
+          permissions: OpenCode2TextGeneration.GENERATION_PERMISSIONS,
         });
-        const reply = yield* OpenCode2TextGeneration.promptOnce(connection, fork, {
-          text: PROMPT_SUGGESTION_INSTRUCTION,
-        });
-        const text = reply._tag === "text" ? offerablePromptSuggestion(source, reply.text) : null;
-        if (text === null) return;
-        yield* emit({
-          type: "prompt_suggestion.updated",
-          driver,
-          threadId: source.appThread.id,
-          runId,
-          text,
-        });
-      },
-      Effect.scoped,
-      Effect.catchCause((cause) =>
-        Effect.logDebug("orchestration-v2.opencode-prompt-suggestion-failed", { cause }),
-      ),
+        return forked.id;
+      });
+      const reply = yield* OpenCode2TextGeneration.promptOnce(connection, fork, {
+        text: PROMPT_SUGGESTION_INSTRUCTION,
+        stopOnToolCall: true,
+      });
+      const text = reply._tag === "text" ? offerablePromptSuggestion(source, reply.text) : null;
+      if (text === null) return;
+      yield* emit({
+        type: "prompt_suggestion.updated",
+        driver,
+        threadId: source.appThread.id,
+        runId,
+        text,
+      });
+    }, Effect.scoped);
+    const runPromptSampler = makeLatestPromptSampler(
+      sessionScope,
+      "orchestration-v2.opencode-prompt-suggestion-failed",
     );
 
     const finishTurn = Effect.fnUntraced(function* (
@@ -2809,11 +2810,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         turn.suggestionSource !== null &&
         turn.input.runId !== null
       ) {
-        yield* samplePromptSuggestion(
-          state.sessionId,
-          turn.input.runId,
-          turn.suggestionSource,
-        ).pipe(Effect.forkIn(sessionScope));
+        yield* runPromptSampler(
+          turn.input.threadId,
+          samplePromptSuggestion(state.sessionId, turn.input.runId, turn.suggestionSource),
+        );
       }
       // Cold servers list models lazily; refresh unknown windows off-stream for the next turn.
       if (window === undefined && !waitedForModels && threadDisposition === "reusable") {

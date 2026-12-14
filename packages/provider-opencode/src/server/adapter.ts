@@ -64,6 +64,7 @@ import * as Stream from "effect/Stream";
 import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
+  makeLatestPromptSampler,
   offerablePromptSuggestion,
   PROMPT_SUGGESTION_INSTRUCTION,
 } from "@t3tools/provider-core/server/promptSuggestion";
@@ -2603,6 +2604,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
 
         // OpenCode has no native prediction, so a throwaway fork answers one prompt. Ask rules
         // keep the turn's tools, which free Zen models require, while every request is rejected.
+        // Saved project approvals skip the ask, so a fork that starts any tool is also aborted.
         const samplePromptSuggestion = Effect.fn("OpenCodeAdapterV2.samplePromptSuggestion")(
           function* (state: OpenCodeThreadState, turn: ActiveOpenCodeTurn) {
             const source = turn.suggestionSource;
@@ -2673,9 +2675,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           },
           Effect.scoped,
           Effect.timeout("2 minutes"),
-          Effect.catchCause((cause) =>
-            Effect.logDebug("orchestration-v2.opencode-prompt-suggestion-failed", { cause }),
-          ),
+        );
+        const runPromptSampler = makeLatestPromptSampler(
+          scope,
+          "orchestration-v2.opencode-prompt-suggestion-failed",
         );
 
         const finalizeTurn = Effect.fnUntraced(function* (
@@ -2807,7 +2810,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                     },
               );
               if (status === "completed") {
-                yield* samplePromptSuggestion(state, turn).pipe(Effect.forkIn(scope));
+                yield* runPromptSampler(turn.threadId, samplePromptSuggestion(state, turn));
               }
             }),
           );
@@ -3480,9 +3483,20 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               }
               return;
             }
-            case "message.part.updated":
+            case "message.part.updated": {
+              const part = event.properties.part;
+              if (suggestionForkIds.has(part.sessionID)) {
+                if (part.type === "tool") {
+                  const params = { sessionID: part.sessionID };
+                  yield* sdkCall("session.abort", params, (signal) =>
+                    client.session.abort(params, { signal }),
+                  ).pipe(Effect.timeout("10 seconds"), Effect.ignore({ log: "Warn" }));
+                }
+                return;
+              }
               yield* handlePartUpdated(event);
               return;
+            }
             case "message.part.delta":
               yield* handlePartDelta(event);
               return;
@@ -3498,7 +3512,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 const params = { requestID: event.properties.id, reply: "reject" as const };
                 yield* sdkCall("permission.reply", params, (signal) =>
                   client.permission.reply(params, { signal }),
-                ).pipe(Effect.ignore({ log: "Warn" }));
+                ).pipe(Effect.timeout("10 seconds"), Effect.ignore({ log: "Warn" }));
                 return;
               }
               yield* routeRuntimeRequest(event.properties.id, event.properties.sessionID, {
@@ -3511,7 +3525,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 const params = { requestID: event.properties.id };
                 yield* sdkCall("question.reject", params, (signal) =>
                   client.question.reject(params, { signal }),
-                ).pipe(Effect.ignore({ log: "Warn" }));
+                ).pipe(Effect.timeout("10 seconds"), Effect.ignore({ log: "Warn" }));
                 return;
               }
               yield* routeRuntimeRequest(event.properties.id, event.properties.sessionID, {
@@ -4889,8 +4903,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 isRoot: true,
                 threadId: turnInput.threadId,
                 runId: turnInput.runId,
+                // Commands such as /compact are not conversation the user continues.
                 suggestionSource:
-                  continuation || isCompaction || isDelegatedAppThread(turnInput.appThread)
+                  continuation ||
+                  turnInput.message.text.trim().startsWith("/") ||
+                  isDelegatedAppThread(turnInput.appThread)
                     ? null
                     : turnInput,
                 rootNodeId: turnInput.rootNodeId,

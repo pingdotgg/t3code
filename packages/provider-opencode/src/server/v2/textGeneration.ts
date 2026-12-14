@@ -74,6 +74,8 @@ export const promptOnce = Effect.fn("OpenCode2TextGeneration.promptOnce")(functi
   prompt: {
     readonly text: string;
     readonly files?: ReadonlyArray<{ readonly uri: string; readonly name: string }>;
+    /** Stop at the first tool call. Saved project approvals let some run without asking. */
+    readonly stopOnToolCall?: boolean;
   },
 ) {
   const { client } = connection;
@@ -111,6 +113,12 @@ export const promptOnce = Effect.fn("OpenCode2TextGeneration.promptOnce")(functi
         case "session.text.ended":
           texts.set(`${event.data.assistantMessageID}:${event.data.ordinal}`, event.data.text);
           return Effect.void;
+        case "session.tool.input.started":
+          return prompt.stopOnToolCall === true
+            ? client.session
+                .interrupt({ sessionID: Session.ID.make(event.data.sessionID) })
+                .pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true }))
+            : Effect.void;
         case "permission.asked":
           return client.permission
             .reply({

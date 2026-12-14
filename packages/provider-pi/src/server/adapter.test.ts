@@ -3155,12 +3155,11 @@ describe("PiAdapterV2", () => {
       yield* fs.writeFileString(sessionFile, live);
       const fake = yield* makeFakePi({ initialSessionFile: sessionFile });
       const forkFake = yield* makeFakePi({
-        onPrompt: (_record, emit) => emit(pi.settled()),
-        override: (req, res) =>
-          Effect.succeed(
-            req["type"] === "get_last_assistant_text"
-              ? { ...res, data: { text: "  add tests for subtract\n" } }
-              : res,
+        onPrompt: (_record, emit) =>
+          Effect.forEach(
+            [pi.assistantEnd("  add tests for subtract\n"), pi.settled()],
+            (event) => emit(event),
+            { discard: true },
           ),
       });
       const { harness, thread } = yield* openPi({
@@ -3194,14 +3193,14 @@ describe("PiAdapterV2", () => {
       );
       assert.isTrue(extensions.some((arg) => arg.endsWith("suggestion-guard.ts")));
       assert.notEqual(copyArgs[copyArgs.indexOf("--fork") + 1], sessionFile);
-      assert.deepEqual(
-        forkFake.allRequests().map((r) => [r["type"], r["message"] ?? r["provider"]]),
-        [
-          ["set_model", "openai"],
-          ["set_thinking_level", undefined],
-          ["prompt", PROMPT_SUGGESTION_INSTRUCTION],
-          ["get_last_assistant_text", undefined],
-        ],
+      const copyRequests = forkFake.allRequests();
+      assert.isTrue(
+        copyRequests.some((r) => r["type"] === "set_model" && r["provider"] === "openai"),
+      );
+      assert.isTrue(
+        copyRequests.some(
+          (r) => r["type"] === "prompt" && r["message"] === PROMPT_SUGGESTION_INSTRUCTION,
+        ),
       );
       assert.equal(yield* fs.readFileString(sessionFile), live);
     }),

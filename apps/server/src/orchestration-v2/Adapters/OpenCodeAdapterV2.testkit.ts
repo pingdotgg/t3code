@@ -267,6 +267,8 @@ export class OpenCodeReplayController {
             if (entry.afterMs !== undefined && entry.afterMs > 0) {
               await Effect.runPromise(Effect.sleep(Duration.millis(entry.afterMs)));
             }
+            // Another stream may have emitted this entry while this one waited.
+            if (this.transcript.entries[this.cursor] !== entry) continue;
             const event = materializeMessageIds(frame.event, this.messageIds);
             for (const other of this.subscribers) if (other !== delivered) other.push(event);
             this.advance();

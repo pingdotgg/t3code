@@ -285,6 +285,8 @@ interface BufferedNotificationHandler<A> {
   readonly pending: Array<A>;
 }
 
+const isPromptSuggestionsUpdate = Schema.is(AcpSchemaV1.PromptSuggestionsUpdate);
+
 function normalizeContentBlock(content: AcpSchemaV2.ContentBlock): AcpSchema.ContentBlock {
   switch (content.type) {
     case "text":
@@ -464,12 +466,19 @@ function normalizeSessionUpdate(
         },
       };
     }
-    // Decoded by the v1 schema, which already has it; its blocks need the same normalization.
+    // Newer than the v2 schema we generate from, so the v1 shape validates it.
     case "prompt_suggestions_update": {
-      const known = update as unknown as Extract<
-        AcpSchemaV1.SessionUpdate,
-        { readonly sessionUpdate: "prompt_suggestions_update" }
-      >;
+      if (!isPromptSuggestionsUpdate(update)) {
+        return {
+          ...base,
+          update: {
+            sessionUpdate: "_t3_unknown",
+            originalSessionUpdate: update.sessionUpdate,
+            raw: update,
+          },
+        };
+      }
+      const known = update;
       return {
         ...base,
         update: {
