@@ -80,7 +80,7 @@ import {
   resolveTopStatus,
   settledTimestamp,
   pullRequestMatchesSearchQuery,
-  threadSearchSubjectOf,
+  searchNamedPullRequest,
   shortAge,
   shouldRecede,
   type SidebarProject,
@@ -90,7 +90,6 @@ import {
   type EnvironmentConnection,
   type FolderPage,
   resolveFolderDot,
-  resolveGroupHeadingStatus,
   type TopStatusIcon,
   wokeAtUnseen,
   currentPullRequestUrl,
@@ -100,7 +99,11 @@ import { folderRowId, ThreadRowRef, TreeButtonRef, treeKeyOf } from "./sidebarTr
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { GroupDragImage, groupDragImage } from "./groupDragImage.ts";
 import { LeaseRowNearViewport } from "./sidebarRowLease.ts";
-import { type PullRequestBadgePresentation, pullRequestBadge } from "./sidebarPullRequestBadge.ts";
+import {
+  type PullRequestBadgePresentation,
+  pullRequestBadge,
+  searchPullRequestBadge,
+} from "./sidebarPullRequestBadge.ts";
 
 const BADGE_CLASS =
   "inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm text-xs font-normal tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -1727,17 +1730,7 @@ export interface OutlineRow {
  */
 export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) {
   const { group, members, collapsed, active, section } = heading;
-  const headingStatus = collapsed ? resolveGroupHeadingStatus(members) : null;
-  const status =
-    headingStatus === null
-      ? null
-      : resolveTopStatus({
-          thread: headingStatus.thread,
-          status: headingStatus.status,
-          isUnread: headingStatus.unread,
-          isWoke: false,
-          resolve: ctx.m,
-        });
+  const dot = collapsed ? resolveFolderDot(members) : null;
   const pullRequestCount = members.filter(
     (member) => currentPullRequestUrl(member) !== null,
   ).length;
@@ -1822,6 +1815,10 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
               .class("min-w-0 flex-1 truncate")
               .attr("dir", textDirection(group.name))
               .children(group.name),
+            dot !== null &&
+              h.span
+                .class("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS[dot])
+                .children(h.span.class("sr-only").children(ctx.m(FOLDER_DOT_LABEL[dot]))),
             heading.sharedWakeAt !== null &&
               h.span
                 .attr("data-shared-wake", "")
@@ -1850,19 +1847,10 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
                 ),
             h.span
               .class(
-                "flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/heading:opacity-0 not-any-pointer-coarse:group-any-hover/heading:opacity-0",
+                "min-w-3 text-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/heading:opacity-0 not-any-pointer-coarse:group-any-hover/heading:opacity-0",
                 menuOpen ? "not-any-pointer-coarse:opacity-0" : "",
               )
-              .children(
-                status === null
-                  ? `${members.length}${heading.partial ? "+" : ""}`
-                  : [
-                      h.span
-                        .class("inline-flex", status.className)
-                        .children(StatusIcon(h, status.icon, 12)),
-                      h.span.class("sr-only").children(status.label),
-                    ],
-              ),
+              .children(`${members.length}${heading.partial ? "+" : ""}`),
           ),
         // Sits over the count, which hides while this shows. The open menu takes the hover.
         h.span
@@ -2065,26 +2053,13 @@ function SearchPullRequestNumber(
   settled: boolean,
   live: PullRequestSummary | null,
 ) {
-  if (!pullRequestMatchesSearchQuery(thread, query)) return null;
-  const badge = pullRequestBadge(thread, m, live);
+  const named = searchNamedPullRequest(thread, query);
+  if (named === undefined && !pullRequestMatchesSearchQuery(thread, query)) return null;
+  const badge = searchPullRequestBadge(thread, named, m, live);
   if (badge === null) return null;
-  // An exact number search names the link it found; other searches keep the current number.
-  const searchedNumber = Number(/^#?(\d+)$/.exec(query.trim())?.[1]);
-  const number = (threadSearchSubjectOf(thread, null).pullRequests ?? []).some(
-    (link) => link.number === searchedNumber,
-  )
-    ? searchedNumber
-    : badge.number;
-  // Only stacks omit the current number. A branch match can differ even with one linked PR.
-  const label =
-    number !== undefined && (badge.stack || number !== badge.number)
-      ? badge.more > 0
-        ? `#${number}, ${badge.label}`
-        : `#${number}`
-      : badge.label;
   return h.span
     .attr("role", "img")
-    .attr("aria-label", label)
+    .attr("aria-label", badge.label)
     .class(
       "inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums",
       settled
@@ -2095,17 +2070,17 @@ function SearchPullRequestNumber(
         : badge.tone,
     )
     .children(
-      number === undefined
+      ...(badge.number !== undefined
         ? [
+            h.span.class("font-mono").children(`#${badge.number}`),
+            ...(badge.more > 0 ? [h.span.class("opacity-60").children(`+${badge.more}`)] : []),
+          ]
+        : [
             LucideIcon(h, PR_BADGE_ICONS[badge.icon], { size: 12 })
               .attr("aria-hidden", "true")
               .attr("class", "size-3 shrink-0 text-current"),
             h.span.children(badge.text),
-          ]
-        : [
-            h.span.class("font-mono").children(`#${number}`),
-            badge.more > 0 && h.span.class("opacity-60").children(`+${badge.more}`),
-          ],
+          ]),
     );
 }
 

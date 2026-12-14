@@ -24,8 +24,10 @@ import {
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
+  findNamedThreadPullRequest,
   foldSearchQuery,
   rankSearchItems,
+  referencesNameLink,
   scoreThreadSearch,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
@@ -603,6 +605,14 @@ export function threadSearchSubjectOf(
 ): ThreadSearchSubject {
   const activity = threadActivityTimestamp(thread);
   const linked = threadSearchPullRequests({ pullRequests: thread.pullRequests });
+  const own = thread.pullRequest;
+  // A branch pull request is searchable even when it is not one of the thread's links.
+  const branch =
+    own &&
+    own.source === "branch" &&
+    !linked.some((link) => referencesNameLink(link.references, own.url))
+      ? [{ number: own.number, references: [own.url] }]
+      : [];
   return {
     id: threadKey(thread.ref),
     title: thread.title,
@@ -610,9 +620,9 @@ export function threadSearchSubjectOf(
     projectTitle,
     environmentLabel,
     pullRequests:
-      linked.length > 0 || !thread.pullRequest
-        ? linked
-        : [{ number: thread.pullRequest.number, references: [thread.pullRequest.url] }],
+      linked.length > 0 || !own
+        ? [...branch, ...linked]
+        : [{ number: own.number, references: [own.url] }],
     activityAt: activity === null ? null : Date.parse(activity),
   };
 }
@@ -642,6 +652,13 @@ export function pullRequestMatchesSearchQuery(thread: SidebarThread, query: stri
   );
   return normalizedQuery.split(" ").every((token) => haystack.includes(token));
 }
+
+/** The pull request the whole search names, as apps/web's thread search finds it. */
+export const searchNamedPullRequest = (thread: SidebarThread, query: string) =>
+  findNamedThreadPullRequest(
+    foldSearchQuery(query),
+    threadSearchSubjectOf(thread, null).pullRequests,
+  );
 
 /**
  * Ranks threads for the sidebar filter with the palette's thread matcher, as client-runtime's
@@ -837,9 +854,7 @@ const UNREAD_DONE_RANK = 4;
  * apps/web's SidebarThreadGroup `resolveHeadingStatus`: the member whose row status is most
  * urgent, which a collapsed group heading shows in place of its count; null when none has one.
  */
-export function resolveGroupHeadingStatus(
-  members: ReadonlyArray<SidebarThread>,
-): {
+export function resolveGroupHeadingStatus(members: ReadonlyArray<SidebarThread>): {
   readonly thread: SidebarThread;
   readonly status: SidebarThreadStatus;
   readonly unread: boolean;

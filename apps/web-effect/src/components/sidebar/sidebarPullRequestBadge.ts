@@ -4,6 +4,8 @@ import {
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
+import { referencesNameLink } from "@t3tools/shared/paletteSearch";
+import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type {
   PullRequestSummary,
   ThreadPullRequestLink,
@@ -204,6 +206,111 @@ export function pullRequestBadge(
     stack: false,
   };
 }
+
+/** A search result's pull request number: the one the search names, else the thread's own. */
+export interface SearchPullRequestBadge {
+  readonly number: number | undefined;
+  /** How many more pull requests the number's stack or linked set holds. */
+  readonly more: number;
+  readonly icon: PullRequestBadgeIcon;
+  readonly text: string;
+  readonly label: string;
+  readonly state: BadgeState | null;
+  readonly tone: string;
+}
+
+/**
+ * apps/web's ThreadSearchPullRequestNumber. A search naming a pull request shows that number; a
+ * branch pull request outside the thread's linked set shows alone, without the set's status or
+ * count, and one that is not the current link shows no status.
+ */
+export function searchPullRequestBadge(
+  thread: {
+    readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+    readonly pullRequest?: { readonly number: number; readonly url: string } | null | undefined;
+  },
+  named: { readonly number: number; readonly references?: ReadonlyArray<string> } | undefined,
+  m: M,
+  live: Pick<PullRequestSummary, "state" | "isDraft" | "title"> | null = null,
+): SearchPullRequestBadge | null {
+  const links = thread.pullRequests ?? [];
+  const current = resolveThreadCurrentPullRequestLink(links);
+  const references = named?.references ?? [];
+  const own = thread.pullRequest ?? null;
+  const stored =
+    current ??
+    (own !== null && (named === undefined || referencesNameLink(references, own.url)) ? own : null);
+  const snapshot =
+    current?.snapshot ??
+    (current === null && live !== null
+      ? { state: live.state, isDraft: live.isDraft === true, title: live.title }
+      : null);
+  const url = stored?.url;
+  const number = named?.number ?? stored?.number;
+  const matchesCurrent =
+    named === undefined || (url !== undefined && referencesNameLink(references, url));
+  const inGroup =
+    matchesCurrent ||
+    visibleThreadPullRequests(links).some((link) => referencesNameLink(references, link.url));
+  const badge = inGroup ? resolveThreadPullRequestBadge(links) : null;
+  const shownUrl = matchesCurrent
+    ? url
+    : references.find((reference) => /^https?:\/\//.test(reference));
+  const term = termOf(shownUrl);
+  if (badge?.kind === "stack") {
+    const label = stackLabel(badge.state, badge.layers, term, m);
+    const more = badge.layers - 1;
+    const state = more > 0 ? badge.state : matchesCurrent ? stateOf(snapshot) : null;
+    return {
+      number,
+      more,
+      icon: "stack",
+      text: String(badge.layers),
+      label: number === undefined ? label : `#${number}, ${label}`,
+      state,
+      tone: state === null ? "text-muted-foreground" : STATE[state].tone,
+    };
+  }
+  if (number === undefined || shownUrl === undefined) return null;
+  const ownState = matchesCurrent ? stateOf(snapshot) : null;
+  const tooltip =
+    ownState === null || snapshot === null
+      ? m(
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number }}, status pending`,
+        )
+      : m(
+          msg`${{ tooltipLead: tooltipLead(ownState, term, number, m) }}: ${{ title: snapshot.title }}`,
+        );
+  if (badge !== null && badge.others > 0) {
+    return {
+      number,
+      more: badge.others,
+      icon: STATE[badge.state].icon,
+      text: `+${badge.others + 1}`,
+      label: moreLinkedLabel(badge.state, tooltip, badge.others, m),
+      state: badge.state,
+      tone: STATE[badge.state].tone,
+    };
+  }
+  return {
+    number,
+    more: 0,
+    icon: ownState === null ? "pull-request" : STATE[ownState].icon,
+    text: String(number),
+    label: tooltip,
+    state: ownState,
+    tone: ownState === null ? "text-muted-foreground" : STATE[ownState].tone,
+  };
+}
+
+const stateOf = (
+  snapshot: { readonly state: BadgeState | "open"; readonly isDraft: boolean } | null,
+): BadgeState | null =>
+  snapshot === null
+    ? null
+    : snapshot.state === "open" && snapshot.isDraft
+      ? "draft"
+      : snapshot.state;
 
 /** apps/web's PR status icon before a palette thread row's title, from its current link. */
 export interface PullRequestStatus {
