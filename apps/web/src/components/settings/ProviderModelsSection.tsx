@@ -318,11 +318,10 @@ export function ProviderModelsSection({
     onRemove: useStableCallback(handleRemove),
   };
 
-  const renderRow = (model: (typeof displayModels)[number]) => {
+  const renderRow = (model: (typeof visibleModels)[number], index: number) => {
     const group = groupOf(model);
-    const index = displayModels.indexOf(model);
-    const previousModel = displayModels[index - 1];
-    const nextModel = displayModels[index + 1];
+    const previousModel = visibleModels[index - 1];
+    const nextModel = visibleModels[index + 1];
     return (
       <ProviderModelRow
         key={`${instanceId}:${model.slug}`}
@@ -454,7 +453,7 @@ export function ProviderModelsSection({
               {startsGroup && group === "hidden"
                 ? groupLabel(gt`Hidden from picker`, index === 0)
                 : null}
-              {renderRow(model)}
+              {renderRow(model, index)}
               {editingEntry ? (
                 <CustomModelEditor
                   key={`${instanceId}:${model.slug}:editor`}
