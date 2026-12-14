@@ -1,22 +1,33 @@
 import { msg, useGT, useMessages } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type {
+  EnvironmentId,
+  SidebarProjectGroupingMode,
+  SpotlightExclusionStatus,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
+import { useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import * as Dialog from "../../components/ui/Dialog";
+import { m } from "../../i18n/messages";
 import { SettingsScreen } from "./components/SettingsScreen";
 import {
   mobileProjectGroupingModePatch,
   resolveMobileProjectGroupingSettings,
 } from "../../state/project-grouping";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { LanguageSettingsSection } from "./SettingsLanguageRouteScreen";
 import { NewThreadSettingsSection, WorkingSectionRow } from "./ThreadSettingsSections";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 
 const GROUPING_OPTIONS: ReadonlyArray<{
@@ -40,6 +51,114 @@ const GROUPING_OPTIONS: ReadonlyArray<{
     description: msg("Show every workspace as its own project."),
   },
 ];
+
+function SpotlightExclusionTargetRow({
+  target,
+  showEnvironmentLabel,
+}: {
+  readonly target: SettingsTarget;
+  readonly showEnvironmentLabel: boolean;
+}) {
+  const gt = useGT();
+  const environmentId = target.environmentId;
+  const query = useEnvironmentQuery(
+    serverEnvironment.spotlightExclusion({ environmentId, input: {} }),
+  );
+  const canWrite = useAtomValue(
+    serverEnvironment.setSpotlightExclusion.permissionAtom(environmentId),
+  );
+  const setSpotlightExclusion = useAtomCommand(serverEnvironment.setSpotlightExclusion, {
+    reportFailure: false,
+  });
+  const [saving, setSaving] = useState(false);
+  const [confirmed, setConfirmed] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly baseSuccess: typeof query.successResult;
+    readonly status: SpotlightExclusionStatus;
+  } | null>(null);
+
+  const status =
+    confirmed !== null &&
+    confirmed.environmentId === environmentId &&
+    confirmed.baseSuccess === query.successResult
+      ? confirmed.status
+      : query.data;
+
+  const inheritedFromParent =
+    status !== null && status.available && !status.excluded && status.excludedByParent !== null;
+  const checked = status !== null && (status.excluded || status.excludedByParent !== null);
+  const disabled =
+    saving || !canWrite || status === null || !status.available || inheritedFromParent;
+  const label = showEnvironmentLabel
+    ? gt`Exclude .t3 from Spotlight (${{ environment: target.label }})`
+    : gt`Exclude .t3 from Spotlight`;
+
+  const subtitle =
+    status === null && query.error !== null
+      ? query.error
+      : status === null
+        ? gt`Prevent macOS Spotlight from indexing the T3 data directory. Recommended because this folder changes frequently with databases, logs, and worktrees.`
+        : !status.available
+          ? gt`Automatic Spotlight exclusion is unavailable on this macOS version. Exclude ${{ directory: status.directory }} manually in System Settings → Spotlight → Search Privacy.`
+          : inheritedFromParent && status.excludedByParent !== null
+            ? gt`Already excluded from macOS Spotlight via parent folder ${{ directory: status.excludedByParent }} in System Settings.`
+            : gt`Prevent macOS Spotlight from indexing ${{ directory: status.directory }}. Recommended because this folder changes frequently with databases, logs, and worktrees.`;
+
+  const handleToggle = async (nextChecked: boolean) => {
+    if (disabled) return;
+    const baseSuccess = query.successResult;
+    setSaving(true);
+    const result = await setSpotlightExclusion({
+      environmentId,
+      input: { excluded: nextChecked },
+    });
+    setSaving(false);
+    if (result._tag === "Success") {
+      setConfirmed({ environmentId, baseSuccess, status: result.value });
+      return;
+    }
+    const error = squashAtomCommandFailure(result);
+    Dialog.alert(
+      m(msg("Could not update Spotlight exclusion")),
+      error instanceof Error && error.message.trim().length > 0
+        ? error.message
+        : m(msg("Something went wrong.")),
+    );
+  };
+
+  return (
+    <SettingsSwitchRow
+      icon="magnifyingglass"
+      label={label}
+      subtitle={subtitle}
+      value={checked}
+      disabled={disabled}
+      onValueChange={(value) => {
+        void handleToggle(value);
+      }}
+    />
+  );
+}
+
+function SpotlightExclusionSection() {
+  const gt = useGT();
+  const { selectedTargets } = useSettingsEnvironmentFilter();
+  const spotlightTargets = selectedTargets.filter(
+    (target) => target.serverConfig.environment.capabilities.spotlightExclusion === true,
+  );
+  if (spotlightTargets.length === 0) return null;
+  return (
+    <SettingsSection title={gt({ context: "settings section heading" })`System`}>
+      {spotlightTargets.map((target) => (
+        <SpotlightExclusionTargetRow
+          key={target.environmentId}
+          target={target}
+          showEnvironmentLabel={spotlightTargets.length > 1}
+        />
+      ))}
+    </SettingsSection>
+  );
+}
 
 export function SettingsProjectGroupingRouteScreen() {
   const t = useUiTranslation();
@@ -110,6 +229,7 @@ export function SettingsProjectGroupingRouteScreen() {
           <WorkingSectionRow disabled={!preferencesReady} />
         </SettingsSection>
         <NewThreadSettingsSection />
+        <SpotlightExclusionSection />
       </ScrollView>
     </SettingsScreen>
   );

@@ -8,6 +8,46 @@
   "3cfb8bf4deb0d26b": "Delivery",
   "cf52c8d1ae0fb151": "Create issue",
   "f38af02444b12ce8": "New issue",
+  "41b0854544ece37e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task running"],
+        "other": [["count"], " tasks running"]
+      }
+    ]
+  ],
+  "f540f939268447d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task failed"],
+        "other": [["count"], " tasks failed"]
+      }
+    ]
+  ],
+  "e006e78829898c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " task needs input"],
+        "other": [["count"], " tasks need input"]
+      }
+    ]
+  ],
+  "f5cd18b3a46bf3eb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " supervised task"],
+        "other": [["count"], " supervised tasks"]
+      }
+    ]
+  ],
   "2511766c65226760": "Preparing",
   "5fd3e9d8430ef53c": "Queued",
   "ca61934875e62c42": "Starting",
@@ -8569,46 +8609,6 @@
       }
     ]
   ],
-  "41b0854544ece37e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " task running"],
-        "other": [["count"], " tasks running"]
-      }
-    ]
-  ],
-  "f540f939268447d9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " task failed"],
-        "other": [["count"], " tasks failed"]
-      }
-    ]
-  ],
-  "e006e78829898c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " task needs input"],
-        "other": [["count"], " tasks need input"]
-      }
-    ]
-  ],
-  "f5cd18b3a46bf3eb": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " supervised task"],
-        "other": [["count"], " supervised tasks"]
-      }
-    ]
-  ],
   "1ccab6a38e41dea0": "Open panel",
   "2105740b46cddc71": "Needs decision",
   "b2586530fba35e8e": "Supervised tasks",
@@ -14844,6 +14844,52 @@
     " ",
     "/ 30 s"
   ],
+  "96be9fc0fc203108": "Could not update Spotlight exclusion",
+  "e6eaa47897ab1b1a": "System",
+  "7af10609c0109d8c": "Exclude .t3 from Spotlight",
+  "83e1802524f22226": "Could not check macOS Spotlight Search Privacy status.",
+  "53abdc58136f3277": "Prevent macOS Spotlight from indexing the T3 data directory. Recommended because this folder changes frequently with databases, logs, and worktrees.",
+  "8da05459434d44db": [
+    "Automatic Spotlight exclusion is unavailable on this macOS version. Exclude",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "manually in System Settings → Spotlight → Search Privacy."
+  ],
+  "abc04fa5ce0e4fb6": [
+    "Already excluded from macOS Spotlight via parent folder",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "in System Settings."
+  ],
+  "49cf4df2736dbbdd": [
+    "Prevent macOS Spotlight from indexing",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". Recommended because this folder changes frequently with databases, logs, and worktrees."
+  ],
   "a075d846d0c9faef": "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.",
   "d8db23c37e3b4683": "Reset worktree location to default",
   "95e2dbc011342486": ["Decrease ", ["label"]],
@@ -15722,6 +15768,7 @@
   "0c4d2d7a98d21e38": "ask before thread second click inline action",
   "897996e9c77ad677": "ask before thread chat history",
   "d5a157cc8a5c372f": "confirmation desktop app exit direct hold double click press twice",
+  "27688b9645d4354d": "spotlight search privacy index macos mds_stores exclude .t3 directory folder",
   "2446344cc0192553": "generated thread titles source control content default provider",
   "d503b7b5c884e329": "generated thread titles prompt custom style naming rename regenerate",
   "32f50e2de26da758": "Version",

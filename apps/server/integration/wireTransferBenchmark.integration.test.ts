@@ -124,6 +124,7 @@ import * as AgentMcpServers from "../src/mcp/AgentMcpServers.ts";
 import * as McpAppRequests from "../src/mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "../src/mcpApps/McpSignIn.ts";
 import * as OtlpEndpointCheck from "../src/observability/OtlpEndpointCheck.ts";
+import * as SpotlightExclusion from "../src/environment/SpotlightExclusion.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as EventStore from "../src/orchestration-v2/EventStore.ts";
@@ -1358,6 +1359,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         McpProviderSessions.layer,
         Layer.mock(ModelManifest.ModelManifest)({}),
         Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
+        Layer.mock(SpotlightExclusion.SpotlightExclusion)({}),
         Layer.mock(PairingGrantStore.PairingGrantStore)({}),
         Layer.mock(PeerLinks.PeerLinks)({}),
         Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),

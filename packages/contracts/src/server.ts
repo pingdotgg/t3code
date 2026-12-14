@@ -2141,3 +2141,52 @@ export class ServerSelfUpdateError extends Schema.TaggedError<
     return `Server update failed: ${this.reason}`;
   }
 }
+
+export const SpotlightExclusionStatus = Schema.Struct({
+  available: Schema.Boolean,
+  directory: TrimmedNonEmptyString,
+  excluded: Schema.Boolean,
+  excludedByParent: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type SpotlightExclusionStatus = typeof SpotlightExclusionStatus.Type;
+
+export const ServerSetSpotlightExclusionInput = Schema.Struct({
+  excluded: Schema.Boolean,
+});
+export type ServerSetSpotlightExclusionInput = typeof ServerSetSpotlightExclusionInput.Type;
+
+export const SpotlightExclusionErrorReason = Schema.Literals([
+  "unsupported",
+  "unavailable",
+  "invalid_directory",
+  "read_failed",
+  "write_failed",
+  "verification_failed",
+]);
+export type SpotlightExclusionErrorReason = typeof SpotlightExclusionErrorReason.Type;
+
+export class SpotlightExclusionError extends Schema.TaggedError<
+  SpotlightExclusionError,
+  { readonly brand: unique symbol }
+>()("SpotlightExclusionError", {
+  reason: SpotlightExclusionErrorReason,
+  status: Schema.optional(Schema.Int),
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    switch (this.reason) {
+      case "unsupported":
+        return "Spotlight Search Privacy exclusion is only supported on macOS.";
+      case "unavailable":
+        return "macOS Spotlight Search Privacy controls are unavailable on this system.";
+      case "invalid_directory":
+        return "The T3 data directory does not exist or is not a directory.";
+      case "read_failed":
+        return "Could not read the macOS Spotlight Search Privacy list.";
+      case "write_failed":
+        return "Could not update the macOS Spotlight Search Privacy list.";
+      case "verification_failed":
+        return "Could not confirm the macOS Spotlight Search Privacy update.";
+    }
+  }
+}

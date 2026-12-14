@@ -165,6 +165,13 @@ const SETTINGS_SEARCH_TERMS = {
     "working section",
     "new threads",
     "last project",
+    "spotlight",
+    "spot search",
+    "聚焦",
+    "搜索",
+    "隐私",
+    "排除",
+    ".t3",
   ],
   SettingsThreads: [
     msg({ context: "settings search keyword" })`new threads`,
