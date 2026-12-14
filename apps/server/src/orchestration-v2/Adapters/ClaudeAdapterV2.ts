@@ -7615,18 +7615,23 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
         });
 
-        // Usage without input is a placeholder, not a context measurement.
-        const emitContextUsage = Effect.fnUntraced(function* (
+        const emitTurnProgress = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
-          usage: ClaudeMessageUsage | number,
-          requestStarted = false,
+          usage: ClaudeMessageUsage | number | undefined,
+          report?: { readonly model: string | undefined; readonly requestStarted?: boolean },
         ) {
+          const previousModel = context.executedModel;
+          if (report?.model && report.model !== "<synthetic>") {
+            context.executedModel = resolveClaudeReportedModelSlug(modelCatalog, report.model);
+          }
+          if (usage === undefined && context.executedModel === previousModel) return;
           const now = yield* DateTime.now;
           // Only message_start marks the request start; an assistant snapshot
           // arrives after generation, so it leaves the cache expiry unknown.
-          if (requestStarted && context.streamUsage !== null) context.streamUsage.requestedAt = now;
+          if (report?.requestStarted && context.streamUsage !== null)
+            context.streamUsage.requestedAt = now;
           const maxTokens = claudeContextWindow(context.input.modelSelection);
-          const tokenUsage =
+          const measurement =
             typeof usage === "number"
               ? {
                   usedTokens: usage,
@@ -7635,16 +7640,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   updatedAt: DateTime.formatIso(now),
                 }
               : claudeProviderTurnTokenUsage(
-                  usage,
+                  usage ?? {},
                   maxTokens,
                   DateTime.formatIso(now),
                   context.autoCompactWindow,
                   context.streamUsage?.requestedAt,
                 );
-          if ("inputTokens" in tokenUsage) {
-            if (tokenUsage.inputTokens <= 0) return;
-            context.compactionTokens = undefined;
-          }
+          // A snapshot can first identify the model after the stream already
+          // supplied the usage. Keep real counts when the CLI sends placeholders.
+          const tokenUsage =
+            "inputTokens" in measurement && measurement.inputTokens <= 0 ? undefined : measurement;
+          if (!tokenUsage && context.executedModel === previousModel) return;
+          if (tokenUsage && "inputTokens" in tokenUsage) context.compactionTokens = undefined;
           yield* emitProviderEvent({
             type: "provider_turn.updated",
             driver: CLAUDE_PROVIDER,
@@ -7663,7 +7670,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               status: "running",
               startedAt: context.startedAt,
               completedAt: null,
-              tokenUsage,
+              ...(tokenUsage === undefined ? {} : { tokenUsage }),
               ...(context.executedModel === undefined ? {} : { model: context.executedModel }),
             },
           });
@@ -12549,13 +12556,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               context.assistant.streamBlocks.clear();
               const usage: ClaudeMessageUsage = event.message.usage ?? {};
               context.streamUsage = { messageId: event.message.id, usage };
-              yield* emitContextUsage(context, usage, true);
+              yield* emitTurnProgress(context, usage, {
+                model: input.replayed === true ? undefined : event.message.model,
+                requestStarted: true,
+              });
             } else if (event.type === "message_delta") {
               const usage: typeof event.usage | null | undefined = event.usage;
               const stream = context.streamUsage;
               if (stream?.usage && usage != null) {
                 stream.usage = mergeClaudeStreamUsage(stream.usage, usage);
-                yield* emitContextUsage(context, stream.usage);
+                yield* emitTurnProgress(context, stream.usage);
               }
             } else if (
               event.type === "content_block_start" &&
@@ -12732,10 +12742,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               // CLI notices and API errors arrive as assistant messages from "<synthetic>".
               if (message.message.model && message.message.model !== "<synthetic>") {
                 context.rootModels.add(message.message.model);
-                context.executedModel = resolveClaudeReportedModelSlug(
-                  modelCatalog,
-                  message.message.model,
-                );
               }
               // Subagent uuids exist only in the sidechain transcript, so resume and fork cannot target them.
               context.nativeMessageCursor = message.uuid;
@@ -12816,7 +12822,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             context.appContextOffered = undefined;
             if (context.streamUsage !== null) context.streamUsage.usage = null;
             context.compactionTokens = 0;
-            yield* emitContextUsage(context, 0);
+            yield* emitTurnProgress(context, 0);
             return;
           }
 
@@ -12892,7 +12898,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ? Math.round(postTokens)
                 : undefined;
             context.compactionTokens = afterTokenCount;
-            if (afterTokenCount !== undefined) yield* emitContextUsage(context, afterTokenCount);
+            if (afterTokenCount !== undefined) yield* emitTurnProgress(context, afterTokenCount);
             yield* emitProviderEvent({
               type: "turn_item.updated",
               driver: CLAUDE_PROVIDER,
@@ -13022,18 +13028,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               yield* completeProviderRetry(context, now);
             }
             // CLI-generated <synthetic> frames report zero usage, not context usage.
-            if (
-              message.parent_tool_use_id === null &&
-              message.message.usage != null &&
-              message.message.model !== "<synthetic>"
-            ) {
+            if (message.parent_tool_use_id === null && message.message.model !== "<synthetic>") {
               const snapshotUsage = message.message.usage;
               const stream = context.streamUsage;
-              if (stream === null || stream.messageId !== message.message.id) {
+              let usage: ClaudeMessageUsage | undefined;
+              if (
+                snapshotUsage != null &&
+                (stream === null || stream.messageId !== message.message.id)
+              ) {
                 context.streamUsage = { messageId: message.message.id, usage: snapshotUsage };
-                yield* emitContextUsage(context, snapshotUsage);
+                usage = snapshotUsage;
               } else if (
-                stream.usage !== null &&
+                snapshotUsage != null &&
+                stream?.usage != null &&
                 claudeMessageInputTokens(stream.usage) <= 0 &&
                 claudeMessageInputTokens(snapshotUsage) > 0
               ) {
@@ -13044,8 +13051,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     optionalClaudeUsageTokenCount(stream.usage.output_tokens) ?? 0,
                   ),
                 };
-                yield* emitContextUsage(context, stream.usage);
+                usage = stream.usage;
               }
+              yield* emitTurnProgress(context, usage, { model: message.message.model });
             }
             const parentToolUseId = message.parent_tool_use_id;
             const snapshotModel =
@@ -13717,7 +13725,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             const contextUsage = context.streamUsage?.usage ?? context.compactionTokens;
             if (resultsReportingNewContextWindow.has(message) && contextUsage !== undefined) {
-              yield* emitContextUsage(context, contextUsage);
+              yield* emitTurnProgress(context, contextUsage);
             }
             const completedAt = yield* DateTime.now;
             const interrupted = (yield* Ref.get(interruptedTurns)).has(context.providerTurnId);
