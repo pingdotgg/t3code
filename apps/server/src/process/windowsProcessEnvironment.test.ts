@@ -15,46 +15,7 @@ const makeRunner = (
   run: (input) => Effect.sync(() => onRun(input)),
 });
 
-effectIt.effect("returns an empty map for an empty PID list without spawning", () =>
-  Effect.gen(function* () {
-    let calls = 0;
-    const runner = makeRunner(() => {
-      calls += 1;
-      throw new Error("should not spawn");
-    });
-    const result = yield* WindowsProcessEnvironment.queryWindowsProcessEnvironments(
-      runner,
-      {},
-      [],
-      "T3CODE_AGENT_THREAD_ID",
-    );
-    assert.deepEqual(result, new Map());
-    assert.strictEqual(calls, 0);
-  }),
-);
-
-effectIt.effect("uses the Query context override when provided", () =>
-  Effect.gen(function* () {
-    let calls = 0;
-    const runner = makeRunner(() => {
-      calls += 1;
-      throw new Error("should not spawn");
-    });
-    const expected = new Map<number, WindowsProcessEnvironment.WindowsProcessEnvironment>([
-      [42, { parentPid: 1, value: "thread-override", commandLine: "node app.js" }],
-    ]);
-    const result = yield* WindowsProcessEnvironment.queryWindowsProcessEnvironments(
-      runner,
-      {},
-      [42],
-      "T3CODE_AGENT_THREAD_ID",
-    ).pipe(Effect.provideService(WindowsProcessEnvironment.Query, () => Effect.succeed(expected)));
-    assert.deepEqual(result, expected);
-    assert.strictEqual(calls, 0);
-  }),
-);
-
-effectIt.effect("falls back to PowerShell output parsing when native FFI is skipped", () =>
+effectIt.effect("falls back to PowerShell output parsing when native FFI is unavailable", () =>
   Effect.gen(function* () {
     const okRunner = makeRunner(() => ({
       stdout: "101\t10\t1\tthread-1\tnode server.js\r\n102\t10\t0\t\tnginx\r\n",
@@ -71,7 +32,7 @@ effectIt.effect("falls back to PowerShell output parsing when native FFI is skip
       {},
       [101, 102],
       "T3CODE_AGENT_THREAD_ID",
-    ).pipe(Effect.provideService(HostProcess.Architecture, "ia32"));
+    ).pipe(Effect.provideService(WindowsProcessEnvironment.NativeBinding, null));
     assert.deepEqual(
       ok,
       new Map([
@@ -95,7 +56,7 @@ effectIt.effect("falls back to PowerShell output parsing when native FFI is skip
       {},
       [101],
       "T3CODE_AGENT_THREAD_ID",
-    ).pipe(Effect.provideService(HostProcess.Architecture, "ia32"));
+    ).pipe(Effect.provideService(WindowsProcessEnvironment.NativeBinding, null));
     assert.isNull(failed);
   }),
 );

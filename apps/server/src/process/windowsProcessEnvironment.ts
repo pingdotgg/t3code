@@ -38,28 +38,29 @@ export const Query = Context.Reference<WindowsProcessEnvironmentQuery | undefine
   { defaultValue: () => undefined },
 );
 
-let ffi: typeof import("ffi-rs") | null | undefined;
-
-const loadFfi = () => {
-  if (ffi !== undefined) return ffi;
-  try {
-    const loaded = requireForFfi("ffi-rs") as typeof import("ffi-rs");
-    loaded.open({ library: KERNEL32, path: "kernel32.dll" });
-    loaded.open({ library: NTDLL, path: "ntdll.dll" });
-    ffi = loaded;
-  } catch {
-    ffi = null;
-  }
-  return ffi;
-};
+/** Lazily loads `ffi-rs` and opens kernel32/ntdll on first use; returns null if unavailable. */
+export const NativeBinding = Context.Reference<typeof import("ffi-rs") | null>(
+  "t3/process/windowsProcessEnvironment/NativeBinding",
+  {
+    defaultValue: () => {
+      try {
+        const loaded = requireForFfi("ffi-rs") as typeof import("ffi-rs");
+        loaded.open({ library: KERNEL32, path: "kernel32.dll" });
+        loaded.open({ library: NTDLL, path: "ntdll.dll" });
+        return loaded;
+      } catch {
+        return null;
+      }
+    },
+  },
+);
 
 /** Reads `pids` directly from each 64-bit process PEB via FFI; returns null if FFI cannot run. */
 const readNativeWindowsProcessEnvironments = (
+  loaded: typeof import("ffi-rs"),
   pids: ReadonlyArray<number>,
   variable: string,
 ): ReadonlyMap<number, WindowsProcessEnvironment> | null => {
-  const loaded = loadFfi();
-  if (loaded === null) return null;
   try {
     const { DataType, load } = loaded;
     const infoBuf = Buffer.alloc(PROCESS_BASIC_INFORMATION_BYTES);
@@ -244,8 +245,13 @@ export const queryWindowsProcessEnvironments = Effect.fn("windowsProcessEnvironm
     const platform = yield* HostProcess.Platform;
     const arch = yield* HostProcess.Architecture;
     if (platform === "win32" && (arch === "x64" || arch === "arm64")) {
-      const native = yield* Effect.sync(() => readNativeWindowsProcessEnvironments(pids, variable));
-      if (native !== null) return native;
+      const binding = yield* NativeBinding;
+      if (binding !== null) {
+        const native = yield* Effect.sync(() =>
+          readNativeWindowsProcessEnvironments(binding, pids, variable),
+        );
+        if (native !== null) return native;
+      }
     }
     const result = yield* processRunner.run({
       command: windowsPowerShellPath(environment),
