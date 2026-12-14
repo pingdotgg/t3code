@@ -34,6 +34,10 @@ import {
   groupSidebarThreadsByProject,
   threadGroupDestinations,
   withoutRemovedCheckout,
+  recordThreadVisit,
+  resolveLastThreadVisit,
+  threadVisitKey,
+  type ThreadVisit,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -46,6 +50,7 @@ import {
   placePinnedGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
 import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import type { DraftId } from "../composerDraftStore";
 
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
@@ -1111,5 +1116,46 @@ describe("resolveScopedNewThreadProjectRef", () => {
         viewed: { environmentId: "env-remote", projectId: "api-remote" },
       }),
     ).toBe(remote);
+  });
+});
+
+describe("thread visits", () => {
+  const thread = (id: string, fromDraftId: DraftId | null = null): ThreadVisit => ({
+    kind: "thread",
+    ref: scopeThreadRef(localEnvironmentId, ThreadId.make(id)),
+    fromDraftId,
+  });
+  const draftId = "draft-1" as DraftId;
+  const draft: ThreadVisit = { kind: "draft", draftId };
+  const visitAll = (visits: readonly (ThreadVisit | null)[]) =>
+    visits.reduce<readonly ThreadVisit[]>(recordThreadVisit, []);
+  const opens = (visit: ThreadVisit) => threadVisitKey(visit);
+
+  it("toggles to the thread opened before, skipping pages without one", () => {
+    const visited = visitAll([thread("a"), thread("b"), null]);
+    expect(resolveLastThreadVisit(visited, null, opens)).toEqual(thread("b"));
+    expect(resolveLastThreadVisit(visited, thread("b"), opens)).toEqual(thread("a"));
+  });
+
+  it("keeps the earlier thread across a draft's first send, and its failure", () => {
+    const sent = visitAll([thread("a"), draft, thread("sent", draftId)]);
+    expect(sent).toEqual([thread("sent", draftId), thread("a")]);
+    expect(resolveLastThreadVisit(sent, thread("sent"), opens)).toEqual(thread("a"));
+    const restored = recordThreadVisit(sent, draft);
+    expect(restored).toEqual([draft, thread("a")]);
+  });
+
+  it("skips visits that can no longer open", () => {
+    const visited = visitAll([thread("a"), thread("hidden"), thread("b")]);
+    const visible = (visit: ThreadVisit) =>
+      visit.kind === "thread" && visit.ref.threadId === "hidden" ? null : threadVisitKey(visit);
+    expect(resolveLastThreadVisit(visited, thread("b"), visible)).toEqual(thread("a"));
+  });
+
+  it("skips a sent draft that now lands on the current thread", () => {
+    const visited = visitAll([thread("a"), draft, thread("sent")]);
+    const landing = (visit: ThreadVisit) =>
+      visit.kind === "draft" ? threadVisitKey(thread("sent")) : threadVisitKey(visit);
+    expect(resolveLastThreadVisit(visited, thread("sent"), landing)).toEqual(thread("a"));
   });
 });

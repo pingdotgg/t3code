@@ -36,6 +36,7 @@ vi.mock(import("~/state/server"), async (original) => {
     { key: "mod+1", command: "thread.jump.1", when: "!previewFocus" },
     { key: "ctrl+e", command: "thread.next", when: "!terminalFocus" },
     { key: "ctrl+q", command: "thread.previous", when: "!terminalFocus" },
+    { key: "ctrl+y", command: "thread.last" },
   ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
@@ -69,6 +70,11 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}q{/Control}");
   await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  for (const target of [third, second]) {
+    await userEvent.click(composer);
+    await userEvent.keyboard("{Control>}y{/Control}");
+    await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(target.id)));
+  }
 
   const input = document.createElement("input");
   document.body.append(input);

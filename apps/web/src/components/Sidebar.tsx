@@ -167,7 +167,8 @@ import {
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
-import { threadEnvironment } from "../state/threads";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -215,7 +216,11 @@ import {
   planSidebarGroupMove,
   threadGroupDestinations,
   planSidebarThreadDrop,
+  recordThreadVisit,
   resolveAdjacentThreadId,
+  resolveLastThreadVisit,
+  threadVisitForRoute,
+  threadVisitKey,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
@@ -230,6 +235,7 @@ import {
   useThreadJumpHintsVisible,
   type SidebarListItem,
   type SidebarSection,
+  type ThreadVisit,
 } from "./Sidebar.logic";
 import {
   createSidebarCollisionDetection,
@@ -1573,6 +1579,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const orderedRowKeys = [...draftIdByRowKey.keys(), ...orderedThreadKeys];
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
   const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
+  // Visits name the thread the route shows, not its row: a collapsed shelf hides rows, and a
+  // child thread's row is its parent's.
+  const [visitedThreads, setVisitedThreads] = useState<readonly ThreadVisit[]>([]);
+  const nextVisitedThreads = recordThreadVisit(
+    visitedThreads,
+    threadVisitForRoute(routeThreadRef, routeDraftIdForRows),
+  );
+  if (nextVisitedThreads !== visitedThreads) setVisitedThreads(nextVisitedThreads);
 
   const jumpLabelByKey = (() => {
     const mapping = new Map<string, string>();
@@ -3487,6 +3501,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const jumpIndex = capture ? null : threadJumpIndexFromCommand(command ?? "");
       if (traversalDirection === null && jumpIndex === null) return;
       if (blockConfirmationShortcut(event)) return;
+      if (traversalDirection === "last") {
+        const hiddenKeys = appAtomRegistry.get(environmentThreadShells.hiddenThreadKeysAtom);
+        const drafts = useComposerDraftStore.getState();
+        // Skip what the thread route would send Home: a discarded draft or a thread hidden by tag.
+        const lastThreadVisit = resolveLastThreadVisit(
+          visitedThreads,
+          threadVisitForRoute(routeThreadRef, routeDraftIdForRows),
+          (visit) => {
+            const session = visit.kind === "draft" ? drafts.getDraftSession(visit.draftId) : null;
+            const ref =
+              visit.kind === "thread"
+                ? visit.ref
+                : (session?.promotedTo ?? drafts.getPromotedDraftRedirect(visit.draftId));
+            if (ref === null || ref === undefined) return session ? threadVisitKey(visit) : null;
+            return hiddenKeys.has(threadKey(ref)) ? null : scopedThreadKey(ref);
+          },
+        );
+        if (lastThreadVisit === null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (lastThreadVisit.kind === "thread") void navigateToThread(lastThreadVisit.ref);
+        else navigateToDraft(lastThreadVisit.draftId);
+        return;
+      }
       if (traversalDirection !== null) {
         navigateToRowKey(
           resolveAdjacentThreadId({
@@ -3517,6 +3555,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeRowKey,
     routeThreadRef,
     threadByKey,
+    visitedThreads,
+    routeDraftIdForRows,
   ]);
 
   const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);

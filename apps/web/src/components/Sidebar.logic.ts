@@ -32,6 +32,7 @@ import {
   type ScopedProjectRef,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import type { DraftId } from "../composerDraftStore";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import type { AsyncResult } from "effect/reactivity";
 import {
@@ -1137,6 +1138,72 @@ export function resolveAdjacentThreadId<T>(input: {
   }
 
   return currentIndex < threadIds.length - 1 ? (threadIds[currentIndex + 1] ?? null) : null;
+}
+
+export type ThreadVisit =
+  | {
+      readonly kind: "thread";
+      readonly ref: ScopedThreadRef;
+      /** The draft whose first send made this thread, while it is still that draft's route. */
+      readonly fromDraftId: DraftId | null;
+    }
+  | { readonly kind: "draft"; readonly draftId: DraftId };
+
+const THREAD_VISIT_LIMIT = 5;
+
+export const threadVisitKey = (visit: ThreadVisit) =>
+  visit.kind === "thread" ? scopedThreadKey(visit.ref) : `draft:${visit.draftId}`;
+
+// A draft and the thread its first send makes are one visit, so a send, or a failed send
+// restoring the draft, swaps the newest visit rather than pushing older ones out.
+const isSameDraftLaunch = (newest: ThreadVisit, visit: ThreadVisit) =>
+  newest.kind === "draft"
+    ? visit.kind === "thread" && visit.fromDraftId === newest.draftId
+    : visit.kind === "draft" && newest.fromDraftId === visit.draftId;
+
+/** The thread a route shows (a sent draft's route shows its thread), else its draft. */
+export function threadVisitForRoute(
+  threadRef: ScopedThreadRef | null,
+  draftId: DraftId | null,
+): ThreadVisit | null {
+  if (threadRef !== null) return { kind: "thread", ref: threadRef, fromDraftId: draftId };
+  return draftId === null ? null : { kind: "draft", draftId };
+}
+
+/** Threads and drafts opened, newest first; routes without one leave it alone. */
+export function recordThreadVisit(
+  visited: readonly ThreadVisit[],
+  visit: ThreadVisit | null,
+): readonly ThreadVisit[] {
+  const newest = visited[0];
+  if (visit === null || (newest && threadVisitKey(newest) === threadVisitKey(visit))) {
+    return visited;
+  }
+  const older = newest && isSameDraftLaunch(newest, visit) ? visited.slice(1) : visited;
+  const key = threadVisitKey(visit);
+  return [visit, ...older.filter((entry) => threadVisitKey(entry) !== key)].slice(
+    0,
+    THREAD_VISIT_LIMIT,
+  );
+}
+
+/**
+ * The most recent visit that still opens somewhere other than the current route, so pressing
+ * again toggles back. `destinationKey` says where a visit lands now (a sent draft lands on its
+ * thread), or null when it no longer opens.
+ */
+export function resolveLastThreadVisit(
+  visited: readonly ThreadVisit[],
+  current: ThreadVisit | null,
+  destinationKey: (visit: ThreadVisit) => string | null,
+): ThreadVisit | null {
+  const currentKey = current === null ? null : threadVisitKey(current);
+  return (
+    visited.find((visit) => {
+      const destination = destinationKey(visit);
+      return destination !== null && destination !== currentKey;
+    }) ?? null
+  );
 }
 
 /** What the window title says the open thread is doing, in the words its announcer uses. */

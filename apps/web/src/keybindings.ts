@@ -418,9 +418,10 @@ export function threadJumpIndexFromCommand(command: string): number | null {
 
 export function threadTraversalDirectionFromCommand(
   command: string | null,
-): "previous" | "next" | null {
+): "previous" | "next" | "last" | null {
   if (command === "thread.previous") return "previous";
   if (command === "thread.next") return "next";
+  if (command === "thread.last") return "last";
   return null;
 }
 
