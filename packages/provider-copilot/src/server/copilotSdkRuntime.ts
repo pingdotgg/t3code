@@ -438,11 +438,10 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     const ours = (id: string | undefined) =>
       id !== undefined && (id === messageId || prompt.steerIds.has(id));
     if (event.type === "session.autopilot_stopped" && !ours(event.data.requestId)) return;
-    // A later steer's interrupt aborts an earlier steer's request; the later one is still to run.
+    // A steer's interrupt aborts the request it lands on, and the steer's own request follows.
     if (
       event.type === "session.autopilot_stopped" &&
       event.data.reason === "aborted" &&
-      event.data.requestId !== messageId &&
       steered &&
       !prompt.userCancelled
     )

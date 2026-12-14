@@ -807,6 +807,26 @@ it.effect("does not run a native command stopped during its permission check", (
   }).pipe(Effect.scoped),
 );
 
+// Event order recorded from CLI 1.0.125: the steer's interrupt stops the first request as aborted.
+it.effect("keeps an Autopilot turn open while its steer runs", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    yield* runtime.copilotSdk.steer({ text: "change course" });
+
+    fakes.emit(event("abort", { reason: "user_abort" }));
+    fakes.emit(event("session.autopilot_stopped", { reason: "aborted", requestId: "message:go" }));
+    fakes.emit(event("assistant.turn_start"));
+    fakes.emit(
+      event("session.error", { originatingMessageId: "message:change course", message: "boom" }),
+    );
+
+    assert.include((yield* Fiber.join(prompt).pipe(Effect.flip)).message, "boom");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("fails the turn when a steer's own request fails", () =>
   Effect.gen(function* () {
     const fakes = makeFakes();
