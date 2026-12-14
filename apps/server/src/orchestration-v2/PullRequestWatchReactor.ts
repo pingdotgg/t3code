@@ -266,11 +266,20 @@ export class PullRequestWatchReactor extends Context.Service<
   }
 >()("t3/orchestration-v2/PullRequestWatchReactor") {}
 
+export class PullRequestWatchSource extends Context.Service<
+  PullRequestWatchSource,
+  Pick<
+    PullRequestService.PullRequestService["Service"],
+    "detail" | "activity" | "threadComments" | "watchFingerprint" | "invalidate" | "changes"
+  >
+>()("t3/orchestration-v2/PullRequestWatchReactor/PullRequestWatchSource") {}
+
 /** @public */
-export const make = Effect.gen(function* () {
+export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource")(function* (
+  pullRequests: PullRequestWatchSource["Service"],
+) {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const pullRequests = yield* PullRequestService.PullRequestService;
   const random = yield* SecureRandom.SecureRandom;
   const bootedAt = yield* Clock.currentTimeMillis;
   const lives = new Map<string, WatchLife>();
@@ -1025,12 +1034,15 @@ export const make = Effect.gen(function* () {
       }
     });
     // A watch's first read is its baseline, so it reads now: CI that finishes before the next
-    // sweep would otherwise be taken as old news and never wake the thread.
+    // sweep would otherwise be taken as old news and never wake the thread. A push or rerun
+    // clears a watch's checks answer, and its queued wakes wait for the read that sets it again.
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) => {
         if (event.type !== "thread.pull-request-synced") return Effect.void;
         const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
-          link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))
+          link.watch === undefined ||
+          (lives.has(lifeKeyOf(event.threadId, link, link.watch)) &&
+            link.watch.checksPending !== undefined)
             ? []
             : [threadPullRequestKeyOf(link)],
         );
@@ -1048,5 +1060,11 @@ export const make = Effect.gen(function* () {
 
   return { start, sweep } satisfies PullRequestWatchReactor["Service"];
 });
+
+/** @public */
+export const makeFromSource = Effect.flatMap(PullRequestWatchSource, makeWithSource);
+
+/** @public */
+export const make = Effect.flatMap(PullRequestService.PullRequestService, makeWithSource);
 
 export const layer = Layer.effect(PullRequestWatchReactor, make);

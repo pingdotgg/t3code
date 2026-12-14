@@ -116,7 +116,7 @@ const CLIENT_HISTORY_OPT_INS = {
 } satisfies Required<
   Omit<
     typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
-    "cursor" | "throughEntryId" | "view" | "detach"
+    "cursor" | "throughEntryId" | "throughStart" | "view" | "detach"
   >
 >;
 const CLIENT_SHELL_OPT_INS = {
@@ -734,5 +734,5 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
       if (path && contents) yield* fs.writeFileString(path, contents);
     yield* Effect.log(report);
     assert.deepEqual(transferBudgetViolations(runs), []);
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest))),
 );
