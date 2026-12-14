@@ -21,7 +21,6 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -106,8 +105,8 @@ const MAX_GIT_FILE_BYTES = 1024 * 1024;
 // many blocked files rather than one per blocked file.
 const GIT_FILE_READ_CONCURRENCY = 16;
 // A stat on a hung mount pins one of libuv's four pool threads, which also compress every
-// WebSocket frame, so discovery keeps at most two in flight across all scans and imports
-// (as NonBlockingSpawner does).
+// WebSocket frame. Only entries just listed under an agent's own home are statted two at a
+// time; arbitrary project cwds stay one at a time per scan.
 const DISCOVERY_STAT_CONCURRENCY = 2;
 // A blocked path is skipped for a while, then read again in case it was fixed.
 const BLOCKED_GIT_FILE_RETRY_MS = 5 * 60 * 1000;
@@ -1031,20 +1030,6 @@ export const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   // Concurrent client imports must not hold multiple selected-history budgets.
   const importReadLock = yield* Semaphore.make(1);
-  const discoverySlots = yield* Semaphore.make(DISCOVERY_STAT_CONCURRENCY);
-  // A started probe cannot be cancelled, so it keeps its slot until the native call returns,
-  // even when the scan that started it is interrupted.
-  const discoveryProbe = <A>(probe: Effect.Effect<A>) =>
-    Effect.uninterruptibleMask((restore) =>
-      Effect.gen(function* () {
-        yield* restore(discoverySlots.take(1));
-        const fiber = yield* probe.pipe(
-          Effect.ensuring(discoverySlots.release(1)),
-          Effect.forkDetach,
-        );
-        return yield* restore(Fiber.join(fiber));
-      }),
-    );
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -1220,18 +1205,9 @@ export const make = Effect.gen(function* () {
       worktreeGitDir: string | null;
     }> = [];
     const pointers: Array<{ directory: string; gitPath: string }> = [];
-    const gitPaths = directories.map((directory) => path.join(directory, ".git"));
-    const gitStatsList = yield* Effect.forEach(
-      gitPaths,
-      (gitPath) => discoveryProbe(statOption(gitPath)),
-      {
-        concurrency: DISCOVERY_STAT_CONCURRENCY,
-      },
-    );
-    for (let index = 0; index < directories.length; index++) {
-      const directory = directories[index]!;
-      const gitPath = gitPaths[index]!;
-      const gitStats = gitStatsList[index]!;
+    for (const directory of directories) {
+      const gitPath = path.join(directory, ".git");
+      const gitStats = yield* statOption(gitPath);
       if (Option.isNone(gitStats)) identities.set(directory, { _tag: "NotGit" });
       else if (gitStats.value.type === "Directory") {
         repositories.push({ directory, gitDir: gitPath, worktreeGitDir: null });
@@ -1300,17 +1276,11 @@ export const make = Effect.gen(function* () {
   const resolveDirectoryProjects = Effect.fn("AgentSessionScanner.resolveDirectoryProjects")(
     function* (resolvedDirectories: ReadonlyArray<string>) {
       // Stat every directory first so one batch reads all git identities.
-      const uniqueDirectories = Array.from(new Set(resolvedDirectories));
-      const directoryStatsList = yield* Effect.forEach(
-        uniqueDirectories,
-        (directory) => discoveryProbe(projectDirectoryStats(directory)),
-        {
-          concurrency: DISCOVERY_STAT_CONCURRENCY,
-        },
-      );
-      const directories = new Map<string, Option.Option<FileSystem.File.Info>>(
-        uniqueDirectories.map((resolved, index) => [resolved, directoryStatsList[index]!]),
-      );
+      const directories = new Map<string, Option.Option<FileSystem.File.Info>>();
+      for (const resolved of resolvedDirectories) {
+        if (directories.has(resolved)) continue;
+        directories.set(resolved, yield* projectDirectoryStats(resolved));
+      }
       const directoryGitIdentities = yield* readGitIdentities(
         Array.from(directories).flatMap(([directory, stats]) =>
           Option.isSome(stats) ? [directory] : [],
@@ -1693,7 +1663,7 @@ export const make = Effect.gen(function* () {
       const undated = projectNames.slice(namesToDate.length);
       const projectDirStats = yield* Effect.forEach(
         namesToDate,
-        (name) => discoveryProbe(statOption(path.join(projectsDir, name))),
+        (name) => statOption(path.join(projectsDir, name)),
         { concurrency: DISCOVERY_STAT_CONCURRENCY },
       );
       const dated: Array<{ readonly name: string; readonly mtimeMs: number }> = [];
@@ -1733,13 +1703,9 @@ export const make = Effect.gen(function* () {
           truncated = true;
         }
         operationsRemaining -= filesToStat.length;
-        const fileStatsList = yield* Effect.forEach(
-          filesToStat,
-          (filePath) => discoveryProbe(statOption(filePath)),
-          {
-            concurrency: DISCOVERY_STAT_CONCURRENCY,
-          },
-        );
+        const fileStatsList = yield* Effect.forEach(filesToStat, statOption, {
+          concurrency: DISCOVERY_STAT_CONCURRENCY,
+        });
         for (let index = 0; index < filesToStat.length; index++) {
           const filePath = filesToStat[index]!;
           const stats = fileStatsList[index]!;
@@ -1858,13 +1824,9 @@ export const make = Effect.gen(function* () {
               truncated = true;
             }
             operationsRemaining -= filesToStat.length;
-            const fileStatsList = yield* Effect.forEach(
-              filesToStat,
-              (filePath) => discoveryProbe(statOption(filePath)),
-              {
-                concurrency: DISCOVERY_STAT_CONCURRENCY,
-              },
-            );
+            const fileStatsList = yield* Effect.forEach(filesToStat, statOption, {
+              concurrency: DISCOVERY_STAT_CONCURRENCY,
+            });
             for (let index = 0; index < filesToStat.length; index++) {
               const filePath = filesToStat[index]!;
               const stats = fileStatsList[index]!;
@@ -1932,13 +1894,9 @@ export const make = Effect.gen(function* () {
         truncated = true;
       }
       operationsRemaining -= filesToStat.length;
-      const fileStatsList = yield* Effect.forEach(
-        filesToStat,
-        (filePath) => discoveryProbe(statOption(filePath)),
-        {
-          concurrency: DISCOVERY_STAT_CONCURRENCY,
-        },
-      );
+      const fileStatsList = yield* Effect.forEach(filesToStat, statOption, {
+        concurrency: DISCOVERY_STAT_CONCURRENCY,
+      });
       for (let index = 0; index < filesToStat.length; index++) {
         const filePath = filesToStat[index]!;
         const stats = fileStatsList[index]!;

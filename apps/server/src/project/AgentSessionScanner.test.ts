@@ -371,47 +371,54 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("keeps at most two discovery stats in flight across overlapping scans", () =>
+    it.effect("stats transcripts two at a time but project cwds one at a time", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
-        const workspace = yield* makeTempDir("t3code-workspace-");
+        const workspaces: Array<string> = [];
+        for (let index = 0; index < 4; index++) {
+          workspaces.push(yield* makeTempDir("t3code-workspace-"));
+        }
         for (let index = 0; index < 12; index++) {
           yield* writeTranscript({
             filePath: path.join(claudeHomePath, "projects", "-slug", `${index}.jsonl`),
-            contents: claudeSessionLine(workspace),
+            contents: claudeSessionLine(workspaces[index % workspaces.length]!),
             mtimeMs: Date.parse("2026-01-01T00:00:00.000Z") + index,
           });
         }
-        let inFlight = 0;
-        let maxInFlight = 0;
+        const inFlight = { transcripts: 0, cwds: 0 };
+        const maxInFlight = { transcripts: 0, cwds: 0 };
         const countingFileSystem = FileSystem.FileSystem.of({
           ...fileSystem,
           stat: (target) => {
-            if (!target.endsWith(".jsonl")) return fileSystem.stat(target);
+            const kind = target.endsWith(".jsonl")
+              ? "transcripts"
+              : workspaces.some((workspace) => target.startsWith(workspace))
+                ? "cwds"
+                : undefined;
+            if (kind === undefined) return fileSystem.stat(target);
             return Effect.acquireUseRelease(
               Effect.sync(() => {
-                inFlight += 1;
-                maxInFlight = Math.max(maxInFlight, inFlight);
+                inFlight[kind] += 1;
+                maxInFlight[kind] = Math.max(maxInFlight[kind], inFlight[kind]);
               }),
               () => fileSystem.stat(target),
               () =>
                 Effect.sync(() => {
-                  inFlight -= 1;
+                  inFlight[kind] -= 1;
                 }),
             );
           },
         });
 
-        const scanner = yield* AgentSessionScanner.AgentSessionScanner.pipe(
-          Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath })),
+        const result = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
           Effect.provideService(FileSystem.FileSystem, countingFileSystem),
         );
-        yield* Effect.all([scanner.scan, scanner.scan], { concurrency: "unbounded" });
 
-        expect(maxInFlight).toBe(2);
+        expect(result.candidates).toHaveLength(workspaces.length);
+        expect(maxInFlight).toEqual({ transcripts: 2, cwds: 1 });
       }),
     );
 
