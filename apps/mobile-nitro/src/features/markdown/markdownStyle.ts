@@ -303,6 +303,7 @@ function buildStyleJson(
       copyLink: resolve(msg("Copy link")),
       shareLink: resolve(msg("Share link")),
       copy: resolve(msg({ context: "verb" })`Copy`),
+      copied: resolve(msg("Copied")),
       copyAsMarkdown: resolve(msg("Copy as Markdown")),
       copyImageUrl: resolve(msg("Copy Image URL")),
       copyImageUrls: resolve(msg("Copy Image URLs")),

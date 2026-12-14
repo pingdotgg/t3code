@@ -81,10 +81,21 @@ describe("agentWorkingDirectories", () => {
         "cd /work/repo-c && cd /work/repo-b && git diff",
         "git status",
         `/bin/zsh -lc "cd '/work/my repo'; ls"`,
+        'bash -ce "cd /work/repo-d && ls"',
+        'sh -cl -- "cd /work/repo-e && ls"',
+        'bash -- -ce "cd /work/ignored-after-dd"',
+        'bash -co "cd /work/ignored-co"',
         "cd -P /work/repo-a # not this; cd /work/commented",
         'cat <<< "text"; cd /work/repo-c\npwd',
       ),
-    ).toEqual(["/work/repo-c", "/work/repo-a", "/work/my repo", "/work/repo-b"]);
+    ).toEqual([
+      "/work/repo-c",
+      "/work/repo-a",
+      "/work/repo-e",
+      "/work/repo-d",
+      "/work/my repo",
+      "/work/repo-b",
+    ]);
   });
 });
 

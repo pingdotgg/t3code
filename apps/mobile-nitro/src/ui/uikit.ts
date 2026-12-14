@@ -1,10 +1,10 @@
-import { T3UIKit } from "app-t3uikit";
+import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
-import { t3Platform } from "../platform/native.ts";
+import { copyText as copyPlatformText, t3Platform } from "../platform/native.ts";
 
 let native: T3UIKit | undefined;
 
@@ -55,6 +55,45 @@ export function rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffe
   return native.rasterizeSvg(svg, pixelSize);
 }
 
+/** apps/mobile's native image gallery (iOS); `onDismiss` fires once it is gone. */
+export function presentImageViewer(
+  items: ImageViewerItem[],
+  selectedIndex: number,
+  onDismiss: () => void,
+): void {
+  native ??= new T3UIKit();
+  const position = "{position}";
+  const total = "{total}";
+  native.presentImageViewer(
+    items,
+    selectedIndex,
+    {
+      loadFailed: m(msg("This image could not be loaded.")),
+      tryAgain: m(msg("Try Again")),
+      save: m(msg("Save image")),
+      saved: m(msg("Saved to Photos")),
+      saveFailed: m(msg("Could not save image")),
+      saveFailedDetail: m(msg("Try again.")),
+      photosDenied: m(msg("Allow T3 Code to add photos in Settings.")),
+      ok: m(msg("OK")),
+      counter: m(msg`${{ position }} of ${{ total }}`),
+    },
+    onDismiss,
+  );
+}
+
+/** Delivers the open gallery a URL that was still resolving; an empty one marks the page failed. */
+export function updateImageViewer(index: number, url: string): void {
+  native ??= new T3UIKit();
+  native.updateImageViewer(index, url);
+}
+
+/** A video's first frame as JPEG bytes, for an inline player's poster. */
+export function videoPoster(url: string, maxEdge: number): Promise<ArrayBuffer> {
+  native ??= new T3UIKit();
+  return native.videoPoster(url, maxEdge);
+}
+
 export interface AlertAction {
   readonly title: string;
   readonly style?: "default" | "cancel" | "destructive";
@@ -86,6 +125,20 @@ export async function confirmAlert(input: {
     { title: input.confirmTitle, style: input.destructive === true ? "destructive" : "default" },
   ]);
   return index === 1;
+}
+
+export async function showCameraError(title: string): Promise<void> {
+  native ??= new T3UIKit();
+  if (Platform.OS === "ios" && native.cameraPermission() === "denied") {
+    const open = await confirmAlert({
+      title: m(msg("Camera access needed")),
+      message: m(msg("Camera access was denied for this app. Open Settings to enable it.")),
+      confirmTitle: m(msg("Open Settings")),
+    });
+    if (open) t3Platform().openAppSettings();
+    return;
+  }
+  alert(title, m(msg("Could not open the camera.")));
 }
 
 /** An alert with only OK. */
@@ -173,6 +226,7 @@ let toastToken = 0;
 export function showToast(input: {
   readonly message: string;
   readonly actionTitle: string;
+  readonly inSidebar?: boolean;
   readonly onAction: () => void;
   readonly onDismiss: () => void;
 }): () => void {
@@ -181,6 +235,7 @@ export function showToast(input: {
   native.showToast(
     input.message,
     input.actionTitle,
+    input.inSidebar ?? false,
     () => {
       if (toastToken === token) toastToken += 1;
       input.onAction();
@@ -199,6 +254,14 @@ export function hideToast(): void {
   toastToken += 1;
   native ??= new T3UIKit();
   native.hideToast();
+}
+
+/** See T3UIKit.preloadSymbols. */
+export function preloadSymbols(
+  symbols: ReadonlyArray<{ readonly name: string; readonly size: number; readonly color: string }>,
+): void {
+  native ??= new T3UIKit();
+  native.preloadSymbols([...symbols]);
 }
 
 /** See T3UIKit's frame hitch recording: dropped frames and the list binds inside them. */
@@ -262,7 +325,7 @@ export function confirmAction(input: {
 
 /** Puts `text` on the clipboard with apps/mobile's success haptic. */
 export function copyText(text: string): void {
-  t3Platform().copyText(text);
+  copyPlatformText(text);
 }
 
 /** The system share sheet for a link. */

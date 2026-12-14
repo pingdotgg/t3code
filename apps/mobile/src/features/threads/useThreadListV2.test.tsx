@@ -12,6 +12,8 @@ import { createThreadListEnvironmentsAtom } from "../../state/thread-list-enviro
 import { olderSettledThreads } from "../../state/threads";
 import { makeRawThreadShell } from "../../test-fixtures";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
+import { buildThreadListV2ListItems, threadListV2ListItemsAreEqual } from "./threadListV2";
+import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
 import { useThreadListV2, useThreadListV2SnoozePresets } from "./useThreadListV2";
 
 vi.mock("../../state/threads", () => ({
@@ -370,6 +372,7 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
     );
 
   expect(pinnedRow(initial.list.items, hostIds[10]!, "thread-11-0")).toMatchObject({
+    reorderSupported: false,
     canMoveUp: false,
     canMoveDown: false,
   });
@@ -388,7 +391,7 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
     expect(current.firstProvider).toBe(initial.firstProvider);
   }
 
-  // Hosts 11 and 12 hold the two pinned rows: layout still stays stable while move availability updates.
+  // Hosts 11 and 12 hold the two pinned rows: layout still stays stable while reorderSupported and move availability update.
   for (let index = 10; index < 12; index += 1) {
     await act(async () => registry.set(connectedAtom, hostIds.slice(0, index + 1)));
     const current = seen.at(-1)!;
@@ -399,12 +402,17 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
   const allReady = seen.at(-1)!;
   expect(allReady.list.items).not.toBe(initial.list.items);
   expect(pinnedRow(allReady.list.items, hostIds[10]!, "thread-11-0")).toMatchObject({
+    reorderSupported: true,
     canMoveUp: false,
     canMoveDown: true,
   });
   expect(pinnedRow(allReady.list.items, hostIds[11]!, "thread-12-0")).toMatchObject({
+    reorderSupported: true,
     canMoveUp: true,
     canMoveDown: false,
+  });
+  expect(pinnedRow(allReady.list.items, hostIds[0]!, "thread-1-0")).toMatchObject({
+    reorderSupported: false,
   });
 
   // With the working shelf off, active rows can reorder: disconnecting a host keeps layout stable and updates items.
@@ -416,13 +424,20 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
     ),
   );
   const activeReorderBefore = seen.at(-1)!;
+  expect(pinnedRow(activeReorderBefore.list.items, hostIds[0]!, "thread-1-0")).toMatchObject({
+    reorderSupported: true,
+  });
   await act(async () => registry.set(connectedAtom, hostIds.slice(1)));
   const activeReorderAfter = seen.at(-1)!;
   expect(activeReorderAfter.list.layout).toBe(activeReorderBefore.list.layout);
   expect(activeReorderAfter.list.items).not.toBe(activeReorderBefore.list.items);
   expect(pinnedRow(activeReorderAfter.list.items, hostIds[0]!, "thread-1-0")).toMatchObject({
+    reorderSupported: false,
     canMoveUp: false,
     canMoveDown: false,
+  });
+  expect(pinnedRow(activeReorderAfter.list.items, hostIds[1]!, "thread-2-0")).toMatchObject({
+    reorderSupported: true,
   });
 
   // Real provider and snooze preset changes propagate immediately.
@@ -436,4 +451,282 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
   expect(afterConfigChange.providerResolver).not.toBe(initial.providerResolver);
   expect(afterConfigChange.firstProvider?.displayName).toBe("Renamed");
   expect(afterConfigChange.snoozePresets).not.toBe(initial.snoozePresets);
+});
+
+it("computes per-row reorderSupported accurately across single pinned, active, settled, snoozed, filtered, search, offline, and unusual IDs", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  const shelfAtom = Atom.make<ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>>(new Map());
+  vi.mocked(olderSettledThreads.shelfAtom).mockReturnValue(shelfAtom);
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+
+  const onlineEnvId = EnvironmentId.make('env:alpha,beta\n["1"]');
+  const offlineEnvId = EnvironmentId.make('env:gamma:delta\n["2"]');
+  const allEnvIds = new Set([onlineEnvId, offlineEnvId]);
+  const onlineOnly = new Set([onlineEnvId]);
+  const now = "2026-01-02T00:00:00.000Z";
+
+  const threads = [
+    presentThreadShell(
+      onlineEnvId,
+      makeRawThreadShell({
+        id: ThreadId.make("single-pinned"),
+        title: "Match Single Pinned",
+        pinnedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+        settledOverride: "active",
+        settledAt: null,
+      }),
+    ),
+    presentThreadShell(
+      onlineEnvId,
+      makeRawThreadShell({
+        id: ThreadId.make("online-active"),
+        title: "Match Online Active",
+        settledOverride: "active",
+        settledAt: null,
+      }),
+    ),
+    presentThreadShell(
+      onlineEnvId,
+      makeRawThreadShell({
+        id: ThreadId.make("online-settled"),
+        title: "Match Online Settled",
+        settledOverride: "settled",
+        settledAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+      }),
+    ),
+    presentThreadShell(
+      onlineEnvId,
+      makeRawThreadShell({
+        id: ThreadId.make("online-snoozed"),
+        title: "Match Online Snoozed",
+        settledOverride: "active",
+        settledAt: null,
+        snoozedUntil: DateTime.makeUnsafe("2026-01-02T02:00:00.000Z"),
+      }),
+    ),
+    presentThreadShell(
+      offlineEnvId,
+      makeRawThreadShell({
+        id: ThreadId.make("offline-active"),
+        title: "Match Offline Active",
+        settledOverride: "active",
+        settledAt: null,
+      }),
+    ),
+  ];
+
+  const pendingTasks: Parameters<typeof useThreadListV2>[0]["pendingTasks"] = [];
+  const searchMatches = new Map<string, unknown>();
+  const queuedThreadKeys = new Set<string>();
+  let latest: ReturnType<typeof useThreadListV2> | undefined;
+  function Probe(props: {
+    readonly workingShelfEnabled: boolean;
+    readonly environmentId: EnvironmentId | null;
+    readonly searchQuery: string;
+    readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
+    readonly activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
+  }) {
+    const result = useThreadListV2({
+      threads,
+      pendingTasks,
+      environmentId: props.environmentId,
+      projectRefs: null,
+      searchQuery: props.searchQuery,
+      searchMatches,
+      settlementEnvironmentIds: allEnvIds,
+      snoozeEnvironmentIds: allEnvIds,
+      pinReorderEnvironmentIds: props.pinReorderEnvironmentIds,
+      activeReorderEnvironmentIds: props.activeReorderEnvironmentIds,
+      queuedThreadKeys,
+      settledLimit: 10,
+      now,
+      pendingOrder: null,
+      shelfPreferencesLoaded: true,
+      workingShelfEnabled: props.workingShelfEnabled,
+      workingShelfExpanded: false,
+      snoozedShelfExpanded: true,
+      settledShelfExpanded: true,
+      selectedThreadKey: null,
+    });
+    useLayoutEffect(() => {
+      latest = result;
+    });
+    return null;
+  }
+
+  const reorderFlags = () =>
+    Object.fromEntries(
+      latest!.items
+        .filter((entry) => entry.type === "v2-thread")
+        .map((entry) => [entry.item.thread.id, entry.reorderSupported]),
+    );
+
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+  // Working shelf on: only the single online pinned row supports reorder (even though canMoveUp/Down are false).
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe
+          workingShelfEnabled={true}
+          environmentId={null}
+          searchQuery=""
+          pinReorderEnvironmentIds={onlineOnly}
+          activeReorderEnvironmentIds={onlineOnly}
+        />
+      </RegistryContext>,
+    ),
+  );
+  expect(reorderFlags()).toEqual({
+    "single-pinned": true,
+    "online-active": false,
+    "online-settled": false,
+    "online-snoozed": false,
+    "offline-active": false,
+  });
+
+  // Working shelf off: online pinned, active, and settled rows support reorder; snoozed and offline rows do not.
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe
+          workingShelfEnabled={false}
+          environmentId={null}
+          searchQuery=""
+          pinReorderEnvironmentIds={onlineOnly}
+          activeReorderEnvironmentIds={onlineOnly}
+        />
+      </RegistryContext>,
+    ),
+  );
+  expect(reorderFlags()).toEqual({
+    "single-pinned": true,
+    "online-active": true,
+    "online-settled": true,
+    "online-snoozed": false,
+    "offline-active": false,
+  });
+
+  // Filtered to offline host with working shelf on: online single-pin reconnect does not rebuild items.
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe
+          workingShelfEnabled={true}
+          environmentId={offlineEnvId}
+          searchQuery=""
+          pinReorderEnvironmentIds={new Set()}
+          activeReorderEnvironmentIds={new Set()}
+        />
+      </RegistryContext>,
+    ),
+  );
+  const filteredBefore = latest!.items;
+  expect(reorderFlags()).toEqual({ "offline-active": false });
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe
+          workingShelfEnabled={true}
+          environmentId={offlineEnvId}
+          searchQuery=""
+          pinReorderEnvironmentIds={onlineOnly}
+          activeReorderEnvironmentIds={onlineOnly}
+        />
+      </RegistryContext>,
+    ),
+  );
+  expect(latest!.items).toBe(filteredBefore);
+
+  // Filtered to offline host with working shelf off: item equality still holds when the online host reconnects.
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe
+          workingShelfEnabled={false}
+          environmentId={offlineEnvId}
+          searchQuery=""
+          pinReorderEnvironmentIds={new Set()}
+          activeReorderEnvironmentIds={new Set()}
+        />
+      </RegistryContext>,
+    ),
+  );
+  const filteredActiveBefore = latest!.items;
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe
+          workingShelfEnabled={false}
+          environmentId={offlineEnvId}
+          searchQuery=""
+          pinReorderEnvironmentIds={onlineOnly}
+          activeReorderEnvironmentIds={onlineOnly}
+        />
+      </RegistryContext>,
+    ),
+  );
+  expect(threadListV2ListItemsAreEqual(filteredActiveBefore[0]!, latest!.items[0]!)).toBe(true);
+
+  // Search results preserve exact per-row reorderSupported rights.
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe
+          workingShelfEnabled={false}
+          environmentId={null}
+          searchQuery="Match"
+          pinReorderEnvironmentIds={onlineOnly}
+          activeReorderEnvironmentIds={onlineOnly}
+        />
+      </RegistryContext>,
+    ),
+  );
+  expect(reorderFlags()).toEqual({
+    "single-pinned": true,
+    "online-active": true,
+    "online-settled": true,
+    "online-snoozed": false,
+    "offline-active": false,
+  });
+});
+
+it("anchors a scrolled thread list only when new active chats are inserted", () => {
+  const env = EnvironmentId.make("environment-1");
+  const row = (id: string, variant: "card" | "slim" = "card", pinned = false) => ({
+    thread: presentThreadShell(env, makeRawThreadShell({ id: ThreadId.make(id), title: id })),
+    variant,
+    snoozed: false,
+    pinned,
+    wokeAt: null,
+    isLast: false,
+  });
+  const list = (ids: ReadonlyArray<ReturnType<typeof row>>) =>
+    buildThreadListV2ListItems({
+      items: ids,
+      pendingTasks: [],
+      settledCount: 1,
+      settledShelfExpanded: true,
+      settledShelfHeaderIndex: ids.length - 1,
+    });
+  const [pinned, a1, a2, settled] = [
+    row("p1", "card", true),
+    row("a1"),
+    row("a2"),
+    row("s1", "slim"),
+  ];
+  const base = list([pinned, a1, a2, settled]);
+
+  expect(isSimpleActiveInsertion(base, list([pinned, row("n1"), row("n2"), a1, a2, settled]))).toBe(
+    true,
+  );
+  // A removal, a new pin or a moved row changes rows the reader sees, so the list does not anchor.
+  expect(isSimpleActiveInsertion(base, list([pinned, row("n1"), a2, settled]))).toBe(false);
+  expect(
+    isSimpleActiveInsertion(base, list([pinned, row("p2", "card", true), a1, a2, settled])),
+  ).toBe(false);
+  expect(isSimpleActiveInsertion(base, list([pinned, row("n1"), a2, a1, settled]))).toBe(false);
 });
