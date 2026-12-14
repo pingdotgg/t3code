@@ -1770,6 +1770,65 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #44729, #53123 agy refuses a prompt while its question is open and fails the turn
+  it.effect("declines a steer while a question is waiting, and still takes the answer", () =>
+    Effect.gen(function* () {
+      let promptCalls = 0;
+      const elicitationResponse = yield* Deferred.make<EffectAcpSchema.CreateElicitationResponse>();
+      const agy = yield* openAgyHarness({
+        agentVersion: "1.5.30",
+        runtime: {
+          onPrompt: Effect.fn("askQuestionSteer.onPrompt")(function* (_payload, _opts, ctrl) {
+            promptCalls += 1;
+            const reply = yield* ctrl.requestElicitation({
+              sessionId: SESSION_ID,
+              toolCallId: "call_ask_1",
+              mode: "form",
+              message: "The agent has a question.",
+              requestedSchema: {
+                type: "object",
+                properties: {
+                  q1: {
+                    type: "string",
+                    title: "Pick a color?",
+                    oneOf: [
+                      { const: "1", title: "Red" },
+                      { const: "2", title: "Blue" },
+                    ],
+                  },
+                  q1_other: { type: "string", title: "Other" },
+                },
+              },
+            });
+            yield* Deferred.succeed(elicitationResponse, reply);
+            yield* ctrl.emitSessionUpdate(u.msg("Done."));
+            yield* ctrl.emitSessionUpdate(AGY_USAGE);
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("ask me");
+      const req = yield* agy.harness.awaitEventOf(
+        "runtime_request.updated",
+        (e) => e.runtimeRequest.kind === "user_input" && e.runtimeRequest.status === "pending",
+      );
+
+      const declined = yield* turn.steer("Never mind").pipe(Effect.flip);
+      assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
+      assert.equal(promptCalls, 1);
+
+      yield* agy.harness.session.respondToRuntimeRequest({
+        requestId: req.runtimeRequest.id,
+        answers: { q1: "Blue" },
+      });
+      assert.deepEqual(yield* Deferred.await(elicitationResponse), {
+        action: "accept",
+        content: { q1: "2" },
+      });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #45844 coordinator wakes idle swarm worker and waits on board
   it.effect(
     "keeps a silent coordinator turn open while a woken swarm worker makes progress or runs a background command, and retires once that work ends",

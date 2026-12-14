@@ -522,19 +522,45 @@ describe("Antigravity permissions and questions", () => {
       },
       { id: "q10", header: "Question 3", question: "Ship it?" },
     ]);
-    expect(form?.respond({ q1: "2", q2: ["1", "3"], q10: "1" })).toEqual({
+    // Options are answered by label; agy's values are indices that typed text can equal.
+    expect(form?.questions.map((question) => question.options)).toEqual([
+      [
+        { label: "staging", description: "staging" },
+        { label: "production", description: "production" },
+      ],
+      [
+        { label: "Type checking", description: "Type checking" },
+        { label: "Unit tests", description: "Unit tests" },
+        { label: "Fuzzing", description: "Fuzzing" },
+      ],
+      [{ label: "Yes", description: "Yes" }],
+    ]);
+    expect(
+      form?.respond({ q1: "production", q2: ["Type checking", "Fuzzing"], q10: "Yes" }),
+    ).toEqual({
       action: "accept",
       content: { q1: "2", q2: ["1", "3"], q10: "1" },
     });
     // q10 is optional in agy's schema, so skipping it still sends the other answers.
-    expect(form?.respond({ q1: "Use canary", q2: "Only integration checks" })).toEqual({
+    expect(form?.respond({ q1: "2", q2: "Only integration checks" })).toEqual({
       action: "accept",
-      content: { q1_other: "Use canary", q2_other: "Only integration checks" },
+      content: { q1_other: "2", q2_other: "Only integration checks" },
     });
     const fileRef = 'Attached file "spec.txt": "/tmp/spec.txt"';
-    expect(form?.respond({ q2: ["1", "3", fileRef] })).toEqual({
+    expect(
+      form?.respond({
+        q1: `production\n\n${fileRef}`,
+        q2: ["Type checking", "Fuzzing", fileRef],
+      }),
+    ).toEqual({
       action: "accept",
-      content: { q2: ["1", "3"], q2_other: fileRef },
+      content: { q1: "2", q1_other: fileRef, q2: ["1", "3"], q2_other: fileRef },
+    });
+    // Typed prose is not an attachment reference, even after an option's label.
+    const prose = "production\n\nAttached is the rollout plan.";
+    expect(form?.respond({ q1: prose, q2: [] })).toEqual({
+      action: "accept",
+      content: { q1_other: prose, q2: [] },
     });
   });
 });

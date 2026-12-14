@@ -15,6 +15,26 @@ class UserInputAttachmentError extends Schema.TaggedError<UserInputAttachmentErr
 
 const quoteReference = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
+const QUOTED = String.raw`"(?:[^"\\]|\\.)*"`;
+const REFERENCE_LINE = new RegExp(
+  String.raw`^Attached \w+ ${QUOTED}: ${QUOTED}(?: \(text extracted to: ${QUOTED}\))?$`,
+);
+
+/**
+ * Splits a text answer from the references `appendUserInputAttachmentPaths` appended to it.
+ * Only that exact serialization counts, so prose that starts with "Attached" stays in the answer.
+ */
+export function splitUserInputAttachmentReferences(
+  answer: string,
+): { readonly answer: string; readonly references: string } | undefined {
+  const separator = answer.lastIndexOf("\n\n");
+  if (separator <= 0) return undefined;
+  const references = answer.slice(separator + 2);
+  return references.split("\n").every((line) => REFERENCE_LINE.test(line))
+    ? { answer: answer.slice(0, separator), references }
+    : undefined;
+}
+
 /** Keep provider answer protocols unchanged; paths refer to files on the provider's server. */
 export const appendUserInputAttachmentPaths = Effect.fn("appendUserInputAttachmentPaths")(
   function* (input: {

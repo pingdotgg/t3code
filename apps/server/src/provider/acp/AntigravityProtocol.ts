@@ -25,6 +25,7 @@ import type {
   AcpPromptSteerBoundary,
 } from "@t3tools/provider-acp/server/adapter";
 import { parseElicitationForm } from "@t3tools/provider-acp/server/elicitationForm";
+import { splitUserInputAttachmentReferences } from "../userInputAttachments.ts";
 import {
   extractMcpToolCallIdentity,
   extractPermissionFilePaths,
@@ -197,7 +198,8 @@ const ASK_QUESTION_ID = /^q\d+$/;
 /**
  * agy's ask_question sends each question as choice `qN` with an "Other" text field `qN_other`,
  * the question in the field's title, keys in lexical order (q1, q10, q2), and a count in the
- * message.
+ * message. Its option values are 1-based indices ("1", "2"), which typed text can equal, so a
+ * choice with an Other field is answered by option label instead.
  */
 export const extractAntigravityElicitationForm: NonNullable<
   AcpAdapterV2Flavor["extractElicitationForm"]
@@ -206,22 +208,40 @@ export const extractAntigravityElicitationForm: NonNullable<
   const form = parseElicitationForm(request.requestedSchema, request.message);
   if (form === undefined) return undefined;
   const { properties } = request.requestedSchema;
+  const shown = new Set(form.questions.map((question) => question.id));
   // The shared parser folds a single choice's `qN_other`; fold a multi-select's here too.
-  const multiSelectValues = new Map(
+  const choiceValues = new Map(
     form.questions.flatMap((question) =>
-      question.multiSelect && isOtherField(properties[`${question.id}_other`])
-        ? [[question.id, new Set(question.options.map((option) => option.value ?? option.label))]]
+      question.options.length > 0 &&
+      (question.multiSelect
+        ? isOtherField(properties[`${question.id}_other`])
+        : Object.hasOwn(properties, `${question.id}_other`) && !shown.has(`${question.id}_other`))
+        ? [
+            [
+              question.id,
+              {
+                multiSelect: question.multiSelect === true,
+                values: new Map(
+                  question.options.map((option) => [option.label, option.value ?? option.label]),
+                ),
+              },
+            ],
+          ]
         : [],
     ),
   );
-  const folded = new Set([...multiSelectValues.keys()].map((id) => `${id}_other`));
+  const folded = new Set([...choiceValues.keys()].map((id) => `${id}_other`));
   const visible = form.questions.filter((question) => !folded.has(question.id));
   const ordered = visible.every((question) => ASK_QUESTION_ID.test(question.id))
     ? visible.toSorted((left, right) => Number(left.id.slice(1)) - Number(right.id.slice(1)))
     : visible;
   const questions = ordered.map((parsed, index) => {
-    const question = multiSelectValues.has(parsed.id)
-      ? { ...parsed, allowCustomAnswer: true }
+    const question = choiceValues.has(parsed.id)
+      ? {
+          ...parsed,
+          options: parsed.options.map(({ label, description }) => ({ label, description })),
+          ...(parsed.multiSelect ? { allowCustomAnswer: true } : {}),
+        }
       : parsed;
     const field = properties[question.id];
     if (!isAskQuestionField(field) || field.description?.trim() || !field.title.trim()) {
@@ -232,23 +252,38 @@ export const extractAntigravityElicitationForm: NonNullable<
   return {
     questions,
     respond: (answers) => {
-      // Typed text and attachment references (appended to the selection) go to `qN_other`.
+      // Picked labels go to `qN` as their values; typed text and attachment references (appended
+      // to the selection) go to `qN_other`.
       const prepared: Record<string, unknown> = { ...answers };
-      for (const [id, values] of multiSelectValues) {
-        const answer = answers[id];
-        const extra =
-          typeof answer === "string"
-            ? [answer]
-            : Array.isArray(answer)
-              ? answer.filter((item) => !values.has(item))
-              : [];
-        if (extra.length === 0) continue;
-        const selected = Array.isArray(answer) ? answer.filter((item) => values.has(item)) : [];
-        prepared[id] = selected.length > 0 ? selected : undefined;
-        prepared[`${id}_other`] = extra.join("\n");
+      const other: Record<string, string> = {};
+      for (const [id, { multiSelect, values }] of choiceValues) {
+        const answer = Object.hasOwn(answers, id) ? answers[id] : undefined;
+        const attached =
+          typeof answer === "string" ? splitUserInputAttachmentReferences(answer) : undefined;
+        const parts: ReadonlyArray<unknown> = Array.isArray(answer)
+          ? answer
+          : attached !== undefined && values.has(attached.answer)
+            ? [attached.answer, attached.references]
+            : [answer];
+        const selected: string[] = [];
+        const extra: string[] = [];
+        for (const part of parts) {
+          if (typeof part !== "string") continue;
+          const value = values.get(part);
+          if (value !== undefined) selected.push(value);
+          else if (part !== "") extra.push(part);
+        }
+        if (extra.length > 0) other[`${id}_other`] = extra.join("\n");
+        prepared[id] = !multiSelect
+          ? selected[0]
+          : selected.length > 0 || (Array.isArray(answer) && extra.length === 0)
+            ? selected
+            : undefined;
       }
       const content = form.content(prepared);
-      return content === undefined ? { action: "cancel" } : { action: "accept", content };
+      return content === undefined
+        ? { action: "cancel" }
+        : { action: "accept", content: { ...content, ...other } };
     },
   };
 };
