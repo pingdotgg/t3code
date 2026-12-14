@@ -106,4 +106,21 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       expect(host.close).toHaveBeenCalledOnce();
     }),
   );
+
+  it.effect("takes no text generation fallback while the catalog is empty", () =>
+    Effect.gen(function* () {
+      const binaryPath = yield* fakeCli();
+      const check = (catalog: Record<string, unknown>) =>
+        checkMuseProviderStatus(
+          settings({ enabled: true, binaryPath }),
+          undefined,
+          undefined,
+          async () => makeHost(catalog),
+        );
+      const signedOut = yield* check({ ...metaCatalog, models: [] });
+      expect(signedOut.status).toBe("warning");
+      expect(signedOut.supportsTextGeneration).toBe(false);
+      expect((yield* check(metaCatalog)).supportsTextGeneration).toBeUndefined();
+    }),
+  );
 });
