@@ -120,6 +120,7 @@ import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
+import * as HistoryNodes from "../persistence/HistoryNodes.ts";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
@@ -3187,6 +3188,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "node.updated": {
+              // Progress batches exclude packed keys and must keep last_insert_rowid() intact.
+              if (encoded === undefined)
+                yield* HistoryNodes.restoreNodeForWrite(sql, event.payload.id);
               const payloadJson = encoded ?? (yield* encodeNodePayload(event.payload));
               const payload = parseEncodedPayload(payloadJson);
               // Node readers use the provider IDs in payload_json. Clear older writers' copies on update.
@@ -3362,6 +3366,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "provider-thread.updated": {
+              if (event.payload.ownerNodeId !== null) {
+                yield* HistoryNodes.restoreNodeForWrite(sql, event.payload.ownerNodeId);
+              }
               const existingRows = pendingBackgroundTasksNeedStamps(
                 event.payload.pendingBackgroundTasks ?? [],
               )
@@ -7728,11 +7735,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const payloadJson = yield* encodeNodePayload(node);
         const cache = (yield* ProviderBatchProjectionState)?.nodeReads;
         if (cache?.has(node.id)) return cache.get(node.id) === payloadJson;
-        const rows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_nodes WHERE node_id = ${node.id}
-        `;
-        cache?.set(node.id, rows[0]?.payload_json);
-        return rows[0]?.payload_json === payloadJson;
+        const stored = yield* sql.withTransaction(HistoryNodes.readNodeForComparison(sql, node.id));
+        cache?.set(node.id, stored);
+        return stored === payloadJson;
       },
       (effect, node) => effect.pipe(Effect.mapError(controlReadError(node.threadId))),
     );
@@ -12634,7 +12639,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         method(...args).pipe(NodeSqliteClient.readOnly);
 
     return {
-      apply: (event) => apply(event),
+      apply: (event) =>
+        event.type === "node.updated" || event.type === "provider-thread.updated"
+          ? sql
+              .withTransaction(apply(event))
+              .pipe(
+                Effect.mapError(
+                  (cause) => new ProjectionStoreApplyEventError({ eventType: event.type, cause }),
+                ),
+              )
+          : apply(event),
       prepareProgress: Effect.fnUntraced(function* (event, payloadJson, ordinal) {
         const writes: Array<Statement.Statement<unknown>> = [];
         yield* apply(event, writes, ordinal, payloadJson);

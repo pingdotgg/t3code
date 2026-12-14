@@ -602,7 +602,7 @@ const layerBase: Layer.Layer<
       readonly projections: ReadonlyArray<Statement.Statement<unknown>>;
       readonly payloadLength: number;
     }
-    type ProgressResult = OrchestrationV2StoredEvent | undefined | SqlError.SqlError;
+    type ProgressResult = OrchestrationV2StoredEvent | undefined | null | SqlError.SqlError;
     interface ProgressGroup {
       readonly writes: ProgressWrite[];
       length: number;
@@ -632,7 +632,13 @@ const layerBase: Layer.Layer<
                       const row = results[rows[i]!]![0] as
                         | { sequence: number; ordinal?: number }
                         | undefined;
-                      if (!row) return undefined;
+                      if (!row) {
+                        // A packed node skipped the whole fast write. Retry under the writer
+                        // transaction, where its bytes can be compared and restored.
+                        return event.type === "node.updated" && results[rows[i]! - 1]!.length
+                          ? null
+                          : undefined;
+                      }
                       const normalized =
                         event.type === "turn-item.updated" && row.ordinal !== undefined
                           ? { ...event, payload: { ...event.payload, ordinal: row.ordinal } }
@@ -665,7 +671,7 @@ const layerBase: Layer.Layer<
             }),
           ),
         (events: ReadonlyArray<ProgressResult>) => {
-          const committed = events.filter((event) => event !== undefined && "sequence" in event);
+          const committed = events.filter((event) => event != null && "sequence" in event);
           return committed.length > 0 ? publishStoredEvents(committed, []) : Effect.void;
         },
       );
@@ -686,6 +692,7 @@ const layerBase: Layer.Layer<
         Deferred.doneUnsafe(group.done, exit);
       }
       const result = (yield* Deferred.await(group.done))[index];
+      if (result === null) return null;
       if (SqlError.isSqlError(result)) return yield* result;
       return result === undefined ? [] : [result];
     }, Effect.uninterruptible);
@@ -741,16 +748,17 @@ const layerBase: Layer.Layer<
             insert.payloadJson,
             position?.ordinal,
           );
-          return yield* coordinator.barrier(
+          const result = yield* coordinator.barrier(
             writeProgress({
               event,
-              prefix: position?.writes ?? [],
+              prefix: insert.packedNode ? [insert.packedNode] : (position?.writes ?? []),
               insert: insert.statement,
               payloadLength: insert.payloadJson.length,
               projections,
             }),
             [event.threadId],
           );
+          if (result !== null) return result;
         }
       }
       const { committed } = yield* commitThenPublish(
