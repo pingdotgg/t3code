@@ -3,6 +3,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
   applyIssueContinuations,
   groupIssues,
+  issueTrackerHostLabel,
   holdIssuePages,
   issueFilterScopes,
   issueOrder,
@@ -267,7 +268,7 @@ export function IssuesScreen(
       ...(group.tracker.configured
         ? []
         : [
-            `${group.tracker.host}: ${group.tracker.detail === null ? gt`This tracker cannot be read.` : issueTrackerDetailText(group.tracker.detail, messages)}`,
+            `${issueTrackerHostLabel(group.tracker)}: ${group.tracker.detail === null ? gt`This tracker cannot be read.` : issueTrackerDetailText(group.tracker.detail, messages)}`,
           ]),
       ...group.errors.map((error) => `${error.projectTitle}: ${error.message}`),
     ]),

@@ -118,7 +118,7 @@ const toState = (status: JiraApi.JiraStatus): IssueState => ({
 function toActor(user: JiraApi.JiraUser): IssueActor {
   return {
     ...(user.accountType === "app" ? { isBot: true } : {}),
-    login: user.displayName?.trim() || user.accountId,
+    login: user.login,
     name: user.displayName ?? null,
     avatarUrl: user.avatarUrls?.["48x48"] ?? null,
   };
@@ -371,18 +371,19 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       listIssues: Effect.fn("JiraIssueTracker.listIssues")(function* (input) {
         const project = projectKey(input.scope);
         const site = yield* jira.site("listIssues");
-        // The filter names a person as issues do; JQL is only exact about an account id.
-        const assignee =
-          input.assignee === undefined
-            ? null
-            : ((yield* jira.findUsers(input.assignee, site)).find((user) =>
-                sameText(user.displayName, input.assignee!),
-              )?.accountId ?? input.assignee);
+        // Data Center already supplies the username JQL expects.
+        let assignee = input.assignee;
+        if (site.mode === "cloud" && assignee !== undefined) {
+          assignee =
+            findUser(yield* jira.findUsers(assignee, site), assignee)?.accountId ?? assignee;
+        }
         // `ENG-12`, `#12` or `12` also asks for that one issue of this project.
         const reference =
           input.query === undefined
             ? null
-            : new RegExp(`^(?:${project}-|#)?([1-9]\\d*)$`, "iu").exec(input.query.trim());
+            : new RegExp(`^(?:${RegExp.escape(project)}-|#)?([1-9]\\d*)$`, "iu").exec(
+                input.query.trim(),
+              );
         const jql = (withReference: boolean) =>
           [
             `project = ${quoted(project)}`,
@@ -390,7 +391,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
               ? []
               : [`statusCategory ${input.state === "closed" ? "=" : "!="} Done`]),
             ...[involvementClause(input.involvement)].filter((clause) => clause !== null),
-            ...(assignee === null ? [] : [`assignee = ${quoted(assignee)}`]),
+            ...(assignee === undefined ? [] : [`assignee = ${quoted(assignee)}`]),
             ...(input.labels ?? []).map((label) => `labels = ${quoted(label)}`),
             ...(input.query === undefined
               ? []

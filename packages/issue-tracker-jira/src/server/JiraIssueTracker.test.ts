@@ -185,6 +185,28 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect(
+    "rejects credentials and query strings in the public server field before probing Jira",
+    () =>
+      Effect.gen(function* () {
+        const { tracker, requests } = fakeJira({});
+        const api = yield* tracker;
+        for (const server of [
+          "http://jira.example.test",
+          "https://user:pass@jira.example.test",
+          "https://jira.example.test/jira?token=example",
+          "https://jira.example.test/jira#token=example",
+        ]) {
+          const credential = { ...DATA_CENTER, fields: { ...DATA_CENTER.fields, server } };
+          expect(yield* api.probeCredential(credential).pipe(Effect.flip)).toMatchObject({
+            reason: "unauthenticated",
+            detail: expect.stringContaining("Jira server URL"),
+          });
+        }
+        expect(requests).toHaveLength(0);
+      }),
+  );
+
   it.effect("distinguishes an HTML sign-in failure from a Jira API credential rejection", () =>
     Effect.gen(function* () {
       const html = new Response("<html><title>Unauthorized (401)</title></html>", {
@@ -649,7 +671,6 @@ describe("JiraIssueTracker", () => {
         {
           "GET /jira/rest/api/2/myself": () => DC_USER,
           "GET /jira/rest/api/2/project": () => [{ key: "ENG", name: "Engineering" }],
-          "GET /jira/rest/api/2/user/search": () => [DC_USER],
           "POST /jira/rest/api/2/search": ({ body }) => {
             if ((body as { validateQuery?: boolean }).validateQuery !== false) {
               return Response.json({ errorMessages: ["Issue does not exist"] }, { status: 400 });
@@ -704,15 +725,13 @@ describe("JiraIssueTracker", () => {
         workspace: "jira.example.test:8443/jira",
         scopes: [{ key: "ENG", name: "Engineering" }],
       });
-      const input = { ...listInput, query: "ENG-1", assignee: "Theo" };
+      const input = { ...listInput, query: "ENG-1", assignee: "theo" };
       const first = yield* api.listIssues(input);
       expect(first).toMatchObject({
-        items: [{ key: "ENG-1", author: { login: "Theo" } }],
+        items: [{ key: "ENG-1", author: { login: "theo", name: "Theo" } }],
         nextCursor: "1",
       });
-      expect(
-        requests.find(({ path }) => path.endsWith("/user/search"))?.query.get("username"),
-      ).toBe("Theo");
+      expect(requests.some(({ path }) => path.endsWith("/user/search"))).toBe(false);
       expect(requests.at(-1)?.body).toMatchObject({
         startAt: 0,
         maxResults: 30,
@@ -727,8 +746,8 @@ describe("JiraIssueTracker", () => {
       const detail = yield* api.getIssue({ ...target, key: "ENG-1" });
       expect(detail).toMatchObject({
         url: "https://jira.example.test:8443/jira/browse/ENG-1",
-        viewer: "Theo",
-        assignees: [{ id: "theo", login: "Theo" }],
+        viewer: "theo",
+        assignees: [{ id: "theo", login: "theo", name: "Theo" }],
         body: "h2. Details\nFirst line\nSecond line",
         states: [{ name: "In Progress" }, { name: "Done" }],
         viewerPermissions: { edit: true, assignees: false },
@@ -746,28 +765,57 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect("does not report another page when Data Center ignores the requested offset", () =>
+    Effect.gen(function* () {
+      const { tracker } = fakeJira(
+        {
+          "POST /jira/rest/api/2/search": () => ({
+            startAt: 0,
+            total: 2,
+            issues: [issue("ENG-1")],
+          }),
+        },
+        DATA_CENTER,
+      );
+      const api = yield* tracker;
+      const first = yield* api.listIssues(listInput);
+      expect(first.nextCursor).toBe("1");
+      expect(
+        yield* api.listIssues({ ...listInput, cursor: first.nextCursor! }).pipe(Effect.flip),
+      ).toMatchObject({ reason: "failed", detail: expect.stringContaining("different page") });
+    }),
+  );
+
   it.effect("keeps a filtered search on one account and does not retry server failures", () =>
     Effect.gen(function* () {
-      let stored = DATA_CENTER;
+      let stored = STORED;
       const { tracker, requests } = fakeJira(
         {
-          "GET /jira/rest/api/2/user/search": () => {
-            stored = STORED;
-            return [DC_USER];
+          "GET /rest/api/3/user/search": () => {
+            stored = DATA_CENTER;
+            return [THEO];
           },
-          "POST /jira/rest/api/2/search": () => new Response(null, { status: 503 }),
+          "POST /rest/api/3/search/jql": () => ({ issues: [issue("ENG-123")] }),
         },
         () => stored,
       );
       const api = yield* tracker;
-      const error = yield* api
-        .listIssues({ ...listInput, query: "123", assignee: "Theo" })
+      const page = yield* api.listIssues({ ...listInput, query: "123", assignee: "Theo" });
+      expect(page.items[0]?.url).toBe("https://acme.atlassian.net/browse/ENG-123");
+      expect(requests.map(({ path }) => path)).toEqual([
+        "/rest/api/3/user/search",
+        "/rest/api/3/search/jql",
+      ]);
+      const dc = fakeJira(
+        { "POST /jira/rest/api/2/search": () => new Response(null, { status: 503 }) },
+        DATA_CENTER,
+      );
+      const dcApi = yield* dc.tracker;
+      const error = yield* dcApi
+        .listIssues({ ...listInput, query: "123", assignee: "theo" })
         .pipe(Effect.flip);
       expect(error.detail).toContain("503");
-      expect(requests.map(({ path }) => path)).toEqual([
-        "/jira/rest/api/2/user/search",
-        "/jira/rest/api/2/search",
-      ]);
+      expect(dc.requests.map(({ path }) => path)).toEqual(["/jira/rest/api/2/search"]);
     }),
   );
 
@@ -1064,14 +1112,24 @@ describe("JiraIssueTracker", () => {
           "GET /jira/rest/api/2/jql/autocompletedata/suggestions": () => ({ results: [] }),
           "GET /jira/rest/api/2/user/assignable/search": ({ query }) =>
             query.get("username") === "editor" ? [alice, editor] : [alice],
+          "GET /jira/rest/api/2/user/search": () => [alice],
+          "POST /jira/rest/api/2/search": () => ({ startAt: 0, total: 0, issues: [] }),
           "PUT /jira/rest/api/2/issue/ENG-1": () => undefined,
         },
         DATA_CENTER,
       );
       const api = yield* tracker;
       const eng = { ...target, key: "ENG-1" };
-      expect(yield* api.listCandidates({ ...eng, query: "editor" })).toMatchObject({
-        assignees: [{ id: "alice" }, { id: "editor" }],
+      const candidates = yield* api.listCandidates({ ...eng, query: "editor" });
+      expect(candidates).toMatchObject({
+        assignees: [
+          { id: "alice", login: "alice" },
+          { id: "editor", login: "editor" },
+        ],
+      });
+      yield* api.listIssues({ ...listInput, assignee: candidates.assignees[1]!.login });
+      expect(requests.at(-1)?.body).toMatchObject({
+        jql: expect.stringContaining('assignee = "editor"'),
       });
       requests.length = 0;
       yield* api.update({ ...eng, assignees: ["editor"] });

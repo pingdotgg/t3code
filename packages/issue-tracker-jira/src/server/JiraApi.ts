@@ -46,11 +46,12 @@ const User = Schema.Struct({
 }).pipe(
   Schema.check(Schema.makeFilter((user) => Boolean(user.accountId || user.name || user.key))),
   Schema.decodeTo(
-    Schema.Struct({ accountId: Schema.String, ...UserProfile }),
+    Schema.Struct({ accountId: Schema.String, login: Schema.String, ...UserProfile }),
     SchemaTransformation.transform({
       decode: ({ accountId, name, key, ...profile }) => ({
         ...profile,
         accountId: (accountId || name || key)!,
+        login: accountId ? profile.displayName?.trim() || accountId : (name || key)!,
       }),
       encode: (user) => user,
     }),
@@ -257,7 +258,9 @@ function serverOrigin(server: string): string | null {
     url === null ||
     (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) ||
     url.username !== "" ||
-    url.password !== ""
+    url.password !== "" ||
+    url.search !== "" ||
+    url.hash !== ""
   )
     return null;
   return `${url.origin}${url.pathname.replace(/\/+$/u, "")}`;
@@ -274,7 +277,7 @@ const toSite = Effect.fn("JiraApi.toSite")(function* (
       return yield* fail(
         operation,
         "unauthenticated",
-        "Enter the Jira server URL, including https:// and any context path.",
+        "Enter the Jira server URL, including https:// and any context path. Leave out credentials, query parameters and fragments.",
       );
     }
     return { mode, origin, token };
@@ -662,7 +665,14 @@ export const make = Effect.gen(function* () {
         }),
         { method: "POST", path: "/search", body: { ...body, startAt, validateQuery: false }, site },
       );
-      const reached = page.startAt + page.issues.length;
+      if (page.startAt !== startAt) {
+        return yield* fail(
+          "search",
+          "failed",
+          "Jira returned a different page of issues than requested.",
+        );
+      }
+      const reached = startAt + page.issues.length;
       return {
         issues: page.issues,
         nextPageToken: page.issues.length > 0 && reached < page.total ? String(reached) : null,
@@ -1036,8 +1046,7 @@ export const make = Effect.gen(function* () {
       return yield* send("findUsers", Schema.Array(User), {
         method: "GET",
         path: "/user/search",
-        query:
-          site.mode === "cloud" ? { query, maxResults: 20 } : { username: query, maxResults: 20 },
+        query: { query, maxResults: 20 },
         site,
       });
     },

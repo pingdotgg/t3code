@@ -3,6 +3,7 @@ import {
   continueIssuePage,
   type EnvironmentIssueEntry,
   groupIssues,
+  issueTrackerHostLabel,
   type HeldIssuePage,
   holdIssuePages,
   issueFilterScopes,
@@ -216,7 +217,7 @@ function issueListModel(input: {
       ...(group.tracker.configured
         ? []
         : [
-            `${group.tracker.host}: ${group.tracker.detail === null ? m(msg("This tracker cannot be read.")) : issueTrackerDetailText(group.tracker.detail, m)}`,
+            `${issueTrackerHostLabel(group.tracker)}: ${group.tracker.detail === null ? m(msg("This tracker cannot be read.")) : issueTrackerDetailText(group.tracker.detail, m)}`,
           ]),
       ...group.errors.map((error) => `${error.projectTitle}: ${error.message}`),
     ]),
