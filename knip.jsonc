@@ -110,7 +110,7 @@
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",
         // Vercel serves apps/web/api by file path. The Google broker pages live there.
-        "api/**/*.ts",
+        "api/**/*.js",
       ],
       // The wired first-run route is WelcomePage. This wizard stays until company onboarding uses it.
       "ignore": ["src/components/onboarding/WelcomeWizard.tsx"],

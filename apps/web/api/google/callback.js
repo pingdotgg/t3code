@@ -1,6 +1,11 @@
-import { forwardUrl, parseRelayState, relayPage } from "../../src/lib/googleOAuthRelay";
+// @ts-check
+import { forwardUrl, parseRelayState, relayPage } from "./_relay.js";
 
-const html = (body: string, status: number) =>
+/**
+ * @param {string} body
+ * @param {number} status
+ */
+const html = (body, status) =>
   new Response(body, {
     status,
     headers: {
@@ -11,8 +16,12 @@ const html = (body: string, status: number) =>
     },
   });
 
-/** Google's redirect for T4 sign-ins: confirms the T4 server, then hands it the reply. */
-export function GET(request: Request): Response {
+/**
+ * Google's redirect for T4 sign-ins: confirms the T4 server, then hands it the reply.
+ * @param {Request} request
+ * @returns {Response}
+ */
+export function GET(request) {
   const params = new URL(request.url).searchParams;
   const state = params.get("state");
   const target = parseRelayState(state);

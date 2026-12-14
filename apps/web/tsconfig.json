@@ -2,6 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "composite": true,
+    "allowJs": true,
     "module": "Preserve",
     "moduleResolution": "Bundler",
     "erasableSyntaxOnly": false,
@@ -29,6 +30,7 @@
     ]
   },
   "include": [
+    "api",
     "src",
     "vite",
     "vite.config.ts",

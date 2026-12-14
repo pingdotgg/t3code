@@ -1,2 +1,5 @@
 # Vercel's default .pnp* rule also excludes pnpm's hook, whose checksum is in the lockfile.
 !/.pnpmfile.cjs
+# Vendored reference repositories are never needed by hosted web deployments.
+.repos
+
