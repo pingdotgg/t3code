@@ -571,6 +571,8 @@ export function isPreviewSupportedInRuntime(): boolean {
 
 /** Releases desktop-host pages as well as local session state. */
 export function clearThreadPreviewState(ref: ScopedThreadRef): void {
+  // A thread that never had preview state has nothing to release; indexing it would pin it.
+  if (!appAtomRegistry.get(previewThreadRefsAtom).has(scopedThreadKey(ref))) return;
   updateThreadPreviewState(ref, (current) =>
     Object.keys(current.sessions).length === 0 ? current : EMPTY_THREAD_PREVIEW_STATE,
   );
