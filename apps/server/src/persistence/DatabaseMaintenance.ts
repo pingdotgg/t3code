@@ -802,6 +802,9 @@ const readVolume = Effect.fn("DatabaseMaintenance.readVolume")(function* (direct
     try: () => NodeFS.promises.statfs(directory),
     catch: checkError,
   });
+  if (!Number.isSafeInteger(stats.bsize) || stats.bsize <= 0) {
+    return yield* checkError(new Error("Invalid filesystem block size"));
+  }
   let allocationSize = stats.bsize;
   let singleBlock = true;
   if (stats.type === EXT_SUPER_MAGIC && info.type === "Directory") {
