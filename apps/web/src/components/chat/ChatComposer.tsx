@@ -264,6 +264,7 @@ import {
   ComposerQueuedAttachmentRow,
   ComposerRestingImagePreviews,
 } from "./ComposerAttachmentStrip";
+import { ComposerScreenRecorder } from "./ComposerScreenRecorder";
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
@@ -4458,12 +4459,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
-  const composerAttachButton = showComposerAttachAction ? (
-    <ComposerAttachButton
-      onOpenPicker={() => composerAttachInputRef.current?.click()}
-      onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
-    />
-  ) : null;
+  const composerAttachButton =
+    showComposerAttachAction && fileStagingLimit !== null ? (
+      <div className="flex items-center">
+        <ComposerAttachButton
+          onOpenPicker={() => composerAttachInputRef.current?.click()}
+          onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
+        />
+        <ComposerScreenRecorder
+          disabled={dictationDisabled}
+          maxBytes={fileStagingLimit}
+          dictation={{
+            available: speechInput.available,
+            start: speechInput.start,
+            bindRecording: speechInput.bindRecording,
+          }}
+          onAttach={(files) => stageComposerAttachments(files, { focus: false })}
+        />
+      </div>
+    ) : null;
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
   const alternateSendShortcutLabel = shortcutLabelForCommand(
     keybindings,

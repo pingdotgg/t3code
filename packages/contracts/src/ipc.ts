@@ -1107,6 +1107,25 @@ export const DesktopMediaReadSchema = Schema.Struct({
 });
 export type DesktopMediaRead = typeof DesktopMediaReadSchema.Type;
 
+/** A screen or window the composer can record. `id` is the Electron desktop capture source id. */
+export const DesktopRecordingSourceSchema = Schema.Struct({
+  id: Schema.String.check(Schema.isNonEmpty()),
+  kind: Schema.Literals(["screen", "window"]),
+  name: Schema.String,
+  /** The operating system's primary display. */
+  primary: Schema.Boolean,
+  appIconDataUrl: Schema.NullOr(Schema.String),
+  /** Present only for the ids the request asked to preview. */
+  thumbnailDataUrl: Schema.NullOr(Schema.String),
+});
+export type DesktopRecordingSource = typeof DesktopRecordingSourceSchema.Type;
+
+export const DesktopRecordingSourcesInputSchema = Schema.Struct({
+  /** Previews are slow to capture, so only these sources get one. */
+  thumbnailIds: Schema.Array(Schema.String).check(Schema.isMaxLength(12)),
+});
+export type DesktopRecordingSourcesInput = typeof DesktopRecordingSourcesInputSchema.Type;
+
 /** `value` is the resolved locale from `prepare` and the transcript from `transcribe`. */
 export const DesktopAppleSpeechResultSchema = Schema.Union([
   Schema.Struct({ ok: Schema.Literal(true), value: Schema.String }),
@@ -1294,6 +1313,12 @@ export interface DesktopBridge {
     supportedLocales: () => Promise<readonly string[]>;
     prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;
     transcribe: (input: { locale: string; pcm: Uint8Array }) => Promise<DesktopAppleSpeechResult>;
+  };
+  /** Lists what the composer's screen recorder can capture; absent in older desktop builds. */
+  screenRecording?: {
+    listSources: (
+      input: DesktopRecordingSourcesInput,
+    ) => Promise<readonly DesktopRecordingSource[]>;
   };
 }
 
