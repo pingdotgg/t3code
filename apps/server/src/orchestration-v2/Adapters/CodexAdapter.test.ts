@@ -5438,6 +5438,64 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps a closeWidget MCP result as a plain tool row without reading its app", () =>
+    Effect.gen(function* () {
+      let resourceReads = 0;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-mcp-app-close",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const base = {
+                type: "mcpToolCall",
+                id: "mcp-weather-call",
+                server: "weather",
+                tool: "get_weather",
+                arguments: { city: "Oslo" },
+                mcpAppResourceUri: MCP_APP_RESOURCE,
+              };
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: { ...base, status: "inProgress" },
+              });
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: {
+                  ...base,
+                  status: "completed",
+                  result: {
+                    content: [{ type: "text", text: "No chart" }],
+                    _meta: { "openai/closeWidget": true },
+                  },
+                },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method !== "mcpServer/resource/read") return fallback();
+            resourceReads += 1;
+            return Effect.succeed(mcpResourceResult);
+          },
+        },
+      });
+      yield* thread.turn("Show the weather in Oslo.");
+      const completedEvent = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "dynamic_tool" && e.turnItem.status === "completed",
+      );
+      const output =
+        completedEvent.turnItem.type === "dynamic_tool"
+          ? (completedEvent.turnItem.output as Record<string, unknown> | null)
+          : null;
+      assert.isUndefined(output?.[MCP_APP_OUTPUT_KEY]);
+      assert.equal(resourceReads, 0);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "terminalizes leftover nonpersistent dynamic tools while keeping persistent monitors alive",
     () =>
