@@ -3,7 +3,11 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import { composerDraftContentChanged, multipleModelSendBlock } from "./composerSend.logic";
+import {
+  composerDraftContentChanged,
+  loadBalancingSendWarning,
+  multipleModelSendBlock,
+} from "./composerSend.logic";
 
 const local = EnvironmentId.make("local");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
@@ -95,4 +99,20 @@ describe("multipleModelSendBlock", () => {
   ])("needs a new Git thread with a branch and models (%o)", (override) => {
     expect(multipleModelSendBlock({ ...ready, ...override })).toBe("needs-new-git-thread");
   });
+});
+
+it("counts a thread on a linked machine as readable when explaining a blocked Auto balance send", () => {
+  const linked = EnvironmentId.make("linked");
+  // A fix passes each candidate's links; `linkedEnvironments` names that input.
+  const input = {
+    pending: false,
+    threadContexts: [
+      localThread,
+      threadContextRecord(scopeThreadRef(linked, ThreadId.make("b")), "Linked"),
+    ],
+    candidateEnvironmentIds: [local],
+    linkedEnvironments: new Map([[local, new Set([linked])]]),
+  };
+  const warning = loadBalancingSendWarning(input);
+  expect(warning.description).not.toContain("No machine can read every attached thread");
 });

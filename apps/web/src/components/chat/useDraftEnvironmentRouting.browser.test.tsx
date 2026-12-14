@@ -19,7 +19,9 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ThreadId,
 } from "@t3tools/contracts";
+import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -374,6 +376,23 @@ it.each(["manual", "attachments", "promoted"] as const)(
     expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
   },
 );
+
+it("blocks an attachment-pinned send when its machine cannot read an attached thread", async () => {
+  const { a, b, draftId, input, store } = setup();
+  const onPrepared = vi.fn<(ready: boolean | null) => void>();
+  const pinned = {
+    ...input,
+    composerHasAttachments: true,
+    referencedThreadContexts: [
+      threadContextRecord(scopeThreadRef(b, ThreadId.make("thread-on-b")), "On B"),
+    ],
+  };
+  await using screen = await render(<Harness input={pinned} onPrepared={onPrepared} />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalled());
+  expect(onPrepared).toHaveBeenCalledWith(false);
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+});
 
 function fanoutSetup() {
   const routing = setup();
