@@ -14,6 +14,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -23,6 +24,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
+import { runMigrations } from "../persistence/Migrations.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -248,6 +250,60 @@ const remainingEventIds = (threadId: ThreadId) =>
       SELECT event_id FROM orchestration_events WHERE stream_id = ${threadId} ORDER BY sequence
     `,
   ).pipe(Effect.map((rows) => rows.map((row) => row.event_id)));
+
+it.effect("compacts old nodes only when the columns reproduce the original JSON", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    yield* runMigrations({ toMigrationInclusive: 137 });
+    const payload = (id: string) =>
+      JSON.stringify({
+        id,
+        threadId: "thread",
+        runId: null,
+        parentNodeId: null,
+        rootNodeId: id,
+        kind: "approval_request",
+        status: "waiting",
+        countsForRun: true,
+        providerThreadId: "provider",
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: "request",
+        checkpointScopeId: "scope",
+        startedAt: null,
+        completedAt: null,
+      });
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_nodes (
+        node_id, thread_id, root_node_id, kind, status, provider_thread_id,
+        runtime_request_id, payload_json
+      ) VALUES
+        ('live', 'thread', 'live', 'approval_request', 'waiting', 'provider', 'stale', ${payload("live")}),
+        ('old', 'thread', 'old', 'approval_request', 'completed', NULL, NULL, ${payload("old")})
+    `;
+    yield* runMigrations();
+    const read = sql`SELECT node_json FROM orchestration_v2_projection_nodes ORDER BY node_id`;
+    const original = [{ node_json: payload("live") }, { node_json: payload("old") }];
+    assert.deepEqual(yield* read, original);
+    yield* maintenance.pruneEventStore();
+    assert.deepEqual(yield* read, original);
+    assert.deepEqual(
+      yield* sql`SELECT compact, provider_thread_id, runtime_request_id
+        FROM orchestration_v2_projection_nodes ORDER BY node_id`,
+      [
+        { compact: 1, provider_thread_id: null, runtime_request_id: "stale" },
+        { compact: null, provider_thread_id: null, runtime_request_id: null },
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      ProjectionMaintenance.layer.pipe(
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      ),
+    ),
+  ),
+);
 
 it.effect("prunes events the projections cover once the retained day has passed", () =>
   Effect.gen(function* () {

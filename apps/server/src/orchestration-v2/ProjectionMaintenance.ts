@@ -62,6 +62,9 @@ const PURGE_BATCH_SIZE = 50;
 // Only the v2 migration made legacy receipts, so every later receipt has a higher rowid. This
 // holds the newest legacy thread receipt a pass left, and later passes read no further.
 const LEGACY_RECEIPTS_THROUGH = "legacy-receipts-through";
+const COMPACT_NODES_THROUGH = "compact-nodes-through";
+// Repacking also touches the node indexes. Keep these writer turns shorter than a purge.
+const NODE_BATCH_SIZE = 10;
 // Titles default to the first message, so a tombstone cannot keep the real one.
 export const DELETED_THREAD_TITLE = "Deleted thread";
 
@@ -109,6 +112,47 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         last_sequence = excluded.last_sequence,
         updated_at = excluded.updated_at
     `;
+
+    // Migration 138 records the last old row. Walk backwards once, yielding the writer
+    // between pages. Repeating a page after a crash skips rows already compacted or updated.
+    const compactNodes = Effect.fnUntraced(function* (
+      through: number,
+      now: DateTime.Utc,
+      betweenPages: Effect.Effect<void>,
+    ) {
+      while (through > 0) {
+        const [page] = yield* sql<{ readonly first: number | null }>`
+          SELECT MIN(rowid) AS first FROM (
+            SELECT rowid FROM orchestration_v2_projection_nodes
+            WHERE rowid <= ${through} ORDER BY rowid DESC LIMIT ${NODE_BATCH_SIZE}
+          )
+        `.pipe(NodeSqliteClient.readOnly);
+        const first = page?.first ?? 1;
+        // Only drop the exact bytes the virtual column restores. In particular, older
+        // request and scope columns can disagree with the IDs in the payload.
+        yield* sql`
+          UPDATE orchestration_v2_projection_nodes SET
+            -- Updating the rowid in place lets SQLite rebalance underfull pages.
+            -- Updating just the payload left the same number of pages allocated.
+            rowid = rowid,
+            payload_json = '{' || substr(payload_json, length(node_prefix) + 1,
+              length(payload_json) - length(node_prefix) - length(node_suffix)) || '}',
+            compact = 1,
+            provider_thread_id = nullif(provider_thread_id, json_extract(payload_json, '$.providerThreadId')),
+            provider_turn_id = nullif(provider_turn_id, json_extract(payload_json, '$.providerTurnId')),
+            runtime_request_id = nullif(runtime_request_id, json_extract(payload_json, '$.runtimeRequestId')),
+            checkpoint_scope_id = nullif(checkpoint_scope_id, json_extract(payload_json, '$.checkpointScopeId'))
+          WHERE rowid BETWEEN ${first} AND ${through} AND compact IS NULL
+            AND typeof(payload_json) = 'text' AND json_valid(payload_json) AND instr(payload_json, char(0)) = 0
+            AND length(payload_json) > length(node_prefix) + length(node_suffix)
+            AND substr(payload_json, 1, length(node_prefix)) = node_prefix
+            AND substr(payload_json, -length(node_suffix)) = node_suffix
+        `;
+        through = first - 1;
+        yield* writeMetadata(COMPACT_NODES_THROUGH, through, now);
+        yield* betweenPages;
+      }
+    });
 
     // Collects anchors whose prompt later rows borrow through promptSequence.
     const readPromptReferences = Effect.fnUntraced(function* (
@@ -553,7 +597,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           FROM orchestration_v2_projection_metadata
           WHERE projection_name IN (
             'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
-            ${LEGACY_RECEIPTS_THROUGH}
+            ${LEGACY_RECEIPTS_THROUGH}, ${COMPACT_NODES_THROUGH}
           )
         `.pipe(NodeSqliteClient.readOnly);
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
@@ -599,6 +643,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           yield* writeMetadata(LEGACY_RECEIPTS_THROUGH, legacy.legacyReceiptsThrough, now);
         }
 
+        yield* compactNodes(read(COMPACT_NODES_THROUGH)?.last_sequence ?? 0, now, betweenPages);
         const freelistRows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
         const pageSizeRows = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;
         const reclaimableBytes =

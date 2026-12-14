@@ -10425,7 +10425,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       // The root was written before the upgrade. The assistant node is a fresh insert.
       yield* sql`
         UPDATE orchestration_v2_projection_nodes
-        SET provider_thread_id = ${providerThreadId}, provider_turn_id = ${providerTurnId}
+        SET provider_thread_id = ${providerThreadId}, provider_turn_id = ${providerTurnId},
+          payload_json = node_json, compact = NULL
         WHERE node_id = ${rootNodeId}
       `;
       yield* projectionStore.apply({
@@ -10475,7 +10476,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         yield* sql`
           SELECT node_id FROM orchestration_v2_projection_nodes
           WHERE thread_id = ${threadId}
-            AND (provider_thread_id IS NOT NULL OR provider_turn_id IS NOT NULL)
+            AND (provider_thread_id IS NOT NULL OR provider_turn_id IS NOT NULL
+              OR json_type(payload_json, '$.id') IS NOT NULL)
         `,
       );
       assert.lengthOf(projection.providerTurns, 1);
@@ -10885,7 +10887,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         JSON.stringify(retainedPlan),
       );
       assert.lengthOf(
-        statements.filter((statement) => statement.includes("SELECT node.payload_json")),
+        statements.filter((statement) => statement.includes("SELECT node.node_json")),
         1,
       );
       assert.lengthOf(boundedFork.projection.turnItems, 0);

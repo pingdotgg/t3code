@@ -565,7 +565,7 @@ const makeEventStore = Effect.gen(function* () {
           : sql`
         FROM (SELECT ${storedPayload} AS payload) incoming
         WHERE NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes
-          WHERE node_id = ${compareNode} AND payload_json = incoming.payload)
+          WHERE node_id = ${compareNode} AND node_json = incoming.payload)
       `
       }
       RETURNING sequence${ordinal ? sql`, json_extract(payload_json, '$.ordinal') AS ordinal` : sql``}${
