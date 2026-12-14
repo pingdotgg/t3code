@@ -4,6 +4,13 @@ T3 Code uses an LLM for lightweight background text tasks: thread titles, branch
 
 By default, a coding agent handles these tasks by starting a session per request. Adding a dedicated **text generator** API is usually much faster and cheaper.
 
+## Thread title fallback
+
+In **Settings → Threads → Thread title fallback**, choose how T3 Code names new threads and handles **Regenerate title**. You can override this setting per project.
+
+- **Sticky** is the default. Only the selected text generation model can generate a title. If it fails, the current title stays in place.
+- **Inherit by provider** tries the same model first. If it hits a usage limit or the request fails, T3 Code tries the thread's current model with its account and options. That request counts toward the thread provider's usage.
+
 ## Add a text generator
 
 Open **Settings → Providers → Text generators → Add generator** (stored per environment; API keys support [Secrets](./secrets.md)):

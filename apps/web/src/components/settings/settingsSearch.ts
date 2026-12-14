@@ -1096,6 +1096,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("generated thread titles source control content default provider")],
   },
   {
+    id: "thread-title-fallback",
+    title: msg("Thread title fallback"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("sticky inherit by provider model usage limit quota")],
+  },
+  {
     id: "prompt-suggestions",
     title: msg("Suggest next prompt"),
     to: "/settings/threads",

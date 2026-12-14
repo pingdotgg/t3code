@@ -50,6 +50,7 @@ const adapter = {
 function makeHarness(
   options: {
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
+    readonly settings?: ProviderReplayHarness.ProviderReplayLayerOptions["settings"];
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -63,6 +64,7 @@ function makeHarness(
       databaseLayer: layerDatabase,
       runEffectWorker: false,
       textGeneration: { generateThreadTitle },
+      ...(options.settings && { settings: options.settings }),
     },
   );
   const createdAt = "2026-06-20T00:00:00.000Z";
@@ -432,6 +434,11 @@ describe("ThreadTitleRegenerationService", () => {
     Effect.gen(function* () {
       const harness = makeHarness({
         generateTitle: () => Effect.succeed({ title: "Fresh title" }),
+        settings: {
+          projectSettingsOverrides: {
+            [projectId]: { threadTitleFallbackMode: "inheritByProvider" },
+          },
+        },
       });
       const fs = yield* FileSystem.FileSystem;
       const existingWorktree = yield* fs.makeTempDirectoryScoped({ prefix: "title-worktree-" });
@@ -461,6 +468,7 @@ describe("ThreadTitleRegenerationService", () => {
           yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
 
           const call = harness.generateThreadTitle.mock.calls[index]?.[0];
+          assert.deepEqual(call?.fallbackModelSelection, modelSelection);
           assert.equal(call?.previousTitle, "Seed title");
           assert.equal(call?.cwd, testCase.cwd);
           assert.include(call?.message, "USER:\nInvestigate the flaky login test");
@@ -512,6 +520,7 @@ describe("ThreadTitleRegenerationService", () => {
           });
 
           const call = harness.generateThreadTitle.mock.calls[0]?.[0];
+          assert.isUndefined(call?.fallbackModelSelection);
           assert.equal(call?.message, followUp ? "Try SQLite instead" : "");
           assert.equal(call?.forkSource?.title, "Seed title");
           assert.include(call?.forkSource?.history, "Move session storage from Redis to Postgres");

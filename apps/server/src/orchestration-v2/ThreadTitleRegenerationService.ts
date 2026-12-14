@@ -58,7 +58,8 @@ const MAX_FAILURE_MESSAGE_LENGTH = 300;
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
-const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
+const PROVIDER_REFUSAL =
+  /\b(?:40[13]|429|forbidden|unauthori[sz]ed|quota|usage limit|rate[- ]limit(?:ed|ing)?|too many requests)\b/iu;
 
 const isRetryableFailure = (error: unknown) =>
   !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
@@ -233,6 +234,10 @@ const make = Effect.gen(function* () {
         ...(inherited === undefined ? {} : { forkSource: inherited }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
+        fallbackModelSelection:
+          settings.threadTitleFallbackMode === "inheritByProvider"
+            ? projection.thread.modelSelection
+            : undefined,
         projectId: projection.thread.projectId,
       });
       const generatedTitle = result.title.trim();

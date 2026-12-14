@@ -31,6 +31,7 @@ import {
   type QuitConfirmationMode,
   SidebarProjectSortOrder,
   ScreenReaderAnnouncements,
+  ThreadTitleFallbackMode,
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
 import {
@@ -125,6 +126,7 @@ import {
   readLastEnabledProjectGroupingMode,
   rememberEnabledProjectGroupingMode,
   syncAutoSettleDaysField,
+  THREAD_TITLE_FALLBACK_LABELS,
 } from "./SettingsPanels.logic";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -700,6 +702,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt`Quit shortcut`] : []),
     ...(isTextGenerationModelDirty ? [gt`Text generation model`] : []),
+    ...(settings.threadTitleFallbackMode !== DEFAULT_UNIFIED_SETTINGS.threadTitleFallbackMode
+      ? [gt`Thread title fallback`]
+      : []),
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
       ? [gt`Thread title instructions`]
       : []),
@@ -818,6 +823,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
+      threadTitleFallbackMode: DEFAULT_UNIFIED_SETTINGS.threadTitleFallbackMode,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
       sidebarRowLayoutSetAt: localSidebarRowLayoutSetAt(),
@@ -2077,6 +2083,54 @@ function ScopedCompactIdleThreadsRow() {
   );
 }
 
+function ThreadTitleFallbackRow() {
+  const gt = useGT();
+  const messages = useMessages();
+  const searchableSetting = useSearchableSetting();
+  const setting = searchableSetting("thread-title-fallback");
+  const { threadTitleFallbackMode } = useScopedSettings();
+  const mixed = useScopedSettingsMixed(["threadTitleFallbackMode"]);
+  const updateSettings = useUpdateScopedSettings();
+  const defaultMode = DEFAULT_UNIFIED_SETTINGS.threadTitleFallbackMode;
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["threadTitleFallbackMode"]}
+      {...setting}
+      description={gt`Sticky uses only the model above. Inherit by provider tries the thread's model if the first model fails or hits a limit.`}
+      resetAction={
+        mixed || threadTitleFallbackMode !== defaultMode ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset ${{ title: setting.title }} to default`}
+            onClick={() => updateSettings({ threadTitleFallbackMode: defaultMode })}
+          />
+        ) : null
+      }
+      control={
+        <Select<ThreadTitleFallbackMode>
+          value={mixed ? null : threadTitleFallbackMode}
+          onValueChange={(value) => {
+            if (value !== null) updateSettings({ threadTitleFallbackMode: value });
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={setting.title}>
+            <SelectValue>
+              {mixed ? gt`Mixed` : messages(THREAD_TITLE_FALLBACK_LABELS[threadTitleFallbackMode])}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {ThreadTitleFallbackMode.literals.map((mode) => (
+              <SelectItem key={mode} value={mode}>
+                {messages(THREAD_TITLE_FALLBACK_LABELS[mode])}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
 export function ThreadsSettingsPanel() {
   const setting = useSearchableSetting();
   const messages = useMessages();
@@ -2452,6 +2506,7 @@ export function ThreadsSettingsPanel() {
             )
           }
         />
+        <ThreadTitleFallbackRow />
         <PromptSuggestionsRow />
         <AdvancedSettings
           targetIds={[setting("thread-title-instructions").id, setting("response-streaming").id]}

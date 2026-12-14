@@ -7,6 +7,7 @@ import {
   type ProjectFileBackedSettingKey,
   resolveEnvironmentMachineKind,
   type ServerSettings,
+  ThreadTitleFallbackMode,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
 import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
@@ -23,6 +24,7 @@ import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
+import { THREAD_TITLE_FALLBACK_LABELS } from "./SettingsPanels.logic";
 import type { ProjectOverrideEntry, ScopedSettingsTarget, SettingField } from "./scopedSettings";
 import {
   isProjectScopedSettingKey,
@@ -99,6 +101,10 @@ function formatValue(
       : String(value);
   }
   if (typeof value === "string") {
+    if (key === "threadTitleFallbackMode") {
+      const mode = ThreadTitleFallbackMode.literals.find((candidate) => candidate === value);
+      if (mode) return resolve(THREAD_TITLE_FALLBACK_LABELS[mode]);
+    }
     if (key === "defaultThreadEnvMode" && (value === "local" || value === "worktree")) {
       return resolveEnvModeLabel(value, resolve);
     }

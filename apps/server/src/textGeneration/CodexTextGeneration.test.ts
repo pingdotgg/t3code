@@ -2,6 +2,7 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   ProjectId,
   ProviderDriverKind,
+  TextGenerationError,
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -541,6 +542,8 @@ const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
   "exhausted",
+  "usage limit response",
+  "timeout, fallback rate limited",
   "not installed",
   "not installed, fallback disabled for project",
   "not installed, fallback model cannot generate text",
@@ -567,6 +570,12 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       instanceId: fallback,
       model: "z-ai/glm-5.3-flash",
       options: [{ id: "thinking", value: false }],
+    };
+    const refused = primaryState === "usage limit response";
+    const threadModelSelection = {
+      instanceId: fallback,
+      model: selection.model,
+      options: [{ id: "effort", value: "low" }],
     };
     const calls: ModelSelection[] = [];
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
@@ -649,12 +658,28 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         textGeneration: TextGeneration.TextGeneration.of({
           generateCommitMessage: () => Effect.die("unused"),
           generatePrContent: () => Effect.die("unused"),
-          generateBranchName: () => Effect.die("unused"),
+          generateBranchName: (input) =>
+            Effect.sync(() => {
+              calls.push(input.modelSelection);
+              return { branch: "generated" };
+            }),
           generateReviewGuide: () => Effect.die("unused"),
           generateTranscriptionPostProcessing: () => Effect.die("unused"),
           generateThreadTitle: (input) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               calls.push(input.modelSelection);
+              if (refused && instanceId === primary) {
+                return yield* new TextGenerationError({
+                  operation: "generateThreadTitle",
+                  detail: "Usage limit reached.",
+                });
+              }
+              if (primaryState === "timeout, fallback rate limited") {
+                return yield* new TextGenerationError({
+                  operation: "generateThreadTitle",
+                  detail: instanceId === primary ? "Request timed out." : "HTTP 429",
+                });
+              }
               return { title: "Generated title" };
             }),
         }),
@@ -692,24 +717,49 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ),
       ),
     );
-    const generated = yield* service
-      .generateThreadTitle({
-        cwd: "/tmp",
-        message: "hello",
-        linkedContext: "",
-        modelSelection:
-          primaryState === "disabled, thread default model cannot generate text"
-            ? threadDefault
-            : selection,
-        projectId,
-      })
-      .pipe(Effect.exit);
+    const input = {
+      cwd: "/tmp",
+      message: "hello",
+      modelSelection:
+        primaryState === "disabled, thread default model cannot generate text"
+          ? threadDefault
+          : selection,
+      projectId,
+    };
+    const title = (fallbackModelSelection?: ModelSelection) =>
+      service.generateThreadTitle({ ...input, linkedContext: "", fallbackModelSelection });
+    if (primaryState === "timeout, fallback rate limited") {
+      const error = yield* Effect.flip(title(threadModelSelection));
+      expect(error.detail).toContain("HTTP 429");
+      expect(calls).toEqual([selection, threadModelSelection]);
+      return;
+    }
+    if (refused || primaryState === "exhausted") {
+      for (const fallback of [undefined, { ...selection, options: [] }, threadModelSelection]) {
+        const result = yield* Effect.exit(title(fallback));
+        expect(Exit.isSuccess(result)).toBe(fallback === threadModelSelection);
+        expect(calls.splice(0)).toEqual([
+          ...(refused ? [selection] : []),
+          ...(fallback === threadModelSelection ? [threadModelSelection] : []),
+        ]);
+      }
+      if (refused) return;
+    }
+    if (
+      primaryState === "ready" ||
+      primaryState === "not installed, fallback disabled for project"
+    ) {
+      const result = yield* Effect.exit(title(threadModelSelection));
+      expect(Exit.isSuccess(result)).toBe(primaryState === "ready");
+      expect(calls.splice(0)).toEqual(primaryState === "ready" ? [selection] : []);
+    }
+    const generated = yield* Effect.exit(service.generateBranchName(input));
     if (primaryState === "disabled, fallback disabled for project") {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
       return;
     }
-    expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+    expect(generated).toEqual(Exit.succeed({ branch: "generated" }));
     expect(calls).toEqual([
       primaryState === "ready" ||
       primaryState === "pending" ||

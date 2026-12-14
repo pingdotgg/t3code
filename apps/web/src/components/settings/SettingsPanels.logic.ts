@@ -6,6 +6,7 @@ import type {
   ProviderInstanceId,
   ServerSettings,
   SidebarProjectGroupingMode,
+  ThreadTitleFallbackMode,
   UnifiedSettings,
 } from "@t3tools/contracts";
 import {
@@ -24,6 +25,11 @@ import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+
+export const THREAD_TITLE_FALLBACK_LABELS: Record<ThreadTitleFallbackMode, string> = {
+  sticky: msg("Sticky"),
+  inheritByProvider: msg("Inherit by provider"),
+};
 
 export function isProjectGroupingEnabled(mode: SidebarProjectGroupingMode): boolean {
   return mode !== "separate";
