@@ -255,20 +255,26 @@ const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
 );
 
-/** Option values are provider ids, so an offered one answers its question even when it is blank. */
+type QuestionOptions = {
+  readonly options: ReadonlyArray<{ readonly label: string; readonly value?: string | undefined }>;
+};
+
+/** Option values are provider ids, so an offered one answers its question whatever its spacing. */
 function isOfferedQuestionAnswer(
-  question: {
-    readonly options: ReadonlyArray<{
-      readonly label: string;
-      readonly value?: string | undefined;
-    }>;
-  },
+  question: QuestionOptions,
   answer: unknown,
-): boolean {
+): answer is string | ReadonlyArray<string> {
   const offered = new Set(question.options.map((option) => option.value ?? option.label));
   return typeof answer === "string"
     ? offered.has(answer)
     : Array.isArray(answer) && answer.length > 0 && answer.every((entry) => offered.has(entry));
+}
+
+/** An option answered by its value reads as its label. */
+function questionReplyText(question: QuestionOptions, answer: string | ReadonlyArray<string>) {
+  const label = (entry: string) =>
+    question.options.find((option) => option.value === entry)?.label ?? entry;
+  return (typeof answer === "string" ? label(answer) : answer.map(label).join(", ")).trim();
 }
 
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
@@ -13037,11 +13043,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         for (const question of approvalTurnItem.questions) {
           const answer = answers?.[question.id];
-          if (!isMessageQuestionAnswer(answer)) {
+          if (!isOfferedQuestionAnswer(question, answer) && !isMessageQuestionAnswer(answer)) {
             // Clients hold back a blank required answer; the provider would take one as a skip.
             if (
               question.required === true &&
-              !isOfferedQuestionAnswer(question, answer) &&
               !command.attachmentsByQuestionId?.[question.id]?.length
             ) {
               return yield* new OrchestratorDispatchError({
@@ -13052,8 +13057,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }
             continue;
           }
-          const text = typeof answer === "string" ? answer : answer.join(", ");
-          replies.push(`${question.question}\n${text.trim()}`);
+          replies.push(`${question.question}\n${questionReplyText(question, answer)}`);
         }
       }
 

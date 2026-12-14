@@ -525,45 +525,40 @@ describe("Antigravity permissions and questions", () => {
       },
       { id: "q10", header: "Question 3", question: "Ship it?", required: true },
     ]);
-    // Options are answered by label; agy's values are indices that typed text can equal.
+    // A pick is the option's value, which trimmed typed text can never equal.
     expect(form?.questions.map((question) => question.options)).toEqual([
       [
-        { label: "staging", description: "staging" },
-        { label: "production", description: "production" },
+        { label: "staging", description: "staging", value: "1 " },
+        { label: "production", description: "production", value: "2 " },
       ],
       [
-        { label: "Type checking", description: "Type checking" },
-        { label: "Unit tests", description: "Unit tests" },
-        { label: "Fuzzing", description: "Fuzzing" },
+        { label: "Type checking", description: "Type checking", value: "1 " },
+        { label: "Unit tests", description: "Unit tests", value: "2 " },
+        { label: "Fuzzing", description: "Fuzzing", value: "3 " },
       ],
-      [{ label: "Yes", description: "Yes" }],
+      [{ label: "Yes", description: "Yes", value: "1 " }],
     ]);
-    expect(
-      form?.respond({ q1: "production", q2: ["Type checking", "Fuzzing"], q10: "Yes" }),
-    ).toEqual({
+    expect(form?.respond({ q1: "2 ", q2: ["1 ", "3 "], q10: "1 " })).toEqual({
       action: "accept",
       content: { q1: "2", q2: ["1", "3"], q10: "1" },
     });
-    expect(form?.respond({ q1: "2", q2: "Only integration checks", q10: "Yes" })).toEqual({
-      action: "accept",
-      content: { q1_other: "2", q2_other: "Only integration checks", q10: "1" },
-    });
     const fileRef = 'Attached file "spec.txt": "/tmp/spec.txt"';
-    expect(
-      form?.respond({
-        q1: `production\n\n${fileRef}`,
-        q2: ["Type checking", "Fuzzing", fileRef],
-      }),
-    ).toEqual({
+    expect(form?.respond({ q1: `2 \n\n${fileRef}`, q2: ["1 ", "3 ", fileRef] })).toEqual({
       action: "accept",
       content: { q1: "2", q1_other: fileRef, q2: ["1", "3"], q2_other: fileRef },
     });
-    // Typed prose is not an attachment reference, even after an option's label.
-    const prose = "production\n\nAttached is the rollout plan.";
-    expect(form?.respond({ q1: prose })).toEqual({
-      action: "accept",
-      content: { q1_other: prose },
-    });
+    // Text typed into Other stays text when it equals an option's native value or its label, with
+    // a file or without, and when its second paragraph only reads like an attachment reference.
+    for (const typed of ["2", "production", "production\n\nAttached is the rollout plan."]) {
+      expect(form?.respond({ q1: typed, q2: typed })).toEqual({
+        action: "accept",
+        content: { q1_other: typed, q2_other: typed },
+      });
+      expect(form?.respond({ q1: `${typed}\n\n${fileRef}` })).toEqual({
+        action: "accept",
+        content: { q1_other: `${typed}\n\n${fileRef}` },
+      });
+    }
 
     // Options that share a title keep it, numbered, and still answer with their own value.
     const sameTitle = askQuestion({
@@ -579,13 +574,14 @@ describe("Antigravity permissions and questions", () => {
       q1_other: otherField,
     });
     expect(sameTitle?.questions[0]?.options).toEqual([
-      { label: "Red (1)", description: "Red (1)" },
-      { label: "Red (2)", description: "Red (2)" },
-      { label: "Blue", description: "Blue" },
+      { label: "Red (1)", description: "Red (1)", value: "1 " },
+      { label: "Red (2)", description: "Red (2)", value: "2 " },
+      { label: "Blue", description: "Blue", value: "3 " },
     ]);
+    expect(sameTitle?.respond({ q1: "2 " })).toEqual({ action: "accept", content: { q1: "2" } });
     expect(sameTitle?.respond({ q1: "Red (2)" })).toEqual({
       action: "accept",
-      content: { q1: "2" },
+      content: { q1_other: "Red (2)" },
     });
   });
 });

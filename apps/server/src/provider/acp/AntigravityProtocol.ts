@@ -224,8 +224,7 @@ function numberedDuplicateTitles(field: unknown, count: number): ReadonlyArray<s
 /**
  * agy's ask_question sends each question as choice `qN` with an "Other" text field `qN_other`,
  * the question in the field's title, keys in lexical order (q1, q10, q2), and a count in the
- * message. Its option values are 1-based indices ("1", "2"), which typed text can equal, so a
- * choice with an Other field is answered by option label instead.
+ * message.
  */
 export const extractAntigravityElicitationForm: NonNullable<
   AcpAdapterV2Flavor["extractElicitationForm"]
@@ -252,7 +251,11 @@ export const extractAntigravityElicitationForm: NonNullable<
         return {
           label,
           description: option.description === option.label ? label : option.description,
-          value: option.value ?? option.label,
+          // A pick and typed text arrive as the same kind of string, and agy's values are indices
+          // ("1", "2") that typed text can equal. Clients trim typed text and send a value exactly,
+          // so only a pick can equal a value that ends in a space.
+          value: `${option.value ?? option.label} `,
+          nativeValue: option.value ?? option.label,
         };
       });
       return [[question.id, { multiSelect: question.multiSelect === true, options }] as const];
@@ -270,7 +273,11 @@ export const extractAntigravityElicitationForm: NonNullable<
         ? parsed
         : {
             ...parsed,
-            options: choice.options.map(({ label, description }) => ({ label, description })),
+            options: choice.options.map(({ label, description, value }) => ({
+              label,
+              description,
+              value,
+            })),
             ...(parsed.multiSelect ? { allowCustomAnswer: true } : {}),
             // agy's schema requires nothing and reads a blank answer as "User Skipped". With a
             // selection minimum, clients read `required` as "checked options only", which would
@@ -286,12 +293,12 @@ export const extractAntigravityElicitationForm: NonNullable<
   return {
     questions,
     respond: (answers) => {
-      // Picked labels go to `qN` as their values; typed text and attachment references (appended
-      // to the selection) go to `qN_other`.
+      // Picks go to `qN` as agy's values; typed text and attachment references (appended to the
+      // selection) go to `qN_other`.
       const prepared: Record<string, unknown> = { ...answers };
       const other: Record<string, string> = {};
       for (const [id, { multiSelect, options }] of choices) {
-        const values = new Map(options.map((option) => [option.label, option.value]));
+        const values = new Map(options.map((option) => [option.value, option.nativeValue]));
         const answer = Object.hasOwn(answers, id) ? answers[id] : undefined;
         const attached =
           typeof answer === "string" ? splitUserInputAttachmentReferences(answer) : undefined;

@@ -3097,8 +3097,8 @@ it.effect("keeps a live question's answer after the provider reports it resolved
           header: "Colour",
           question: "Which colour should the button be?",
           options: [
-            { label: "Red", description: "Red" },
-            { label: "Green", description: "Green" },
+            { label: "Red", description: "Red", value: "1 " },
+            { label: "Green", description: "Green", value: "2 " },
           ],
           multiSelect: false,
           required: true,
@@ -3170,8 +3170,8 @@ it.effect("keeps a live question's answer after the provider reports it resolved
     }
     assert.equal((yield* projections.getRuntimeRequest(threadId, requestId))?.status, "pending");
 
-    // An offered option value answers its question even when it is empty.
-    const answers = { colour: "Green", shades: [""] };
+    // An offered option value answers its question whatever its spacing, and reads as its label.
+    const answers = { colour: "2 ", shades: [""] };
     yield* orchestrator.dispatch({
       type: "runtime-request.respond",
       commandId: CommandId.make("respond-live-answer-kept"),
@@ -3207,7 +3207,10 @@ it.effect("keeps a live question's answer after the provider reports it resolved
     assert.deepEqual((yield* projections.getRuntimeRequest(threadId, requestId))?.answers, answers);
     const projection = yield* projections.getThreadProjection(threadId);
     const reply = projection.messages.find((message) => message.role === "user");
-    assert.equal(reply?.text, "Which colour should the button be?\nGreen");
+    assert.equal(
+      reply?.text,
+      "Which colour should the button be?\nGreen\n\nWhich shades?\nDefault",
+    );
     assert.equal(reply?.createdBy, "user");
     assert.equal(reply?.creationSource, "web");
     assert.isTrue(

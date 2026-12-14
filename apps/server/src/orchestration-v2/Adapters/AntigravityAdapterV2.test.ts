@@ -1819,7 +1819,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
 
       yield* agy.harness.session.respondToRuntimeRequest({
         requestId: req.runtimeRequest.id,
-        answers: { q1: "Blue" },
+        answers: { q1: "2 " },
       });
       assert.deepEqual(yield* Deferred.await(elicitationResponse), {
         action: "accept",
