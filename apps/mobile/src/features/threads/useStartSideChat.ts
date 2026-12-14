@@ -26,8 +26,10 @@ import { m } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
@@ -165,6 +167,13 @@ export function useStartSideChat() {
       discard();
       return false;
     }
+    armAgentAwarenessLiveActivityForLocalWork({
+      environmentId: source.environmentId,
+      threadTitle: titleSeed || sideChat.title,
+      projectTitle:
+        appAtomRegistry.get(environmentServerConfigsAtom).get(source.environmentId)?.environment
+          .label ?? "T3 Code",
+    });
     openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
     return true;
   };
