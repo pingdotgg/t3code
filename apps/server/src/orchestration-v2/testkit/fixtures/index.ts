@@ -244,6 +244,7 @@ import {
   CURSOR_MODEL_SELECTION,
   FX_MODEL_SELECTION,
   KIRO_MODEL_SELECTION,
+  TROGONAI_MODEL_SELECTION,
   MUSE_MODEL_SELECTION,
   OPENCODE_MODEL_SELECTION,
   OPENCODE2_MODEL_SELECTION,
@@ -761,6 +762,12 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         driver: ProviderDriverKind.make("kiro"),
         transcriptFile: new URL("./simple/kiro_transcript.ndjson", import.meta.url),
         modelSelection: KIRO_MODEL_SELECTION,
+        assertOutput: assertSimpleOutput,
+      },
+      {
+        driver: ProviderDriverKind.make("trogonai"),
+        transcriptFile: new URL("./simple/trogonai_transcript.ndjson", import.meta.url),
+        modelSelection: TROGONAI_MODEL_SELECTION,
         assertOutput: assertSimpleOutput,
       },
       {
@@ -1395,6 +1402,12 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         driver: ProviderDriverKind.make("kiro"),
         transcriptFile: new URL("./multi_turn/kiro_transcript.ndjson", import.meta.url),
         modelSelection: KIRO_MODEL_SELECTION,
+        assertOutput: assertMultiTurnOutput,
+      },
+      {
+        driver: ProviderDriverKind.make("trogonai"),
+        transcriptFile: new URL("./multi_turn/trogonai_transcript.ndjson", import.meta.url),
+        modelSelection: TROGONAI_MODEL_SELECTION,
         assertOutput: assertMultiTurnOutput,
       },
       {

@@ -104,6 +104,7 @@ function fieldAcceptsString(
 // also imports. Keyed by that English; text not listed here shows as authored.
 const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Binary path", msg("Binary path")],
+  ["Default model", msg("Default model")],
   ["CODEX_HOME path", msg("CODEX_HOME path")],
   ["Shadow home path", msg("Shadow home path")],
   ["Launch arguments", msg("Launch arguments")],
@@ -204,6 +205,16 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg("Path to the fx binary. All fx instances on this machine share its fx login."),
   ],
   ["Path to the Kiro CLI binary.", msg("Path to the Kiro CLI binary.")],
+  [
+    "Path to the trogonai-agent binary. Empty uses the one found on PATH.",
+    msg("Path to the trogonai-agent binary. Empty uses the one found on PATH."),
+  ],
+  [
+    "Model that Default runs, passed as `trogonai-agent acp --model`. Empty uses the harness's own default.",
+    msg(
+      "Model that Default runs, passed as `trogonai-agent acp --model`. Empty uses the harness's own default.",
+    ),
+  ],
   [
     "Path to the Muse Code binary on this environment. Sign in with muse login on that host.",
     msg("Path to the Muse Code binary on this environment. Sign in with muse login on that host."),

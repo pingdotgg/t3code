@@ -347,6 +347,11 @@ export const KIRO_MODEL_SELECTION = {
   model: "claude-haiku-4.5",
 } satisfies ModelSelection;
 
+export const TROGONAI_MODEL_SELECTION = {
+  instanceId: ProviderInstanceId.make("trogonai"),
+  model: "claude-haiku-4-5",
+} satisfies ModelSelection;
+
 export const OPENCODE_MODEL_SELECTION = {
   instanceId: ProviderInstanceId.make("opencode"),
   model: "openai/gpt-5.4-mini",
