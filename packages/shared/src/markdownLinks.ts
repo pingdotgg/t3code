@@ -1112,7 +1112,7 @@ export function maskMultilineCodeSpans(text: string): string {
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
-// Both Words and remark can pair a dollar in a filename with one in its destination.
+// Words and remark can pair a dollar in a filename with one in the destination or later text.
 // Escape only links with matching file labels and map parser offsets back to the authored Markdown.
 export function escapeFileLinkDollars(
   text: string,
@@ -1126,7 +1126,7 @@ export function escapeFileLinkDollars(
   let delimiters: Set<number> | undefined;
   const offsets: number[] = [];
   visitLinkTails(text, (href, from, to, start, image) => {
-    if (image || !href.includes("$")) return;
+    if (image) return;
     const label = text.slice(start + 1, from - 1);
     if (!label.includes("$") || label.includes("`") || !isMarkdownFileLinkLabel(label, href))
       return;
