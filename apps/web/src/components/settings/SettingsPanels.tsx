@@ -133,6 +133,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { AutomaticUpdatesRow } from "~/moorage/updates/AutomaticUpdatesRow";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
@@ -2491,6 +2492,10 @@ export function MaintenanceSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="updates" title={gt`Updates`}>
+        <AutomaticUpdatesRow
+          enabled={settings.automaticServerUpdates}
+          onChange={(automaticServerUpdates) => updateSettings({ automaticServerUpdates })}
+        />
         <SettingsRow
           serverScoped
           settingKeys={["enableProviderUpdateChecks"]}

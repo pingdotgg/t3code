@@ -1,9 +1,12 @@
 name: Moorage nightly tests
 
-# The full test suites, which are too slow for every pull request: each night, by hand, or on a pull
-# request given the label "full tests", such as a merge from upstream. One suite's failure leaves the
-# others running, so a morning shows everything that is red.
+# The full test suites, which are too slow for every pull request: for each change that lands on main,
+# each night, by hand, or on a pull request given the label "full tests", such as a merge from
+# upstream. When they pass on main, moorage-release.yml publishes that commit. One suite's failure
+# leaves the others running, so a morning shows everything that is red.
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
