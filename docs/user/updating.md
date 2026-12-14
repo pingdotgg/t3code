@@ -26,6 +26,7 @@ If a prompt fails after a manual downgrade, stop the older server. Start the ver
 
 - Threads waiting for your approval/answer/secret—or archived, snoozed, or settled—are not auto-resumed.
 - If an older server left an empty thread with a worktree, T3 Code may be unable to verify that setup finished. Check the worktree and send the first prompt yourself before you resume automated work.
+- If the server disk fills up during setup, free space on that machine. If **Stop** failed, try it again. After a restart, check the worktree before retrying setup because the script may have already run.
 - After 3 consecutive crash recoveries of an unfinished turn, the thread waits for your next message.
 - Updating from V1? Read [Threads from older T3 Code versions](./thread-migration.md).
 

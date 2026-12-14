@@ -49,6 +49,10 @@ the old launch must wait. An explicit workspace move replaces the old binding.
 If the server stopped after Git created a worktree but before the database recorded it, inspect
 the unused checkout. Its path and branch alone cannot prove which launch owns it.
 
+A setup script can finish before SQLite records its success. During a storage failure the owner
+keeps the checkout and retries the database operation. If the process exits first, a retry can run
+the script again. Make setup scripts safe to repeat and check for completed work before retrying.
+
 ## Client acknowledgement
 
 An accepted update RPC is only pending. Clients correlate the launcher's update ID with the

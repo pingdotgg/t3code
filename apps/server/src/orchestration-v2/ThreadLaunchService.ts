@@ -1841,9 +1841,10 @@ const make = Effect.gen(function* () {
         )(claim.failure);
       }
       const claimed = claim.success;
-      const created = claimed.storedEvents.find(
+      const creation = claimed.storedEvents.find(
         (stored) => stored.event.type === "thread.created",
-      )?.event;
+      );
+      const created = creation?.event;
       const threadId = created?.threadId ?? candidateThreadId;
       const committedThread =
         !claimed.replayed && created?.type === "thread.created"
@@ -1853,6 +1854,50 @@ const make = Effect.gen(function* () {
               .pipe(Effect.mapError(mapError(input, "resolve-project", threadId)));
       if (committedThread?.projectId !== input.projectId) {
         return yield* mapError(input, "resolve-project", threadId)("Project identity changed.");
+      }
+      const readProjection = threads
+        .getThreadProjection(threadId)
+        .pipe(Effect.mapError(mapError(input, "create-thread", threadId)));
+      if (
+        initialMessage !== undefined &&
+        input.reuseExistingThread !== true &&
+        claimed.replayed &&
+        claimed.launchResult === undefined
+      ) {
+        // Pruning can remove the second event of a legacy native import. A later
+        // first prompt has its own receipt. Never dispatch to reconstruct it.
+        const unknown = new ThreadLaunchRefusedError({ threadId, reason: "unknown-result" });
+        if (
+          Option.getOrUndefined(launchReceipt)?.commandType !== "thread.create" ||
+          creation?.sequence !== claimed.sequence - 1 ||
+          created?.type !== "thread.created" ||
+          created.threadId !== candidateThreadId ||
+          created.payload.projectId !== input.projectId
+        ) {
+          return yield* unknown;
+        }
+        const message = Option.getOrUndefined(
+          yield* readReceipt(input, initialMessageCommandId(input.commandId)),
+        );
+        const result = message?.launchResult;
+        if (
+          message?.status !== "accepted" ||
+          message.commandType !== "message.dispatch" ||
+          message.threadId !== threadId ||
+          message.resultSequence <= claimed.sequence ||
+          typeof result !== "object" ||
+          !("runId" in result)
+        ) {
+          return yield* unknown;
+        }
+        const projection = yield* readProjection;
+        if (
+          projection.thread.projectId !== input.projectId ||
+          !projection.runs.some((run) => run.id === result.runId)
+        ) {
+          return yield* unknown;
+        }
+        return { threadId, projection, resumed: true, sequence: message.resultSequence };
       }
       let setup =
         typeof claimed.launchResult === "object" && "setupOwner" in claimed.launchResult
@@ -2023,9 +2068,7 @@ const make = Effect.gen(function* () {
           );
         }).pipe(Effect.onError(() => release));
       }
-      const projection = yield* threads
-        .getThreadProjection(threadId)
-        .pipe(Effect.mapError(mapError(input, "create-thread", threadId)));
+      const projection = yield* readProjection;
 
       return {
         threadId,
