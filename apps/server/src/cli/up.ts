@@ -28,6 +28,7 @@ import {
   type UpSetup,
 } from "./upFormat.ts";
 import { hasAnyUpRelayFlag, readUpRelaySetup, reconcileUpRelayBeforeService } from "./upRelay.ts";
+import { createUpdateProgress } from "./updateProgress.ts";
 
 const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const { baseDir } = yield* ServerConfig.ServerConfig;
@@ -218,9 +219,11 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     if (update && !interactive) {
       yield* Console.log("Updating AgentVela. Running agent turns will stop.");
     }
+    const progress = createUpdateProgress();
     const result = newer
       ? ({ changed: false } as const)
-      : yield* CliService.reconcileService().pipe(
+      : yield* CliService.reconcileService({ onProgress: progress.report }).pipe(
+          Effect.ensuring(Effect.sync(progress.finish)),
           Effect.catchTags({
             BootServicePrerequisiteError: (error) => Effect.succeed({ failed: error.message }),
             BootServiceUnsupportedError: (error) => Effect.succeed({ failed: error.message }),
