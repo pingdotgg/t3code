@@ -40,7 +40,7 @@ git push origin origin/feat/last:refs/heads/feat/my-feature
 git push origin origin/feat/last:refs/fork-base/feat/my-feature
 ```
 
-The second ref records where the feature's own commits start; the weekly run fails without it. Open pull requests against `feat/my-feature` as above. When the feature is ready to ship, add it as the last row of the table on the `fork-tools` branch. **A branch that is not in the table never reaches `main`.**
+The second ref records where the feature's own commits start; the weekly run fails without it. Open pull requests against `feat/my-feature` as above. When the feature is ready to ship, open a second pull request against `fork-tools` that adds it as the last row of the table. **A branch that is not in the table never reaches `main`.**
 
 ## Getting it into `main`
 
@@ -52,4 +52,4 @@ gh workflow run fork-update.yml -R DIGIMONDO-GmbH/j4code
 
 Don't push to feature branches while it runs; that makes the run fail.
 
-`main` is protected: changes need a pull request approved by a [code owner](CODEOWNERS), and only the weekly run should bypass that. Even an approved pull request into `main` is a mistake, because the weekly run fails when `main` has commits that no feature branch contains. If that happens, put the same commits on the feature branch they belong to.
+`main` and `fork-tools` are protected: changes need a pull request approved by a [code owner](CODEOWNERS). Only the weekly run should bypass that, and only for `main`. Even an approved pull request into `main` is a mistake, because the weekly run fails when `main` has commits that no feature branch contains. If that happens, put the same commits on the feature branch they belong to.
