@@ -1,5 +1,6 @@
 package com.margelo.nitro.app.t3uikit
 
+import android.content.Context
 import android.graphics.Color
 import android.media.MediaPlayer
 import android.net.Uri
@@ -19,16 +20,18 @@ import com.margelo.nitro.renderer.ViewState
 class HybridVideoPlayerView
 private constructor(
   private val root: FrameLayout,
-  private val videoView: VideoView,
+  private val videoView: ResumableVideoView,
   override val nativeState: ViewState,
 ) : HybridVideoPlayerViewSpec(), NativeView, ViewOperations by nativeState {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var mediaPlayer: MediaPlayer? = null
   private var loadedUrl = ""
+  private var openedUrl = ""
   private var onReadyListener: Callback<(width: Double, height: Double, durationSec: Double) -> Unit>? = null
   private var onErrorListener: Callback<(message: String) -> Unit>? = null
 
   override var url: String = ""
+  override var renewedUrl: String = ""
   override var autoplay: Boolean = false
   override var muted: Boolean = false
     set(value) {
@@ -52,6 +55,9 @@ private constructor(
     if (url != loadedUrl) {
       loadedUrl = url
       loadVideo(url)
+    } else if (videoView.resumeAt != null) {
+      // Renewed while hidden or reopening: the address the player holds may have expired.
+      openRenewedUrl()
     }
   }
 
@@ -90,7 +96,9 @@ private constructor(
 
   private fun loadVideo(urlString: String) {
     videoView.stopPlayback()
+    videoView.resumeAt = null
     mediaPlayer = null
+    openedUrl = urlString
     if (urlString.isBlank()) return
     videoView.setOnPreparedListener { mp ->
       mediaPlayer = mp
@@ -102,7 +110,13 @@ private constructor(
         mp.videoHeight.toDouble(),
         duration,
       )
-      if (autoplay) videoView.start() else videoView.seekTo(1)
+      val resumeAt = videoView.resumeAt
+      videoView.resumeAt = null
+      when {
+        resumeAt != null -> videoView.seekTo(maxOf(resumeAt, 1))
+        autoplay -> videoView.start()
+        else -> videoView.seekTo(1)
+      }
     }
     videoView.setOnErrorListener { _, what, extra ->
       onErrorListener?.callAndForget("Could not play video ($what/$extra).")
@@ -111,15 +125,22 @@ private constructor(
     videoView.setVideoURI(Uri.parse(urlString))
   }
 
+  private fun openRenewedUrl() {
+    if (renewedUrl.isBlank() || renewedUrl == openedUrl) return
+    openedUrl = renewedUrl
+    videoView.setVideoURI(Uri.parse(renewedUrl))
+  }
+
   init {
     nativeState.bind(this)
+    videoView.onHidden = ::openRenewedUrl
   }
 
   companion object : HybridVideoPlayerViewSpec.Companion {
     override fun constructor(): HybridVideoPlayerView {
       val context = AndroidHost.context
       val root = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
-      val videoView = VideoView(context)
+      val videoView = ResumableVideoView(context)
       root.addView(
         videoView,
         FrameLayout.LayoutParams(
@@ -130,5 +151,25 @@ private constructor(
       )
       return HybridVideoPlayerView(root, videoView, ViewState(root))
     }
+  }
+}
+
+/**
+ * VideoView releases its player when the window is hidden and opens the video again from the start
+ * when it returns. This keeps where playback stood, so the reopened video can be put back there
+ * paused instead of autoplaying.
+ */
+private class ResumableVideoView(context: Context) : VideoView(context) {
+  /** Where playback stood when the window was hidden, until the reopened video is prepared. */
+  var resumeAt: Int? = null
+
+  /** Called once the player is released, when a new address no longer opens a second player. */
+  var onHidden: (() -> Unit)? = null
+
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    val hiding = visibility != VISIBLE && resumeAt == null
+    if (hiding) resumeAt = currentPosition
+    super.onWindowVisibilityChanged(visibility)
+    if (hiding) onHidden?.invoke()
   }
 }

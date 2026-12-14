@@ -16,6 +16,8 @@ final class HybridVideoPlayerView: HybridVideoPlayerViewSpec {
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
 
   var url: String = ""
+  // Unused here: AVPlayer keeps its item while the app is hidden and never opens the video again.
+  var renewedUrl: String = ""
   var autoplay: Bool = false
   var muted: Bool = false { didSet { view.isMuted = muted } }
   var loop: Bool = false { didSet { view.isLooping = loop } }

@@ -4,6 +4,7 @@ import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-r
 
 interface NativeVideoProps extends SharedViewProps {
   url?: string;
+  renewedUrl?: string;
   autoplay?: boolean;
   muted?: boolean;
   loop?: boolean;
@@ -21,6 +22,9 @@ const NativeVideoHost = registerView("VideoPlayerView", () => new NativeVideoPla
   url: (view, value) => {
     view.url = value ?? "";
   },
+  renewedUrl: (view, value) => {
+    view.renewedUrl = value ?? "";
+  },
   autoplay: (view, value) => {
     view.autoplay = value ?? false;
   },
@@ -37,6 +41,7 @@ const NativeVideoHost = registerView("VideoPlayerView", () => new NativeVideoPla
 
 export interface VideoPlayerViewProps extends Pick<SharedViewProps, "layout" | "style"> {
   readonly url: string;
+  readonly renewedUrl?: string;
   readonly autoplay?: boolean;
   readonly muted?: boolean;
   readonly loop?: boolean;
@@ -65,6 +70,7 @@ export function VideoPlayerView(props: VideoPlayerViewProps) {
       layout={props.layout}
       style={props.style}
       url={props.url}
+      renewedUrl={props.renewedUrl ?? ""}
       autoplay={props.autoplay ?? false}
       muted={props.muted ?? false}
       loop={props.loop ?? false}

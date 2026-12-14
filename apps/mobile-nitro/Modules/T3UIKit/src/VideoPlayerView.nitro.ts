@@ -8,8 +8,13 @@ export * from "#nitro/VideoPlayerView";
 @Android({ language: "kotlin", implementation: { className: "HybridVideoPlayerView" } })
 export declare class VideoPlayerView extends View {
   public constructor();
-  /** Signed HTTP/HTTPS URL or local `file://` URI. */
+  /** Signed HTTP/HTTPS URL or local `file://` URI. A new value loads that video from the start. */
   url: string;
+  /**
+   * The current address of the video in `url`, which differs once a signed URL has been renewed.
+   * Playback is left alone; the player opens this address if it has to open the video again.
+   */
+  renewedUrl: string;
   autoplay: boolean;
   muted: boolean;
   loop: boolean;
