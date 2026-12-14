@@ -9,6 +9,7 @@ import {
   isSameRepository,
   newTaskDestination,
   newTaskListEnvironmentId,
+  noProjectNewTaskTarget,
   resolveDraftProjectSelection,
   resolveEnvironmentProjectMatch,
   resolveNewTaskScratchOption,
@@ -236,5 +237,33 @@ describe("resolveNewTaskScratchOption", () => {
         selectedEnvironmentId: environmentId,
       }),
     ).toEqual({ environmentId, ready: true });
+  });
+});
+
+describe("noProjectNewTaskTarget", () => {
+  const environmentId = EnvironmentId.make("environment");
+  const otherId = EnvironmentId.make("other");
+  const folder = { ...makeProject("scratch", "other"), isScratch: true as const };
+  const input = {
+    projects: [makeProject("app"), makeProject("api", "other"), folder],
+    environments: [
+      { environmentId, connectionState: "connected" as const },
+      { environmentId: otherId, connectionState: "connected" as const },
+    ],
+    serverConfigs: new Map([
+      [environmentId, { scratchWorkspaceRoot: "/scratch" }],
+      [otherId, { scratchWorkspaceRoot: "/other-scratch" }],
+    ]),
+  };
+
+  it("opens an existing No project folder, and makes one only on the filtered machine", () => {
+    expect(noProjectNewTaskTarget({ ...input, selectedEnvironmentId: null })).toEqual({
+      kind: "project",
+      project: folder,
+    });
+    expect(noProjectNewTaskTarget({ ...input, selectedEnvironmentId: environmentId })).toEqual({
+      kind: "create",
+      environmentId,
+    });
   });
 });

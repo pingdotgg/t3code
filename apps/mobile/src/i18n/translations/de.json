@@ -14289,5 +14289,9 @@
     "Version ",
     ["version"],
     " ist kein Fork-Build und kann daher nicht nach Updates suchen."
-  ]
+  ],
+  "91a89d5cd5293d76": "Von Agenten gestartete Threads anzeigen",
+  "397f536e078e8437": ["Projekte · ", ["count"]],
+  "669aa60ad4e42933": "Projekte",
+  "ac4731a2e106c65b": ["Kein Projekt · ", ["count"]]
 }

@@ -167,6 +167,7 @@ export function NewTaskDraftScreen(props: {
   };
   readonly draftId?: string;
   readonly incomingShareId?: string;
+  readonly focusComposer?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1088,6 +1089,7 @@ export function NewTaskDraftScreen(props: {
           content: heroViewport,
           controls: draftControls,
           editorRef: promptInputRef,
+          autoFocus: props.focusComposer === true,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
         }}

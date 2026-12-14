@@ -14,7 +14,6 @@ import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import type { ThreadSelectionState } from "@t3tools/client-runtime/state/thread-selection";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
@@ -107,17 +106,20 @@ import {
 } from "../threads/thread-list-shelf-anchor";
 import { useThreadListScrollAnchor } from "../threads/thread-list-scroll-anchor";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
-import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
+import type {
+  HomeListFilterMenuEnvironment,
+  HomeListFilterMenuProject,
+} from "./home-list-filter-menu";
 import {
   buildHomeProjectScopes,
   homeProjectIconFallbacksByKey,
-  findHomeProjectScope,
   type HomeProjectSortOrder,
-  sortHomeProjectScopes,
 } from "./homeThreadList";
 import { createSwipeRowActivation } from "./swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
-import { FabTopContext, useFabScroll } from "./FabScrollContext";
+import { FabTopContext, useFabScroll, useSuppressAndroidHomeFab } from "./FabScrollContext";
+import type { ThreadListTabState } from "./thread-list-tab";
+import { NoProjectTaskBar, ThreadListTabSwitch } from "./ThreadListTabControls";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
 import {
@@ -160,7 +162,12 @@ interface HomeScreenProps {
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly onAddConnection: () => void;
   readonly onOpenSettings: () => void;
-  readonly onStartNewTask: () => void;
+  readonly onStartNoProjectTask: () => void;
+  readonly listTab: ThreadListTabState;
+  readonly agentStartedThreads:
+    | { readonly shown: boolean; readonly onToggle: () => void }
+    | undefined;
+  readonly projectFilterOptions: ReadonlyArray<HomeListFilterMenuProject>;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
@@ -412,12 +419,15 @@ export function HomeScreen(props: HomeScreenProps) {
     return map;
   })();
 
-  const v2ProjectScopeKey = props.selectedProjectKey;
-  // An archived project's filter reads as all projects, matching the filter menu.
-  const v2ScopedProjectGroup = findHomeProjectScope(
-    pickableProjectGroups(projectScopes),
-    v2ProjectScopeKey,
+  const { listTab } = props;
+  const v2ScopedProjectGroup = listTab.filterScope;
+  // No project threads have their own tab, so its group gets no folder here.
+  const projectsTabScopes = useMemo(
+    () => projectScopes.filter((scope) => !scope.representative.isScratch),
+    [projectScopes],
   );
+  const showsNoProjectBar = listTab.tab === "no-project" && !hasSearchQuery;
+  useSuppressAndroidHomeFab(props.visible && showsNoProjectBar);
   const v2ProjectTitleByProjectKey = useMemo(
     () =>
       new Map(
@@ -444,7 +454,7 @@ export function HomeScreen(props: HomeScreenProps) {
     projects: props.projects,
     environmentLabelsById,
     environmentIds: searchEnvironmentIds,
-    projectRefs: v2ScopedProjectGroup?.projectRefs ?? null,
+    projectRefs: listTab.projectRefs,
     query: props.searchQuery,
   });
   const handleSettleThread = props.onSettleThread;
@@ -462,7 +472,8 @@ export function HomeScreen(props: HomeScreenProps) {
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
-  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${v2ProjectScopeKey ?? "all"}:${props.searchQuery.trim()}`;
+  const listScopeKey = `${listTab.tab}:${v2ScopedProjectGroup?.key ?? "all"}`;
+  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${listScopeKey}:${props.searchQuery.trim()}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
@@ -494,8 +505,8 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleShowAll: toggleProjectFolderShowAll,
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
-    enabled: boringSidebarEnabled,
-    projectScopes,
+    enabled: boringSidebarEnabled && listTab.tab === "projects",
+    projectScopes: projectsTabScopes,
     threads: props.threads,
     filterScope: v2ScopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
@@ -529,7 +540,8 @@ export function HomeScreen(props: HomeScreenProps) {
     threads: props.threads,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
-    projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
+    projectRefs: listTab.projectRefs,
+    excludeAgentCreated: listTab.excludeAgentCreated,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,
@@ -644,7 +656,7 @@ export function HomeScreen(props: HomeScreenProps) {
       activeNewTask === null &&
       shelfPreferencesLoaded,
     props.selectedEnvironmentId,
-    v2ScopedProjectGroup?.key ?? null,
+    listScopeKey,
     () => listRef.current?.getState(),
   );
   useThreadJumpShortcuts(threadListV2Items, selectThread, props.onSelectPendingTask);
@@ -906,7 +918,26 @@ export function HomeScreen(props: HomeScreenProps) {
       onOpenThread={props.onOpenThread}
       onClearanceChange={setNoticeClearance}
       selectionBar={selectionBar}
+      dock={
+        showsNoProjectBar ? <NoProjectTaskBar onPress={props.onStartNoProjectTask} /> : undefined
+      }
     />
+  );
+  const tabSwitch = (
+    <ThreadListTabSwitch
+      tab={listTab.tab}
+      awaitingUser={listTab.awaitingUser}
+      onTabChange={listTab.setTab}
+      className={cn(Platform.OS === "ios" && "pb-2", sidebarSurface ? "px-3" : "px-5")}
+    />
+  );
+  // Android keeps the switch above the list: its scroll anchor counts only the top spacer as header.
+  const androidTabSwitch = (
+    <View
+      style={{ paddingTop: ANDROID_LIST_TOP_SPACER_HEIGHT, paddingHorizontal: androidListGutter }}
+    >
+      {tabSwitch}
+    </View>
   );
 
   if (!hasAnyThreads) {
@@ -926,6 +957,17 @@ export function HomeScreen(props: HomeScreenProps) {
               paddingRight: 32 + (contentSideInsets?.right ?? 0),
             }}
           >
+            <View
+              className="absolute inset-x-0"
+              style={{
+                top:
+                  emptyTopInset + (Platform.OS === "android" ? ANDROID_LIST_TOP_SPACER_HEIGHT : 0),
+                paddingLeft: (contentSideInsets?.left ?? 0) + (sidebarSurface ? 8 : 0),
+                paddingRight: (contentSideInsets?.right ?? 0) + (sidebarSurface ? 8 : 0),
+              }}
+            >
+              {tabSwitch}
+            </View>
             <View className="w-full max-w-[430px]">
               <EmptyState
                 title={emptyState.title}
@@ -963,25 +1005,17 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
+      {Platform.OS === "ios" ? tabSwitch : null}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
           environments={props.environments}
-          projects={pickableProjectGroups(
-            sortHomeProjectScopes({
-              scopes: projectScopes,
-              threads: props.threads,
-              pendingTasks: [],
-              projectSortOrder: "updated_at",
-            }),
-          ).map((scope) => ({
-            key: scope.key,
-            label: scope.title,
-          }))}
+          projects={props.projectFilterOptions}
           selectedEnvironmentId={props.selectedEnvironmentId}
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
+          agentStartedThreads={props.agentStartedThreads}
           selectionActive={selectionMode}
           onToggleSelectionMode={
             visibleThreads.length > 0 || selectionMode
@@ -1036,6 +1070,7 @@ export function HomeScreen(props: HomeScreenProps) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface="screen">
+          {androidTabSwitch}
           <View
             className="flex-1 items-center justify-center px-4"
             style={{ paddingBottom: insets.bottom }}
@@ -1051,6 +1086,7 @@ export function HomeScreen(props: HomeScreenProps) {
   return (
     <View className={containerClassName}>
       <ScreenContent surface="screen">
+        {Platform.OS === "android" ? androidTabSwitch : null}
         <View
           ref={bindContainer}
           className={cn("flex-1", Platform.OS !== "android" && contentBackground)}

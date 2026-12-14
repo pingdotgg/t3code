@@ -260,6 +260,7 @@ export interface ThreadDetailScreenProps {
     ) => React.ReactNode;
     readonly controls: (viewportHeight: number) => React.ReactNode;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
+    readonly autoFocus: boolean;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
   };
@@ -2123,6 +2124,7 @@ function ThreadDetailBody(
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}
                         editorRef={composerEditorRef}
+                        autoFocus={props.draftMode?.autoFocus === true}
                         promptSuggestion={
                           props.draftMode ||
                           !props.canOperateThread ||

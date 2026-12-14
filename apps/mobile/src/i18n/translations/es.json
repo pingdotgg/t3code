@@ -14252,5 +14252,9 @@
     "La versión ",
     ["version"],
     " no es una compilación del fork, así que no puede buscar actualizaciones."
-  ]
+  ],
+  "91a89d5cd5293d76": "Mostrar hilos iniciados por agentes",
+  "397f536e078e8437": ["Proyectos · ", ["count"]],
+  "669aa60ad4e42933": "Proyectos",
+  "ac4731a2e106c65b": ["Sin proyecto · ", ["count"]]
 }

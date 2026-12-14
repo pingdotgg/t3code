@@ -24,17 +24,21 @@ import {
   useThreadUndoNotice,
 } from "./thread-undo-notice";
 
+const DOCK_GAP = 8;
+
 /**
- * The bottom notice slot: an undo while one is offered, otherwise the machine load pill.
- * `onClearanceChange` reports how far above the bottom a list must end to stay clear of the
- * pill. The brief undo notice keeps what was reserved, so the list does not jump around it.
+ * The bottom notice slot: an undo while one is offered, otherwise the machine load pill, above
+ * an optional docked bar. `onClearanceChange` reports how far above the bottom a list must end
+ * to stay clear of them. The brief undo notice keeps what was reserved, so the list does not
+ * jump around it.
  */
 export function ThreadUndoNotice(props: {
   readonly visible: boolean;
   readonly onOpenThread: OpenThread;
   readonly onClearanceChange: (clearance: number) => void;
-  /** Shown in place of the load pill and undo toast while selecting threads. */
+  /** Shown in place of the load pill, undo toast and dock while selecting threads. */
   readonly selectionBar?: ReactNode;
+  readonly dock?: ReactNode;
 }) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
@@ -64,9 +68,11 @@ export function ThreadUndoNotice(props: {
   const [instance, setInstance] = useState({ notice, key: 0 });
   // Kept while the undo notice stands in for the pill; cleared once the slot is empty.
   const pillHeight = useRef<number | null>(null);
+  const dockHeight = useRef(0);
   if (instance.notice !== notice) setInstance({ notice, key: instance.key + 1 });
   if (!props.visible) return null;
   const hasSelectionBar = props.selectionBar !== undefined && props.selectionBar !== null;
+  const hasDock = !hasSelectionBar && props.dock !== undefined && props.dock !== null;
   const foldedResting =
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
@@ -98,7 +104,9 @@ export function ThreadUndoNotice(props: {
         : Math.max(insets.bottom, fabTop ?? 0) + 12;
   const reportClearance = (measuredHeight?: number) => {
     const height = measuredHeight ?? pillHeight.current;
-    props.onClearanceChange(height === null ? 0 : bottom + height + 8);
+    const dock = hasDock ? dockHeight.current : 0;
+    const stacked = (height ?? 0) + (height !== null && dock > 0 ? DOCK_GAP : 0) + dock;
+    props.onClearanceChange(stacked === 0 ? 0 : bottom + stacked + 8);
   };
   const noticeCount = notice?.count ?? 1;
   const undoMessage =
@@ -147,7 +155,7 @@ export function ThreadUndoNotice(props: {
           reportClearance(height > 0 ? height : undefined);
           return;
         }
-        if (height === 0) pillHeight.current = null;
+        if (height <= (hasDock ? DOCK_GAP + dockHeight.current : 0)) pillHeight.current = null;
         reportClearance();
       }}
     >
@@ -177,6 +185,17 @@ export function ThreadUndoNotice(props: {
           }}
         />
       )}
+      {hasDock ? (
+        <View
+          style={{ marginTop: DOCK_GAP }}
+          onLayout={(event) => {
+            dockHeight.current = event.nativeEvent.layout.height;
+            reportClearance();
+          }}
+        >
+          {props.dock}
+        </View>
+      ) : null}
     </View>
   );
 }

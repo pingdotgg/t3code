@@ -175,6 +175,8 @@ export interface ThreadComposerProps {
   readonly canSteerActiveTurn: boolean;
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
+  /** Raises the keyboard when the editor mounts. */
+  readonly autoFocus?: boolean;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
@@ -565,6 +567,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // A pending sheet presentation or focus restore has no composer left to act on.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the pending settings sheet presentation and focus restore on unmount
   useEffect(() => () => disposeSettingsSheetPresentation(), []);
+
+  const { autoFocus } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- iOS applies autoFocus only when the native editor enters the window; a draft shown in place reuses the editor, so it asks for focus itself
+  useEffect(() => {
+    if (autoFocus) inputRef.current?.focus();
+  }, [autoFocus, inputRef]);
 
   const onPressPreview = (source: FilePreviewSource) => {
     wasExpandedBeforePreviewRef.current = isFocused;
@@ -998,6 +1006,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     chipsInert={!isExpanded}
                     onInertChipPress={() => inputRef.current?.focus()}
                     ref={inputRef}
+                    autoFocus={props.autoFocus}
                     multiline
                     value={draftMessage}
                     // The save uses a draft snapshot; further typing would be discarded on success.

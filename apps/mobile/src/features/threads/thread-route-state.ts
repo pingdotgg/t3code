@@ -8,6 +8,8 @@ export type NewTaskDraftRouteParams = {
   readonly cloning?: string | string[];
   readonly draftId?: string | string[];
   readonly incomingShareId?: string | string[];
+  /** "1" raises the keyboard in the draft's composer, once per `requestId`. */
+  readonly focusComposer?: string | string[];
 };
 
 export function isDraftThreadRoute(

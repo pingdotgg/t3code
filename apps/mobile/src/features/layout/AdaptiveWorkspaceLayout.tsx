@@ -96,12 +96,13 @@ import {
   useWorkspaceTabsSelector,
 } from "./workspace/WorkspaceTabsContext";
 import { HomeListOptionsProvider } from "../home/home-list-options";
-import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
+import { buildHomeProjectScopes, resolveProjectsTabFilterScope } from "../home/homeThreadList";
 import {
   newTaskDestination,
   newTaskFilteredProject,
   newTaskListEnvironmentId,
 } from "../threads/new-task-project-selection";
+import { openNoProjectDraft } from "../threads/open-no-project-draft";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
 import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
@@ -648,7 +649,15 @@ function AdaptiveWorkspaceLayoutContent(
     const listFilters = saved?.threadListFilters;
     const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
     const listEnvironmentId = newTaskListEnvironmentId(listFilters?.environmentId, environments);
-    const filteredScope = resolveHomeProjectFilterScope(
+    if (saved?.threadListTab === "no-project") {
+      void openNoProjectDraft({
+        environmentId: listEnvironmentId,
+        focusComposer: false,
+        selectThreadRoute: handleSelectThreadRoute,
+      });
+      return;
+    }
+    const filteredScope = resolveProjectsTabFilterScope(
       buildHomeProjectScopes({ projects, environmentId: listEnvironmentId, projectGroupingMode }),
       projects,
       { selectedProjectKey: listFilters?.projectKey ?? null, projectGroupingMode },

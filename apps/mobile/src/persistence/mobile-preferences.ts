@@ -1,4 +1,7 @@
-import { ThreadSwipePreferences } from "@t3tools/client-runtime/state/thread-list";
+import {
+  ThreadSwipePreferences,
+  type ThreadListTab,
+} from "@t3tools/client-runtime/state/thread-list";
 import { ReadAloudSettings } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -207,6 +210,10 @@ export interface Preferences {
   /** Thread groups collapsed or expanded away from how their section starts. */
   readonly threadListToggledGroups?: readonly string[];
   readonly threadListFilters?: ThreadListFilters;
+  /** Unset means the Projects tab. */
+  readonly threadListTab?: ThreadListTab;
+  /** Unset means off: the No project tab hides threads an agent started. */
+  readonly showAgentStartedThreads?: boolean;
   readonly threadSearchHistory?: ReadonlyArray<string>;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
@@ -316,6 +323,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListCollapsedProjectFolders?: readonly string[];
     threadListToggledGroups?: readonly string[];
     threadListFilters?: ThreadListFilters;
+    threadListTab?: ThreadListTab;
+    showAgentStartedThreads?: boolean;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
@@ -551,6 +560,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;
+  }
+  if (parsed.threadListTab === "projects" || parsed.threadListTab === "no-project") {
+    preferences.threadListTab = parsed.threadListTab;
+  }
+  if (typeof parsed.showAgentStartedThreads === "boolean") {
+    preferences.showAgentStartedThreads = parsed.showAgentStartedThreads;
   }
   if (Array.isArray(parsed.threadSearchHistory)) {
     preferences.threadSearchHistory = readSearchQueryHistory(parsed.threadSearchHistory);

@@ -1,0 +1,85 @@
+import { useAtomValue } from "@effect/atom-react";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
+import {
+  countThreadsAwaitingUser,
+  threadListTabProjectKeys,
+  type ThreadListTab,
+} from "@t3tools/client-runtime/state/thread-list";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { useMemo } from "react";
+
+import { scopedProjectKey } from "../../lib/scopedEntities";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
+import type { HomeProjectScope } from "./homeThreadList";
+
+/**
+ * The thread list's tab, saved per device, and the scope it lists: the Projects tab's project
+ * filter or every project of the tab, and whether agent-started threads stay out.
+ */
+export function useThreadListTab(input: {
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly environmentId: EnvironmentId | null;
+  /** The project filter, which applies in the Projects tab only. */
+  readonly filterScope: HomeProjectScope | null;
+}) {
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
+  const tab: ThreadListTab = saved?.threadListTab ?? "projects";
+  const showAgentStartedThreads = saved?.showAgentStartedThreads === true;
+  const { projects, threads, environmentId } = input;
+  const tabProjectKeys = useMemo(
+    () => ({
+      projects: threadListTabProjectKeys(projects, "projects"),
+      "no-project": threadListTabProjectKeys(projects, "no-project"),
+    }),
+    [projects],
+  );
+  const tabProjectRefs = useMemo(
+    () =>
+      projects.flatMap((project) =>
+        tabProjectKeys[tab].has(scopedProjectKey(project.environmentId, project.id))
+          ? [{ environmentId: project.environmentId, projectId: project.id }]
+          : [],
+      ),
+    [projects, tabProjectKeys, tab],
+  );
+  const awaitingUser = useMemo(
+    () => ({
+      projects: countThreadsAwaitingUser(threads, {
+        environmentId,
+        scopedProjectKeys: tabProjectKeys.projects,
+      }),
+      "no-project": countThreadsAwaitingUser(threads, {
+        environmentId,
+        scopedProjectKeys: tabProjectKeys["no-project"],
+        excludeAgentCreated: !showAgentStartedThreads,
+      }),
+    }),
+    [threads, environmentId, tabProjectKeys, showAgentStartedThreads],
+  );
+  const filterScope = tab === "projects" ? input.filterScope : null;
+  return {
+    tab,
+    showAgentStartedThreads,
+    excludeAgentCreated: tab === "no-project" && !showAgentStartedThreads,
+    filterScope,
+    projectRefs: filterScope?.projectRefs ?? tabProjectRefs,
+    awaitingUser,
+    setTab: (next: ThreadListTab) => void savePreferences({ threadListTab: next }),
+    toggleShowAgentStartedThreads: () =>
+      void savePreferences({
+        transform: (current) => ({
+          showAgentStartedThreads: current.showAgentStartedThreads !== true,
+        }),
+      }),
+  };
+}
+
+export type ThreadListTabState = ReturnType<typeof useThreadListTab>;

@@ -8,7 +8,6 @@ import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
   enterThreadSelection,
   exitThreadSelection,
@@ -39,9 +38,12 @@ import {
 } from "./home-route-visibility";
 import {
   buildHomeProjectScopes,
-  resolveHomeProjectFilterScope,
+  projectsTabFilterScopes,
+  resolveProjectsTabFilterScope,
   sortHomeProjectScopes,
 } from "./homeThreadList";
+import { useThreadListTab } from "./thread-list-tab";
+import { openNoProjectDraft } from "../threads/open-no-project-draft";
 import { usePendingTaskListActions } from "./usePendingTaskListActions";
 import { useThreadListActions } from "./useThreadListActions";
 import {
@@ -161,24 +163,38 @@ export function HomeRouteScreen() {
       ),
     [listOptions.projectGroupingMode, projects, selectedEnvironmentId, m],
   );
+  const listTab = useThreadListTab({
+    projects,
+    threads,
+    environmentId: selectedEnvironmentId,
+    filterScope: resolveProjectsTabFilterScope(projectScopes, projects, listOptions),
+  });
   const projectFilterOptions = useMemo(
     () =>
-      pickableProjectGroups(
-        sortHomeProjectScopes({
-          scopes: projectScopes,
-          threads,
-          pendingTasks: [],
-          projectSortOrder: "updated_at",
-        }),
-      ).map((scope) => ({
-        key: scope.key,
-        label: scope.title,
-      })),
-    [projectScopes, threads],
+      listTab.tab === "no-project"
+        ? []
+        : projectsTabFilterScopes(
+            sortHomeProjectScopes({
+              scopes: projectScopes,
+              threads,
+              pendingTasks: [],
+              projectSortOrder: "updated_at",
+            }),
+          ).map((scope) => ({
+            key: scope.key,
+            label: scope.title,
+          })),
+    [listTab.tab, projectScopes, threads],
   );
-  const selectedProjectKey =
-    resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
-  const selectionResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
+  const selectedProjectKey = listTab.filterScope?.key ?? null;
+  const agentStartedThreads =
+    listTab.tab === "no-project"
+      ? {
+          shown: listTab.showAgentStartedThreads,
+          onToggle: listTab.toggleShowAgentStartedThreads,
+        }
+      : undefined;
+  const selectionResetKey = `${listTab.tab}:${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
   const [lastSelectionResetKey, setLastSelectionResetKey] = useState(selectionResetKey);
   const resetSelection = lastSelectionResetKey !== selectionResetKey;
   if (resetSelection) {
@@ -212,7 +228,10 @@ export function HomeRouteScreen() {
           accessibilityLabel: gt`Search threads`,
         }}
         filter={{
-          customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+          customized:
+            selectedEnvironmentId !== null ||
+            selectedProjectKey !== null ||
+            agentStartedThreads?.shown === true,
           items: buildHomeListFilterMenuItems(
             {
               environments,
@@ -224,6 +243,7 @@ export function HomeRouteScreen() {
               ...(hasSelectableThreads && !effectiveSelection.active
                 ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
                 : {}),
+              ...(agentStartedThreads ? { agentStartedThreads } : {}),
             },
             m,
           ),
@@ -268,10 +288,19 @@ export function HomeRouteScreen() {
         }}
         onSelectionChange={setSelection}
         onHasSelectableThreadsChange={setHasSelectableThreads}
-        onStartNewTask={startNewTask}
+        onStartNoProjectTask={() =>
+          void openNoProjectDraft({
+            environmentId: selectedEnvironmentId,
+            focusComposer: true,
+            selectThreadRoute,
+          })
+        }
+        listTab={listTab}
+        agentStartedThreads={agentStartedThreads}
         pendingTasks={pendingTasks}
         projectGroupingMode={listOptions.projectGroupingMode}
         projects={projects}
+        projectFilterOptions={projectFilterOptions}
         projectSortOrder={listOptions.projectSortOrder}
         searchQuery={searchQuery}
         selectedEnvironmentId={selectedEnvironmentId}
