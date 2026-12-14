@@ -103,6 +103,14 @@ daily-sync exception remains separate.
 - One request is one PR. Split only when asked. Outside contributions follow [CONTRIBUTING.md](CONTRIBUTING.md#one-problem).
 - When babysitting: call `watch_pull_request` and end your turn. Do not poll or sleep. Verify each bot finding against the source, fix real ones, dismiss false positives with a written reason. Stay quiet when nothing is new; stop when bots are green on the latest commit.
 
+### UI pull requests
+
+1. Capture the affected screen on the PR base before editing. If the changes already exist, use a clean checkout of the base so you can preserve the work in progress.
+2. Repeat the same flow on the proposed change with matching data, theme and viewport. Use `test-t3-app` for web or `test-t3-mobile` for mobile. For Android-only features, capture on Android. Include a short video for changes to motion or timing.
+3. Inspect the captures for layout problems and private data, including pairing links and sign-in codes. Fix issues and recapture as needed. If capture is blocked, report why and ask the maintainer how to proceed. With approval, an isolated Android emulator can render the affected components with test data. Label those captures in the PR and say what still needs a live check.
+4. When asked to open the PR, embed labeled **Before** and **After** images in its description. Use [GitHub attachments](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files). In the PR editor, drop the files into the description. With GitHub CLI, reference each file in the body (for example, `![Before](./before.png)`) and pass a matching `--attach ./before.png` for each file on `gh pr create` or `gh pr edit` with `--repo tebiggs/t3code`.
+5. Verify both images load on the fork’s PR. If upload fails, ask the maintainer how to proceed. Never commit evidence on a separate assets branch either.
+
 ## Documentation
 
 Most code changes do not need an internal documentation change. Agents can read the code.
