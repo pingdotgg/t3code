@@ -78,9 +78,17 @@ function matchListItemFence(line: string): { marker: string; indent: number } | 
   return fence ? { marker: fence[2]!, indent: col } : null;
 }
 
+// Slice equality uses V8's fast string comparison instead of startsWith's code-unit loop on growing snapshots.
+function extendsPrefix(text: string, prefix: string): boolean {
+  if (prefix.length === 0) return true;
+  if (text.length < prefix.length) return false;
+  return text.length === prefix.length ? text === prefix : text.slice(0, prefix.length) === prefix;
+}
+
 /** Scans the terminated lines of `text`, resuming after `previous` when `text` extends it. */
 function advanceScan(previous: AssistantTextScan, text: string): AssistantTextScan {
-  const resumed = text.startsWith(previous.text);
+  if (text === previous.text) return previous;
+  const resumed = extendsPrefix(text, previous.text);
   let { openFence, boundary, lineStart, titleAwaitingContent } = resumed ? previous : EMPTY_SCAN;
   let searchFrom = resumed ? previous.text.length : 0;
   if (resumed && text.charCodeAt(searchFrom - 1) === 13 && text.charCodeAt(searchFrom) === 10) {
@@ -263,7 +271,7 @@ export function makeAssistantStreamingFilter(
     const ready = boundary === -1 ? "" : message.text.slice(0, boundary);
     // An idle delivery may already show more than the next boundary; never shrink it. A
     // provider rewrite or truncation is not a prefix and replaces it.
-    if (delivered.startsWith(ready)) return hold(scan);
+    if (extendsPrefix(delivered, ready)) return hold(scan);
     return {
       delivered: withText(event, ready),
       key,

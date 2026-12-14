@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the Keychain name is a plain function, as in Claude Code.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the Keychain name is a plain function, as in Claude Code.
 import * as NodeCrypto from "node:crypto";
 import type {
   ProviderConsumeResetCreditOutcome,
