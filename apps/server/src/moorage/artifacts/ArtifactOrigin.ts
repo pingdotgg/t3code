@@ -1,4 +1,10 @@
-import type { ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  type ProjectId,
+  type ProviderInstanceId,
+  repositoryGroupingKeyOf,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -76,7 +82,8 @@ const make = Effect.gen(function* () {
       const row = yield* project(id);
       if (Option.isNone(row)) return null;
       const identity = yield* repositories.resolve(row.value.workspaceRoot);
-      return identity?.canonicalKey.toLowerCase() ?? null;
+      // As the app groups folders: a fork's folder belongs to the fork, not to its original.
+      return identity === null ? null : repositoryGroupingKeyOf(identity).toLowerCase();
     }),
     titles: Effect.fn("ArtifactOrigin.titles")(function* (ids) {
       const found = yield* projections.getThreadTitles(ids);

@@ -200,11 +200,17 @@ export const MoorageArtifactsSubscribeInput = Schema.Struct({});
 export const MoorageArtifactsChange = Schema.Struct({ revision: NonNegativeInt });
 export type MoorageArtifactsChange = typeof MoorageArtifactsChange.Type;
 
+const madeForFields = {
+  projectId: Schema.optionalKey(ProjectId),
+  /** Where it belongs when this server has no project of that repository; a project names its own. */
+  repositoryKey: Schema.optionalKey(RepositoryKey),
+};
+
 export const MoorageArtifactAddFileInput = Schema.Struct({
   upload: MoorageArtifactUpload,
   /** Defaults to the file's name. */
   title: Schema.optionalKey(ArtifactTitle),
-  projectId: Schema.optionalKey(ProjectId),
+  ...madeForFields,
   /** Makes it a Snap: a picture with words and a few facts. */
   snap: Schema.optionalKey(Schema.Struct({ words: ArtifactWords, facts: ArtifactFacts })),
 });
@@ -213,7 +219,7 @@ export type MoorageArtifactAddFileInput = typeof MoorageArtifactAddFileInput.Typ
 export const MoorageArtifactAddNoteInput = Schema.Struct({
   title: ArtifactTitle,
   note: MoorageNoteNode,
-  projectId: Schema.optionalKey(ProjectId),
+  ...madeForFields,
 });
 export type MoorageArtifactAddNoteInput = typeof MoorageArtifactAddNoteInput.Type;
 

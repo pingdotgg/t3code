@@ -11,7 +11,6 @@ import {
   MoorageArtifactsUnavailableError,
   type MoorageArtifactUpdateInput,
   type MoorageArtifactUpload,
-  type ProjectId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -31,6 +30,7 @@ import * as ArtifactOrigin from "./ArtifactOrigin.ts";
 import { attachmentKey } from "./ArtifactSource.ts";
 import * as ArtifactStore from "./ArtifactStore.ts";
 
+type MadeFor = Pick<MoorageArtifactAddNoteInput, "projectId" | "repositoryKey">;
 type AddError = MoorageArtifactRejectedError | MoorageArtifactsUnavailableError;
 
 /** What a person signed in to the app does with artifacts. Agents have no way to call these. */
@@ -103,7 +103,7 @@ const make = Effect.gen(function* () {
   const dropUpload = ({ attachmentId }: MoorageArtifactUpload) =>
     deletePendingAttachment(attachmentId).pipe(Effect.provideContext(uploadServices));
 
-  const madeByPerson = Effect.fnUntraced(function* (projectId: ProjectId | undefined) {
+  const madeByPerson = Effect.fnUntraced(function* ({ projectId, repositoryKey }: MadeFor) {
     return {
       madeBy: { type: "person" as const },
       madeAt: yield* Clock.currentTimeMillis,
@@ -114,7 +114,7 @@ const make = Effect.gen(function* () {
       projectId: projectId ?? null,
       repositoryKey:
         projectId === undefined
-          ? null
+          ? (repositoryKey ?? null)
           : yield* origin.repositoryKey(projectId).pipe(Effect.mapError(writeFailed)),
     };
   });
@@ -128,7 +128,7 @@ const make = Effect.gen(function* () {
     );
 
   return Artifacts.of({
-    addFile: Effect.fn("Artifacts.addFile")(function* ({ upload, title, projectId, snap }) {
+    addFile: Effect.fn("Artifacts.addFile")(function* ({ upload, title, snap, ...madeFor }) {
       const sourceKey = attachmentKey(upload.attachmentId);
       // The answer to the first call may have been lost, and its upload is gone by now.
       const known = yield* store.numberOfSource(sourceKey).pipe(Effect.mapError(writeFailed));
@@ -139,7 +139,7 @@ const make = Effect.gen(function* () {
           sourceKey,
           file,
           draft: {
-            ...(yield* madeByPerson(projectId)),
+            ...(yield* madeByPerson(madeFor)),
             kind: snap === undefined ? artifactKindOfFile(upload) : "snap",
             title: title ?? upload.name,
             ...snap,
@@ -149,8 +149,8 @@ const make = Effect.gen(function* () {
       yield* dropUpload(upload);
       return yield* written(number);
     }, Effect.scoped),
-    addNote: Effect.fn("Artifacts.addNote")(function* ({ title, note, projectId }) {
-      const draft = { ...(yield* madeByPerson(projectId)), kind: "note" as const, title };
+    addNote: Effect.fn("Artifacts.addNote")(function* ({ title, note, ...madeFor }) {
+      const draft = { ...(yield* madeByPerson(madeFor)), kind: "note" as const, title };
       return yield* written(yield* store.addNote(draft, note));
     }),
     addNotePicture: Effect.fn("Artifacts.addNotePicture")(function* ({ number, upload }) {
