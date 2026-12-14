@@ -1,5 +1,6 @@
 import {
   isSuggestedMcpServerName,
+  mcpServerTransportSummary,
   type AgentMcpServer,
   type AgentMcpServerSource,
   type McpGatewayServer,
@@ -7,6 +8,8 @@ import {
   type McpServerTransport,
 } from "@t3tools/contracts";
 import { fileDisplayName } from "@t3tools/shared/path";
+
+import type { ScopedSettingsTarget } from "./scopedSettings";
 
 const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;
 export type McpServerGroup = (typeof MCP_SERVER_GROUPS)[number];
@@ -40,6 +43,49 @@ export function configOf(
   name: string,
 ): McpServerConfig | undefined {
   return Object.hasOwn(configs, name) ? configs[name] : undefined;
+}
+
+export interface ProjectMcpServer {
+  readonly enabled: boolean | "mixed";
+  readonly source: "project" | "environment" | "mixed";
+  readonly projectTransport: boolean;
+  readonly summary: string | null;
+  readonly command: boolean;
+}
+
+/** The gateway reports environment sign-ins. Only scoped settings know what each checkout gets. */
+export function projectMcpServers(
+  targets: readonly Pick<ScopedSettingsTarget, "settings" | "projectId">[],
+): ReadonlyMap<string, ProjectMcpServer> {
+  const names = new Set(targets.flatMap(({ settings }) => Object.keys(settings.mcpServers)));
+  const servers = new Map<string, ProjectMcpServer>();
+  for (const name of names) {
+    const configs = targets.map(({ settings }) => configOf(settings.mcpServers, name));
+    const overrides = targets.map(({ settings, projectId }) => {
+      const entries =
+        projectId === null ? undefined : settings.projectSettingsOverrides[projectId]?.mcpServers;
+      return entries && Object.hasOwn(entries, name) ? entries[name] : undefined;
+    });
+    const first = configs[0];
+    const summaries = new Set(
+      configs.map((config) => config && mcpServerTransportSummary(config.transport)),
+    );
+    servers.set(name, {
+      enabled:
+        first && configs.every((config) => config?.enabled === first.enabled)
+          ? first.enabled
+          : "mixed",
+      source: overrides.every(Boolean)
+        ? "project"
+        : overrides.some(Boolean)
+          ? "mixed"
+          : "environment",
+      projectTransport: overrides.some((entry) => entry?.transport !== undefined),
+      summary: first && summaries.size === 1 ? mcpServerTransportSummary(first.transport) : null,
+      command: first?.transport.type === "stdio",
+    });
+  }
+  return servers;
 }
 
 /**

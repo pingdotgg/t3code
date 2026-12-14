@@ -61,6 +61,8 @@ import {
   groupMcpServers,
   isAgentMcpServerInT3,
   mcpServerNote,
+  projectMcpServers,
+  type ProjectMcpServer,
   sortAgentMcpServers,
   type McpServerGroup,
   type McpServerNote,
@@ -77,7 +79,7 @@ const SUBGRID_ROW =
   "@min-[42rem]/tools-table:col-span-full @min-[42rem]/tools-table:grid-cols-subgrid @min-[42rem]/tools-table:gap-x-4";
 
 /**
- * Settings → Tools: the environment's own MCP servers, which every agent there gets, the sign-ins
+ * Settings → Tools: the selected scope's MCP servers, the environment sign-ins
  * T3 holds for them, and the servers agents load from their own configs, ready to add.
  */
 export function ToolsSettingsPanel() {
@@ -149,7 +151,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     : !canWriteSettings
       ? gt`This connection lacks permission to change settings on the selected environment.`
       : projectScoped
-        ? gt`MCP servers apply to the whole environment. Select All projects to change them.`
+        ? gt`Select All projects to edit environment servers.`
         : undefined;
   const policy = useManagedPolicy(environmentId);
   // A locked server keeps its sign-in too: removing it would sign out, then fail to save.
@@ -324,6 +326,11 @@ function McpServerRows({
   readonly signInNext: string | null;
   readonly onSignInNextHandled: () => void;
 }) {
+  const gt = useGT();
+  const { targets } = useSettingsScope();
+  const projectServers = projectMcpServers(
+    targets.filter((target) => target.environmentId === environmentId && target.projectId !== null),
+  );
   const query = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
     useMessages(),
@@ -364,7 +371,12 @@ function McpServerRows({
       </>
     );
   }
-  if (query.data.servers.length === 0) {
+  // Project transports can add or replace a server. They never share the environment row's sign-in.
+  const gatewayServers = query.data.servers.filter(
+    (server) => !projectServers.get(server.name)?.projectTransport,
+  );
+  const projectRows = [...projectServers].filter(([, server]) => server.projectTransport);
+  if (gatewayServers.length === 0 && projectRows.length === 0) {
     return (
       <>
         {notice}
@@ -382,8 +394,8 @@ function McpServerRows({
     );
   }
 
-  const offImpact = gatewayOffImpact(query.data.enabled, query.data.servers);
-  const { groups, showGroupHeaders } = groupMcpServers(query.data.servers);
+  const offImpact = gatewayOffImpact(query.data.enabled, gatewayServers);
+  const { groups, showGroupHeaders } = groupMcpServers(gatewayServers);
   const gridCols = canManage ? TOOLS_GRID_ACTIONS : TOOLS_GRID_READONLY;
   const hasTopBanner = offImpact !== null || editDisabledReason !== undefined;
 
@@ -412,6 +424,31 @@ function McpServerRows({
             <span />
             {canManage ? <span /> : null}
           </div>
+          {projectRows.map(([name, server], index) => (
+            <div
+              key={name}
+              className={cn(
+                "grid min-h-10.5 items-center gap-y-0.5 px-4 py-2 @min-[42rem]/tools-table:py-1.5",
+                SUBGRID_ROW,
+                index > 0 && "border-t border-border/50",
+              )}
+            >
+              <McpServerTitle
+                name={name}
+                icon={undefined}
+                command={server.command}
+                dimmed={server.enabled === false}
+              />
+              <div className="min-w-0">
+                {server.summary === null ? (
+                  gt({ context: "values differ across targets" })`Mixed`
+                ) : (
+                  <ServerAddressText summary={server.summary} />
+                )}
+              </div>
+              <ProjectMcpServerStatus server={server} />
+            </div>
+          ))}
           {groups.flatMap(({ group, servers }, groupIndex) => [
             ...(showGroupHeaders
               ? [
@@ -419,7 +456,7 @@ function McpServerRows({
                     key={`group:${group}`}
                     className={cn(
                       "px-4 pt-2.5 pb-1 text-xs font-medium text-muted-foreground @min-[42rem]/tools-table:col-span-full",
-                      groupIndex > 0 && "border-t border-border/50",
+                      (groupIndex > 0 || projectRows.length > 0) && "border-t border-border/50",
                     )}
                   >
                     <ServerGroupLabel group={group} />
@@ -432,10 +469,13 @@ function McpServerRows({
                 environmentId={environmentId}
                 server={server}
                 config={configOf(configs, server.name)}
+                project={projectServers.get(server.name)}
                 canManage={canManage}
                 canEdit={canEdit}
                 isRefreshing={query.isPending}
-                divided={rowIndex > 0 || (!showGroupHeaders && groupIndex > 0)}
+                divided={
+                  rowIndex > 0 || (!showGroupHeaders && (groupIndex > 0 || projectRows.length > 0))
+                }
                 topRoundedOnNarrow={
                   !hasTopBanner && !showGroupHeaders && groupIndex === 0 && rowIndex === 0
                 }
@@ -613,8 +653,34 @@ function RemoveMcpServer({
   );
 }
 
+function ProjectMcpServerStatus({ server }: { readonly server: ProjectMcpServer }) {
+  const gt = useGT();
+  const mixed = gt({ context: "values differ across targets" })`Mixed`;
+  const source =
+    server.source === "project"
+      ? gt`Overridden for this project`
+      : server.source === "mixed"
+        ? mixed
+        : gt`Inherited from environment`;
+  const state =
+    server.enabled === "mixed"
+      ? mixed
+      : server.enabled
+        ? gt({ context: "setting state" })`On`
+        : gt({ context: "MCP server status" })`Turned off`;
+  return (
+    <span className="inline-flex min-w-0 max-w-56 flex-wrap items-center gap-x-2 text-xs">
+      <span className="font-medium">{state}</span>
+      {server.source === "mixed" && server.enabled === "mixed" ? null : (
+        <span className="text-muted-foreground">{source}</span>
+      )}
+    </span>
+  );
+}
+
 function McpGatewayServerRow({
   environmentId,
+  project,
   server,
   config,
   canManage,
@@ -631,6 +697,7 @@ function McpGatewayServerRow({
 }: {
   readonly environmentId: EnvironmentId;
   readonly server: McpGatewayServer;
+  readonly project: ProjectMcpServer | undefined;
   readonly config: McpServerConfig | undefined;
   readonly canManage: boolean;
   /** Changing the server also needs settings:write, and the environment selected. */
@@ -695,7 +762,20 @@ function McpGatewayServerRow({
   }, [signInNext, offersSignIn, canManage, begin, onSignInNextHandled]);
 
   const note = mcpServerNote(server, config);
-  const turnedOff = server.unavailable === "turned-off";
+  const turnedOff = project ? project.enabled === false : server.unavailable === "turned-off";
+  const showNote =
+    note &&
+    (!project ||
+      (project.enabled === true &&
+        (note.tone === "error" || note.tone === "warning") &&
+        server.unavailable !== "turned-off"));
+  const status = (
+    <>
+      {project && <ProjectMcpServerStatus server={project} />}
+      {showNote && <McpServerNoteBadge note={note} />}
+    </>
+  );
+  const hasStatus = project !== undefined || note !== null;
 
   const signInControl =
     server.signIn === "signed-in" ? (
@@ -793,9 +873,9 @@ function McpGatewayServerRow({
               <BuildingIcon aria-hidden className="size-3.5" />
             </SharedTooltipTrigger>
           )}
-          {note === null ? null : (
-            <span className="inline-flex shrink-0 @min-[42rem]/tools-table:hidden">
-              <McpServerNoteBadge note={note} />
+          {!hasStatus ? null : (
+            <span className="inline-flex min-w-0 flex-col @min-[42rem]/tools-table:hidden">
+              {status}
             </span>
           )}
         </div>
@@ -803,16 +883,14 @@ function McpGatewayServerRow({
         <div
           className={cn(
             "col-start-1 row-start-2 min-w-0 @min-[42rem]/tools-table:col-start-2 @min-[42rem]/tools-table:row-start-1",
-            note === null && "@min-[42rem]/tools-table:col-span-2",
+            !hasStatus && "@min-[42rem]/tools-table:col-span-2",
           )}
         >
           <ServerAddressText summary={server.summary} />
         </div>
 
-        {note === null ? null : (
-          <div className="hidden min-w-0 @min-[42rem]/tools-table:block">
-            <McpServerNoteBadge note={note} />
-          </div>
+        {!hasStatus ? null : (
+          <div className="hidden min-w-0 flex-col @min-[42rem]/tools-table:flex">{status}</div>
         )}
 
         {canManage ? (
