@@ -43,7 +43,10 @@ import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
-import { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeline";
+import {
+  looksLikeInterimNarration,
+  looksLikeRewrittenReply,
+} from "@t3tools/shared/orchestrationV2Timeline";
 import { type SelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
@@ -2062,7 +2065,7 @@ interface ActiveTextSegment {
   emitted: boolean;
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
-  finalAnswer?: boolean;
+  phase?: "commentary" | "final_answer";
 }
 
 interface ActiveTextStream {
@@ -4463,7 +4466,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       completedAt: completed ? now : null,
                       updatedAt: now,
                       type: "assistant_message",
-                      ...(segment.finalAnswer === true ? { phase: "final_answer" as const } : {}),
+                      ...(segment.phase !== undefined ? { phase: segment.phase } : {}),
                       messageId,
                       text,
                       streaming: !completed,
@@ -4541,12 +4544,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           stream.current = null;
         });
 
-        const markAssistantSegmentFinal = Effect.fnUntraced(function* (
+        const markAssistantSegmentPhase = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           segment: ActiveTextSegment,
+          phase: "commentary" | "final_answer",
         ) {
-          if (segment.finalAnswer === true) return;
-          segment.finalAnswer = true;
+          if (segment.phase === phase) return;
+          segment.phase = phase;
           yield* textEmissionPermit.withPermit(
             writeTextSegment(context, "assistant", segment, true),
           );
@@ -4567,11 +4571,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           const hasText = segment.text.trim().length > 0;
           if (hasText && context.assistant.current === segment) {
-            segment.finalAnswer = true;
+            segment.phase = "final_answer";
           }
           yield* closeTextStreams(context);
           if (hasText) {
-            yield* markAssistantSegmentFinal(context, segment);
+            yield* markAssistantSegmentPhase(context, segment, "final_answer");
           }
         });
 
@@ -4711,13 +4715,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
 
         // A reply the agent continues past without a tool call (e.g. after a Stop hook) is
-        // still an answer, except short pre-reasoning narration superseded by a full final reply.
+        // still an answer, except short pre-reasoning narration superseded by a full final reply
+        // or a draft rewritten by a later closing reply.
         const markClosingAssistantSegments = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
-          const lastTextLength = context.closingAssistantSegments.at(-1)?.text.trim().length ?? 0;
-          for (const segment of context.closingAssistantSegments.slice(0, -1)) {
-            if (segment.finalAnswer === true) continue;
+          const closing = context.closingAssistantSegments;
+          const lastTextLength = closing.at(-1)?.text.trim().length ?? 0;
+          for (let index = 0; index < closing.length - 1; index += 1) {
+            const segment = closing[index]!;
+            if (segment.phase === "final_answer") continue;
             const trimmed = segment.text.trim();
             if (trimmed.length === 0) continue;
+            const rewrittenByLater = closing
+              .slice(index + 1)
+              .some((later) => looksLikeRewrittenReply(trimmed, later.text));
+            if (rewrittenByLater) {
+              yield* markAssistantSegmentPhase(context, segment, "commentary");
+              continue;
+            }
             if (
               trimmed.length < 180 &&
               lastTextLength > trimmed.length * 2 &&
@@ -4725,7 +4739,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ) {
               continue;
             }
-            yield* markAssistantSegmentFinal(context, segment);
+            yield* markAssistantSegmentPhase(context, segment, "final_answer");
           }
         });
 
@@ -12904,7 +12918,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       hasPendingSteers: context.pendingPromptSteers.length > 0,
                       hasAssistantReply:
                         existingReply !== null &&
-                        existingReply.finalAnswer !== true &&
+                        existingReply.phase !== "final_answer" &&
                         existingReply.text.trim().length > 0,
                     });
                     if (decision === "finalize_prior_reply" && existingReply !== null) {

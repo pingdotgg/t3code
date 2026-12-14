@@ -3116,3 +3116,70 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("AntigravityAdapterV2 Stop-hook continuations", () => {
+  const runClosingReplies = (replies: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const agy = yield* openAgyHarness({
+        runtime: {
+          onPrompt: Effect.fn("stopHookClosing.onPrompt")(function* (_p, _o, ctrl) {
+            for (const [index, text] of replies.entries()) {
+              if (index > 0) {
+                yield* ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({
+                    sessionId: SESSION_ID,
+                    update: u.thought("Continuing after Stop hook feedback."),
+                  }).update,
+                );
+              }
+              yield* ctrl.emitSessionUpdate(
+                normalizeAntigravitySessionUpdate({
+                  sessionId: SESSION_ID,
+                  update: u.msg(text),
+                }).update,
+              );
+            }
+            return END_TURN;
+          }),
+        },
+      });
+      const result = yield* agy.thread.turn("Answer the question.");
+      assert.equal(result.terminal.status, "completed", result.terminal.failure?.message);
+      return agy.harness
+        .turnItems(result.turn)
+        .filter((item) => item.type === "assistant_message")
+        .map((item) => ({ text: item.text, phase: item.phase }));
+    });
+
+  it.effect(
+    "marks a rewritten closing reply as commentary instead of final_answer so turn folding hides the rejected draft",
+    () =>
+      Effect.gen(function* () {
+        const draft =
+          "The setting stayed unchanged after the server restarted, and all five services remained active on the device.";
+        const rewrite =
+          "The setting stayed intact after the server restarted, and all five services remained active on the device.";
+        const replies = yield* runClosingReplies([draft, rewrite]);
+        assert.equal(replies.length, 2);
+        assert.equal(replies[0]?.text, draft);
+        assert.equal(replies[0]?.phase, "commentary");
+        assert.equal(replies[1]?.text, rewrite);
+        assert.equal(replies[1]?.phase, undefined);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps a distinct pre-hook answer as final_answer when a Stop hook adds a follow-up",
+    () =>
+      Effect.gen(function* () {
+        const answer = "Here is the rewritten prompt: build a CLI that backs up photos nightly.";
+        const followUp = "Verified the prompt formatting passes all checks.";
+        const replies = yield* runClosingReplies([answer, followUp]);
+        assert.equal(replies.length, 2);
+        assert.equal(replies[0]?.text, answer);
+        assert.equal(replies[0]?.phase, "final_answer");
+        assert.equal(replies[1]?.text, followUp);
+        assert.equal(replies[1]?.phase, undefined);
+      }).pipe(Effect.provide(layerSession)),
+  );
+});

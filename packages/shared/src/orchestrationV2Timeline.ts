@@ -153,3 +153,62 @@ export function looksLikeInterimNarration(text: string): boolean {
   const trimmed = text.trim();
   return INTERIM_NARRATION_START_RE.test(trimmed) && !ANSWER_OPENER_RE.test(trimmed);
 }
+
+const REWRITE_WORD_RE = /\p{L}[\p{L}\p{N}]*|\p{N}+/gu;
+const REWRITE_MAX_WORDS = 4000;
+const REWRITE_MIN_BIGRAM_WORDS = 4;
+
+function normalizedRewriteWords(text: string): string[] {
+  const matches = text.toLowerCase().match(REWRITE_WORD_RE);
+  if (matches === null) return [];
+  return matches.length > REWRITE_MAX_WORDS ? matches.slice(0, REWRITE_MAX_WORDS) : matches;
+}
+
+function wordBigrams(words: ReadonlyArray<string>): Set<string> {
+  const bigrams = new Set<string>();
+  for (let index = 0; index < words.length - 1; index += 1) {
+    bigrams.add(`${words[index]}\0${words[index + 1]}`);
+  }
+  return bigrams;
+}
+
+/**
+ * True when `later` appears to be a rewrite or duplicate of `earlier` (for example after a Stop
+ * hook rejects phrasing or formatting and asks the agent to rewrite the reply).
+ */
+export function looksLikeRewrittenReply(earlier: string, later: string): boolean {
+  const earlierTrimmed = earlier.trim();
+  const laterTrimmed = later.trim();
+  if (earlierTrimmed.length === 0 || laterTrimmed.length === 0) return false;
+  if (
+    earlierTrimmed.replace(/\s+/g, " ").toLowerCase() ===
+    laterTrimmed.replace(/\s+/g, " ").toLowerCase()
+  ) {
+    return true;
+  }
+  const earlierWords = normalizedRewriteWords(earlierTrimmed);
+  const laterWords = normalizedRewriteWords(laterTrimmed);
+  if (earlierWords.length === 0 || laterWords.length === 0) return false;
+  if (
+    earlierWords.length === laterWords.length &&
+    earlierWords.every((word, index) => word === laterWords[index])
+  ) {
+    return true;
+  }
+  if (Math.min(earlierWords.length, laterWords.length) < REWRITE_MIN_BIGRAM_WORDS) return false;
+  const earlierBigrams = wordBigrams(earlierWords);
+  const laterBigrams = wordBigrams(laterWords);
+  if (earlierBigrams.size === 0 || laterBigrams.size === 0) return false;
+  const [smaller, larger] =
+    earlierBigrams.size <= laterBigrams.size
+      ? [earlierBigrams, laterBigrams]
+      : [laterBigrams, earlierBigrams];
+  let shared = 0;
+  for (const bigram of smaller) {
+    if (larger.has(bigram)) shared += 1;
+  }
+  const union = earlierBigrams.size + laterBigrams.size - shared;
+  const jaccard = shared / union;
+  const containment = shared / smaller.size;
+  return (jaccard >= 0.35 && containment >= 0.55) || (containment >= 0.8 && jaccard >= 0.25);
+}

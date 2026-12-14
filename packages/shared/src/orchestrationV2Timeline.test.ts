@@ -6,6 +6,7 @@ import {
   createOrchestrationV2TurnItemVisibility,
   isOrchestrationV2TurnItemVisible,
   looksLikeInterimNarration,
+  looksLikeRewrittenReply,
 } from "./orchestrationV2Timeline.ts";
 
 const runId = RunId.make("run:timeline-visibility");
@@ -195,5 +196,38 @@ describe("looksLikeInterimNarration", () => {
     ["No files were changed.", false],
   ])("%j is narration: %s", (text, expected) => {
     expect(looksLikeInterimNarration(text)).toBe(expected);
+  });
+});
+
+describe("looksLikeRewrittenReply", () => {
+  it.each([
+    [
+      "The setting stayed unchanged after the server restarted and kept working.",
+      "The setting stayed intact after the server restarted and kept working.",
+      true,
+    ],
+    [
+      "reanalyze.go:67 — priorAnalysisItems should be cleared before retry.",
+      "reanalyze.go:67: priorAnalysisItems should be cleared before retry.",
+      true,
+    ],
+    [
+      "I updated both bullets to ban clauses joined by a comma and tested the hook on all six cases including Claude and Codex.",
+      "I updated both bullets to ban clauses joined by a comma.",
+      true,
+    ],
+    [
+      "Here is the rewritten prompt: build a CLI that backs up photos nightly.",
+      "I'll render once the fetch finishes.",
+      false,
+    ],
+    [
+      "Closed #25391, #24213, and #16016 as fixed after verifying all builds.",
+      "Watching #25632.",
+      false,
+    ],
+    ["Done with tests.", "Done with build.", false],
+  ])("%j -> %j is rewrite: %s", (earlier, later, expected) => {
+    expect(looksLikeRewrittenReply(earlier, later)).toBe(expected);
   });
 });
