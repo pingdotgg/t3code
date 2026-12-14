@@ -68,6 +68,7 @@ import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { HistoryReads } from "../diagnostics/HistoryReads.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -665,6 +666,7 @@ const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 
 const make = Effect.gen(function* () {
+  const observe = yield* HistoryReads;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -775,6 +777,10 @@ const make = Effect.gen(function* () {
   const getThreadSnapshot: ThreadManagementServiceShape["getThreadSnapshot"] = (threadId) =>
     ensureProjectionTranscript(threadId).pipe(
       Effect.andThen(orchestrator.getThreadSnapshot(threadId)),
+      Effect.map((snapshot) => {
+        observe?.("snapshot", snapshot.projection.visibleTurnItems);
+        return snapshot;
+      }),
     );
   // Full-thread exports can otherwise hold every SQLite reader and stall ordinary thread opens.
   const transcriptExportPermits = yield* Semaphore.make(2);
@@ -809,6 +815,7 @@ const make = Effect.gen(function* () {
           return yield* new ThreadTranscriptTooLargeError({ threadId });
         }
       }
+      observe?.("export", transcript.items);
       return transcript;
     },
     transcriptExportPermits.withPermits(1),
@@ -819,6 +826,10 @@ const make = Effect.gen(function* () {
   ) =>
     ensureProjectionTranscript(threadId).pipe(
       Effect.andThen(orchestrator.getThreadSnapshotWindow(threadId, options)),
+      Effect.map((snapshot) => {
+        observe?.("window", snapshot.projection.visibleTurnItems);
+        return snapshot;
+      }),
     );
 
   const assertDispatchTargetEnabled = (command: OrchestrationV2ServerCommand) => {
@@ -876,11 +887,19 @@ const make = Effect.gen(function* () {
     }
   };
 
-  const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
-    ensureCommandTranscripts(command).pipe(
+  const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
+    const result = ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
       Effect.andThen(orchestrator.dispatch(command)),
     );
+    if (!observe || command.type !== "thread.visit" || !command.opened) return result;
+    return result.pipe(
+      Effect.map((response) => {
+        if (!response.replayed) observe("open", command.threadId);
+        return response;
+      }),
+    );
+  };
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
     input,
@@ -2169,13 +2188,15 @@ const make = Effect.gen(function* () {
                 view: conversationOnly ? "messages" : "activity",
               })).items[0]?.sourceItemId
             : undefined;
-        return yield* orchestrator.getThreadHistoryPage(
+        const page = yield* orchestrator.getThreadHistoryPage(
           threadId,
           cursor,
           firstItemId ?? throughEntryId,
           conversationOnly,
           workMode,
         );
+        observe?.(workMode === "work" ? "work" : "history", page.items);
+        return page;
       },
     ),
     getTimelinePage: Effect.fn("ThreadManagementService.getTimelinePage")(
@@ -2211,7 +2232,11 @@ const make = Effect.gen(function* () {
         Effect.flatMap((item) =>
           item === null ? Effect.succeed(null) : commandOutput.withLiveOutput(item),
         ),
-        Effect.map((item) => ({ item: item === null ? null : projectTurnItemForDetail(item) })),
+        Effect.map((item) => {
+          const detail = item === null ? null : projectTurnItemForDetail(item);
+          observe?.("detail", detail === null ? [] : [detail]);
+          return { item: detail };
+        }),
       );
     }),
     getThreadRecords: Effect.fn("ThreadManagementService.getThreadRecords")(

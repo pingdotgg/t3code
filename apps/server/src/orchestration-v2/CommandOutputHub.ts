@@ -24,6 +24,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { HistoryReads } from "../diagnostics/HistoryReads.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -113,6 +114,7 @@ function setBounded<V>(
 }
 
 export const make = Effect.gen(function* () {
+  const observeRead = yield* HistoryReads;
   const eventSink = yield* EventSink.EventSinkV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const tails = new Map<string, TerminalOutputScreenState>();
@@ -244,6 +246,7 @@ export const make = Effect.gen(function* () {
         }
         if (!streamObserved) {
           yield* observe(item);
+          if (!isOrchestrationV2WorkActive(item.status)) observeRead?.("command", [item]);
         }
         yield* Queue.offer(wake, undefined);
 
