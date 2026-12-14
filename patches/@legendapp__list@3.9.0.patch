@@ -1,5 +1,5 @@
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f6598f230 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..6716f967020436c59ed4626c3096e73d1ef217fd 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -12,7 +12,18 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -8288,7 +8289,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -7486,6 +7487,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+     if (state) {
+       const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
+       state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
++      const otherAxisFloor = peek$(ctx, "otherAxisSize");
++      if (!state.needsOtherAxisSize && otherAxisFloor && otherAxisSize < otherAxisFloor - 1) {
++        set$(ctx, "otherAxisSize", 0);
++      }
+     }
+     if (IS_DEV && measuredLength === 0) {
+       warnDevOnce(
+@@ -8288,7 +8293,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -25,7 +36,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6002863e6 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..ab32020e23a18cddeb06730786cd6d4ada6bb3cb 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -38,7 +49,18 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -8267,7 +8268,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -7465,6 +7466,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+     if (state) {
+       const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
+       state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
++      const otherAxisFloor = peek$(ctx, "otherAxisSize");
++      if (!state.needsOtherAxisSize && otherAxisFloor && otherAxisSize < otherAxisFloor - 1) {
++        set$(ctx, "otherAxisSize", 0);
++      }
+     }
+     if (IS_DEV && measuredLength === 0) {
+       warnDevOnce(
+@@ -8267,7 +8272,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,

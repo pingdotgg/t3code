@@ -218,11 +218,6 @@ export function formatRunAtTime(value: Date): string {
   return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-/** The next whole hour, where a one-time run starts when the user picks "Once". */
-export function nextWholeHour(now: number): string {
-  return new Date(Math.ceil(now / 3_600_000) * 3_600_000).toISOString();
-}
-
 export function describeSchedule(
   task: Pick<ScheduledTask, "schedule" | "nextRunAt">,
   timeZone: string | undefined,

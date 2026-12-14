@@ -6,8 +6,9 @@ import { replaceComposerContextReferences } from "@t3tools/shared/composerContex
 const MARKDOWN_HINT =
   /[`*_~[\]<>#|\\$&@]|:\/\/|www\.|model:|^[ \t]*(?:[-+]|\d+[.)])[ \t]|^[ \t]*[-=]+[ \t]*$|^(?: {4}|\t)/im;
 const MARKDOWN_SYNTAX = /[\\`*_~[\]<>#|&$]/g;
-// A label is literal text, so one that opens like a list item (`1. `, `- `) has that marker escaped.
-const LIST_MARKER = /^(\s*)(?:(\d+)([.)])|([-+]))(?=\s)/;
+// A label is literal text, so one that opens like a list item (`1. `, `- `), or is all a rule
+// (`---`) or a setext underline (`===`), has that marker escaped. `-config.ts` is left alone.
+const LIST_MARKER = /^(\s*)(?:(\d+)([.)])(?=\s)|([-+](?=\s)|[-=](?=[-=\s]*$)))/;
 // A `$skill` mention under any currency sign, as apps/mobile recognises them.
 const SKILL_MENTION = /\p{Sc}[A-Za-z0-9]/u;
 const MAX_CACHED = 256;
