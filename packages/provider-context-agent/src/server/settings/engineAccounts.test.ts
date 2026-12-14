@@ -201,6 +201,44 @@ describe("context-agent accounts", () => {
       ]);
     }),
   );
+
+  it.effect("skips /api/models for unselected compatible endpoints without models", () =>
+    Effect.gen(function* () {
+      const { client, sent } = app({
+        routes: {
+          "/api/accounts?provider=openai-compatible": {
+            status: 200,
+            body: {
+              type: "compatible-endpoint",
+              accounts: [
+                ...(
+                  recorded["/api/accounts?provider=openai-compatible"].body as {
+                    accounts: Array<object>;
+                  }
+                ).accounts,
+                {
+                  id: "empty-unselected",
+                  label: "Empty",
+                  baseUrl: "http://localhost:9999/v1",
+                  models: [],
+                  hasApiKey: true,
+                  selected: false,
+                },
+              ],
+            },
+          },
+        },
+      });
+      yield* readContextAgentAccounts(client, LOOPBACK_APP);
+      assert.isFalse(
+        sent.some(
+          (request) =>
+            request.method === "GET" &&
+            request.path === "/api/models?provider=openai-compatible&account=empty-unselected",
+        ),
+      );
+    }),
+  );
 });
 
 describe("context-agent account commands", () => {

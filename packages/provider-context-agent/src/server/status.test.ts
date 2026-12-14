@@ -13,6 +13,7 @@ import { ContextAgentSettings } from "../settings.ts";
 import { ContextAgentAppUnavailableError } from "./engineApp.ts";
 import {
   checkContextAgentProviderStatus,
+  checkContextAgentUsageLimits,
   type ContextAgentEngineCatalog,
   ContextAgentExecutableMissingError,
   type ContextAgentEngineModel,
@@ -520,6 +521,113 @@ describe("context-agent status", () => {
         "Connect a ChatGPT or Claude account, or register an OpenAI-compatible endpoint in Accounts below to start using context-agent.",
       );
     }),
+  );
+
+  it.effect("skips /api/models for compatible endpoints with no configured models", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = [];
+      const client = HttpClient.make((request) => {
+        const url = new URL(request.url);
+        asked.push(`${url.pathname}${url.search}`);
+        const json = (body: object, status = 200) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body, { status })));
+        if (url.pathname === "/api/accounts") {
+          return json({
+            type: "compatible-endpoint",
+            accounts: [
+              {
+                id: "empty-endpoint",
+                label: "Empty",
+                baseUrl: "http://127.0.0.1:8080/v1",
+                models: [],
+              },
+              {
+                id: "local",
+                label: "Local",
+                baseUrl: "http://127.0.0.1:8081/v1",
+                models: [{ id: "glm" }],
+              },
+            ],
+          });
+        }
+        if (url.pathname === "/api/auth") {
+          return json({ type: "signed-in", provider: "openai-compatible" });
+        }
+        if (url.pathname === "/api/version") {
+          return json({ release: "0.5.2" });
+        }
+        if (url.pathname === "/api/models" && url.searchParams.get("account") === "local") {
+          return json({
+            models: [{ id: "glm", displayName: "GLM", provider: "openai-compatible" }],
+            selected: null,
+          });
+        }
+        return json({ error: "login_required" }, 401);
+      });
+
+      const provider = yield* check(client);
+      assert.deepEqual(
+        provider.models.map((model) => model.slug),
+        ["local:glm"],
+      );
+      assert.notInclude(asked, "/api/models?provider=openai-compatible&account=empty-endpoint");
+      assert.include(asked, "/api/models?provider=openai-compatible&account=local");
+    }),
+  );
+
+  it.effect(
+    "refreshes usage limits from cached subscriptions without re-probing models or auth",
+    () =>
+      Effect.gen(function* () {
+        const { client, asked } = app(
+          {
+            status: 200,
+            body: {
+              provider: "anthropic",
+              checkedAt,
+              accounts: [
+                {
+                  accountId: "profile",
+                  label: "Profile",
+                  selected: true,
+                  quota: {
+                    type: "observed",
+                    windows: [window("five_hour", 22, 18_000)],
+                    observedAt: checkedAt,
+                  },
+                },
+              ],
+            },
+          },
+          "0.5.2",
+        );
+        const catalog = yield* Ref.make<ContextAgentEngineCatalog>(
+          new Map([["claude-opus-5-5", engineModel("anthropic")]]),
+        );
+        const limits = yield* checkContextAgentUsageLimits(
+          client,
+          Effect.succeed("http://127.0.0.1:5173"),
+          catalog,
+        );
+        assert.deepEqual(asked, ["/api/accounts/quota?provider=anthropic"]);
+        assert.deepEqual(
+          limits?.windows.map((usage) => [usage.id, usage.usedPercent]),
+          [["anthropic.five_hour", 22]],
+        );
+
+        // Returns undefined without calling the app when only compatible models are present.
+        const compatibleCatalog = yield* Ref.make<ContextAgentEngineCatalog>(
+          new Map([["local:glm", engineModel("openai-compatible")]]),
+        );
+        assert.isUndefined(
+          yield* checkContextAgentUsageLimits(
+            client,
+            Effect.succeed("http://127.0.0.1:5173"),
+            compatibleCatalog,
+          ),
+        );
+        assert.deepEqual(asked, ["/api/accounts/quota?provider=anthropic"]);
+      }),
   );
 });
 

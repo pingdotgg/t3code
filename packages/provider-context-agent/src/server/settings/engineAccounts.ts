@@ -187,9 +187,11 @@ export const readContextAgentAccounts = Effect.fn("contextAgent.readAccounts")(f
     [
       catalog("provider=openai", null),
       catalog("provider=anthropic", null),
-      ...endpoints.map((endpoint) =>
-        catalog(`provider=${COMPATIBLE}&account=${encodeURIComponent(endpoint.id)}`, endpoint.id),
-      ),
+      ...endpoints
+        .filter((endpoint) => endpoint.models.length > 0 || endpoint.selected)
+        .map((endpoint) =>
+          catalog(`provider=${COMPATIBLE}&account=${encodeURIComponent(endpoint.id)}`, endpoint.id),
+        ),
     ],
     { concurrency: "unbounded" },
   )).flatMap(Option.toArray);

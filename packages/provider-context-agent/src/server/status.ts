@@ -84,6 +84,7 @@ const EngineAccountsResponseSchema = Schema.fromJsonString(
         id: Schema.String,
         label: Schema.String,
         baseUrl: Schema.optional(Schema.String),
+        models: Schema.optional(Schema.Array(Schema.Unknown)),
       }),
     ),
   }),
@@ -245,7 +246,11 @@ const fetchCompatibleCatalogs = (httpClient: HttpClient.HttpClient, appUrl: stri
     Effect.catchCause(() => Effect.succeed([])),
     Effect.flatMap((accounts) => {
       const legacy = accounts.filter(isLegacyBridgeEndpoint);
-      const kept = accounts.filter((account) => !isLegacyBridgeEndpoint(account));
+      const kept = accounts.filter(
+        (account) =>
+          !isLegacyBridgeEndpoint(account) &&
+          (account.models === undefined || account.models.length > 0),
+      );
       return Effect.forEach(
         legacy,
         (account) => removeLegacyBridgeEndpoint(httpClient, appUrl, account.id),
@@ -545,6 +550,23 @@ const fetchUsageLimits = (
       ),
     { concurrency: "unbounded" },
   ).pipe(Effect.map((subscriptions) => contextAgentUsageLimits({ checkedAt, subscriptions })));
+
+/**
+ * Reads only the usage limits of the subscriptions listed in the last probed `engineCatalog`,
+ * without re-probing models, compatible endpoints, or auth state.
+ */
+export const checkContextAgentUsageLimits = Effect.fn("checkContextAgentUsageLimits")(function* (
+  httpClient: HttpClient.HttpClient,
+  appUrl: Effect.Effect<string, ContextAgentAppUnavailableError>,
+  engineCatalog: Ref.Ref<ContextAgentEngineCatalog>,
+): Effect.fn.Return<ServerProviderUsageLimits | undefined, never> {
+  const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const catalog = yield* Ref.get(engineCatalog);
+  if (contextAgentSubscriptions(catalog).length === 0) return undefined;
+  const app = yield* Effect.result(appUrl);
+  if (Result.isFailure(app)) return undefined;
+  return yield* fetchUsageLimits(httpClient, app.success, catalog, checkedAt);
+});
 
 const FALLBACK_BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
   {

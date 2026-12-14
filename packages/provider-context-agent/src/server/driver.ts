@@ -48,6 +48,7 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialContextAgentSnapshot,
   checkContextAgentProviderStatus,
+  checkContextAgentUsageLimits,
   type ContextAgentEngineCatalog,
   findContextAgentExecutable,
 } from "./status.ts";
@@ -211,6 +212,7 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
         }),
         pinnedVersion,
       ).pipe(Effect.map(stampIdentity)),
+      checkUsageLimits: checkContextAgentUsageLimits(httpClient, appUrl, engineCatalog),
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -268,6 +270,7 @@ export const ContextAgentDriver: ProviderDriver<ContextAgentSettings, ContextAge
     if (enabled && Option.isSome(engineInstall)) {
       const install = engineInstall.value;
       yield* install.changes.pipe(
+        Stream.drop(1),
         Stream.runForEach(() => snapshot.refresh.pipe(Effect.ignore)),
         Effect.forkScoped,
       );
