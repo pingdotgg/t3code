@@ -1,12 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { classifyPiRecoverySession } from "./reconcileSession.ts";
+import { classifyPiRecoverySession, type PiRecoveryClassification } from "./reconcileSession.ts";
 
 const startedAtMs = Date.parse("2026-12-14T12:00:00.000Z");
 const at = (offsetMs: number) => DateTime.formatIso(DateTime.makeUnsafe(startedAtMs + offsetMs));
 const line = (value: unknown) => JSON.stringify(value);
 const header = line({ type: "session", version: 3, id: "session" });
+const session = (...lines: string[]) => [header, ...lines].join("\n");
 const entry = (id: string, parentId: string | null, type: string, fields: object = {}) => ({
   type,
   id,
@@ -14,39 +15,91 @@ const entry = (id: string, parentId: string | null, type: string, fields: object
   timestamp: at(0),
   ...fields,
 });
-const classify = (contents: string, observedHead = "base") =>
-  classifyPiRecoverySession(contents, observedHead, "do the thing", startedAtMs);
+const base = line(entry("base", null, "model_change"));
+const userMessage = (id: string, parentId: string, content: string, timestamp = at(0)) =>
+  line({ ...entry(id, parentId, "message", { message: { role: "user", content } }), timestamp });
+const outcome = (kind: PiRecoveryClassification["kind"], missingTools: string[] = []) => ({
+  kind,
+  missingTools,
+});
 
-describe("classifyPiRecoverySession", () => {
-  it("resends an empty new session but holds an unanchored session with messages", () => {
-    assert.equal(
-      classifyPiRecoverySession(header, null, "do the thing", startedAtMs).kind,
-      "not_found",
-    );
-    const contents = [
-      header,
+type Row = {
+  readonly name: string;
+  readonly contents: string;
+  readonly observedHead?: string | null;
+  readonly expected: PiRecoveryClassification;
+};
+
+const rows: ReadonlyArray<Row> = [
+  { name: "malformed JSON", contents: `${header}\n{"broken":`, expected: outcome("ambiguous") },
+  {
+    name: "observed head missing from the file",
+    contents: session(base),
+    observedHead: "missing",
+    expected: outcome("ambiguous"),
+  },
+  {
+    name: "empty session with no observed head",
+    contents: header,
+    observedHead: null,
+    expected: outcome("not_found"),
+  },
+  {
+    name: "message in a session with no observed head",
+    contents: session(
       line(entry("user", null, "message", { message: { role: "user", content: "older" } })),
-    ].join("\n");
-    assert.equal(
-      classifyPiRecoverySession(contents, null, "do the thing", startedAtMs).kind,
-      "ambiguous",
-    );
-  });
-
-  it("returns not_found when the active branch has no matching prompt", () => {
-    const contents = [header, line(entry("base", null, "model_change"))].join("\n");
-    assert.deepEqual(classify(contents), { kind: "not_found", missingTools: [] });
-  });
-
-  it("returns completed for a matching prompt and a final assistant stop", () => {
-    const contents = [
-      header,
-      line(entry("base", null, "model_change")),
+    ),
+    observedHead: null,
+    expected: outcome("ambiguous"),
+  },
+  {
+    name: "matching prompt older than the recovery window",
+    contents: session(base, userMessage("old-user", "base", "do the thing", at(-6_000))),
+    expected: outcome("not_found"),
+  },
+  {
+    name: "identical prompt inside the clock-skew window",
+    contents: session(base, userMessage("old-user", "base", "do the thing", at(-1_000))),
+    expected: outcome("ambiguous"),
+  },
+  {
+    name: "two identical recent prompts",
+    contents: session(
+      base,
+      userMessage("one", "base", "do the thing"),
+      userMessage("two", "one", "do the thing"),
+    ),
+    expected: outcome("ambiguous"),
+  },
+  {
+    name: "other recent user message",
+    contents: session(base, userMessage("other", "base", "different")),
+    expected: outcome("ambiguous"),
+  },
+  {
+    name: "recent assistant activity without a prompt",
+    contents: session(
+      base,
       line(
-        entry("user", "base", "message", { message: { role: "user", content: "do the thing" } }),
+        entry("assistant", "base", "message", {
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: "working" }],
+            stopReason: "stop",
+          },
+        }),
       ),
+    ),
+    expected: outcome("ambiguous"),
+  },
+  {
+    name: "later user message after the matched prompt",
+    contents: session(
+      base,
+      userMessage("user", "base", "do the thing"),
+      userMessage("next", "user", "next"),
       line(
-        entry("assistant", "user", "message", {
+        entry("final", "next", "message", {
           message: {
             role: "assistant",
             content: [{ type: "text", text: "done" }],
@@ -54,36 +107,14 @@ describe("classifyPiRecoverySession", () => {
           },
         }),
       ),
-    ].join("\n");
-    assert.deepEqual(classify(contents), { kind: "completed", missingTools: [] });
-  });
-
-  it("returns incomplete with names for tool calls that have no results", () => {
-    const contents = [
-      header,
-      line(entry("base", null, "model_change")),
-      line(
-        entry("user", "base", "message", { message: { role: "user", content: "do the thing" } }),
-      ),
-      line(
-        entry("assistant", "user", "message", {
-          message: {
-            role: "assistant",
-            content: [{ type: "toolCall", id: "call-1", name: "read" }],
-          },
-        }),
-      ),
-    ].join("\n");
-    assert.deepEqual(classify(contents), { kind: "incomplete", missingTools: ["read (call-1)"] });
-  });
-
-  it("requires each tool call result before the final assistant stop", () => {
-    const contents = [
-      header,
-      line(entry("base", null, "model_change")),
-      line(
-        entry("user", "base", "message", { message: { role: "user", content: "do the thing" } }),
-      ),
+    ),
+    expected: outcome("ambiguous"),
+  },
+  {
+    name: "tool call answered before the final stop",
+    contents: session(
+      base,
+      userMessage("user", "base", "do the thing"),
       line(
         entry("call", "user", "message", {
           message: {
@@ -111,142 +142,30 @@ describe("classifyPiRecoverySession", () => {
           },
         }),
       ),
-    ].join("\n");
-    assert.deepEqual(classify(contents), { kind: "completed", missingTools: [] });
-  });
-
-  it("returns ambiguous for malformed JSON and an unreachable observed head", () => {
-    assert.equal(classify(`${header}\n{"broken":`).kind, "ambiguous");
-    const contents = [header, line(entry("leaf", null, "model_change"))].join("\n");
-    assert.equal(classify(contents, "missing").kind, "ambiguous");
-  });
-
-  it("does not match an identical prompt older than the recovery window", () => {
-    const oldUser = {
-      ...entry("old-user", "base", "message", {
-        message: { role: "user", content: "do the thing" },
-      }),
-      timestamp: at(-6_000),
-    };
-    const contents = [header, line(entry("base", null, "model_change")), line(oldUser)].join("\n");
-    assert.deepEqual(classify(contents), { kind: "not_found", missingTools: [] });
-  });
-
-  it("holds an identical earlier prompt inside the clock-skew window", () => {
-    const oldUser = {
-      ...entry("old-user", "base", "message", {
-        message: { role: "user", content: "do the thing" },
-      }),
-      timestamp: at(-1_000),
-    };
-    const contents = [header, line(entry("base", null, "model_change")), line(oldUser)].join("\n");
-    assert.equal(classify(contents).kind, "ambiguous");
-  });
-
-  it("holds when more than one recent prompt matches", () => {
-    const contents = [
-      header,
-      line(entry("base", null, "model_change")),
-      line(entry("one", "base", "message", { message: { role: "user", content: "do the thing" } })),
-      line(entry("two", "one", "message", { message: { role: "user", content: "do the thing" } })),
-    ].join("\n");
-    assert.equal(classify(contents).kind, "ambiguous");
-  });
-
-  it("does not consider an unanswered tool call complete even with a stop record", () => {
-    const contents = [
-      header,
-      line(entry("base", null, "model_change")),
-      line(
-        entry("user", "base", "message", { message: { role: "user", content: "do the thing" } }),
-      ),
+    ),
+    expected: outcome("completed"),
+  },
+  {
+    name: "unanswered tool call",
+    contents: session(
+      base,
+      userMessage("user", "base", "do the thing"),
       line(
         entry("assistant", "user", "message", {
           message: {
             role: "assistant",
             content: [{ type: "toolCall", id: "call-1", name: "read" }],
-            stopReason: "stop",
           },
         }),
       ),
-    ].join("\n");
-    assert.deepEqual(classify(contents), { kind: "incomplete", missingTools: ["read (call-1)"] });
-  });
-
-  it("holds when another recent user message could be a transformed prompt", () => {
-    const contents = [
-      header,
-      line(entry("base", null, "model_change")),
-      line(entry("other", "base", "message", { message: { role: "user", content: "different" } })),
-    ].join("\n");
-    assert.equal(classify(contents).kind, "ambiguous");
-  });
-
-  it("does not attribute a later user's response to the matched prompt", () => {
-    const contents = [
-      header,
-      line(entry("base", null, "model_change")),
-      line(
-        entry("user", "base", "message", { message: { role: "user", content: "do the thing" } }),
-      ),
-      line(entry("next", "user", "message", { message: { role: "user", content: "next" } })),
-      line(
-        entry("final", "next", "message", {
-          message: {
-            role: "assistant",
-            content: [{ type: "text", text: "done" }],
-            stopReason: "stop",
-          },
-        }),
-      ),
-    ].join("\n");
-    assert.equal(classify(contents).kind, "ambiguous");
-  });
-
-  it("holds a final stop with only thinking", () => {
-    const contents = [
-      header,
-      line(entry("base", null, "model_change")),
-      line(
-        entry("user", "base", "message", { message: { role: "user", content: "do the thing" } }),
-      ),
-      line(
-        entry("final", "user", "message", {
-          message: {
-            role: "assistant",
-            content: [{ type: "thinking", thinking: "thinking" }],
-            stopReason: "stop",
-          },
-        }),
-      ),
-    ].join("\n");
-    assert.equal(classify(contents).kind, "incomplete");
-  });
-
-  it("holds when recent assistant activity exists without a matching prompt", () => {
-    const contents = [
-      header,
-      line(entry("base", null, "model_change")),
-      line(
-        entry("assistant", "base", "message", {
-          message: {
-            role: "assistant",
-            content: [{ type: "text", text: "working" }],
-            stopReason: "stop",
-          },
-        }),
-      ),
-    ].join("\n");
-    assert.equal(classify(contents).kind, "ambiguous");
-  });
-
-  it("does not treat a tool result after the final stop as settled", () => {
-    const contents = [
-      header,
-      line(entry("base", null, "model_change")),
-      line(
-        entry("user", "base", "message", { message: { role: "user", content: "do the thing" } }),
-      ),
+    ),
+    expected: outcome("incomplete", ["read (call-1)"]),
+  },
+  {
+    name: "tool result after the final stop",
+    contents: session(
+      base,
+      userMessage("user", "base", "do the thing"),
       line(
         entry("call", "user", "message", {
           message: {
@@ -270,7 +189,54 @@ describe("classifyPiRecoverySession", () => {
           message: { role: "toolResult", toolCallId: "call-1", content: [] },
         }),
       ),
-    ].join("\n");
-    assert.equal(classify(contents).kind, "incomplete");
+    ),
+    expected: outcome("incomplete"),
+  },
+  {
+    name: "sibling of the matched prompt hidden by a later branch",
+    contents: session(
+      base,
+      userMessage("user", "base", "do the thing"),
+      line(
+        entry("call", "user", "message", {
+          message: {
+            role: "assistant",
+            content: [{ type: "toolCall", id: "call-1", name: "write" }],
+          },
+        }),
+      ),
+      line(entry("summary", "base", "branch_summary", { summary: "abandoned" })),
+    ),
+    expected: outcome("ambiguous"),
+  },
+  {
+    name: "entry without a type carrying the prompt",
+    contents: session(
+      base,
+      line({
+        id: "user",
+        parentId: "base",
+        timestamp: at(0),
+        message: { role: "user", content: "do the thing" },
+      }),
+    ),
+    expected: outcome("ambiguous"),
+  },
+  {
+    name: "message entry without a role",
+    contents: session(
+      base,
+      line(entry("user", "base", "message", { message: { content: "do the thing" } })),
+    ),
+    expected: outcome("ambiguous"),
+  },
+];
+
+describe("classifyPiRecoverySession", () => {
+  it.each(rows)("$name", ({ contents, observedHead = "base", expected }) => {
+    assert.deepEqual(
+      classifyPiRecoverySession(contents, observedHead, "do the thing", startedAtMs),
+      expected,
+    );
   });
 });

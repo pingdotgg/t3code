@@ -63,6 +63,10 @@ export function classifyPiRecoverySession(
       typeof parsed.id !== "string" ||
       parsed.id.length === 0 ||
       (parsed.parentId !== null && typeof parsed.parentId !== "string") ||
+      typeof parsed.type !== "string" ||
+      timestampMs(parsed.timestamp) === null ||
+      (parsed.type === "message" &&
+        (!isRecord(parsed.message) || typeof parsed.message.role !== "string")) ||
       ids.has(parsed.id)
     )
       return result("ambiguous");
@@ -96,8 +100,12 @@ export function classifyPiRecoverySession(
       : result("not_found");
   }
   if (ancestry.at(-1)?.id !== observedHead) return result("ambiguous");
+  // The file is append-only: anything written after the head must lie on the head's ancestry.
+  const headIndex = entries.findIndex((entry) => entry.id === observedHead);
+  const chain = new Set(ancestry.map((entry) => entry.id));
+  if (entries.slice(headIndex + 1).some((entry) => !chain.has(entry.id)))
+    return result("ambiguous");
   ancestry.reverse();
-  if (ancestry.some((entry) => timestampMs(entry.timestamp) === null)) return result("ambiguous");
   const afterHead = ancestry.slice(1);
 
   const candidates: number[] = [];
