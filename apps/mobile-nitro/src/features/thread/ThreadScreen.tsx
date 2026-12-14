@@ -156,7 +156,7 @@ import {
   ThreadInspectorPreviewContext,
   type ThreadInspectorPreviewTarget,
 } from "./threadInspectorContext.ts";
-import { BackgroundWorkLine } from "./ThreadBackgroundWorkScreen.tsx";
+import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
@@ -1760,20 +1760,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     sideChats={accessory === "side-chats" ? sideChats : pendingSideChats}
                     onClose={accessory === "side-chats" ? hideAccessory : null}
                   />
-                  <BackgroundWorkLine
+                  <BackgroundWorkLines
                     threadRef={threadRef}
-                    part="userAction"
                     canOperate={canOperate}
-                    visible
-                    showStop={accessory !== "background"}
-                    onClose={null}
-                  />
-                  <BackgroundWorkLine
-                    threadRef={threadRef}
-                    part="background"
-                    canOperate={canOperate}
-                    visible={accessory === "background"}
-                    showStop
+                    showBackground={accessory === "background"}
                     onClose={accessory === "background" ? hideAccessory : null}
                   />
                   <ThreadInlineWorkflowCards threadRef={threadRef} />

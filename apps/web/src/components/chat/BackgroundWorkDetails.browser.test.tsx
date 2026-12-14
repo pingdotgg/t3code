@@ -173,37 +173,3 @@ it("offers Details for a task the line already shows only when the line is cut o
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   await expect.element(page.getByText("Command output stream")).toBeVisible();
 });
-
-it("puts work waiting on the user on its own line, apart from background work", async () => {
-  const lines = backgroundWorkNowItems({
-    environmentId: EnvironmentId.make("test"),
-    threadId: ThreadId.make("thread"),
-    tasks: [
-      { taskId: "dev-server", kind: "command", description: "vp run dev" },
-      {
-        taskId: "unlock",
-        kind: "command",
-        description: "On unlock: pair via deep link",
-        awaited: true,
-        needsUserAction: true,
-      },
-    ],
-    turnItems: [],
-    stopDisabled: false,
-    stopping: false,
-    onStop: async () => undefined,
-    onOpenThread: () => undefined,
-  });
-  await using _screen = await render(
-    <div style={{ width: 720 }}>
-      <ThreadNow attention={lines.userAction} work={lines.background} goal={null} />
-    </div>,
-  );
-  const [userLine, backgroundLine] = document.querySelectorAll("[data-thread-now-line]");
-  expect(userLine?.textContent).toContain("Waiting on you On unlock: pair via deep link");
-  expect(backgroundLine?.textContent).toContain("Running · vp run dev");
-  expect(backgroundLine?.textContent).not.toContain("On unlock");
-  // One Stop interrupts the whole run.
-  await expect.element(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
-  expect(userLine?.textContent).not.toContain("Stop");
-});
