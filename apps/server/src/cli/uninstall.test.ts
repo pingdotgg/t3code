@@ -1,10 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off - The test observes a real cleanup-shell spawn failure.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
@@ -26,7 +26,9 @@ vi.mock("node:child_process", { spy: true });
 
 afterEach(() => vi.restoreAllMocks());
 
-it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall command", (it) => {
+const layerTest = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
+
+it.layer(layerTest)("t3 uninstall command", (it) => {
   it.effect.each([
     {
       label: "names another home's service it leaves installed",
@@ -252,14 +254,31 @@ it.layer(NodeServices.layer)("t3 uninstall launcher", (it) => {
       // On Windows only an unedited t3.cmd is ours; a hand-edited wrapper belongs to the user.
       const cmd = path.join(root, "bin/t3.cmd");
       const edited = path.join(root, "bin/edited.cmd");
+      // A shim written through a junctioned home names the junction, not the real path.
+      const cmdThroughAlias = path.join(root, "bin/t3-alias.cmd");
+      const aliasExe = path.join(root, "alias/runtime/versions/1.0.0/t3");
       yield* fs.writeFileString(cmd, `@echo off\r\n"${exe}" %*`);
       yield* fs.writeFileString(edited, `@echo off\r\nset "T3CODE_HOME=D:\\other"\r\n"${exe}" %*`);
-      yield* fs.writeFileString(path.join(root, "runtime/launchers"), `${cmd}\r\n${edited}\r\n`);
+      yield* fs.writeFileString(cmdThroughAlias, `@echo off\r\n"${aliasExe}" %*`);
+      yield* fs.writeFileString(
+        path.join(root, "runtime/launchers"),
+        `${cmd}\r\n${edited}\r\n${cmdThroughAlias}\r\n`,
+      );
       assert.deepStrictEqual(
         yield* findRecordedLaunchers(versionsDir).pipe(
           Effect.provideService(HostProcess.Platform, "win32"),
         ),
-        [cmd],
+        [cmd, cmdThroughAlias],
+      );
+      assert.equal(
+        yield* fs
+          .writeFileString(shim, `@echo off\r\n"${aliasExe}" %*`)
+          .pipe(
+            Effect.andThen(findOwnedLauncher({ launchedAs: aliasExe, versionsDir })),
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.provideService(HostProcess.Environment, { PATH: shimDir }),
+          ),
+        shim,
       );
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
