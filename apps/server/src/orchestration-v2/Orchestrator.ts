@@ -255,6 +255,22 @@ const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
 );
 
+/** Option values are provider ids, so an offered one answers its question even when it is blank. */
+function isOfferedQuestionAnswer(
+  question: {
+    readonly options: ReadonlyArray<{
+      readonly label: string;
+      readonly value?: string | undefined;
+    }>;
+  },
+  answer: unknown,
+): boolean {
+  const offered = new Set(question.options.map((option) => option.value ?? option.label));
+  return typeof answer === "string"
+    ? offered.has(answer)
+    : Array.isArray(answer) && answer.length > 0 && answer.every((entry) => offered.has(entry));
+}
+
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
   "OrchestratorDispatchError",
   {
@@ -13021,7 +13037,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         for (const question of approvalTurnItem.questions) {
           const answer = answers?.[question.id];
-          if (!isMessageQuestionAnswer(answer)) continue;
+          if (!isMessageQuestionAnswer(answer)) {
+            // Clients hold back a blank required answer; the provider would take one as a skip.
+            if (
+              question.required === true &&
+              !isOfferedQuestionAnswer(question, answer) &&
+              !command.attachmentsByQuestionId?.[question.id]?.length
+            ) {
+              return yield* new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "Answer each question before sending.",
+              });
+            }
+            continue;
+          }
           const text = typeof answer === "string" ? answer : answer.join(", ");
           replies.push(`${question.question}\n${text.trim()}`);
         }

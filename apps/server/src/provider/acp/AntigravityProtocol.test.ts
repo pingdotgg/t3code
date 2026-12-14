@@ -506,21 +506,24 @@ describe("Antigravity permissions and questions", () => {
     });
 
     expect(
-      form?.questions.map(({ id, header, question, allowCustomAnswer }) => ({
+      form?.questions.map(({ id, header, question, allowCustomAnswer, required }) => ({
         id,
         header,
         question,
         allowCustomAnswer,
+        required,
       })),
     ).toEqual([
-      { id: "q1", header: "Question 1", question: singleChoiceField.title },
+      // agy requires nothing in its schema and reads a blank answer as "User Skipped".
+      { id: "q1", header: "Question 1", question: singleChoiceField.title, required: true },
       {
         id: "q2",
         header: "Question 2",
         question: multiChoiceField.title,
         allowCustomAnswer: true,
+        required: true,
       },
-      { id: "q10", header: "Question 3", question: "Ship it?" },
+      { id: "q10", header: "Question 3", question: "Ship it?", required: true },
     ]);
     // Options are answered by label; agy's values are indices that typed text can equal.
     expect(form?.questions.map((question) => question.options)).toEqual([
@@ -541,10 +544,9 @@ describe("Antigravity permissions and questions", () => {
       action: "accept",
       content: { q1: "2", q2: ["1", "3"], q10: "1" },
     });
-    // q10 is optional in agy's schema, so skipping it still sends the other answers.
-    expect(form?.respond({ q1: "2", q2: "Only integration checks" })).toEqual({
+    expect(form?.respond({ q1: "2", q2: "Only integration checks", q10: "Yes" })).toEqual({
       action: "accept",
-      content: { q1_other: "2", q2_other: "Only integration checks" },
+      content: { q1_other: "2", q2_other: "Only integration checks", q10: "1" },
     });
     const fileRef = 'Attached file "spec.txt": "/tmp/spec.txt"';
     expect(
@@ -558,9 +560,32 @@ describe("Antigravity permissions and questions", () => {
     });
     // Typed prose is not an attachment reference, even after an option's label.
     const prose = "production\n\nAttached is the rollout plan.";
-    expect(form?.respond({ q1: prose, q2: [] })).toEqual({
+    expect(form?.respond({ q1: prose })).toEqual({
       action: "accept",
-      content: { q1_other: prose, q2: [] },
+      content: { q1_other: prose },
+    });
+
+    // Options that share a title keep it, numbered, and still answer with their own value.
+    const sameTitle = askQuestion({
+      q1: {
+        type: "string",
+        title: "Pick one?",
+        oneOf: [
+          { const: "1", title: "Red" },
+          { const: "2", title: "Red" },
+          { const: "3", title: "Blue" },
+        ],
+      },
+      q1_other: otherField,
+    });
+    expect(sameTitle?.questions[0]?.options).toEqual([
+      { label: "Red (1)", description: "Red (1)" },
+      { label: "Red (2)", description: "Red (2)" },
+      { label: "Blue", description: "Blue" },
+    ]);
+    expect(sameTitle?.respond({ q1: "Red (2)" })).toEqual({
+      action: "accept",
+      content: { q1: "2" },
     });
   });
 });

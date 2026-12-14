@@ -194,6 +194,32 @@ const isOtherField = Schema.is(
   Schema.Struct({ type: Schema.Literal("string"), title: Schema.Literal("Other") }),
 );
 const ASK_QUESTION_ID = /^q\d+$/;
+const AskQuestionTitles = Schema.Array(Schema.Struct({ title: Schema.String }));
+const isTitledSingleChoice = Schema.is(Schema.Struct({ oneOf: AskQuestionTitles }));
+const isTitledMultiChoice = Schema.is(
+  Schema.Struct({ items: Schema.Struct({ anyOf: AskQuestionTitles }) }),
+);
+
+/**
+ * The shared parser shows colliding titles as their quoted values, which for agy are bare
+ * indices. Number the title instead; undefined when that does not give every option its own label.
+ */
+function numberedDuplicateTitles(field: unknown, count: number): ReadonlyArray<string> | undefined {
+  const entries = isTitledSingleChoice(field)
+    ? field.oneOf
+    : isTitledMultiChoice(field)
+      ? field.items.anyOf
+      : [];
+  const titles = entries.map((entry) => entry.title.trim());
+  const labels = titles.map((title, index) =>
+    titles.indexOf(title) === titles.lastIndexOf(title) ? title : `${title} (${index + 1})`,
+  );
+  return labels.length === count &&
+    titles.every((title) => title !== "") &&
+    new Set(labels).size === count
+    ? labels
+    : undefined;
+}
 
 /**
  * agy's ask_question sends each question as choice `qN` with an "Other" text field `qN_other`,
@@ -210,39 +236,47 @@ export const extractAntigravityElicitationForm: NonNullable<
   const { properties } = request.requestedSchema;
   const shown = new Set(form.questions.map((question) => question.id));
   // The shared parser folds a single choice's `qN_other`; fold a multi-select's here too.
-  const choiceValues = new Map(
-    form.questions.flatMap((question) =>
-      question.options.length > 0 &&
-      (question.multiSelect
-        ? isOtherField(properties[`${question.id}_other`])
-        : Object.hasOwn(properties, `${question.id}_other`) && !shown.has(`${question.id}_other`))
-        ? [
-            [
-              question.id,
-              {
-                multiSelect: question.multiSelect === true,
-                values: new Map(
-                  question.options.map((option) => [option.label, option.value ?? option.label]),
-                ),
-              },
-            ],
-          ]
-        : [],
-    ),
+  const choices = new Map(
+    form.questions.flatMap((question) => {
+      if (
+        question.options.length === 0 ||
+        !(question.multiSelect
+          ? isOtherField(properties[`${question.id}_other`])
+          : Object.hasOwn(properties, `${question.id}_other`) && !shown.has(`${question.id}_other`))
+      ) {
+        return [];
+      }
+      const titles = numberedDuplicateTitles(properties[question.id], question.options.length);
+      const options = question.options.map((option, index) => {
+        const label = titles?.[index] ?? option.label;
+        return {
+          label,
+          description: option.description === option.label ? label : option.description,
+          value: option.value ?? option.label,
+        };
+      });
+      return [[question.id, { multiSelect: question.multiSelect === true, options }] as const];
+    }),
   );
-  const folded = new Set([...choiceValues.keys()].map((id) => `${id}_other`));
+  const folded = new Set([...choices.keys()].map((id) => `${id}_other`));
   const visible = form.questions.filter((question) => !folded.has(question.id));
   const ordered = visible.every((question) => ASK_QUESTION_ID.test(question.id))
     ? visible.toSorted((left, right) => Number(left.id.slice(1)) - Number(right.id.slice(1)))
     : visible;
   const questions = ordered.map((parsed, index) => {
-    const question = choiceValues.has(parsed.id)
-      ? {
-          ...parsed,
-          options: parsed.options.map(({ label, description }) => ({ label, description })),
-          ...(parsed.multiSelect ? { allowCustomAnswer: true } : {}),
-        }
-      : parsed;
+    const choice = choices.get(parsed.id);
+    const question =
+      choice === undefined
+        ? parsed
+        : {
+            ...parsed,
+            options: choice.options.map(({ label, description }) => ({ label, description })),
+            ...(parsed.multiSelect ? { allowCustomAnswer: true } : {}),
+            // agy's schema requires nothing and reads a blank answer as "User Skipped". With a
+            // selection minimum, clients read `required` as "checked options only", which would
+            // rule out Other.
+            ...(parsed.minSelections === undefined ? { required: true } : {}),
+          };
     const field = properties[question.id];
     if (!isAskQuestionField(field) || field.description?.trim() || !field.title.trim()) {
       return question;
@@ -256,7 +290,8 @@ export const extractAntigravityElicitationForm: NonNullable<
       // to the selection) go to `qN_other`.
       const prepared: Record<string, unknown> = { ...answers };
       const other: Record<string, string> = {};
-      for (const [id, { multiSelect, values }] of choiceValues) {
+      for (const [id, { multiSelect, options }] of choices) {
+        const values = new Map(options.map((option) => [option.label, option.value]));
         const answer = Object.hasOwn(answers, id) ? answers[id] : undefined;
         const attached =
           typeof answer === "string" ? splitUserInputAttachmentReferences(answer) : undefined;
