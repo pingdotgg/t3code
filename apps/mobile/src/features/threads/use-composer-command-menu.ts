@@ -415,28 +415,25 @@ export function useComposerCommandMenu({
     if (trigger.kind === "slash-command") {
       const q = trigger.query.toLowerCase();
       const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
-      const commandItems = buildComposerSlashCommandItems(
-        {
-          query: q,
-          atMessageStart: isTriggerAtPromptStart(draftMessage, trigger),
-          hasThread,
-          hasCompactableConversation,
-          offersUsageLimits,
-          offersFreshSession: onFreshSession !== undefined,
-          offersSideChat,
-          selectedProviderStatus: selectedProviderStatus
-            ? {
-                ...selectedProviderStatus,
-                slashCommands: getProviderSlashCommandsForSlashMenu(
-                  resolveProviderSlashCommandsForCwd(selectedProviderStatus, projectCwd),
-                  visibleSkills,
-                  selectedProviderStatus.driver,
-                ),
-              }
-            : null,
-        },
-        messages,
-      );
+      const commandInput = {
+        atMessageStart: isTriggerAtPromptStart(draftMessage, trigger),
+        hasThread,
+        hasCompactableConversation,
+        offersUsageLimits,
+        offersFreshSession: onFreshSession !== undefined,
+        offersSideChat,
+        selectedProviderStatus: selectedProviderStatus
+          ? {
+              ...selectedProviderStatus,
+              slashCommands: getProviderSlashCommandsForSlashMenu(
+                resolveProviderSlashCommandsForCwd(selectedProviderStatus, projectCwd),
+                visibleSkills,
+                selectedProviderStatus.driver,
+              ),
+            }
+          : null,
+      };
+      const commandItems = buildComposerSlashCommandItems({ ...commandInput, query: q }, messages);
 
       const skillItems = visibleSkills
         .flatMap((skill) => {
@@ -452,7 +449,10 @@ export function useComposerCommandMenu({
           description: skill.shortDescription ?? skill.description ?? "",
         }));
 
-      return dedupeSlashMenuItems([...commandItems, ...skillItems]);
+      return dedupeSlashMenuItems(
+        [...commandItems, ...skillItems],
+        buildComposerSlashCommandItems({ ...commandInput, query: "" }, messages),
+      );
     }
 
     if (trigger.kind === "skill") {

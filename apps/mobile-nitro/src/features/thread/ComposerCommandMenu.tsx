@@ -298,6 +298,7 @@ function slashItems(input: {
   if (input.atPromptStart && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
   }
+  const nativeCommands: CommandItem[] = [];
   if (input.atPromptStart && input.provider) {
     const commands = getProviderSlashCommandsForSlashMenu(
       resolveProviderSlashCommandsForCwd(input.provider, input.cwd),
@@ -305,7 +306,6 @@ function slashItems(input: {
       input.provider.driver,
     );
     for (const command of commands) {
-      if (!command.name.toLowerCase().includes(query)) continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
@@ -316,7 +316,7 @@ function slashItems(input: {
       if (!input.hasThread && input.provider.driver === "codex" && command.name === "feedback") {
         continue;
       }
-      items.push({
+      nativeCommands.push({
         id: `pcmd:${command.name}`,
         type: "provider-slash-command",
         command,
@@ -325,6 +325,12 @@ function slashItems(input: {
       });
     }
   }
+  items.push(
+    ...nativeCommands.filter(
+      (item) =>
+        item.type === "provider-slash-command" && item.command.name.toLowerCase().includes(query),
+    ),
+  );
   const ranked = visibleSkills
     .flatMap((skill) => {
       const score = scoreSlashSkillQuery(skill, query);
@@ -332,7 +338,7 @@ function slashItems(input: {
     })
     .sort((left, right) => left.score - right.score)
     .map(({ skill }) => skillItem(skill, `skill:${skill.name}`));
-  return dedupeSlashMenuItems([...items, ...ranked]);
+  return dedupeSlashMenuItems([...items, ...ranked], nativeCommands);
 }
 
 /** `$`: apps/mobile's skill ranking, 20 at most. */

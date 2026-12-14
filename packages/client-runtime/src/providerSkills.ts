@@ -78,20 +78,39 @@ export function getProviderSlashCommandsForSlashMenu(
   return slashCommands.filter((command) => !skillNames.has(command.name.trim().toLowerCase()));
 }
 
+/**
+ * Shows a native command in place of the skill it shadows. `candidates` are the menu's items before
+ * query filtering, so a skill matched only by its own fields (a plugin's `pstack:bro`) still yields
+ * the native command rather than a skill that would bypass it.
+ */
 export function dedupeSlashMenuItems<
   T extends {
     readonly type: string;
     readonly command?: string | ServerProviderSlashCommand;
     readonly skill?: ServerProviderSkill;
   },
->(items: T[]): T[] {
-  const commands = new Set<string>();
-  for (const item of items) {
-    if (item.type === "provider-slash-command" && typeof item.command === "object") {
-      commands.add(item.command.name.trim().toLowerCase());
-    }
+>(items: ReadonlyArray<T>, candidates: ReadonlyArray<T> = items): T[] {
+  const commandName = (item: T) =>
+    item.type === "provider-slash-command" && typeof item.command === "object"
+      ? item.command.name.trim().toLowerCase()
+      : undefined;
+  const commands = new Map<string, T>();
+  for (const item of candidates) {
+    const name = commandName(item);
+    if (name !== undefined && !commands.has(name)) commands.set(name, item);
   }
-  return items.filter((item) => !item.skill || !commands.has(item.skill.name.trim().toLowerCase()));
+  const shown = new Set<string>();
+  const result: T[] = [];
+  for (const item of items) {
+    const next = (item.skill && commands.get(item.skill.name.trim().toLowerCase())) || item;
+    const name = commandName(next);
+    if (name !== undefined) {
+      if (shown.has(name)) continue;
+      shown.add(name);
+    }
+    result.push(next);
+  }
+  return result;
 }
 
 export function resolveProviderSkillSourceKind(

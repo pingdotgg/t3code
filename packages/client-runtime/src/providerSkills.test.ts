@@ -92,6 +92,25 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
     expect(dedupeSlashMenuItems([skillItem])).toEqual([skillItem]);
     expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver, false)).toEqual([]);
   });
+
+  it("shows the native command when a query matches only its plugin skill", () => {
+    const skill = {
+      name: "bro",
+      displayName: "pstack:bro",
+      path: "/plugins/pstack/skills/bro/SKILL.md",
+      enabled: true,
+    };
+    const skillItem = { type: "skill", skill };
+    const commandItem = { type: "provider-slash-command", command: { name: "bro" } };
+
+    // `/psta` matched the skill's display name, not the command's name.
+    expect(dedupeSlashMenuItems([skillItem], [commandItem, skillItem])).toEqual([commandItem]);
+    expect(dedupeSlashMenuItems([commandItem, skillItem], [commandItem, skillItem])).toEqual([
+      commandItem,
+    ]);
+    // Mid-message the command is not a candidate, so the skill stays.
+    expect(dedupeSlashMenuItems([skillItem], [skillItem])).toEqual([skillItem]);
+  });
 });
 
 describe("workspace provider snapshots", () => {
