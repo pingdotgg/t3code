@@ -74,7 +74,9 @@ export function UsageLimitsSection({
     quotaSources.some((source) =>
       source.quotaAccounts?.some((account) => account.windows.length > 0),
     );
-  const prompts = hasBalances ? [] : accessPrompts;
+  const prompts = hasBalances
+    ? []
+    : accessPrompts.filter((prompt) => presentations.has(prompt.environmentId));
   const notices = collectLimitNotices(presentations, m, false, prompts);
   return (
     <div className="flex min-w-0 flex-col gap-6">
