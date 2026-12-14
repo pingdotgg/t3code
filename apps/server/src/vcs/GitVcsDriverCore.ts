@@ -8289,6 +8289,39 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
   });
 
+  // A remote command with no answer says nothing about the remote, so worktree setup goes on from
+  // what an earlier fetch left in the local ref, which may be stale. Every remote call on that path
+  // goes through here. Without the local ref the timeout still fails, and preparation retries it.
+  const orLocalRefOnRemoteTimeout = <A>(
+    remoteCall: Effect.Effect<A, GitCommandError>,
+    fallback: {
+      readonly remoteName: string;
+      readonly localRef: string;
+      readonly readLocal: Effect.Effect<A | null, GitCommandError>;
+    },
+  ): Effect.Effect<A, GitCommandError> =>
+    remoteCall.pipe(
+      Effect.catchIf(
+        (error) => error.reason === "timed_out",
+        (error) =>
+          fallback.readLocal.pipe(
+            Effect.flatMap((local) =>
+              local === null
+                ? Effect.fail(error)
+                : Effect.logWarning(
+                    "worktree setup got no answer from the remote; using the local ref, which may be stale",
+                    {
+                      operation: error.operation,
+                      remoteName: fallback.remoteName,
+                      localRef: fallback.localRef,
+                      diagnostics: error.diagnostics,
+                    },
+                  ).pipe(Effect.as(local)),
+            ),
+          ),
+      ),
+    );
+
   const fetchWorktreeBaseCommit: GitVcsDriver.GitVcsDriver["Service"]["fetchWorktreeBaseCommit"] =
     Effect.fn("fetchWorktreeBaseCommit")(function* (input) {
       const target = input.remote ?? (yield* resolveWorktreeBaseRemote(input));
@@ -8299,7 +8332,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         target.branchName === "HEAD" &&
         (input.refName === remoteHead || input.refName === `refs/remotes/${remoteHead}`);
       const branchName = isRemoteHead
-        ? yield* readRemoteDefaultBranch(input.cwd, remoteName)
+        ? yield* orLocalRefOnRemoteTimeout(readRemoteDefaultBranch(input.cwd, remoteName), {
+            remoteName,
+            localRef: `refs/remotes/${remoteHead}`,
+            readLocal: resolveDefaultBranchName(input.cwd, remoteName),
+          })
         : target.branchName;
       const remoteRefName = `${remoteName}/${branchName}`;
       // A missing remote branch can leave a stale tracking ref; never resolve it.
@@ -8309,28 +8346,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ["rev-parse", "--verify", "--quiet", `refs/remotes/${remoteRefName}^{commit}`],
         { allowNonZeroExit: true },
       );
-      const fetched = yield* fetchRemote({
-        cwd: input.cwd,
-        remoteName,
-        refName: remoteRefName,
-      }).pipe(
-        // A fetch with no answer says nothing about the remote branch, so a
-        // tracking ref from an earlier fetch is a usable, possibly stale, base.
-        // Without one the timeout still fails, and preparation retries it.
-        Effect.catchIf(
-          (error) => error.reason === "timed_out",
-          (error) =>
-            resolveTrackingRef.pipe(
-              Effect.flatMap((local) =>
-                local.exitCode === 0
-                  ? Effect.logWarning(
-                      "worktree base fetch timed out; starting from the local tracking ref, which may be stale",
-                      { remoteRefName, diagnostics: error.diagnostics },
-                    ).pipe(Effect.as(true))
-                  : Effect.fail(error),
-              ),
-            ),
-        ),
+      const fetched = yield* orLocalRefOnRemoteTimeout(
+        fetchRemote({ cwd: input.cwd, remoteName, refName: remoteRefName }),
+        {
+          remoteName,
+          localRef: `refs/remotes/${remoteRefName}`,
+          readLocal: resolveTrackingRef.pipe(
+            Effect.map((local) => (local.exitCode === 0 ? true : null)),
+          ),
+        },
       );
       if (!fetched) {
         return null;

@@ -22,6 +22,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -446,6 +447,89 @@ it.effect.each([
         Result.isFailure(outcome) && outcome.failure.detail,
         GIT_REMOTE_TIMED_OUT_DETAIL,
       );
+    }
+  }).pipe(
+    Effect.provide(
+      layerServerConfig.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
+// Hangs every remote command, so a remote call added to this path without a local fallback fails here.
+it.effect.each([
+  { name: "starts from the local origin/HEAD and tracking ref", localHead: true },
+  { name: "still fails the timeout when no local origin/HEAD exists", localHead: false },
+] as const)("a worktree base whose remote calls all time out $name", ({ localHead }) =>
+  Effect.gen(function* () {
+    const remoteStarts = yield* Queue.unbounded<void>();
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (!ChildProcess.isStandardCommand(command))
+          return yield* Effect.die("expected Git command");
+        // Only remote commands watch for credential helpers through a trace2 file.
+        if (command.options.env?.GIT_TRACE2_EVENT !== undefined) {
+          yield* Queue.offer(remoteStarts, undefined);
+          return ChildProcessSpawner.makeHandle({
+            ...makeNonRepositoryHandle(),
+            exitCode: Effect.never,
+            isRunning: Effect.succeed(true),
+            stderr: Stream.empty,
+          });
+        }
+        if (command.args.includes("refs/remotes/origin/HEAD"))
+          return localHead
+            ? makeSuccessfulHandle("refs/remotes/origin/main\n")
+            : makeFailedHandle("");
+        if (command.args.includes("refs/remotes/origin/main^{commit}"))
+          return makeSuccessfulHandle("abc123\n");
+        return makeNonRepositoryHandle();
+      }),
+    );
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const cwd = yield* makeTmpDir();
+    const warnings: Array<unknown> = [];
+    const logger = Logger.make<unknown, void>(({ logLevel, message }) => {
+      if (logLevel === "Warn") warnings.push(message);
+    });
+
+    const lookup = yield* driver
+      .fetchWorktreeBaseCommit({
+        cwd,
+        refName: "origin/HEAD",
+        remote: { remoteName: "origin", branchName: "HEAD" },
+      })
+      .pipe(Effect.result, Effect.provide(Logger.layer([logger])), Effect.forkChild);
+    let remoteCalls = 0;
+    for (;;) {
+      const started = yield* Effect.raceFirst(
+        Queue.take(remoteStarts).pipe(Effect.as(true)),
+        Fiber.await(lookup).pipe(Effect.as(false)),
+      );
+      if (!started) break;
+      remoteCalls += 1;
+      yield* TestClock.adjust("5 minutes");
+    }
+    const outcome = yield* Fiber.join(lookup);
+
+    if (localHead) {
+      assert.deepEqual(
+        outcome,
+        Result.succeed({ commitSha: "abc123", remoteRefName: "origin/main" }),
+      );
+      assert.deepEqual(
+        warnings.map((message) => JSON.stringify(message).match(/"localRef":"([^"]+)"/)?.[1]),
+        ["refs/remotes/origin/HEAD", "refs/remotes/origin/main"],
+      );
+      assert.lengthOf(warnings, remoteCalls);
+    } else {
+      assert.deepInclude(Result.isFailure(outcome) ? outcome.failure : {}, {
+        operation: "GitVcsDriver.readRemoteDefaultBranch",
+        detail: GIT_REMOTE_TIMED_OUT_DETAIL,
+      });
     }
   }).pipe(
     Effect.provide(
