@@ -11042,7 +11042,7 @@ export const ComposerNoDeps = ComposerDef.make({
                           .attr("aria-hidden", "true")
                           .attr("dir", "auto")
                           .class(
-                            "pointer-events-none relative col-start-1 row-start-1 text-start leading-relaxed text-placeholder peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
+                            "pointer-events-none relative col-start-1 row-start-1 text-start leading-relaxed wrap-break-word text-placeholder peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
                           )
                           .children(
                             question !== null
