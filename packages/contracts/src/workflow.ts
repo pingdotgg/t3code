@@ -159,6 +159,8 @@ export const WorkflowDefinitionFile = Schema.Struct({
   source: Schema.String,
   /** The workflows its last good version defines, each as `name@version`. */
   workflows: Schema.Array(Schema.String),
+  /** Local modules imported from subfolders, relative to the workflows directory. */
+  submodules: Schema.optional(Schema.Array(Schema.String)),
   problems: Schema.Array(WorkflowDefinitionProblem),
 });
 export type WorkflowDefinitionFile = typeof WorkflowDefinitionFile.Type;

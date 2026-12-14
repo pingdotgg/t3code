@@ -9,7 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useBlocker } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { FileCode2Icon, PlusIcon } from "lucide-react";
+import { ChevronRightIcon, FileCode2Icon, PlusIcon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
@@ -24,6 +24,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import {
   type DiskChange,
@@ -562,28 +563,55 @@ export default function WorkflowDefinitionEditor({
           ) : (
             <ul className="divide-y rounded-lg border">
               {files.map((candidate) => (
-                <li key={candidate.name}>
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    onClick={() => open(candidate.name)}
-                  >
-                    <FileCode2Icon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-mono text-sm">{candidate.name}</span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {candidate.workflows.length === 0
-                          ? gt`Defines no workflows`
-                          : candidate.workflows.map((tag) => tag.replace(/@\d+$/, "")).join(", ")}
+                <Collapsible key={candidate.name} render={<li />}>
+                  <div className="flex items-center">
+                    <button
+                      type="button"
+                      className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-start hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      onClick={() => open(candidate.name)}
+                    >
+                      <FileCode2Icon className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-mono text-sm">{candidate.name}</span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {candidate.workflows.length === 0
+                            ? gt`Defines no workflows`
+                            : candidate.workflows.map((tag) => tag.replace(/@\d+$/, "")).join(", ")}
+                        </span>
                       </span>
-                    </span>
-                    {candidate.problems.length > 0 ? (
-                      <span className="shrink-0 text-xs font-medium text-destructive-foreground">
-                        <T>Does not load</T>
-                      </span>
+                      {candidate.problems.length > 0 ? (
+                        <span className="shrink-0 text-xs font-medium text-destructive-foreground">
+                          <T>Does not load</T>
+                        </span>
+                      ) : null}
+                    </button>
+                    {candidate.submodules?.length ? (
+                      <CollapsibleTrigger
+                        aria-label={gt`Submodules of ${{ file: candidate.name }}`}
+                        className="flex shrink-0 items-center gap-1.5 self-stretch px-3 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-panel-open:[&_svg]:rotate-90"
+                      >
+                        {gt`Submodules`}
+                        <span className="tabular-nums">{candidate.submodules.length}</span>
+                        <ChevronRightIcon className="size-3.5" />
+                      </CollapsibleTrigger>
                     ) : null}
-                  </button>
-                </li>
+                  </div>
+                  {candidate.submodules?.length ? (
+                    <CollapsiblePanel>
+                      <ul className="space-y-2 pb-3 ps-10 pe-3">
+                        {candidate.submodules.map((path) => (
+                          <li
+                            key={path}
+                            className="flex items-start gap-2 break-all font-mono text-xs text-muted-foreground"
+                          >
+                            <FileCode2Icon className="size-3.5 shrink-0" />
+                            {path}
+                          </li>
+                        ))}
+                      </ul>
+                    </CollapsiblePanel>
+                  ) : null}
+                </Collapsible>
               ))}
             </ul>
           )}

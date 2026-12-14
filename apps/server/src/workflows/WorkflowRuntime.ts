@@ -356,17 +356,19 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   let engineScope: Scope.Closeable | undefined;
   let running: ReadonlyArray<WorkflowDefinition> = [];
   let imported = false;
-  /** Each file and its local imports as last looked at, so one that did not change is not loaded again. */
-  const seen = new Map<string, string>();
-  /** The local files each file imported when it last loaded. */
-  const helpers = new Map<string, ReadonlyArray<string>>();
   const snapshot = (source: string, files: ReadonlyArray<string>) =>
     Effect.map(
       Effect.forEach(files, (file) =>
         fileSystem.readFileString(file).pipe(Effect.option, Effect.map(Option.getOrNull)),
       ),
-      (contents) => JSON.stringify([source, ...files.map((file, at) => [file, contents[at]])]),
+      (contents) => ({
+        fingerprint: JSON.stringify([source, ...files.map((file, at) => [file, contents[at]])]),
+        // Missing imports still trigger a reload when created, but aren't files to list yet.
+        files,
+        present: files.filter((_, at) => contents[at] !== null),
+      }),
     );
+  const seen = new Map<string, Effect.Success<ReturnType<typeof snapshot>>>();
   /** The last version of each file that loaded, which runs while a newer one does not. */
   const good = new Map<string, ReadonlyArray<WorkflowDefinition>>();
   /** Files that loaded or went away since, kept apart until the change as a whole is taken. */
@@ -536,10 +538,14 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const file = path.join(directory, name);
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
       if (Option.isNone(source)) continue;
-      if (seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []))) continue;
+      const previous = seen.get(name);
+      if (
+        previous &&
+        previous.fingerprint === (yield* snapshot(source.value, previous.files)).fingerprint
+      )
+        continue;
       changed = true;
       const loaded = yield* load(file, name);
-      helpers.set(name, loaded.helpers);
       seen.set(name, yield* snapshot(source.value, loaded.helpers));
       if (loaded.definitions === undefined) {
         broken.set(name, loaded.problem);
@@ -552,7 +558,6 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     }
     for (const name of [...seen.keys()].filter((known) => !present.includes(known))) {
       seen.delete(name);
-      helpers.delete(name);
       pending.set(name, null);
       broken.delete(name);
       changed = true;
@@ -847,6 +852,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       WorkflowDefinitions,
       WorkflowDefinitions.of({
         read: Effect.gen(function* () {
+          const root = yield* fileSystem
+            .realPath(directory)
+            .pipe(Effect.orElseSucceed(() => directory));
           const files = yield* Effect.forEach(
             yield* Effect.orElseSucceed(names, () => []),
             (name) =>
@@ -854,9 +862,21 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
                 Effect.orElseSucceed(() => ""),
                 Effect.map((source) => {
                   const problem = broken.get(name);
+                  const submodules = (seen.get(name)?.present ?? []).flatMap((file) => {
+                    const relative = path.relative(root, file);
+                    if (
+                      path.isAbsolute(relative) ||
+                      relative.startsWith(`..${path.sep}`) ||
+                      !relative.includes(path.sep)
+                    ) {
+                      return [];
+                    }
+                    return [relative.replaceAll(path.sep, "/")];
+                  });
                   return {
                     name,
                     source,
+                    ...(submodules.length === 0 ? {} : { submodules }),
                     // A change waiting on an engine that did not start is what the file defines.
                     workflows: (
                       (held.has(name) ? undefined : pending.get(name)) ??
