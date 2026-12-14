@@ -5360,6 +5360,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   subagent: subagent.task,
                 });
               }
+              const previousReply = subagent.assistantText;
               let changed = false;
               const seenIds = new Set<string>();
               for (const entry of entries) {
@@ -5393,6 +5394,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   subagent.transcriptOpenEntries.delete(itemId);
                 }
+              }
+              if (
+                subagent.wakeTranscript === "retry" &&
+                subagent.assistantText !== previousReply &&
+                subagent.assistantText.length > 0
+              ) {
+                subagent.task = {
+                  ...subagent.task,
+                  result: subagent.assistantText,
+                  updatedAt: yield* DateTime.now,
+                };
+                yield* emitProviderEvent({
+                  type: "subagent.updated",
+                  driver,
+                  subagent: subagent.task,
+                  sessionScoped: true,
+                });
+                subagent.wakeTranscript = undefined;
               }
               return changed;
             }),
@@ -6466,8 +6485,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               subagent.wakeTranscript === "pending" &&
               (parked.has(taskId) || ended.has(taskId))
             ) {
-              const changed = yield* drainSubagentTranscript(subagent, true);
-              subagent.wakeTranscript = changed ? undefined : "retry";
+              // Mark the retry before reading. If the turn ends during the read, its
+              // final drain waits on the same permit until the reply has been published.
+              subagent.wakeTranscript = "retry";
+              yield* drainSubagentTranscript(subagent, true);
             }
             if (canIdleOutlivingSubagent(context, taskId, subagent, allowIdle)) {
               if (atWork.has(taskId)) continue;
@@ -11345,8 +11366,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             for (const subagent of idleOutlivingSubagents.get(context.nativeThreadId)?.values() ??
               []) {
               if (subagent.wakeTranscript !== "retry") continue;
-              subagent.wakeTranscript = undefined;
               yield* drainSubagentTranscript(subagent, true);
+              subagent.wakeTranscript = undefined;
             }
             yield* terminalizeOpenForegroundTools(context);
           } else if (settledStatus === "interrupted" || settledStatus === "cancelled") {

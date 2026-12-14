@@ -2652,6 +2652,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           [parked?.childThreadId],
         );
 
+        assert.equal(agy.harness.subagents().at(-1)?.result, "Third.");
         yield* profile.writeJson(SESSION_ID, "swarm", "members.json", {
           members: { author: { conversation_id: "worker-1", role: "worker", killed: true } },
         });
