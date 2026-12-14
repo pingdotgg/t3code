@@ -527,7 +527,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             count: countSegments(rendered.segments, input.query),
           };
           documents.set(row.position, document);
-          yield* Effect.yieldNow;
+          if (!data.rendered || documents.size % 16 === 0 || rendered.sourceLength > 8192) {
+            yield* Effect.yieldNow;
+          }
           return document;
         });
         const finish = Effect.gen(function* () {
