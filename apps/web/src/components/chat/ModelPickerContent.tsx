@@ -469,9 +469,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     });
     return hasPickableFavorite ? "favorites" : props.activeInstanceId;
   };
-  const [selectedInstanceId, setSelectedInstanceId] = useState<
-    ProviderInstanceId | "favorites"
-  >(initialInstance);
+  const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(
+    initialInstance,
+  );
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
     gitCwd: props.open ? (props.workspaceCwd ?? null) : null,
@@ -485,9 +485,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         ? [props.activeInstanceId]
         : [],
     );
-  const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
-    initialLegacyInstances,
-  );
+  const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(initialLegacyInstances);
   const initialSubProviders = () =>
     new Set<string>(
       activeModel?.subProvider
@@ -497,7 +495,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   // The thread's backend opens expanded, so its models show without a click.
   const [expandedSubProviderKeys, setExpandedSubProviderKeys] = useState(initialSubProviders);
   const [wasOpen, setWasOpen] = useState(props.open);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a kept-mounted picker starts each open with the current thread's state
+  // A kept-mounted picker starts each open with the current thread's state.
   if (props.open !== wasOpen) {
     setWasOpen(props.open);
     if (props.open) {

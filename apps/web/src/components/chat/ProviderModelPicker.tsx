@@ -161,7 +161,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const docked = props.effortColumn !== undefined;
   const [hasOpenedDocked, setHasOpenedDocked] = useState(false);
   // A docked picker is expensive to mount, so later opens reuse its contents instead.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers the first docked open so the popup stays mounted afterwards
   if (docked && isMenuOpen && !hasOpenedDocked) setHasOpenedDocked(true);
   const keepMounted = docked && hasOpenedDocked;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the document is held only while the picker is open
