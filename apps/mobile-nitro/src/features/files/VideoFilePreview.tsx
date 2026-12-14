@@ -1,12 +1,15 @@
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useRoute } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -94,7 +97,7 @@ function VideoPoster(props: {
           }}
           style={{ background: MEDIA_SCRIM, cornerRadius: 4 }}
         >
-          <Text fontSize={12} color={ON_MEDIA} numberOfLines={1}>
+          <Text fontSize={12} color={ON_MEDIA} numberOfLines={1} iosRenderer="label">
             {props.name}
           </Text>
         </View>
@@ -191,6 +194,7 @@ function VideoActionBar(props: {
             fontWeight="medium"
             color={busy !== null ? disabledForeground : foreground}
             numberOfLines={1}
+            iosRenderer="label"
           >
             {busy === "save"
               ? m(msg("Saving…"))
@@ -227,6 +231,7 @@ function VideoActionBar(props: {
             fontWeight="medium"
             color={busy !== null ? disabledForeground : foreground}
             numberOfLines={1}
+            iosRenderer="label"
           >
             {busy === "share" ? m(msg("Opening share sheet…")) : m(msg("Save or share"))}
           </Text>
@@ -269,6 +274,18 @@ function MaybeMediaMenu(props: {
     <MediaMenu url={props.url} media={props.media}>
       {props.children}
     </MediaMenu>
+  );
+}
+
+export function VideoPreviewScreen() {
+  const { url, name, mimeType } = useRoute().params as DetailRoutes["VideoPreview"];
+  const { top } = useSafeArea("top");
+  const theme = useTheme();
+  return (
+    <View layout={{ flex: 1, paddingTop: top }} style={{ background: theme.screen }}>
+      <NavigationBar title={{ text: name }} />
+      <VideoFilePreview url={url} media={{ name, mimeType }} autoplay />
+    </View>
   );
 }
 

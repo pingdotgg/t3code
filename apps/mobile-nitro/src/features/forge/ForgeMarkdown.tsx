@@ -204,7 +204,7 @@ function ForgeMediaAttachment(props: {
   if (kind === null) {
     return (
       <Pressable onPress={() => openUrl(props.url)} layout={{ paddingTop: 2, paddingBottom: 2 }}>
-        <Text fontSize={14} color={theme.primary} numberOfLines={1}>
+        <Text fontSize={14} color={theme.primary} numberOfLines={1} iosRenderer="label">
           {name}
         </Text>
       </Pressable>
@@ -242,7 +242,9 @@ function collectGalleryItems(
     const source = forgeMediaSource(url, location);
     const title = label || mediaReferenceFileName({ kind: "url", url }) || "Image";
     indexByUrl.set(url, items.length);
-    items.push("resource" in source ? { title, resource: source.resource } : { title, url });
+    items.push(
+      "resource" in source ? { title, resource: source.resource } : { title, url: source.url },
+    );
   };
   const visit = (list: ReadonlyArray<PullRequestBodySegment>) => {
     for (const seg of list) {

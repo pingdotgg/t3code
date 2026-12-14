@@ -13,6 +13,7 @@ import { useState, type ReactElement } from "react";
 import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme";
 import { readThemeHalvesRaw } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
+import { textDirection } from "../../textDirection";
 import {
   getThemeDefinition,
   singleAppearanceOf,
@@ -340,6 +341,7 @@ function ThemeLibraryCard({
                   }
                   aria-pressed={isActive}
                   className="min-w-0 cursor-pointer truncate rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+                  dir={textDirection(variantNavigation?.collectionLabel ?? theme.label)}
                   type="button"
                   onClick={(event) => {
                     event.stopPropagation();
@@ -731,7 +733,7 @@ export function ThemeLibrary({
               // The accent ring marks the picked tile; focus is a neutral ring set inside it with a gap.
               "flex cursor-pointer flex-col items-stretch gap-1.5 rounded-xl border p-2 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-7 focus-visible:outline-foreground/60",
               isActive
-                ? "border-transparent bg-accent/30 ring-2 ring-inset ring-ring"
+                ? "border-transparent bg-accent/30 ring-2 ring-inset ring-ring forced-colors:bg-[Highlight]"
                 : "border-border/70 bg-card/60 hover:bg-accent/10",
             )}
             key={mode}

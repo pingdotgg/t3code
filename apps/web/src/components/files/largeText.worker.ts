@@ -1,6 +1,10 @@
 import { filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
 import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
+  createLegacyTextEncodingDetector,
+  type LegacyTextEncoding,
+} from "@t3tools/shared/filePreview";
+import {
   LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_ROWS,
   LARGE_TEXT_MAX_COLUMNS,
@@ -17,10 +21,11 @@ let size = 0;
 let delimiter: "," | ";" | "\t" | null = null;
 let complete = false;
 let columns = 1;
-// Row and field boundary bytes (\n, \r, \t, ",", ";", '"') never occur inside a GB18030
-// character (trail bytes are 0x30-0x39 or 0x40-0xFE), so each page decodes alone.
-let encoding: "utf-8" | "gb18030" = "utf-8";
-const utf8Pages = new Set<number>();
+// Row and field boundary bytes (\n, \r, \t, ",", ";", '"') never occur inside a GB18030 or
+// CP949 character (trail bytes are 0x30-0x39 or 0x40-0xFE), so each page decodes alone.
+let encoding: "utf-8" | LegacyTextEncoding = "utf-8";
+// Sent or asked for so far; they are sent again when more bytes change the encoding.
+const wantedPages = new Set<number>();
 const MAX_RECORD_BYTES = 1024 * 1024;
 function reply(value: TextPreviewResult) {
   self.postMessage(value, { transfer: [] });
@@ -67,6 +72,7 @@ async function page(index: number) {
   const start = index * PREVIEW_PAGE_ROWS;
   const end = Math.min(entries - 1, start + PREVIEW_PAGE_ROWS);
   if (start >= end) return;
+  wantedPages.add(index);
   const as = encoding;
   const text = await read(at(start), at(end), as);
   if (as !== encoding) return page(index);
@@ -83,7 +89,6 @@ async function page(index: number) {
         .split(/\r\n|\n|\r/)
         .map((line) => [line]);
   reply({ type: "page", index, rows });
-  if (encoding === "utf-8") utf8Pages.add(index);
 }
 async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   delimiter = input.delimiter;
@@ -117,16 +122,23 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   let rowColumns = 1;
   let first = false;
   const utf8 = new TextDecoder("utf-8", { fatal: true });
-  const checkUtf8 = async (value?: Uint8Array) => {
-    if (encoding !== "utf-8") return;
-    try {
-      utf8.decode(value, { stream: value !== undefined });
-      return;
-    } catch {
-      encoding = "gb18030";
+  let legacy: ReturnType<typeof createLegacyTextEncodingDetector> | undefined;
+  const checkEncoding = async (value?: Uint8Array) => {
+    if (legacy) {
+      if (value) legacy.push(value);
+    } else {
+      try {
+        utf8.decode(value, { stream: value !== undefined });
+        return;
+      } catch {
+        legacy = createLegacyTextEncodingDetector();
+        for (const chunk of chunks) legacy.push(new Uint8Array(await chunk.blob.arrayBuffer()));
+      }
     }
-    // Pages already sent during indexing were decoded as UTF-8.
-    for (const index of utf8Pages) await page(index);
+    const next = legacy.encoding();
+    if (next === encoding) return;
+    encoding = next;
+    for (const index of wantedPages) await page(index);
   };
   let bom = 0;
   try {
@@ -156,7 +168,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       if (done) break;
       if (size + value.length > limit) throw new PreviewError({ code: "document-too-large" });
       chunks.push({ start: size, blob: new Blob([value]) });
-      await checkUtf8(value);
+      await checkEncoding(value);
       for (let i = 0; i < value.length; i++) {
         const byte = value[i]!;
         const pos = size + i;
@@ -224,7 +236,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         first = true;
       }
     }
-    await checkUtf8();
+    await checkEncoding();
     if (total !== undefined && size !== total)
       throw new PreviewError({ code: "text-download-incomplete" });
     if (size > at(entries - 1)) {
