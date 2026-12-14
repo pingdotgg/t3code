@@ -738,6 +738,7 @@ function withRateLimitBackoff(
 }
 
 const FILTER_OPTIONS_LIMIT = 100;
+const compareFilterOptionKeys = new Intl.Collator(undefined, { sensitivity: "base" }).compare;
 
 /**
  * Exact matches first, then names that begin with the query, then the rest, so a short query
@@ -762,8 +763,8 @@ function rankFilterOptions<A>(
     }
   }
   const rank = (item: A) => {
-    const texts = input.textsOf(item).flatMap((text) => (text ? [text.toLowerCase()] : []));
     if (query.length === 0) return 0;
+    const texts = input.textsOf(item).flatMap((text) => (text ? [text.toLowerCase()] : []));
     if (texts.includes(query)) return 0;
     if (texts.some((text) => text.startsWith(query))) return 1;
     if (texts.some((text) => text.includes(query))) return 2;
@@ -777,9 +778,7 @@ function rankFilterOptions<A>(
     .toSorted(
       (left, right) =>
         left.score - right.score ||
-        (input.hostOrder === true
-          ? 0
-          : left.key.localeCompare(right.key, undefined, { sensitivity: "base" })),
+        (input.hostOrder === true ? 0 : compareFilterOptionKeys(left.key, right.key)),
     );
   return {
     items: ranked.slice(0, FILTER_OPTIONS_LIMIT).map(({ item }) => item),
