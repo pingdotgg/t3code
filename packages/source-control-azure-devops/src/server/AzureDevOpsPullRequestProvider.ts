@@ -90,7 +90,9 @@ function sharedReads<A, E>() {
         if (running !== undefined) {
           return restore(Effect.exit(Deferred.await(running))).pipe(
             Effect.flatMap((exit) =>
-              Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? run(key, read) : exit,
+              Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+                ? restore(run(key, read))
+                : exit,
             ),
           );
         }

@@ -239,6 +239,46 @@ describe("getChangeRequest", () => {
       expect(reads).toBe(2);
     }),
   );
+
+  it.effect("stops the read again when the request that joined it goes away too", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      let stopped = 0;
+      const never = yield* Deferred.make<void>();
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () =>
+              Effect.sync(() => {
+                reads += 1;
+              }).pipe(
+                Effect.andThen(Deferred.await(never)),
+                Effect.as(PULL_REQUEST),
+                Effect.onInterrupt(() =>
+                  Effect.sync(() => {
+                    stopped += 1;
+                  }),
+                ),
+              ),
+          }),
+        ),
+      );
+      const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
+
+      const abandoned = yield* Effect.forkChild(provider.getChangeRequestPreview!(input), {
+        startImmediately: true,
+      });
+      const joined = yield* Effect.forkChild(provider.getChangeRequestChecks!(input), {
+        startImmediately: true,
+      });
+      yield* Fiber.interrupt(abandoned);
+      expect(reads).toBe(2);
+      yield* Effect.forkChild(Fiber.interrupt(joined), { startImmediately: true });
+      yield* Effect.yieldNow;
+
+      expect(stopped).toBe(2);
+    }),
+  );
 });
 
 describe("policy checks", () => {
