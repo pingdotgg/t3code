@@ -404,7 +404,10 @@ const recentProjects = (props: NewThreadLinkProps) => {
     if (seen === undefined || thread.updatedAt > seen) latest.set(key, thread.updatedAt);
   }
   const at = (project: ProjectItem) => latest.get(`${project.environmentId}:${project.id}`) ?? "";
-  return props.projects.toSorted((a, b) => at(b).localeCompare(at(a)));
+  // apps/web's findPromptLinkProjects skips archived projects.
+  return props.projects
+    .filter((project) => project.archived !== true)
+    .toSorted((a, b) => at(b).localeCompare(at(a)));
 };
 
 const lastActiveEnvironment = (props: NewThreadLinkProps): EnvironmentId | null => {

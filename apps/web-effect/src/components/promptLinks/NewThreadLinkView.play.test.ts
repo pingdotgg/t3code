@@ -55,6 +55,25 @@ it.effect("a link to a repository this client lacks offers a clone", () =>
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/new?prompt=Hello&repo=acme/gadgets" }))),
 );
 
+it.effect("a prompt link skips an archived project of the repository, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("You don't have acme/widgets")).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTest({
+        server: {
+          shell: {
+            ...widgetsShell,
+            projects: widgetsShell.projects.map((project) => ({ ...project, archived: true })),
+          },
+        },
+        url: "/new?prompt=Hello&repo=acme/widgets",
+      }),
+    ),
+  ),
+);
+
 it.effect("an unreadable link says why it could not open", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
