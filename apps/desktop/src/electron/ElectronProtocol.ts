@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
+import { DESKTOP_COMMAND_NAME } from "@t3tools/shared/productName";
 
 import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { unavailableHtml } from "../window/DesktopFrontendPages.ts";
@@ -21,6 +22,19 @@ const DESKTOP_DEVELOPMENT_SCHEME = "t3code-dev";
 
 export function getDesktopScheme(isDevelopment: boolean): string {
   return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
+}
+
+/** The scheme the OS opens this app for; the window itself keeps loading from `t3code://app`. */
+export function getDesktopLinkScheme(isDevelopment: boolean): string {
+  return isDevelopment ? `${DESKTOP_COMMAND_NAME}-dev` : DESKTOP_COMMAND_NAME;
+}
+
+/** Rewrites a link the OS opened this app for into the window's scheme, which the link readers take. */
+export function fromDesktopLink(value: string, isDevelopment: boolean): string {
+  const prefix = `${getDesktopLinkScheme(isDevelopment)}:`;
+  return value.toLowerCase().startsWith(prefix)
+    ? `${getDesktopScheme(isDevelopment)}:${value.slice(prefix.length)}`
+    : value;
 }
 
 export function getDesktopOrigin(isDevelopment: boolean): string {

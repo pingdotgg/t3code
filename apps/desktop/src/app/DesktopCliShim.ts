@@ -1,3 +1,4 @@
+import { DESKTOP_COMMAND_NAME } from "@t3tools/shared/productName";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -164,7 +165,7 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
   environment.path.join(
     environment.baseDir,
     "bin",
-    environment.platform === "win32" ? "t3.cmd" : "t3",
+    environment.platform === "win32" ? `${DESKTOP_COMMAND_NAME}.cmd` : DESKTOP_COMMAND_NAME,
   );
 
 export const install = Effect.gen(function* () {
