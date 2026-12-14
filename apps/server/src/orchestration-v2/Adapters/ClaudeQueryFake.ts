@@ -214,7 +214,7 @@ export const ClaudeSdkFrames = {
       readonly subtype?: string;
       readonly isError?: boolean;
       readonly numTurns?: number;
-      readonly origin?: { readonly kind: "task-notification" };
+      readonly origin?: { readonly kind: "task-notification"; readonly runId?: string };
       readonly errors?: ReadonlyArray<string>;
       readonly apiErrorStatus?: number;
       readonly terminalReason?: SDKResultMessage["terminal_reason"] | null;
@@ -293,6 +293,7 @@ export const ClaudeSdkFrames = {
     readonly status?: "completed" | "failed" | "stopped";
     readonly summary?: string;
     readonly outputFile?: string;
+    readonly runId?: string;
     readonly ownedBySubagent?: boolean;
     readonly uuid?: string;
     readonly sessionId?: string;
@@ -305,6 +306,7 @@ export const ClaudeSdkFrames = {
       status: i.status ?? "completed",
       output_file: i.outputFile ?? `/tmp/${i.taskId}.output`,
       summary: i.summary ?? "Task completed",
+      run_id: i.runId,
       owned_by_subagent: i.ownedBySubagent,
       uuid: i.uuid ?? nextFrameUuid(),
       session_id: i.sessionId ?? DEFAULT_SESSION_ID,
