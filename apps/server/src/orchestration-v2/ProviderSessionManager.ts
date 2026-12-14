@@ -3397,10 +3397,10 @@ export const layerWithOptions = (
                     event.turnItem.viewedImagePath !== undefined &&
                     (yield* Ref.get(entry.eventSubscribers)).size > 0
                   ) {
-                    yield* viewedImageSnapshot.snapshot({
-                      threadId: event.turnItem.threadId,
-                      viewedImagePath: event.turnItem.viewedImagePath,
-                    });
+                    yield* viewedImageSnapshot.snapshot(
+                      event.turnItem.threadId,
+                      event.turnItem.viewedImagePath,
+                    );
                   }
                   if (
                     event.type === "provider_thread.updated" &&

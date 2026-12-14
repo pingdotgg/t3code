@@ -57,8 +57,6 @@ import {
   resolveAttachmentPathById,
   toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
-import { inferImageExtension, SAFE_IMAGE_FILE_EXTENSIONS } from "../imageMime.ts";
-import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -173,14 +171,6 @@ const AssetClaimsSchema = Schema.Union([
     mimeType: Schema.optionalKey(Schema.String),
     renderIntent: Schema.optionalKey(Schema.Literal("mcp-app")),
     mcpAppDocumentId: Schema.optionalKey(Schema.String),
-    expiresAt: Schema.Number,
-  }),
-  Schema.Struct({
-    version: Schema.Literal(1),
-    kind: Schema.Literal("viewed-image-snapshot"),
-    relativePath: Schema.String,
-    download: Schema.optionalKey(Schema.Boolean),
-    fileName: Schema.String,
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
@@ -474,60 +464,50 @@ const resolveGuardedCanonicalFile = Effect.fn("AssetAccess.resolveGuardedCanonic
 );
 
 const VIEWED_IMAGES_SUBDIR = "viewed-images";
-const VIEWED_IMAGE_SNAPSHOT_RELATIVE_PATH_REGEX = /^[a-z0-9_-]+\/[a-z0-9_-]+\.[a-z0-9]+$/;
 
 export function viewedImageThreadDir(attachmentsDir: string, threadId: string): string | null {
   const segment = toSafeThreadAttachmentSegment(threadId);
   return segment === null ? null : `${attachmentsDir}/${VIEWED_IMAGES_SUBDIR}/${segment}`;
 }
 
-export function viewedImageSnapshotLocation(input: {
+export function viewedImageSnapshotPath(input: {
   readonly attachmentsDir: string;
   readonly threadId: string;
   readonly requestedPath: string;
-  readonly extension: string;
   readonly platform: string;
   readonly path: Path.Path;
-}): { readonly relativePath: string; readonly fullPath: string } | null {
-  const segment = toSafeThreadAttachmentSegment(input.threadId);
-  if (segment === null || !SAFE_IMAGE_FILE_EXTENSIONS.has(input.extension)) return null;
+}): string | null {
+  const dir = viewedImageThreadDir(input.attachmentsDir, input.threadId);
   const resolved = input.path.resolve(input.requestedPath);
+  if (
+    dir === null ||
+    !hostPreviewMimeTypeFromExtension(input.path.extname(resolved))?.startsWith("image/")
+  ) {
+    return null;
+  }
   const key = input.platform === "win32" ? resolved.toLowerCase() : resolved;
   const fileId = createDeterministicAttachmentId(input.threadId, `viewed-image:${key}`);
-  if (fileId === null) return null;
-  const relativePath = `${segment}/${fileId}${input.extension}`;
-  return {
-    relativePath,
-    fullPath: input.path.join(input.attachmentsDir, VIEWED_IMAGES_SUBDIR, relativePath),
-  };
+  return fileId === null ? null : input.path.join(dir, fileId, input.path.basename(resolved));
 }
 
 export const resolveCanonicalMediaFilePath = Effect.fn("AssetAccess.resolveCanonicalMediaFilePath")(
-  function* <E = never, R = never>(input: {
-    readonly rawPath: string;
-    readonly resolveWorkspaceRoot: Effect.Effect<string | undefined, E, R>;
-  }) {
+  function* <E = never, R = never>(
+    rawPath: string,
+    resolveWorkspaceRoot: Effect.Effect<string | undefined, E, R>,
+  ) {
     const path = yield* Path.Path;
-    let requestedPath = yield* expandMediaFilePath(input.rawPath);
+    let requestedPath = yield* expandMediaFilePath(rawPath);
     const relative = !path.isAbsolute(requestedPath);
-    const network = isNetworkPath(requestedPath);
-    let normalizedRoot: string | undefined;
-    if (relative || network) {
-      const trimmedRoot = (yield* input.resolveWorkspaceRoot)?.trim();
-      if (trimmedRoot !== undefined && trimmedRoot.length > 0) {
-        normalizedRoot = path.resolve(yield* expandMediaFilePath(trimmedRoot));
-      }
+    let workspaceRoot: string | undefined;
+    if (relative || isNetworkPath(requestedPath)) {
+      const root = (yield* resolveWorkspaceRoot)?.trim();
+      if (root) workspaceRoot = path.resolve(yield* expandMediaFilePath(root));
     }
     if (relative) {
-      if (normalizedRoot === undefined) {
-        return null;
-      }
-      requestedPath = path.resolve(normalizedRoot, requestedPath);
+      if (!workspaceRoot) return null;
+      requestedPath = path.resolve(workspaceRoot, requestedPath);
     }
-    const canonicalFile = yield* resolveGuardedCanonicalFile({
-      requestedPath,
-      workspaceRoot: normalizedRoot,
-    });
+    const canonicalFile = yield* resolveGuardedCanonicalFile({ requestedPath, workspaceRoot });
     return canonicalFile === null ? null : { requestedPath, canonicalFile };
   },
 );
@@ -778,42 +758,26 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
             if (input.resource._tag !== "media-file" || !input.resource.threadId) {
               return yield* notFound;
             }
-            const mimeType = mediaMimeTypeFromExtension(path.extname(requestedPath));
-            if (mimeType === null || !mimeType.startsWith("image/")) return yield* notFound;
-            const extension = inferImageExtension({ mimeType, fileName: requestedPath });
             const config = yield* ServerConfig.ServerConfig;
-            const platform = yield* HostProcess.Platform;
-            const location = viewedImageSnapshotLocation({
+            const snapshotPath = viewedImageSnapshotPath({
               attachmentsDir: config.attachmentsDir,
               threadId: input.resource.threadId,
               requestedPath,
-              extension,
-              platform,
+              platform: yield* HostProcess.Platform,
               path,
             });
-            if (location === null) return yield* notFound;
-            const info = yield* ProjectFaviconResolver.optionOnNotFound(
-              fileSystem.stat(location.fullPath),
-            ).pipe(Effect.orElseSucceed(() => Option.none()));
-            if (Option.isNone(info) || info.value.type !== "File") return yield* notFound;
-            const dimensions = HEADER_IMAGE_EXTENSIONS.has(extension)
-              ? yield* readImageDimensionsFromHeader(location.fullPath)
-              : null;
-            const download = input.resource.disposition === "attachment";
-            const name = path.basename(requestedPath);
-            return {
-              claims: {
-                version: 1 as const,
-                kind: "viewed-image-snapshot" as const,
-                relativePath: location.relativePath,
-                ...(download ? { download: true } : {}),
-                fileName: name,
-                expiresAt,
-              },
-              fileName: name,
-              fileRevision: undefined,
-              imageDimensions: dimensions,
-            };
+            if (
+              snapshotPath === null ||
+              !(yield* fileSystem.exists(snapshotPath).pipe(Effect.orElseSucceed(() => false)))
+            ) {
+              return yield* notFound;
+            }
+            return yield* finalizeAbsoluteMediaFileAsset({
+              requestedPath: snapshotPath,
+              workspaceRoot: config.attachmentsDir,
+              resource: input.resource,
+              expiresAt,
+            }).pipe(Effect.mapError(() => notFound));
           }),
         }),
       );
@@ -1210,28 +1174,6 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       ...(Option.isSome(mcpAppDocumentProof)
         ? { mcpAppDocumentProof: mcpAppDocumentProof.value }
         : {}),
-    } satisfies ResolvedAsset;
-  }
-
-  if (claims.kind === "viewed-image-snapshot") {
-    if (!VIEWED_IMAGE_SNAPSHOT_RELATIVE_PATH_REGEX.test(claims.relativePath)) return null;
-    const config = yield* ServerConfig.ServerConfig;
-    const path = yield* Path.Path;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const snapshotPath = path.join(
-      config.attachmentsDir,
-      VIEWED_IMAGES_SUBDIR,
-      claims.relativePath,
-    );
-    const info = yield* ProjectFaviconResolver.optionOnNotFound(fileSystem.stat(snapshotPath)).pipe(
-      Effect.orElseSucceed(() => Option.none()),
-    );
-    if (Option.isNone(info) || info.value.type !== "File") return null;
-    return {
-      kind: "file",
-      path: snapshotPath,
-      ...(claims.download ? { download: true } : {}),
-      fileName: claims.fileName,
     } satisfies ResolvedAsset;
   }
 
