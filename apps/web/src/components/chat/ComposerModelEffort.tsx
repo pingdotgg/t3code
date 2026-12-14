@@ -263,7 +263,7 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
   const rows = Array.from(
     event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-effort-row]:not(:disabled)"),
   );
-  const index = rows.findIndex((row) => row === document.activeElement);
+  const index = rows.findIndex((row) => row === event.currentTarget.ownerDocument.activeElement);
   const nextLevel = (key: string) =>
     [...rows.slice(index + 1), ...rows.slice(0, index + 1)].find((row) =>
       row.dataset.effortLevel?.toLowerCase().startsWith(key.toLowerCase()),

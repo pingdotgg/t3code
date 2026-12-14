@@ -1,12 +1,14 @@
 import type { RuntimeMode } from "@t3tools/contracts";
 import { type ReactNode, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { ComposerHandleContext, type ComposerHandleRef } from "../../composerHandleContext";
 import { ComposerContextPermissions } from "../ComposerContextPermissions";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
+import { PortalContainerProvider } from "../ui/portal-container";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   focusRequestedPermission,
@@ -217,4 +219,44 @@ it("opens permissions directly from the context strip and applies a supported mo
     .toHaveAttribute("aria-checked", "true");
   await userEvent.keyboard("{Escape}");
   await expect.element(trigger).toHaveFocus();
+});
+
+it("focuses the checked permission and navigates with Left and Right arrows in a popped-out panel", async () => {
+  const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  await using _screen = await render(
+    createPortal(
+      <PortalContainerProvider value={popoutWindow.document.body}>
+        <OverflowMenu />
+      </PortalContainerProvider>,
+      popoutWindow.document.body,
+    ),
+    { router: false },
+  );
+
+  const trigger = popoutWindow.document.querySelector<HTMLButtonElement>("button");
+  if (trigger === null) throw new Error("expected pop-out menu trigger");
+  markOpenToPermissions(trigger);
+  await act(async () => {
+    trigger.click();
+  });
+
+  await vi.waitFor(() => {
+    expect(popoutWindow.document.activeElement?.getAttribute("aria-label")).toBe("Full access");
+  });
+
+  const press = (key: string) =>
+    act(async () => {
+      const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
+      popoutWindow.document.activeElement?.dispatchEvent(
+        new PopoutKeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
+
+  await press("ArrowLeft");
+  expect(popoutWindow.document.activeElement?.getAttribute("aria-label")).toBe("Auto");
+
+  await press("ArrowRight");
+  expect(popoutWindow.document.activeElement?.getAttribute("aria-label")).toBe("Full access");
 });
