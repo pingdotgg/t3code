@@ -582,6 +582,9 @@ const LOCAL_MODEL_CATALOG_ENV = "CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON";
  * instance, so every request that creates an agent here reports its API key: the shortcut turns
  * off for good once a second key shows up, and a catalog the user set themselves is never touched.
  */
+const localCwd = (options: AgentOptions): string | undefined =>
+  typeof options.local?.cwd === "string" ? options.local.cwd : options.local?.cwd?.[0];
+
 export function makeLocalModelCatalogEnvSync() {
   let managed = false;
   let catalogApiKey: string | undefined;
@@ -725,10 +728,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
       });
 
       // Cursor uses cwd for both execution and store lookup; a moved thread keeps its original store.
-      const cwd =
-        typeof input.options.local?.cwd === "string"
-          ? input.options.local.cwd
-          : input.options.local?.cwd?.[0];
+      const cwd = localCwd(input.options);
       const storeCwd = input.storeCwd;
       const storeWorkspace =
         input.operation === "resume" && storeCwd !== undefined ? storeCwd : cwd;
@@ -1208,10 +1208,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
       );
       yield* Effect.tryPromise({
         try: async () => {
-          const cwd =
-            typeof input.options.local?.cwd === "string"
-              ? input.options.local.cwd
-              : input.options.local?.cwd?.[0];
+          const cwd = localCwd(input.options);
           const platform = await sdk
             .load()
             .createAgentPlatform(cwd === undefined ? {} : { workspaceRef: cwd });
