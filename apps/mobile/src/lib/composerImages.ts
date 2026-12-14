@@ -25,6 +25,7 @@ import {
   isDocumentPickerCacheFile,
 } from "./composerAttachmentFiles";
 import { imageMimeType, imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import {
   fitComposerImage,
@@ -122,7 +123,8 @@ export function composerStripAttachments(
     if (
       attachment.type === "image" ||
       imageMimeType(attachment) !== null ||
-      videoMimeType(attachment) !== null
+      videoMimeType(attachment) !== null ||
+      voiceMessageDuration(attachment) !== null
     ) {
       return true;
     }

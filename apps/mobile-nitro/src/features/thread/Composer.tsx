@@ -50,6 +50,7 @@ import {
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
@@ -1143,6 +1144,10 @@ export function Composer(props: {
       : null;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
   const expanded = textSize.expanded && (draft !== "" || offeredPromptSuggestion !== null);
+  const showAttachmentStrip =
+    keptAttachments.length > 0 ||
+    (expanded && attachments.length > 0) ||
+    attachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const editorHeight = Math.min(
     MAX_INPUT_HEIGHT,
     Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
@@ -1488,8 +1493,7 @@ export function Composer(props: {
         </Text>
       )}
       <ComposerSurface radius={pillRadius}>
-        {/* One-line drafts carry their attachments in the bar, like apps/mobile. */}
-        {(expanded && attachments.length > 0) || keptAttachments.length > 0 ? (
+        {showAttachmentStrip ? (
           <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 2 }}>
             <AttachmentStrip
               environmentId={environmentId}
@@ -1633,7 +1637,7 @@ export function Composer(props: {
             </View>
             {expanded ? null : (
               <>
-                {attachments.length > 0 && keptAttachments.length === 0 ? (
+                {attachments.length > 0 && !showAttachmentStrip ? (
                   <CompactAttachments
                     attachments={attachments}
                     environmentId={environmentId}

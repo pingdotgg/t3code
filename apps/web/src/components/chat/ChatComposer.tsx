@@ -1,4 +1,6 @@
 import { copySnapshot } from "./copySnapshot";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { recordingFile } from "../files/voiceWaveform";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -841,6 +843,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const queuedEditOwnsComposer =
     questionAttachmentTarget === null && pendingUserInputs.length === 0;
   const activeEditingQueuedAttachments = queuedEditOwnsComposer ? editingQueuedAttachments : null;
+  const queuedTiles = activeEditingQueuedAttachments?.filter(
+    ({ attachment, contextIds }) =>
+      !contextIds?.length ||
+      !isQueuedFileAttachment(attachment) ||
+      voiceMessageDuration(attachment) === null,
+  );
   const activeRemovedEditingQueuedAttachments = queuedEditOwnsComposer
     ? removedEditingQueuedAttachments
     : undefined;
@@ -2263,12 +2271,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
     attachAudio: async (wav) => {
-      const names = new Set(composerFilesRef.current.map((file) => file.name));
-      for (const { attachment } of activeEditingQueuedAttachments ?? []) names.add(attachment.name);
-      let name = "Voice.wav";
-      for (let n = 2; names.has(name); n++) name = `Voice ${n}.wav`;
-      const file = new File([wav], name, { type: "audio/wav" });
-      const { staged } = await stageComposerAttachments([file]);
+      const { staged } = await stageComposerAttachments([recordingFile(wav)]);
       if (!staged) throw new Error(gt`Could not finish voice recording.`);
     },
     environmentId,
@@ -4759,14 +4762,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 />
               </DeferredComposerCommandMenuLayer>
 
-              {!isComposerCollapsedMobile &&
-                activeEditingQueuedAttachments !== null &&
-                activeEditingQueuedAttachments.length > 0 && (
-                  <ComposerQueuedAttachmentRow
-                    attachments={activeEditingQueuedAttachments}
-                    onRemove={onRemoveEditingQueuedAttachment}
-                  />
-                )}
+              {!isComposerCollapsedMobile && queuedTiles && queuedTiles.length > 0 && (
+                <ComposerQueuedAttachmentRow
+                  attachments={queuedTiles}
+                  onRemove={onRemoveEditingQueuedAttachment}
+                />
+              )}
 
               {composerAttachmentMediaRow}
 

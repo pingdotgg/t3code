@@ -18,7 +18,7 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
-import { encodeSpeechWav } from "@t3tools/shared/speech";
+import { encodeSpeechWav, voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   AuthOrchestrationOperateScope,
   type ChatFileAttachment,
@@ -519,7 +519,7 @@ export async function addVoiceRecording(input: {
   if (wav.byteLength > limit) {
     throw new VoiceTranscriptionError({
       code: "transcription-failed",
-      message: fileAttachmentTooLargeMessage(name, limit, mNow),
+      message: fileAttachmentTooLargeMessage(mNow(msg("Audio")), limit, mNow),
     });
   }
   const id = randomUUID();
@@ -667,7 +667,9 @@ export function previewDraftAttachments(
   picker ??= new T3UIKit();
   picker.previewCacheFiles(
     attachments.map((attachment) => attachment.path),
-    attachments.map((attachment) => attachment.name),
+    attachments.map((attachment) =>
+      voiceMessageDuration(attachment) === null ? attachment.name : mNow(msg("Audio")),
+    ),
     Math.max(
       0,
       attachments.findIndex((attachment) => attachment.id === id),

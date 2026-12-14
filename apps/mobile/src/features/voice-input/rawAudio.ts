@@ -40,7 +40,7 @@ export async function attachVoiceRecording(input: {
     if (contents.byteLength > maxBytes) {
       throw new VoiceTranscriptionError({
         code: "unavailable",
-        message: fileAttachmentTooLargeMessage(name, maxBytes, m),
+        message: fileAttachmentTooLargeMessage(m(msg("Audio")), maxBytes, m),
       });
     }
     const attachment = await createGeneratedComposerAttachment({
@@ -54,7 +54,6 @@ export async function attachVoiceRecording(input: {
       return;
     }
     const rejected = appendComposerDraftAttachments(input.draftKey, [attachment], {
-      appendReference: true,
       maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount,
     });
     if (rejected) {
