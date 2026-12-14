@@ -515,7 +515,10 @@ export function PullRequestActorLabel({
   const label = (
     <span className={cn("flex min-w-0 items-baseline", variant === "label" && "gap-1.5")}>
       <PullRequestActorAvatar actor={actor} className="self-center" />
-      <span className={variant === "label" ? "truncate font-medium text-foreground" : "sr-only"}>
+      <span
+        data-privacy={variant === "label" ? "title" : undefined}
+        className={variant === "label" ? "truncate font-medium text-foreground" : "sr-only"}
+      >
         {login}
       </span>
     </span>
@@ -547,7 +550,9 @@ export function PullRequestActorLabel({
       }
       label={
         <>
-          {actor?.name && actor.name !== login ? `${actor.name} (@${login})` : login}
+          <span data-privacy="title">
+            {actor?.name && actor.name !== login ? `${actor.name} (@${login})` : login}
+          </span>
           {profileUrl ? ` · ${t("Open profile")}` : ""}
         </>
       }

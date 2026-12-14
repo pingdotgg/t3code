@@ -256,6 +256,12 @@ const RunContextSelector = memo(function RunContextSelector({
       : effectiveEnvMode === "worktree"
         ? resolveEnvModeLabel("worktree", m)
         : resolveCurrentWorkspaceLabel(activeWorktreePath, m);
+  const workspaceLabelSensitive = !forceNewWorktree && envModeLocked && activeWorktreePath !== null;
+  const renderedWorkspaceLabel = workspaceLabelSensitive ? (
+    <span data-privacy="project">{workspaceLabel}</span>
+  ) : (
+    workspaceLabel
+  );
   const isPanel = displayMode === "panel";
   const workspaceModesLocked = envModeLocked || !offersWorkspaceModes;
   const isLocked = envLocked || (workspaceModesLocked && (!isPanel || !showEnvironmentPicker));
@@ -278,10 +284,10 @@ const RunContextSelector = memo(function RunContextSelector({
           ) : workspacePath ? (
             <span data-privacy="project">{workspacePath}</span>
           ) : (
-            workspaceLabel
+            renderedWorkspaceLabel
           )
         ) : (
-          workspaceLabel
+          renderedWorkspaceLabel
         )
       }
     >
@@ -329,7 +335,7 @@ const RunContextSelector = memo(function RunContextSelector({
               t("Run on")
             )
           ) : (
-            workspaceLabel
+            renderedWorkspaceLabel
           ))}
       </ComposerContextLabel>
       {/* Trailing in the panel, so every row label starts on the same edge. */}
