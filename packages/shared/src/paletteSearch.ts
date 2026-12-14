@@ -157,6 +157,14 @@ function skipAccents(characters: ArrayLike<string>, from: number): number {
 
 function foldSearchField(source: string): SearchField {
   const wordStarts = new Uint8Array(source.length);
+  // ASCII without contractions splits into acronyms, camelCase words and digit runs.
+  if (!/['\u0080-\uffff]/.test(source)) {
+    const words = /[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+/g;
+    for (let match = words.exec(source); match; match = words.exec(source)) {
+      wordStarts[match.index] = 1;
+    }
+    return { text: source.toLowerCase(), wordStarts, accented: false };
+  }
   const characters = Array.from(source);
   // A decomposed accent takes its letter's place, so "Cafe\u0301Tools" splits as "CaféTools" does.
   let beforePrevious = "";
