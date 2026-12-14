@@ -179,6 +179,8 @@ export const ExternalBrowserWsHelloMessage = Schema.Struct({
   clientId: PreviewAutomationClientId,
   label: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
   browserName: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  /** The user chose `browserName`, so the environment keeps it rather than naming the app itself. */
+  named: Schema.optional(Schema.Boolean),
   os: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
   loopbackShared: Schema.optional(Schema.Boolean),
   supportedOperations: Schema.Array(PreviewAutomationOperation),

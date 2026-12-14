@@ -95,6 +95,8 @@ type Agents = typeof Agents.Type;
 
 export interface State extends Agents {
   readonly environments: ReadonlyArray<PairedEnvironment>;
+  /** The name the user gave this browser, which agents know it by. */
+  readonly browserName: string | null;
   readonly connections: Readonly<Record<string, PopupConnection>>;
 }
 
@@ -102,6 +104,7 @@ const NO_AGENTS: Agents = { tabs: [], approvals: [], allowances: [] };
 const PAIRED_KEY = "state";
 const AGENTS_KEY = "agents";
 const CLIENT_ID_KEY = "client-id";
+const BROWSER_NAME_KEY = "browser-name";
 
 export const toPopupSnapshot = (
   state: State,
@@ -109,6 +112,7 @@ export const toPopupSnapshot = (
   /** Whether the tab the user is looking at can be handed to this environment's agents. */
   canHandOver: (environment: PairedEnvironment) => boolean = () => false,
 ): PopupSnapshot => ({
+  browserName: state.browserName,
   environments: state.environments.map((environment) => ({
     environmentId: environment.environmentId,
     label: environment.label,
@@ -198,7 +202,28 @@ export const layer = Layer.effect(
       yield* store.set(CLIENT_ID_KEY, clientId).pipe(Effect.ignore);
     }
 
-    const ref = yield* SubscriptionRef.make<State>({ ...restored, environments, connections: {} });
+    const browserName = yield* store
+      .get(BROWSER_NAME_KEY)
+      .pipe(Effect.orElseSucceed(() => undefined));
+
+    const ref = yield* SubscriptionRef.make<State>({
+      ...restored,
+      environments,
+      browserName: browserName ?? null,
+      connections: {},
+    });
+
+    yield* SubscriptionRef.changes(ref).pipe(
+      Stream.map((current) => current.browserName),
+      Stream.changes,
+      Stream.drop(1),
+      Stream.runForEach((next) =>
+        (next === null ? store.remove(BROWSER_NAME_KEY) : store.set(BROWSER_NAME_KEY, next)).pipe(
+          Effect.catch((cause) => Effect.logWarning("browser name could not be saved", { cause })),
+        ),
+      ),
+      Effect.forkScoped,
+    );
 
     yield* SubscriptionRef.changes(ref).pipe(
       Stream.map((current) => current.environments),

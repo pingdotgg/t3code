@@ -173,6 +173,7 @@ const layerPopup = PopupRpcs.toLayer(
                 entries: ReadonlyArray<T>,
               ) => entries.filter((entry) => entry.environmentId !== environmentId);
               return {
+                browserName: current.browserName,
                 environments: kept(current.environments),
                 tabs: kept(current.tabs),
                 approvals: kept(current.approvals),
@@ -182,6 +183,22 @@ const layerPopup = PopupRpcs.toLayer(
             }),
           ),
         ),
+      // Each environment hears the new name in the hello of a fresh socket.
+      SetBrowserName: ({ name }) =>
+        state
+          .modify((current) => {
+            const browserName = name.trim() === "" ? null : name.trim();
+            return [current.environments, { ...current, browserName }] as const;
+          })
+          .pipe(
+            Effect.flatMap((environments) =>
+              Effect.forEach(
+                environments.filter((paired) => paired.enabled && !paired.revoked),
+                (paired) => connections.connect(paired.environmentId),
+                { discard: true },
+              ),
+            ),
+          ),
       DecideOrigin: ({ approvalId, decision }) => automation.decide(approvalId, decision),
       FocusAgentTab: ({ tabId }) => automation.focusTab(tabId),
       CloseAgentTab: ({ tabId }) => automation.closeTab(tabId),

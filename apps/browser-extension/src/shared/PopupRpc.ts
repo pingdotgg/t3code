@@ -54,6 +54,8 @@ export type PopupEnvironment = typeof PopupEnvironment.Type;
 
 /** Everything the popup draws. The service worker owns it and sends each change. */
 export const PopupSnapshot = Schema.Struct({
+  /** The name the user gave this browser; without one, T3 Code names it. */
+  browserName: Schema.NullOr(Schema.String),
   environments: Schema.Array(PopupEnvironment),
 });
 export type PopupSnapshot = typeof PopupSnapshot.Type;
@@ -86,6 +88,10 @@ export const PopupRpcs = RpcGroup.make(
     payload: Schema.Struct({ ...environmentTarget, origin: Schema.String }),
   }),
   Rpc.make("RemoveEnvironment", { payload: Schema.Struct(environmentTarget) }),
+  /** Names this browser to every environment; an empty name lets T3 Code name it. */
+  Rpc.make("SetBrowserName", {
+    payload: Schema.Struct({ name: Schema.String.check(Schema.isMaxLength(64)) }),
+  }),
   Rpc.make("DecideOrigin", {
     payload: Schema.Struct({
       approvalId: TrimmedNonEmptyString,

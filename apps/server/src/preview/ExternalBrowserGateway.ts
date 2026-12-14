@@ -15,6 +15,8 @@ import {
   type ExternalBrowserThreadBinding,
   type ThreadId,
 } from "@t3tools/contracts";
+import { DEV_PROXY_PEER_PORT_HEADER } from "@t3tools/shared/devProxy";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -36,8 +38,10 @@ import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { forkParked } from "../serverActivation.ts";
+import { appOwningLoopbackPeer } from "./localBrowserApp.ts";
 
 // A snapshot result may carry a screenshot; nothing else a browser sends comes close.
 const MAX_INBOUND_FRAME_BYTES = 6 * 1024 * 1024;
@@ -145,6 +149,8 @@ export class ExternalBrowserGateway extends Context.Service<
       readonly socket: Socket.Socket;
       readonly destroyTransport: () => void;
       readonly writableLength: () => number;
+      /** The app on this machine that opened the socket, when the browser runs here. */
+      readonly localAppName?: Effect.Effect<string | undefined>;
     }) => Effect.Effect<void>;
   }
 >()("t3/preview/ExternalBrowserGateway") {}
@@ -211,7 +217,7 @@ const make = Effect.gen(function* () {
   const serveSocket: ExternalBrowserGateway["Service"]["serveSocket"] = Effect.fn(
     "ExternalBrowserGateway.serveSocket",
   )(
-    function* ({ sessionId, socket, destroyTransport, writableLength }) {
+    function* ({ sessionId, socket, destroyTransport, writableLength, localAppName }) {
       const scope = yield* Effect.scope;
       const reader = yield* socket.reader;
       const writer = yield* socket.writer;
@@ -261,9 +267,13 @@ const make = Effect.gen(function* () {
           Digest.sha256,
           new TextEncoder().encode(`${sessionId}\n${hello.clientId}`),
         )).slice(0, 16)}`;
+        // Agents find a browser by its name. The app's own name beats the extension's guess, which
+        // cannot tell Chrome from a fork that presents itself as Chrome; a name the user chose beats both.
+        const appName =
+          hello.named === true || localAppName === undefined ? undefined : yield* localAppName;
         const external = {
-          label: hello.label,
-          browserName: hello.browserName,
+          label: appName === undefined ? hello.label : `${appName} on ${hello.os}`,
+          browserName: appName ?? hello.browserName,
           os: hello.os,
           loopbackShared: hello.loopbackShared === true,
         };
@@ -445,6 +455,34 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(ExternalBrowserGateway, make);
 
+/**
+ * The browser's port on this machine, for a browser that dialed a loopback address directly or
+ * through the dev proxy. Anything forwarded from elsewhere (Tailscale Serve, a tunnel) has none.
+ */
+const loopbackPeerPort = (
+  request: HttpServerRequest.HttpServerRequest,
+  transport: {
+    readonly remoteAddress?: string | undefined;
+    readonly remotePort?: number | undefined;
+  },
+): Option.Option<number> => {
+  const dialedLoopback = Option.exists(requestUrl(request), (url) =>
+    isLocalLoopbackHost(url.hostname),
+  );
+  if (
+    !dialedLoopback ||
+    transport.remoteAddress === undefined ||
+    !isLocalLoopbackHost(transport.remoteAddress.replace(/^::ffff:/i, "")) ||
+    request.headers["x-forwarded-for"] !== undefined ||
+    request.headers.forwarded !== undefined
+  ) {
+    return Option.none();
+  }
+  const proxied = Number(request.headers[DEV_PROXY_PEER_PORT_HEADER]);
+  const port = Number.isInteger(proxied) && proxied > 0 ? proxied : transport.remotePort;
+  return port === undefined ? Option.none() : Option.some(port);
+};
+
 export const routeLayer = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const gateway = yield* ExternalBrowserGateway;
@@ -473,6 +511,15 @@ export const routeLayer = HttpRouter.use((router) =>
         // Without deflate every pending write sits in the socket buffer serveSocket bounds.
         delete incoming.headers["sec-websocket-extensions"];
         const transport = incoming.socket;
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const localAppName = loopbackPeerPort(request, transport).pipe(
+          Option.map((port) =>
+            appOwningLoopbackPeer(port).pipe(
+              Effect.provideService(ProcessRunner.ProcessRunner, runner),
+            ),
+          ),
+          Option.getOrUndefined,
+        );
         const socket = yield* request.upgrade;
         // A session that can no longer be read closes the socket as a revoked one does.
         const revoked = sessions.awaitInvalidation(session.sessionId).pipe(
@@ -493,6 +540,7 @@ export const routeLayer = HttpRouter.use((router) =>
                 socket,
                 destroyTransport: () => transport.destroy(),
                 writableLength: () => transport.writableLength,
+                ...(localAppName === undefined ? {} : { localAppName }),
               }),
               revoked,
             ).pipe(Effect.ensuring(Effect.sync(() => transport.destroy()))),

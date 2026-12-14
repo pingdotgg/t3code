@@ -34,6 +34,8 @@ export const PopupMessage = UiSchema.TaggedEnum({
   ToggledLocalNetwork: { environmentId: EnvironmentId, allowed: Schema.Boolean },
   PressedForgetOrigin: { environmentId: EnvironmentId, origin: Schema.String },
   PressedRemove: { environmentId: EnvironmentId },
+  UpdatedBrowserName: { value: Schema.String },
+  SubmittedBrowserName: {},
   PressedDecision: { approvalId: TrimmedNonEmptyString, decision: ExternalBrowserOriginDecision },
   PressedFocusTab: { tabId: PreviewTabId },
   PressedCloseTab: { tabId: PreviewTabId },
@@ -47,6 +49,8 @@ const Msg = PopupMessage;
 
 const PopupModel = Schema.Struct({
   link: Schema.String,
+  /** The name being typed; null shows the saved one. */
+  browserName: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
 });
 
@@ -158,6 +162,18 @@ export class RemoveEnvironment extends Command.Service<RemoveEnvironment>()(
     Effect.map(
       Effect.service(PopupClient),
       (worker) => (args) => quietly(worker.RemoveEnvironment(args)),
+    ),
+  );
+}
+
+export class SetBrowserName extends Command.Service<SetBrowserName>()("t3/Popup/SetBrowserName", {
+  args: { name: Schema.String },
+  success: Reply,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.service(PopupClient),
+      (worker) => (args) => quietly(worker.SetBrowserName(args)),
     ),
   );
 }
@@ -438,6 +454,31 @@ const pairForm = (h: Html.H<PopupMessage>, link: string, pairingNow: boolean) =>
       ),
     );
 
+const browserNameForm = (h: Html.H<PopupMessage>, name: string) =>
+  h.details.class("pair", "allowed").children(
+    h.summary.children("Name this browser"),
+    h.form
+      .class("pair-form")
+      .on("submit", Msg.SubmittedBrowserName(), { preventDefault: true })
+      .children(
+        h.span
+          .class("or")
+          .children("Agents find this browser by its name. Leave it empty for T3 Code to name it."),
+        h.div.class("pair-row").children(
+          TextInput(h, {
+            value: name,
+            onUpdate: (value) => Msg.UpdatedBrowserName({ value }),
+          })
+            .attr("aria-label", "Browser name")
+            .attr("placeholder", "Named by T3 Code")
+            .attr("maxlength", "64")
+            .attr("autocomplete", "off")
+            .attr("spellcheck", "false"),
+          Button(h, { type: "submit" }).children("Save"),
+        ),
+      ),
+  );
+
 export const Popup = Html.component({
   name: "Popup",
   model: PopupModel,
@@ -446,7 +487,7 @@ export const Popup = Html.component({
   queries: { snapshot: { query: LiveSnapshot, args: () => ({}) } },
 })
   .make({
-    init: () => ({ link: "", error: null }),
+    init: () => ({ link: "", browserName: null, error: null }),
     update: {
       UpdatedLink: ($, { value }) => $.evolve({ link: value, error: null }),
       SubmittedLink: ($) => {
@@ -460,6 +501,13 @@ export const Popup = Html.component({
       ToggledLocalNetwork: ($, args) => $.run(SetLocalNetwork.make(args)),
       PressedForgetOrigin: ($, args) => $.run(ForgetAllowedOrigin.make(args)),
       PressedRemove: ($, args) => $.run(RemoveEnvironment.make(args)),
+      UpdatedBrowserName: ($, { value }) => $.evolve({ browserName: value }),
+      SubmittedBrowserName: ($) =>
+        $.model.browserName === null
+          ? $
+          : $.evolve({ browserName: null }).run(
+              SetBrowserName.make({ name: $.model.browserName.trim() }),
+            ),
       PressedDecision: ($, args) => $.run(DecideOrigin.make(args)),
       PressedFocusTab: ($, args) => $.run(FocusAgentTab.make(args)),
       PressedCloseTab: ($, args) => $.run(CloseAgentTab.make(args)),
@@ -492,6 +540,9 @@ export const Popup = Html.component({
               .attr("aria-label", "Sites waiting for your answer")
               .children(requests),
         environments.map((environment) => environmentView(h, environment)),
+        environments.length === 0
+          ? null
+          : browserNameForm(h, model.browserName ?? snapshot?.browserName ?? ""),
         snapshot === null
           ? null
           : environments.length === 0
@@ -529,6 +580,7 @@ export const Popup = Html.component({
     Component.provide(SetLocalNetwork.layer),
     Component.provide(ForgetAllowedOrigin.layer),
     Component.provide(RemoveEnvironment.layer),
+    Component.provide(SetBrowserName.layer),
     Component.provide(DecideOrigin.layer),
     Component.provide(FocusAgentTab.layer),
     Component.provide(CloseAgentTab.layer),

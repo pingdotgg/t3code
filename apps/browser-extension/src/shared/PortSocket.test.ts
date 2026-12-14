@@ -42,7 +42,7 @@ it.effect("the popup's first request reaches a worker that has just accepted its
         Layer.provide(RpcSerialization.layerJson),
         Layer.provide(
           PopupRpcs.toLayer({
-            Snapshot: () => Stream.make({ environments: [] }),
+            Snapshot: () => Stream.make({ browserName: null, environments: [] }),
             PairFromLink: ({ link }) => Effect.sync(() => void paired.push(link)),
             PairFromActiveTab: () => Effect.void,
             SetEnvironmentEnabled: () => Effect.void,
@@ -54,6 +54,7 @@ it.effect("the popup's first request reaches a worker that has just accepted its
             CloseAgentTab: () => Effect.void,
             TakeBackAgentTab: () => Effect.void,
             HandOverActiveTab: () => Effect.void,
+            SetBrowserName: () => Effect.void,
           }),
         ),
       ),
@@ -72,7 +73,7 @@ it.effect("the popup's first request reaches a worker that has just accepted its
     const popup = yield* RpcClient.make(PopupRpcs).pipe(Effect.provideContext(protocol));
 
     const snapshot = yield* popup.Snapshot({}).pipe(Stream.runHead);
-    assert.deepStrictEqual(Option.getOrThrow(snapshot), { environments: [] });
+    assert.deepStrictEqual(Option.getOrThrow(snapshot), { browserName: null, environments: [] });
     yield* popup.PairFromLink({ link: "http://127.0.0.1:3773/pair#token=secret" });
     assert.deepStrictEqual(paired, ["http://127.0.0.1:3773/pair#token=secret"]);
   }),

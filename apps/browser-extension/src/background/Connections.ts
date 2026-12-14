@@ -212,13 +212,15 @@ export const layer = Layer.effect(
       const send = (message: ExternalBrowserWsClientMessage) =>
         writer.write(encodeMessage(message));
       let welcomed = false;
+      const chosenName = (yield* state.get).browserName;
 
       yield* send({
         type: "hello",
         protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
         clientId: state.clientId,
-        label: browser.label,
-        browserName: browser.browserName,
+        ...(chosenName === null
+          ? { label: browser.label, browserName: browser.browserName }
+          : { label: `${chosenName} on ${browser.os}`, browserName: chosenName, named: true }),
         os: browser.os,
         // "This machine's localhost is the environment's" takes both: the environment was
         // paired at a loopback address, and the user lets its agents reach this machine.

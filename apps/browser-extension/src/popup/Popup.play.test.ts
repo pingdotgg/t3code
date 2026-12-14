@@ -58,6 +58,7 @@ const makeWorker = (
       SetLocalNetwork: command("SetLocalNetwork"),
       ForgetAllowedOrigin: command("ForgetAllowedOrigin"),
       RemoveEnvironment: command("RemoveEnvironment"),
+      SetBrowserName: command("SetBrowserName"),
       DecideOrigin: command("DecideOrigin"),
       FocusAgentTab: command("FocusAgentTab"),
       CloseAgentTab: command("CloseAgentTab"),
@@ -77,8 +78,10 @@ const withEnvironment = (snapshot: Snapshot, update: (environment: Environment) 
 
 it.effect("pasting a pairing link pairs the environment and shows it connected", () =>
   Effect.gen(function* () {
-    const worker = yield* makeWorker({ environments: [] }, (command, snapshot) =>
-      command._tag === "PairFromLink" ? decodeSnapshot({ environments: [workLaptop()] }) : snapshot,
+    const worker = yield* makeWorker({ browserName: null, environments: [] }, (command, snapshot) =>
+      command._tag === "PairFromLink"
+        ? decodeSnapshot({ browserName: null, environments: [workLaptop()] })
+        : snapshot,
     );
     yield* Effect.gen(function* () {
       const play = yield* HtmlPlay.make(Popup, {});
@@ -97,6 +100,7 @@ it.effect("lists the agent's tab and closes it through the service worker", () =
   Effect.gen(function* () {
     const worker = yield* makeWorker(
       {
+        browserName: null,
         environments: [
           workLaptop({
             tabs: [
@@ -134,6 +138,7 @@ it.effect("asks before the agent reaches a new site and sends the user's answer"
   Effect.gen(function* () {
     const worker = yield* makeWorker(
       {
+        browserName: null,
         environments: [
           workLaptop({
             pendingApprovals: [

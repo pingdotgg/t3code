@@ -31,6 +31,7 @@ import { HttpRouter } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
@@ -217,6 +218,7 @@ it.effect.each([
               Layer.mergeAll(
                 Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth),
                 Layer.succeed(SessionStore.SessionStore, sessions),
+                ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer)),
                 // The sessions were issued on the test clock, so the route reads the same one.
                 Layer.succeed(Clock.Clock, clock),
               ),
