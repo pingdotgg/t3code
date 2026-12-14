@@ -12,9 +12,12 @@ import { ArtifactDialog } from "./ArtifactDialog";
 import { ArtifactPicture } from "./ArtifactPicture";
 import { findArtifacts } from "./findArtifacts";
 import { useArtifactUrl } from "./openArtifact";
-import { takeArtifacts, useWaitingArtifacts } from "./pendingArtifacts";
+import { sendArtifact, takeArtifacts, useWaitingArtifacts } from "./pendingArtifacts";
 import { artifactReference } from "./reference";
 import { readThreadArtifacts, useThreadArtifacts, type ThreadArtifact } from "./threadArtifacts";
+
+const keyOf = (target: ScopedThreadRef | DraftId) =>
+  typeof target === "string" ? target : scopedThreadKey(target);
 
 function ArtifactPicker({
   artifacts,
@@ -56,7 +59,20 @@ function ArtifactPicker({
   );
 }
 
-/** Everything the message box does with artifacts, so the box itself only calls it. */
+/** What choosing an artifact after `@` writes: a file's chip comes with the file. */
+export const chosenArtifactText = (artifact: ThreadArtifact) =>
+  artifact.file === undefined ? `${artifactReference(artifact)} ` : "";
+
+/** Attaches the file of an artifact chosen after `@`; the hook below does it. */
+export function attachChosenArtifact(
+  target: ScopedThreadRef | DraftId,
+  artifact: ThreadArtifact,
+  at: number,
+) {
+  if (artifact.file !== undefined) sendArtifact(keyOf(target), artifact, at);
+}
+
+/** Everything else the message box does with artifacts, so the box itself only calls it. */
 export function useComposerArtifacts({
   threadRef,
   target,
@@ -79,7 +95,7 @@ export function useComposerArtifacts({
   const artifacts = useThreadArtifacts(threadRef);
   const urlOf = useArtifactUrl();
   const [picking, setPicking] = useState(false);
-  const targetKey = typeof target === "string" ? target : scopedThreadKey(target);
+  const targetKey = keyOf(target);
   const waiting = useWaitingArtifacts(targetKey);
 
   /** Attaches the file of a real artifact, with its chip at `at`; an example has no file. */
@@ -101,24 +117,21 @@ export function useComposerArtifacts({
         toastManager.add({ type: "error", title: `Could not attach “${artifact.title}”` }),
       );
   };
-  /** What an artifact writes into the message: a file's chip comes with the file. */
-  const textFor = (artifact: ThreadArtifact) =>
-    artifact.file === undefined ? `${artifactReference(artifact)} ` : "";
-  const attach = (artifact: ThreadArtifact) => {
-    if (artifact.file === undefined) return insertAtEnd(textFor(artifact));
-    attachFileOf(artifact);
+  const attach = (artifact: ThreadArtifact, at?: number) => {
+    if (artifact.file === undefined) return insertAtEnd(chosenArtifactText(artifact));
+    attachFileOf(artifact, at);
     return true;
   };
 
-  const takeWaiting = useEffectEvent(() => takeArtifacts(targetKey).forEach(attach));
+  const takeWaiting = useEffectEvent(() =>
+    takeArtifacts(targetKey).forEach(({ artifact, at }) => attach(artifact, at)),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts what another page sent here into the box once the box can take it
   useEffect(() => {
     if (ready && waiting.length > 0) takeWaiting();
   }, [ready, waiting]);
 
   return {
-    textFor,
-    attachFileOf,
     /** Takes a dropped artifact that is a real file; any other drop stays the box's own. */
     drop: (text: string) => {
       const artifact = readThreadArtifacts(threadRef).find(
@@ -128,7 +141,11 @@ export function useComposerArtifacts({
     },
     onPick: artifacts.length > 0 ? () => setPicking(true) : undefined,
     picker: picking ? (
-      <ArtifactPicker artifacts={artifacts} onPick={attach} onClose={() => setPicking(false)} />
+      <ArtifactPicker
+        artifacts={artifacts}
+        onPick={(artifact) => attach(artifact)}
+        onClose={() => setPicking(false)}
+      />
     ) : null,
   };
 }

@@ -1,4 +1,8 @@
-import { useComposerArtifacts } from "~/moorage/artifacts/thread/useComposerArtifacts";
+import {
+  attachChosenArtifact,
+  chosenArtifactText,
+  useComposerArtifacts,
+} from "~/moorage/artifacts/thread/useComposerArtifacts";
 import { copySnapshot } from "./copySnapshot";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
@@ -2639,7 +2643,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (item.type === "artifact") {
       if (trigger.kind !== "path") return;
-      const replacement = composerArtifacts.textFor(item.artifact);
+      const replacement = chosenArtifactText(item.artifact);
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2649,7 +2653,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
       });
       if (applied) {
-        composerArtifacts.attachFileOf(item.artifact, trigger.rangeStart);
+        attachChosenArtifact(composerDraftTarget, item.artifact, trigger.rangeStart);
         setComposerHighlightedItemId(null);
       }
       return;
