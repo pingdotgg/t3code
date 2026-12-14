@@ -2,7 +2,7 @@ import type { Bot, EnvironmentId } from "@t3tools/contracts";
 
 export type BotConversation = Pick<
   Bot,
-  "id" | "name" | "avatar" | "avatarColor" | "modelSelection" | "enabled"
+  "id" | "name" | "avatar" | "avatarColor" | "avatarCharacter" | "modelSelection" | "enabled"
 >;
 
 export function botAvatarProps(bot: BotConversation, environmentId: EnvironmentId) {

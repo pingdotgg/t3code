@@ -253,6 +253,7 @@ describe("BotsSection", () => {
         ...EMPTY_BOT_DRAFT,
         name: personalBot.name,
         avatar: "ember",
+        avatarCharacter: "ember",
         instructions,
       },
       bot.modelSelection,
@@ -261,6 +262,7 @@ describe("BotsSection", () => {
     expect(input).toStrictEqual({
       name: personalBot.name,
       avatar: "ember",
+      avatarCharacter: "ember",
       kind: "personal",
       instructions,
       modelSelection: bot.modelSelection,

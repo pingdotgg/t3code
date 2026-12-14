@@ -34,7 +34,7 @@ import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "../settings/settingsLayout";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTasksSettings.logic";
 import { botProviderAccess } from "./botGuardrails.logic";
-import { BOT_CHARACTERS, type BotCharacterId } from "./botAvatar.logic";
+import { BOT_CHARACTERS } from "./botAvatar.logic";
 import { buildBotRouteParams } from "./botPresentation";
 import { BotAvatarPicker } from "./BotAvatarPicker";
 import { toastManager } from "../ui/toast";
@@ -118,7 +118,6 @@ export function BotEditorForm({
   const navigate = useNavigate();
   const creating = initial.id === null;
   const [draft, setDraft] = useState(() => newBotDraft(initial));
-  const [previewCharacter, setPreviewCharacter] = useState<BotCharacterId>();
   const [saving, setSaving] = useState(false);
   const [savedNote, setSavedNote] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -276,17 +275,14 @@ export function BotEditorForm({
         <BotAvatarPicker
           seed={draft.id}
           avatar={draft.avatar}
-          avatarCharacter={previewCharacter}
+          avatarCharacter={draft.avatarCharacter}
           avatarColor={draft.avatarColor}
           provider={
             instanceEntries.find((entry) => entry.instanceId === selection?.instanceId)?.driverKind
           }
           disabled={!canOperate}
           onChange={({ character, legacyAvatar }) => {
-            /* oxlint-disable-next-line t3code/no-low-value-comments -- Temporary handoff for the parallel persistence change. */
-            // TODO(avatarCharacter): Replace the preview with draft.avatarCharacter and save both fields.
-            setPreviewCharacter(character);
-            set({ avatar: legacyAvatar });
+            set({ avatar: legacyAvatar, avatarCharacter: character });
           }}
           onColorChange={(avatarColor) => set({ avatarColor })}
         />
