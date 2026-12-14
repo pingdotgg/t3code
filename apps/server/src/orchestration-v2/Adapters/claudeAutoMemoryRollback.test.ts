@@ -4,7 +4,6 @@ import * as Path from "effect/Path";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  claudeAutoMemoryDirectory,
   claudeAutoMemoryRestores,
   isClaudeAutoMemoryPath,
   isUnchangedSinceRemovedWrite,
@@ -125,25 +124,7 @@ describe("claudeAutoMemoryRestores", () => {
   });
 });
 
-effectIt.layer(Path.layer)("configured auto-memory folder", (it) => {
-  it.effect("takes the first source that sets it, and only a folder Claude Code accepts", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const directory = (...values: ReadonlyArray<unknown>) =>
-        claudeAutoMemoryDirectory({
-          settings: values.map((autoMemoryDirectory) => ({ autoMemoryDirectory })),
-          home: "/home/u",
-          path,
-        });
-      expect(directory(undefined, "/local/", "/user")).toBe("/local");
-      expect(directory("~/notes")).toBe("/home/u/notes");
-      // A refused value is not replaced by a lower source.
-      for (const refused of ["notes", "/", "~/", "~/../other", 7]) {
-        expect(directory(refused, "/user"), String(refused)).toBeUndefined();
-      }
-    }),
-  );
-
+effectIt.layer(Path.layer)("auto-memory paths", (it) => {
   // A wrong match would let a rewind delete a file that is not a note.
   it.effect("matches only files inside a memory folder", () =>
     Effect.gen(function* () {
@@ -152,7 +133,7 @@ effectIt.layer(Path.layer)("configured auto-memory folder", (it) => {
         isClaudeAutoMemoryPath(filePath, {
           path,
           projectsDir: "/home/u/.claude/projects",
-          autoMemoryDirectory: "/notes",
+          autoMemoryDirectories: ["/notes/"],
         });
       expect(
         ["/notes/a.md", "/notes/topic/a.md", "/home/u/.claude/projects/-repo/memory/a.md"].filter(

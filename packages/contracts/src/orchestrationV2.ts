@@ -1361,6 +1361,11 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   ),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /**
+   * The auto-memory folder every Claude Code process of the session reported; null when they
+   * differ or one reported none, so no folder is known to have held for every turn.
+   */
+  claudeAutoMemoryDirectory: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type OrchestrationV2ProviderThreadNativeMetadata =
   typeof OrchestrationV2ProviderThreadNativeMetadata.Type;

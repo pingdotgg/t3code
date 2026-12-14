@@ -6326,24 +6326,30 @@ describe("ClaudeAdapterV2 rollback", () => {
   it.effect.each([
     { kind: "fork with inherited head", fork: true, headMessageId: "remapped-inherited-head" },
     { kind: "ordinary thread", fork: false, headMessageId: undefined },
+    {
+      kind: "thread whose memory folder changed",
+      fork: false,
+      headMessageId: undefined,
+      memoryFolderChanged: true,
+    },
   ])(
     "rolls back the first run of a $kind and cleans removed auto-memory notes",
-    ({ fork, headMessageId }) =>
+    ({ fork, headMessageId, memoryFolderChanged }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-rb-" });
+        const root = yield* fileSystem.realPath(
+          yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-rb-" }),
+        );
         const configDir = path.join(root, "config");
-        // The thread works below the repository root, whose local settings apply to it.
-        const repo = path.join(root, "repo");
-        const cwd = path.join(repo, "sub");
-        yield* fileSystem.makeDirectory(path.join(repo, ".git"), { recursive: true });
-        yield* fileSystem.makeDirectory(path.join(repo, ".claude"));
-        yield* fileSystem.makeDirectory(cwd);
+        // Claude Code names its memory folder through a symlink.
+        const memoryDir = path.join(root, "data", "notes");
+        const memoryLink = path.join(root, "notes-link");
+        yield* fileSystem.makeDirectory(memoryDir, { recursive: true });
+        yield* fileSystem.symlink(memoryDir, memoryLink);
         let allocations = 0;
         const h = yield* makeClaudeHarness({
           environment: { CLAUDE_CONFIG_DIR: configDir },
-          runtimePolicy: { cwd },
           query: {
             allocateSessionId: Effect.sync(() =>
               allocations++ === 0 ? NATIVE_SESSION : "fresh-native-session",
@@ -6373,31 +6379,36 @@ describe("ClaudeAdapterV2 rollback", () => {
           providerThread,
           nativeThreadHasTurns: false,
         });
+        const reportMemoryFolder = (auto: string) =>
+          h.claude.emitAndWait(F.init({ session_id: NATIVE_SESSION, memory_paths: { auto } }));
+        yield* reportMemoryFolder(`${memoryLink}${path.sep}`);
+        // Once two processes disagree, no folder is known to have held for the removed turn.
+        if (memoryFolderChanged) yield* reportMemoryFolder(path.join(root, "shared-notes"));
         yield* h.claude.emitAndWait(
           F.assistantText("Discard this answer.", { uuid: "own-run-message" }),
         );
         yield* h.finishTurn("Discard this answer.");
         const completed = h.lastProviderThread();
         assert.equal(completed.firstRunOrdinal, 1);
+        assert.equal(
+          completed.nativeMetadata?.claudeAutoMemoryDirectory,
+          memoryFolderChanged ? null : memoryLink,
+        );
 
         // Verify rollbackThread wires auto-memory undo for removed turns (core logic covered by claudeAutoMemoryRollback.test.ts).
         const projectDir = path.join(configDir, "projects", "-repo");
-        const memoryDir = path.join(projectDir, "memory");
-        yield* fileSystem.makeDirectory(memoryDir, { recursive: true });
-        const note = path.join(memoryDir, "secret-word.md");
-        // The repository's local settings override the user's autoMemoryDirectory, so a file the
-        // removed turn wrote into the user's folder is an ordinary file, not memory.
-        const localNote = path.join(root, "local-memory", "secret-word.md");
+        const note = path.join(projectDir, "memory", "secret-word.md");
+        // The transcript records a note under either name of the reported folder. A file the
+        // removed turn wrote anywhere else is an ordinary file, whatever settings say today.
+        const linkNote = path.join(memoryLink, "secret-word.md");
+        const realNote = path.join(memoryDir, "topic.md");
         const draft = path.join(root, "shared-notes", "draft.md");
-        yield* fileSystem.writeFileString(
-          path.join(repo, ".claude", "settings.local.json"),
-          encodeJsonString({ autoMemoryDirectory: path.dirname(localNote) }),
-        );
+        yield* fileSystem.makeDirectory(path.join(configDir, "projects"), { recursive: true });
         yield* fileSystem.writeFileString(
           path.join(configDir, "settings.json"),
           encodeJsonString({ autoMemoryDirectory: path.dirname(draft) }),
         );
-        const notes = [note, localNote, draft];
+        const notes = [note, linkNote, realNote, draft];
         for (const filePath of notes) {
           yield* fileSystem.makeDirectory(path.dirname(filePath), { recursive: true });
           yield* fileSystem.writeFileString(filePath, "pineapple");
@@ -6435,7 +6446,8 @@ describe("ClaudeAdapterV2 rollback", () => {
           providerThreadTurns: [h.lastProviderTurn()],
         });
         assert.isFalse(yield* fileSystem.exists(note));
-        assert.isFalse(yield* fileSystem.exists(localNote));
+        assert.equal(yield* fileSystem.exists(linkNote), memoryFolderChanged === true);
+        assert.equal(yield* fileSystem.exists(realNote), memoryFolderChanged === true);
         assert.isTrue(yield* fileSystem.exists(draft));
         assert.equal(
           rolledBack.providerThread.forkedFrom?.providerThreadId,

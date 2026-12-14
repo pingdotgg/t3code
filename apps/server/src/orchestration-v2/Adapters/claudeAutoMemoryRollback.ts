@@ -42,47 +42,27 @@ const relativeBelow = (path: Path.Path, directory: string, target: string) => {
 };
 
 /**
- * The folder Claude Code keeps auto-memory in when its settings name one. `settings` runs from
- * the highest precedence down and the first source that sets `autoMemoryDirectory` decides, as in
- * Claude Code: a value it refuses (a relative path, the filesystem root, a `~/` path that leaves
- * the home folder) names no folder, and lower sources are not consulted.
+ * Whether a written file is auto-memory: `<projectsDir>/<project>/memory/**`, or inside one of
+ * `autoMemoryDirectories`, the spellings of the folder Claude Code reported using.
  */
-export function claudeAutoMemoryDirectory(input: {
-  readonly settings: ReadonlyArray<unknown>;
-  readonly home: string;
-  readonly path: Path.Path;
-}): string | undefined {
-  const { path, home } = input;
-  const configured = input.settings
-    .map((settings) => field(settings, "autoMemoryDirectory"))
-    .find((value) => value !== undefined && value !== null);
-  if (typeof configured !== "string") return undefined;
-  const inHome = configured.startsWith("~/") || configured.startsWith("~\\");
-  const directory = inHome ? path.resolve(home, configured.slice(2)) : path.resolve(configured);
-  if (inHome ? relativeBelow(path, home, directory) === undefined : !path.isAbsolute(configured)) {
-    return undefined;
-  }
-  return path.dirname(directory) === directory ? undefined : directory;
-}
-
-/** Whether a written file is auto-memory: `<projectsDir>/<project>/memory/**` or the configured folder. */
 export function isClaudeAutoMemoryPath(
   filePath: string,
   roots: {
     readonly path: Path.Path;
     readonly projectsDir: string;
-    readonly autoMemoryDirectory: string | undefined;
+    readonly autoMemoryDirectories: ReadonlyArray<string>;
   },
 ): boolean {
-  const { path, autoMemoryDirectory } = roots;
+  const { path } = roots;
   if (!path.isAbsolute(filePath)) return false;
   const target = path.resolve(filePath);
   const [, folder, ...rest] =
     relativeBelow(path, path.resolve(roots.projectsDir), target)?.split(path.sep) ?? [];
   return (
     (folder === "memory" && rest.length > 0) ||
-    (autoMemoryDirectory !== undefined &&
-      relativeBelow(path, autoMemoryDirectory, target) !== undefined)
+    roots.autoMemoryDirectories.some(
+      (directory) => relativeBelow(path, path.resolve(directory), target) !== undefined,
+    )
   );
 }
 

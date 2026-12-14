@@ -27,7 +27,6 @@ import {
   parseClaudeWorkflowRunHandles,
 } from "./claudeWorkflowProgress.ts";
 import {
-  claudeAutoMemoryDirectory,
   createClaudeAutoMemoryRestoreCollector,
   isClaudeAutoMemoryPath,
   isUnchangedSinceRemovedWrite,
@@ -7271,6 +7270,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // Digests of MCP app notes already in each native session's history, by key. Cleared when it
         // compacts; persisted in native metadata so a restarted server does not resend them.
         const deliveredAppContext = new Map<string, ReadonlyMap<string, string>>();
+        // By native session: the auto-memory folder every process reported at init, null once
+        // they differ or one reports none. Rewind undoes notes only in a folder known to have
+        // held for every turn; today's settings say nothing about the turn that wrote a file.
+        const autoMemoryDirectories = new Map<string, string | null>();
         const latestPlanByKind = yield* Ref.make(new Map<string, OrchestrationV2PlanArtifact>());
         // Claude 5 task tools edit one list per native session, across turns.
         const taskListsByNativeThread = yield* Ref.make(
@@ -7712,6 +7715,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           clearedNativeSessions.set(fromId, toId);
           moveMapKey(pdfBudgets, fromId, toId);
           moveMapKey(deliveredAppContext, fromId, toId);
+          moveMapKey(autoMemoryDirectories, fromId, toId);
           moveMapKey(heldTurnNotificationsByNativeThread, fromId, toId);
           moveMapKey(goalsByNativeThread, fromId, toId);
           moveMapKey(appliedSessionTitles, fromId, toId);
@@ -7796,11 +7800,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const hasAppliedTitle = appliedSessionTitles.has(nativeThreadId);
           const recordedTitle = providerThread.nativeMetadata?.title;
           const delivered = deliveredAppContext.get(nativeThreadId);
+          const autoMemoryDirectory = autoMemoryDirectories.get(nativeThreadId);
           if (
             budget === undefined &&
             !hasAppliedTitle &&
             recordedTitle === undefined &&
-            delivered === undefined
+            delivered === undefined &&
+            autoMemoryDirectory === undefined
           ) {
             return providerThread;
           }
@@ -7813,6 +7819,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ...(delivered === undefined || delivered.size === 0
                 ? {}
                 : { claudeDeliveredAppContext: Object.fromEntries(delivered) }),
+              ...(autoMemoryDirectory === undefined
+                ? {}
+                : { claudeAutoMemoryDirectory: autoMemoryDirectory }),
               ...(budget === undefined
                 ? {}
                 : {
@@ -15252,47 +15261,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return newest?.path;
         });
 
-        // Claude Code takes `autoMemoryDirectory` from the first source that sets it: managed,
-        // --settings, local, project, user. Rewind must match only that folder: a file a removed
-        // turn wrote into an overridden one is not memory. An unreadable source sets nothing.
-        const configuredAutoMemoryDirectory = Effect.gen(function* () {
-          const launchArgSettings = yield* readClaudeLaunchArgSettings({
-            settings: adapterOptions.settings,
-            cwd: session.cwd,
-            fileSystem,
-            path,
-          }).pipe(Effect.orElseSucceed(() => undefined));
-          // resolveSettings leaves out the server-managed cache, so it is passed in whole.
-          const remote = yield* fileSystem
-            .readFileString(path.join(homePath, "remote-settings.json"))
-            .pipe(
-              Effect.flatMap(decodeClaudeLaunchArgSettings),
-              Effect.orElseSucceed(() => undefined),
-            );
-          const managed = yield* Effect.tryPromise({
-            try: () =>
-              resolveSettings({
-                settingSources: [],
-                ...(remote === undefined
-                  ? {}
-                  : { serverManagedSettings: remote as ClaudeSdkSettings }),
-              }),
-            catch: (cause) => queryRunnerError(cause, "resolveSettings"),
-          }).pipe(
-            Effect.map((resolved) => resolved.effective),
-            Effect.orElseSucceed(() => undefined),
-          );
-          const { contents } = yield* readSettingsSnapshot(session.cwd, launchArgSettings);
-          const files = yield* Effect.forEach(contents, (raw) =>
-            decodeClaudeLaunchArgSettings(raw).pipe(Effect.orElseSucceed(() => undefined)),
-          );
-          return claudeAutoMemoryDirectory({
-            settings: [managed, launchArgSettings, ...files],
-            home: hostHome,
-            path,
-          });
-        });
-
         // Auto-memory lives outside the workspace and is read by every later session, so the
         // notes removed turns wrote would outlive the rewind; undo the ones nobody changed since.
         const undoRemovedAutoMemoryWrites = Effect.fn(
@@ -15306,9 +15274,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const transcriptPath = yield* locateClaudeTranscript(input.nativeThreadId);
             if (transcriptPath === undefined) return;
             const projectsDir = yield* claudeProjectsDir;
-            const autoMemoryDirectory = yield* configuredAutoMemoryDirectory;
+            // Claude Code can report the folder under a symlinked name while a write records
+            // the real one.
+            const reported =
+              autoMemoryDirectories.get(resolveAdoptedNativeThreadId(input.nativeThreadId)) ??
+              input.providerThread.nativeMetadata?.claudeAutoMemoryDirectory ??
+              null;
+            const reportedSpellings =
+              reported === null
+                ? []
+                : [
+                    reported,
+                    yield* fileSystem.realPath(reported).pipe(Effect.orElseSucceed(() => reported)),
+                  ];
             const collector = createClaudeAutoMemoryRestoreCollector((filePath) =>
-              isClaudeAutoMemoryPath(filePath, { path, projectsDir, autoMemoryDirectory }),
+              isClaudeAutoMemoryPath(filePath, {
+                path,
+                projectsDir,
+                autoMemoryDirectories: reportedSpellings,
+              }),
             );
             yield* fileSystem.stream(transcriptPath).pipe(
               Stream.decodeText(),
@@ -15932,6 +15916,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       context.modelLedger = new Map();
                     }
                   }
+                  if (
+                    message.type === "system" &&
+                    message.subtype === "init" &&
+                    !context.stopping
+                  ) {
+                    // `memory_paths` is not in the SDK's types; Claude Code sends it so clients
+                    // can tell memory writes apart without repeating its settings resolution.
+                    const auto = field(field(message, "memory_paths"), "auto");
+                    const reported =
+                      typeof auto === "string" && path.isAbsolute(auto) ? path.resolve(auto) : null;
+                    const recorded = autoMemoryDirectories.get(context.nativeThreadId);
+                    const next = recorded === undefined || recorded === reported ? reported : null;
+                    // Recorded with the provider thread's next update.
+                    autoMemoryDirectories.set(context.nativeThreadId, next);
+                  }
                   if (message.type === "system" && message.subtype === "init") {
                     for (const server of message.mcp_servers ?? []) {
                       if (server.status === "connected") {
@@ -16117,6 +16116,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               if (recorded !== undefined) {
                 deliveredAppContext.set(nativeThreadId, new Map(Object.entries(recorded)));
               }
+            }
+            if (!autoMemoryDirectories.has(nativeThreadId)) {
+              const recorded = turnInput.providerThread.nativeMetadata?.claudeAutoMemoryDirectory;
+              if (recorded !== undefined) autoMemoryDirectories.set(nativeThreadId, recorded);
             }
             if (!appliedSessionTitles.has(nativeThreadId)) {
               const recordedTitle = turnInput.providerThread.nativeMetadata?.title;
