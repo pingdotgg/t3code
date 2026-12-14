@@ -233,14 +233,13 @@ export const voiceInputAtom = Atom.make((get) => {
 
 export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
-  const rawAudioEnabled = useAtomValue(rawAudioChoiceAtom) === true;
   const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   return {
     ...snapshot,
     ownerFocused: snapshot.ownerKey !== null && snapshot.focusedOwners.has(snapshot.ownerKey),
     isAvailable: isTranscriberAvailable,
-    canRetry: snapshot.rawAudio ? rawAudioEnabled : isTranscriberAvailable,
+    canRetry: !snapshot.rawAudio && isTranscriberAvailable,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,

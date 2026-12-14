@@ -32,7 +32,12 @@ import {
   createBrowserVoiceInputPlatform,
 } from "./browserVoiceInput";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
-import { bindAudioGrant, readCleanupGrant, useRawAudioChoice } from "./voiceConsent";
+import {
+  bindAudioGrant,
+  readCleanupGrant,
+  readRawAudioChoice,
+  useRawAudioChoice,
+} from "./voiceConsent";
 import { msg } from "gt-react";
 import { m } from "../i18n/messages";
 
@@ -240,6 +245,7 @@ export class VoiceInputSession {
       resolve: m,
       retryFailedRecording: true,
       recorder: platform.recorder,
+      canStart: () => !this.target?.attachRecording || readRawAudioChoice() === true,
       getRecordingHandler: () => {
         const target = this.target;
         const attach = target?.attachRecording;
@@ -284,6 +290,9 @@ export class VoiceInputSession {
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
         this.publish({ ...this.snapshot, state, recordingStartedAt });
+        if (this.target?.attachRecording) {
+          for (const listener of registryListeners) listener();
+        }
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
         if (state.phase === "error") {
@@ -475,6 +484,15 @@ function subscribeRegistry(listener: () => void): () => void {
   return () => registryListeners.delete(listener);
 }
 
+// Keep the microphone with its draft if an unrelated transcription connection changes.
+function activeRecordingKey() {
+  for (const session of sessions.keys()) {
+    if (session.getSnapshot().target?.attachRecording && voiceInputBlocksSubmission(session.state))
+      return session.key;
+  }
+  return null;
+}
+
 /** Holds the destination's shared session while mounted; null until it is retained. */
 export function useRetainedVoiceInputSession(input: {
   readonly prepared: PreparedConnection | null;
@@ -484,10 +502,13 @@ export function useRetainedVoiceInputSession(input: {
   readonly cloudModel?: CloudSpeechModelId | undefined;
 }): VoiceInputSession | null {
   const [rawAudio] = useRawAudioChoice();
-  const { cloudProvider, cloudModel } = input;
-  const prepared = input.onDevice ? null : input.prepared;
-  const grantId = input.onDevice || prepared ? input.grantId : null;
-  const ready = grantId !== null || rawAudio === true;
+  const recording = useSyncExternalStore(subscribeRegistry, activeRecordingKey);
+  const { prepared, grantId, cloudProvider, cloudModel } = recording ?? {
+    ...input,
+    prepared: input.onDevice ? null : input.prepared,
+    grantId: input.onDevice || input.prepared ? input.grantId : null,
+  };
+  const ready = recording !== null || grantId !== null || rawAudio === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared recording session for this destination while mounted
   useEffect(() => {
     if (!ready || typeof navigator === "undefined") return;

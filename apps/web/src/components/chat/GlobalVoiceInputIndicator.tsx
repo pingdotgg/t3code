@@ -1,6 +1,5 @@
 import { useGT, useMessages } from "gt-react";
 
-import { useRawAudioChoice } from "../../speech/voiceConsent";
 import { useVoiceTranscriptionDestination } from "../../speech/useEnvironmentSpeechInput";
 import {
   IDLE_VOICE_STATE,
@@ -24,7 +23,6 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
   const gt = useGT();
   const m = useMessages();
   const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
-  const [rawAudio] = useRawAudioChoice();
   const { state, target } = useVoiceInputSessionSnapshot(session);
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
   const { levels } = useVoiceInputSessionActivity(
@@ -88,9 +86,10 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
         ) : state.phase === "error" ? (
           <VoiceInputErrorPill
             error={state.error}
-            errorAction={state.errorAction}
+            errorAction={
+              target.attachRecording && state.errorAction === "retry" ? null : state.errorAction
+            }
             errorCode={state.errorCode}
-            disabled={Boolean(target.attachRecording) && rawAudio !== true}
             onRetry={() => void session.start(target)}
             onDismiss={() => session.cancel()}
           />

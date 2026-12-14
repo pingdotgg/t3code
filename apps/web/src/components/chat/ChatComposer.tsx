@@ -2434,32 +2434,38 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     </div>
   ) : null;
   const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
+  // Another draft's recording dims this mic in place, so the footer keeps its width.
+  const showMic = speechInput.available || speechDownload || speechInput.busyElsewhere;
   const speechControls =
-    // Another draft's recording dims this mic in place, so the footer keeps its width.
-    speechInput.available || speechDownload || speechInput.busyElsewhere ? (
+    showMic || speechInput.state.phase === "error" ? (
       <>
         <ComposerSpeechNotice
           state={speechInput.state}
           download={speechDownload}
-          disabled={dictationDisabled}
+          disabled={
+            dictationDisabled ||
+            (!speechInput.available && speechInput.state.errorAction !== "settings")
+          }
           onStart={() => void speechInput.start()}
           onCancel={() => speechInput.cancel()}
           onCancelDownload={() => void speechInput.setup.cancelDownload()}
           onSkipPostProcessing={() => speechInput.skipPostProcessing()}
         />
-        <ComposerSpeechControls
-          floatingStatus
-          download={speechDownload}
-          state={speechInput.state}
-          shortcutLabel={dictationShortcutLabel}
-          rawAudio={speechInput.rawAudio}
-          disabled={dictationDisabled || speechInput.busyElsewhere}
-          onStart={() => void speechInput.start()}
-          onPrewarm={speechInput.prewarm}
-          onStop={() => void speechInput.stop()}
-          onCancel={() => speechInput.cancel()}
-          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-        />
+        {showMic ? (
+          <ComposerSpeechControls
+            floatingStatus
+            download={speechDownload}
+            state={speechInput.state}
+            shortcutLabel={dictationShortcutLabel}
+            rawAudio={speechInput.rawAudio}
+            disabled={dictationDisabled || speechInput.busyElsewhere}
+            onStart={() => void speechInput.start()}
+            onPrewarm={speechInput.prewarm}
+            onStop={() => void speechInput.stop()}
+            onCancel={() => speechInput.cancel()}
+            onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+          />
+        ) : null}
       </>
     ) : null;
 

@@ -174,7 +174,10 @@ export class VoiceInputSession {
   }
 
   retry(): Promise<void> {
-    return this.target ? this.start(this.target) : Promise.resolve();
+    // A fresh recording needs the composer's current model and attachment limits.
+    if (!this.target || this.target.recordingHandler || this.snapshot.state.phase !== "error")
+      return Promise.resolve();
+    return this.start(this.target);
   }
 
   /** Finishes the owner's dictation and calls `send` once its transcript is in the draft. */

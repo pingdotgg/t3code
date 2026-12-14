@@ -246,6 +246,10 @@ describe("global voice input", () => {
 
       enabled = true;
       await session.retry();
+      if (rawAudio) {
+        expect(recorder.record).toHaveBeenCalledOnce();
+        await session.start(target);
+      }
       expect(recorder.record).toHaveBeenCalledTimes(2);
       session.cancel("first");
     },

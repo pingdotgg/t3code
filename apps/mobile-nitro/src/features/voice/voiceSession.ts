@@ -274,7 +274,10 @@ class GlobalVoiceSession {
   }
 
   retry(): Promise<void> {
-    return this.target ? this.start(this.target) : Promise.resolve();
+    // A fresh recording needs the composer's current model and attachment limits.
+    if (!this.target || this.target.recordingHandler || this.snapshot.state.phase !== "error")
+      return Promise.resolve();
+    return this.start(this.target);
   }
 
   private ensureController(): VoiceInputController {
@@ -506,7 +509,6 @@ export function useLocalSpeechAvailable(): boolean {
 
 export function useGlobalVoiceInput() {
   const enabled = useAtomValue(dictationEnabledAtom);
-  const rawAudioEnabled = useAtomValue(rawAudioEnabledAtom);
   const route = useAtomValue(voiceRouteAtom);
   const snapshot = useSyncExternalStore(
     globalVoiceSession.subscribe,
@@ -518,7 +520,7 @@ export function useGlobalVoiceInput() {
   return {
     ...snapshot,
     isAvailable,
-    canRetry: snapshot.rawAudio ? rawAudioEnabled : isAvailable,
+    canRetry: !snapshot.rawAudio && isAvailable,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session: globalVoiceSession,
     stop: () => globalVoiceSession.stop(),

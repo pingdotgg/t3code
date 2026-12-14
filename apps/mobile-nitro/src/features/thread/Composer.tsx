@@ -760,8 +760,9 @@ export function Composer(props: {
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   const acceptsAudio =
     dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
+  const editable = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
-    disabled: handingOff,
+    disabled: !editable,
     ownerKey: composerKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
@@ -793,20 +794,27 @@ export function Composer(props: {
       }
     },
   });
+  const showingAudioHint = useRef(false);
   const startVoiceInput = async () => {
+    if (showingAudioHint.current) return;
     if (!acceptsAudio || rawAudioEnabled !== null) return dictation.start();
-    void savePreferences({ rawAudioEnabled: false }).catch(() => {});
-    const choice = await showAlert(
-      m(msg("Raw audio")),
-      m(msg("This model accepts audio. You can turn on raw audio in Voice settings.")),
-      [
-        { title: m(msg("Cancel")), style: "cancel" },
-        { title: m(msg("Voice settings")) },
-        { title: m(msg("Start dictation")) },
-      ],
-    );
-    if (choice === 1) openAppLink({ kind: "settings", screen: { name: "Voice" } });
-    if (choice === 2) dictation.start();
+    showingAudioHint.current = true;
+    try {
+      void savePreferences({ rawAudioEnabled: false }).catch(() => {});
+      const choice = await showAlert(
+        m(msg("Raw audio")),
+        m(msg("This model accepts audio. You can turn on raw audio in Voice settings.")),
+        [
+          { title: m(msg("Cancel")), style: "cancel" },
+          { title: m(msg("Voice settings")) },
+          { title: m(msg("Start dictation")) },
+        ],
+      );
+      if (choice === 1) openAppLink({ kind: "settings", screen: { name: "Voice" } });
+      if (choice === 2) dictation.start();
+    } finally {
+      showingAudioHint.current = false;
+    }
   };
   const phase = dictation.state.phase;
   const recording = phase === "recording";
@@ -1124,7 +1132,6 @@ export function Composer(props: {
     (compatibility.status === "unsupported" || compatibility.status === "broken")
       ? { message: compatibility.message, broken: compatibility.status === "broken" }
       : null;
-  const editable = !uploading && !savingEdit && !handingOff;
   const offeredPromptSuggestion =
     draft.length === 0 &&
     editable &&
@@ -1305,7 +1312,7 @@ export function Composer(props: {
           onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
           filled={false}
           large={usesLargeControls}
-          enabled={!dictation.sendQueued && !handingOff}
+          enabled={!dictation.sendQueued && (recording || editable)}
           busy={dictationBusy}
         />
       ) : null}

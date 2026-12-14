@@ -135,7 +135,7 @@ type HookInput = {
 };
 
 /**
- * Microphone audio leaves this device only for the environment the person chose, and the
+ * Dictation audio leaves this device only for the environment the person chose, and the
  * recording is abandoned the moment that choice changes or its connection drops. Apple Speech
  * ("device") and `localDefaultEnvironmentId`, the environment on this same machine, keep audio
  * on the device; the latter becomes a grant only on a mic press.
@@ -245,9 +245,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     input.ownerKey,
   );
   const state = owns ? snapshot.state : IDLE_VOICE_STATE;
+  const retryingDictation =
+    state.phase === "error" &&
+    state.errorCode === "transcription-failed" &&
+    !snapshot.target?.attachRecording;
   const rawAudio = voiceInputBlocksSubmission(state)
     ? Boolean(snapshot.target?.attachRecording)
-    : rawAudioChoice === true && input.acceptsAudio === true;
+    : !retryingDictation && rawAudioChoice === true && input.acceptsAudio === true;
   // One microphone: another draft's recording leaves this editor without voice input until it ends.
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
 
