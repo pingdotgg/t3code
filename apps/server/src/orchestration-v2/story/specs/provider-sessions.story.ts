@@ -162,14 +162,14 @@ describe("Spec: Provider Sessions", () => {
   );
 
   it.effect(
-    "[#52327] reopening an outdated session first archives a delivered delegated child",
+    "[#52327] an outdated session waits for a delegated child's delivery, then archives it before reopening",
     () => {
       const story = Story.make({
-        name: "session-update-archives-delivered-child",
+        name: "session-update-keeps-undelivered-child",
         providers: { codex: { driver: "codex", scriptOpenSession: true } },
       });
-      const parent = Thread.ref("update-archive-parent");
-      const child = Thread.ref("update-archive-child");
+      const parent = Thread.ref("update-undelivered-parent");
+      const child = Thread.ref("update-undelivered-child");
       return story(
         Story.when(Thread.create(parent)),
         Story.when(Thread.send(parent, "delegate a review")),
@@ -180,6 +180,12 @@ describe("Spec: Provider Sessions", () => {
         Story.turnStarts(child, /review diff/),
         Story.emit(Provider.turnCompleted(parent)),
         Story.emit(Provider.assistantMessage(child, "FOUND_BUG_42")),
+
+        // The update lands while the child still runs on the old install.
+        Story.updateProvider("codex"),
+
+        // The completion wake opens the session while the child's result awaits delivery, so
+        // the runtime stays: retiring it now would drop the child's pending archive.
         Story.emit(Provider.turnCompleted(child)),
         Story.turnStarts(parent, /FOUND_BUG_42/),
         Story.emit(Provider.turnCompleted(parent)),
@@ -187,15 +193,11 @@ describe("Spec: Provider Sessions", () => {
           assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered"),
         ),
 
-        // The child's idle unload, which archives it, has not run when the update lands.
-        Story.updateProvider("codex"),
-
-        // The parent's next turn retires the outdated session, which must archive the child first,
-        // as an idle release does.
+        // Once delivered, the next open archives the child, as an idle release does, and only then
+        // retires the session and reopens it from the new install.
         Story.when(Thread.send(parent, "next")),
         Story.call(Provider.unloadThread, { threadId: child, archive: true }),
         Story.succeed(Provider.unloadThread),
-        // Only then is the session retired and reopened from the new install.
         Story.call(Provider.openSession, { threadId: parent }),
         Story.succeed(Provider.openSession),
         Story.turnStarts(parent, "next"),

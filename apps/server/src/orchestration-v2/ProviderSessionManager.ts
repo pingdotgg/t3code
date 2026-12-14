@@ -1935,14 +1935,7 @@ export const layerWithOptions = (
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
-            // Closing now would skip the archive of a child whose parent has not taken its result.
-            Option.isSome(
-              yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
-                delegatedChildArchive(threadId).pipe(
-                  Effect.map((child) => child === "awaiting_delivery"),
-                ),
-              ),
-            );
+            (yield* hasChildAwaitingDelivery(entry));
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
@@ -2687,6 +2680,14 @@ export const layerWithOptions = (
         },
       );
 
+      /** Closing now would skip the archive of a child whose parent has not taken its result. */
+      const hasChildAwaitingDelivery = (entry: LiveSessionEntry) =>
+        Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
+          delegatedChildArchive(threadId).pipe(
+            Effect.map((child) => child === "awaiting_delivery"),
+          ),
+        ).pipe(Effect.map(Option.isSome));
+
       /** Releasing a runtime skips its threads' own idle unloads, so archive delivered children first. */
       const archiveDeliveredChildren = (entry: LiveSessionEntry) =>
         Effect.forEach(
@@ -2724,6 +2725,7 @@ export const layerWithOptions = (
         if (hasPendingWork || (yield* hasListeningAgentServerFor(entry.attachedThreadIds))) return;
         // Checked under the request permit so a runless request mid-persist is not cancelled.
         // Another thread's run that is starting may already hold this runtime, before its turn marks it busy.
+        // A child awaiting delivery keeps it too, as in an idle release; the next open archives it.
         const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
           projectionStore
             .getThreadRecords(threadId, ["runtimeRequests", "providerThreads", "runs"], {
@@ -2750,6 +2752,18 @@ export const layerWithOptions = (
             ),
           ),
           Effect.orElseSucceed(() => true),
+          Effect.flatMap((unfinished) =>
+            unfinished
+              ? Effect.succeed(true)
+              : Ref.get(sessions).pipe(
+                  Effect.flatMap((latest) => {
+                    const current = latest.get(sessionKey(providerSessionId));
+                    return current === undefined
+                      ? Effect.succeed(false)
+                      : hasChildAwaitingDelivery(current);
+                  }),
+                ),
+          ),
         );
         yield* archiveDeliveredChildren(entry);
         yield* releaseEntry({
