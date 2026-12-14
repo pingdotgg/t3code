@@ -10,6 +10,12 @@ Rules for agents working on **kargnas/t3code**, a personal fork of pingdotgg/t3c
 - After the merge commit exists, `vp run check:changed` compares against `upstream/main`, so it checks only the fork's own changes. Run it before you push.
 - If `vp` is not installed, run the version pinned in the `pnpm-workspace.yaml` catalog through npx: `npx -y -p vite-plus@<version> vp`.
 
+## Delivering fork changes
+
+- Every fork change other than an upstream sync reaches `origin/main` through a pull request on kargnas/t3code, which you then merge. Never merge a branch into `main` locally. The user asked for this for all fork work, so here it replaces AGENTS.md's "never make a PR unless the developer explicitly asks".
+- Open the PR against `kargnas/t3code:main`. The `upstream` remote can make a tool default to pingdotgg/t3code, so check the base repository before you create it.
+- Merge it yourself, without asking, as a merge commit. Before you merge, bring the branch up to date with `origin/main` and run `vp run check:changed`. Do not wait for GitHub checks: CI jobs run on Blacksmith runners that only upstream has, so on the fork they stay queued.
+
 ## Fork patches
 
 Fork patches are in the mobile app, `packages/client-runtime`, the web thread details panel, and one small desktop change. Keep each one working on top of upstream at every sync. `git log --no-merges <last merged upstream sha>..origin/main` lists their commits.
