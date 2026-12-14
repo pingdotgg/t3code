@@ -2646,7 +2646,7 @@ it.effect("cancels a queued remote follow-up beyond the recent runs page", () =>
 );
 
 it.effect(
-  "cancelling an active remote follow-up beyond the recent runs page stops its thread",
+  "cancelling an active remote follow-up beyond the recent runs page stops its run, not newer messages",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2673,11 +2673,12 @@ it.effect(
 
         yield* a.call("task_cancel", { taskId: started });
 
+        // A person's messages queued there are not the task's: they stay runnable.
         const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
         expect({
           active: runs.find((run) => run.id === activeId)?.status,
           newerHeld: runs.filter((run) => run.ordinal > active.ordinal && run.queueHeld).length,
-        }).toEqual({ active: "interrupted", newerHeld: 50 });
+        }).toEqual({ active: "interrupted", newerHeld: 0 });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

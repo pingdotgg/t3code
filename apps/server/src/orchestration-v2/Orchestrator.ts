@@ -15402,7 +15402,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* markStoppedRun({ ...input, thread, run });
       }
       if (run.status !== "queued") continue;
-      if (bufferedMessageIds.has(run.userMessageId)) {
+      // A linked task's own queued answers end with it instead of waiting in a held queue.
+      if (bufferedMessageIds.has(run.userMessageId) || input.command.ownerRunIds?.has(run.id)) {
         yield* dispatchQueuedRunCancel(
           {
             type: "queued-run.cancel",
@@ -16508,6 +16509,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /**
+   * Record and item are written together, so an active record without a live item lost its end.
+   * `projection.turnItems` holds the live items. With `ownerRunIds`, ends only those runs' records.
+   */
+  const endStaleNativeSubagents = Effect.fnUntraced(function* (input: {
+    readonly command: RunInterruptCommand | ThreadStopCommand;
+    readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+    readonly projection: Pick<OrchestrationV2ThreadProjection, "subagents" | "turnItems">;
+    readonly ownerRunIds?: ReadonlySet<RunId>;
+    readonly now: DateTime.Utc;
+  }) {
+    const { command, projection } = input;
+    const stale = projection.subagents.filter(
+      (subagent) =>
+        subagent.origin === "provider_native" &&
+        subagent.runId !== null &&
+        (input.ownerRunIds?.has(subagent.runId) ?? true) &&
+        isOrchestrationV2WorkActive(subagent.status) &&
+        !projection.turnItems.some(
+          (item) => item.type === "subagent" && item.subagentId === subagent.id,
+        ),
+    );
+    if (stale.length === 0) return;
+    const { nodes } = yield* projectionStore
+      .getThreadRecords(command.threadId, ["nodes"], {
+        nodeIds: stale.map((subagent) => subagent.id),
+      })
+      .pipe(mapDispatchError(command));
+    const threadProjection = { ...projection, nodes };
+    yield* endNativeSubagentTrees({
+      command,
+      events: input.events,
+      dying: stale.map((subagent) => ({
+        projection: threadProjection,
+        subagent: nativeSubagentRef(subagent),
+      })),
+      childThreadIds: new Set(),
+      now: input.now,
+    });
+  });
+
   const dispatchThreadStop = Effect.fn("Orchestrator.dispatchThreadStop")(function* (
     command: ThreadStopCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -16607,38 +16649,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(ended ? { cleanup: true as const } : {}),
       });
     }
-    // Record and item are written together, so an active record without a live item lost its end.
-    const staleNative = (target === undefined ? projection.subagents : []).filter(
-      (subagent) =>
-        subagent.origin === "provider_native" &&
-        subagent.runId !== null &&
-        isOrchestrationV2WorkActive(subagent.status) &&
-        !projection.turnItems.some(
-          (item) => item.type === "subagent" && item.subagentId === subagent.id,
-        ),
-    );
-    if (staleNative.length > 0) {
-      const { nodes } = yield* projectionStore
-        .getThreadRecords(command.threadId, ["nodes"], {
-          nodeIds: staleNative.map((subagent) => subagent.id),
-        })
-        .pipe(mapDispatchError(command));
-      const threadProjection = {
-        nodes,
-        subagents: projection.subagents,
-        turnItems: projection.turnItems,
-      };
-      yield* endNativeSubagentTrees({
-        command,
-        events,
-        dying: staleNative.map((subagent) => ({
-          projection: threadProjection,
-          subagent: nativeSubagentRef(subagent),
-        })),
-        childThreadIds: new Set(),
-        now,
-      });
-    }
+    if (target === undefined) yield* endStaleNativeSubagents({ command, events, projection, now });
     yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
     yield* cancelIdleOrphans({ command, events, projection });
     yield* stopDelegatedTasks;
@@ -18166,7 +18177,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   type PendingRunStop =
     | Pick<Parameters<typeof markStoppedRun>[0], "thread" | "run">
     | {
-        readonly projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "subagents">;
+        readonly projection: Pick<
+          OrchestrationV2ThreadProjection,
+          "thread" | "runs" | "subagents" | "turnItems"
+        >;
         readonly ownerRunIds: ReadonlySet<RunId>;
       };
 
@@ -18557,6 +18571,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ownerRunIds: command.ownerRunIds,
             now: yield* DateTime.now,
           });
+          // An answer already queued behind other work ends with the task that asked.
+          const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+            runIds: [...command.ownerRunIds],
+          });
+          for (const run of runs) {
+            if (run.status !== "queued") continue;
+            yield* dispatchQueuedRunCancel(
+              {
+                type: "queued-run.cancel",
+                commandId: command.commandId,
+                threadId: command.threadId,
+                runId: run.id,
+              },
+              events,
+            );
+          }
         }
         if (pendingRunStop !== undefined) {
           const now = yield* DateTime.now;
@@ -18577,6 +18607,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 events,
                 projection,
                 parentRunId,
+                now,
+              });
+            }
+            // Its own native records that lost their end would hold its wait open.
+            if (command.ownerRunIds) {
+              yield* endStaleNativeSubagents({
+                command,
+                events,
+                projection,
+                ownerRunIds: command.ownerRunIds,
                 now,
               });
             }
@@ -19412,7 +19452,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         continue;
       const wake = message.delegatedCompletion;
       if (wake !== undefined) {
-        if (wake.taskIds.length && wake.taskIds.every((id) => agents.get(id) === wake.parentRunId))
+        // A queued delivery is still handled through its parent's cohort.
+        if (
+          run.status !== "queued" &&
+          wake.taskIds.length &&
+          wake.taskIds.every((id) => agents.get(id) === wake.parentRunId)
+        )
           parents.set(run.id, wake.parentRunId);
       } else if (message.notification?.sourceRunId !== undefined) {
         parents.set(run.id, message.notification.sourceRunId);
@@ -19438,12 +19483,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const wakeParents = linkedTaskStop
             ? yield* linkedWakeParents(
                 command,
-                projection.runs.filter(
-                  (next) => next.ordinal > source.ordinal && next.status !== "queued",
-                ),
+                projection.runs.filter((next) => next.ordinal > source.ordinal),
               )
             : undefined;
-          // Queued deliveries are still handled through their parent's cohort.
+          // `ownedRuns` are the turns this task ran, in order. `ownerRunIds` also holds its
+          // answers that have not started, which Stop cancels and never interrupts instead.
           const ownedRuns = [source];
           const ownerRunIds = new Set([source.id]);
           let run = source;
@@ -19454,8 +19498,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (linkedTaskStop !== undefined && next.usageLimitContinuationOfRunId === run.id) ||
               (parent !== undefined && ownerRunIds.has(parent))
             ) {
-              ownedRuns.push(next);
               ownerRunIds.add(next.id);
+              if (parent !== undefined && (next.status === "queued" || cancelledBeforeStart(next)))
+                continue;
+              ownedRuns.push(next);
               run = next;
             }
           }
@@ -19466,11 +19512,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             .pipe(mapDispatchError(command));
           if (Option.isSome(receipt)) {
             const dispatch = yield* replayCommandReceipt(command, receipt.value);
-            const reached = ownedRuns.findLastIndex((owner) =>
-              dispatch.storedEvents.some(({ event }) => event.runId === owner.id),
-            );
+            const reachedRun = (runId: RunId) =>
+              dispatch.storedEvents.some(({ event }) => event.runId === runId);
             // Disarming recovery records only thread metadata. It preserves the result.
-            if (reached < 0) return { run: source };
+            if (![...ownerRunIds].some(reachedRun)) return { run: source };
+            // A Stop that only cancelled an answer still reached the task.
+            const reached = Math.max(
+              0,
+              ownedRuns.findLastIndex((owner) => reachedRun(owner.id)),
+            );
             return {
               run: ownedRuns[reached]!,
               dispatch,
@@ -19496,38 +19546,68 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // A named task Stop still reaches its own children when a sibling or
           // a retry ruled out holding the thread. Plain interrupts stop only the run.
           const descendants = linkedTaskStop ? { stoppedRunIds: ownerRunIds } : {};
+          const newerRun = projection.runs.some(
+            (other) =>
+              other.ordinal > run.ordinal &&
+              other.status !== "queued" &&
+              !cancelledBeforeStart(other),
+          );
+          // Background work the provider still runs. An interrupt after a turn ends reaches all
+          // of it, so a task's Stop may interrupt the provider only when it owns all of it.
+          const work = linkedTaskStop
+            ? yield* loadProjectionForCommand(
+                command,
+                ["subagents", "providerThreads", "turnItems"],
+                {
+                  omitSettledSubagents: true,
+                  turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+                  turnItemStatuses: ["pending", "running", "waiting"],
+                },
+              )
+            : { subagents: [], providerThreads: [], turnItems: [] };
+          const live = pendingBackgroundTurnItems(work);
+          const owns = (runId: RunId | null | undefined) => runId != null && ownerRunIds.has(runId);
+          const othersWork =
+            live.some((item) => !owns(item.runId)) ||
+            work.providerThreads.some((thread) =>
+              (thread.pendingBackgroundTasks ?? []).some((task) => !owns(task.runId)),
+            );
+          // The task's own provider work keeps it open. A native record without a live item
+          // lost its end, so it runs nothing.
+          const providerWork = delegatedTaskAwaitsWork(ownedRuns, {
+            providerThreads: work.providerThreads,
+            subagents: work.subagents.filter(
+              (task) =>
+                task.origin === "provider_native" &&
+                live.some((item) => item.type === "subagent" && item.subagentId === task.id),
+            ),
+          });
           // A new turn or a linked send can arrive after the sender's status read.
           // Decide what this task still owns under the dispatch lock.
-          if (
-            linkedTaskStop === "thread" &&
-            !projection.runs.some(
-              (other) =>
-                other.ordinal > run.ordinal &&
-                other.status !== "queued" &&
-                !cancelledBeforeStart(other),
-            )
-          ) {
+          if (linkedTaskStop === "thread" && !newerRun && !othersWork) {
             const queued = projection.runs.filter((other) => other.status === "queued");
-            const owned = yield* loadProjectionForCommand(
-              command,
-              ["messages", "subagents", "providerThreads"],
-              { messageIds: queued.map((other) => other.userMessageId) },
-            );
+            const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+              messageIds: queued.map((other) => other.userMessageId),
+            });
             const canStop = isActiveRun(run)
               ? (run.id === source.id || queued.length === 0) &&
-                !owned.messages.some((message) => {
-                  const from =
-                    message.delegatedCompletion?.parentRunId ?? message.notification?.sourceRunId;
-                  return (
-                    message.linkedSender !== undefined ||
-                    (from !== undefined && !ownerRunIds.has(from))
+                // Stopping the thread holds its queue. A message from a person or another
+                // task must stay runnable, so then only the task's own run is stopped.
+                queued.every((other) => {
+                  const message = messages.find(
+                    (candidate) => candidate.id === other.userMessageId,
                   );
+                  const from =
+                    message?.delegatedCompletion?.parentRunId ?? message?.notification?.sourceRunId;
+                  return from !== undefined && ownerRunIds.has(from);
                 })
-              : queued.length === 0 &&
+              : // Provider work a finished run left takes the narrower interrupt below.
+                !providerWork &&
+                queued.length === 0 &&
                 !projection.runs.some(isActiveRun) &&
                 delegatedTaskAwaitsWork(ownedRuns, {
-                  ...owned,
-                  subagents: owned.subagents.filter((task) => task.createdBy !== "user"),
+                  ...work,
+                  subagents: work.subagents.filter((task) => task.createdBy !== "user"),
                 });
             if (canStop) {
               const dispatch = yield* dispatchWithReceiptEffect({
@@ -19547,6 +19627,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ) {
               return { run };
             }
+            // Once a stopped provider turn ends, all background work on its provider thread is
+            // settled with it. A task may not stop a started turn while another run's work is there.
+            if (othersWork && run.activeAttemptId !== null) {
+              const { providerTurns } = yield* loadProjectionForCommand(
+                command,
+                ["providerTurns"],
+                {
+                  providerTurnAttemptIds: [run.activeAttemptId],
+                },
+              );
+              if (providerTurns.length > 0) {
+                return yield* new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: `Run ${run.id} shares its provider with another run's background work.`,
+                });
+              }
+            }
             const dispatch = yield* dispatchWithReceiptEffect(target);
             return { run, dispatch, ...descendants };
           }
@@ -19561,10 +19659,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               )) !== undefined;
           if (!owesContinuation) {
             if (!linkedTaskStop) return { run };
-            const { subagents } = yield* loadProjectionForCommand(command, ["subagents"], {
-              subagentRunIds: [...ownerRunIds],
-              omitSettledSubagents: true,
-            });
+            // Only an interrupt at the provider's latest turn ends provider work a finished run
+            // left. With newer work or another run's work there, or no turn to interrupt, the
+            // stop fails and stays unconfirmed.
+            if (providerWork) {
+              if (newerRun || othersWork) {
+                return yield* new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: `Run ${run.id} left provider work that cannot be stopped alone.`,
+                });
+              }
+              const dispatch = yield* dispatchWithReceiptEffect(target);
+              return { run, dispatch, ...descendants };
+            }
+            const subagents = work.subagents.filter(
+              (task) => task.runId !== null && ownerRunIds.has(task.runId),
+            );
             // A finished child can still have a claimed wake queued behind a limit.
             const pendingOwners = new Set(
               subagents.flatMap((task) =>
@@ -19578,7 +19689,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             );
             const dispatch = yield* dispatchWithReceiptEffect(target, [], undefined, {
-              projection: { ...projection, subagents },
+              projection: { ...projection, subagents, turnItems: work.turnItems },
               ownerRunIds: pendingOwners,
             });
             // Disarming a retry alone preserves the failure that reached the parent.
