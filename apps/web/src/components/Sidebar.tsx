@@ -3742,7 +3742,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
-            <div className="pt-1.5">
+            <div className="pt-1.5 pointer-coarse:pt-4">
               <SidebarThreadTabs
                 tab={threadTab}
                 awaitingUserCount={awaitingUserCount}
