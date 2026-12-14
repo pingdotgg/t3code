@@ -206,11 +206,13 @@ import {
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown =
     "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat\n\nThen:\n\n1. The server starts.\n\n   The server stops.\n\n- Check the logs.\n  > Check the docs.\n\nSources:\n\n- See https://github.com/pingdotgg/t3code\n  - Nested child one\n  - More on GitHub\n- > Quoted alpha words.";
-  await using _screen = await render(
+  const reply = (isStreaming: boolean) => (
     <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={undefined} text={markdown} />
-    </div>,
+      <ChatMarkdown cwd={undefined} text={markdown} streamingId="reply" isStreaming={isStreaming} />
+    </div>
   );
+  await using screen = await render(reply(true));
+  await screen.rerender(reply(false));
   const reading = readAloudController.start("reply", markdown, {
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",

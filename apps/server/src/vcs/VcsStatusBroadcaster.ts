@@ -1445,7 +1445,14 @@ export const make = Effect.gen(function* () {
           }),
         ),
         // A rebase moves HEAD many times; refresh once for whatever arrived during a refresh.
-        Stream.buffer({ capacity: 1, strategy: "sliding" }),
+        // The watch runs in its own fiber so it closes when its directory goes, not after a refresh.
+        (arrivals) =>
+          Stream.unwrap(
+            Effect.map(
+              Stream.toQueue(arrivals, { capacity: 1, strategy: "sliding" }),
+              Stream.fromQueue,
+            ),
+          ),
         Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
         // Detailed status waits behind its own reads; the branch keeps up on the stage above.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),

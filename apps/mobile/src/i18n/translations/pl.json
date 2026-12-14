@@ -4194,7 +4194,6 @@
       }
     ]
   ],
-  "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"],
   "5994784ab1680709": "Korzystanie…",
   "490557ab1227b83b": "Użyć kredytu resetu?",
   "29178d667d6088bb": "Użyj kredytu",
@@ -14223,77 +14222,7 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Zezwól",
   "25c7d7571a5d3ccf": "Nie zezwalaj",
-  "ab1e5c251a7e98be": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", pozostało ",
-    ["remaining"],
-    "%"
-  ],
-  "10dd7f02db88e9bd": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", pozostało ",
-    ["remaining"],
-    "%, pozostało ",
-    ["timeLeft"],
-    "% okna"
-  ],
   "94cdb67e3a37baf6": "Pokaż szczegóły konta",
-  "4dc2eff55b627972": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", pozostało ",
-    ["remaining"],
-    "%, ",
-    ["resetsIn"],
-    ", ",
-    [
-      "credits",
-      "plural",
-      {
-        "few": ["zgromadzono ", ["credits"], " kredyty resetu"],
-        "many": ["zgromadzono ", ["credits"], " kredytów resetu"],
-        "one": ["zgromadzono ", ["credits"], " kredyt resetu"],
-        "other": ["zgromadzono ", ["credits"], " kredytów resetu"]
-      }
-    ]
-  ],
-  "b25a746a5575150c": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", pozostało ",
-    ["remaining"],
-    "%, ",
-    ["resetsIn"]
-  ],
-  "c305b8ae86a6c84e": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", pozostało ",
-    ["remaining"],
-    "%, ",
-    [
-      "credits",
-      "plural",
-      {
-        "few": ["zgromadzono ", ["credits"], " kredyty resetu"],
-        "many": ["zgromadzono ", ["credits"], " kredytów resetu"],
-        "one": ["zgromadzono ", ["credits"], " kredyt resetu"],
-        "other": ["zgromadzono ", ["credits"], " kredytów resetu"]
-      }
-    ]
-  ],
   "bd7bf50ade9be535": "Limity planu",
   "f05ee16a8f501563": "Słupki",
   "418a9041682d44bf": "Wykres",
@@ -14313,30 +14242,6 @@
       "v": "v"
     },
     "% pozostało"
-  ],
-  "1d5449700a1a967e": [
-    "Resetuje",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d0c561575b60fb4c": [
-    "Równe tempo: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "% pozostało do tej pory"
-  ],
-  "f0dc6d49a7bbbd01": [
-    "Przywraca ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "% puli"
   ],
   "427c46cf712e8cb6": "Kredyty resetu",
   "79846f578813afa9": "Ukryj etykietę konta",
@@ -14720,7 +14625,6 @@
   "2cec26b48868bb17": "Utwórz",
   "24f4b84c739c460f": ["Rozgrupować ", ["name"], "?"],
   "3399ff8d8652ca56": "Wątki zostaną na swoich obecnych listach.",
-  "4ae50f4e814f3569": "Trzymaj powiązane wątki komputera razem na liście wątków, z wątkami z innych projektów i komputerów. Jego agenci mogą odczytywać i zmieniać grupy. Włącz to dla każdego komputera. Przytrzymaj wątek, aby dodać go do grupy, albo nagłówek grupy, aby zmienić jej nazwę lub ją rozgrupować.",
   "47cd1f3aafc890ef": [
     [
       "count",
@@ -14749,7 +14653,6 @@
   "5de57696f3ecc2e5": "Ukrywa wątki grupy.",
   "1055bdbfa8f7525f": "Wątki z grupy są wyświetlane razem, także z różnych projektów i komputerów.",
   "1d712cbfb1c36bc6": "Nazwa grupy",
-  "af6b4f3907152a1f": "Trzymaj powiązane wątki komputera razem na liście wątków, z wątkami z innych projektów i komputerów. Jego agenci mogą odczytywać i zmieniać grupy. Włącz to dla każdego komputera. Grupy twórz i edytuj w wersji internetowej lub na komputerze.",
   "2f50aa20dc2b1bf0": "Grupy wątków",
   "d8869422c5aa73ba": "nieciekawy panel boczny",
   "389e6062b31e2e28": "grupowanie po projekcie",
@@ -15202,68 +15105,6 @@
     },
     "% wykorzystano"
   ],
-  "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", wykorzystano ", ["used"], "%"],
-  "97ae0f5d60afd341": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", wykorzystano ",
-    ["used"],
-    "%, pozostało ",
-    ["timeLeft"],
-    "% okna"
-  ],
-  "9bf9b364249a5911": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", wykorzystano ",
-    ["used"],
-    "%, ",
-    ["resetsIn"],
-    ", ",
-    [
-      "credits",
-      "plural",
-      {
-        "few": ["zgromadzono ", ["credits"], " kredyty resetu"],
-        "many": ["zgromadzono ", ["credits"], " kredytów resetu"],
-        "one": ["zgromadzono ", ["credits"], " kredyt resetu"],
-        "other": ["zgromadzono ", ["credits"], " kredytów resetu"]
-      }
-    ]
-  ],
-  "de9f2cc636afcbcc": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", wykorzystano ",
-    ["used"],
-    "%, ",
-    ["resetsIn"]
-  ],
-  "e5335fa1b7001d1d": [
-    "Segment ",
-    ["index"],
-    ", ",
-    ["account"],
-    ", wykorzystano ",
-    ["used"],
-    "%, ",
-    [
-      "credits",
-      "plural",
-      {
-        "few": ["zgromadzono ", ["credits"], " kredyty resetu"],
-        "many": ["zgromadzono ", ["credits"], " kredytów resetu"],
-        "one": ["zgromadzono ", ["credits"], " kredyt resetu"],
-        "other": ["zgromadzono ", ["credits"], " kredytów resetu"]
-      }
-    ]
-  ],
   "1eeeba74738311e6": "pokaż wykorzystane limity",
   "772245fdd12318ab": "paski użycia",
   "71c594e13438765f": "kierunek paska",
@@ -15273,14 +15114,6 @@
   "d3763974939986f2": "procent",
   "0f31682a17c49180": ["wykorzystano ", ["used"], "%"],
   "c7f781342da64658": ["Równe tempo: do tej pory wykorzystano ", ["elapsed"], "%"],
-  "e38451cf750023a4": [
-    "Równe tempo: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "% wykorzystano do tej pory"
-  ],
   "675ace56292fd9f2": "Filtruj według projektu",
   "291741e84bb0c0fd": "Zmieniaj rozmiar załączonych obrazów",
   "602d54948e55dfc7": "Skaluj załączone obrazy do maksymalnie 2000px na dłuższym boku. Wyłącz, aby zachować oryginalne wymiary do 10 MB; niektórzy dostawcy odrzucają zbyt duże obrazy w długich wątkach.",
@@ -15360,5 +15193,93 @@
   "86542df2932ed704": "Przesunięcie do końca uruchamia pierwszy przycisk. Opcja „Uśpij” otwiera wybór godziny.",
   "a244ed9424fae977": "Przywróć domyślne akcje przesunięcia",
   "2e7e31ce49484ffa": ["Otwiera wątek. Przesuń w lewo, aby zobaczyć akcje ", ["actions"], "."],
-  "21b356f469c39669": "Nieczytane"
+  "21b356f469c39669": "Nieczytane",
+  "50b334d6f70f8d11": "Oryginalne audio",
+  "e5b62c3f63ffccc9": "Jeśli model obsługuje dźwięk, załącz nagranie zamiast je transkrybować.",
+  "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",
+  "86e2b95d33827ca8": "Ustawienia głosu",
+  "b3f11f03195b5d6b": "Tygodniowo",
+  "e55b6868eba798d4": "Sesja",
+  "9cdef6d684681d39": "Miesięcznie",
+  "bc16681dd895f297": ["Dostępne teraz ", ["ready"], " z ", ["total"]],
+  "1d3c43da6f19c73b": "Odśwież dane",
+  "e3850871b1b234e2": "Niepełny odczyt",
+  "fc18083961f52b71": "Dostępne są niektóre modele",
+  "2b6ecc8373491465": ["Osiągnięto limit ", ["limit"]],
+  "9977241166f6d901": "Dostępne teraz",
+  "8d5e528dbc9f8bd6": ["Zablokowano ", ["percent"], "%"],
+  "6fbe3421e2527dd8": "Nieznany czas odnowienia",
+  "c869bd16674a6906": ["Dostępne ", ["ready"], " · zablokowane ", ["blocked"]],
+  "c56ece1ac6850be6": ["Dane z ", ["current"], " z ", ["accounts"], " kont"],
+  "ee67c737bd70c2ea": ["Dostępne ", ["ready"], "/", ["accounts"]],
+  "c89b3fb569acc63f": ["Aktualne ", ["current"], " z ", ["accounts"]],
+  "d6139ba34dc6f626": ["Dostępne ", ["percent"], "%"],
+  "ccef55b7b4072319": [["amount"], " z ", ["capacity"], " równoważnych kont ", ["plan"]],
+  "de16fd676666f667": [["amount"], "× limit jednego konta"],
+  "306dd5e42c1a131d": "Ważone według planu",
+  "3072c40642c7d8b0": ["Aktualne ", ["current"], "/", ["accounts"]],
+  "97c571f70aed6998": "Ostatni odczyt",
+  "0f0acb687c7477c6": ["Odblokowanie ", ["time"]],
+  "5fa0a44d11531c75": "Nieznany czas odblokowania",
+  "4bf6211e5871f29b": ["Odnowienie ", ["time"]],
+  "6bbf019322d4310a": "Limit 0 USD",
+  "bb6aa9672acc773d": "Odnowienie później niż zwykle",
+  "864a3c4e018e6a72": "Mało",
+  "ee52e0a89639448b": "Zbyt szybkie zużycie",
+  "5cbeab7bc06cd98b": "Odblokowanie",
+  "9119efe941b9fc8c": "Zablokowano",
+  "276acd81f29d4716": "Upłynęło",
+  "167d2f02c9a0f1d7": "Pozostały czas",
+  "bf936b6d699babfd": [["provider"], " · Harmonogram"],
+  "52e452daee895624": "Harmonogram",
+  "5eb8c8980296dbfb": "Następne",
+  "1457610d73b621a6": "Bez dalszego użycia",
+  "b1f90e0f1b4b84fc": "Średnia puli",
+  "380fb413605f5c81": "Znajdź konto",
+  "8f9fffc1bb483d73": ["Urządzenia (", ["count"], ")"],
+  "194095a54a185d97": ["Najnowszy odczyt z ", ["machine"]],
+  "ccb97879b506c43f": "Brak pasujących kont",
+  "e8a75e18a8125e39": ["Pokaż wszystkie konta (", ["count"], ")"],
+  "87d200a35fe8a47f": "Ukryj adresy e-mail",
+  "1c398ff47bd0c86e": "Pokaż adresy e-mail",
+  "77b53011404ee47b": "Wykorzystano",
+  "4dfd4d0da31e7372": "Pozostało",
+  "b56f8aa608e67c48": "Czas odnowienia",
+  "ea9e126a6642207e": "Odliczanie",
+  "82a7e6d3551f8e04": "Uwzględniono",
+  "56391cb324474b10": "Inny odczyt",
+  "df402692553d8fd4": "Pozostałe wyjście",
+  "127f416f5b8ac336": "macOS może wliczać pamięć lokalnych agentów i ich narzędzi do pamięci używanej przez T3 Code.",
+  "0720c6a62e83b5b4": [
+    "Lokalni agenci i ich narzędzia używają około ",
+    ["usage"],
+    ". macOS może wliczać tę pamięć do zużycia T3 Code."
+  ],
+  "ae5217891f33d8de": "Dostęp agenta 24 h",
+  "e2e8254c030c566c": "Ukryte przed agentem",
+  "cb0cedce492117a7": "Z pamięci podręcznej",
+  "5caab9cd43475707": ["Czeka na ciebie · ", ["kind"]],
+  "ece450a743ee54dc": [
+    "Czeka na ciebie · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3e1325a7c4923f84": "Czeka na ciebie",
+  "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
+  "36cb362e5532a52c": "Wyłącz nieciekawy panel boczny",
+  "2538540e3b2f58ed": "Włącz nieciekawy panel boczny",
+  "9f93cd2411723c4a": "Przytrzymaj wątek. Wybierz „Więcej” → „Dodaj do grupy” lub „Więcej” → „Grupa”, jeśli wątek jest już w grupie. Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
+  "3842b7c563d94e76": "Przytrzymaj wątek. W „Więcej” (potem „Organizuj”, jeśli jest widoczne) wybierz „Dodaj do grupy” lub „Przenieś do grupy”. Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
+  "bbf04c5214fca9bb": "Dostarczanie",
+  "cb6e80b32c4159b4": "Kolejkuj",
+  "a49146194dd37d55": "Czeka na zakończenie bieżącej tury, a potem rozpoczyna nową turę.",
+  "db00c929f2ff47c0": "Steruj lub rozpocznij",
+  "8f978068b714399f": "Steruje bieżącą turą, gdy może ona przyjąć nowe dane. W przeciwnym razie działa jak Kolejkuj, czyli rozpoczyna nową turę, gdy wątek jest bezczynny.",
+  "32f0cde520fa2f89": "Otwórz automatyzację",
+  "280f5129804c69ed": [["label"], " (opcjonalnie)"],
+  "025dcc42eb22e58a": "Otwieraj wątki od ostatniej wiadomości",
+  "3b2d9ef9d4799c03": "Otwieranie wątków",
+  "a4b4399b75cd2179": "Pokazuje Twoją ostatnią wiadomość u góry, a odpowiedź pod nią, zamiast przewijać na koniec."
 }

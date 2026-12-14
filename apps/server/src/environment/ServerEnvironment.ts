@@ -298,6 +298,7 @@ export const make = Effect.gen(function* () {
       freshContext: true,
       scheduledTaskThreadModes: true,
       scheduledTaskSnooze: true,
+      scheduledTaskSendMode: true,
       scheduledTaskGateScripts: true,
       npmReleaseLookup: true,
       voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),

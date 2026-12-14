@@ -88,6 +88,14 @@ describe("runMigrations", () => {
         [137, "RefreshLinkLabelSearchText"],
         [138, "ScheduledTaskGateScript"],
         [139, "DropUnusedNodeAndTurnItemIndexes"],
+        [140, "EffectClaimIndex"],
+        [141, "ActiveShellIndexDelegatedFrom"],
+        [142, "TurnItemFoldPlanningIndexes"],
+        [143, "LimitRecoveryWakeIndex"],
+        [144, "PendingHandoffIndex"],
+        [145, "ThreadWorktreeLookupIndex"],
+        [146, "IssueThreadIndex"],
+        [147, "ScheduledTaskSendMode"],
       ]);
       assert.deepStrictEqual(yield* history, migrationManifest);
       assert.deepStrictEqual(yield* sql`SELECT cents FROM usage_subscription_payments`, [
@@ -152,9 +160,10 @@ describe("runMigrations", () => {
         v2Migrations,
       );
       assert.deepStrictEqual(
-        steps,
+        steps.map((step) => step && { current: step.current, total: step.total }),
         v2Migrations.map((_, index) => ({ current: index + 1, total: v2Migrations.length })),
       );
+      assert.isTrue(steps.some((step) => step?.long));
       assert.deepStrictEqual(loggedSteps, steps);
       assert.isNull(yield* Ref.get(current));
       assert.deepStrictEqual(

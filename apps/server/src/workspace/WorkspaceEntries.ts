@@ -125,6 +125,9 @@ const IGNORED_FILES_LIMIT = 200;
 /** Paths sent to one `git check-ignore` call when labelling a folder's children. */
 const IGNORE_CHECK_CHUNK_SIZE = 1000;
 
+/** Below this many files, another Git process can cost more than the index lookups it saves. */
+const MIN_FILES_FOR_TRACKED_LOOKUP = 100;
+
 /** Children classified at once when listing a folder; each symlink costs a realpath and a stat. */
 const SYMLINK_RESOLVE_BATCH_SIZE = 64;
 
@@ -304,11 +307,10 @@ export const make = Effect.gen(function* () {
         ).pipe(Effect.timeoutOption(SYMLINK_TARGET_STAT_TIMEOUT));
       }
 
+      const compare = new Intl.Collator(undefined, { numeric: true }).compare;
       return {
         parentPath,
-        entries: entries.toSorted((left, right) =>
-          left.name.localeCompare(right.name, undefined, { numeric: true }),
-        ),
+        entries: entries.toSorted((left, right) => compare(left.name, right.name)),
       };
     },
   );
@@ -585,7 +587,34 @@ export const make = Effect.gen(function* () {
         // `[id]/page.tsx` counts as tracked when `i/page.tsx` is. status takes literal pathspecs.
         const isGlobPath = (entryPath: string) => /[*?[\\]/.test(entryPath);
         const ignored = new Set<string>();
-        const plainPaths = entries.map((entry) => entry.path).filter((p) => !isGlobPath(p));
+        let plainPaths: string[] = [];
+        let plainFileCount = 0;
+        for (const entry of entries) {
+          if (isGlobPath(entry.path)) continue;
+          plainPaths.push(entry.path);
+          if (entry.kind === "file") plainFileCount++;
+        }
+        // check-ignore scans the index per path. A single glob lists only direct tracked files,
+        // even at the root. Keep the index for the rest: it can hold skip-worktree .gitignore files.
+        if (!throughSymlink && plainFileCount >= MIN_FILES_FOR_TRACKED_LOOKUP) {
+          const pathspec = directoryGitPath ? `:(glob)${directoryGitPath}/*` : ":(glob)*";
+          const tracked = yield* vcsProcess
+            .run({
+              operation: "WorkspaceEntries.list",
+              command: "git",
+              args: ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--", pathspec],
+              cwd: path.join(normalizedCwd, gitRoot),
+              allowNonZeroExit: true,
+              timeoutMs: 10_000,
+              maxOutputBytes: 1024 * 1024,
+              outputMode: "error",
+            })
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (tracked?.exitCode === 0 && !tracked.stdoutInvalidUtf8) {
+            const trackedPaths = new Set(tracked.stdout.split("\0"));
+            plainPaths = plainPaths.filter((p) => !trackedPaths.has(p.slice(gitPrefix.length)));
+          }
+        }
         for (let offset = 0; offset < plainPaths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
           const result = yield* checkIgnore(
             plainPaths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),

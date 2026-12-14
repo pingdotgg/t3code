@@ -561,6 +561,12 @@ describe("wordsHast", () => {
     ).not.toContain("/etc/passwd");
   });
 
+  it("loosens a list for the wide items after a directive becomes a paragraph", () => {
+    expect(wordsHtml("-      one\n-      two\n- ::artifact-template{}\n-      three")).toBe(
+      '<ul dir="ltr">\n<li>one</li>\n<li>two</li>\n<li>\n<p>::artifact-template{}</p>\n</li>\n<li>\n<p>three</p>\n</li>\n</ul>',
+    );
+  });
+
   it.each([["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]]])(
     "finds the reference definitions in %j as Words reads them",
     (markdown, definitions) => {

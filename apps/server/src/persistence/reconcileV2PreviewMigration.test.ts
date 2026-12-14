@@ -118,6 +118,14 @@ describe("V2 preview upgrade", () => {
         [137, "RefreshLinkLabelSearchText"],
         [138, "ScheduledTaskGateScript"],
         [139, "DropUnusedNodeAndTurnItemIndexes"],
+        [140, "EffectClaimIndex"],
+        [141, "ActiveShellIndexDelegatedFrom"],
+        [142, "TurnItemFoldPlanningIndexes"],
+        [143, "LimitRecoveryWakeIndex"],
+        [144, "PendingHandoffIndex"],
+        [145, "ThreadWorktreeLookupIndex"],
+        [146, "IssueThreadIndex"],
+        [147, "ScheduledTaskSendMode"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
