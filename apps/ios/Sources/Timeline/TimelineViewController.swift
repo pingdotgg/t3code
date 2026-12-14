@@ -175,6 +175,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private var readyWindow: Range<Int>?
     private(set) var rendering: Task<Void, Never>?
     private var followsEnd = true
+    private var question: TimelineRow.ID?
     var followsLatest: Bool { followsEnd && restoring == nil && findSession == nil }
     var followingLivePage: Bool { followsLatest && !isCached && !rows.isEmpty }
     private var jumping = false
@@ -331,7 +332,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private func updateLatest(jump: Bool = false) {
         // Changing the viewport in the middle of a pan also moves its stopping point.
         guard jump || (!list.isDragging && !list.isDecelerating) else { return }
-        let remaining = bottom - list.contentOffset.y
+        let remaining = layout.frames.height + list.contentInset.bottom - list.bounds.maxY
         // Keep a held reply reachable after it finishes. In idle history,
         // a few points of movement shouldn't cost a whole row on the cover.
         let threshold = liveReply || latest != nil ? 4 : min(100, viewport.height / 3)
@@ -467,6 +468,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         readyWindow = nil
         open.removeAll()
         anchor = nil
+        question = nil
         reflow = nil
         followsEnd = true
         jumping = false
@@ -526,6 +528,16 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             self.loading != loading || self.isCached != isCached)
         let visibilityChanged = visibilityRevision.changed(from: self.visibilityRevision, in: filter.mode)
         let changedRun = filter.activeRun != activeRun
+        // Leave room for the first lines of a new answer without moving its links.
+        // A reconnect, a correction or a page of older history is not a new question.
+        if self.snapshot != snapshot {
+            question = nil
+        } else if samePrefix, followingLivePage, !isCached, let activeRun,
+                  let prompt = items[(changedRun ? previousCount - 1 : previousCount)...].last(where: {
+                      $0.kind == .user && $0.runId == activeRun && $0.steer == nil
+                  }) {
+            question = .item(prompt.id)
+        }
         let answersChanged = filter.mode == .zen && (changedRun ||
             (previousCount < items.count && items[previousCount...].contains { $0.kind == .assistant && ($0.runId == nil || $0.runId != activeRun) }))
         self.visibilityRevision = visibilityRevision
@@ -707,7 +719,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     private var bottom: CGFloat {
-        max(-list.contentInset.top, layout.frames.height + list.contentInset.bottom - viewport.height)
+        max(-list.contentInset.top, layout.height + list.contentInset.bottom - viewport.height)
     }
 
     private func rememberPosition(at requested: CGFloat? = nil) {
@@ -761,6 +773,12 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     // end restores following. Never infer intent from a measurement correction.
     private func applyPosition(_ changes: Changes? = nil) {
         updating = true
+        if let question, let index = indices[question] {
+            let space = viewport.height - list.contentInset.top - list.contentInset.bottom
+            layout.minimumHeight = layout.frames.top(index) + space
+        } else {
+            layout.minimumHeight = 0
+        }
         var target = list.contentOffset.y
         var lineTarget: (Int, TimelineCell.ReadingLine)?
         let saved = restoring?.anchor

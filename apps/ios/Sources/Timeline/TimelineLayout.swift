@@ -72,13 +72,15 @@ struct TimelineFrames {
 final class TimelineLayout: UICollectionViewLayout {
     var frames = TimelineFrames()
     var historyOffset: CGFloat?
+    var minimumHeight: CGFloat = 0
+    var height: CGFloat { max(frames.height, minimumHeight) }
 
     override func targetContentOffset(forProposedContentOffset proposed: CGPoint) -> CGPoint {
         CGPoint(x: proposed.x, y: historyOffset ?? proposed.y)
     }
 
     override var collectionViewContentSize: CGSize {
-        CGSize(width: collectionView?.bounds.width ?? 0, height: frames.height)
+        CGSize(width: collectionView?.bounds.width ?? 0, height: height)
     }
 
     override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
@@ -103,7 +105,7 @@ final class TimelineLayout: UICollectionViewLayout {
         guard let collectionView else { return }
         if delta != 0 {
             let context = UICollectionViewLayoutInvalidationContext()
-            context.contentSizeAdjustment = CGSize(width: 0, height: frames.height - collectionView.contentSize.height)
+            context.contentSizeAdjustment = CGSize(width: 0, height: height - collectionView.contentSize.height)
             context.contentOffsetAdjustment = CGPoint(x: 0, y: delta)
             invalidateLayout(with: context)
         }
