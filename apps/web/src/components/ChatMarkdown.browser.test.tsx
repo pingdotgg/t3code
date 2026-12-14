@@ -718,6 +718,37 @@ describe("ChatMarkdown streaming", () => {
     }
   });
 
+  it("keeps the selected words and a code block's wrap setting when the reply finishes", async () => {
+    setup();
+    const text = [
+      "The first paragraph.",
+      "The second paragraph has words worth citing.",
+      "```ts\nexport const veryLongLine = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot'];\n```",
+      "The final sentence.",
+    ].join("\n\n");
+    const message = (isStreaming: boolean) => (
+      <ChatMarkdown cwd="/tmp/project" text={text} isStreaming={isStreaming} />
+    );
+    await using screen = await render(message(true));
+    const { container, rerender } = screen;
+    const wrapToggle = () => container.querySelector<HTMLButtonElement>("button[aria-pressed]");
+    await vi.waitFor(() => expect(wrapToggle()?.getAttribute("aria-pressed")).toBe("true"));
+    await act(async () => wrapToggle()!.click());
+    expect(wrapToggle()!.getAttribute("aria-pressed")).toBe("false");
+
+    const paragraph = [...container.querySelectorAll("p")].find((node) =>
+      node.textContent?.startsWith("The second paragraph"),
+    )!;
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(paragraph);
+
+    await rerender(message(false));
+
+    expect(paragraph.isConnected).toBe(true);
+    expect(selection.toString()).toBe("The second paragraph has words worth citing.");
+    expect(wrapToggle()!.getAttribute("aria-pressed")).toBe("false");
+  });
+
   it("edits the current task text and marker after reusing a renderer", async () => {
     setup();
     let editedText: string | undefined;
