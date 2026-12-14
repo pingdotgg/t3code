@@ -1,0 +1,150 @@
+name: Prism Android nightly
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prism-android-nightly
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'BierDav/t3code' && github.ref_name == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    outputs:
+      upstream_tag: ${{ steps.source.outputs.upstream_tag }}
+      upstream_sha: ${{ steps.source.outputs.upstream_sha }}
+    steps:
+      # main already holds the newest upstream nightly fork-kit merged, with the
+      # Prism mobile changes. Not actions/checkout: upstream's vendored .repos
+      # tree holds gitlinks without a .gitmodules entry.
+      - name: Check out main and find its upstream nightly
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/history"
+          git -C "$RUNNER_TEMP/history" fetch -q --no-tags --filter=tree:0 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git -C "$RUNNER_TEMP/history" fetch -q --no-tags --filter=tree:0 https://github.com/pingdotgg/t3code.git '+refs/tags/*:refs/tags/*'
+          tag=$(git -C "$RUNNER_TEMP/history" tag --merged "$GITHUB_SHA" --sort=-v:refname 'v*-nightly.*' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$' | head -n 1 || true)
+          [[ -n "$tag" ]] || { echo "::error::main ($GITHUB_SHA) has no upstream nightly merged."; exit 1; }
+          if gh release view --repo "$GITHUB_REPOSITORY" --json body --jq .body 2>/dev/null | grep -Fxq "Upstream: $tag ($GITHUB_SHA)"; then
+            exit 0
+          fi
+          upstream_sha=$(git -C "$RUNNER_TEMP/history" rev-parse "refs/tags/$tag^{commit}")
+          git init -q .
+          git fetch -q --no-tags --filter=blob:none "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout -q --detach "$GITHUB_SHA"
+          printf 'upstream_tag=%s\nupstream_sha=%s\n' "$tag" "$upstream_sha" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-ci-deps
+        if: steps.source.outputs.upstream_tag != ''
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        if: steps.source.outputs.upstream_tag != ''
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build an ARM64 release APK
+        if: steps.source.outputs.upstream_tag != ''
+        working-directory: apps/mobile
+        env:
+          APP_VARIANT: preview
+          CI: "1"
+          EXPO_NO_DOTENV: "1"
+          EXPO_NO_GIT_STATUS: "1"
+          MOBILE_VERSION_POLICY: appVersion
+          NODE_OPTIONS: --max-old-space-size=4096
+          ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a
+          T3CODE_PRISM_ANDROID_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          ./node_modules/.bin/expo prebuild --platform android --clean --no-install
+          cd android
+          # Both URLs serve Maven Central; the default endpoint can return false 404s on runners.
+          cat > "$RUNNER_TEMP/prism-maven.gradle" <<'GRADLE'
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          def central = { repositories ->
+            repositories.all { repository ->
+              if (repository instanceof MavenArtifactRepository && repository.url?.host == 'repo.maven.apache.org') {
+                repository.url = uri('https://maven-central.storage-download.googleapis.com/maven2')
+              }
+            }
+          }
+          gradle.beforeSettings { settings ->
+            central(settings.pluginManagement.repositories)
+            central(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.beforeProject { project ->
+            central(project.buildscript.repositories)
+            central(project.repositories)
+          }
+          GRADLE
+          ./gradlew --init-script "$RUNNER_TEMP/prism-maven.gradle" --no-daemon :app:assembleRelease -x lintVitalAnalyzeRelease -x lintVitalRelease
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/t3chat-unsigned.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.source.outputs.upstream_tag != ''
+        with:
+          name: t3chat-unsigned
+          path: ${{ runner.temp }}/t3chat-unsigned.apk
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+
+  sign-and-publish:
+    needs: build
+    if: needs.build.outputs.upstream_tag != ''
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: prism-android-signing
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: t3chat-unsigned
+          path: ${{ runner.temp }}
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: build-tools;37.0.0
+      - name: Sign and verify the APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          EXPECTED_SIGNER: ${{ vars.ANDROID_SIGNER_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${KEYSTORE_B64:?}" "${KEYSTORE_PASSWORD:?}" "${EXPECTED_SIGNER:?}"
+          keystore="$RUNNER_TEMP/prism-t3chat.p12"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$keystore"
+          build_tools="$ANDROID_HOME/build-tools/37.0.0"
+          apk="$RUNNER_TEMP/t3chat.apk"
+          "$build_tools/apksigner" sign --ks "$keystore" --ks-key-alias t3chat --ks-pass env:KEYSTORE_PASSWORD --out "$apk" "$RUNNER_TEMP/t3chat-unsigned.apk"
+          "$build_tools/apksigner" verify --print-certs "$apk" | grep -F "certificate SHA-256 digest: $EXPECTED_SIGNER"
+          "$build_tools/aapt2" dump badging "$apk" | grep -F "package: name='at.quickme.t3chat' versionCode='$GITHUB_RUN_NUMBER'"
+      - name: Publish the signed nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ needs.build.outputs.upstream_tag }}
+          UPSTREAM_SHA: ${{ needs.build.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+          tag="prism-android-$GITHUB_RUN_NUMBER"
+          printf 'Upstream: %s (%s)\n\nBuilt from %s.\n' "$UPSTREAM_TAG" "$GITHUB_SHA" "$UPSTREAM_SHA" > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Prism Android $GITHUB_RUN_NUMBER" --notes-file "$RUNNER_TEMP/release-notes.md" \
+            "$RUNNER_TEMP/t3chat.apk"

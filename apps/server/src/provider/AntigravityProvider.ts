@@ -603,12 +603,43 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   yield* Deferred.succeed(republish, managed.refresh);
   yield* Deferred.succeed(applyUsageLimits, managed.applyUsageLimits);
 
+  const gatewayModels = [
+    ...new Set(
+      (options.environment?.AGY_LLM_GATEWAY_MODELS ?? "")
+        .split(",")
+        .map((slug) => slug.trim())
+        .filter(Boolean),
+    ),
+  ];
+  // A resumed ACP session can advertise the stock Gemini catalog. The gateway
+  // launcher can only serve its configured routes; don't publish that session's
+  // catalog over the working provider list (including a cached list at boot).
+  const gatewayCatalog = (
+    previous: ReadonlyArray<ServerProviderModel>,
+    observed: ReadonlyArray<ServerProviderModel>,
+  ) => {
+    if (gatewayModels.length === 0) return observed;
+    const bySlug = new Map([...previous, ...observed].map((model) => [model.slug, model]));
+    return gatewayModels.flatMap((slug) => {
+      const model = bySlug.get(slug);
+      return model ? [model] : [];
+    });
+  };
+
   const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     cwd?: string,
     session?: { readonly resumed?: boolean },
   ) {
     if (!settings.enabled) return;
+    if (
+      gatewayModels.length > 0 &&
+      !buildAntigravityModelsFromSession(started.sessionSetupResult).some((model) =>
+        gatewayModels.includes(model.slug),
+      )
+    ) {
+      return;
+    }
     const authoritative = session?.resumed !== true;
     const supportsAudioInput =
       started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true;
@@ -654,11 +685,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
           },
           checkedAt: updatedAt,
-          models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
-            defaultModel: defaultModelSlug,
-            authoritative,
-            supportsAudioInput,
-          }),
+          models: gatewayCatalog(
+            draft.models,
+            buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
+              defaultModel: defaultModelSlug,
+              authoritative,
+              supportsAudioInput,
+            }),
+          ),
           supportedRuntimeModes,
           supportsTextGeneration,
           ...(isOtherAccount(draft, email) ? { usageLimits: undefined } : {}),
@@ -722,11 +756,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     observeThinkingLevels(configOptions, authoritative);
     yield* SubscriptionRef.updateSome(metadata, (state) => {
       if (state.draft.auth.status !== "authenticated") return Option.none();
-      const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
-        defaultModel: defaultModelSlug,
-        authoritative,
-        supportsAudioInput: state.supportsAudioInput,
-      });
+      const models = gatewayCatalog(
+        state.draft.models,
+        buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
+          defaultModel: defaultModelSlug,
+          authoritative,
+          supportsAudioInput: state.supportsAudioInput,
+        }),
+      );
       if (Equal.equals(state.draft.models, models)) return Option.none();
       return Option.some({ ...state, draft: { ...state.draft, models } });
     });

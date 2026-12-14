@@ -75,6 +75,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   delegatedFrom: "keep",
   workflowRun: "keep",
   handoff: "keep",
+  autoPlaced: "keep",
   latestRunId: "null",
   latestRunRequestedAt: "null",
   latestRunStartedAt: "null",

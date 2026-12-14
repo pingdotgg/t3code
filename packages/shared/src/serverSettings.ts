@@ -6,6 +6,7 @@ import {
   defaultInstanceIdForDriver,
   globalIdleCompaction,
   type IdleCompactionMode,
+  isPlacementPick,
   isProviderAvailable,
   isProviderCheckoutInvestigationCapable,
   resolveProjectProviderInstanceEnabled,
@@ -46,10 +47,19 @@ const decodeServerObservabilitySettingsJson = Schema.decodeUnknownOption(
   ServerObservabilitySettingsJson,
 );
 
+/** A pick of a placement profile, which runs on one of the profile's accounts when text is generated. */
+export function isPlacementProfilePick(
+  settings: Pick<ServerSettings, "placementProfiles">,
+  selection: ModelSelection,
+): boolean {
+  return isPlacementPick(selection) && Object.hasOwn(settings.placementProfiles, selection.model);
+}
+
 export function isModelSelectionProviderEnabled(
   settings: ServerSettings,
   selection: ModelSelection,
 ): boolean {
+  if (isPlacementPick(selection)) return isPlacementProfilePick(settings, selection);
   return resolveTextGenerationSelectionEnabled(settings, null, selection.instanceId);
 }
 
@@ -133,8 +143,10 @@ export function resolveSourceControlWriterModelSelection(
 ): ModelSelection {
   const selection = settings.sourceControlWriterModelSelection;
   return selection &&
-    resolveTextGenerationSelectionEnabled(settings, projectId, selection.instanceId) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    (isPlacementPick(selection)
+      ? isPlacementProfilePick(settings, selection)
+      : resolveTextGenerationSelectionEnabled(settings, projectId, selection.instanceId) &&
+        isTextGenerationTargetUsable(settings, providers, selection.instanceId))
     ? selection
     : settings.textGenerationModelSelection;
 }
@@ -159,9 +171,11 @@ export function resolveReviewGuideModelSelection(
   const selection = settings.reviewGuideModelSelection;
   // Text generators and non-investigating agents cannot investigate a checkout read-only.
   return selection &&
-    textGeneratorForSelection(settings, selection.instanceId) === undefined &&
-    resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
-    isReviewGuideTargetUsable(settings, providers, selection.instanceId)
+    (isPlacementPick(selection)
+      ? isPlacementProfilePick(settings, selection)
+      : textGeneratorForSelection(settings, selection.instanceId) === undefined &&
+        resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
+        isReviewGuideTargetUsable(settings, providers, selection.instanceId))
     ? selection
     : resolveSourceControlWriterModelSelection(settings, providers, projectId);
 }
@@ -173,8 +187,10 @@ export function resolveSpeechPostProcessingModelSelection(
 ): ModelSelection {
   const selection = settings.speechPostProcessingModelSelection;
   return selection &&
-    isModelSelectionProviderEnabled(settings, selection) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    (isPlacementPick(selection)
+      ? isPlacementProfilePick(settings, selection)
+      : isModelSelectionProviderEnabled(settings, selection) &&
+        isTextGenerationTargetUsable(settings, providers, selection.instanceId))
     ? selection
     : settings.textGenerationModelSelection;
 }
@@ -437,6 +453,9 @@ export function applyServerSettingsPatch(
     mcpServers: mcpServersPatch,
     removeProjectMcpServer,
     setAgentMcpServerOff,
+    // Clients send the complete profile inventory and policy, including removed profiles and roles.
+    placementProfiles,
+    placementPolicy,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -542,6 +561,8 @@ export function applyServerSettingsPatch(
         : setAgentMcpServerOff.off
           ? [...disabled, setAgentMcpServerOff.name]
           : disabled.filter((name) => name !== setAgentMcpServerOff.name),
+    ...(placementProfiles === undefined ? {} : { placementProfiles }),
+    ...(placementPolicy === undefined ? {} : { placementPolicy }),
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(worktreeCleanupPatch === undefined

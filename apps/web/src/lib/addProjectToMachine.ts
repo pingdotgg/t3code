@@ -4,33 +4,40 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  getAddProjectInitialQuery,
+  getCloneDestinationPath,
+  getCloneDirectoryPath,
+  projectSubdirectory,
+} from "@t3tools/client-runtime/operations/projects";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type {
   EnvironmentId,
   ProjectCloneSnapshot,
   ProjectId,
   ScopedProjectRef,
 } from "@t3tools/contracts";
+import { cloneUrlForProtocol, withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { msg, plural, part, type Msg } from "gt-react";
 import { create } from "zustand";
 
 import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
-import { environmentProjectClonesAtom } from "../state/projectClones";
+import { readEnvironment } from "../state/environments";
+import { environmentProjectClonesAtom, holdProjectCloneToasts } from "../state/projectClones";
 import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
+import { newProjectId } from "./utils";
 
 /** Matches the server's read cap: a larger file would arrive truncated. */
-export const COPYABLE_FILE_MAX_BYTES = 1024 * 1024;
-
-/** The server lists at most this many ignored files, so one pick never exceeded it. */
-export const COPIED_FILES_MAX_COUNT = 200;
+const COPYABLE_FILE_MAX_BYTES = 1024 * 1024;
 
 const DEFAULT_COPIED_FILE_NAME = /^(?:\.env(?:\..+)?|\.envrc|\.dev\.vars)$/;
 
 /** Env files are the ignored files people almost always want on a new machine. */
-export function isDefaultCopiedFile(path: string): boolean {
+function isDefaultCopiedFile(path: string): boolean {
   const name = path.split("/").at(-1) ?? path;
   return DEFAULT_COPIED_FILE_NAME.test(name);
 }
@@ -47,7 +54,7 @@ export function withDecodedBom(read: {
   return missingBytes === 3 ? `\uFEFF${read.contents}` : read.contents;
 }
 
-export interface AddProjectToMachineInput {
+interface AddProjectToMachineInput {
   readonly source: { readonly environmentId: EnvironmentId; readonly cwd: string };
   /** Where the source project sits below its repository root, or "". */
   readonly subdirectory: string;
@@ -55,6 +62,8 @@ export interface AddProjectToMachineInput {
   readonly projectId: ProjectId;
   readonly title: string;
   readonly remoteUrl: string;
+  /** Pins the clone to SSH: no fallback to HTTPS when SSH is refused. */
+  readonly ssh: boolean;
   readonly destinationPath: string;
   readonly files: ReadonlyArray<string>;
 }
@@ -175,6 +184,7 @@ export async function addProjectToMachine(
         createdAt: new Date().toISOString(),
         remoteUrl: input.remoteUrl,
         destinationPath: input.destinationPath,
+        ...(input.ssh ? { protocol: "ssh" as const } : {}),
         ...(input.subdirectory ? { subdirectory: input.subdirectory } : {}),
       },
     },
@@ -255,4 +265,76 @@ export async function addProjectToMachine(
   if (options) await finish();
   else void finish();
   return projectId;
+}
+
+/** The env files git ignores in `project`, which a clone elsewhere brings along. */
+async function defaultCopiedFiles(project: EnvironmentProject): Promise<ReadonlyArray<string>> {
+  const source = readEnvironment(project.environmentId);
+  if (source?.serverConfig?.environment.capabilities.ignoredFileListing !== true) return [];
+  const listed = await executeAtomQuery(
+    appAtomRegistry,
+    projectEnvironment.listIgnoredFiles({
+      environmentId: project.environmentId,
+      input: { cwd: project.workspaceRoot },
+    }),
+    { label: "List files to copy", reportFailure: false },
+  );
+  if (listed._tag === "Failure") return [];
+  return listed.value.files
+    .filter((file) => file.byteLength <= COPYABLE_FILE_MAX_BYTES && isDefaultCopiedFile(file.path))
+    .map((file) => file.path);
+}
+
+/**
+ * Clones `project` onto `target` over SSH, into the folder that machine adds projects to, and
+ * brings its ignored env files. Resolves with the project there once the clone starts, or with
+ * `waitUntilReady` once it finished. `onStarted` runs before the clone's toasts may show.
+ */
+export async function cloneProjectOverSsh(
+  project: EnvironmentProject,
+  target: { readonly environmentId: EnvironmentId; readonly label: string },
+  options: {
+    readonly waitUntilReady?: boolean;
+    readonly onStarted?: (projectId: ProjectId) => void;
+  } = {},
+): Promise<ProjectId> {
+  // An environment on an older version reports the remote URL as configured, login included.
+  const sourceUrl = withoutRemoteUrlCredentials(
+    project.repositoryIdentity?.origin?.remoteUrl ??
+      project.repositoryIdentity?.locator.remoteUrl ??
+      "",
+  );
+  const sshUrl = cloneUrlForProtocol(sourceUrl, "ssh");
+  const settings = readEnvironment(target.environmentId)?.serverConfig?.settings;
+  const requestedId = newProjectId();
+  // The clone list can arrive before the start reply.
+  const releaseToastHold = holdProjectCloneToasts(
+    scopeProjectRef(target.environmentId, requestedId),
+  );
+  try {
+    const projectId = await addProjectToMachine(
+      {
+        source: { environmentId: project.environmentId, cwd: project.workspaceRoot },
+        subdirectory: projectSubdirectory(
+          project.repositoryIdentity?.rootPath,
+          project.workspaceRoot,
+        ),
+        target,
+        projectId: requestedId,
+        title: project.title,
+        remoteUrl: sshUrl ?? sourceUrl,
+        ssh: sshUrl !== null,
+        destinationPath: getCloneDestinationPath(
+          getAddProjectInitialQuery(settings?.addProjectBaseDirectory),
+          getCloneDirectoryPath(sourceUrl, settings?.ghqCloneLayout === true),
+        ),
+        files: await defaultCopiedFiles(project),
+      },
+      options.waitUntilReady ? { waitUntilReady: true } : undefined,
+    );
+    options.onStarted?.(projectId);
+    return projectId;
+  } finally {
+    releaseToastHold();
+  }
 }

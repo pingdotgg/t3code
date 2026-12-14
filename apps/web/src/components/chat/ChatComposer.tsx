@@ -52,11 +52,13 @@ import type {
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+import { placementCommandProvider, placementDisplaySelection } from "@t3tools/shared/placement";
 import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   clampManagedRuntimeMode,
+  PLACEMENT_DRIVER_KIND,
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -1250,7 +1252,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         runtimeModeCeilingDenial ??
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
-  const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  const selectedProviderStatus =
+    placementCommandProvider(
+      providerStatuses,
+      { instanceId: selectedInstanceId, model: selectedModel },
+      settings.placementProfiles,
+    ) ??
+    selectedProviderEntry?.snapshot ??
+    null;
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;
@@ -1261,7 +1270,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     useProviderWorkspaceSnapshotRefresh({
       environmentId,
       gitCwd,
-      instanceId: selectedProviderEntry?.instanceId,
+      instanceId: selectedProviderStatus?.instanceId,
     });
 
   const selectedPromptEffort = composerProviderState.promptEffort;
@@ -1463,7 +1472,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     freshSessionAvailable: props.onFreshSession !== undefined,
     compactSlashCommandAvailable,
     slashCommandAtPromptStart,
-    selectedProvider,
+    selectedProvider: selectedProviderStatus?.driver ?? selectedProvider,
     selectedProviderSkills,
     selectedProviderSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
@@ -3189,6 +3198,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : composerControlsCollapsed
       ? 0
       : expandedControlsIconOnlyBlockCount;
+  const pickerDisplaySelection = placementDisplaySelection({
+    selection: selectedModelSelection,
+    tags: activeThread?.tags,
+    placementProfiles: settings.placementProfiles,
+    current: activeThread?.modelSelection,
+  });
+  const pickerDisplayShowingProfile = pickerDisplaySelection.instanceId !== selectedInstanceId;
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
@@ -3197,9 +3213,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         routeKind={typeof composerDraftTarget === "string" ? "draft" : routeKind}
         routeThreadRef={routeThreadRef}
         draftId={typeof composerDraftTarget === "string" ? composerDraftTarget : draftId}
-        selectedProvider={selectedProvider}
-        selectedInstanceId={selectedInstanceId}
-        selectedModel={selectedModel}
+        selectedProvider={pickerDisplayShowingProfile ? PLACEMENT_DRIVER_KIND : selectedProvider}
+        selectedInstanceId={pickerDisplaySelection.instanceId}
+        selectedModel={pickerDisplaySelection.model}
         selectedProviderModels={selectedProviderModels}
         composerModelOptions={composerModelOptions}
         reportedModelSelection={reportedModelSelection}
@@ -3224,10 +3240,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         multipleModelsEnabled={routeKind === "draft" && supportsMultipleModels}
         multipleModelSelections={multipleModelSelections}
         onMultipleModelSelectionsChange={handleMultipleModelSelectionsChangeStable}
-        selectedModelSelection={selectedModelSelection}
+        selectedModelSelection={pickerDisplaySelection}
         onProviderModelSelect={onProviderModelSelect}
         activeThreadModelSelection={activeThreadModelSelection}
-        selectedModelForPickerWithCustomFallback={selectedModelForPickerWithCustomFallback}
+        selectedModelForPickerWithCustomFallback={
+          pickerDisplayShowingProfile
+            ? pickerDisplaySelection.model
+            : selectedModelForPickerWithCustomFallback
+        }
         lockedProvider={lockedProvider}
         lockedContinuationGroupKey={lockedContinuationGroupKey}
         providerInstanceEntries={providerInstanceEntries}
