@@ -258,11 +258,15 @@ export function formatResetsIn(
   return resolve(msg`resets in ${{ duration }}`);
 }
 
-function maskedEmail(email: string) {
+function maskedEmail(email: string, distinguish = false) {
   const [local, domain] = email.split("@");
-  return local && domain
-    ? `${local.slice(0, local.length > 3 ? 2 : 1)}•••@${domain[0]}•••`
-    : "••••••";
+  if (!local || !domain) return "••••••";
+  const suffix = distinguish && local.length > 4 ? local.slice(-1) : "";
+  return `${local.slice(0, local.length > 3 ? 2 : 1)}•••${suffix}@${domain[0]}•••`;
+}
+
+export function ledgerSourceLabel(label: string) {
+  return label.replace(/\S+@\S+/g, (email) => maskedEmail(email));
 }
 
 type AccountIdentity = Pick<LimitAccount, "key" | "displayName" | "email">;
@@ -293,8 +297,10 @@ function ledgerAccountNames(
     group.sort(
       (a, b) => (a.email ?? "").localeCompare(b.email ?? "") || a.key.localeCompare(b.key),
     );
+    const distinguish = !reveal && group.some((account) => account.email !== group[0]?.email);
     group.forEach((account, index) => {
-      names.set(account.key, group.length === 1 ? label : `${label} · ${index + 1}`);
+      const hint = distinguish && account.email ? maskedEmail(account.email, true) : label;
+      names.set(account.key, group.length === 1 ? label : `${hint} · ${index + 1}`);
     });
   }
   return names;

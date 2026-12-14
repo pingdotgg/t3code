@@ -391,7 +391,11 @@ describe("pools", () => {
     const [account] = collectLimitAccounts(input);
     expect(account?.limits.windows[0]?.usedPercent).toBe(55);
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
-    expect(account?.redeem).toEqual({ environmentId: "env-a", input: { instanceId: "claude" } });
+    expect(account?.redeem).toMatchObject({
+      environmentId: "env-a",
+      label: "Laptop",
+      input: { instanceId: "claude" },
+    });
     expect(account?.environments).toEqual([{ environmentId: "env-a", label: "Laptop" }]);
   });
 
@@ -421,7 +425,11 @@ describe("pools", () => {
     ]);
     const [account] = collectLimitAccounts(input);
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
-    expect(account?.redeem).toEqual({ environmentId: "env-b", input: { instanceId: "codex" } });
+    expect(account?.redeem).toMatchObject({
+      environmentId: "env-b",
+      label: "Desktop",
+      input: { instanceId: "codex" },
+    });
   });
 
   it("keeps one email in two workspaces apart while merging each workspace's duplicates", () => {

@@ -70,7 +70,12 @@ export function UsageLimitsSection({ now: refreshedAt }: { readonly now: number 
         <p className="text-sm text-muted-foreground">{gt`No limits reported.`}</p>
       ) : null}
       {pools.map((pool) => (
-        <UsageLimitLedger key={pool.driver} pool={pool} now={now} />
+        <UsageLimitLedger
+          key={pool.driver}
+          pool={pool}
+          now={now}
+          showMachine={presentations.size > 1}
+        />
       ))}
       {quotaSources.map((source) => (
         <section key={source.key} className="space-y-2">

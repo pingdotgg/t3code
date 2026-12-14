@@ -6,6 +6,7 @@ import {
   ledgerBalance,
   ledgerCellTimes,
   ledgerCountdown,
+  ledgerSourceLabel,
   ledgerStatus,
   ledgerTable,
 } from "@t3tools/shared/usageLimitsCopy";
@@ -17,6 +18,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ResetCredits, barColor } from "./UsageLimits";
 
 function LimitValue({
@@ -58,10 +60,14 @@ function LimitValue({
   const muted = stale || locked;
   const warning = muted ? null : low ? gt`Low` : overPace ? gt`Over pace` : null;
   const fill = muted ? "var(--muted-foreground)" : warning ? "var(--warning-foreground)" : color;
-  const [timing, refill] =
-    stale || locked
-      ? ledgerCellTimes(cell, (at) => ledgerCountdown(at, now, m), m)
-      : [formatResetsIn(window, now, m) ?? gt`Reset time unknown`];
+  const [timing, refill] = muted
+    ? ledgerCellTimes(cell, (at) => ledgerCountdown(at, now, m), m)
+    : [
+        formatResetsIn(window, now, m) ??
+          (window.usedPercent === 0 || window.id === "monthly_spend"
+            ? null
+            : gt`Reset time unknown`),
+      ];
   return (
     <div role="cell" className="@container/value grid min-w-0 gap-1.5 text-xs tabular-nums">
       <div className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5 @min-[14rem]/value:gap-x-2">
@@ -78,12 +84,17 @@ function LimitValue({
           {ledgerBalance(cell, used, m)}
         </span>
         {warning && (
-          <span className="inline-flex items-center gap-1 text-warning-foreground">
+          <SharedTooltipTrigger
+            render={<span className="inline-flex items-center gap-1 text-warning-foreground" />}
+            label={warning}
+          >
             {low ? <AlertTriangleIcon className="size-3" /> : <TrendingUpIcon className="size-3" />}
             <span className="sr-only @min-[16rem]/value:not-sr-only">{warning}</span>
-          </span>
+          </SharedTooltipTrigger>
         )}
-        {!locked && <span className="ms-auto text-end text-muted-foreground">{timing}</span>}
+        {!locked && timing && (
+          <span className="ms-auto text-end text-muted-foreground">{timing}</span>
+        )}
       </div>
       <div className="relative h-1 rounded-sm bg-foreground/15" aria-hidden>
         <div
@@ -122,10 +133,12 @@ function AccountName({
   row,
   name,
   showPlan,
+  showMachine,
 }: {
   readonly row: LedgerRow;
   readonly name: string;
   readonly showPlan: boolean;
+  readonly showMachine: boolean;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -148,12 +161,16 @@ function AccountName({
         </span>
       )}
       {showPlan && account.plan && <span>{account.plan}</span>}
-      {readings && (
+      {readings ? (
         <span>
           {gt`${{ count: readings.length }} machines`} ·{" "}
-          {gt`Latest from ${{ machine: readings[0]!.label }}`}
+          {gt`Latest from ${{ machine: ledgerSourceLabel(readings[0]!.label) }}`}
         </span>
-      )}
+      ) : showMachine ? (
+        <span>
+          {ledgerSourceLabel(account.environments[0]?.label ?? account.sourceLabel ?? "")}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -161,9 +178,11 @@ function AccountName({
 export function UsageLimitLedger({
   pool,
   now,
+  showMachine,
 }: {
   readonly pool: LimitPool;
   readonly now: number;
+  readonly showMachine: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -225,6 +244,7 @@ export function UsageLimitLedger({
         </div>
         {rows.map((row) => {
           const { account } = row;
+          const name = names.get(account.key)!;
           const banked = account.limits.resetCredits;
           return (
             <div
@@ -232,7 +252,7 @@ export function UsageLimitLedger({
               role="row"
               className="col-span-full grid grid-cols-subgrid items-start gap-y-3 border-b border-border/70 py-3 last:border-b-0"
             >
-              <AccountName row={row} name={names.get(account.key)!} showPlan={showPlan} />
+              <AccountName row={row} name={name} showPlan={showPlan} showMachine={showMachine} />
               {fields.map(({ window, label, index }) => (
                 <LimitValue
                   key={`${window.kind}:${window.id}`}
@@ -246,15 +266,18 @@ export function UsageLimitLedger({
               ))}
               {credits && (
                 <div role="cell" className="min-w-0 text-xs text-muted-foreground empty:hidden">
-                  {banked && account.redeem ? (
-                    <ResetCredits
-                      key={account.redeem.environmentId}
-                      environmentId={account.redeem.environmentId}
-                      input={account.redeem.input}
-                      credits={banked}
-                      now={now}
-                      compact
-                    />
+                  {banked?.availableCount && account.redeem ? (
+                    <>
+                      <span className="@2xl/ledger:hidden">{gt`Reset credits`}</span>
+                      <ResetCredits
+                        key={JSON.stringify(account.redeem)}
+                        ledgerLabel={`${name} · ${ledgerSourceLabel(account.redeem.label)}`}
+                        environmentId={account.redeem.environmentId}
+                        input={account.redeem.input}
+                        credits={banked}
+                        now={now}
+                      />
+                    </>
                   ) : banked?.availableCount ? (
                     <span>
                       {gt`Reset credits`} · {banked.availableCount}

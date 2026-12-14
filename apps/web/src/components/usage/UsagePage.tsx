@@ -439,12 +439,7 @@ export function UsagePage() {
               value={String(windowDays)}
               onValueChange={(value) => selectWindow(Number(value))}
             >
-              <SelectTrigger
-                aria-label={gt`Usage period`}
-                size="compact"
-                variant="ghost"
-                className="w-auto min-w-0"
-              >
+              <SelectTrigger aria-label={gt`Usage period`} size="compact" variant="ghost">
                 <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -500,7 +495,7 @@ export function UsagePage() {
   return (
     <AppRouteModal label={gt`Usage`} actionsRef={modalActionsRef}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="@container/usage-header flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b py-2 ps-5 pe-2">
+        <header className="@container/usage-header flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b py-2 ps-5 pe-2 [reading-flow:flex-visual]">
           {topbarContent}
         </header>
 

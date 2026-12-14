@@ -330,6 +330,9 @@ export interface LimitAccount {
   readonly readings?: readonly LimitReading[];
   readonly redeem: {
     readonly environmentId: EnvironmentId;
+    readonly label: string;
+    /** A new login on the same instance must invalidate an open confirmation. */
+    readonly identity: string;
     readonly input: ProviderConsumeResetCreditInput;
   } | null;
   readonly limits: ServerProviderUsageLimits;
@@ -457,8 +460,9 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
+      const identity = nativeRowKey(resolveKey, environmentId, provider);
       merge(
-        nativeRowKey(resolveKey, environmentId, provider),
+        identity,
         {
           key: `${environmentId}:${provider.instanceId}`,
           driver: provider.driver,
@@ -468,7 +472,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           accentColor: provider.accentColor,
           environments: [{ environmentId, label }],
           sourceLabel: null,
-          redeem: { environmentId, input: { instanceId: provider.instanceId } },
+          redeem: { environmentId, label, identity, input: { instanceId: provider.instanceId } },
           limits: provider.usageLimits,
         },
         environmentId,
@@ -487,8 +491,9 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+        const identity = hubRowKey(resolveKey, environmentId, source, account);
         merge(
-          hubRowKey(resolveKey, environmentId, source, account),
+          identity,
           {
             key,
             driver: account.driver,
@@ -501,6 +506,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
             redeem: account.usageLimits.resetCredits?.nextCreditId
               ? {
                   environmentId,
+                  label: sourceLabel,
+                  identity,
                   input: {
                     sourceId: source.id,
                     accountId: account.id,
