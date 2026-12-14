@@ -368,7 +368,7 @@ export function ConnectionEnvironmentRow(props: {
           alignItems: "center",
           gap: 12,
           paddingLeft: 16,
-          paddingRight: 4,
+          paddingRight: props.opensDetails ? 16 : 4,
           paddingTop: 14,
           paddingBottom: 14,
         }}
@@ -431,26 +431,31 @@ export function ConnectionEnvironmentRow(props: {
             name="pin"
             size={15}
             color={entry.pinned === true ? theme.foreground : theme.iconMuted}
-            opacity={entry.pinned === true ? 1 : 0.45}
           />
         </Pressable>
+        {props.opensDetails ? (
+          <View
+            layout={{ width: 1, height: 24 }}
+            style={{ background: theme.iconMuted, opacity: 0.6 }}
+          />
+        ) : null}
         <Switch
           value={status.enabled}
           disabled={status.unsupported && !status.canRetry}
           onChange={(next) => setEnvironmentEnabled(environmentId, next)}
         />
-        <Pressable
-          onPress={props.onToggle}
-          layout={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
-        >
-          <Icon
-            name={
-              props.opensDetails ? "chevron.right" : props.expanded ? "chevron.up" : "chevron.down"
-            }
-            size={12}
-            color={theme.iconMuted}
-          />
-        </Pressable>
+        {!props.opensDetails ? (
+          <Pressable
+            onPress={props.onToggle}
+            layout={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+          >
+            <Icon
+              name={props.expanded ? "chevron.up" : "chevron.down"}
+              size={12}
+              color={theme.iconMuted}
+            />
+          </Pressable>
+        ) : null}
       </View>
 
       {props.expanded ? (
@@ -535,7 +540,7 @@ function CloudRowShell(props: {
   readonly pinned?: boolean;
   readonly onTogglePinned?: () => void;
   readonly onOpen?: () => void;
-  readonly chevron: "open" | "dimmed" | null;
+  readonly opensDetails?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -548,7 +553,7 @@ function CloudRowShell(props: {
         alignItems: "center",
         gap: 12,
         paddingLeft: 16,
-        paddingRight: 4,
+        paddingRight: 16,
         paddingTop: 14,
         paddingBottom: 14,
       }}
@@ -591,20 +596,16 @@ function CloudRowShell(props: {
             name="pin"
             size={15}
             color={props.pinned === true ? theme.foreground : theme.iconMuted}
-            opacity={props.pinned === true ? 1 : 0.45}
           />
         </Pressable>
       )}
+      {props.opensDetails ? (
+        <View
+          layout={{ width: 1, height: 24 }}
+          style={{ background: theme.iconMuted, opacity: 0.6 }}
+        />
+      ) : null}
       <Switch value={props.value} disabled={props.disabled} onChange={props.onValueChange} />
-      {props.chevron === null ? null : (
-        <Pressable
-          onPress={open ?? (() => undefined)}
-          layout={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
-          style={{ opacity: props.chevron === "open" ? 1 : 0.4 }}
-        >
-          <Icon name="chevron.right" size={12} color={theme.iconMuted} />
-        </Pressable>
-      )}
     </View>
   );
 }
@@ -647,8 +648,7 @@ function ConnectedCloudRow(props: {
       onValueChange={(enabled) => setEnvironmentEnabled(environmentId, enabled)}
       pinned={presentation.entry.pinned === true}
       onTogglePinned={() => setEnvironmentPinned(environmentId, presentation.entry.pinned !== true)}
-      {...(open === undefined ? {} : { onOpen: () => open(environmentId) })}
-      chevron={open === undefined ? null : "open"}
+      {...(open === undefined ? {} : { onOpen: () => open(environmentId), opensDetails: true })}
     />
   );
 }
@@ -705,7 +705,7 @@ function availablePresentation(
   };
 }
 
-function AvailableCloudRow(props: { readonly entry: AvailableRelay; readonly chevron: boolean }) {
+function AvailableCloudRow(props: { readonly entry: AvailableRelay }) {
   const m = useMessages();
   const { entry } = props;
   const presented = availablePresentation(entry, m);
@@ -735,7 +735,6 @@ function AvailableCloudRow(props: { readonly entry: AvailableRelay; readonly che
             ),
         );
       }}
-      chevron={props.chevron ? "dimmed" : null}
     />
   );
 }
@@ -792,11 +791,7 @@ export function CloudEnvironmentRows(props: {
             />
           ))}
           {shown.map((entry) => (
-            <AvailableCloudRow
-              key={entry.environment.environmentId}
-              entry={entry}
-              chevron={props.onOpenEnvironment !== undefined}
-            />
+            <AvailableCloudRow key={entry.environment.environmentId} entry={entry} />
           ))}
         </Card>
       ) : discovery.refreshing ? (

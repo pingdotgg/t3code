@@ -17,16 +17,4 @@ export const SCHEDULED_TASK_SEND_MODE_COPY: Record<
       "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.",
     ),
   },
-  steer: {
-    label: msg({ context: "scheduled task delivery mode" })`Steer only`,
-    description: msg(
-      "Steers the current turn, like steering from the composer. If the thread is idle, nothing is sent and the run fails. If the turn ends just as the prompt arrives, the prompt starts a new turn. A task with no thread yet starts one.",
-    ),
-  },
-  restart: {
-    label: msg({ context: "scheduled task delivery mode" })`Restart`,
-    description: msg(
-      "Stops the current turn and starts over with this prompt, like restarting from the composer. If the thread is idle, nothing is sent and the run fails. If the turn ends just as the prompt arrives, the prompt starts a new turn. A task with no thread yet starts one.",
-    ),
-  },
 };

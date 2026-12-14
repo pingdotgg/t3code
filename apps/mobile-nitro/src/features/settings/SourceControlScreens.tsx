@@ -161,6 +161,12 @@ function IntegrationRow(props: {
       ) : (
         <View layout={{ flex: 1 }}>{summary}</View>
       )}
+      {props.onPress && props.toggle ? (
+        <View
+          layout={{ width: 1, height: 24 }}
+          style={{ background: theme.iconMuted, opacity: 0.6 }}
+        />
+      ) : null}
       {props.toggle ? (
         <Switch
           value={props.toggle.value}
@@ -168,7 +174,7 @@ function IntegrationRow(props: {
           onChange={props.toggle.onChange}
         />
       ) : null}
-      {props.onPress ? (
+      {props.onPress && !props.toggle ? (
         <Pressable
           onPress={props.onPress}
           layout={{ minWidth: 24, minHeight: 44, alignItems: "center", justifyContent: "center" }}

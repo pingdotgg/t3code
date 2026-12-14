@@ -46,9 +46,14 @@ export const EVENT_CODE_SHORTCUT_KEYS: Readonly<Record<string, string>> = {
   Slash: "/",
 };
 
-// macOS US layout Option+letter glyphs (Option+P types "π"). Dead keys (E, I, N, U) are absent.
+// macOS US layout Option+letter glyphs (Option+P types "π"). Dead keys (E, I, N, U) report
+// "Dead" alone, but their spacing accent when Cmd is also held (Safari's Cmd+Option+E is "´").
 const US_MAC_OPTION_GLYPH_LETTERS: ReadonlyMap<string, string> = new Map([
   ["å", "a"],
+  ["´", "e"],
+  ["ˆ", "i"],
+  ["˜", "n"],
+  ["¨", "u"],
   ["∫", "b"],
   ["ç", "c"],
   ["∂", "d"],
@@ -182,7 +187,9 @@ export function createKeybindingShortcutMatcher(
   const isMac = isMacPlatform(platform);
   const letterKey = duplicateSymbolLetterKey(event, keyboardLayoutMap);
   const keys =
-    !isMac && event.getModifierState?.("AltGraph") && !/^[a-z0-9]$/i.test(event.key)
+    !isMac &&
+    event.getModifierState?.("AltGraph") &&
+    ((!event.ctrlKey && !event.altKey) || !/^[a-z0-9]$/i.test(event.key))
       ? new Set<string>()
       : letterKey
         ? new Set([letterKey])

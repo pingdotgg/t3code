@@ -30,12 +30,14 @@ import {
   managedRuntimeModeDenial,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -1007,20 +1009,21 @@ export const layer = Layer.effect(
       const { messages } = yield* threadManagement.getThreadRecords(threadId, ["messages"], {
         messageIds: [...candidateMessageIds],
       });
-      const taskMessageIds = new Set(
+      const taskMessages = new Map(
         messages
           .filter((message) => message.scheduledTaskId === taskId)
-          .map((message) => message.id),
+          .map((message) => [message.id, message] as const),
       );
       const occurrences = queued
-        .filter((run) => taskMessageIds.has(run.userMessageId))
+        .filter((run) => taskMessages.has(run.userMessageId))
         .toSorted((left, right) => left.ordinal - right.ordinal);
       const [firstQueued] = occurrences;
+      const message = firstQueued && taskMessages.get(firstQueued.userMessageId);
       return occurrences.some((run) => run.queueHeld === true)
         ? { state: "held" as const }
-        : firstQueued !== undefined
-          ? { state: "queued" as const, runId: firstQueued.id }
-          : awaiting.some((run) => taskMessageIds.has(run.userMessageId))
+        : firstQueued !== undefined && message !== undefined
+          ? { state: "queued" as const, runId: firstQueued.id, message }
+          : awaiting.some((run) => taskMessages.has(run.userMessageId))
             ? { state: "awaiting" as const }
             : null;
     });
@@ -1072,6 +1075,7 @@ export const layer = Layer.effect(
           UPDATE scheduled_tasks
           SET last_run_status = 'succeeded', last_run_error = NULL
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+            AND pending_outcome_message_id = ${messageId}
             AND last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}
           RETURNING task_id
         `;
@@ -1082,6 +1086,7 @@ export const layer = Layer.effect(
         sql`
           UPDATE scheduled_tasks SET last_run_queued = ${queued ? 1 : 0}
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+            AND pending_outcome_message_id = ${messageId}
             AND last_run_queued != ${queued ? 1 : 0}
           RETURNING task_id
         `.pipe(Effect.map((rows) => rows.length > 0));
@@ -1091,6 +1096,7 @@ export const layer = Layer.effect(
         const [stillThisRun] = yield* sql`
           SELECT 1 AS present FROM scheduled_tasks
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+            AND pending_outcome_message_id = ${messageId}
         `;
         if (stillThisRun === undefined) return;
         const afterSequence = yield* threadManagement.getThreadEventSequence(threadId);
@@ -1150,8 +1156,10 @@ export const layer = Layer.effect(
         if ((yield* readMessageRunId) !== runId) continue;
         // A message steered into another run's turn is settled only once its delivery is. A
         // late fallback moves it to its own run, which this watch then follows.
+        let undelivered = false;
         if (current.userMessageId !== messageId) {
           yield* threadManagement.awaitActiveSteerDelivery(threadId, messageId);
+          const beforeRead = yield* threadManagement.getThreadEventSequence(threadId);
           // The steer's item stays on the run it was sent to, even after a restart continues it.
           const { turnItems: unread } = yield* threadManagement.getProjectThreadRecords(
             thread,
@@ -1166,7 +1174,11 @@ export const layer = Layer.effect(
           if ((yield* readMessageRunId) !== runId) continue;
           if (unread.some((item) => item.type === "user_message" && item.messageId === messageId)) {
             const unreadSettled = threadManagement
-              .streamStoredEventsFrom({ threadId, afterSequence, eventType: "turn-item.updated" })
+              .streamStoredEventsFrom({
+                threadId,
+                afterSequence: beforeRead,
+                eventType: "turn-item.updated",
+              })
               .pipe(
                 Stream.filter(
                   ({ event }) =>
@@ -1178,18 +1190,22 @@ export const layer = Layer.effect(
                 Stream.runHead,
                 Effect.as(null),
               );
-            yield* Effect.raceFirst(movedToNewRun, unreadSettled).pipe(
-              Effect.timeoutOption(Duration.millis(RUN_OUTCOME_WAIT_MS)),
+            // The host turn and its delivery effect have both ended. Give a late requeue
+            // time to land, but never watch an orphaned pending item forever.
+            const settled = yield* Effect.raceFirst(movedToNewRun, unreadSettled).pipe(
+              Effect.timeoutOption("30 seconds"),
             );
-            continue;
+            if (Option.isSome(settled) || (yield* readMessageRunId) !== runId) continue;
+            undelivered = true;
           }
         }
-        if (run.status === "completed") {
+        if (run.status === "completed" && !undelivered) {
           const cleared = yield* clearHeldWarning;
           const unqueued = yield* markQueued(false);
           const removed = yield* sql`
             DELETE FROM scheduled_tasks
             WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+            AND pending_outcome_message_id = ${messageId}
               AND last_run_status = 'succeeded' AND next_run_at IS NULL
               AND json_extract(schedule_json, '$.type') = 'once'
               AND julianday(last_run_at) >= julianday(json_extract(schedule_json, '$.runAt'))
@@ -1207,12 +1223,16 @@ export const layer = Layer.effect(
           { turnItemRunId: run.id, turnItemTypes: ["error"], turnItemStatuses: ["failed"] },
         );
         const error =
-          latestRootProviderFailure(run, turnItems)?.message ?? UNSUCCESSFUL_RUN_ERRORS[run.status];
+          latestRootProviderFailure(run, turnItems)?.message ??
+          (run.status === "completed"
+            ? "The turn ended without reading this prompt."
+            : UNSUCCESSFUL_RUN_ERRORS[run.status]);
         // Clears Queued in the same write, so no read sees the run as succeeded meanwhile.
         const updated = yield* sql`
           UPDATE scheduled_tasks
           SET last_run_status = 'failed', last_run_error = ${error}, last_run_queued = 0
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+            AND pending_outcome_message_id = ${messageId}
             AND (last_run_status = 'succeeded'
               OR (last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}))
           RETURNING task_id
@@ -1268,12 +1288,12 @@ export const layer = Layer.effect(
             : null;
       const cwd = worktreePath ?? root;
       if (cwd === undefined) return "Could not find the project folder for the gate script.";
-      const shell = (yield* HostProcess.isWindows)
-        ? { command: "cmd.exe", args: ["/d", "/s", "/c", script] }
-        : { command: "/bin/sh", args: ["-c", script] };
+      const shell = (yield* HostProcess.isWindows) ? "cmd.exe" : "/bin/sh";
       const runIn = (folder: string) =>
         processRunner.value.run({
-          ...shell,
+          command: shell,
+          args: [script],
+          shell: true,
           cwd: folder,
           timeout: GATE_TIMEOUT,
           timeoutBehavior: "timedOutResult",
@@ -1360,7 +1380,8 @@ export const layer = Layer.effect(
             const promotes =
               occurrence.state === "queued" &&
               scheduledTaskThreadMode(active) === "continue" &&
-              (active.sendMode === "auto" || active.sendMode === "steer");
+              active.sendMode === "auto" &&
+              !isSlashCommand(occurrence.message);
             // A pause or edit during the lookup wins over promoting the waiting copy.
             if (promotes && (yield* findTask(active.id))?.updatedAt !== active.updatedAt) {
               return { task: active, threadId: null, dispatchFailed: false };
@@ -1376,7 +1397,15 @@ export const layer = Layer.effect(
                   ),
                   queuedRunId: occurrence.runId,
                 })
-                .pipe(Effect.orElseSucceed(() => false)));
+                .pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning("Could not steer queued scheduled task", {
+                      taskId: active.id,
+                      queuedRunId: occurrence.runId,
+                      reason: error._tag,
+                    }).pipe(Effect.as(false)),
+                  ),
+                ));
             yield* rescheduleMissedRun(
               active,
               startedAt,
@@ -1462,7 +1491,6 @@ export const layer = Layer.effect(
           threadId: ThreadId,
           projectId: ProjectId,
           retries: number,
-          mode = boundMode,
         ): ReturnType<typeof threadManagement.sendToThread> =>
           threadManagement
             .sendToThread({
@@ -1473,7 +1501,7 @@ export const layer = Layer.effect(
               scheduledTaskId: active.id,
               text: prompt,
               attachments: [],
-              mode,
+              mode: boundMode,
               ...(threadMode === "fresh_session" ? { freshContext: true } : {}),
               createdBy: active.createdBy,
               creationSource: active.creationSource,
@@ -1488,7 +1516,7 @@ export const layer = Layer.effect(
                         Effect.flatMap((shell) =>
                           shell === null || shell.projectId === projectId
                             ? Effect.fail(error)
-                            : sendBound(threadId, shell.projectId, retries - 1, mode),
+                            : sendBound(threadId, shell.projectId, retries - 1),
                         ),
                       ),
               }),
@@ -1681,6 +1709,7 @@ export const layer = Layer.effect(
         WHERE task_id = ${task.id}
           AND next_run_at IS ${task.nextRunAt}
           AND last_run_at IS ${task.lastRunAt}
+          AND updated_at = ${task.updatedAt}
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
@@ -1692,9 +1721,9 @@ export const layer = Layer.effect(
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
-        const now = yield* localNow;
-        const nowMs = DateTime.toEpochMillis(now);
+        const nowMs = yield* Clock.currentTimeMillis;
         if (yield* dueTasks.isIdle(nowMs)) return;
+        const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
         const readVersion = yield* dueTasks.version;
         const [next] = yield* sql<{ next_run_at: string | null }>`
         SELECT MIN(next_run_at) AS next_run_at FROM scheduled_tasks
@@ -1775,8 +1804,9 @@ export const layer = Layer.effect(
                 DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot)
                   ? iso(slot)
                   : nextRunAfterRun(task, now);
-              // A one-time run, or a still-due fixed-time slot inside its grace period, commits
-              // its dispatch with an accepted receipt; without one, run it again.
+              // A one-time run, a still-due fixed-time slot inside its grace period, or an interval
+              // run that was due when it started (not a Run now ahead of it) commits its dispatch
+              // with an accepted receipt; without one, run it again.
               const retryAt =
                 next === null && task.enabled && task.schedule.type === "once"
                   ? DateTime.make(task.schedule.runAt)
@@ -1786,7 +1816,14 @@ export const layer = Layer.effect(
                       Option.isSome(scheduledNext) &&
                       DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
                     ? Option.some(slot)
-                    : Option.none();
+                    : task.enabled &&
+                        task.schedule.type === "interval" &&
+                        Option.isSome(startedAt) &&
+                        Option.isSome(scheduledNext) &&
+                        DateTime.toEpochMillis(scheduledNext.value) <=
+                          DateTime.toEpochMillis(startedAt.value)
+                      ? scheduledNext
+                      : Option.none();
               const retry =
                 Option.isSome(retryAt) &&
                 Option.isSome(startedAt) &&
@@ -3038,7 +3075,7 @@ export const layer = Layer.effect(
     const dispatchPending = Effect.fn("ScheduledTaskService.dispatchPendingWebhooks", {
       attributes: routineSpan,
     })(function* () {
-      const now = DateTime.toEpochMillis(yield* localNow);
+      const now = yield* Clock.currentTimeMillis;
       if (yield* pendingWebhooks.isIdle(now)) return;
       const readVersion = yield* pendingWebhooks.version;
       yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'dispatching' WHERE state = 'pending' AND due_at <= ${now}`;

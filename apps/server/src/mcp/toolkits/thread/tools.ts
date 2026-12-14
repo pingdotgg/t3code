@@ -22,7 +22,6 @@ import {
   NonNegativeInt,
   ProjectId,
   clampedPositiveInt,
-  OrchestratorMcpScheduledTask,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -253,7 +252,8 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
     taskId: ScheduledTaskId,
     threadId: ScheduledTask.fields.threadId,
     link: Schema.optional(Schema.String),
-    lastRunStatus: OrchestratorMcpScheduledTask.fields.lastRunStatus,
+    lastRunStatus: ScheduledTask.fields.lastRunStatus,
+    lastRunQueued: ScheduledTask.fields.lastRunQueued,
     lastRunError: ScheduledTask.fields.lastRunError,
     runCount: NonNegativeInt,
     nextRunAt: ScheduledTask.fields.nextRunAt,

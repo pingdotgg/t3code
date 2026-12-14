@@ -269,7 +269,7 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-const restartAfterInterruptedOnceRun = (accepted: boolean) =>
+const restartAfterInterruptedRun = (accepted: boolean, schedule: "once" | "interval" = "once") =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const runAt = "2026-09-09T12:00:00.000Z";
@@ -281,7 +281,10 @@ const restartAfterInterruptedOnceRun = (accepted: boolean) =>
         next: runAt,
         enabled: 1,
         status: "running",
-        scheduleJson: `{"type":"once","runAt":"${runAt}"}`,
+        scheduleJson:
+          schedule === "once"
+            ? `{"type":"once","runAt":"${runAt}"}`
+            : '{"type":"interval","everyMs":3600000}',
       },
       runAt,
     );
@@ -337,7 +340,7 @@ const restartAfterInterruptedOnceRun = (accepted: boolean) =>
 
 it.effect("a one-time run a restart interrupted before dispatch still sends its prompt", () =>
   Effect.gen(function* () {
-    const { launches, row } = yield* restartAfterInterruptedOnceRun(false);
+    const { launches, row } = yield* restartAfterInterruptedRun(false);
     assert.deepEqual(launches, ["Run task"]);
     assert.notEqual(row?.last_run_status, "failed");
   }),
@@ -345,9 +348,25 @@ it.effect("a one-time run a restart interrupted before dispatch still sends its 
 
 it.effect("a one-time run a restart interrupted after dispatch is not sent again", () =>
   Effect.gen(function* () {
-    const { launches, row } = yield* restartAfterInterruptedOnceRun(true);
+    const { launches, row } = yield* restartAfterInterruptedRun(true);
     assert.deepEqual(launches, []);
     assert.equal(row?.next_run_at, null);
+  }),
+);
+
+it.effect("an interval run a restart interrupted before dispatch still sends its prompt", () =>
+  Effect.gen(function* () {
+    const { launches, row } = yield* restartAfterInterruptedRun(false, "interval");
+    assert.deepEqual(launches, ["Run task"]);
+    assert.notEqual(row?.last_run_status, "failed");
+  }),
+);
+
+it.effect("a restart does not resend an interval run with an accepted receipt", () =>
+  Effect.gen(function* () {
+    const { launches, row } = yield* restartAfterInterruptedRun(true, "interval");
+    assert.deepEqual(launches, []);
+    assert.isNotNull(row?.next_run_at);
   }),
 );
 
@@ -549,7 +568,6 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
 
 it.effect.each([
   { status: "failed", error: "Weekly usage limit reached", mode: "queue", heldWarning: false },
-  { status: "failed", error: "Weekly usage limit reached", mode: "steer", heldWarning: false },
   { status: "failed", error: "Weekly usage limit reached", mode: "auto", heldWarning: false },
   // A declined steer: run:2 completes without it and the message moves on to run:3.
   {
@@ -784,6 +802,7 @@ it.effect("a declined steer reads as queued until its own run starts, however lo
     const declined = yield* Deferred.make<void>();
     const started = yield* Deferred.make<void>();
     const queuedWaits = yield* Ref.make(0);
+    const waitingAgain = yield* Deferred.make<void>();
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -824,9 +843,13 @@ it.effect("a declined steer reads as queued until its own run starts, however lo
                 ? // The first queued wait times out after a day; the watch waits again.
                   Ref.getAndUpdate(queuedWaits, (count) => count + 1).pipe(
                     Effect.flatMap((count) =>
-                      count === 0 ? Effect.void : Deferred.await(started),
+                      count === 0
+                        ? Effect.succeed("queued")
+                        : Deferred.succeed(waitingAgain, undefined).pipe(
+                            Effect.andThen(Deferred.await(started)),
+                            Effect.andThen(Ref.get(requeuedStatus)),
+                          ),
                     ),
-                    Effect.andThen(Ref.get(requeuedStatus)),
                     Effect.map(
                       (status) =>
                         ({
@@ -880,6 +903,7 @@ it.effect("a declined steer reads as queued until its own run starts, however lo
       yield* Fiber.join(queued);
 
       const delivered = yield* until((isQueued) => !isQueued);
+      yield* Deferred.await(waitingAgain);
       yield* Ref.set(requeuedStatus, "running");
       yield* Deferred.succeed(started, undefined);
       yield* Fiber.join(delivered);
@@ -976,9 +1000,9 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
         })
         .pipe(Effect.forkChild);
       yield* Deferred.await(saving);
-      yield* service.upsert({ ...input, sendMode: "restart" });
+      yield* service.upsert({ ...input, sendMode: "queue" });
       yield* Deferred.succeed(resumeSave, undefined);
-      assert.equal((yield* Fiber.join(staleSave)).task.sendMode, "restart");
+      assert.equal((yield* Fiber.join(staleSave)).task.sendMode, "queue");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

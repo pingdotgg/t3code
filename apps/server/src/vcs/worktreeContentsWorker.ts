@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- isolated CLI worker; no server runtime is loaded here.
+// oxlint-disable effecttsgo/node-builtin-import -- isolated CLI worker; no server runtime is loaded here.
 import type * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -38,6 +38,7 @@ export function removeWorktreeContents(worktreePath: string) {
     try {
       moveTree(aside, worktreePath);
     } catch (restoreCause) {
+      // oxlint-disable-next-line eslint/preserve-caught-error -- the AggregateError below carries both this error and the original
       throw new Error(`could not put back the files moved to '${aside}'`, {
         cause: new AggregateError([cause, restoreCause]),
       });

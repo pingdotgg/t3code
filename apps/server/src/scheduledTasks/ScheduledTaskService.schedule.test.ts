@@ -79,6 +79,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
               runId: run.id,
               role: "user",
               text: input.text,
+              attachments: input.attachments,
               ...(input.scheduledTaskId === undefined
                 ? {}
                 : { scheduledTaskId: input.scheduledTaskId }),

@@ -66,7 +66,11 @@ import {
 import * as RpcSession from "../rpc/session.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
-import { adoptDiscoveredEnvironments, watchDiscoveredCompatibility } from "./layer.ts";
+import {
+  adoptDiscoveredEnvironments,
+  wakeBackedOffDiscoveredEnvironments,
+  watchDiscoveredCompatibility,
+} from "./layer.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import { v2ShellSnapshot } from "../state/orchestrationV2TestFixtures.ts";
@@ -784,6 +788,120 @@ describe("EnvironmentRegistry", () => {
         ).toBeUndefined();
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
+  );
+
+  it.effect(
+    "wakes a backed-off T3 Connect environment when discovery reports a fresh online check, and ignores offline or stale checks",
+    () =>
+      Effect.gen(function* () {
+        const environmentId = RELAY_TARGET.environmentId;
+        const label = RELAY_TARGET.label;
+        const endpoint = {
+          httpBaseUrl: "https://relay.example.test",
+          wsBaseUrl: "wss://relay.example.test",
+          providerKind: "cloudflare_tunnel" as const,
+        };
+        const harness = yield* makeHarness([RELAY_TARGET]);
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const discoveryState =
+            yield* SubscriptionRef.make<RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState>(
+              RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+            );
+          const publish = (
+            availability: RelayEnvironmentDiscovery.RelayEnvironmentAvailability,
+            checkedAt: string,
+          ) => {
+            const status: RelayEnvironmentStatusResponse = {
+              environmentId,
+              endpoint,
+              status: availability === "online" ? "online" : "offline",
+              checkedAt,
+              descriptor: {
+                environmentId,
+                label,
+                platform: { os: "linux", arch: "x64" },
+                serverVersion: "1.0.0",
+                orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                capabilities: { repositoryIdentity: true },
+              },
+            };
+            const environments = new Map<
+              string,
+              RelayEnvironmentDiscovery.RelayDiscoveredEnvironment
+            >([
+              [
+                environmentId,
+                {
+                  environment: { environmentId, label, endpoint, linkedAt: checkedAt },
+                  availability,
+                  status: Option.some(status),
+                  error: Option.none(),
+                },
+              ],
+            ]);
+            return SubscriptionRef.set(discoveryState, {
+              ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+              listed: true,
+              environments,
+            });
+          };
+
+          yield* registry.start;
+          yield* wakeBackedOffDiscoveredEnvironments().pipe(
+            Effect.provideService(
+              RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
+              RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
+                state: discoveryState,
+                refresh: Effect.void,
+              }),
+            ),
+            Effect.forkScoped,
+          );
+          yield* awaitConnectionState(
+            registry,
+            environmentId,
+            (state) => state.phase === "connected",
+          );
+          // Record an initial online check while already connected.
+          yield* publish("online", "2026-09-15T00:00:00Z");
+          yield* Effect.yieldNow;
+
+          // Drop the live session so the supervisor sits in backoff waiting on TestClock.
+          const first = (yield* Ref.get(harness.sessions)).at(-1)!;
+          yield* Deferred.fail(
+            first.closed,
+            new ConnectionTransientError({ reason: "transport", detail: "host stopped" }),
+          );
+          yield* awaitConnectionState(
+            registry,
+            environmentId,
+            (state) => state.phase === "backoff",
+          );
+          expect(yield* Ref.get(harness.sessions)).toHaveLength(1);
+
+          // Replaying the same online check must not wake backoff.
+          yield* publish("online", "2026-09-15T00:00:00Z");
+          yield* Effect.yieldNow;
+          expect((yield* registry.state(environmentId)).phase).toBe("backoff");
+          expect(yield* Ref.get(harness.sessions)).toHaveLength(1);
+
+          // An offline health check also leaves the supervisor in backoff.
+          yield* publish("offline", "2026-09-15T00:02:00Z");
+          yield* Effect.yieldNow;
+          expect((yield* registry.state(environmentId)).phase).toBe("backoff");
+          expect(yield* Ref.get(harness.sessions)).toHaveLength(1);
+
+          // A fresh online health check cuts backoff short without advancing TestClock.
+          yield* publish("online", "2026-09-15T00:03:00Z");
+          yield* awaitConnectionState(
+            registry,
+            environmentId,
+            (state) => state.phase === "connected",
+          );
+          expect(yield* Ref.get(harness.sessions)).toHaveLength(2);
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
   );
 
   it.effect(
