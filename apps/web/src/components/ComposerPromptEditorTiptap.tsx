@@ -444,6 +444,7 @@ const ComposerSkillExtension = Node.create({
       skillName: { default: "" },
       skillLabel: { default: "" },
       skillDescription: { default: null },
+      source: { default: "" },
     };
   },
   parseHTML() {
@@ -496,17 +497,26 @@ const ComposerModelExtension = Node.create({
   },
 });
 
-/** Chip presentation for `$name`, or null when the provider does not offer it to users. */
+/** Chip presentation for `$name` or leading `/name`, or null when the provider does not offer it. */
 function composerSkillMeta(
   skills: ReadonlyArray<ServerProviderSkill>,
   name: string,
+  options?: { readonly caseInsensitive?: boolean },
 ): SkillMeta | null {
-  const skill = skills.find(
+  let skill = skills.find(
     (candidate) => candidate.name === name && isProviderSkillUserInvocable(candidate),
   );
+  if (!skill && options?.caseInsensitive) {
+    const lower = name.toLowerCase();
+    skill = skills.find(
+      (candidate) =>
+        candidate.name.toLowerCase() === lower && isProviderSkillUserInvocable(candidate),
+    );
+  }
   if (!skill) return null;
   const shortDescription = skill.shortDescription?.trim();
   return {
+    name: skill.name,
     label: formatProviderSkillDisplayName(skill),
     description: shortDescription || skill.description?.trim() || null,
   };
@@ -1317,7 +1327,10 @@ function ComposerPromptEditorTiptapInner(
   const { environmentId } = use(ComposerContextActionsContext);
   const modelKeys = useAtomValue(modelMentionKeysAtom(environmentId ?? ""));
   // Stable so a skills or models refresh does not rerun the controlled-value effect.
-  const skillLabelFor = useStableCallback((name: string) => composerSkillMeta(skills, name));
+  const skillLabelFor = useStableCallback(
+    (name: string, options?: { readonly caseInsensitive?: boolean }) =>
+      composerSkillMeta(skills, name, options),
+  );
   const isKnownModel = useStableCallback((instanceId: string, model: string) =>
     modelKeys.has(modelMentionKey(instanceId, model)),
   );
@@ -1509,19 +1522,34 @@ function ComposerPromptEditorTiptapInner(
       return true;
     }
     let text = importPastedComposerText(paste, readCallbacks().importContextFragment);
-    const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
+    const pasteMap = serializeEditorDoc(view.state.doc);
+    const pasteOffset = flatToMarkdown(pasteMap, pmToFlat(pasteMap, view.state.selection.from));
+    const allowLeadingSlash = !onNewLine && pasteOffset === 0;
+    const tokens = literalText
+      ? []
+      : collectComposerPromptInlineTokens(
+          `${text}\n`,
+          allowLeadingSlash
+            ? {
+                isLeadingSlashSkill: (name) =>
+                  skillLabelFor(name, { caseInsensitive: true }) !== null,
+              }
+            : undefined,
+        );
     const isChip = (token: (typeof tokens)[number] | undefined) =>
       token?.type === "mention" ||
-      (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
+      (token?.type === "skill" &&
+        skillLabelFor(
+          token.value,
+          token.source.startsWith("/") ? { caseInsensitive: true } : undefined,
+        ) !== null) ||
       (token?.type === "model" && isKnownModel(token.instanceId, token.model));
     const lastToken = tokens.at(-1);
     if (isChip(lastToken) && lastToken?.end === text.length) {
       text += " ";
     }
     if (!onNewLine && isChip(tokens[0]) && tokens[0]?.start === 0) {
-      const map = serializeEditorDoc(view.state.doc);
-      const offset = flatToMarkdown(map, pmToFlat(map, view.state.selection.from));
-      if (offset > 0 && !/\s/.test(map.value[offset - 1]!)) text = ` ${text}`;
+      if (pasteOffset > 0 && !/\s/.test(pasteMap.value[pasteOffset - 1]!)) text = ` ${text}`;
     }
     const { $from } = view.state.selection;
     const lineBefore = onNewLine
@@ -1539,7 +1567,14 @@ function ComposerPromptEditorTiptapInner(
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
-        { styling: richText, blocks: !nested, literalText, literalLength, isKnownModel },
+        {
+          styling: richText,
+          blocks: !nested,
+          literalText,
+          literalLength,
+          isKnownModel,
+          allowLeadingSlash,
+        },
         (content) => {
           editorInstance
             .chain()
@@ -2249,7 +2284,7 @@ function ComposerPromptEditorTiptapInner(
     if (!editor || literalText) return;
     const replacements = skillChipReplacements(
       editor.state.doc,
-      (name) => composerSkillMeta(skills, name),
+      (name, options) => composerSkillMeta(skills, name, options),
       (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
     );
     if (replacements.length > 0) {
@@ -2576,13 +2611,17 @@ function ComposerPromptEditorTiptapInner(
 /** Split newlines into paragraphs; trailing hard breaks render no visible line. */
 function insertMarkdownParagraphs(
   value: string,
-  skillLabelFor: (name: string) => SkillMeta | null,
+  skillLabelFor: (
+    name: string,
+    options?: { readonly caseInsensitive?: boolean },
+  ) => SkillMeta | null,
   options: {
     styling: boolean;
     blocks?: boolean;
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
+    allowLeadingSlash?: boolean;
   },
   insertContent: (content: JSONContent[] | JSONContent) => void,
 ): void {

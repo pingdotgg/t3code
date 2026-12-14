@@ -84,6 +84,33 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("Inspect @AGENTS.md")).toEqual([]);
   });
 
+  it("collects leading /skill tokens only when recognized by isLeadingSlashSkill", () => {
+    const isSkill = (name: string) => name.toLowerCase() === "ponytail-review";
+    expect(
+      collectComposerInlineTokens("/ponytail-review check this", { isLeadingSlashSkill: isSkill }),
+    ).toEqual([
+      {
+        type: "skill",
+        value: "ponytail-review",
+        source: "/ponytail-review",
+        start: 0,
+        end: 16,
+      },
+    ]);
+    expect(
+      collectComposerInlineTokens("/ponytail-review", { isLeadingSlashSkill: isSkill }),
+    ).toEqual([]);
+    expect(collectComposerInlineTokens("/compact now", { isLeadingSlashSkill: isSkill })).toEqual(
+      [],
+    );
+    expect(
+      collectComposerInlineTokens("/ponytail-review/SKILL.md ", { isLeadingSlashSkill: isSkill }),
+    ).toEqual([]);
+    expect(
+      collectComposerInlineTokens("run /ponytail-review now", { isLeadingSlashSkill: isSkill }),
+    ).toEqual([]);
+  });
+
   it("preserves a confirmed pill when only its trailing delimiter is removed", () => {
     const withDelimiter = "[package.json](package.json) ";
     const confirmed = collectComposerInlineTokens(withDelimiter);

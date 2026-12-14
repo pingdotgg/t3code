@@ -18,9 +18,14 @@ function SkillInlineText(props: {
   skills: ReadonlyArray<ServerProviderSkill>;
   threadRef: ScopedThreadRef | undefined;
   environmentId: EnvironmentId | null;
+  leadingSlash?: boolean;
 }) {
   const chips: Array<{ start: number; end: number; node: ReactNode }> = [];
-  for (const { start, end, skill, rawText } of matchInlineSkills(props.text, props.skills)) {
+  for (const { start, end, skill, rawText } of matchInlineSkills(
+    props.text,
+    props.skills,
+    props.leadingSlash ? { leadingSlash: true } : undefined,
+  )) {
     chips.push({
       start,
       end,
@@ -75,18 +80,24 @@ export function renderSkillInlineMarkdownChildren(
   skills: ReadonlyArray<ServerProviderSkill>,
   threadRef: ScopedThreadRef | undefined,
   environmentId: EnvironmentId | null,
+  leadingSlash = false,
 ): ReactNode {
+  let isLeading = leadingSlash;
   return Children.map(children, (child) => {
+    const allowLeadingSlash = isLeading;
     if (typeof child === "string") {
+      if (child.trim().length > 0) isLeading = false;
       return (
         <SkillInlineText
           text={child}
           skills={skills}
           threadRef={threadRef}
           environmentId={environmentId}
+          leadingSlash={allowLeadingSlash}
         />
       );
     }
+    isLeading = false;
     if (!isValidElement<{ children?: ReactNode; node?: { tagName?: string } }>(child)) {
       return child;
     }

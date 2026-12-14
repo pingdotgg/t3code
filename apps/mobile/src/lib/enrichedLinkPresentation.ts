@@ -110,23 +110,39 @@ export function enrichedLinkVariantPattern(url: string) {
 
 export const ENRICHED_INLINE_FILE_LINK_REGEX = INLINE_CODE_FILE_LINK_REGEX;
 
-export function enrichedSkillLinkRegex(skills?: ReadonlyArray<SelectableMarkdownSkill>) {
+export function enrichedSkillLinkRegex(
+  skills?: ReadonlyArray<SelectableMarkdownSkill>,
+  options?: { readonly leadingSlash?: boolean },
+) {
   const names = [...new Set(skills?.map((skill) => skill.name) ?? [])].filter(Boolean);
   if (names.length === 0) return null;
   names.sort((a, b) => b.length - a.length);
   const alternatives = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return new RegExp(
-    `(?<![A-Za-z0-9_-])(?<!\\p{Sc})\\p{Sc}(?:${alternatives.join("|")})(?![A-Za-z0-9_-])`,
-    "u",
-  );
+  const body = `(?:${alternatives.join("|")})`;
+  const dollarPattern = `(?<![A-Za-z0-9_-])(?<!\\p{Sc})\\p{Sc}${body}(?![A-Za-z0-9_-])`;
+  if (!options?.leadingSlash) {
+    return new RegExp(dollarPattern, "u");
+  }
+  return new RegExp(`${dollarPattern}|^/${body}(?![A-Za-z0-9_:/-])`, "u");
 }
 
 export function enrichedSkillReference(
   url: string,
   skills?: ReadonlyArray<SelectableMarkdownSkill>,
+  options?: { readonly leadingSlash?: boolean },
 ) {
-  const match = /^\p{Sc}(.+)$/u.exec(url);
-  return match ? skills?.find((skill) => skill.name === match[1]) : undefined;
+  const dollarMatch = /^\p{Sc}(.+)$/u.exec(url);
+  if (dollarMatch) {
+    return skills?.find((skill) => skill.name === dollarMatch[1]);
+  }
+  if (!options?.leadingSlash) return undefined;
+  const slashMatch = /^\/([^/]+)$/u.exec(url);
+  if (!slashMatch) return undefined;
+  const name = slashMatch[1]!;
+  const exact = skills?.find((skill) => skill.name === name);
+  if (exact) return exact;
+  const lower = name.toLowerCase();
+  return skills?.find((skill) => skill.name.toLowerCase() === lower);
 }
 
 export function enrichedSkillInstructionsPath(skill: SelectableMarkdownSkill) {
@@ -204,8 +220,9 @@ export function enrichedModelDetails(model: SelectableMarkdownModel) {
 export function enrichedTextLinkRegex(
   skills?: ReadonlyArray<SelectableMarkdownSkill>,
   models?: ReadonlyArray<SelectableMarkdownModel>,
+  options?: { readonly leadingSlash?: boolean },
 ) {
-  const patterns = [enrichedSkillLinkRegex(skills), enrichedModelLinkRegex(models)]
+  const patterns = [enrichedSkillLinkRegex(skills, options), enrichedModelLinkRegex(models)]
     .filter((pattern) => pattern !== null)
     .map((pattern) => `(?:${pattern.source})`);
   return patterns.length ? new RegExp(patterns.join("|"), "u") : null;

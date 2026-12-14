@@ -28,6 +28,8 @@ export interface CollectComposerInlineTokensOptions {
   readonly preserveTrailingFrom?: ReadonlyArray<ComposerInlineToken>;
   /** Formulas keep their literal tokens; without it, nothing is read as math. */
   readonly findMath?: FindMathRanges;
+  /** Matches a leading `/name` skill token when the predicate recognizes `name` as a skill. */
+  readonly isLeadingSlashSkill?: (name: string) => boolean;
 }
 
 export const SKILL_TRAILING_PUNCTUATION = `*~.,;:!?…)]}"'’”»`;
@@ -35,8 +37,9 @@ const SKILL_TRAILING_END = String.raw`\s|$|${SCRIPT_PUNCTUATION.source}`;
 export const SKILL_TRAILING_BOUNDARY = String.raw`(?=${SKILL_TRAILING_END}|[${SKILL_TRAILING_PUNCTUATION.replace("]", "\\]")}]+(?=${SKILL_TRAILING_END}))`;
 // Amounts and ranges of them (`$20k`, `$40mn`, `$50-100k`) are money, as in composerTrigger.ts.
 const AMOUNT = String.raw`[0-9][0-9_]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?`;
+const SKILL_NAME_SOURCE = String.raw`(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)`;
 // Bold, italic and strikethrough markers may wrap a skill (`**$review**`), as they do a file link.
-const SKILL_MENTION_SOURCE = String.raw`((?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}(?!${AMOUNT}(?:-${AMOUNT})?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)`;
+const SKILL_MENTION_SOURCE = String.raw`((?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}(?!${AMOUNT}(?:-${AMOUNT})?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))${SKILL_NAME_SOURCE}`;
 // Keep bare `$name` and `$name:` unchipped at end-of-input while typing.
 const SKILL_TOKEN_REGEX = new RegExp(
   `${SKILL_MENTION_SOURCE}(?!(?::)?$)${SKILL_TRAILING_BOUNDARY}`,
@@ -45,6 +48,15 @@ const SKILL_TOKEN_REGEX = new RegExp(
 export const SKILL_MENTION_PATTERN = new RegExp(
   `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
   "gu",
+);
+// Native slash-skill invocations only occur at the start of a user prompt.
+export const LEADING_SLASH_SKILL_PATTERN = new RegExp(
+  `^(\\s*)/${SKILL_NAME_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
+  "u",
+);
+const LEADING_SLASH_SKILL_TOKEN_REGEX = new RegExp(
+  `^(\\s*)/${SKILL_NAME_SOURCE}(?!(?::)?$)${SKILL_TRAILING_BOUNDARY}`,
+  "u",
 );
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
@@ -238,6 +250,23 @@ export function collectComposerInlineTokens(
   options: CollectComposerInlineTokensOptions = {},
 ): ReadonlyArray<ComposerInlineToken> {
   const matches = collectMentionTokens(text);
+
+  if (options.isLeadingSlashSkill) {
+    const slashMatch = LEADING_SLASH_SKILL_TOKEN_REGEX.exec(text);
+    const prefix = slashMatch?.[1] ?? "";
+    const value = slashMatch?.[2] ?? "";
+    if (slashMatch && value && options.isLeadingSlashSkill(value)) {
+      const start = prefix.length;
+      const end = slashMatch[0].length;
+      matches.push({
+        type: "skill",
+        value,
+        source: text.slice(start, end),
+        start,
+        end,
+      });
+    }
+  }
 
   for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
     const fullMatch = match[0];

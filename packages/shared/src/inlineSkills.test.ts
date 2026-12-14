@@ -24,4 +24,25 @@ describe("matchInlineSkills", () => {
     expect(matches[2]?.skill).toBe(namespaced);
     expect(matches[3]?.skill).toBe(first);
   });
+
+  it("matches a leading /skill invocation only when leadingSlash is enabled", () => {
+    const review = { name: "ponytail-review", displayName: "Ponytail Review" };
+    const design = { name: "design", displayName: "Design" };
+
+    expect([...matchInlineSkills("/ponytail-review", [review])]).toEqual([]);
+    expect([
+      ...matchInlineSkills("  /Ponytail-Review and $design", [review, design], {
+        leadingSlash: true,
+      }),
+    ]).toEqual([
+      { start: 2, end: 18, skill: review, rawText: "/Ponytail-Review" },
+      { start: 23, end: 30, skill: design, rawText: "$design" },
+    ]);
+    expect([
+      ...matchInlineSkills("/ponytail-review/SKILL.md", [review], { leadingSlash: true }),
+    ]).toEqual([]);
+    expect([
+      ...matchInlineSkills("See /ponytail-review", [review], { leadingSlash: true }),
+    ]).toEqual([]);
+  });
 });

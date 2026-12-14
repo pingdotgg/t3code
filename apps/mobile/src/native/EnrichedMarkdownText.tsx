@@ -531,8 +531,11 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     };
   }, [props.markdown, fileEmbedLabel]);
   const textLinkRegex = useMemo(
-    () => enrichedTextLinkRegex(props.skills, props.models),
-    [props.skills, props.models],
+    () =>
+      enrichedTextLinkRegex(props.skills, props.models, {
+        leadingSlash: props.userMessage === true,
+      }),
+    [props.skills, props.models, props.userMessage],
   );
   const [activeMenu, setActiveMenu] = useState<{
     url: string;

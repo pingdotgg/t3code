@@ -170,25 +170,31 @@ export function ComposerEditor({
   const nativeResetGenerationRef = useRef(0);
   // Start history empty so restored drafts or recycled views receive a non-echo controlled payload.
   const nativeEventSnapshotsRef = useRef<ComposerNativeEventSnapshot[]>([]);
+  const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
+  const isLeadingSlashSkill = (name: string) => skillLabels.has(name);
   // Tokens advance from the previous committed value; render-phase state keeps
   // an abandoned render from leaking a trailing token into the next one.
   const [confirmedTokens, setConfirmedTokens] = useState(() => ({
     value: props.value,
-    tokens: collectComposerInlineTokens(props.value, { findMath: markdownMathRanges }),
+    skillLabels,
+    tokens: collectComposerInlineTokens(props.value, {
+      findMath: markdownMathRanges,
+      isLeadingSlashSkill,
+    }),
   }));
   let tokens = confirmedTokens.tokens;
-  if (confirmedTokens.value !== props.value) {
+  if (confirmedTokens.value !== props.value || confirmedTokens.skillLabels !== skillLabels) {
     tokens = collectComposerInlineTokens(props.value, {
       findMath: markdownMathRanges,
       preserveTrailingFrom: confirmedTokens.tokens,
+      isLeadingSlashSkill,
     });
-    setConfirmedTokens({ value: props.value, tokens });
+    setConfirmedTokens({ value: props.value, skillLabels, tokens });
   }
   const bodyText = useComposerTextRole();
   const theme = useUniwindTheme();
   const fontFamily = useAppearancePreferences().fontFamilies.regular;
 
-  const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
   const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);
   const chipTextColor = createNativeComposerTheme(theme).text;
   const tokensJson = useMemo(() => {

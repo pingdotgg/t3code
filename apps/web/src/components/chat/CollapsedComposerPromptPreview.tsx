@@ -64,8 +64,21 @@ export function CollapsedComposerPromptPreview(props: {
   contextRecords: ComposerDraftContextRecords;
   theme: Theme;
 }) {
+  const findUserInvocableSkill = (name: string, caseInsensitive = false) => {
+    const exact = props.skills.find(
+      (candidate) => candidate.name === name && isProviderSkillUserInvocable(candidate),
+    );
+    if (exact || !caseInsensitive) return exact;
+    const lower = name.toLowerCase();
+    return props.skills.find(
+      (candidate) =>
+        candidate.name.toLowerCase() === lower && isProviderSkillUserInvocable(candidate),
+    );
+  };
   let offset = 0;
-  return splitPromptIntoComposerSegments(props.prompt).map((segment) => {
+  return splitPromptIntoComposerSegments(props.prompt, {
+    isLeadingSlashSkill: (name) => findUserInvocableSkill(name, true) !== undefined,
+  }).map((segment) => {
     const key = offset;
     offset += segment.type === "text" ? segment.text.length : segment.source.length;
     switch (segment.type) {
@@ -111,9 +124,7 @@ export function CollapsedComposerPromptPreview(props: {
         );
       }
       case "skill": {
-        const skill = props.skills.find(
-          (candidate) => candidate.name === segment.name && isProviderSkillUserInvocable(candidate),
-        );
+        const skill = findUserInvocableSkill(segment.name, segment.source.startsWith("/"));
         return skill ? (
           <ContextChip key={key} kind="skill">
             <SkillChipIcon />

@@ -3788,7 +3788,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     markdownLinkRequest.current?.abort();
     const request = new AbortController();
     markdownLinkRequest.current = request;
-    const skill = enrichedSkillReference(href, props.skills);
+    const skill = enrichedSkillReference(href, props.skills, { leadingSlash: true });
     if (skill) {
       const instructionsPath = enrichedSkillInstructionsPath(skill);
       if (instructionsPath) openSkillInstructions(instructionsPath);
@@ -3903,7 +3903,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onImagePress: (href, withGallery) => onMarkdownLinkPress(href, true, undefined, withGallery),
     resolveImageSource,
     fileContextMenu: (href) => {
-      const skill = enrichedSkillReference(href, props.skills);
+      const skill = enrichedSkillReference(href, props.skills, { leadingSlash: true });
       if (skill) {
         return {
           title: formatProviderSkillDisplayName(skill),
@@ -3943,13 +3943,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       return target ? fileChipMenu(target, noise, m, mediaLibraryKind) : undefined;
     },
     onFileContextMenuAction: (href, actionId, reply) => {
-      const skill = enrichedSkillReference(href, props.skills);
+      const skill = enrichedSkillReference(href, props.skills, { leadingSlash: true });
       if (skill) {
         const instructionsPath = enrichedSkillInstructionsPath(skill);
         if (actionId === "open-skill" && instructionsPath) openSkillInstructions(instructionsPath);
         else if (actionId === "copy-skill") {
           cancelPendingWorkRowCopy();
-          copyTextWithHaptic(`$${skill.name}`);
+          copyTextWithHaptic(href.startsWith("/") ? href : `$${skill.name}`);
         }
         return;
       }

@@ -3,6 +3,8 @@ import type { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contra
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import {
   enrichedContextLinkPresentation,
+  enrichedSkillLinkRegex,
+  enrichedSkillReference,
   ENRICHED_INLINE_FILE_LINK_REGEX,
   threadChipTargets,
 } from "./enrichedLinkPresentation";
@@ -104,5 +106,24 @@ describe("Enriched link presentation", () => {
       },
     ]);
     expect(threadChipTargets(here, "No links here.")).toEqual([]);
+  });
+
+  it("matches leading /skill only when leadingSlash is enabled", () => {
+    const skills = [{ name: "ponytail-review", path: "/skills/ponytail-review/SKILL.md" }];
+    const defaultRegex = enrichedSkillLinkRegex(skills)!;
+    const userRegex = enrichedSkillLinkRegex(skills, { leadingSlash: true })!;
+
+    expect(defaultRegex.exec("/ponytail-review")).toBeNull();
+    expect(userRegex.exec("/ponytail-review")?.[0]).toBe("/ponytail-review");
+    expect(userRegex.exec("/ponytail-review/SKILL.md")).toBeNull();
+    expect(userRegex.exec("see /ponytail-review")).toBeNull();
+
+    expect(enrichedSkillReference("/ponytail-review", skills)).toBeUndefined();
+    expect(enrichedSkillReference("/ponytail-review", skills, { leadingSlash: true })).toBe(
+      skills[0],
+    );
+    expect(
+      enrichedSkillReference("/ponytail-review/SKILL.md", skills, { leadingSlash: true }),
+    ).toBe(undefined);
   });
 });

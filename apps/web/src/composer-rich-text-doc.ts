@@ -55,12 +55,17 @@ import { collectInlineContextIds } from "~/lib/composerContextReferences";
 import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "~/markdown/wordsHast";
 
-export type SkillMeta = { label: string; description: string | null };
+export type SkillMeta = { label: string; description: string | null; name?: string };
+
+export type SkillLabelResolver = (
+  name: string,
+  options?: { readonly caseInsensitive?: boolean },
+) => SkillMeta | null;
 
 export type IsKnownModel = (instanceId: string, model: string) => boolean;
 
 interface ChipResolver {
-  skill: (name: string) => SkillMeta | null;
+  skill: SkillLabelResolver;
   model: IsKnownModel;
 }
 
@@ -830,14 +835,17 @@ function atomJsonForSegment(
     };
   }
   if (segment.type === "skill") {
-    const meta = chips.skill(segment.name);
+    const isLeadingSlash = segment.source.startsWith("/");
+    const meta = chips.skill(segment.name, isLeadingSlash ? { caseInsensitive: true } : undefined);
     if (!meta) return null;
     return {
       type: "composer-skill",
       attrs: {
-        skillName: segment.name,
+        skillName: meta.name ?? segment.name,
         skillLabel: meta.label,
         skillDescription: meta.description,
+        // Preserve leading `/` while letting currency aliases (`€skill`) canonicalize to `$skill`.
+        source: isLeadingSlash ? segment.source : "",
       },
     };
   }
@@ -925,7 +933,7 @@ function textJsonForSpan(text: string, marks: RichTextMark[]): Record<string, un
 /** Keeps literalLength leading characters unstyled so path queries reach file search unchanged. */
 export function buildTiptapContent(
   value: string,
-  skillLabelFor: (name: string) => SkillMeta | null,
+  skillLabelFor: SkillLabelResolver,
   options?: {
     styling?: boolean;
     blocks?: boolean;
@@ -933,6 +941,7 @@ export function buildTiptapContent(
     literalLength?: number;
     isKnownModel?: IsKnownModel;
     underscoreEmphasis?: boolean;
+    allowLeadingSlash?: boolean;
   },
 ): Record<string, unknown>[] {
   const chips = { skill: skillLabelFor, model: options?.isKnownModel ?? NO_MODELS };
@@ -963,13 +972,20 @@ export function buildTiptapContent(
   // Math stays editable source. Shield its commands and Markdown-like markers
   // from styling and context-chip parsing, then restore ordinary text nodes.
   const text = chunks
-    .map((chunk) => {
+    .map((chunk, chunkIndex) => {
       if ("source" in chunk) {
         atoms.push(textJsonForSpan(chunk.source, []));
         atomSources.push(chunk.source);
         return sentinel;
       }
-      return splitPromptIntoComposerSegments(chunk.text)
+      const allowLeadingSlash =
+        chunkIndex === 0 && literal.length === 0 && options?.allowLeadingSlash !== false;
+      return splitPromptIntoComposerSegments(
+        chunk.text,
+        allowLeadingSlash
+          ? { isLeadingSlashSkill: (name) => chips.skill(name, { caseInsensitive: true }) !== null }
+          : undefined,
+      )
         .map((segment) => {
           if (segment.type === "text") return segment.text;
           const atom = atomJsonForSegment(segment, chips);
@@ -1192,7 +1208,7 @@ export function buildTiptapContent(
 
 export function buildDocJson(
   value: string,
-  skillLabelFor: (name: string) => SkillMeta | null,
+  skillLabelFor: SkillLabelResolver,
   options?: { styling?: boolean; literalText?: boolean; isKnownModel?: IsKnownModel },
 ) {
   // The composer writes emphasis with `*`, so an underscore in its draft was typed as text.
@@ -1235,6 +1251,7 @@ function readAtomSource(node: ProseMirrorNode): string {
     case "composer-context-reference":
       return typeof attrs.source === "string" ? attrs.source : "";
     case "composer-skill": {
+      if (typeof attrs.source === "string" && attrs.source) return attrs.source;
       const name = typeof attrs.skillName === "string" ? attrs.skillName : "";
       return name ? `$${name}` : "";
     }
@@ -1858,7 +1875,7 @@ function isStaleChip(node: ProseMirrorNode, chips: ChipResolver): boolean {
  */
 export function skillChipReplacements(
   doc: ProseMirrorNode,
-  skillLabelFor: (name: string) => SkillMeta | null,
+  skillLabelFor: SkillLabelResolver,
   isKnownModel: IsKnownModel = NO_MODELS,
 ): SkillChipReplacement[] {
   const chips = { skill: skillLabelFor, model: isKnownModel };
@@ -1874,7 +1891,9 @@ export function skillChipReplacements(
   });
   const map = serializeEditorDoc(doc);
   let end = 0;
-  for (const segment of splitPromptIntoComposerSegments(map.value)) {
+  for (const segment of splitPromptIntoComposerSegments(map.value, {
+    isLeadingSlashSkill: (name) => chips.skill(name, { caseInsensitive: true }) !== null,
+  })) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
     if (segment.type !== "skill" && segment.type !== "model") continue;
