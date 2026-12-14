@@ -2105,6 +2105,7 @@ const WritingSection = (
                             m(msg("Write the instructions each selected environment should use.")),
                           )
                           .value(model.allInstructions ?? "")
+                          .attr("dir", "auto")
                           .on("input", ({ value }) =>
                             SourceControlSettingsMessage.ChangedInstructionsForAll({ value }),
                           ),
@@ -2139,6 +2140,7 @@ const WritingSection = (
                         ),
                       )
                       .value(settings.customInstructions)
+                      .attr("dir", "auto")
                       .on("change", ({ value }) =>
                         SourceControlSettingsMessage.ChangedCustomInstructions({ value }),
                       ),
@@ -2205,6 +2207,7 @@ const WritingSection = (
                 Textarea(h, { size: "sm" })
                   .attr("rows", "4")
                   .attr("aria-label", m(msg("Review guide instructions")))
+                  .attr("dir", "auto")
                   .attr(
                     "placeholder",
                     mixed.has("reviewGuideInstructions")
