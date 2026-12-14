@@ -1,5 +1,7 @@
 import {
   CommandId,
+  EventId,
+  TurnItemId,
   isOrchestrationV2WorkActive,
   MessageId,
   type OrchestrationV2Notification,
@@ -27,6 +29,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -46,7 +49,7 @@ import {
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
-import { isLaunchDraftChangedError } from "./EventSink.ts";
+import { EventSinkV2, type EventSinkStreamError, isLaunchDraftChangedError } from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
@@ -289,6 +292,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   pullRequests: PullRequestWatchSource["Service"],
 ) {
   const engine = yield* Orchestrator.OrchestratorV2;
+  const sink = yield* EventSinkV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const random = yield* SecureRandom.SecureRandom;
   const bootedAt = yield* Clock.currentTimeMillis;
@@ -340,17 +344,79 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const ended = (target: WatchTarget, reason: WatchEndReason) =>
     Effect.suspend(() => reportEnd(lifeKey(target), lifeOf(target), reason));
 
-  // Keep the unread watches on an older checkout until the user checks it.
-  const awaitingPrompt = new Set<ThreadId>();
+  // A notice has no run or message. The original watch stays unread until the user
+  // confirms the workspace, even if the server restarts before then.
+  const awaitingPrompt = new Map<ThreadId, Effect.Effect<boolean, EventSinkStreamError>>();
   const dispatchWatch = (
+    target: WatchTarget,
     command: Extract<OrchestrationV2ServerCommand, { type: "thread.pull-request-watch.sync" }>,
   ) =>
     engine.dispatch(command).pipe(
       Effect.tapError((error) =>
-        Effect.sync(() => {
-          if (rejectedDraft(error)?.reason === "unknown-setup")
-            awaitingPrompt.add(command.threadId);
-        }),
+        Effect.gen(function* () {
+          const refusal = rejectedDraft(error);
+          if (refusal?.reason !== "unknown-setup" && refusal?.reason !== "missing-workspace")
+            return;
+          const { threadId } = command;
+          const blocked =
+            refusal.reason === "missing-workspace"
+              ? sink.isPendingLegacyMcpLaunch(threadId, target.thread.projectId)
+              : sink.isLegacyWorkspaceDraft(threadId);
+          const itemId = TurnItemId.make(`turn-item:pr-watch-paused:${threadId}`);
+          const now = yield* DateTime.now;
+          const saved = yield* sink.write({
+            onlyIf: Effect.gen(function* () {
+              if (!(yield* blocked) || (yield* projections.getTurnItem({ threadId, itemId })))
+                return false;
+              const [current] = yield* projections.getThreadsWithPullRequests(threadId);
+              if (!current || current.handoff?.state === "departing" || endsWithoutRead(current))
+                return false;
+              return visibleThreadPullRequests(current.pullRequests ?? []).some(
+                (link) =>
+                  link.watch?.startedAt === target.watch.startedAt &&
+                  threadPullRequestKeyOf(link) === threadPullRequestKeyOf(target.link),
+              );
+            }),
+            events: [
+              {
+                type: "turn-item.updated",
+                id: EventId.make(`event:${yield* random.uuidV7()}`),
+                threadId,
+                occurredAt: now,
+                payload: {
+                  type: "system_notice",
+                  id: itemId,
+                  threadId,
+                  runId: null,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  parentItemId: null,
+                  nativeItemRef: null,
+                  ordinal: 0,
+                  status: "completed",
+                  level: "warning",
+                  title: null,
+                  message: `Pull request updates paused. ${refusal.message}`,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+          // The user can stop one watch after the refusal. Let the next sweep
+          // notify a remaining watch if this one no longer qualifies.
+          if (saved.length > 0 || (yield* projections.getTurnItem({ threadId, itemId }))) {
+            awaitingPrompt.set(threadId, blocked);
+          }
+        }).pipe(
+          Effect.catchCause(
+            logFailure("Could not record paused pull request watches", {
+              threadId: command.threadId,
+            }),
+          ),
+        ),
       ),
     );
   const readFailures = new Map<string, number>();
@@ -399,7 +465,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     endedWatch?: ThreadPullRequestWatch,
   ) {
     const uuid = yield* random.uuidV4();
-    yield* dispatchWatch({
+    yield* dispatchWatch(target, {
       type: "thread.pull-request-watch.sync",
       commandId: CommandId.make(`server:pr-watch:${target.thread.id}:${uuid}`),
       threadId: target.thread.id,
@@ -552,7 +618,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   ) {
     const [first, ...rest] = items;
     const uuid = yield* random.uuidV4();
-    yield* dispatchWatch({
+    yield* dispatchWatch(first.target, {
       type: "thread.pull-request-watch.sync",
       commandId: CommandId.make(`server:pr-watch:${first.target.thread.id}:${uuid}`),
       threadId: first.target.thread.id,
@@ -639,7 +705,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   };
 
   // A merged snapshot still gets one read, so the wake can name the merge commit.
-  const endsWithoutRead = ({ thread }: WatchTarget): WatchEndReason | undefined =>
+  const endsWithoutRead = (thread: WatchTarget["thread"]): WatchEndReason | undefined =>
     thread.handoff?.state === "departed"
       ? "moved"
       : thread.settledOverride === "settled" || thread.settledAt !== null
@@ -856,14 +922,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     if (changed === undefined) {
       // Check each paused thread only on a full sweep. A change feed for just one
       // PR must not split the first update after a prompt or an explicit move.
-      for (const threadId of awaitingPrompt) {
+      for (const [threadId, blocked] of awaitingPrompt) {
         if (!targets.some((target) => target.thread.id === threadId)) {
           awaitingPrompt.delete(threadId);
           continue;
         }
-        const unverified = yield* engine
-          .isLegacyWorkspaceDraft(threadId)
-          .pipe(Effect.orElseSucceed(() => true));
+        const unverified = yield* blocked.pipe(Effect.orElseSucceed(() => true));
         if (!unverified) awaitingPrompt.delete(threadId);
       }
       const present = new Set(targets.map(lifeKey));
@@ -877,7 +941,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const byPullRequest = new Map<string, Array<WatchTarget>>();
     const ending: Array<readonly [WatchTarget, WatchEndReason]> = [];
     for (const target of targets) {
-      const reason = endsWithoutRead(target);
+      const reason = endsWithoutRead(target.thread);
       if (reason !== undefined) {
         ending.push([target, reason]);
         continue;

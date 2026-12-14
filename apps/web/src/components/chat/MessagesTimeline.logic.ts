@@ -1728,6 +1728,7 @@ function workShownAsFinalAnswerOnly(
     work.questionAnswer !== undefined ||
     timelineEntryIsCompaction(entry) ||
     timelineEntryStartsResponse(entry) ||
+    (item?.type === "system_notice" && item.runId === null && item.level === "warning") ||
     work.tone === "error" ||
     work.sourceActivityKind === "runtime.error" ||
     (work.itemType === "error" && work.toolLifecycleStatus !== "completed")

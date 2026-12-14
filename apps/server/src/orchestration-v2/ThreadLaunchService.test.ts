@@ -433,6 +433,39 @@ const blockingSetup = (
     completion,
   });
 
+it.effect("a refused prompt cannot claim an unfinished worktree from an older MCP launch", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make(`mcp:launch:${"a".repeat(64)}`);
+    const request = {
+      ...launchInput({ command: threadId, workspace: { type: "worktree", baseRef: "main" } }),
+      threadId,
+      createdBy: "agent",
+      creationSource: "mcp",
+    } as const;
+    yield* threads.dispatch({
+      ...request,
+      type: "thread.create",
+      branch: null,
+      initialMessage: undefined,
+      worktreePath: null,
+    });
+    // The old server stopped before it saved a checkout. A pending setup would block a move.
+    yield* sql`UPDATE orchestration_command_receipts SET launch_result = '' WHERE command_id = ${threadId}`;
+
+    const refusal = yield* launches
+      .launch({ ...request, initialMessage: { text: "Start", attachments: [] } })
+      .pipe(Effect.flip);
+    const [receipt] = yield* sql`
+      SELECT launch_result FROM orchestration_command_receipts WHERE command_id = ${threadId}
+    `;
+    assert.equal(receipt?.launch_result, "");
+    assert.instanceOf(refusal, ThreadLaunch.ThreadLaunchRefusedError);
+  }).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: process.cwd() }).layer)),
+);
+
 it.effect("a failed setup can report its result after a transient projection read error", () =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;

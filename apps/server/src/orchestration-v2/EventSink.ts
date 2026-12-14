@@ -70,11 +70,18 @@ export type LaunchDraft = Pick<
 export const unknownWorkspaceSetupMessage =
   "The previous server did not record whether setup finished. Check the workspace before sending the prompt directly to the thread.";
 
+export const missingWorkspaceMessage =
+  "The previous server did not save a workspace for this thread. Move it to another project or start a new thread. For a worktree launch, the original caller can retry with the same clientRequestId, an explicit worktree and no prompt.";
+
 export class LaunchDraftChangedError extends Schema.TaggedError<LaunchDraftChangedError>()(
   "LaunchDraftChangedError",
-  { threadId: ThreadId, reason: Schema.Literals(["invalid-draft", "preparing", "unknown-setup"]) },
+  {
+    threadId: ThreadId,
+    reason: Schema.Literals(["invalid-draft", "preparing", "unknown-setup", "missing-workspace"]),
+  },
 ) {
   override get message(): string {
+    if (this.reason === "missing-workspace") return missingWorkspaceMessage;
     if (this.reason === "unknown-setup") return unknownWorkspaceSetupMessage;
     if (this.reason === "preparing")
       return "Try again after workspace setup finishes. If setup stopped, retry the original launch without a prompt and specify the worktree, or start a new thread.";
@@ -173,7 +180,10 @@ export interface EventSinkV2Shape {
       "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
     >;
     /** Return no events unless this holds at commit time. */
-    readonly onlyIf?: Effect.Effect<boolean>;
+    readonly onlyIf?: Effect.Effect<
+      boolean,
+      EventSinkStreamError | ProjectionStore.ProjectionStoreV2Error
+    >;
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -191,7 +201,10 @@ export interface EventSinkV2Shape {
       OrchestrationV2ProviderThread,
       "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
     >;
-    readonly onlyIf?: Effect.Effect<boolean>;
+    readonly onlyIf?: Effect.Effect<
+      boolean,
+      EventSinkStreamError | ProjectionStore.ProjectionStoreV2Error
+    >;
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -1282,7 +1295,7 @@ const layerBase: Layer.Layer<
             ) {
               return yield* new LaunchDraftChangedError({
                 threadId: input.threadId,
-                reason: bound ? "unknown-setup" : "preparing",
+                reason: bound ? "unknown-setup" : "missing-workspace",
               });
             }
           }

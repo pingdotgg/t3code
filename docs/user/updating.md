@@ -25,7 +25,8 @@ If a prompt fails after a manual downgrade, stop the older server. Start the ver
 **Settings → Maintenance → Continue threads after restarts** is enabled by default. After an update, crash, or reboot (once T3 Code starts again), supported active threads automatically resume—and threads waiting on subagents or monitors are woken and notified that background work stopped.
 
 - Threads waiting for your approval/answer/secret—or archived, snoozed, or settled—are not auto-resumed.
-- If an older server left an empty thread with a worktree, T3 Code may be unable to verify that setup finished. Check the worktree and send the first prompt yourself before you resume automated work.
+- If an older server left an empty thread with a worktree, T3 Code may be unable to verify that setup finished. Pull request updates pause. Check the worktree and send the first prompt yourself to resume them.
+- If a worktree launch stopped before the old server saved its folder, move the thread to another project or start a new thread. The original MCP caller can also retry the launch with the same `clientRequestId`, an explicit worktree and no prompt.
 - If the server disk fills up during setup, free space on that machine. If **Stop** failed, try it again. After a restart, check the worktree before retrying setup because the script may have already run.
 - After 3 consecutive crash recoveries of an unfinished turn, the thread waits for your next message.
 - Updating from V1? Read [Threads from older T3 Code versions](./thread-migration.md).

@@ -182,10 +182,17 @@ export class ThreadLaunchRefusedError extends Schema.TaggedError<ThreadLaunchRef
   "ThreadLaunchRefusedError",
   {
     threadId: ThreadId,
-    reason: Schema.Literals(["invalid-draft", "unknown-result", "unknown-setup", "preparing"]),
+    reason: Schema.Literals([
+      "invalid-draft",
+      "unknown-result",
+      "unknown-setup",
+      "missing-workspace",
+      "preparing",
+    ]),
   },
 ) {
   override get message(): string {
+    if (this.reason === "missing-workspace") return EventSink.missingWorkspaceMessage;
     if (this.reason === "unknown-setup") return EventSink.unknownWorkspaceSetupMessage;
     if (this.reason === "preparing")
       return "Retry after workspace setup finishes. If setup stopped, retry the original launch without a prompt and specify the worktree, or start a new thread.";
@@ -1913,6 +1920,18 @@ const make = Effect.gen(function* () {
         claimed.launchResult === "empty" &&
         Option.isSome(launchReceipt) &&
         launchReceipt.value.launchResult === undefined;
+      // A prompt cannot claim an old MCP workspace. Otherwise a refused retry
+      // would mark setup pending without starting it and block a project move.
+      if (
+        legacyEmpty &&
+        committedThread.worktreePath === null &&
+        (initialMessage !== undefined || workspaceStrategy.type !== "worktree") &&
+        (yield* eventSink
+          .isPendingLegacyMcpLaunch(threadId, input.projectId)
+          .pipe(Effect.mapError(mapError(input, "check-legacy-setup", threadId))))
+      ) {
+        return yield* new ThreadLaunchRefusedError({ threadId, reason: "missing-workspace" });
+      }
       const unboundLegacyWorktree =
         legacyEmpty &&
         workspaceStrategy.type === "worktree" &&
@@ -1927,18 +1946,12 @@ const make = Effect.gen(function* () {
       ) {
         setup = { setupOwner: null };
       }
-      // MCP resolves defaults only on the first request. A pre-upgrade
-      // receipt needs the caller to repeat the original worktree request.
       const pendingWorkspace = setup?.workspaceStrategy ?? workspaceStrategy;
       if (
+        setup !== undefined &&
         initialMessage === undefined &&
         pendingWorkspace.type === "root" &&
-        committedThread.worktreePath === null &&
-        (setup !== undefined ||
-          (legacyEmpty &&
-            (yield* eventSink
-              .isPendingLegacyMcpLaunch(threadId, input.projectId)
-              .pipe(Effect.mapError(mapError(input, "read-receipt", threadId))))))
+        committedThread.worktreePath === null
       ) {
         return yield* new ThreadLaunchRefusedError({ threadId, reason: "preparing" });
       }
