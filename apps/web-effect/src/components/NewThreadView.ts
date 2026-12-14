@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Mount, Router, Subscription, UiSchema, type View } from "effect/ui";
 import { lastUsedProjectOf } from "./newThread/lastUsedProject.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
@@ -3570,7 +3571,9 @@ export const NewThreadViewNoDeps = Html.component({
           project !== undefined && !scratchDraft
             ? Tooltip.Trigger(h, {
                 key: "project-name",
-                label: projectTitle ?? project.title,
+                label: h.span
+                  .attr("dir", textDirection(projectTitle ?? project.title))
+                  .children(projectTitle ?? project.title),
                 side: "top",
                 render: (tooltip) => tooltip(trigger),
               })
