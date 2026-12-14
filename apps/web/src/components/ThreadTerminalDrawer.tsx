@@ -575,12 +575,14 @@ function TerminalSessionViewport({
   const metadataThreadRef = useContext(FileMetadataThreadContext);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const hostname = serverConfig?.hostname;
+  const homeDirectory = serverConfig?.homeDirectory;
   const readHostname = useEffectEvent(() => hostname);
+  const readHomeDirectory = useEffectEvent(() => homeDirectory);
   const linkMetadataQueries = (hoveredLink ?? []).map((text) =>
     canOpenHostEditor && canReadFilesystem
       ? getFileMetadataQueryAtom(
           environmentId,
-          resolveTerminalLinkTarget(text, cwd, hostname),
+          resolveTerminalLinkTarget(text, cwd, hostname, homeDirectory),
           cwd,
           metadataThreadRef,
         )
@@ -615,7 +617,7 @@ function TerminalSessionViewport({
       return false;
     const query = getFileMetadataQueryAtom(
       environmentId,
-      resolveTerminalLinkTarget(text, cwd, hostname),
+      resolveTerminalLinkTarget(text, cwd, hostname, homeDirectory),
       cwd,
       metadataThreadRef,
     );
@@ -1245,7 +1247,7 @@ function TerminalSessionViewport({
           );
           return;
         }
-        const target = resolveTerminalLinkTarget(text, cwd, readHostname());
+        const target = resolveTerminalLinkTarget(text, cwd, readHostname(), readHomeDirectory());
         void (async () => {
           const result = await openTerminalPath(target);
           if (result._tag === "Success" || isAtomCommandInterrupted(result)) {

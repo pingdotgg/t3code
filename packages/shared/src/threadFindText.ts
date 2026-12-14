@@ -152,6 +152,7 @@ function markdownThreadFindText(
     renderInsights = false,
     theme,
     windowsDrivePaths,
+    homeDirectory,
   }: {
     userMessage?: boolean;
     cwd: string | undefined;
@@ -160,6 +161,7 @@ function markdownThreadFindText(
     renderInsights?: boolean;
     theme: "dark" | "light" | undefined;
     windowsDrivePaths: boolean | undefined;
+    homeDirectory: string | undefined;
   },
 ): string[] {
   const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
@@ -181,7 +183,7 @@ function markdownThreadFindText(
     ),
     ...extractInlineCodeSpans(markdown).flatMap((span) => inlineCodeFilePathCandidate(span) ?? []),
   ].flatMap((href) => {
-    const resolved = resolveMarkdownFileLink(href, cwd);
+    const resolved = resolveMarkdownFileLink(href, cwd, cwd, homeDirectory);
     return resolved ? [resolved.position.path] : [];
   });
   const parentSuffixes = buildFileLinkParentSuffixByPath(paths);
@@ -249,7 +251,7 @@ function markdownThreadFindText(
       ) {
         candidate = inlineCodeFilePathCandidate(labelText(node));
       }
-      let resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
+      let resolved = candidate ? resolveMarkdownFileLink(candidate, cwd, cwd, homeDirectory) : null;
       // Chat shows inline `C:\x` as code on a host that cannot open drive paths.
       if (
         node.tagName === "code" &&
@@ -347,6 +349,7 @@ export function searchablePlanSegments(
   cwd?: string,
   theme?: "dark" | "light",
   windowsDrivePaths?: boolean,
+  homeDirectory?: string,
 ): readonly string[] {
   return [
     proposedPlanTitle(markdown) ?? "Proposed plan",
@@ -354,6 +357,7 @@ export function searchablePlanSegments(
       cwd,
       theme,
       windowsDrivePaths,
+      homeDirectory,
     }),
   ];
 }
@@ -364,6 +368,7 @@ export function searchableMessageSegments(
   skills: readonly InlineSkill[] = [],
   theme?: "dark" | "light",
   windowsDrivePaths?: boolean,
+  homeDirectory?: string,
 ): readonly string[] | null {
   if (message.role === "user") {
     // Clients hide this prompt, so find must not match text nobody can see.
@@ -375,6 +380,7 @@ export function searchableMessageSegments(
       skills,
       theme,
       windowsDrivePaths,
+      homeDirectory,
     });
   }
   if (message.role !== "assistant") return null;
@@ -387,5 +393,6 @@ export function searchableMessageSegments(
     renderInsights: true,
     theme,
     windowsDrivePaths,
+    homeDirectory,
   });
 }
