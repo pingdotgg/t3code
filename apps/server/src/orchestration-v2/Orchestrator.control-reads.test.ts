@@ -108,6 +108,11 @@ it.effect.each(
     const runId = RunId.make("run:instance-switch");
     const nodeId = NodeId.make("node:instance-switch");
     const attemptId = RunAttemptId.make("attempt:instance-switch");
+    const target = {
+      instanceId:
+        selectionChange === "instance" ? ProviderInstanceId.make("codex-other") : instanceId,
+      model: selectionChange === "instance" ? modelSelection.model : "gpt-6",
+    };
     yield* orchestrator.dispatch({
       type: "thread.create",
       commandId: CommandId.make("create-instance-switch"),
@@ -115,6 +120,7 @@ it.effect.each(
       projectId: ProjectId.make("project:instance-switch"),
       title: "Instance switch",
       modelSelection,
+      ...(active ? { teamMembers: [modelSelection, target] } : {}),
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
@@ -210,14 +216,28 @@ it.effect.each(
         },
       });
     }
+    if (!active) {
+      for (const [index, teamMembers] of [
+        [modelSelection, target],
+        [],
+        [modelSelection, target],
+      ].entries()) {
+        yield* orchestrator.dispatch({
+          type: "thread.team.set",
+          commandId: CommandId.make("roster-" + index),
+          threadId,
+          teamMembers,
+        });
+        assert.equal(
+          (yield* projections.getThreadProjection(threadId)).thread.activeProviderThreadId,
+          providerThreadId,
+        );
+      }
+    }
     const before = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(before.thread.teamMembers, [modelSelection, target]);
     const sequence = yield* orchestrator.getThreadEventSequence(threadId);
     const commandId = CommandId.make("switch-instance");
-    const target = {
-      instanceId:
-        selectionChange === "instance" ? ProviderInstanceId.make("codex-other") : instanceId,
-      model: selectionChange === "instance" ? modelSelection.model : "gpt-6",
-    };
     const outcome = yield* orchestrator
       .dispatch({
         type,
@@ -244,6 +264,11 @@ it.effect.each(
     } else {
       assert.ok(Result.isSuccess(outcome));
       assert.deepEqual(after.thread.modelSelection, target);
+      assert.deepEqual(after.thread.teamMembers, [modelSelection, target]);
+      assert.deepEqual((yield* projections.getThreadShell(threadId))?.teamMembers, [
+        modelSelection,
+        target,
+      ]);
       assert.equal(after.thread.providerInstanceId, target.instanceId);
       assert.deepEqual(after.runs, before.runs);
       assert.deepEqual(after.providerTurns, before.providerTurns);
@@ -503,6 +528,113 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
     const unchanged = CommandId.make("tool-overrides:unchanged");
     yield* setOverrides(unchanged);
     assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("persists, updates, and clears thread team members in projections and shells", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:team-members");
+    const teammateA = { instanceId, model: "gpt-6" };
+    const teammateB = { instanceId, model: "gpt-7" };
+    const firstPeer = { instanceId, model: modelSelection.model.toUpperCase() };
+    const duplicateA = { instanceId, model: " GPT-6 " };
+
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-team-thread"),
+      threadId,
+      projectId: ProjectId.make("project:team-members"),
+      title: "Team session",
+      modelSelection,
+      teamMembers: [firstPeer, teammateA, duplicateA],
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.teamMembers, [
+      firstPeer,
+      teammateA,
+    ]);
+    assert.deepEqual((yield* projections.getThreadShell(threadId))?.teamMembers, [
+      firstPeer,
+      teammateA,
+    ]);
+
+    yield* orchestrator.dispatch({
+      type: "thread.team.set",
+      commandId: CommandId.make("update-team-thread"),
+      threadId,
+      teamMembers: [teammateA, modelSelection, duplicateA, teammateB],
+    });
+    assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.teamMembers, [
+      teammateA,
+      modelSelection,
+      teammateB,
+    ]);
+    assert.deepEqual((yield* projections.getThreadShell(threadId))?.teamMembers, [
+      teammateA,
+      modelSelection,
+      teammateB,
+    ]);
+
+    yield* orchestrator.dispatch({
+      type: "thread.model-selection.set",
+      commandId: CommandId.make("promote-a"),
+      threadId,
+      modelSelection: teammateA,
+    });
+    assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.teamMembers, [
+      teammateA,
+      modelSelection,
+      teammateB,
+    ]);
+    assert.deepEqual((yield* projections.getThreadShell(threadId))?.teamMembers, [
+      teammateA,
+      modelSelection,
+      teammateB,
+    ]);
+
+    yield* orchestrator.dispatch({
+      type: "provider.switch",
+      commandId: CommandId.make("promote-b"),
+      threadId,
+      modelSelection: teammateB,
+    });
+    assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.teamMembers, [
+      teammateA,
+      modelSelection,
+      teammateB,
+    ]);
+    assert.deepEqual((yield* projections.getThreadShell(threadId))?.teamMembers, [
+      teammateA,
+      modelSelection,
+      teammateB,
+    ]);
+
+    yield* orchestrator.dispatch({
+      type: "thread.team.set",
+      commandId: CommandId.make("restore-team-thread"),
+      threadId,
+      teamMembers: [teammateA],
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.team.set",
+      commandId: CommandId.make("clear-team-thread"),
+      threadId,
+      teamMembers: [],
+    });
+    assert.deepEqual(
+      (yield* projections.getThreadProjection(threadId)).thread.modelSelection,
+      teammateA,
+    );
+    assert.isUndefined((yield* projections.getThreadProjection(threadId)).thread.teamMembers);
+    assert.isUndefined((yield* projections.getThreadShell(threadId))?.teamMembers);
   }).pipe(Effect.provide(layerTest)),
 );
 

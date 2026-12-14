@@ -1,0 +1,496 @@
+import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import {
+  CommandId,
+  MessageId,
+  TurnItemId,
+  type RunId,
+  type ThreadId,
+  type ModelSelection,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
+import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { EventSinkV2 } from "./EventSink.ts";
+import { ProjectionStoreV2 } from "./ProjectionStore.ts";
+import { ThreadLaunchService } from "./ThreadLaunchService.ts";
+import { ThreadManagementService } from "./ThreadManagementService.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
+import { PeerAdmission, PeerBinding } from "./PeerRoomDispatch.ts";
+import {
+  buildPeerRound1Prompt,
+  buildPeerRound2Prompt,
+  buildSharedRound1Transcript,
+  isSuppressedPeerAddition,
+  peerLabel,
+  teamKey,
+  isPeerRoom,
+} from "./teamCollaborationContext.ts";
+
+class RoomError extends Schema.TaggedError<RoomError>()("RoomError", { message: Schema.String }) {}
+interface RoomTurn {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+}
+interface ActiveRoom {
+  stopped: boolean;
+  children: Map<ThreadId, RunId>;
+}
+export class TeamRoomService extends Context.Service<
+  TeamRoomService,
+  {
+    readonly runRoomTurn: (input: RoomTurn) => Effect.Effect<void, unknown>;
+    readonly stopRoomRun: (input: RoomTurn) => Effect.Effect<void, unknown>;
+  }
+>()("t3/orchestration-v2/TeamRoomService") {}
+
+export const TeamRoomServiceLive = Layer.effect(
+  TeamRoomService,
+  Effect.gen(function* () {
+    const scope = yield* Effect.scope;
+    const sink = yield* EventSinkV2;
+    const store = yield* ProjectionStoreV2;
+    const launch = yield* ThreadLaunchService;
+    const threads = yield* ThreadManagementService;
+    const ids = yield* IdAllocatorV2;
+    const rooms = new Map<RunId, ActiveRoom>();
+    // The scoped coordinator owns each accepted run until commit or supersession.
+    // Service shutdown interrupts these retries and startup recovery cuts unfinished runs.
+    const retryOwnedWrite = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- abandoning settlement would orphan accepted runs
+      Effect.retry(operation, { schedule: Schedule.spaced("1 second") });
+    // Reuse the command receipt on retries, including an ambiguous post-commit failure.
+    const interrupt = Effect.fn("TeamRoom.interrupt")(function* (threadId: ThreadId, runId: RunId) {
+      const shell = yield* store.getThreadShell(threadId);
+      if (!shell || shell.deletedAt) return;
+      const { runs } = yield* store.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+      const run = runs[0];
+      if (
+        !run ||
+        ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(run.status)
+      )
+        return;
+      if (run.status === "queued") {
+        yield* threads.dispatch({
+          type: "queued-run.cancel",
+          threadId,
+          runId,
+          commandId: CommandId.make(`peer-cancel:${runId}`),
+        });
+        return;
+      }
+      yield* threads.dispatch({
+        type: "run.interrupt",
+        threadId,
+        runId,
+        commandId: CommandId.make(`peer-stop:${runId}`),
+        holdQueue: true,
+      });
+    }, retryOwnedWrite);
+    const stopRoomRun = Effect.fn("TeamRoom.stop")(function* ({ runId }: RoomTurn) {
+      const room = rooms.get(runId);
+      if (!room) return;
+      room.stopped = true;
+      yield* Effect.forEach([...room.children], ([child, id]) => interrupt(child, id), {
+        concurrency: "unbounded",
+        discard: true,
+      });
+    });
+    const runRoomTurn = Effect.fn("TeamRoom.start")(function* ({ threadId, runId }: RoomTurn) {
+      const projection = yield* store.getThreadRecords(
+        threadId,
+        ["runs", "nodes", "attempts", "messages", "turnItems"],
+        { runIds: [runId], nodeRunId: runId, messageRunIds: [runId], turnItemRunId: runId },
+      );
+      const { thread } = projection;
+      const run = projection.runs.find((r) => r.id === runId);
+      if (!run || run.status !== "starting") return;
+      if (!isPeerRoom(thread))
+        return yield* new RoomError({ message: "Team roster missing at startup" });
+      const attempt = projection.attempts.find((a) => a.id === run.activeAttemptId);
+      const node = projection.nodes.find((n) => n.id === run.rootNodeId);
+      const message = projection.messages.find((m) => m.id === run.userMessageId);
+      if (!attempt || !node || !message)
+        return yield* new RoomError({ message: "Missing peer room run records" });
+      const allPeers = thread.teamMembers ?? [];
+      const workspaceStrategy = thread.branch
+        ? yield* launch.resolveClientWorkspaceStrategy({
+            projectId: thread.projectId,
+            workspaceStrategy: { type: "worktree", baseRef: thread.branch },
+          })
+        : thread.worktreePath
+          ? { type: "existing_worktree" as const, worktreePath: thread.worktreePath }
+          : { type: "root" as const };
+      const admission = {
+        threadId,
+        runId,
+        activeAttemptId: attempt.id,
+        projectId: thread.projectId,
+        branch: thread.branch,
+        worktreePath: thread.worktreePath,
+      };
+      const startedAt = yield* DateTime.now;
+      const eventBase = Effect.gen(function* () {
+        return {
+          threadId,
+          runId,
+          nodeId: node.id,
+          providerInstanceId: run.providerInstanceId,
+          id: yield* ids.allocate.event({ threadId }),
+          occurredAt: yield* DateTime.now,
+        };
+      });
+      const write = (
+        events: readonly OrchestrationV2DomainEvent[],
+        expectedStatus: "starting" | "running" = "running",
+      ) =>
+        sink.writeIfRunCurrent({
+          threadId,
+          runId,
+          activeAttemptId: attempt.id,
+          expectedStatus,
+          closePeerReplies: events.some(
+            (event) => event.type === "run.updated" && event.payload.status !== "running",
+          ),
+          events,
+        });
+      const transition = Effect.fn("TeamRoom.transition")(function* (
+        status: "running" | "failed" | "completed" | "interrupted",
+      ) {
+        const completedAt = status === "running" ? null : yield* DateTime.now;
+        const lifecycle = { status, startedAt, completedAt };
+        return yield* write(
+          [
+            {
+              ...(yield* eventBase),
+              type: "run-attempt.updated",
+              payload: { ...attempt, ...lifecycle },
+            },
+            { ...(yield* eventBase), type: "node.updated", payload: { ...node, ...lifecycle } },
+            { ...(yield* eventBase), type: "run.updated", payload: { ...run, ...lifecycle } },
+          ],
+          status === "running" ? "starting" : "running",
+        );
+      });
+      if (!(yield* transition("running")).committed) return;
+      const room: ActiveRoom = { stopped: false, children: new Map() };
+      rooms.set(runId, room);
+      const settle = (status: "failed" | "completed" | "interrupted") =>
+        transition(status).pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("Retrying room settlement", { runId, cause }),
+          ),
+          retryOwnedWrite,
+        );
+      const firstOrdinal = projection.turnItems.reduce((n, i) => Math.max(n, i.ordinal + 1), 0);
+      const bindings = new Map(
+        thread.teamPeers?.map((b) => [teamKey(b.modelSelection), b] as const),
+      );
+      const collaborate = Effect.fn("TeamRoom.peer")(function* (
+        peer: ModelSelection,
+        sharedTranscript?: string,
+      ) {
+        const round = sharedTranscript === undefined ? 1 : 2;
+        const index = allPeers.indexOf(peer);
+        const ordinal = firstOrdinal + (round - 1) * allPeers.length + index;
+        const key = `peer:${runId}:${round}:${index}`;
+        const messageId = MessageId.make(key);
+        const commandId = CommandId.make(key);
+        const prompt = { userPrompt: message.text, peer, allPeers };
+        const text =
+          sharedTranscript === undefined
+            ? buildPeerRound1Prompt(prompt)
+            : buildPeerRound2Prompt({ ...prompt, sharedTranscript });
+        const input = {
+          text,
+          messageId,
+          ...(round === 1 && run.freshContext ? { freshContext: true } : {}),
+          attachments: round === 1 ? message.attachments : [],
+          ...(round === 1 && message.context ? { context: message.context } : {}),
+        };
+        const binding = bindings.get(teamKey(peer));
+        let childThreadId = binding?.threadId;
+        const itemStart = yield* DateTime.now;
+        let last: string | undefined;
+        const mirror = Effect.fn("TeamRoom.mirror")(function* (
+          body: string,
+          status: "running" | "failed" | "completed",
+        ) {
+          if (!childThreadId || room.stopped) return;
+          const streaming = status === "running";
+          if (streaming && last === body) return;
+          if (
+            round === 2 &&
+            status !== "failed" &&
+            ((isSuppressedPeerAddition(body) && (streaming || last === undefined)) ||
+              (streaming && "[NO_ADDITION]".startsWith(body.trim())))
+          )
+            return;
+          const base = yield* eventBase;
+          const item: OrchestrationV2TurnItem = {
+            type: "assistant_message",
+            id: TurnItemId.make(key),
+            messageId: MessageId.make(key + ":reply"),
+            threadId,
+            runId,
+            nodeId: node.id,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status,
+            title: null,
+            startedAt: itemStart,
+            completedAt: streaming ? null : base.occurredAt,
+            updatedAt: base.occurredAt,
+            streaming,
+            text: round === 2 && isSuppressedPeerAddition(body) ? "" : body,
+            teamPeer: { modelSelection: peer, childThreadId, round },
+          };
+          if (!(yield* write([{ ...base, type: "turn-item.updated", payload: item }])).committed)
+            room.stopped = true;
+          last = body;
+        });
+        const work = Effect.gen(function* () {
+          if (room.stopped) return;
+          if (childThreadId) {
+            const shell = yield* store.getThreadShell(childThreadId);
+            if (
+              !shell ||
+              shell.deletedAt ||
+              shell.archivedAt ||
+              shell.projectId !== thread.projectId ||
+              shell.linkOrigin?.sessionId !== thread.linkOrigin?.sessionId ||
+              shell.linkOrigin?.access !== thread.linkOrigin?.access ||
+              shell.linkOrigin?.adopted !== thread.linkOrigin?.adopted ||
+              shell.worktreePath !== binding?.worktreePath ||
+              shell.lineage.relationshipToParent !== "peer" ||
+              shell.lineage.parentThreadId !== threadId
+            )
+              childThreadId = undefined;
+            else {
+              const target = { threadId: childThreadId };
+              if (!threadToolOverridesEqual(shell.toolOverrides, thread.toolOverrides))
+                yield* threads.dispatch({
+                  ...target,
+                  type: "thread.tool-overrides.set",
+                  commandId: CommandId.make(key + ":tools"),
+                  toolOverrides: thread.toolOverrides ?? {},
+                });
+              if (shell.runtimeMode !== thread.runtimeMode)
+                yield* threads.dispatch({
+                  ...target,
+                  type: "thread.runtime-mode.set",
+                  commandId: CommandId.make(key + ":runtime"),
+                  runtimeMode: thread.runtimeMode,
+                });
+              if (shell.interactionMode !== thread.interactionMode)
+                yield* threads.dispatch({
+                  ...target,
+                  type: "thread.interaction-mode.set",
+                  commandId: CommandId.make(key + ":interaction"),
+                  interactionMode: thread.interactionMode,
+                });
+            }
+          }
+          const create = !childThreadId;
+          childThreadId ??= yield* ids.allocate.thread({ projectId: thread.projectId });
+          if (round === 1) yield* mirror("", "running");
+          if (room.stopped) return;
+          const child = childThreadId;
+          if (create) {
+            yield* launch
+              .launch({
+                commandId,
+                threadId: child,
+                projectId: thread.projectId,
+                title: peerLabel(peer),
+                modelSelection: peer,
+                runtimeMode: thread.runtimeMode,
+                interactionMode: thread.interactionMode,
+                ...(thread.toolOverrides ? { toolOverrides: thread.toolOverrides } : {}),
+                ...(thread.linkOrigin ? { linkOrigin: thread.linkOrigin } : {}),
+                lineage: {
+                  relationshipToParent: "peer",
+                  parentThreadId: threadId,
+                  rootThreadId: thread.lineage.rootThreadId,
+                },
+                workspaceStrategy,
+                createdBy: "agent",
+                creationSource: "server",
+                initialMessage: input,
+              })
+              .pipe(Effect.provideService(PeerAdmission, admission));
+          } else {
+            yield* threads
+              .dispatch({
+                type: "message.dispatch",
+                commandId,
+                threadId: child,
+                ...input,
+                modelSelection: peer,
+                dispatchMode: { type: "start_immediately" },
+                createdBy: "agent",
+                creationSource: "server",
+              })
+              .pipe(
+                Effect.provideService(PeerAdmission, {
+                  ...admission,
+                  childPath: binding?.worktreePath ?? null,
+                }),
+                Effect.provideService(DispatchModeLimit, {
+                  runtimeMode: thread.runtimeMode,
+                  interactionMode: thread.interactionMode,
+                }),
+              );
+          }
+          const { runs } = yield* store.getThreadRecords(child, ["runs"], {
+            runForMessageId: messageId,
+          });
+          const childRun = runs[0];
+          if (!childRun) return yield* new RoomError({ message: "Peer run was not created" });
+          room.children.set(child, childRun.id);
+          let needsBinding = create;
+          while (!room.stopped) {
+            const parent = yield* store.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+            if (
+              parent.thread.deletedAt ||
+              parent.runs[0]?.status !== "running" ||
+              parent.runs[0].activeAttemptId !== attempt.id
+            ) {
+              room.stopped = true;
+              break;
+            }
+            const snapshot = yield* store.getThreadRecords(child, ["runs", "turnItems"], {
+              runIds: [childRun.id],
+              turnItemRunId: childRun.id,
+              turnItemTypes: ["assistant_message"],
+            });
+            // A new Git worktree gets its path asynchronously during preparation.
+            if (
+              needsBinding &&
+              (workspaceStrategy.type !== "worktree" || snapshot.thread.worktreePath !== null)
+            ) {
+              const next = {
+                modelSelection: peer,
+                threadId: child,
+                worktreePath: snapshot.thread.worktreePath,
+              };
+              yield* threads
+                .dispatch({
+                  type: "thread.metadata.update",
+                  threadId,
+                  commandId: CommandId.make(key + ":bind"),
+                  expectedBranch: thread.branch,
+                  expectedWorktreePath: thread.worktreePath,
+                })
+                .pipe(
+                  Effect.provideService(PeerBinding, next),
+                  Effect.provideService(PeerAdmission, admission),
+                );
+              bindings.set(teamKey(peer), next);
+              needsBinding = false;
+            }
+            const status = snapshot.runs[0]?.status;
+            const reply = snapshot.turnItems
+              .flatMap((i) =>
+                i.type === "assistant_message" && i.delivery !== "async" ? [i.text] : [],
+              )
+              .join("\n\n");
+            if (status === "completed") {
+              room.children.delete(child);
+              yield* mirror(reply, "completed");
+              return { peer, speaker: peerLabel(peer), text: reply };
+            }
+            if (
+              !status ||
+              status === "failed" ||
+              status === "cancelled" ||
+              status === "interrupted" ||
+              status === "rolled_back"
+            ) {
+              room.children.delete(child);
+              return yield* new RoomError({ message: `Peer run ${status ?? "missing"}` });
+            }
+            yield* mirror(reply, "running");
+            yield* Effect.sleep("200 millis");
+          }
+          yield* interrupt(child, childRun.id);
+        });
+        return yield* work.pipe(
+          Effect.catchCauseIf(
+            (c) => !Cause.hasInterruptsOnly(c),
+            (cause) =>
+              Effect.gen(function* () {
+                // Launch can fail reading its result after the child message committed.
+                if (childThreadId) {
+                  const child = childThreadId;
+                  const active =
+                    room.children.get(child) ??
+                    (yield* Effect.gen(function* () {
+                      const shell = yield* store.getThreadShell(child);
+                      if (!shell || shell.deletedAt) return;
+                      const records = yield* store.getThreadRecords(child, ["runs"], {
+                        runForMessageId: messageId,
+                      });
+                      return records.runs[0]?.id;
+                    }).pipe(retryOwnedWrite));
+                  if (active) {
+                    yield* interrupt(child, active);
+                    room.children.delete(child);
+                  }
+                }
+                yield* Effect.logWarning("Team peer failed", { childThreadId, runId, cause });
+                yield* mirror("Peer failed: unable to complete the turn.", "failed");
+              }),
+          ),
+        );
+      });
+      // Release the worker slot before waiting for child outbox jobs, even with concurrency one.
+      yield* Effect.gen(function* () {
+        const results = yield* Effect.forEach(allPeers, (peer) => collaborate(peer), {
+          concurrency: "unbounded",
+        });
+        const replies = results.filter((r) => r !== undefined).filter((r) => !!r.text.trim());
+        if (!room.stopped && replies.length >= 2) {
+          // Stop commits before the interrupt job is claimed. Honor it at the round boundary.
+          const current = yield* store.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+          if (
+            current.thread.deletedAt ||
+            current.runs[0]?.status !== "running" ||
+            current.runs[0].activeAttemptId !== attempt.id
+          )
+            return;
+          const transcript = buildSharedRound1Transcript(replies);
+          yield* Effect.forEach(replies, (r) => collaborate(r.peer, transcript), {
+            concurrency: "unbounded",
+            discard: true,
+          });
+        }
+        yield* settle(
+          room.stopped ? "interrupted" : results.some(Boolean) ? "completed" : "failed",
+        );
+      }).pipe(
+        Effect.catchCauseIf(
+          (c) => !Cause.hasInterruptsOnly(c),
+          (cause) =>
+            Effect.gen(function* () {
+              yield* Effect.logError("Peer room failed", cause);
+              yield* stopRoomRun({ threadId, runId });
+              yield* settle("failed");
+            }),
+        ),
+        Effect.ensuring(Effect.sync(() => rooms.delete(runId))),
+        Effect.forkIn(scope),
+      );
+    });
+    return TeamRoomService.of({ runRoomTurn, stopRoomRun });
+  }),
+);

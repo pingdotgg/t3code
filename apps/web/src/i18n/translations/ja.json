@@ -13008,9 +13008,15 @@
   "3e42814d5a07cf27": "リンク",
   "2fa87a620c5db1e0": "プルリクエストをリンク",
   "d623762e04508b76": [
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " が ",
-    { "i": 2, "v": "v" },
+    {
+      "i": 2,
+      "v": "v"
+    },
     " へのマージを希望しています"
   ],
   "0c29d9cc83d6b7a4": "メンテナーのアクセス設定を保存できませんでした",
@@ -14464,7 +14470,14 @@
   "90084d8fffa782d8": "あなたがリンク",
   "d7ed527e069220cf": "このスレッドから作成",
   "8f6d43742110dd63": "エージェントがリンク",
-  "a3d03da7c8b9912e": [{ "i": 1, "v": "v" }, " ", "にリンク"],
+  "a3d03da7c8b9912e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "にリンク"
+  ],
   "3b86a20ad2f01d95": "スタックで検出",
   "edd5611a96a67013": "除外済み",
   "3d6039f3e56f6448": "ホストの状態を待っています",
@@ -14496,8 +14509,24 @@
   "4b45e056cfaefaf6": "スレッドから除外",
   "5f029a6440de2840": "リンクされた項目を利用できません",
   "f4c3f09d10b451b3": "スレッドの環境を利用できません。",
-  "d2645d42c8609ac7": [["count", "plural", { "other": [["count"], " 件リンク済み"] }]],
-  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], " 件オープン"] }]],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件リンク済み"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件オープン"]
+      }
+    ]
+  ],
   "106c1bf3308a8c33": "監視中: チェックの完了、コメントの追加、ブランチの競合が発生するとエージェントが起動します",
   "15a560968264b0ed": "開く",
   "a4e0e1e0bad3dcd8": "リンクされたプルリクエストはありません",
@@ -15142,7 +15171,15 @@
   "e05df18a60c4310e": "共有ポリシー",
   "1a242d5421628927": "購読した間隔が経過した後に、バックグラウンド作業を実行してよいかを制御します。",
   "77fdf9a4e5c0285d": "リモートブランチの状態をバックグラウンドで更新します。",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "秒"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "プロバイダーの状態確認の間隔",
   "bae66b38e31db722": "プロバイダーの利用可否、バージョン、認証状態を更新します。モデルカタログの更新はプロバイダーの更新確認に従います。",
   "4105164e21ea3baf": "ホストの電源モニター",
@@ -22374,7 +22411,13 @@
   "aefb74928bd5de6a": "対応済みにする",
   "4412f47232ce48f8": "引き継ぐ",
   "079c938b15263152": [
-    ["count", "plural", { "other": ["プルリクエストのあるスレッド ", ["shown"], " 件"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["プルリクエストのあるスレッド ", ["shown"], " 件"]
+      }
+    ]
   ],
   "41c31c6ea26aba37": "整理",
   "cdba86ce40c29852": "引き継ぐ",
@@ -22415,5 +22458,28 @@
   "50423d47fe8e463f": "このコピーでは更新をインストールできません。AppImage を直接実行するか、Ubuntu または Debian で .deb パッケージをインストールしてください。",
   "c38ec1ad5100c82e": "手動更新が必要です",
   "bfd4ecb7c3b3287e": "ダウンロードページを開く",
-  "f463760dbdf1e4fa": ["このマシンで T3 Code を手動で ", ["version"], " に更新してください。"]
+  "f463760dbdf1e4fa": ["このマシンで T3 Code を手動で ", ["version"], " に更新してください。"],
+  "f863c4bfc0ca0aec": "Update this server to collaborate with a team of models.",
+  "024d5355bf507366": "Compare needs a new draft thread in a Git project.",
+  "98f049078256055a": "Update this server to compare models in separate worktrees.",
+  "fc6ae0efb8acfb2e": "Compare needs a Git project with a base branch.",
+  "ed3b6e0e73d43ef4": ["Remove ", ["model"], " from team"],
+  "c3ab8ca77f9ba993": ["Add ", ["model"], " to team"],
+  "9e3b754f005910f2": "Remove from team",
+  "44235f0556d646be": "Add another agent (Shift+Click)",
+  "77dbdb1f4b8a0e94": ["Remove ", ["model"]],
+  "57894645ffddb76e": "Multi-agent mode",
+  "dc01d2a51410e405": "Collaborate together in one thread",
+  "bf1eaad21319e24e": "Team",
+  "b2911e48b673cfb9": "Run each model in its own worktree",
+  "ebe2fff8a6e26f9b": "Compare",
+  "19d12874db72ce10": [["model"], " · ", ["status"], ": click to inspect thread"],
+  "79270c92ed8d2b44": [["model"], " · ", ["status"]],
+  "91d92e19fec99f48": "Add peer",
+  "9b8fbab3b913a294": "Collapse team details",
+  "9781c41bbbb1ba63": "Expand team details",
+  "4f96026db3791f10": "Clear team",
+  "556786dfadcc8883": "Peer review",
+  "03485526a88e2d7e": "Choose at least two models",
+  "1b31f7e521ec2945": "Team mode starts a new thread with two or more equal peers."
 }

@@ -4,6 +4,7 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
+import type { MultiModelSendMode } from "./chatViewSend";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
 import {
@@ -74,6 +75,10 @@ export function ComposerControlsBar(props: {
   multipleModelsEnabled: boolean;
   multipleModelSelections: ChatComposerProps["multipleModelSelections"];
   onMultipleModelSelectionsChange: ChatComposerProps["onMultipleModelSelectionsChange"];
+  multiModelMode: MultiModelSendMode;
+  onMultiModelModeChange: (mode: MultiModelSendMode) => void;
+  teamDisabledReason: string | null;
+  compareDisabledReason: string | null;
   selectedModelSelection: ModelSelection;
   onProviderModelSelect: ChatComposerProps["onProviderModelSelect"];
   activeThreadModelSelection: ChatComposerProps["activeThreadModelSelection"];
@@ -119,6 +124,10 @@ export function ComposerControlsBar(props: {
     multipleModelsEnabled,
     multipleModelSelections,
     onMultipleModelSelectionsChange,
+    multiModelMode,
+    onMultiModelModeChange,
+    teamDisabledReason,
+    compareDisabledReason,
     selectedModelSelection,
     onProviderModelSelect,
     activeThreadModelSelection,
@@ -188,6 +197,7 @@ export function ComposerControlsBar(props: {
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
     <ComposerModelPicker
+      serverRoster={routeKind === "server"}
       environmentId={environmentId}
       workspaceCwd={props.workspaceCwd}
       compact={false}
@@ -198,6 +208,10 @@ export function ComposerControlsBar(props: {
       multipleModelsEnabled={multipleModelsEnabled}
       multipleModelSelections={multipleModelSelections}
       onMultipleModelSelectionsChange={onMultipleModelSelectionsChange}
+      multiModelMode={multiModelMode}
+      onMultiModelModeChange={onMultiModelModeChange}
+      teamDisabledReason={teamDisabledReason}
+      compareDisabledReason={compareDisabledReason}
       selectedModelSelection={selectedModelSelection}
       onProviderModelSelect={onProviderModelSelect}
       activeInstanceId={

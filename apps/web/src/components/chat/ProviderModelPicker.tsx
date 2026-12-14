@@ -22,6 +22,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
+import type { MultiModelSendMode } from "./chatViewSend";
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -95,6 +96,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
   onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
+  multiModelMode?: MultiModelSendMode;
+  onMultiModelModeChange?: (mode: MultiModelSendMode) => void;
+  teamDisabledReason?: string | null;
+  compareDisabledReason?: string | null;
   lockedProvider: ProviderDriverKind | null;
   lockedContinuationGroupKey?: string | null;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
@@ -293,6 +298,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     .join(" · ");
 
   const triggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
+  const showMultiModeTag =
+    selectedEntries !== undefined && selectedEntries.length > 1 && props.triggerLabel === undefined;
   const triggerTextProps = {
     className: cn(
       "min-w-0 flex-1 overflow-hidden truncate",
@@ -316,6 +323,16 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               if (!props.disabled) props.onToggleModel?.(instanceId, model);
             },
           }
+        : {})}
+      {...(props.multiModelMode !== undefined ? { multiModelMode: props.multiModelMode } : {})}
+      {...(props.onMultiModelModeChange
+        ? { onMultiModelModeChange: props.onMultiModelModeChange }
+        : {})}
+      {...(props.teamDisabledReason !== undefined
+        ? { teamDisabledReason: props.teamDisabledReason }
+        : {})}
+      {...(props.compareDisabledReason !== undefined
+        ? { compareDisabledReason: props.compareDisabledReason }
         : {})}
       lockedProvider={props.lockedProvider}
       lockedContinuationGroupKey={props.lockedContinuationGroupKey ?? null}
@@ -463,6 +480,19 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             </SharedTooltipTrigger>
           )}
           {props.triggerSuffix}
+          {showMultiModeTag ? (
+            <span
+              data-chat-provider-model-picker-mode={props.multiModelMode ?? "compare"}
+              className={cn(
+                "shrink-0 rounded px-1 py-px text-3xs font-semibold uppercase tracking-wide",
+                (props.multiModelMode ?? "compare") === "team"
+                  ? "bg-primary/15 text-primary"
+                  : "bg-muted text-muted-foreground",
+              )}
+            >
+              {(props.multiModelMode ?? "compare") === "team" ? gt`Team` : gt`Compare`}
+            </span>
+          ) : null}
           {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
             <Badge variant="outline" size="sm">
               <T context="badge on a model that cannot be selected">Unavailable</T>

@@ -9190,7 +9190,11 @@
           [
             "term",
             "select",
-            { "cr": "запроса на изменение", "mr": "мерж-реквеста", "other": "пул-реквеста" }
+            {
+              "cr": "запроса на изменение",
+              "mr": "мерж-реквеста",
+              "other": "пул-реквеста"
+            }
           ]
         ],
         "many": [
@@ -9199,7 +9203,11 @@
           [
             "term",
             "select",
-            { "cr": "запросов на изменение", "mr": "мерж-реквестов", "other": "пул-реквестов" }
+            {
+              "cr": "запросов на изменение",
+              "mr": "мерж-реквестов",
+              "other": "пул-реквестов"
+            }
           ]
         ],
         "one": [
@@ -9208,7 +9216,11 @@
           [
             "term",
             "select",
-            { "cr": "запрос на изменение", "mr": "мерж-реквест", "other": "пул-реквест" }
+            {
+              "cr": "запрос на изменение",
+              "mr": "мерж-реквест",
+              "other": "пул-реквест"
+            }
           ]
         ],
         "other": [
@@ -9217,7 +9229,11 @@
           [
             "term",
             "select",
-            { "cr": "запроса на изменение", "mr": "мерж-реквеста", "other": "пул-реквеста" }
+            {
+              "cr": "запроса на изменение",
+              "mr": "мерж-реквеста",
+              "other": "пул-реквеста"
+            }
           ]
         ]
       }
@@ -14631,7 +14647,17 @@
   "ec4bf0bce12d6b9c": "Привязка...",
   "3e42814d5a07cf27": "Привязать",
   "2fa87a620c5db1e0": "Привязать пул-реквест",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " хочет слить в ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " хочет слить в ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Не удалось сохранить доступ для мейнтейнеров",
   "0132728080519974": [
     [
@@ -16405,7 +16431,14 @@
   "90084d8fffa782d8": "Привязан вами",
   "d7ed527e069220cf": "Создан из этого треда",
   "8f6d43742110dd63": "Привязан агентом",
-  "a3d03da7c8b9912e": ["привязан", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "привязан",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Найден в стеке",
   "edd5611a96a67013": "Скрыт",
   "3d6039f3e56f6448": "Ожидание состояния хоста",
@@ -17131,7 +17164,12 @@
     [
       "count",
       "plural",
-      { "few": "секунды", "many": "секунд", "one": "секунда", "other": "секунды" }
+      {
+        "few": "секунды",
+        "many": "секунд",
+        "one": "секунда",
+        "other": "секунды"
+      }
     ]
   ],
   "ec045fc4902f8611": "Интервал проверки провайдеров",
@@ -24984,5 +25022,28 @@
   "50423d47fe8e463f": "Эта копия не может устанавливать обновления. Запускайте AppImage напрямую или установите пакет .deb в Ubuntu или Debian.",
   "c38ec1ad5100c82e": "Требуется обновление вручную",
   "bfd4ecb7c3b3287e": "Открыть страницу загрузки",
-  "f463760dbdf1e4fa": ["Обновите T3 Code до версии ", ["version"], " на этом компьютере вручную."]
+  "f463760dbdf1e4fa": ["Обновите T3 Code до версии ", ["version"], " на этом компьютере вручную."],
+  "f863c4bfc0ca0aec": "Update this server to collaborate with a team of models.",
+  "024d5355bf507366": "Compare needs a new draft thread in a Git project.",
+  "98f049078256055a": "Update this server to compare models in separate worktrees.",
+  "fc6ae0efb8acfb2e": "Compare needs a Git project with a base branch.",
+  "ed3b6e0e73d43ef4": ["Remove ", ["model"], " from team"],
+  "c3ab8ca77f9ba993": ["Add ", ["model"], " to team"],
+  "9e3b754f005910f2": "Remove from team",
+  "44235f0556d646be": "Add another agent (Shift+Click)",
+  "77dbdb1f4b8a0e94": ["Remove ", ["model"]],
+  "57894645ffddb76e": "Multi-agent mode",
+  "dc01d2a51410e405": "Collaborate together in one thread",
+  "bf1eaad21319e24e": "Team",
+  "b2911e48b673cfb9": "Run each model in its own worktree",
+  "ebe2fff8a6e26f9b": "Compare",
+  "19d12874db72ce10": [["model"], " · ", ["status"], ": click to inspect thread"],
+  "79270c92ed8d2b44": [["model"], " · ", ["status"]],
+  "91d92e19fec99f48": "Add peer",
+  "9b8fbab3b913a294": "Collapse team details",
+  "9781c41bbbb1ba63": "Expand team details",
+  "4f96026db3791f10": "Clear team",
+  "556786dfadcc8883": "Peer review",
+  "03485526a88e2d7e": "Choose at least two models",
+  "1b31f7e521ec2945": "Team mode starts a new thread with two or more equal peers."
 }

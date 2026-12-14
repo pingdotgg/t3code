@@ -31,6 +31,7 @@ import { type AssistantCitationTarget } from "./AssistantCitationSource";
 import { type MessagesTimelineRow, type WorkGroupScrollAnchor } from "./MessagesTimeline.logic";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import type { TurnItemDetailSource } from "../../state/queries";
+import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 
 /**
@@ -109,6 +110,7 @@ export interface TimelineRowSharedState {
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;
+  providerInstanceEntries?: ReadonlyArray<ProviderInstanceEntry> | undefined;
 }
 
 export interface TimelineRowActivityState {

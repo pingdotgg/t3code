@@ -27,7 +27,11 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, Columns2Icon, UsersIcon, XIcon } from "lucide-react";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { getTriggerDisplayModelName } from "./providerIconUtils";
+import type { MultiModelSendMode } from "./chatViewSend";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
@@ -66,7 +70,8 @@ import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import { TooltipProvider } from "../ui/tooltip";
-import { InlineButton } from "../ui/button";
+import { Toggle } from "../ui/toggle";
+import { Button, InlineButton } from "../ui/button";
 import { Badge } from "../ui/badge";
 import {
   isProviderInstancePickerReady,
@@ -130,7 +135,7 @@ function shouldIncludeModelPickerOption(input: {
   );
 }
 
-function shouldOfferModelPickerSetup(
+export function shouldOfferModelPickerSetup(
   entry: ProviderInstanceEntry,
   options: ReadonlyArray<ModelEsque>,
 ): boolean {
@@ -354,6 +359,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
   onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
+  multiModelMode?: MultiModelSendMode;
+  onMultiModelModeChange?: (mode: MultiModelSendMode) => void;
+  teamDisabledReason?: string | null;
+  compareDisabledReason?: string | null;
   lockedProvider: ProviderDriverKind | null;
   lockedContinuationGroupKey?: string | null;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
@@ -385,6 +394,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     getModelDisabledReason,
     onInstanceModelChange,
     onToggleModel,
+    multiModelMode = "compare",
+    onMultiModelModeChange,
+    teamDisabledReason,
+    compareDisabledReason,
     onRequestClose,
     onOpenProviderSetup,
   } = props;
@@ -421,6 +434,27 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const selectedModelKeySet = new Set(
     selectedModelKeys ?? (activeModelKey ? [activeModelKey] : []),
   );
+  const isMultiSelectActive = props.selectedModels !== undefined && props.selectedModels.length > 1;
+  const selectedTeamEntries = isMultiSelectActive
+    ? (props.selectedModels ?? []).map((selection) => {
+        const entry = instanceEntries.find(
+          (candidate) => candidate.instanceId === selection.instanceId,
+        );
+        const resolved = resolveModelPickerSelectedModel({
+          driverKind: entry?.driverKind,
+          model: selection.model,
+          options: modelOptionsByInstance.get(selection.instanceId) ?? [],
+        });
+        return {
+          ...selection,
+          resolvedSlug: resolved?.slug ?? selection.model,
+          entry,
+          label: resolved
+            ? getTriggerDisplayModelName(resolved, entry?.driverKind)
+            : selection.model,
+        };
+      })
+    : [];
   const activeInstanceHasSelectableUnavailableModel =
     activeEntry !== undefined &&
     (modelOptionsByInstance.get(props.activeInstanceId) ?? []).some((option) =>
@@ -1144,6 +1178,106 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onTouchStart={(e) => e.stopPropagation()}
             />
 
+            {isMultiSelectActive ? (
+              <div
+                data-model-picker-team-bar="true"
+                className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/70 bg-background/60 px-2.5 py-1.5"
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+                  {selectedTeamEntries.map((item) => (
+                    <span
+                      key={`${item.instanceId}:${item.resolvedSlug}`}
+                      className="inline-flex max-w-44 items-center gap-1 rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 text-xs leading-none text-foreground"
+                    >
+                      {item.entry ? (
+                        <ProviderInstanceIcon
+                          driverKind={item.entry.driverKind}
+                          displayName={item.entry.displayName}
+                          accentColor={item.entry.accentColor}
+                          acpRegistryAgentId={item.entry.acpRegistryAgentId}
+                          acpRegistryIconUrl={item.entry.acpRegistryIconUrl}
+                          className="size-3 shrink-0"
+                          iconClassName="size-3"
+                        />
+                      ) : null}
+                      <span className="truncate">{item.label}</span>
+                      {onToggleModel ? (
+                        <Button
+                          variant="ghost"
+                          size="icon-tiny"
+                          type="button"
+                          className="ml-0.5"
+                          aria-label={gt`Remove ${{ model: item.label }}`}
+                          onClick={() => onToggleModel(item.instanceId, item.resolvedSlug)}
+                        >
+                          <XIcon className="size-2.5" />
+                        </Button>
+                      ) : null}
+                    </span>
+                  ))}
+                </div>
+                {onMultiModelModeChange ? (
+                  <div
+                    role="group"
+                    aria-label={gt`Multi-agent mode`}
+                    className="inline-flex shrink-0 items-center rounded-md border border-border/80 bg-muted/70 p-0.5 text-2xs"
+                  >
+                    <SharedTooltipTrigger
+                      label={teamDisabledReason ?? gt`Collaborate together in one thread`}
+                      align="center"
+                      render={
+                        <span
+                          className="inline-flex"
+                          tabIndex={teamDisabledReason ? 0 : undefined}
+                        />
+                      }
+                    >
+                      <Toggle
+                        variant="segmented"
+                        size="segmented"
+                        type="button"
+                        data-multi-model-mode-option="team"
+                        pressed={multiModelMode === "team"}
+                        disabled={Boolean(teamDisabledReason)}
+                        onClick={() => {
+                          if (!teamDisabledReason) onMultiModelModeChange("team");
+                        }}
+                      >
+                        <UsersIcon className="size-3" />
+                        {gt`Team`}
+                      </Toggle>
+                    </SharedTooltipTrigger>
+                    <SharedTooltipTrigger
+                      label={compareDisabledReason ?? gt`Run each model in its own worktree`}
+                      align="center"
+                      render={
+                        <span
+                          className="inline-flex"
+                          tabIndex={compareDisabledReason ? 0 : undefined}
+                        />
+                      }
+                    >
+                      <Toggle
+                        variant="segmented"
+                        size="segmented"
+                        type="button"
+                        data-multi-model-mode-option="compare"
+                        pressed={multiModelMode === "compare"}
+                        disabled={Boolean(compareDisabledReason)}
+                        onClick={() => {
+                          if (!compareDisabledReason) onMultiModelModeChange("compare");
+                        }}
+                      >
+                        <Columns2Icon className="size-3" />
+                        {gt`Compare`}
+                      </Toggle>
+                    </SharedTooltipTrigger>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
             <ModelPickerList
               listRef={modelListRef}
               itemKeys={filteredItemKeys}
@@ -1236,6 +1370,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                         ? selectedModelKeySet.has(modelKey)
                         : modelKey === activeModelKey
                     }
+                    canMultiSelect={onToggleModel !== undefined}
+                    isMultiSelectActive={isMultiSelectActive}
                     favoriteStarOnHover={selectedInstanceId === "favorites" && !isSearching}
                     showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
                     showNewBadge={model.badge === "new"}
@@ -1243,6 +1379,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                     disabledReason={disabledReason}
                     onToggleFavorite={toggleFavorite}
+                    {...(onToggleModel
+                      ? {
+                          onToggleMultiSelect: (
+                            targetInstanceId: ProviderInstanceId,
+                            targetSlug: string,
+                          ) => {
+                            handleModelSelect(targetSlug, targetInstanceId, true);
+                          },
+                        }
+                      : {})}
                   />
                 );
               }}

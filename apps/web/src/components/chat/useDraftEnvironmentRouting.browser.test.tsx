@@ -26,7 +26,7 @@ import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
-import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import { draftMultiModelModeAtom, draftFanoutSelectionsAtom } from "./chatViewSend";
 
 const resources = vi.hoisted(() => ({
   projects: [] as EnvironmentProject[],
@@ -324,6 +324,10 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
     scopedThreadKey(scopeThreadRef(b, threadId)),
   );
   appAtomRegistry.set(destinationSelections, null);
+  const modeOn = (id: EnvironmentId) =>
+    draftMultiModelModeAtom(scopedThreadKey(scopeThreadRef(id, threadId)));
+  appAtomRegistry.set(modeOn(a), "compare");
+  appAtomRegistry.set(modeOn(b), "team");
   appAtomRegistry.set(
     draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(a, threadId))),
     selections,
@@ -349,6 +353,7 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
   });
   expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
   expect(appAtomRegistry.get(destinationSelections)).toEqual(selections);
+  expect(appAtomRegistry.get(modeOn(b))).toBe("compare");
 });
 
 it.each(["manual", "attachments", "promoted"] as const)(

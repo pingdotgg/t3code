@@ -243,7 +243,7 @@ export type OrchestrationV2ProviderRef = typeof OrchestrationV2ProviderRef.Type;
 
 export const OrchestrationV2AppThreadLineage = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
-  relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
+  relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent", "peer"])),
   rootThreadId: ThreadId,
   sideChat: Schema.optional(Schema.Boolean),
   /** An agent step of a workflow run, which the thread's `workflowRun` names. */
@@ -251,14 +251,52 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
 
+// Shell snapshots and patches are broadcast to mixed client versions. Keep the
+// legacy hidden-child relationship on the wire. Peer-aware decoders restore the
+// precise relationship from the additive marker, including on compact streams.
+const ShellLineage = Schema.Struct({
+  ...OrchestrationV2AppThreadLineage.fields,
+  teamPeer: Schema.optionalKey(Schema.Boolean),
+}).pipe(
+  Schema.decodeTo(Schema.toType(OrchestrationV2AppThreadLineage), {
+    decode: SchemaGetter.transform(({ teamPeer, ...lineage }) =>
+      teamPeer && lineage.relationshipToParent === "subagent"
+        ? { ...lineage, relationshipToParent: "peer" as const }
+        : lineage,
+    ),
+    encode: SchemaGetter.transform((lineage) =>
+      lineage.relationshipToParent === "peer"
+        ? { ...lineage, relationshipToParent: "subagent" as const, teamPeer: true }
+        : lineage,
+    ),
+  }),
+);
+
 /**
- * Subagents and side chats live inside their parent's view, and a workflow run's agent steps
- * inside the run's, never in thread lists.
+ * Subagents, equal team peers, and side chats live inside their parent's view, and a workflow
+ * run's agent steps inside the run's, never in thread lists.
  */
 export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage): boolean =>
   lineage.relationshipToParent !== "subagent" &&
+  lineage.relationshipToParent !== "peer" &&
   lineage.sideChat !== true &&
   lineage.workflowStep !== true;
+
+/** Persistent backing thread for one equal peer inside a multi-agent Team room. */
+export const OrchestrationV2TeamPeerBinding = Schema.Struct({
+  worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  modelSelection: ModelSelection,
+  threadId: ThreadId,
+});
+export type OrchestrationV2TeamPeerBinding = typeof OrchestrationV2TeamPeerBinding.Type;
+
+/** Equal-peer speaker attribution carried on Team room assistant messages. */
+export const OrchestrationV2TeamPeerSpeaker = Schema.Struct({
+  modelSelection: ModelSelection,
+  childThreadId: ThreadId,
+  round: Schema.Literals([1, 2]),
+});
+export type OrchestrationV2TeamPeerSpeaker = typeof OrchestrationV2TeamPeerSpeaker.Type;
 
 export const OrchestrationV2ContextTransferType = Schema.Literals([
   "fork",
@@ -640,6 +678,10 @@ export const OrchestrationV2AppThread = Schema.Struct({
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
+  /** Equal peer models collaborating in this Team room (complete roster, no Lead). */
+  teamMembers: Schema.optional(Schema.Array(ModelSelection)),
+  /** Persistent backing peer child threads owned by this Team room. */
+  teamPeers: Schema.optional(Schema.Array(OrchestrationV2TeamPeerBinding)),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2165,6 +2207,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       textOmitted: DedupedBodyMarker,
       attachments: Schema.optional(Schema.Array(ChatAttachment)),
       streaming: Schema.Boolean,
+      /** Present when this message was authored by an equal peer inside a Team room turn. */
+      teamPeer: Schema.optional(OrchestrationV2TeamPeerSpeaker),
     }),
     Schema.Struct({
       ...base,
@@ -2662,7 +2706,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
-  lineage: OrchestrationV2AppThreadLineage,
+  lineage: ShellLineage,
   forkedFrom: Schema.NullOr(OrchestrationV2AppThread.fields.forkedFrom),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
@@ -2726,6 +2770,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
+  /** Equal peer models collaborating in this Team room (complete roster, no Lead). */
+  teamMembers: Schema.optional(Schema.Array(ModelSelection)),
+  /** Persistent backing peer child threads owned by this Team room. */
+  teamPeers: Schema.optional(Schema.Array(OrchestrationV2TeamPeerBinding)),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
@@ -2814,6 +2862,8 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   tags: OrchestrationV2ThreadShell.fields.tags,
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
+  teamMembers: OrchestrationV2ThreadShell.fields.teamMembers,
+  teamPeers: OrchestrationV2ThreadShell.fields.teamPeers,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   opens: OrchestrationV2ThreadShell.fields.opens,
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
@@ -3487,6 +3537,8 @@ export const OrchestrationV2Command = Schema.Union([
     branch: Schema.NullOr(GitRefName),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     toolOverrides: Schema.optional(ThreadToolOverrides),
+    /** Collaborating teammate models working together with the lead `modelSelection`. */
+    teamMembers: Schema.optional(Schema.Array(ModelSelection)),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
     /** Only the server sets this; a client's thread.create never carries one. */
@@ -3624,6 +3676,13 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     toolOverrides: ThreadToolOverrides,
+  }),
+  Schema.Struct({
+    /** Replaces the thread's collaborating teammate models; empty array clears the team. */
+    type: Schema.Literal("thread.team.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    teamMembers: Schema.Array(ModelSelection),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pin.reorder"),
@@ -4448,6 +4507,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   ]),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
+  /** Collaborating teammate models working together with the lead `modelSelection`. */
+  teamMembers: Schema.optional(Schema.Array(ModelSelection)),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),

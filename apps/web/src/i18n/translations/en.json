@@ -8226,7 +8226,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8235,7 +8239,11 @@
           [
             "term",
             "select",
-            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13365,7 +13373,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "0132728080519974": [
     "Failed to copy ",
@@ -15038,7 +15056,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -15070,10 +15095,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -15755,7 +15794,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -23157,5 +23205,28 @@
   "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
   "c38ec1ad5100c82e": "Manual update required",
   "bfd4ecb7c3b3287e": "Open downloads",
-  "f463760dbdf1e4fa": ["Update T3 Code to ", ["version"], " manually on this machine."]
+  "f463760dbdf1e4fa": ["Update T3 Code to ", ["version"], " manually on this machine."],
+  "f863c4bfc0ca0aec": "Update this server to collaborate with a team of models.",
+  "024d5355bf507366": "Compare needs a new draft thread in a Git project.",
+  "98f049078256055a": "Update this server to compare models in separate worktrees.",
+  "fc6ae0efb8acfb2e": "Compare needs a Git project with a base branch.",
+  "ed3b6e0e73d43ef4": ["Remove ", ["model"], " from team"],
+  "c3ab8ca77f9ba993": ["Add ", ["model"], " to team"],
+  "9e3b754f005910f2": "Remove from team",
+  "44235f0556d646be": "Add another agent (Shift+Click)",
+  "77dbdb1f4b8a0e94": ["Remove ", ["model"]],
+  "57894645ffddb76e": "Multi-agent mode",
+  "dc01d2a51410e405": "Collaborate together in one thread",
+  "bf1eaad21319e24e": "Team",
+  "b2911e48b673cfb9": "Run each model in its own worktree",
+  "ebe2fff8a6e26f9b": "Compare",
+  "19d12874db72ce10": [["model"], " · ", ["status"], ": click to inspect thread"],
+  "79270c92ed8d2b44": [["model"], " · ", ["status"]],
+  "91d92e19fec99f48": "Add peer",
+  "9b8fbab3b913a294": "Collapse team details",
+  "9781c41bbbb1ba63": "Expand team details",
+  "4f96026db3791f10": "Clear team",
+  "556786dfadcc8883": "Peer review",
+  "03485526a88e2d7e": "Choose at least two models",
+  "1b31f7e521ec2945": "Team mode starts a new thread with two or more equal peers."
 }
