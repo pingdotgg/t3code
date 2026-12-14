@@ -281,7 +281,7 @@ export function resolveThreadLink(
   messageEnvironmentId: EnvironmentId,
 ): ScopedThreadRef | null {
   const known = threadLinkCandidates(link, messageEnvironmentId).find((ref) => {
-    if (read(environmentThreadShells.threadShellAtom(ref)) !== null) return true;
+    if (read(environmentThreadShells.quietThreadShellAtom(ref)) !== null) return true;
     const metadata = read(
       orchestrationEnvironment.threadLinkMetadata({
         environmentId: ref.environmentId,
