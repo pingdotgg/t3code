@@ -19,7 +19,9 @@ Then load it:
 
 ## Pair it with an environment
 
-In the desktop app, **Settings → Browser** lists the browsers on this computer, and **Set up** pairs each one. Otherwise, pair it in any of these ways:
+In the desktop app, **Settings → Browser** lists the browsers on this computer, and **Set up** pairs each one. It asks first which environments to pair with: besides this computer, it can pair the browser with your other environments in one go, wherever you may share access. For an environment where you may not, ask its owner for a pairing link and paste it in the popup. **Connect to more environments** on a browser that is already set up does the same for the rest.
+
+Otherwise, pair it in any of these ways:
 
 - Open T3 Code in that browser on the computer T3 Code runs on, and the extension pairs on its own. Where that list is not shown, **Pair a browser** in **Settings → Browser** opens a link that pairs your default browser the same way. For a T3 Code on another machine, the popup asks first.
 - Click the T3 Code icon in the browser's toolbar, open T3 Code in that browser, and choose **Pair with the T3 Code tab that is open**.
@@ -67,6 +69,7 @@ Each environment in the popup has a switch, **Agents can reach this computer's l
 - It starts **on** when you paired through a `localhost` address, where T3 Code runs on the same computer as the browser.
 - It starts **off** for everything else. Turn it on only for an environment you trust with that network.
 - If you reach a remote environment through a forwarded port (`ssh -L`), it looks local and the switch starts on. Turn it off: the agent's `localhost` is not this computer's.
+- An agent on another machine opens pages from your browser, so it reaches the sites your browser can reach. `localhost` in its tabs is this computer, not the agent's machine, and only while the switch is on.
 
 Changing the switch closes that environment's agent tabs.
 

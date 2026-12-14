@@ -25292,5 +25292,17 @@
   "eb701f69b01e07d5": ["T3 Code nie mógł bezpośrednio otworzyć przeglądarki ", ["browser"], "."],
   "6dc979e14f151b83": "Nieskonfigurowana",
   "4a17f506df9dc0ea": "Skonfiguruj",
-  "5241471bf2ccd7a9": "Przeglądarki na tym komputerze"
+  "5241471bf2ccd7a9": "Przeglądarki na tym komputerze",
+  "3dc46ce453ef4e98": "Połącz z kolejnymi środowiskami",
+  "4dcc0a103b38196c": "Jeszcze niedostępne przez T3 Connect.",
+  "578d3ea623a5d51b": "Potrzebujesz tu uprawnień do udostępniania dostępu i obsługi podglądów. Poproś właściciela o link parowania i wklej go w okienku rozszerzenia.",
+  "2fa3930852ead31e": ["Nie udało się sparować z ", ["environment"]],
+  "47690fd5e34a98ab": ["Sparuj ", ["browser"], " ze swoimi środowiskami"],
+  "c647e72869dd48e8": [
+    "Agenci w zaznaczonych środowiskach mogą otwierać karty w ",
+    ["browser"],
+    ". W nadzorowanych wątkach zatwierdzasz każdą nową witrynę."
+  ],
+  "69ef4c7d05b13dc9": "Sparuj",
+  "76a78a9812fb337b": "Ten komputer. Strona parowania otwiera się stąd."
 }

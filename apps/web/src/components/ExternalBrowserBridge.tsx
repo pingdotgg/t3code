@@ -39,6 +39,16 @@ export function useCanPairExternalBrowser(environmentId: EnvironmentId | null): 
   return canShareAccess && canOperatePreview;
 }
 
+/** The extension dials the environment's own address, which one reached through the relay does not have. */
+export function isReachableByExternalBrowser(
+  connection: Option.Option<{ readonly target: { readonly _tag: string } }>,
+): boolean {
+  return Option.match(connection, {
+    onNone: () => false,
+    onSome: ({ target }) => target._tag !== "RelayConnectionTarget",
+  });
+}
+
 /** A one-time link that pairs a browser extension with the environment, to serve previews only. */
 export async function createExternalBrowserPairingLink(
   environmentId: EnvironmentId,
@@ -65,12 +75,8 @@ export function ExternalBrowserBridge() {
   const routeEnvironmentId = useThreadRouteRef()?.environmentId ?? null;
   const environmentId = usePrimaryEnvironmentId() ?? routeEnvironmentId;
   const canPair = useCanPairExternalBrowser(environmentId);
-  // The extension dials the environment's own address, which one reached through the relay
-  // does not have. Until the connection is known, nothing is offered.
-  const reachable = Option.match(usePreparedConnection(environmentId), {
-    onNone: () => false,
-    onSome: (connection) => connection.target._tag !== "RelayConnectionTarget",
-  });
+  // Until the connection is known, nothing is offered.
+  const reachable = isReachableByExternalBrowser(usePreparedConnection(environmentId));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the bridge on `window`, where the extension's injected script looks for it
   useEffect(() => {

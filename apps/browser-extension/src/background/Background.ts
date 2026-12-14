@@ -1,5 +1,5 @@
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
-import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
+import { PAIR_BROWSER_EXTRA_LINK_PARAM, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
@@ -72,6 +72,14 @@ async function waitForPairingBridge(): Promise<boolean> {
 
 /** The page T3 Code opens to pair a browser, whose hash carries the link and then the outcome. */
 const PAIR_BROWSER_PATH = "/pair-browser";
+
+const originOf = (href: string) => {
+  try {
+    return new URL(href).origin;
+  } catch {
+    return null;
+  }
+};
 
 const isPairBrowserPage = (href: string) => {
   try {
@@ -206,19 +214,7 @@ const layerPopup = PopupRpcs.toLayer(
       link: string | null,
     ) {
       if (isLocalLoopbackHost(new URL(origin).hostname)) {
-        const result = yield* Effect.result(
-          Effect.flatMap(link === null ? readLinkFromTab(tab) : Effect.succeed(link), (resolved) =>
-            pair(resolved),
-          ),
-        );
-        if (link !== null) {
-          yield* showPairResult(
-            tab.id,
-            origin,
-            result._tag === "Success" ? undefined : result.failure.message,
-          );
-        }
-        return;
+        return yield* pair(link ?? (yield* readLinkFromTab(tab)));
       }
       yield* state.update((current) =>
         current.pairingOffers.some((offer) => offer.origin === origin)
@@ -230,6 +226,45 @@ const layerPopup = PopupRpcs.toLayer(
       );
     });
 
+    const isPairedAt = (current: WorkerState.State, origin: string) =>
+      current.environments.some(
+        (paired) => !paired.revoked && new URL(paired.httpBaseUrl).origin === origin,
+      );
+
+    /**
+     * A pairing page from T3 Code on this computer: its own environment, then the others it lists.
+     * Any site can send the browser to this URL with a hash of its making, so the listed links
+     * count only once the page's own one-time token pairs: only this computer's T3 Code can mint it.
+     */
+    const pairFromLocalPage = Effect.fn("Background.pairFromLocalPage")(function* (
+      tab: BrowserTab & { readonly id: number },
+      url: URL,
+    ) {
+      const local = yield* Effect.result(pair(url.href));
+      if (local._tag === "Failure") {
+        return yield* showPairResult(tab.id, url.origin, local.failure.message);
+      }
+      const current = yield* state.get;
+      const failures: Array<string> = [];
+      for (const link of new URLSearchParams(url.hash.slice(1)).getAll(
+        PAIR_BROWSER_EXTRA_LINK_PARAM,
+      )) {
+        const origin = originOf(link);
+        if (origin === null) {
+          failures.push("One of the links is not a pairing link.");
+          continue;
+        }
+        if (isPairedAt(current, origin)) continue;
+        const result = yield* Effect.result(pair(link));
+        if (result._tag === "Failure") failures.push(result.failure.message);
+      }
+      yield* showPairResult(
+        tab.id,
+        url.origin,
+        failures.length === 0 ? undefined : failures.join(" "),
+      );
+    });
+
     // Origins already asked for a link in this run, so a page that fails to pair is not asked
     // for a new one on every load.
     const attempted = new Set<string>();
@@ -238,19 +273,20 @@ const layerPopup = PopupRpcs.toLayer(
       url: URL,
     ) {
       const { origin } = url;
+      const pairingPage = url.pathname === PAIR_BROWSER_PATH && /[#&]token=/.test(url.hash);
+      // Opened from Set up, so it pairs even an origin the user once said "not now" to.
+      if (pairingPage && isLocalLoopbackHost(url.hostname)) {
+        return yield* pairFromLocalPage(tab, url);
+      }
       const current = yield* state.get;
       if (
-        current.environments.some(
-          (paired) => !paired.revoked && new URL(paired.httpBaseUrl).origin === origin,
-        ) ||
+        isPairedAt(current, origin) ||
         current.dismissedOrigins.includes(origin) ||
         current.pairingOffers.some((offer) => offer.origin === origin)
       ) {
         return;
       }
-      if (url.pathname === PAIR_BROWSER_PATH && /[#&]token=/.test(url.hash)) {
-        return yield* pairOrOffer(tab, origin, url.href);
-      }
+      if (pairingPage) return yield* pairOrOffer(tab, origin, url.href);
       if (attempted.has(origin)) return;
       const [frame] = yield* call("scripting.executeScript", () =>
         api.scripting.executeScript({

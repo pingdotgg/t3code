@@ -23617,5 +23617,17 @@
   "eb701f69b01e07d5": ["T3 Code no pudo abrir ", ["browser"], " directamente."],
   "6dc979e14f151b83": "Sin configurar",
   "4a17f506df9dc0ea": "Configurar",
-  "5241471bf2ccd7a9": "Navegadores en este ordenador"
+  "5241471bf2ccd7a9": "Navegadores en este ordenador",
+  "3dc46ce453ef4e98": "Conectar a más entornos",
+  "4dcc0a103b38196c": "Aún no está disponible a través de T3 Connect.",
+  "578d3ea623a5d51b": "Necesitas permiso para compartir el acceso y operar vistas previas aquí. Pide a su propietario un enlace de vinculación y pégalo en la ventana emergente de la extensión.",
+  "2fa3930852ead31e": ["No se pudo vincular con ", ["environment"]],
+  "47690fd5e34a98ab": ["Vincular ", ["browser"], " con tus entornos"],
+  "c647e72869dd48e8": [
+    "Los agentes de los entornos marcados pueden abrir pestañas en ",
+    ["browser"],
+    ". En los hilos supervisados, apruebas cada sitio nuevo."
+  ],
+  "69ef4c7d05b13dc9": "Vincular",
+  "76a78a9812fb337b": "Este ordenador. La página de vinculación se abre desde aquí."
 }

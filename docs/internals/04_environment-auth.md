@@ -30,7 +30,10 @@ model.
   server, and pairs without asking only when that server is on loopback, where no website can
   stand one up. A T3 Code on another machine waits for the user's answer in the popup. The
   `/pair-browser` page never redeems its token: it is for the extension, which reads it from the
-  URL, and a sign-in there would hand the browser a session it did not ask for.
+  URL, and a sign-in there would hand the browser a session it did not ask for. That page may
+  list pairing links for other environments (`also=`), which the extension takes without asking
+  only after the page's own one-time token pairs: any site can send a browser to a loopback URL
+  with a hash it wrote, and only this computer's T3 Code can mint that token.
 - **Why the default grant includes management scopes.** `terminal:operate` and
   `orchestration:operate` already grant OS-user execution (which can invoke `t3 auth session issue`),
   so withholding access or relay management from the default grant would not be a real boundary.

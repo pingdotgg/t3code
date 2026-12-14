@@ -23725,5 +23725,17 @@
   "eb701f69b01e07d5": ["T3 Code n'a pas pu ouvrir ", ["browser"], " directement."],
   "6dc979e14f151b83": "Non configuré",
   "4a17f506df9dc0ea": "Configurer",
-  "5241471bf2ccd7a9": "Navigateurs sur cet ordinateur"
+  "5241471bf2ccd7a9": "Navigateurs sur cet ordinateur",
+  "3dc46ce453ef4e98": "Connecter à d'autres environnements",
+  "4dcc0a103b38196c": "Pas encore disponible via T3 Connect.",
+  "578d3ea623a5d51b": "Il vous faut l'autorisation de partager l'accès et de piloter les aperçus ici. Demandez un lien d'appairage à son propriétaire, puis collez-le dans la fenêtre de l'extension.",
+  "2fa3930852ead31e": ["Impossible d'appairer avec ", ["environment"]],
+  "47690fd5e34a98ab": ["Appairer ", ["browser"], " avec vos environnements"],
+  "c647e72869dd48e8": [
+    "Les agents des environnements cochés peuvent ouvrir des onglets dans ",
+    ["browser"],
+    ". Dans les fils supervisés, vous approuvez chaque nouveau site."
+  ],
+  "69ef4c7d05b13dc9": "Appairer",
+  "76a78a9812fb337b": "Cet ordinateur. La page d'appairage s'ouvre depuis ici."
 }

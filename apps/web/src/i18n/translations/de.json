@@ -23680,5 +23680,17 @@
   "eb701f69b01e07d5": ["T3 Code konnte ", ["browser"], " nicht direkt öffnen."],
   "6dc979e14f151b83": "Nicht eingerichtet",
   "4a17f506df9dc0ea": "Einrichten",
-  "5241471bf2ccd7a9": "Browser auf diesem Computer"
+  "5241471bf2ccd7a9": "Browser auf diesem Computer",
+  "3dc46ce453ef4e98": "Mit weiteren Umgebungen verbinden",
+  "4dcc0a103b38196c": "Über T3 Connect noch nicht verfügbar.",
+  "578d3ea623a5d51b": "Hier brauchst du die Berechtigung, Zugriff zu teilen und Vorschauen zu steuern. Bitte den Besitzer um einen Kopplungslink und füge ihn im Popup der Erweiterung ein.",
+  "2fa3930852ead31e": ["Kopplung mit ", ["environment"], " fehlgeschlagen"],
+  "47690fd5e34a98ab": [["browser"], " mit deinen Umgebungen koppeln"],
+  "c647e72869dd48e8": [
+    "Agents in den ausgewählten Umgebungen können Tabs in ",
+    ["browser"],
+    " öffnen. In beaufsichtigten Threads bestätigst du jede neue Website."
+  ],
+  "69ef4c7d05b13dc9": "Koppeln",
+  "76a78a9812fb337b": "Dieser Computer. Die Kopplungsseite öffnet sich von hier."
 }

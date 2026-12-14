@@ -23454,5 +23454,17 @@
   "eb701f69b01e07d5": ["T3 Code kunde inte öppna ", ["browser"], " direkt."],
   "6dc979e14f151b83": "Inte konfigurerad",
   "4a17f506df9dc0ea": "Konfigurera",
-  "5241471bf2ccd7a9": "Webbläsare på den här datorn"
+  "5241471bf2ccd7a9": "Webbläsare på den här datorn",
+  "3dc46ce453ef4e98": "Anslut till fler miljöer",
+  "4dcc0a103b38196c": "Inte tillgängligt via T3 Connect än.",
+  "578d3ea623a5d51b": "Du behöver behörighet att dela åtkomst och styra förhandsvisningar här. Be ägaren om en parkopplingslänk och klistra in den i tilläggets popup.",
+  "2fa3930852ead31e": ["Kunde inte parkoppla med ", ["environment"]],
+  "47690fd5e34a98ab": ["Parkoppla ", ["browser"], " med dina miljöer"],
+  "c647e72869dd48e8": [
+    "Agenter i de markerade miljöerna kan öppna flikar i ",
+    ["browser"],
+    ". I övervakade trådar godkänner du varje ny webbplats."
+  ],
+  "69ef4c7d05b13dc9": "Parkoppla",
+  "76a78a9812fb337b": "Den här datorn. Parkopplingssidan öppnas härifrån."
 }

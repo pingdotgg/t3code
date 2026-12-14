@@ -23626,5 +23626,17 @@
   "eb701f69b01e07d5": ["O T3 Code não conseguiu abrir o ", ["browser"], " diretamente."],
   "6dc979e14f151b83": "Não configurado",
   "4a17f506df9dc0ea": "Configurar",
-  "5241471bf2ccd7a9": "Navegadores neste computador"
+  "5241471bf2ccd7a9": "Navegadores neste computador",
+  "3dc46ce453ef4e98": "Conectar a mais ambientes",
+  "4dcc0a103b38196c": "Ainda não disponível pelo T3 Connect.",
+  "578d3ea623a5d51b": "Você precisa de permissão para compartilhar acesso e operar pré-visualizações aqui. Peça ao proprietário um link de pareamento e cole-o no pop-up da extensão.",
+  "2fa3930852ead31e": ["Não foi possível parear com ", ["environment"]],
+  "47690fd5e34a98ab": ["Parear ", ["browser"], " com seus ambientes"],
+  "c647e72869dd48e8": [
+    "Agentes nos ambientes marcados podem abrir abas no ",
+    ["browser"],
+    ". Em threads supervisionadas, você aprova cada site novo."
+  ],
+  "69ef4c7d05b13dc9": "Parear",
+  "76a78a9812fb337b": "Este computador. A página de pareamento abre daqui."
 }
