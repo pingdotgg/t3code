@@ -1,4 +1,9 @@
 {
+  "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
+  "86e2b95d33827ca8": "Paramètres vocaux",
+  "fb3692e31c480e22": "Enregistrer un son",
+  "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",
+  "50b334d6f70f8d11": "Audio brut",
   "58340a699c9ec941": "Discussion annexe",
   "80b5e637e4e2b99b": "Les commentaires doivent être rattachés à une ligne du diff.",
   "ee478f4526b4ca8f": "Fil",
@@ -222,6 +227,12 @@
   "883d489d2c10e9c0": ["Accepté pour ", ["machine"]],
   "9438f05ee269d191": "Refusé",
   "d507ee6caf81d7fd": "Fermé",
+  "127f416f5b8ac336": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de T3 Code.",
+  "0720c6a62e83b5b4": [
+    "Les agents locaux et leurs outils utilisent environ ",
+    ["usage"],
+    ". macOS peut inclure cette mémoire dans le total de T3 Code."
+  ],
   "cd1f04ec5213bc69": ["a fermé ce ticket comme ", ["reason"]],
   "37e7b53aa3d58048": "a fermé ce ticket",
   "1dde5015333c008e": "a rouvert ce ticket",
@@ -478,6 +489,8 @@
     " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
   ],
   "56bee13ecd65205d": "Stocké de façon sécurisée, jamais montré à l’agent",
+  "ae5217891f33d8de": "Accès agent 24 h",
+  "e2e8254c030c566c": "Masqué pour l’agent",
   "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
   "a5d0450a81e31cfa": "Collez le secret",
@@ -3541,6 +3554,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "En cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
@@ -7989,29 +8003,6 @@
   "6392f9e0f61ae70c": "Pas encore de projet",
   "19df05d390e2c3ae": "Afficher tous les projets",
   "84fa7d3765db7e84": "Aucun fil pour l’instant",
-  "57f6a7a84e965183": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " requête attend"],
-        "other": [["count"], " requêtes attendent"]
-      }
-    ],
-    " depuis plus de ",
-    ["thresholdSeconds"],
-    " s."
-  ],
-  "f9bc0acb1ca61d7a": "Masquer les requêtes",
-  "6e31427d97fded16": "Afficher les requêtes",
-  "c53fad41bd81565b": "Certaines requêtes sont lentes",
-  "66a2c5194e53910c": [
-    "Démarré ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "5a1318ba39deca58": [
     {
       "i": 1,
@@ -8421,8 +8412,33 @@
     },
     " de plus dans Éléments associés"
   ],
-  "56f37ff8ca568059": "pile",
-  "6831e9a46cbd8939": "chaîne",
+  "4d6f7abb7c73b034": "Pile",
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
+          ]
+        ]
+      }
+    ]
+  ],
   "3326a14ee3ac5341": "Ajouter à la discussion",
   "54346cbaeca965aa": "Copier",
   "e210444d674a40d1": "Coller",
@@ -13305,6 +13321,7 @@
   ],
   "e91952ce5869d80c": "maintenant",
   "216ab7514aea1d61": "Commencer sans agent",
+  "3ea437f214bc0c1d": "Retour",
   "b089e0792d542bed": [
     "T3 Code collecte des données d’utilisation du produit pseudonymisées pour améliorer l’app. Pour vous désinscrire, consultez la",
     " ",
@@ -13645,7 +13662,7 @@
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
   "2fa87a620c5db1e0": "Associer une pull request",
-  "49c4ec00e1d9271b": "Rattachez une pull request à ce fil par son URL, ou par son numéro pour le dépôt de ce fil.",
+  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "0132728080519974": [
     "Impossible de copier le lien de la ",
@@ -15297,6 +15314,7 @@
   "90084d8fffa782d8": "Associée par vous",
   "d7ed527e069220cf": "Créée depuis ce fil",
   "8f6d43742110dd63": "Associée par l’agent",
+  "a3d03da7c8b9912e": ["associée", " ", { "i": 1, "v": "v" }],
   "3b86a20ad2f01d95": "Trouvée dans la pile",
   "edd5611a96a67013": "Écartée",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -15328,24 +15346,11 @@
   "4b45e056cfaefaf6": "Écarter du fil",
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
-  "7079fde621bea037": [
-    [
-      "openCount",
-      "plural",
-      {
-        "one": [["openCount"], " ouverte"],
-        "other": [["openCount"], " ouvertes"]
-      }
-    ],
-    " · ",
-    [
-      "linkCount",
-      "plural",
-      {
-        "one": [["linkCount"], " associée"],
-        "other": [["linkCount"], " associées"]
-      }
-    ]
+  "d2645d42c8609ac7": [
+    ["count", "plural", { "one": [["count"], " associée"], "other": [["count"], " associées"] }]
+  ],
+  "5b244ccb8a5d771e": [
+    ["count", "plural", { "one": [["count"], " ouverte"], "other": [["count"], " ouvertes"] }]
   ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
@@ -15432,6 +15437,7 @@
   "1b604ba15b1939c0": "Ouvrir sur l’hôte",
   "90affb45e8855742": ["Ouvrir sur ", ["host"]],
   "3e8600bbd366d3b6": "Copier le lien",
+  "dbffeb94bb6f66bb": "Copier autre chose",
   "6a3ad942ccef649c": "Impossible de copier le lien",
   "aa33f1bf18961089": "Revue demandée",
   "01ae2533bad86ff9": "Créées par moi",
@@ -15458,6 +15464,12 @@
   "573791b020560b33": "Tous les checks sont passés",
   "0e5132973ebc16b0": "Certains checks ont échoué",
   "9aac6b5a4c32e535": "Certains checks ne sont pas encore terminés",
+  "f123603fdca4349c": "Vérifications en échec",
+  "f73f0112ae73e143": "Votre revue",
+  "a96d64f451f486ff": "Vérifications en cours",
+  "c4da46c1c7f9360f": "Revue requise",
+  "8bab2d861adc005b": "Prête à fusionner",
+  "6b283ade3bc91978": "Vérifications réussies",
   "444097f14feb63c5": "Approuvée",
   "1c995f89461b6918": "Approbation de modifications antérieures",
   "359dba03e38fe003": "Modifications demandées sur des changements antérieurs",
@@ -17557,10 +17569,12 @@
   "f3bab99c3035d8e4": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans T3 Code, comme un outil T3 qui échoue.",
   "9d32746c0e493ffb": "Bêta",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
+  "36cb362e5532a52c": "Désactiver la barre latérale classique",
+  "2538540e3b2f58ed": "Activer la barre latérale classique",
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
-  "450a2adc716f74ab": "Garde ensemble dans la barre latérale les fils liés de cette machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Tant qu'il est désactivé, ses fils gardent leurs groupes, mais rien ne les affiche.",
+  "163de303cac06994": "Dans la barre latérale, choisissez « Ajouter à un groupe… » ou « Déplacer vers un groupe… » (sous « Organiser » si présent). Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "2f50aa20dc2b1bf0": "Groupes de fils",
-  "cb6e8342b756a092": "bêta groupe fils liés barre latérale machines",
+  "5e44213d3518a6cd": "bêta groupe fils liés barre latérale machines ajouter à un groupe déplacer vers un groupe organiser par sujet projets forks sous-agents",
   "d15c3375b72fa1de": "Afficher les fils des dossiers sur deux lignes : le titre, puis les éléments que vous placez sur la carte de fil de la barre latérale dans Apparence.",
   "6601877529f4e924": "Lignes de dossier sur deux lignes",
   "53d1365efb943e75": "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Connectez-vous à T3 Connect pour utiliser les liens invités.",
@@ -17572,7 +17586,7 @@
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
   "b02798098387a77e": "Exécutions ignorées conservées",
   "bb45f1f3e73b1a88": "Mixte",
-  "1fdf38562bbcf86e": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour Claude ou Codex. Tab l’utilise. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Nécessite Codex 0.165+. Les fils Claude se mettent à jour au redémarrage.",
+  "8c876bf61f962449": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour, pour les fournisseurs qui le prennent en charge. Tab l’utilise sur le web et le bureau, Espace sur mobile. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Les fils ouverts peuvent nécessiter un redémarrage pour appliquer un changement.",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
   "bfe8496c33b2169d": "Compactage en arrière-plan",
   "4674823505f89562": "Les agents accèdent aux serveurs MCP HTTP via T3 Code, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
@@ -18367,6 +18381,7 @@
   "e466d65f3252de93": ["Impossible de mettre à jour ", ["provider"]],
   "f3d22b20bb1626fd": "La commande de mise à jour du fournisseur n’a pas pu démarrer.",
   "bf8dc75bfb03ff52": "Impossible de mettre à jour l’instance du fournisseur",
+  "16cd2351d95d9dbc": "Ce paramètre n'existe plus dans la version de T3 Code de cet environnement.",
   "1e152e52e1854268": "Cet environnement ne prend pas en charge ce paramètre. Mettez-y T3 Code à jour.",
   "169deb753849aaea": ["Supprimer l’instance du fournisseur ", ["provider"], " ?"],
   "c7cbf68c5346e288": "Impossible de supprimer l’instance du fournisseur",
@@ -21506,7 +21521,6 @@
   "975137f883225ea8": "Seuls des dossiers peuvent être ajoutés comme projets",
   "b1334089f58d4000": "Déposez des fichiers sur un fil pour les joindre.",
   "ba96aa0a018ba351": "Déposez des dossiers pour ajouter des projets",
-  "48fd5559566d388a": "Masquer l’avis",
   "8331636ba4228be0": [["agent"], " (partagé)"],
   "c153f5c952ec25fd": [["count"], " machines demandent votre attention"],
   "dbf65348c52b51c2": [["count"], " machines manquent de mémoire"],
@@ -22173,41 +22187,40 @@
   "82f94ffdb2c10992": "Utiliser un crédit de réinitialisation ?",
   "2ddc8e12899a5f25": "Utiliser le crédit",
   "41f3328940bf1211": ["Compte ", ["initials"]],
-  "21fbd82ecb2862c7": "Forfait",
-  "542b6cc324265cb6": "Via",
   "b542cf2e60ab1a0a": "Restant",
-  "d842db45f35ec58e": "Réinitialisation",
-  "e686e0ac1986b577": "Rythme régulier",
-  "9915572f1f5d2fac": [["timeLeft"], " % restant à ce stade"],
-  "1c882890d60a10ff": "Restaure",
-  "978ddc74c8ebe025": ["+", ["percent"], " % du quota"],
-  "1d276746d73a51bd": "Utilisation du crédit de réinitialisation…",
-  "06ec0d8964fa64d8": [["name"], " : ", ["remaining"], " % restant"],
-  "a8a79aa2f38c0d46": "Segment",
+  "b6ce3d3b43671157": "Compte",
+  "b3f11f03195b5d6b": "Par semaine",
+  "9cdef6d684681d39": "Par mois",
+  "bc16681dd895f297": [["ready"], " sur ", ["total"], " disponibles"],
+  "1d3c43da6f19c73b": "Actualisation requise",
+  "e3850871b1b234e2": "Données incomplètes",
+  "fc18083961f52b71": "Certains modèles disponibles",
+  "2b6ecc8373491465": ["Limite de ", ["limit"], " atteinte"],
+  "9977241166f6d901": "Disponible",
+  "8d5e528dbc9f8bd6": [["percent"], " % bloqués"],
+  "6fbe3421e2527dd8": "Heure de réinitialisation inconnue",
+  "c869bd16674a6906": [["ready"], " disponibles · ", ["blocked"], " bloqués"],
+  "c56ece1ac6850be6": [["current"], " sur ", ["accounts"], " avec données"],
+  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " disponibles"],
+  "c89b3fb569acc63f": [["current"], " sur ", ["accounts"], " à jour"],
+  "d6139ba34dc6f626": [["percent"], " % disponibles"],
+  "ccef55b7b4072319": [["amount"], " sur ", ["capacity"], " équivalents ", ["plan"]],
+  "de16fd676666f667": [["amount"], "× le quota d’un compte"],
+  "306dd5e42c1a131d": "Pondéré par forfait",
+  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " à jour"],
+  "97c571f70aed6998": "Dernier relevé",
+  "0f0acb687c7477c6": ["Déblocage ", ["time"]],
+  "5fa0a44d11531c75": "Heure de déblocage inconnue",
+  "4bf6211e5871f29b": ["Recharge ", ["time"]],
+  "bb6aa9672acc773d": "Réinitialisation plus tardive que prévu",
+  "864a3c4e018e6a72": "Faible",
+  "ee52e0a89639448b": "Rythme trop élevé",
+  "5cbeab7bc06cd98b": "Déblocage",
+  "8f9fffc1bb483d73": [["count"], " machines"],
+  "194095a54a185d97": ["Dernier relevé de ", ["machine"]],
+  "70fa821e7d835c51": "Crédits de réinitialisation",
   "6bbf019322d4310a": "Plafond de 0 $",
   "809a44f7d19a7a67": "Gérer l’utilisation",
-  "a00e74aaa421c524": "restant",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "dans ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
   "2bebb2c9c65ced7b": "T3 Code ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici.",
   "d57eef71f53204b9": "Coût",
   "794c799ae95f95cd": "Sans prix",
@@ -22250,7 +22263,6 @@
   "956bbf714c7aa12a": "Actualiser l’utilisation",
   "d2da9b34a4ad54f6": "Connectez un environnement pour voir les limites.",
   "7c77c69eb7aa0d05": "Connectez un environnement pour voir l’utilisation.",
-  "748868c96e771b99": "Sélectionnez un environnement pour voir les limites.",
   "9f69134e21a5865e": "Sélectionnez un environnement pour voir l’utilisation.",
   "451292eabe8e5d5a": [["environment"], " : ", ["error"]],
   "fb8d1b27c581abb5": [
@@ -22398,6 +22410,7 @@
   "28b61d66af6934a2": "Lecture du cache",
   "8a51da6d48b38844": "Écriture du cache",
   "0d0ebe731397aaf5": "Sortie",
+  "df402692553d8fd4": "Autre sortie",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Rapide",
   "b451c62a2d45932a": "Ultrarapide",
@@ -23394,6 +23407,7 @@
   "37369a29116b293b": "Retour aux sous-agents",
   "8d085c9ed0273724": "Arrêter tout le flux de travail",
   "e7f34f4a3a1ad8ad": "Arrêter le sous-agent",
+  "dff03ea9a1e7f90c": "Fermer le panneau de droite",
   "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
   "ab3eb29c2afd79f9": "Réponse requise",
   "bb587c71ad619254": "Impossible de charger les sous-agents",
@@ -23404,7 +23418,6 @@
   "c3a48b9bbe9004ae": "Afficher la consommation",
   "3c6389b97a0c96f7": "Remplir les barres de limites de 0 % à 100 % utilisés au lieu de vider le quota restant.",
   "c63e9a5eafa16acb": "utilisation limites barres sens utilisé restant quota pourcentage",
-  "8df7cab528d61531": "utilisés",
   "e0baa87d79ec7ed5": [["label"], " : ", ["used"], " % utilisé, ", ["resetsIn"]],
   "ce5c14971ba74aae": [["label"], " : ", ["used"], " % utilisé"],
   "cdf3d054142d3cdc": [
@@ -23425,11 +23438,9 @@
     " % de la fenêtre restant"
   ],
   "1ce8ed8a85af072d": [["used"], " % utilisé · ", ["timeLeft"], " % de la fenêtre restant"],
-  "aaece382549a115a": [["name"], " : ", ["used"], " % utilisé"],
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
   "291741e84bb0c0fd": "Redimensionner les images jointes",
   "0385e3e3daecde0e": "Redimensionne les images jointes à 2000px maximum sur le côté le plus long. Désactivez pour conserver les dimensions d’origine jusqu’à 10 Mo ; certains fournisseurs refusent les images trop grandes dans les longs fils. Enregistré sur cet appareil.",
   "1665f300c7036112": "Réinitialiser le redimensionnement des images jointes par défaut",
@@ -23482,6 +23493,12 @@
   "a045b52b2f442f74": "SHA du commit copié",
   "04e228d8ab05eeb2": "Impossible de copier le SHA du commit",
   "10f133661b6c6ca9": "Copier le lien : Panneau droit ou fil",
+  "cb6e80b32c4159b4": "File d’attente",
+  "a49146194dd37d55": "Attend la fin du tour en cours, puis démarre un nouveau tour.",
+  "db00c929f2ff47c0": "Réorienter ou démarrer",
+  "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif.",
+  "7434809c62781474": "En file d’attente",
+  "bbf04c5214fca9bb": "Envoi",
   "0f383e3376d7de0b": ["Vérification de l’accès sur ", ["target"], "…"],
   "375a5129f8602c27": [["target"], " est désactivé dans cette app."],
   "99cddd640ca89e9f": "Activez-le pour associer sans code d’appairage.",
@@ -23510,7 +23527,6 @@
   "3929694003d683ca": "Supprimer…",
   "fcdec2506ba52c87": "Organiser",
   "73d28359cd450c43": "Renommer…",
-  "5d17cc8341b19ee1": "Lien du fil",
   "1d0c0c1419decff5": "Épingler",
   "aefb74928bd5de6a": "Clore",
   "4412f47232ce48f8": "Transférer",
@@ -23555,5 +23571,18 @@
   "66825eec862c9c1c": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
   "454bb336dd9f898e": "Retour",
   "0cba1f5dd57f69fe": "J’ai compris",
-  "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez."
+  "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez.",
+  "a1cf50ddc345b7f3": "Rechercher dans les fils archivés",
+  "7396d44bd1e6a2d7": "Effacer la recherche",
+  "17465962a6b31078": "Aucun fil archivé correspondant",
+  "bf48d23c0e9359d6": "Essayez un autre titre, projet ou environnement.",
+  "50423d47fe8e463f": "Cette copie ne peut pas installer les mises à jour. Lancez directement l’AppImage ou installez le paquet .deb sous Ubuntu ou Debian.",
+  "c38ec1ad5100c82e": "Mise à jour manuelle requise",
+  "bfd4ecb7c3b3287e": "Voir les téléchargements",
+  "f463760dbdf1e4fa": [
+    "Sur cette machine, mettez T3 Code à jour manuellement vers la version ",
+    ["version"],
+    "."
+  ],
+  "280f5129804c69ed": [["label"], " (facultatif)"]
 }
