@@ -66,6 +66,11 @@ it.effect("waits while another server on the machine updates the same installati
     };
     const otherServer = ProviderInstallationGate.make(marker);
     const thisServer = ProviderInstallationGate.make(marker);
+    // Started during the install, its cached lookup finds no CLI; only a fresh one names it.
+    const startedServer = ProviderInstallationGate.make(marker);
+    yield* startedServer.setInstallationResolver((_instanceId, { fresh }) =>
+      Effect.succeed(fresh ? NPM_GLOBAL : null),
+    );
     yield* thisServer.setInstallationResolver((instanceId) =>
       Effect.succeed(instanceId === INSTANCE_ID ? NPM_GLOBAL : null),
     );
@@ -93,6 +98,12 @@ it.effect("waits while another server on the machine updates the same installati
         Effect.sync(() => log.push("session started")),
       )
       .pipe(Effect.forkScoped({ startImmediately: true }));
+    const started = yield* startedServer
+      .execute(
+        INSTANCE_ID,
+        Effect.sync(() => log.push("started server's session started")),
+      )
+      .pipe(Effect.forkScoped({ startImmediately: true }));
     const unrelated = yield* thisServer
       .execute(
         OTHER_INSTANCE_ID,
@@ -107,11 +118,9 @@ it.effect("waits while another server on the machine updates the same installati
     yield* Fiber.join(update);
     yield* TestClock.adjust("1 second");
     yield* Fiber.join(session);
-    assert.deepStrictEqual(log, [
-      "unrelated session started",
-      "install finished",
-      "session started",
-    ]);
+    yield* Fiber.join(started);
+    assert.deepStrictEqual(log.slice(0, 2), ["unrelated session started", "install finished"]);
+    assert.sameMembers(log.slice(2), ["session started", "started server's session started"]);
   }),
 );
 

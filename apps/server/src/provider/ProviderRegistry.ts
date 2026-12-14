@@ -526,10 +526,10 @@ export const layer = Layer.effect(
       ProviderInstallationGate.ProviderInstallationGate,
     );
     if (Option.isSome(installationGate)) {
-      yield* installationGate.value.setInstallationResolver((instanceId) =>
+      yield* installationGate.value.setInstallationResolver((instanceId, options) =>
         instanceRegistry.getInstance(instanceId).pipe(
           Effect.flatMap((instance) =>
-            instance ? instance.snapshot.resolveMaintenance() : Effect.succeed(null),
+            instance ? instance.snapshot.resolveMaintenance(options) : Effect.succeed(null),
           ),
           Effect.map((capabilities) =>
             capabilities ? ProviderInstallationGate.installingIdentity(capabilities) : null,
