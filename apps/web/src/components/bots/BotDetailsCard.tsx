@@ -254,8 +254,8 @@ export function BotDetailsCard({
                 <div className={cn(THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS, "flex items-center")}>
                   <BotAvatar
                     seed={bot.id}
-                    avatar={bot.avatar}
-                    enabled={bot.enabled}
+                    bot={bot}
+                    environmentId={environmentId}
                     state={botState}
                     size="xs"
                     className="-ml-0.5"

@@ -128,13 +128,7 @@ function BotsSectionBody({ environmentId }: { readonly environmentId: Environmen
             key={bot.id}
             title={
               <span className="flex items-center gap-2">
-                <BotAvatar
-                  seed={bot.id}
-                  avatar={bot.avatar}
-                  state={bot.enabled ? "idle" : "off"}
-                  enabled={bot.enabled}
-                  size="xs"
-                />
+                <BotAvatar seed={bot.id} bot={bot} environmentId={environmentId} size="xs" />
                 <span>{bot.name}</span>
                 <Badge variant="outline">{bot.kind === "team" ? gt`Team` : gt`Personal`}</Badge>
               </span>

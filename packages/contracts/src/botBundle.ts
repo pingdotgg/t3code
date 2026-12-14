@@ -1,15 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import {
-  Bot,
-  BotAvatarId,
-  BotBrainFileTier,
-  BotId,
-  BotKind,
-  BotToolPolicy,
-  BotWake,
-} from "./bots.ts";
+import { Bot, BotBrainFileTier, BotId, BotKind, BotToolPolicy, BotWake } from "./bots.ts";
 import { BotBehaviours, BotSkillFile, BotSkillName } from "./botSkills.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 
@@ -56,7 +48,8 @@ export type BotBundleModelSelection = typeof BotBundleModelSelection.Type;
 export const BotBundleBot = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
   kind: BotKind,
-  avatar: Schema.optionalKey(BotAvatarId),
+  avatar: Bot.fields.avatar,
+  avatarColor: Bot.fields.avatarColor,
   instructions: Bot.fields.instructions,
   modelSelection: BotBundleModelSelection,
   runtimeMode: RuntimeMode,

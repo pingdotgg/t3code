@@ -239,7 +239,13 @@ export function useComposerMenuItems({
                 query: composerTrigger.query,
               },
               messages,
-            )
+            ).map((item) => {
+              const bot = botsQuery.data?.bots.find((entry) => entry.id === item.botId);
+              const provider = modelMentions.instanceEntries.find(
+                (entry) => entry.instanceId === bot?.modelSelection.instanceId,
+              );
+              return { ...item, botColor: bot?.avatarColor, botProvider: provider?.driverKind };
+            })
           : []),
         ...matchComposerThreadItems(
           {

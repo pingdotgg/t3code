@@ -626,22 +626,22 @@ function BotMentionChip({
   readonly label: string;
 }) {
   const bots = useEnvironmentQueryData(botsEnvironment.list({ environmentId, input: {} }))?.bots;
-  const avatar = bots?.find((bot) => bot.id === botId)?.avatar;
+  const bot = bots?.find((entry) => entry.id === botId);
   return (
     <span
       data-thread-find-ignore
       data-bot-mention-chip="true"
       className={cn(
         "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 align-baseline text-xs font-medium ring-1 ring-inset",
-        botAvatarToneClass(botId, avatar),
+        botAvatarToneClass(botId, bot?.avatarColor),
       )}
     >
       <BotAvatar
         seed={botId}
-        avatar={avatar}
-        size="xs"
+        bot={bot}
+        environmentId={environmentId}
         animated={false}
-        className="size-4 rounded-sm bg-transparent p-0 ring-0"
+        className="size-4"
       />
       <span>{label}</span>
     </span>
@@ -658,13 +658,7 @@ function BotReplyAvatar({
   const bots = useEnvironmentQueryData(botsEnvironment.list({ environmentId, input: {} }))?.bots;
   const bot = bots?.find((entry) => entry.id === botId);
   return (
-    <BotAvatar
-      seed={botId}
-      avatar={bot?.avatar}
-      enabled={bot?.enabled ?? true}
-      animated={false}
-      size="xs"
-    />
+    <BotAvatar seed={botId} bot={bot} environmentId={environmentId} animated={false} size="xs" />
   );
 }
 

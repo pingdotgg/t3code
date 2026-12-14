@@ -298,6 +298,7 @@ describe("BotsSection", () => {
     await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Fox");
     const emberButton = page.getByRole("button", { name: "Ember" });
     await userEvent.click(emberButton);
+    await userEvent.click(page.getByRole("button", { name: "Mint", exact: true }));
     await expect.element(emberButton).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(page.getByRole("button", { name: "Save" }));
     expect(state.upsert).toHaveBeenCalledWith({
@@ -305,6 +306,7 @@ describe("BotsSection", () => {
       input: expect.objectContaining({
         name: "Fox",
         avatar: "ember",
+        avatarColor: "mint",
       }),
     });
   });

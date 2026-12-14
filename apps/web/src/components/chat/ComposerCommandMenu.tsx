@@ -5,6 +5,7 @@ import {
   type ProviderSkillSourceKind,
 } from "@t3tools/client-runtime/providerSkills";
 import {
+  type BotAvatarColor,
   type BotAvatarId,
   type BotId,
   type BotKind,
@@ -105,6 +106,8 @@ export type ComposerCommandItem =
       botName: string;
       botKind: BotKind;
       botAvatar?: BotAvatarId | undefined;
+      botColor?: BotAvatarColor | undefined;
+      botProvider?: ProviderDriverKind | undefined;
       label: string;
       description: string;
     }
@@ -358,6 +361,8 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         <BotAvatar
           seed={props.item.botId}
           avatar={props.item.botAvatar}
+          color={props.item.botColor}
+          provider={props.item.botProvider}
           state={props.isActive ? "ready" : "idle"}
           animated={props.isActive}
           size="xs"
