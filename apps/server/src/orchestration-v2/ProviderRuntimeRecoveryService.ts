@@ -509,6 +509,39 @@ export const make = Effect.gen(function* () {
         }
         if (ambiguousRunIds.has(run.id)) retryableMessageIds.add(run.userMessageId);
       }
+      // A resend row from an earlier pass means that pass judged the prompt safe to resend.
+      const earlierResendsByRunId = new Map<
+        string,
+        ReadonlyArray<EffectOutbox.OrchestrationEffectV2>
+      >();
+      if (continueAfterRestart) {
+        for (const run of unstartedRuns) {
+          if (
+            !retryableMessageIds.has(run.userMessageId) ||
+            ambiguousRunIds.has(run.id) ||
+            absentRunIds.has(run.id) ||
+            completedSessions.has(run.id)
+          )
+            continue;
+          const earlierResends = yield* outbox
+            .listByCommandId(CommandId.make(`command:restart-resend:${run.id}`))
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderRuntimeRecoveryError({
+                    operation: "reconcile",
+                    threadId: projection.thread.id,
+                    cause,
+                  }),
+              ),
+            );
+          earlierResendsByRunId.set(run.id, earlierResends);
+          if (earlierResends.length > 0) {
+            retryableMessageIds.delete(run.userMessageId);
+            absentRunIds.add(run.id);
+          }
+        }
+      }
       // A saved user message the provider never accepted stays available through the held queue.
       const retryableRuns = unstartedRuns.filter((run) =>
         retryableMessageIds.has(run.userMessageId),
@@ -546,16 +579,18 @@ export const make = Effect.gen(function* () {
         )
           continue;
         const resendCommandId = CommandId.make(`command:restart-resend:${run.id}`);
-        const earlierResends = yield* outbox.listByCommandId(resendCommandId).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderRuntimeRecoveryError({
-                operation: "reconcile",
-                threadId: projection.thread.id,
-                cause,
-              }),
-          ),
-        );
+        const earlierResends =
+          earlierResendsByRunId.get(run.id) ??
+          (yield* outbox.listByCommandId(resendCommandId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "reconcile",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          ));
         // A prompt whose start keeps crashing the server would otherwise be sent forever.
         if (earlierResends.filter((effect) => effect.attemptCount > 0).length >= MAX_RESENDS) {
           yield* Effect.logWarning("Not resending a prompt that restarts cut too many times", {
@@ -566,7 +601,7 @@ export const make = Effect.gen(function* () {
         }
         resentRuns.push(run);
         resends.push({
-          id: `effect:restart-resend:${run.id}:${commandId}`,
+          id: `effect:restart-resend:${run.id}:${earlierResends.length}:${commandId}`,
           commandId: resendCommandId,
           threadId: projection.thread.id,
           request: { type: "provider-turn.start", runId: run.id },
@@ -1307,8 +1342,8 @@ export const make = Effect.gen(function* () {
         (cause) => new ProviderRuntimeRecoveryError({ operation: "drain-outbox", cause }),
       ),
     );
-    // After the drain, which cancels every unsettled provider start. A crash before this write
-    // leaves the prompt unstarted; the next pass holds it for manual resume rather than resending.
+    // The drain above cancels an earlier pass's resend, so a later pass re-issues it. A crash
+    // before this write leaves a human prompt held.
     if (resends.length > 0) {
       yield* eventSink
         .writeWithEffects({ events: [], effects: resends })

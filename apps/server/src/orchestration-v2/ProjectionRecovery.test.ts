@@ -433,9 +433,11 @@ it.effect.each([
   { name: "unterminated session", outcome: "held", source: "mcp" },
   { name: "unreadable session", outcome: "held", source: "mcp" },
   { name: "old matching prompt", outcome: "resend", source: "mcp" },
+  { name: "crash before resend", outcome: "held", source: "server", rewound: true },
 ] as const)("reconciles Pi JSONL after a crash: $name", ({ name, outcome, source, ...options }) => {
   const continueAfterRestart =
     "continueAfterRestart" in options ? options.continueAfterRestart : true;
+  const rewound = "rewound" in options;
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pi-recovery-"));
   const file = NodePath.join(directory, "session.jsonl");
   return Effect.gen(function* () {
@@ -543,12 +545,12 @@ it.effect.each([
         updatedAt: now,
       },
     });
-    const runId = yield* createRun(threadId, "running", {
+    const runId = yield* createRun(threadId, rewound ? "starting" : "running", {
       activeAttemptId: RunAttemptId.make(`attempt:${threadId}`),
       providerThreadId,
       providerInstanceId: instanceId,
       modelSelection: { instanceId, model: "default" },
-      startedAt: now,
+      startedAt: rewound ? null : now,
     });
     const messageId = MessageId.make(`message:${runId}`);
     yield* projections.apply({
@@ -582,15 +584,21 @@ it.effect.each([
       },
     ]);
 
-    yield* recovery.reconcile("startup");
-    yield* recovery.reconcile("startup");
-
     const resendCommandId = CommandId.make(`command:restart-resend:${runId}`);
-    const resends = yield* outbox.listByCommandId(resendCommandId);
-    assert.equal(
-      resends.filter((effect) => effect.request.type === "provider-turn.start").length,
-      outcome === "resend" ? 1 : 0,
+    const runnableResends = Effect.map(
+      outbox.listByCommandId(resendCommandId),
+      (effects) =>
+        effects.filter(
+          (effect) =>
+            effect.request.type === "provider-turn.start" &&
+            (effect.status === "pending" || effect.status === "running"),
+        ).length,
     );
+    yield* recovery.reconcile("startup");
+    assert.equal(yield* runnableResends, outcome === "resend" ? 1 : 0);
+    yield* recovery.reconcile("startup");
+    assert.equal(yield* runnableResends, outcome === "resend" ? 1 : 0);
+
     assert.equal((yield* outbox.listByCommandId(originalCommandId))[0]?.status, "cancelled");
     const projection = yield* projections.getThreadProjection(threadId);
     const run = projection.runs.find((candidate) => candidate.id === runId);
@@ -608,7 +616,7 @@ it.effect.each([
       const notice = projection.turnItems.find(
         (item) => item.type === "system_notice" && item.message.includes("could repeat work"),
       );
-      if (outcome === "queued") return assert.isUndefined(notice);
+      if (outcome === "queued" || rewound) return assert.isUndefined(notice);
       if (notice?.type !== "system_notice") return assert.fail("Missing recovery warning");
       if (name === "unanswered tool call") {
         assert.include(notice.message, "read_file");
