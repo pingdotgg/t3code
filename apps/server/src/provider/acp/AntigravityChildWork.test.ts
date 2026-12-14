@@ -1265,6 +1265,13 @@ const detachedProfile = Effect.fn("detachedProfile")(function* () {
 
 const FINISHED = { step_index: 3, type: "PLANNER_RESPONSE", status: "DONE", content: "done" };
 const RUNNING_TOOL = { step_index: 4, type: "RUN_COMMAND", status: "RUNNING" };
+const FINISHED_TOOL = { step_index: 4, type: "RUN_COMMAND", status: "DONE" };
+const CALLING_TOOL = {
+  step_index: 2,
+  type: "PLANNER_RESPONSE",
+  status: "DONE",
+  tool_calls: [{ name: "run_command" }],
+};
 
 it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
   it.effect("puts a reported child back at work for each later root message", () =>
@@ -1297,13 +1304,41 @@ it.layer(NodeServices.layer)("listActiveDetachedAntigravityChildren", (it) => {
       yield* profile.transcript(CHILD, [FINISHED, RUNNING_TOOL], T0 + 90 * SECOND);
       yield* TestClock.setTime(T0 + 120 * SECOND);
       expect((yield* profile.list)._tag).toBe("active");
-
-      // Quiet for longer than the activity window: a child that crashed mid-turn.
+      // Quiet past the activity window while its own tool runs.
       yield* TestClock.setTime(T0 + 90 * SECOND + 11 * 60 * SECOND);
-      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+      expect((yield* profile.list)._tag).toBe("active");
 
       yield* TestClock.setTime(T0 + 120 * SECOND);
       yield* profile.transcript(CHILD, [RUNNING_TOOL, FINISHED], T0 + 90 * SECOND);
+      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+
+      // Its tool finished and its model went quiet for longer than the activity window.
+      yield* profile.transcript(CHILD, [FINISHED, FINISHED_TOOL], T0 + 90 * SECOND);
+      yield* TestClock.setTime(T0 + 90 * SECOND + 11 * 60 * SECOND);
+      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+    }),
+  );
+
+  it.effect("holds a quiet child while its own tool runs, as long as a silent command", () =>
+    Effect.gen(function* () {
+      const profile = yield* detachedProfile();
+      yield* profile.child(CHILD, "call_child");
+      yield* profile.transcript(CHILD, [CALLING_TOOL, RUNNING_TOOL], T0 + 60 * SECOND);
+      yield* TestClock.setTime(T0 + 60 * SECOND + 20 * 60 * SECOND);
+      const active = {
+        _tag: "active",
+        children: [{ conversationId: CHILD, launchCallIds: ["call_child"] }],
+      };
+      expect(yield* profile.list).toEqual(active);
+
+      yield* profile.transcript(CHILD, [CALLING_TOOL], T0 + 60 * SECOND);
+      expect(yield* profile.list).toEqual(active);
+
+      yield* profile.transcript(CHILD, [CALLING_TOOL, FINISHED_TOOL], T0 + 60 * SECOND);
+      expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
+
+      yield* profile.transcript(CHILD, [CALLING_TOOL, RUNNING_TOOL], T0 + 60 * SECOND);
+      yield* TestClock.setTime(T0 + 60 * SECOND + 31 * 60 * SECOND);
       expect(yield* profile.list).toEqual({ _tag: "none", recorded: true });
     }),
   );

@@ -1633,6 +1633,17 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
 // A child that changed none of its files for this long is no longer at work, as a prompt silent
 // that long is stalled: one that crashed never reports, and a dead one keeps its record.
 const CHILD_ACTIVITY_WINDOW_MS = 10 * 60 * 1_000;
+// A tool writes nothing while it runs, so a child's running tool holds it as long as a silent
+// running command holds the root's turn (the adapter's `postSettleCommandHold`).
+const CHILD_TOOL_SILENCE_MS = 30 * 60 * 1_000;
+const IN_PROGRESS_STEP_STATUSES = new Set(["RUNNING", "PENDING", "IN_PROGRESS"]);
+
+/** The step is a tool call whose result is not in yet. */
+function runsTool(step: TranscriptStep | undefined) {
+  if (step === undefined) return false;
+  if (step.type === "PLANNER_RESPONSE") return (step.tool_calls?.length ?? 0) > 0;
+  return IN_PROGRESS_STEP_STATUSES.has(step.status?.trim().toUpperCase() ?? "");
+}
 
 export type AntigravityDetachedChildren =
   | {
@@ -1671,6 +1682,7 @@ async function childActivity(profileRoot: string, rootSessionId: string, childId
 /**
  * A classic child owes a reply until it reports into the root's inbox, and again after each
  * `send_message` the root sends it; past its report it works while its transcript grows.
+ * `toolRunning`: it went quiet while its own tool runs.
  */
 async function classicChildIsWorking(input: {
   readonly profileRoot: string;
@@ -1679,6 +1691,7 @@ async function classicChildIsWorking(input: {
   readonly childInbox: ReadonlyArray<ChildMessage>;
   readonly rootInbox: ReadonlyArray<ChildMessage>;
   readonly transcriptWrittenAtMs: number | undefined;
+  readonly toolRunning: boolean;
   readonly nowMs: number;
 }): Promise<boolean> {
   const { profileRoot, rootSessionId, childId } = input;
@@ -1695,13 +1708,9 @@ async function classicChildIsWorking(input: {
   );
   if (askedAtMs !== undefined && askedAtMs > reportedAtMs) return true;
   const writtenAtMs = input.transcriptWrittenAtMs;
-  if (
-    writtenAtMs === undefined ||
-    writtenAtMs <= reportedAtMs ||
-    input.nowMs - writtenAtMs > CHILD_ACTIVITY_WINDOW_MS
-  ) {
-    return false;
-  }
+  if (writtenAtMs === undefined || writtenAtMs <= reportedAtMs) return false;
+  if (input.toolRunning) return true;
+  if (input.nowMs - writtenAtMs > CHILD_ACTIVITY_WINDOW_MS) return false;
   const last = await readLastTranscriptLine(profileRoot, childId);
   return !(
     last?.type === "PLANNER_RESPONSE" &&
@@ -1712,9 +1721,9 @@ async function classicChildIsWorking(input: {
 
 /**
  * agy 1.5 children outlive their `invoke_subagent` call and the agent reports no end for them.
- * Only a child that changed one of its files within the activity window can be at work: a
- * classic child while it owes a reply or its transcript grows past its report, a swarm member
- * until parked or killed. Killed records never report.
+ * Only a child that changed one of its files within the activity window, or went quiet while
+ * its own tool runs, can be at work: a classic child while it owes a reply or its transcript
+ * grows past its report, a swarm member until parked or killed. Killed records never report.
  */
 export const listActiveDetachedAntigravityChildren = Effect.fn(
   "listActiveDetachedAntigravityChildren",
@@ -1730,26 +1739,45 @@ export const listActiveDetachedAntigravityChildren = Effect.fn(
     const childIds = await listDetachedChildIds(profileRoot, rootSessionId);
     if (childIds === "absent") return { _tag: "none", recorded: false };
     if (childIds === "unbounded") return { _tag: "bounded_unknown" };
-    const recent = (
+    const within = (atMs: number | undefined, windowMs: number) =>
+      atMs !== undefined && nowMs - atMs <= windowMs;
+    const candidates = (
       await Promise.all(
         childIds.map((childId) => childActivity(profileRoot, rootSessionId, childId)),
       )
     ).filter(
       (child) =>
-        child.activeAtMs !== undefined && nowMs - child.activeAtMs <= CHILD_ACTIVITY_WINDOW_MS,
+        within(child.activeAtMs, CHILD_ACTIVITY_WINDOW_MS) ||
+        within(child.transcriptWrittenAtMs, CHILD_TOOL_SILENCE_MS),
     );
     const swarmMembers =
-      recent.length === 0
+      candidates.length === 0
         ? new Map<string, DiskSwarmMember>()
         : await readDiskSwarmMembersByConversationId(profileRoot, rootSessionId);
-    const live: Array<(typeof recent)[number] & { readonly swarmMember?: DiskSwarmMember }> = [];
-    for (const child of recent) {
+    const live: Array<
+      (typeof candidates)[number] & {
+        readonly swarmMember?: DiskSwarmMember;
+        readonly toolRunning: boolean;
+      }
+    > = [];
+    let toolReads = 0;
+    for (const child of candidates) {
       // `manage_subagents` kill only marks the record.
       const subagent = await readDetachedSubagent(profileRoot, rootSessionId, child.childId);
       if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
       const swarmMember = swarmMembers.get(child.childId);
       if (swarmMember?.killed === true || swarmMember?.parked === true) continue;
-      live.push(swarmMember === undefined ? child : { ...child, swarmMember });
+      const quiet = !within(child.activeAtMs, CHILD_ACTIVITY_WINDOW_MS);
+      if (quiet) {
+        toolReads += 1;
+        if (toolReads > MAX_DETACHED_CHILDREN) return { _tag: "bounded_unknown" };
+        if (!runsTool(await readLastTranscriptLine(profileRoot, child.childId))) continue;
+      }
+      live.push({
+        ...child,
+        toolRunning: quiet,
+        ...(swarmMember === undefined ? {} : { swarmMember }),
+      });
     }
     if (live.length === 0) return { _tag: "none", recorded: true };
     if (live.length > MAX_DETACHED_CHILDREN) return { _tag: "bounded_unknown" };
@@ -1757,7 +1785,7 @@ export const listActiveDetachedAntigravityChildren = Effect.fn(
     const rootInbox = (await readInbox(profileRoot, rootSessionId, MAX_ROOT_MESSAGE_FILES))
       .messages;
     const children: Array<{ conversationId: string; launchCallIds: ReadonlyArray<string> }> = [];
-    for (const { childId, swarmMember, transcriptWrittenAtMs } of live) {
+    for (const { childId, swarmMember, transcriptWrittenAtMs, toolRunning } of live) {
       const childInbox = await readInbox(profileRoot, childId);
       // Its launch and the asks it owes a reply for are in there.
       if (!childInbox.complete) return { _tag: "bounded_unknown" };
@@ -1770,6 +1798,7 @@ export const listActiveDetachedAntigravityChildren = Effect.fn(
           childInbox: childInbox.messages,
           rootInbox,
           transcriptWrittenAtMs,
+          toolRunning,
           nowMs,
         }));
       if (!working) continue;
