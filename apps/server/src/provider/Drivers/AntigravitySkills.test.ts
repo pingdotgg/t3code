@@ -123,6 +123,41 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
     }),
   );
 
+  it.effect("skips plugins whose manifest disables them unless config.json enables them", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspace = yield* makeWorkspace();
+      const profileDirectory = path.join(workspace.userHome, "t3", "providers", "antigravity", "p");
+      const plugins = path.join(profileDirectory, "config", "plugins");
+      for (const [plugin, manifest] of [
+        ["ok", { name: "ok" }],
+        ["off", { name: "off", disabled: true }],
+        ["back", { name: "back", disabled: true }],
+      ] as const) {
+        yield* writeSkill(
+          path.join(plugins, plugin, "skills", `${plugin}-skill`),
+          `---\nname: ${plugin}-skill\ndescription: From ${plugin}.\n---\n`,
+        );
+        yield* fileSystem.writeFileString(
+          path.join(plugins, plugin, "plugin.json"),
+          JSON.stringify(manifest),
+        );
+      }
+      yield* fileSystem.writeFileString(
+        path.join(profileDirectory, "config", "config.json"),
+        JSON.stringify({ plugins: { back: { enabled: true } } }),
+      );
+
+      assert.deepEqual(
+        (yield* discoverAntigravitySkills({ ...workspace, profileDirectory })).map(
+          ({ displayName }) => displayName,
+        ),
+        ["back:back-skill", "ok:ok-skill"],
+      );
+    }),
+  );
+
   it.effect.skipIf(!symlinksSupported)(
     "follows directory symlinks used to install shared skills",
     () =>
@@ -146,6 +181,27 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           },
         ]);
       }),
+  );
+
+  it.effect("keeps a skill whose plain description contains ': ', as agy does", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const skillPath = yield* writeSkill(
+        path.join(input.cwd, ".agents", "skills", "demo"),
+        "---\nname: demo\ndescription: First sentence. Second part: detail after colon.\n---\n\nSkill body.\n",
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        {
+          name: "demo",
+          description: "First sentence. Second part: detail after colon.",
+          path: skillPath,
+          scope: "project",
+          enabled: true,
+        },
+      ]);
+    }),
   );
 
   it.effect("rejects frontmatter that does not close within the per-skill limit", () =>

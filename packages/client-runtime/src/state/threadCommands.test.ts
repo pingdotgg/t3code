@@ -95,6 +95,8 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly connected?: boolean;
   /** Shared between harnesses to stand in for a restart. */
   readonly storage?: { value: string | null };
+  /** Another tab's writes to `storage`. */
+  readonly changes?: Stream.Stream<void>;
   readonly family?: (input: {
     threadId: ThreadId;
   }) => Effect.Effect<OrchestrationV2ThreadFamily, Error>;
@@ -135,10 +137,12 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     session,
   } as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const storage = options?.storage ?? { value: null };
-  const store = makeThreadTriageOutboxStore((next) =>
-    Effect.sync(() => {
-      storage.value = next(storage.value) ?? storage.value;
-    }),
+  const store = makeThreadTriageOutboxStore(
+    (next) =>
+      Effect.sync(() => {
+        storage.value = next(storage.value) ?? storage.value;
+      }),
+    options?.changes,
   );
   const runtime = Atom.runtime(
     Layer.mergeAll(
@@ -602,6 +606,38 @@ describe("settle and snooze while the environment is offline", () => {
       });
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       yield* nothingPending(h);
+    }),
+  );
+
+  it.effect("a live tab sends a settle another tab queued offline", () =>
+    Effect.gen(function* () {
+      const storage = { value: null as string | null };
+      const changes = yield* Queue.unbounded<void>();
+      const pulls = yield* Queue.unbounded<void>();
+      // The next change is pulled only once the last one is handled.
+      const live = yield* makeHarness({
+        storage,
+        changes: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(changes))),
+        ),
+      });
+      const changed = Queue.offer(changes, undefined).pipe(Effect.andThen(Queue.take(pulls)));
+      yield* Queue.take(pulls);
+      const offline = yield* makeHarness({ connected: false, storage });
+      yield* Effect.exit(offline.commands.settle.run(offline.registry, target));
+      const [entry] = yield* queued(offline);
+
+      yield* changed;
+      const request = yield* Queue.take(live.requests);
+      expect(request.command).toMatchObject({
+        type: "thread.settle",
+        commandId: entry!.commandId,
+      });
+      // A change with nothing new leaves the send in flight alone.
+      yield* changed;
+      yield* Deferred.succeed(request.reply, { sequence: 2 });
+      yield* nothingPending(live);
+      yield* expectNothingSent(live);
     }),
   );
 });

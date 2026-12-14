@@ -7,6 +7,11 @@ const PAGE_SCROLL_BOUNDARY_EPSILON_PX = 1;
 const PAGE_SCROLL_HOLD_DELAY_MS = PAGE_SCROLL_ANIMATION_MS;
 
 export type PageScrollKey = "PageUp" | "PageDown";
+export type TimelineScrollKey = PageScrollKey | "Home" | "End";
+
+export function isTimelineScrollKey(key: string): key is TimelineScrollKey {
+  return key === "PageUp" || key === "PageDown" || key === "Home" || key === "End";
+}
 
 type PageScrollMetrics = {
   clientHeight: number;
@@ -49,8 +54,8 @@ export function getTimelinePageScrollKey({
   scrollHeight: number;
   scrollTop: number;
   shiftKey: boolean;
-}): PageScrollKey | null {
-  if (key !== "PageUp" && key !== "PageDown") {
+}): TimelineScrollKey | null {
+  if (!isTimelineScrollKey(key)) {
     return null;
   }
   if (
@@ -65,8 +70,8 @@ export function getTimelinePageScrollKey({
     return null;
   }
 
-  const editorCanScroll = canScrollInDirection({ clientHeight, scrollHeight, scrollTop }, key);
-  return editorCanScroll ? null : key;
+  if (key === "Home" || key === "End") return key;
+  return canScrollInDirection({ clientHeight, scrollHeight, scrollTop }, key) ? null : key;
 }
 
 type PageScrollContainer = PageScrollMetrics & {
@@ -246,7 +251,7 @@ export function createPageScrollController({
         return;
       }
 
-      const deltaMs = now - state.lastFrameTime;
+      const deltaMs = Math.max(0, now - state.lastFrameTime);
       state.lastFrameTime = now;
 
       const velocityPxPerMs = getPageScrollVelocityPxPerMs({
