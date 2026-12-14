@@ -23,7 +23,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
-import { windowsKillJob } from "./windowsJob.ts";
+import { type WindowsKillJob, windowsKillJob } from "./windowsJob.ts";
 
 const AGENT_SLICE = "app-t3code-agents.slice";
 // Owns every agent slice and competes with the server's unit or scope under app.slice.
@@ -114,22 +114,23 @@ const unitName = (name: string, suffix: string) =>
 
 // A job is created only once the agent runs, so a unit that is never held costs nothing.
 function makeWindows(): AgentScopeShape {
-  const endJobByUnit = new Map<string, () => void>();
+  const jobs = new Map<string, WindowsKillJob>();
   return {
     ...AgentScope.defaultValue(),
     wrap: ({ command, args, name }) =>
       Effect.sync(() => ({ command, args, unit: unitName(name, "job") })),
     hold: (unit, pid) =>
       Effect.sync(() => {
-        if (endJobByUnit.has(unit)) return;
-        const endJob = windowsKillJob(pid);
-        if (endJob !== undefined) endJobByUnit.set(unit, endJob);
+        if (jobs.has(unit)) return;
+        const job = windowsKillJob(pid);
+        if (job !== undefined) jobs.set(unit, job);
       }),
+    windowsJobPids: (unit) => jobs.get(unit)?.pids() ?? [],
     stop: (unit) =>
       Effect.sync(() => {
-        const endJob = endJobByUnit.get(unit);
-        endJobByUnit.delete(unit);
-        endJob?.();
+        const job = jobs.get(unit);
+        jobs.delete(unit);
+        job?.stop();
       }),
   };
 }

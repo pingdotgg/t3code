@@ -75,9 +75,15 @@ export function decodeSpeechPcm(
     });
   }
   // WebSocket frames can be pooled Node Buffers whose backing storage is larger
-  // than the frame. Copy the view so only the received bytes are decoded.
-  const pcm = new Float32Array(Uint8Array.from(pcmBytes).buffer);
-  for (const sample of pcm) {
+  // than the frame. Avoid copying when the view already owns its exact ArrayBuffer.
+  const pcm =
+    pcmBytes.byteOffset === 0 && pcmBytes.byteLength === pcmBytes.buffer.byteLength
+      ? new Float32Array(pcmBytes.buffer)
+      : new Float32Array(
+          pcmBytes.buffer.slice(pcmBytes.byteOffset, pcmBytes.byteOffset + pcmBytes.byteLength),
+        );
+  for (let i = 0; i < pcm.length; i++) {
+    const sample = pcm[i]!;
     if (!Number.isFinite(sample) || sample < -1 || sample > 1) {
       throw new SpeechInvalidAudioError({
         byteLength: pcmBytes.byteLength,
@@ -179,6 +185,7 @@ export class SpeechService extends Context.Service<
     readonly transcribe: (
       pcmBytes: Uint8Array,
       options: SpeechTranscriptionOptions,
+      encoding?: SpeechAudioEncoding,
     ) => Effect.Effect<string, SpeechError>;
     readonly startStream: (
       options: SpeechTranscriptionOptions,
@@ -712,14 +719,14 @@ const make = Effect.gen(function* () {
   });
 
   const transcribe: SpeechService["Service"]["transcribe"] = Effect.fn("SpeechService.transcribe")(
-    function* (pcmBytes, options) {
+    function* (pcmBytes, options, encoding = "float32") {
       const settings = yield* readSettings("transcription");
       return yield* exclusive(
         "transcription",
         Effect.gen(function* () {
           yield* requireSupported;
           const pcm = yield* Effect.try({
-            try: () => decodeSpeechPcm(pcmBytes),
+            try: () => decodeSpeechPcm(pcmBytes, encoding),
             catch: (cause) => speechError("transcription", cause),
           });
           if (pcm.length === 0) return "";
@@ -731,7 +738,10 @@ const make = Effect.gen(function* () {
               options.speechTranslateToEnglish &&
               definition.supportsTranslation &&
               language !== "en";
-            const modelPath = yield* installedModelPath(definition);
+            const [modelPath, installedVadPath] = yield* Effect.all(
+              [installedModelPath(definition), store.installedPath(SILERO_VAD)],
+              { concurrency: "unbounded" },
+            );
             const loaded = yield* Effect.tryPromise({
               try: (signal) =>
                 loadModel(
@@ -739,6 +749,7 @@ const make = Effect.gen(function* () {
                   definition,
                   AbortSignal.any([signal, lifetime.signal]),
                   settings.speechAcceleration,
+                  installedVadPath,
                 ),
               catch: (cause) => speechError("model preparation", cause),
             });
@@ -882,9 +893,11 @@ const make = Effect.gen(function* () {
     const dictionary = normalizeSpeechCustomWords(options.speechCustomWords);
     const customWords = dictionary.map(({ term }) => term);
     const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
-    let correct = makeSpeechTextCorrector(customWords, dictionary);
-    const modelPath = yield* installedModelPath(definition);
-    const installedVadPath = yield* store.installedPath(SILERO_VAD);
+    let correct: (text: string) => string = (text) => text;
+    const [modelPath, installedVadPath] = yield* Effect.all(
+      [installedModelPath(definition), store.installedPath(SILERO_VAD)],
+      { concurrency: "unbounded" },
+    );
     let streamModel = yield* attempt(operation, () =>
       loadModel(modelPath, definition, signal, settings.speechAcceleration, installedVadPath),
     );
@@ -915,9 +928,11 @@ const make = Effect.gen(function* () {
       correct = makeSpeechTextCorrector(vocabulary ? [] : customWords, dictionary);
       started = true;
     };
-    // Audio already fed is kept so a CPU restart can replay it; the limit caps it at one recording.
+    // Audio already fed is kept only when a CPU restart is still possible.
     const received: Float32Array[] = [];
     let retriedOnCpu = false;
+    const shouldRetainForRetry = () =>
+      !retriedOnCpu && canRetryOnCpu(settings.speechAcceleration, streamModel);
     const recoverOnCpu = async (cause: unknown) => {
       started = false;
       if (closed || signal.aborted || retriedOnCpu) throw cause;
@@ -926,12 +941,13 @@ const make = Effect.gen(function* () {
       forgetModel(streamModel);
       await streamModel.dispose();
       if (closed || signal.aborted) throw cause;
-      streamModel = await loadModel(modelPath, definition, signal, "cpu");
+      streamModel = await loadModel(modelPath, definition, signal, "cpu", installedVadPath);
       autoCpuModel = definition.id;
       loaded = streamModel;
       await beginStream();
       let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
-      for (const chunk of received) {
+      const replay = received.splice(0, received.length);
+      for (const chunk of replay) {
         if (closed || signal.aborted) throw new Error("Speech stream is closed.");
         update = await streamModel.feed(chunk);
       }
@@ -948,6 +964,8 @@ const make = Effect.gen(function* () {
     // Client revisions stay monotonic across a native restart, whose own counter resets.
     let revisionBase = 0;
     let lastNativeRevision = 0;
+    let lastRawCommitted = "";
+    let lastCorrectedCommitted = "";
     const run = <A>(work: () => Promise<A>) =>
       attempt(operation, async () => {
         if (busy || finished || closed || !started || signal.aborted)
@@ -968,7 +986,7 @@ const make = Effect.gen(function* () {
               message: "Speech stream audio limit exceeded.",
             });
           const pcm = decodeSpeechPcm(bytes, wire.audioEncoding);
-          received.push(pcm);
+          if (shouldRetainForRetry()) received.push(pcm);
           let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
           try {
             update = await streamModel.feed(pcm);
@@ -976,14 +994,22 @@ const make = Effect.gen(function* () {
             update = await recoverOnCpu(cause);
             revisionBase += lastNativeRevision;
             lastNativeRevision = 0;
+            lastRawCommitted = "";
+            lastCorrectedCommitted = "";
           }
           if (update) lastNativeRevision = update.revision;
+          if (wire.partialText && update?.text) {
+            if (update.text.committed !== lastRawCommitted) {
+              lastRawCommitted = update.text.committed;
+              lastCorrectedCommitted = correct(update.text.committed);
+            }
+          }
           return {
             revision: revisionBase + (update?.revision ?? lastNativeRevision),
             text:
               wire.partialText && update?.text
                 ? {
-                    committed: correct(update.text.committed),
+                    committed: lastCorrectedCommitted,
                     tentative: correct(update.text.tentative),
                   }
                 : null,
