@@ -158,7 +158,7 @@ import { type PreviewFileDelivery, PreviewComposerInbox } from "./preview/Previe
 import {
   cleansUp,
   cleanUpTranscript,
-  availableFrom,
+  composerVoiceAvailable,
   localVoiceEnvironment,
   finishDictation,
   PrewarmDictation,
@@ -4072,10 +4072,10 @@ const otherTabStashMessages = ComposerApi.otherTabStash.pipe(
 // Unfiltered: while a new choice's environment hasn't answered the mic reads as unavailable.
 const voiceDestinationChanges = Stream.unwrap(
   Effect.map(SettingsCoreApi.SettingsCoreApi, (core) =>
-    core.voiceReadiness.pipe(
-      Stream.map((readiness) =>
+    Stream.zipLatest(core.voiceReadiness, core.voiceEnvironments).pipe(
+      Stream.map(([readiness, environments]) =>
         ComposerMessage.ChangedVoiceDestination({
-          available: availableFrom(readiness),
+          available: composerVoiceAvailable(readiness, environments),
           noDestination: readiness.destination === "unset",
         }),
       ),

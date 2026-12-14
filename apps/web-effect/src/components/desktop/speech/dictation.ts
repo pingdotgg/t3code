@@ -120,6 +120,18 @@ export const availableFrom = (
   }
 };
 
+/**
+ * apps/web's chat composer (`offerSetup: false`): with no destination chosen, the mic shows only
+ * when this computer's own environment transcribes, which a first press picks.
+ */
+export const composerVoiceAvailable = (
+  readiness: SettingsCoreApi.CoreVoiceReadiness,
+  environments: ReadonlyArray<SettingsCoreApi.CoreVoiceEnvironment>,
+) =>
+  readiness.destination === "unset"
+    ? environments.some((entry) => entry.localDefault)
+    : availableFrom(readiness);
+
 /** The chosen destination's settled readiness, shared with every other reader. */
 export const settledReadiness = (core: SettingsCoreApi.SettingsCoreApi["Service"]) =>
   core.voiceReadiness.pipe(Stream.filter((readiness) => !readiness.pending));

@@ -1178,14 +1178,13 @@ it.effect("a cloud provider without its key shows the provider's message, not a 
   ),
 );
 
-it.effect("with no destination chosen yet, the mic opens Settings → Voice at Transcribe with", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-    yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
-    const location = (yield* Router.Router).location();
-    assert.strictEqual(location.route._tag, "SettingsSection");
-    assert.strictEqual(location.hash, "#voice-transcription-destination");
-  }).pipe(Effect.provide(composerLayers({}))),
+it.effect(
+  "with no destination chosen yet and none on this computer, the mic stays hidden, as apps/web (#54148)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toBeAbsent();
+    }).pipe(Effect.provide(composerLayers({}))),
 );
 
 it.effect("on this computer, the first mic press picks its environment and records there", () =>
