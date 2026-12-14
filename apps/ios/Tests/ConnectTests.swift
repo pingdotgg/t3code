@@ -84,6 +84,12 @@ final class ConnectTests: XCTestCase {
     }
 
     @MainActor
+    private func machineSwitch(in row: UITableViewCell) throws -> UISwitch {
+        let controls = try XCTUnwrap(row.accessoryView as? UIStackView)
+        return try XCTUnwrap(controls.arrangedSubviews.last as? UISwitch)
+    }
+
+    @MainActor
     func testSettingsAddsEachMachineImmediatelyAndOnlyOpensOnDone() throws {
         var opened: [String] = []
         var enabled: Set<String> = []
@@ -105,7 +111,7 @@ final class ConnectTests: XCTestCase {
         XCTAssertEqual(content.text, name)
         XCTAssertTrue(content.secondaryText?.contains("Waiting") == true)
         XCTAssertTrue(content.secondaryText?.contains("b.invalid") == true)
-        let toggle = try XCTUnwrap(row.accessoryView as? UISwitch)
+        let toggle = try machineSwitch(in: row)
         XCTAssertTrue(toggle.accessibilityLabel?.contains(name) == true)
         XCTAssertTrue(toggle.isOn)
         toggle.isOn = false
@@ -141,15 +147,14 @@ final class ConnectTests: XCTestCase {
         let other = try XCTUnwrap(content.text)
         XCTAssertNotEqual(name, other)
         XCTAssertTrue(content.secondaryText?.contains("mac.invalid:47325") == true)
-        let toggle = try XCTUnwrap(available.accessoryView as? UISwitch)
+        let toggle = try machineSwitch(in: available)
         XCTAssertTrue(toggle.accessibilityLabel?.contains(other) == true)
         XCTAssertFalse(toggle.isOn)
 
         accounts.didSave(machine("a"))
         let connected = page.tableView(page.tableView, cellForRowAt: first)
         XCTAssertEqual((connected.contentConfiguration as? UIListContentConfiguration)?.text, name)
-        let controls = try XCTUnwrap(connected.accessoryView as? UIStackView)
-        XCTAssertTrue(try XCTUnwrap(controls.arrangedSubviews.last as? UISwitch).isOn)
+        XCTAssertTrue(try machineSwitch(in: connected).isOn)
         page.tableView(page.tableView, didSelectRowAt: first)
         XCTAssertFalse(enabled)
         page.tableView(page.tableView, didSelectRowAt: first)
