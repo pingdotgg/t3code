@@ -3,9 +3,15 @@ import { formatRelativeTime } from "~/timestampFormat";
 import type { ThreadArtifact } from "./threadArtifacts";
 
 /** How old an artifact is, kept right while it stays on screen. */
-export function ArtifactAge({ artifact }: { readonly artifact: ThreadArtifact }) {
+export function ArtifactAge({
+  artifact,
+  full = false,
+}: {
+  readonly artifact: ThreadArtifact;
+  /** "5m ago" instead of "5m". */
+  readonly full?: boolean;
+}) {
   useNowMinute();
-  return artifact.createdAt === undefined
-    ? artifact.age
-    : (formatRelativeTime(artifact.createdAt)?.value ?? artifact.age);
+  const age = artifact.createdAt === undefined ? null : formatRelativeTime(artifact.createdAt);
+  return (full ? age?.label : age?.value) ?? artifact.age;
 }

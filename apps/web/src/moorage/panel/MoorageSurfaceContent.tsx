@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { FlagIcon, LibraryIcon, SquareKanbanIcon } from "lucide-react";
+import { FlagIcon, PackageIcon, SquareKanbanIcon } from "lucide-react";
 import { lazy, Suspense, type ReactNode } from "react";
 
 import { Dialog, DialogPopup } from "~/components/ui/dialog";
@@ -41,7 +41,7 @@ export const WorkItemView = lazy(() =>
 export function MoorageSurfaceIcon({ surface }: { readonly surface: MoorageSurface }) {
   const row = findItem(useProducts(), surface.view === "work-item" ? surface.key : "");
   const Icon = surface.view.startsWith("artifact")
-    ? LibraryIcon
+    ? PackageIcon
     : surface.view === "milestone"
       ? FlagIcon
       : row

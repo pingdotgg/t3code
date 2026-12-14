@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { MessageSquarePlusIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -34,7 +35,10 @@ function ChooseThread({ artifact, onClose }: { artifact: ThreadArtifact; onClose
   const here = activeThread ?? activeDraftThread;
   const projectRef = here ? scopeProjectRef(here.environmentId, here.projectId) : defaultProjectRef;
 
-  const threads = threadItems.map((item): CommandPaletteActionItem => ({
+  const usedAt = ({ threadSearch }: CommandPaletteActionItem) =>
+    threadSearch ? threadRecentUse(threadSearch) : 0;
+  const recent = threadItems.toSorted((a, b) => usedAt(b) - usedAt(a));
+  const threads = recent.map((item): CommandPaletteActionItem => ({
     ...item,
     run: async () => {
       if (item.threadRef) sendArtifact(scopedThreadKey(item.threadRef), artifact);

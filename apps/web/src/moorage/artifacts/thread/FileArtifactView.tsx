@@ -106,7 +106,7 @@ export function FileArtifactView({
         <div className="mt-2 flex items-center gap-3 text-xs text-muted-foreground">
           <span>By {artifact.by}</span>
           <span>
-            <ArtifactAge artifact={artifact} /> ago
+            <ArtifactAge artifact={artifact} full />
           </span>
           {file.sizeBytes ? <span>{formatAttachmentSize(file.sizeBytes, m, locale)}</span> : null}
           <span className="flex-1" />
@@ -126,7 +126,7 @@ export function FileArtifactView({
           </SharedTooltipTrigger>
         </div>
       </header>
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {isPicture(artifact) || asset === undefined ? (
           <button
             type="button"

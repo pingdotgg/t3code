@@ -29,7 +29,6 @@ function PanelRow({
   readonly artifact: ThreadArtifact;
   readonly onOpen: () => void;
 }) {
-  const { icon: Icon, label } = KINDS[artifact.kind];
   return (
     <button
       type="button"
@@ -39,10 +38,7 @@ function PanelRow({
     >
       <ArtifactPicture artifact={artifact} className="h-8 w-12 shrink-0 rounded-sm border" />
       <span className="min-w-0 flex-1 truncate">{artifact.title}</span>
-      <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-        <Icon aria-hidden className="size-3.5" />
-        {label}
-      </span>
+      <span className="shrink-0 text-xs text-muted-foreground">{KINDS[artifact.kind].label}</span>
       <span className="w-9 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
         <ArtifactAge artifact={artifact} />
       </span>
@@ -68,6 +64,7 @@ function ArtifactList({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
       <div className="flex shrink-0 items-center gap-2 border-b py-1.5 pr-2 pl-4 text-sm">
         <span className="min-w-0 flex-1 truncate text-muted-foreground">
           {artifacts.length} in this thread
+          {artifacts.some((entry) => entry.file === undefined) ? " · Example data" : null}
         </span>
         <Button
           size="sm"

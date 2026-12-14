@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
-import { LibraryIcon, XIcon } from "lucide-react";
+import { PackageIcon, XIcon } from "lucide-react";
 
 import { ContextChip, ContextChipAction, ContextChipLabel } from "~/components/ContextChip";
 import { ContextChipShell } from "~/components/contextChipParts";
@@ -37,7 +37,7 @@ export function ArtifactChip({
   const threadRef = useShownThread();
   const artifact = referredArtifact(contextId);
   if (artifact === undefined)
-    return <ContextChipShell state="unresolved" icon={<LibraryIcon />} label={label} />;
+    return <ContextChipShell state="unresolved" icon={<PackageIcon />} label={label} />;
   return (
     <ContextChip kind="thread" data-markdown-copy={copyMarkdown}>
       <Picture
@@ -82,7 +82,7 @@ export function InertArtifactChip({ contextId, label }: { contextId: string; lab
             className="h-[1em] w-[1.5em] shrink-0 self-center rounded-xs border"
           />
         ) : (
-          <LibraryIcon />
+          <PackageIcon />
         )
       }
       label={label}
