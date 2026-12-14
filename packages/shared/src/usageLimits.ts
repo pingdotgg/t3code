@@ -349,34 +349,38 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   >();
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      if (source.kind !== "http" || !source.quotaAccounts?.length) continue;
+      if (source.kind !== "http" || source.quotaAccounts === undefined) continue;
       const key = hubIdentity(environmentId, source);
-      const unboundAccounts = source.quotaAccounts.filter(
-        (account) => !boundKeys.has(`${key}:${account.id}`),
-      );
-      if (unboundAccounts.length === 0) continue;
-      const filteredSource =
-        unboundAccounts.length === source.quotaAccounts.length
-          ? source
-          : { ...source, quotaAccounts: unboundAccounts };
       const seen = sources.get(key);
       const environmentLabels = seen?.environmentLabels ?? new Set<string>();
       environmentLabels.add(presentation.entry.target.label);
       const freshest =
-        seen && Date.parse(seen.source.checkedAt) >= Date.parse(filteredSource.checkedAt)
+        seen && Date.parse(seen.source.checkedAt) >= Date.parse(source.checkedAt)
           ? seen.source
-          : filteredSource;
+          : source;
       sources.set(key, { source: freshest, environmentLabels });
     }
   }
-  return [...sources].map(([key, { source, environmentLabels }]) => ({
-    ...source,
-    key,
-    label:
-      presentations.size > 1 && environmentLabels.size === 1
-        ? `${[...environmentLabels][0]} · ${source.label}`
-        : source.label,
-  }));
+  return [...sources].flatMap(([key, { source, environmentLabels }]) => {
+    const unboundAccounts = (source.quotaAccounts ?? []).filter(
+      (account) => !boundKeys.has(`${key}:${account.id}`),
+    );
+    if (unboundAccounts.length === 0) return [];
+    const filteredSource =
+      unboundAccounts.length === source.quotaAccounts?.length
+        ? source
+        : { ...source, quotaAccounts: unboundAccounts };
+    return [
+      {
+        ...filteredSource,
+        key,
+        label:
+          presentations.size > 1 && environmentLabels.size === 1
+            ? `${[...environmentLabels][0]} · ${source.label}`
+            : source.label,
+      },
+    ];
+  });
 }
 
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
@@ -499,6 +503,14 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       if (source.kind === "http") {
         const hub = hubIdentity(environmentId, source);
         const latestSource = freshestHttpSources.get(hub);
+        const boundCounts = new Map<string, number>();
+        for (const quotaAccount of latestSource?.quotaAccounts ?? []) {
+          if (!quotaAccount.providerInstanceId || quotaAccount.windows.length === 0) continue;
+          boundCounts.set(
+            quotaAccount.providerInstanceId,
+            (boundCounts.get(quotaAccount.providerInstanceId) ?? 0) + 1,
+          );
+        }
         for (const quotaAccount of latestSource?.quotaAccounts ?? []) {
           if (
             !latestSource ||
@@ -514,12 +526,17 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           }
           const resolved = resolveKey(nativeReport(provider));
           const sharedKey = `${hub}:${quotaAccount.id}`;
+          const mergeKey = resolved
+            ? (boundCounts.get(quotaAccount.providerInstanceId) ?? 0) > 1
+              ? `${resolved}:${quotaAccount.id}`
+              : resolved
+            : sharedKey;
           const publicKey = resolved
             ? `${environmentId}:${provider.instanceId}:${quotaAccount.id}`
             : sharedKey;
           const displayName = provider.displayName?.trim() || quotaAccount.label.trim() || null;
           const quotaLabel = quotaAccount.label.trim();
-          merge(resolved ?? sharedKey, {
+          merge(mergeKey, {
             key: publicKey,
             driver: provider.driver,
             displayName,
