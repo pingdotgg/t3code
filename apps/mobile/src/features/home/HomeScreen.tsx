@@ -191,7 +191,15 @@ interface HomeScreenProps {
 
 const ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT = 72;
 
-type HomeListItem = ThreadListV2ListItem | ThreadListV2ShelfSpacerItem;
+type HomeListItem =
+  | ThreadListV2ListItem
+  | ThreadListV2ShelfSpacerItem
+  | {
+      readonly type: "v2-show-more";
+      readonly key: string;
+      readonly hiddenCount: number;
+      readonly state?: "loading" | "failed";
+    };
 // Rows away from the viewport skip their swipe actions (see
 // swipe-row-activation), so render further ahead: a fast fling then reaches
 // rows that are already built instead of rows still being rebuilt.
@@ -597,7 +605,24 @@ export function HomeScreen(props: HomeScreenProps) {
     actions: props.bulkActions,
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
   });
-  const homeListItems = insertThreadListShelfSpacer(threadListV2Items);
+  // A row, not ListFooterComponent: LegendList lays its footer out before the rows are measured.
+  const baseListItems: readonly Exclude<HomeListItem, ThreadListV2ShelfSpacerItem>[] =
+    settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0
+      ? [
+          ...threadListV2Items,
+          {
+            type: "v2-show-more",
+            key: "v2-show-more",
+            hiddenCount: threadListV2Layout.hiddenSettledCount,
+            ...(olderSettledShelf.loading
+              ? { state: "loading" as const }
+              : olderSettledShelf.failed
+                ? { state: "failed" as const }
+                : {}),
+          },
+        ]
+      : threadListV2Items;
+  const homeListItems = insertThreadListShelfSpacer(baseListItems);
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
@@ -633,7 +658,7 @@ export function HomeScreen(props: HomeScreenProps) {
     estimatedItemSize: ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT,
     nativeTopInset: Platform.OS === "ios" ? contentTopInset : 0,
     paddingBottom: listPaddingBottom,
-    hasShelves: homeListItems !== threadListV2Items,
+    hasShelves: homeListItems !== baseListItems,
   });
   const { bindContainer, maintainVisibleContentPosition } = useThreadListScrollAnchor(
     homeListItems,
@@ -660,12 +685,25 @@ export function HomeScreen(props: HomeScreenProps) {
     if (isThreadListV2ListItem(previous) && isThreadListV2ListItem(item)) {
       return threadListV2ListItemsAreEqual(previous, item);
     }
+    if (previous.type === "v2-show-more" && item.type === "v2-show-more") {
+      return previous.hiddenCount === item.hiddenCount && previous.state === item.state;
+    }
     return false;
   };
 
   const renderV2Item = ({ item }: { readonly item: HomeListItem }) => {
     if (item.type === "v2-shelf-spacer") {
       return <ThreadListV2ShelfSpacer store={shelfAnchor.store} />;
+    }
+    if (item.type === "v2-show-more") {
+      return (
+        <ThreadListV2ShowMoreRow
+          pane={sidebarSurface ? "sidebar" : "screen"}
+          hiddenCount={item.hiddenCount}
+          {...(item.state === undefined ? {} : { state: item.state })}
+          onPress={() => showMoreOlderSettled(olderSettledShelf, showMoreSettled)}
+        />
+      );
     }
     if (item.type === "v2-pending") {
       const pendingScopeKey = scopedProjectKey(
@@ -1083,20 +1121,6 @@ export function HomeScreen(props: HomeScreenProps) {
                 ListHeaderComponent={v2ListHeader}
                 // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
                 ListHeaderComponentStyle={{ zIndex: 1 }}
-                ListFooterComponent={
-                  settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0 ? (
-                    <ThreadListV2ShowMoreRow
-                      pane={sidebarSurface ? "sidebar" : "screen"}
-                      hiddenCount={threadListV2Layout.hiddenSettledCount}
-                      {...(olderSettledShelf.loading
-                        ? { state: "loading" as const }
-                        : olderSettledShelf.failed
-                          ? { state: "failed" as const }
-                          : {})}
-                      onPress={() => showMoreOlderSettled(olderSettledShelf, showMoreSettled)}
-                    />
-                  ) : null
-                }
                 ListEmptyComponent={v2ListEmpty}
                 style={{ flex: 1 }}
                 automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
