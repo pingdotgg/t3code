@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { SourceControlProviderKind, type PullRequestReaction } from "@t3tools/contracts";
@@ -646,6 +648,7 @@ describe("getChangeRequestActivity", () => {
       error: new GitHubRequestPolicy.GitHubApiRateLimitError({
         host: "github.com",
         operation: "listReviewThreadComments",
+        resource: "graphql",
         retryAt,
       }),
     },
@@ -654,13 +657,20 @@ describe("getChangeRequestActivity", () => {
       error: new SourceControlRateLimit.SourceControlRateLimitPausedError({
         provider: SourceControlProviderKind.make("github"),
         host: "github.com",
+        resource: "graphql",
         retryAt,
       }),
     },
   ])("fails rate-limited when the review-thread read hits a $name", ({ error }) =>
     readActivity.pipe(
       Effect.flip,
-      Effect.map((failure) => expect(failure).toMatchObject({ reason: "rate-limited", retryAt })),
+      Effect.map((failure) =>
+        expect(failure).toMatchObject({
+          reason: "rate-limited",
+          retryAt,
+          rateLimitResource: "graphql",
+        }),
+      ),
       Effect.provide(failingThreadRead(error)),
     ),
   );
@@ -771,6 +781,107 @@ describe("listChangeRequestsAcross", () => {
     viewer: "viewer",
     limit: 50,
   };
+  it.effect(
+    "rechecks only unresolved open rows on both list paths and isolates missing answers",
+    () =>
+      Effect.gen(function* () {
+        const item = { ...searched("acme/web"), nodeId: "web", mergeability: "unknown" as const };
+        const items = [
+          item,
+          { ...item, repository: "acme/docs", nodeId: "docs" },
+          { ...item, number: 2, nodeId: "closed", state: "closed" as const },
+          { ...searched("acme/web"), number: 3, nodeId: "known" },
+          { ...item, number: 4, nodeId: "retargeted" },
+        ];
+        const reads: Array<ReadonlyArray<string>> = [];
+        const provider = yield* make.pipe(
+          Effect.provide(
+            Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+              listPullRequests: () =>
+                Effect.succeed({ items: [item], truncated: true, continues: false }),
+              searchPullRequests: () => Effect.succeed({ items, truncated: false }),
+              listMergeability: ({ ids }) => {
+                reads.push(ids);
+                return Effect.succeed(
+                  ids
+                    .filter((id) => id !== "docs")
+                    .reverse()
+                    .map((id) => ({
+                      __typename: "PullRequest" as const,
+                      id,
+                      state: "OPEN" as const,
+                      mergeable: "CONFLICTING" as const,
+                      headRefName: item.headBranch,
+                      baseRefName: id === "retargeted" ? "release" : item.baseBranch,
+                      updatedAt: item.updatedAt,
+                    })),
+                );
+              },
+            }),
+          ),
+        );
+        const search = yield* provider.listChangeRequestsAcross!(across).pipe(Effect.forkChild);
+        const list = yield* provider
+          .listChangeRequests({ ...across, repository: item.repository })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("6 seconds");
+        expect((yield* Fiber.join(search)).items.map((row) => row.mergeability)).toEqual([
+          "conflicting",
+          "unknown",
+          "unknown",
+          "mergeable",
+          "unknown",
+        ]);
+        expect(yield* Fiber.join(list)).toMatchObject({
+          items: [{ mergeability: "conflicting" }],
+          truncated: true,
+          continues: false,
+        });
+        expect(reads).toEqual(expect.arrayContaining([["web"], ["web", "docs", "retargeted"]]));
+        expect(reads).toHaveLength(2);
+      }),
+  );
+
+  it.effect("keeps the page and completed batches when a mergeability read stalls", () =>
+    Effect.gen(function* () {
+      const items = Array.from({ length: 101 }, (_, index) => ({
+        ...searched("acme/web"),
+        number: index + 1,
+        nodeId: String(index),
+        mergeability: "unknown" as const,
+      }));
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+            listPullRequests: () => Effect.succeed({ items, truncated: false, continues: true }),
+            listMergeability: ({ ids }) =>
+              ids.length > 1
+                ? Effect.never
+                : Effect.succeed([
+                    {
+                      __typename: "PullRequest" as const,
+                      id: "100",
+                      state: "OPEN" as const,
+                      mergeable: "CONFLICTING" as const,
+                      headRefName: "feature",
+                      baseRefName: "main",
+                      updatedAt: "2026-07-02T00:00:00Z",
+                    },
+                  ]),
+          }),
+        ),
+      );
+      const read = yield* provider
+        .listChangeRequests({ ...across, repository: "acme/web", limit: 101 })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("3 seconds");
+      const page = yield* Fiber.join(read);
+      expect(page.items).toHaveLength(101);
+      expect(page.items[0]?.mergeability).toBe("unknown");
+      expect(page.items[100]?.mergeability).toBe("conflicting");
+    }),
+  );
+
   type Search = Parameters<
     GitHubPullRequestApi.GitHubPullRequestApi["Service"]["searchPullRequests"]
   >[0];

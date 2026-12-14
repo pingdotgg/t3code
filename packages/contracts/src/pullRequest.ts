@@ -340,6 +340,8 @@ export const PullRequestViewerPermissions = Schema.Struct({
   labels: Schema.optional(Schema.Boolean),
   editChangeRequest: Schema.optional(Schema.Boolean),
   maintainerEdits: Schema.optional(Schema.Boolean),
+  /** The host records the viewer's approval without counting it toward required reviews. Absent means unknown. */
+  approvalAdvisory: Schema.optional(Schema.Boolean),
 });
 export type PullRequestViewerPermissions = typeof PullRequestViewerPermissions.Type;
 
@@ -722,6 +724,8 @@ export const PullRequestDetail = Schema.Struct({
   /** Set while the pull request waits in the host's merge queue; it also counts as auto-merge. */
   mergeQueue: Schema.optional(PullRequestMergeQueueEntry),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
+  /** The host's own verdict on its review requirements; null when none apply, absent when not reported. */
+  reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
   /** Absent where the host has no merge queue or does not report one. */
   mergeQueueRemoval: Schema.optional(PullRequestMergeQueueRemoval),
   maintainerCanModify: Schema.optional(Schema.Boolean),

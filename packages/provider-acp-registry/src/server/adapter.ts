@@ -20,7 +20,7 @@ import {
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
 import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
-import { AcpRegistrySettings } from "../settings.ts";
+import type { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -68,7 +68,6 @@ import {
 export const ACP_REGISTRY_PROVIDER = ProviderDriverKind.make("acpRegistry");
 export const ACP_REGISTRY_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(ACP_REGISTRY_PROVIDER);
 
-const DEFAULT_ACP_REGISTRY_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({});
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 export interface AcpRegistryAdapterV2Options {
@@ -404,13 +403,12 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
             const catalogKey = acpRegistryLiveCatalogKey(normalized);
             const includeCatalog =
               catalogKey.length > 0 && catalogKey !== updateOptions?.lastCatalogKey;
-            const published = includeCatalog
-              ? normalized
-              : normalizeAcpRegistryLiveConfiguration(configOptions, modeState, modelState, {
-                  includeCatalog: false,
-                });
             return runtimeCoordinator
-              .publishLiveConfiguration(options.instanceId, published)
+              .publishLiveConfiguration(options.instanceId, {
+                ...normalized,
+                ...(includeCatalog ? {} : { models: [], modelsFromModelSelect: false }),
+                supportsAudioInput: updateOptions?.supportsAudioInput === true,
+              })
               .pipe(Effect.as(catalogKey.length > 0 ? catalogKey : null));
           },
           onUrlElicitation: ({ elicitationId, url, message }) => {
@@ -464,9 +462,6 @@ export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
   AcpRegistrySettings,
   AcpRegistryAdapterV2DriverEnv
 > = {
-  driverKind: ACP_REGISTRY_PROVIDER,
-  configSchema: AcpRegistrySettings,
-  defaultConfig: (): AcpRegistrySettings => DEFAULT_ACP_REGISTRY_SETTINGS,
   create: Effect.fn("AcpRegistryAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<AcpRegistrySettings>) {
       const hostEnvironment = yield* HostProcess.Environment;

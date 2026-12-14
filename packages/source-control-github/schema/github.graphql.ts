@@ -159,6 +159,16 @@ export const MergeableState = Schema.Literals(["CONFLICTING", "MERGEABLE", "UNKN
 export type MergeableState = typeof MergeableState.Type
 
 /**
+ * Array of allowed merge methods. Allowed values include `merge`, `squash`, and `rebase`. At least one option must be enabled.
+ *
+ * - `MERGE`: Add all commits from the head branch to the base branch with a merge commit.
+ * - `REBASE`: Add all commits from the head branch onto the base branch individually.
+ * - `SQUASH`: Combine all commits from the head branch into a single commit in the base branch.
+ */
+export const PullRequestAllowedMergeMethods = Schema.Literals(["MERGE", "REBASE", "SQUASH"])
+export type PullRequestAllowedMergeMethods = typeof PullRequestAllowedMergeMethods.Type
+
+/**
  * The possible methods for updating a pull request's head branch with the base branch.
  *
  * - `MERGE`: Update branch via merge
@@ -237,6 +247,47 @@ export type ReactionContent = typeof ReactionContent.Type
  */
 export const RepositoryPermission = Schema.Literals(["ADMIN", "MAINTAIN", "MODERATE", "READ", "TRIAGE", "TRIAGE_PLUS", "WRITE"])
 export type RepositoryPermission = typeof RepositoryPermission.Type
+
+/**
+ * The rule types supported in rulesets
+ *
+ * - `AUTHORIZATION`: Authorization
+ * - `BRANCH_NAME_PATTERN`: Branch name pattern
+ * - `CODE_COVERAGE`: Enforce minimum line coverage thresholds on pull requests. This rule evaluates uploaded coverage data but does not wait for coverage uploads. To ensure coverage is evaluated before merging, make each status check associated with a coverage upload a required status check.
+ * - `CODE_QUALITY`: Choose which severity levels of code quality results should block pull request merges. When configured, a code quality analysis must be done on the pull request before the changes can be merged.
+ * - `CODE_SCANNING`: Choose which tools must provide code scanning results before the reference is updated. When configured, code scanning must be enabled and have results for both the commit and the reference being updated.
+ * - `COMMITTER_EMAIL_PATTERN`: Committer email pattern
+ * - `COMMIT_AUTHOR_EMAIL_PATTERN`: Commit author email pattern
+ * - `COMMIT_MESSAGE_PATTERN`: Commit message pattern
+ * - `COPILOT_CODE_REVIEW`: Request Copilot code review for new pull requests automatically if the author has access to Copilot code review and AI credits.
+ * - `CREATION`: Only allow users with bypass permission to create matching refs.
+ * - `DELETION`: Only allow users with bypass permissions to delete matching refs.
+ * - `FILE_EXTENSION_RESTRICTION`: Prevent commits that include files with specified file extensions from being pushed to the commit graph.
+ * - `FILE_PATH_RESTRICTION`: Prevent commits that include changes in specified file and folder paths from being pushed to the commit graph. This includes absolute paths that contain file names.
+ * - `LICENSE_COMPLIANCE_SCANNING`: Enforce any added or changed dependencies to comply with the organization's license policy.
+ * - `LOCK_BRANCH`: Branch is read-only. Users cannot push to the branch.
+ * - `MAX_FILE_PATH_LENGTH`: Prevent commits that include file paths that exceed the specified character limit from being pushed to the commit graph.
+ * - `MAX_FILE_SIZE`: Prevent commits with individual files that exceed the specified limit from being pushed to the commit graph.
+ * - `MAX_REF_UPDATES`: Max ref updates
+ * - `MERGE_QUEUE`: Merges must be performed via a merge queue.
+ * - `MERGE_QUEUE_LOCKED_REF`: Merge queue locked ref
+ * - `NON_FAST_FORWARD`: Prevent users with push access from force pushing to refs.
+ * - `PULL_REQUEST`: Require all commits be made to a non-target branch and submitted via a pull request before they can be merged.
+ * - `REQUIRED_DEPLOYMENTS`: Choose which environments must be successfully deployed to before refs can be pushed into a ref that matches this rule.
+ * - `REQUIRED_LINEAR_HISTORY`: Prevent merge commits from being pushed to matching refs.
+ * - `REQUIRED_REVIEW_THREAD_RESOLUTION`: When enabled, all conversations on code must be resolved before a pull request can be merged into a branch that matches this rule.
+ * - `REQUIRED_SIGNATURES`: Commits pushed to matching refs must have verified signatures.
+ * - `REQUIRED_STATUS_CHECKS`: Choose which status checks must pass before the ref is updated. When enabled, commits must first be pushed to another ref where the checks pass.
+ * - `REQUIRED_WORKFLOW_STATUS_CHECKS`: Require all commits be made to a non-target branch and submitted via a pull request and required workflow checks to pass before they can be merged.
+ * - `SECRET_SCANNING`: Secret scanning
+ * - `TAG`: Tag
+ * - `TAG_NAME_PATTERN`: Tag name pattern
+ * - `UPDATE`: Only allow users with bypass permission to update matching refs.
+ * - `WORKFLOWS`: Require all changes made to a targeted branch to pass the specified workflows before they can be merged.
+ * - `WORKFLOW_UPDATES`: Workflow files cannot be modified.
+ */
+export const RepositoryRuleType = Schema.Literals(["AUTHORIZATION", "BRANCH_NAME_PATTERN", "CODE_COVERAGE", "CODE_QUALITY", "CODE_SCANNING", "COMMITTER_EMAIL_PATTERN", "COMMIT_AUTHOR_EMAIL_PATTERN", "COMMIT_MESSAGE_PATTERN", "COPILOT_CODE_REVIEW", "CREATION", "DELETION", "FILE_EXTENSION_RESTRICTION", "FILE_PATH_RESTRICTION", "LICENSE_COMPLIANCE_SCANNING", "LOCK_BRANCH", "MAX_FILE_PATH_LENGTH", "MAX_FILE_SIZE", "MAX_REF_UPDATES", "MERGE_QUEUE", "MERGE_QUEUE_LOCKED_REF", "NON_FAST_FORWARD", "PULL_REQUEST", "REQUIRED_DEPLOYMENTS", "REQUIRED_LINEAR_HISTORY", "REQUIRED_REVIEW_THREAD_RESOLUTION", "REQUIRED_SIGNATURES", "REQUIRED_STATUS_CHECKS", "REQUIRED_WORKFLOW_STATUS_CHECKS", "SECRET_SCANNING", "TAG", "TAG_NAME_PATTERN", "UPDATE", "WORKFLOWS", "WORKFLOW_UPDATES"])
+export type RepositoryRuleType = typeof RepositoryRuleType.Type
 
 /**
  * The possible commit status states.
@@ -483,6 +534,14 @@ export declare namespace Typename {
   export type RepositoryOwner = "Organization" | "User"
   /** Every possible `__typename` of union `RequestedReviewer`. */
   export type RequestedReviewer = "Bot" | "EnterpriseTeam" | "Mannequin" | "Team" | "User"
+  /** Every possible `__typename` of union `RuleParameters`. */
+  export type RuleParameters =
+    | "BranchNamePatternParameters" | "CodeCoverageParameters" | "CodeQualityParameters" | "CodeScanningParameters"
+    | "CommitAuthorEmailPatternParameters" | "CommitMessagePatternParameters" | "CommitterEmailPatternParameters"
+    | "CopilotCodeReviewParameters" | "FileExtensionRestrictionParameters" | "FilePathRestrictionParameters"
+    | "MaxFilePathLengthParameters" | "MaxFileSizeParameters" | "MergeQueueParameters" | "PullRequestParameters"
+    | "RequiredDeploymentsParameters" | "RequiredStatusChecksParameters" | "TagNamePatternParameters"
+    | "UpdateParameters" | "WorkflowsParameters"
   /** Every possible `__typename` of union `SearchResultItem`. */
   export type SearchResultItem =
     | "App" | "Discussion" | "Issue" | "MarketplaceListing" | "Organization" | "PullRequest" | "Repository" | "User"

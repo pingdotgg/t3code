@@ -18,6 +18,15 @@ export const THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE = {
   overflow: "hidden",
 } satisfies ViewStyle;
 
+export const THREAD_LIST_V2_GROUP_INSETS = {
+  headingClassName: "pl-5",
+  railClassName: "left-5",
+  marginLeft: 0,
+};
+
+/** The group connector's opacity in light mode; dark mode uses 0.2 and 0.4. */
+export const THREAD_LIST_V2_GROUP_RAIL_LIGHT_OPACITY = { idle: 0.2, active: 0.4 };
+
 export const selectedThreadRowColors = {
   foregroundClassName: "text-thread-selected-foreground",
   mutedForegroundClassName: "text-thread-selected-foreground-muted",
