@@ -116,6 +116,12 @@ export function keepDictatedChat(key: string, chat: NewChatDraft): void {
   update(key, (draft) => ({ ...draft, dictatedChat: chat }));
 }
 
+export function prepareDictatedChat(key: string, chat: NewChatDraft): (() => void) | undefined {
+  if (readComposerDraft(key).dictatedChat) return;
+  keepDictatedChat(key, chat);
+  return () => update(key, ({ dictatedChat: _, ...draft }) => draft);
+}
+
 export const dictatedChatsAtom = Atom.withEquality(
   Atom.make((get) =>
     Object.entries(get(state).drafts).flatMap(([key, draft]) =>

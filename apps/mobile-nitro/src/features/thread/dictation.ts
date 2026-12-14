@@ -8,7 +8,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { useIsFocused } from "../../lib/screenState.ts";
-import { keepDictatedChat } from "../../state/composerDrafts.ts";
+import { prepareDictatedChat } from "../../state/composerDrafts.ts";
 import { newChatDraftAtom } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
@@ -95,17 +95,16 @@ export function useDictation(draft: {
         return;
       const startSnapshot = captured.read();
       const chat = appAtomRegistry.get(newChatDraftAtom);
-      if (
-        chat?.environmentId &&
-        scopedThreadKey({ environmentId: chat.environmentId, threadId: chat.threadId }) ===
-          captured.ownerKey
-      ) {
-        keepDictatedChat(captured.ownerKey, chat);
-      }
       void globalVoiceSession.start({
         ownerKey: captured.ownerKey,
         label: captured.label,
         recordingHandler: captured.recordingHandler,
+        prepareDraft: () =>
+          chat?.environmentId &&
+          scopedThreadKey({ environmentId: chat.environmentId, threadId: chat.threadId }) ===
+            captured.ownerKey
+            ? prepareDictatedChat(captured.ownerKey, chat)
+            : undefined,
         readDraft: () => ({
           ownerKey: captured.ownerKey,
           text:

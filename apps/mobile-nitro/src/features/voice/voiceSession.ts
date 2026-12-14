@@ -121,6 +121,7 @@ const appleTranscriber: VoiceTranscriber = {
 };
 
 export type VoiceInputTarget = {
+  readonly prepareDraft: () => (() => void) | undefined;
   readonly ownerKey: string;
   readonly label: string;
   readonly readDraft: () => VoiceDraftSnapshot | null;
@@ -178,6 +179,7 @@ function canStartVoice(rawAudio: boolean): boolean {
 class GlobalVoiceSession {
   private controller: VoiceInputController | null = null;
   private target: VoiceInputTarget | null = null;
+  private undoPreparation: (() => void) | undefined;
   private startText: string | null = null;
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
@@ -374,6 +376,12 @@ class GlobalVoiceSession {
     let elapsedSeconds = this.snapshot.elapsedSeconds;
     let levels = this.snapshot.levels;
     if (state.phase !== previousPhase) {
+      // Keep the draft reachable during permission prompts, but only retain it once recording starts.
+      if (state.phase === "preparing") this.undoPreparation = this.target?.prepareDraft();
+      if (previousPhase === "preparing") {
+        if (state.phase !== "recording") this.undoPreparation?.();
+        this.undoPreparation = undefined;
+      }
       if (previousPhase === "recording") this.stopRecordingActivity();
       if (capturesAudio(state.phase)) {
         levels = SILENT_LEVELS;

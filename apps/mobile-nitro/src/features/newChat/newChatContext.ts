@@ -58,7 +58,8 @@ export function movePlainPrompt(draft: NewChatDraft, to: EnvironmentId): void {
   if (
     collectAssistantCitations(text).length ||
     collectComposerContextReferences(text).length ||
-    collectComposerInlineTokens(text).length ||
+    // A confirmed chip survives deleting its trailing space in the composer.
+    collectComposerInlineTokens(`${text} `).length ||
     collectComposerModelMentions(text).length
   )
     return;
