@@ -117,6 +117,7 @@ function BrowserBar(
             fontSize={15}
             color={themeColorWithAlpha(ink, props.url ? 0.85 : 0.45)}
             numberOfLines={1}
+            iosRenderer="label"
             layout={{ flex: 1 }}
           >
             {hostOf(props.url) || m(msg("Enter a URL"))}

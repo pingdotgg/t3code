@@ -14,7 +14,7 @@ import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { copyText, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useDeadlinePassed } from "../../state/threadList.ts";
 import { threadEnvironment } from "../../state/threads.ts";
@@ -123,7 +123,7 @@ export function UsageLimitRecoveryCard(props: {
         label: m(msg("Copy request for admin")),
         run: () => {
           setError(null);
-          t3Platform().copyText(CHATGPT_WORKSPACE_ADMIN_REQUEST);
+          copyText(CHATGPT_WORKSPACE_ADMIN_REQUEST);
           setCopied(true);
         },
       }

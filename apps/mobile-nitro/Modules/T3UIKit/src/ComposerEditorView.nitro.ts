@@ -39,9 +39,16 @@ export interface ComposerEditorState {
 export declare class ComposerEditorView extends View {
   public constructor();
   placeholder: string;
+  /** Follows the placeholder, dimmed; the placeholder then wraps to show whole. Empty for none. */
+  placeholderHint: string;
   textColor: string;
   placeholderColor: string;
   fontSize: number;
+  /**
+   * A bundled font's asset name for the draft and its placeholder; empty for the system face.
+   * Android only: the iOS editor keeps the system face, apps/mobile's default there.
+   */
+  fontAsset: string;
   lineHeight: number;
   /** Space above and below the text, inside the scrolling area. */
   contentInsetVertical: number;

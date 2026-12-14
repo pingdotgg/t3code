@@ -143,6 +143,30 @@ describe("resolveMessageMedia", () => {
       href: "./report.pdf",
       label: "Report",
     });
+
+    expect(
+      resolveMessageMedia("https://example.com/clip.MP3?token=1#t=2", "", baseContext),
+    ).toEqual({
+      kind: "file-link",
+      href: "https://example.com/clip.MP3?token=1#t=2",
+      label: "clip.MP3",
+    });
+    expect(resolveMessageMedia("//example.com/clip.wav", "Clip", baseContext)).toEqual({
+      kind: "file-link",
+      href: "https://example.com/clip.wav",
+      label: "Clip",
+    });
+  });
+
+  it("keeps extensionless workspace file embeds as file links outside the gallery", () => {
+    expect(resolveMessageMedia("./Makefile", "", baseContext)).toEqual({
+      kind: "file-link",
+      href: "./Makefile",
+      label: "Makefile",
+    });
+    expect(
+      buildMessageImageGallery([{ alt: "Makefile", url: "./Makefile" }], baseContext).items,
+    ).toEqual([]);
   });
 });
 
@@ -182,5 +206,13 @@ describe("data image URI decoding", () => {
       "data:image/svg+xml,%3Csvg%20width%3D%2210%22%20height%3D%2210%22%2F%3E",
     );
     expect(svg).toBe('<svg width="10" height="10"/>');
+  });
+
+  it("keeps literal percent signs and colours in SVG data URIs, and drops a trailing fragment", () => {
+    expect(
+      decodeInlineSvgDataUrl(
+        `data:image/svg+xml,%3Csvg width='100%' fill='#f00'%3E%3C/svg%3E#icon`,
+      ),
+    ).toBe("<svg width='100%' fill='#f00'></svg>");
   });
 });

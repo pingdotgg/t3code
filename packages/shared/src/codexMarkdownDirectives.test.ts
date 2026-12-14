@@ -8,7 +8,7 @@ import {
   renderCodexInlineDirectivesAsMarkdown,
   splitCodexArtifactTemplateMarkdown,
 } from "./codexMarkdownDirectives.ts";
-import { parseMarkdownFileLink } from "./markdownLinks.ts";
+import { parseMarkdownFileLink, resolveMarkdownFileLinkTarget } from "./markdownLinks.ts";
 
 interface TestNode {
   readonly type: string;
@@ -41,6 +41,14 @@ function parseOrdinaryMarkdown(markdown: string): TestNode {
 }
 
 describe("remarkCodexDirectives", () => {
+  it("resolves a sandbox drive citation written with backslashes", () => {
+    const source = String.raw`:codex-file-citation{path="sandbox:C:\Users\test\report.md" line_range_start="7"}`;
+    const link = parse(source).children?.[0]?.children?.[0];
+    expect(resolveMarkdownFileLinkTarget(link?.url, "C:\\work")).toBe(
+      "C:\\Users\\test\\report.md:7",
+    );
+  });
+
   it("renders a file citation as a link without changing its source position", () => {
     const markdown = `Created ${FILE_CITATION}.`;
     const link = parse(markdown).children?.[0]?.children?.[1];
@@ -101,6 +109,21 @@ describe("native Markdown adapters", () => {
         `- ${FOLLOW_UP}\n- :codex-followup[Review **document**]{prompt="Review it."}`,
       ),
     ).toBe("- Prepare print version\n- Review **document**");
+  });
+
+  it("renders citations where chat does with gfm, and as written in native footnote code", () => {
+    const citation = ':codex-file-citation{path="src/app.ts" line_range_start="12"}';
+    const link = "[app.ts](<src/app.ts#L12>)";
+    const gfm = (markdown: string) =>
+      renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true });
+    const footnote = `[^1]: Summary\n\n    Updated ${citation}.`;
+    expect(gfm(footnote)).toBe(`[^1]: Summary\n\n    Updated ${link}.`);
+    expect(renderCodexInlineDirectivesAsMarkdown(footnote)).toBe(footnote);
+    expect(gfm(`\uFEFF参考 https://example.com。${citation}`)).toBe(
+      `\uFEFF参考 https://example.com。${link}`,
+    );
+    const code = `[^1]: Summary\n\n        code ${citation}`;
+    expect(gfm(code)).toBe(code);
   });
 
   it("splits artifact cards from surrounding native Markdown", () => {

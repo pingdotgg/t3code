@@ -77,7 +77,7 @@ function scopedWindow(
   return {
     id: scopedWindowId(displayName),
     kind: "weekly",
-    label: `Weekly · ${displayName}`,
+    label: displayName,
     windowDurationMins: WEEK_MINS,
     usedPercent: clampPercent(usedPercent),
     ...(resetsAt ? { resetsAt } : {}),
@@ -184,7 +184,7 @@ function streamedWindow(
   return {
     id: OVERAGE_INCLUDED_EVENT_TYPE,
     kind: "weekly",
-    label: "Weekly · Model-scoped",
+    label: "Model-scoped",
     windowDurationMins: WEEK_MINS,
     usedPercent: clampPercent(usedPercent),
     ...(resetsAt ? { resetsAt } : {}),
