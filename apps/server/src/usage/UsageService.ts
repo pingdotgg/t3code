@@ -765,6 +765,7 @@ export const make = Effect.gen(function* () {
     const pending: Array<ScannedDir> = [];
     const seen = new Set<string>();
     const seenRoots = new Set<string>();
+    const sourceIndexByKey = new Map<string, number>();
     const resolvePathWithFallback = (targetPath: string, cachedPath: string | undefined) =>
       fileSystem.realPath(targetPath).pipe(
         Effect.catch(() => {
@@ -883,16 +884,28 @@ export const make = Effect.gen(function* () {
           cacheDirty = true;
         }
         const key = `${provider}\0${dir}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
         const uniqueRoots = roots.filter((root) => {
           const rootKey = `${provider}\0${root}`;
           if (seenRoots.has(rootKey)) return false;
           seenRoots.add(rootKey);
           return true;
         });
-        if (uniqueRoots.length === 0) continue;
+        // Homes can share an active directory yet keep separate archives; fold those into one source.
+        const sharedIndex = sourceIndexByKey.get(key);
+        if (sharedIndex !== undefined) {
+          const shared = dirs[sharedIndex];
+          if (shared !== undefined && uniqueRoots.length > 0) {
+            dirs[sharedIndex] = {
+              ...shared,
+              transcriptDirs: [...shared.transcriptDirs, ...uniqueRoots],
+            };
+          }
+          continue;
+        }
+        if (seen.has(key) || uniqueRoots.length === 0) continue;
+        seen.add(key);
         const sourceId = yield* physicalSourceId(dir);
+        sourceIndexByKey.set(key, dirs.length);
         dirs.push({
           provider,
           format,

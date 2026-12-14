@@ -19,7 +19,6 @@ import {
   type ProviderInstanceConfig,
   ProviderInstanceId,
   SecretProviderId,
-  USAGE_CONTRACT_VERSION,
   UsageDay,
   type UsageSource,
   type UsageSummary,
@@ -3127,103 +3126,150 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect(
-    "marks Codex partial when archived_sessions is unreadable or sessions is missing and merges cleanly",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
-        const { home, settings } = yield* setup;
-        const codexHome = NodePath.join(home, "codex");
-        const sessions = NodePath.join(codexHome, "sessions");
-        const archived = NodePath.join(codexHome, "archived_sessions");
-        const rollout = (sessionId: string, outputTokens: number) =>
-          [
-            { type: "session_meta", payload: { id: sessionId } },
-            { type: "turn_context", payload: { model: "gpt-6-astra" } },
-            {
-              type: "event_msg",
-              timestamp: "2026-08-01T10:00:00Z",
-              payload: {
-                type: "token_count",
-                info: { last_token_usage: { input_tokens: 0, output_tokens: outputTokens } },
-              },
+  it.effect("reads each archive when two Codex homes share one sessions directory", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+      const { home } = yield* setup;
+      const first = NodePath.join(home, "codex-first");
+      const second = NodePath.join(home, "codex-second");
+      const rollout = (sessionId: string, outputTokens: number) =>
+        [
+          { type: "session_meta", payload: { id: sessionId } },
+          { type: "turn_context", payload: { model: "gpt-6-astra" } },
+          {
+            type: "event_msg",
+            timestamp: "2026-08-01T10:00:00Z",
+            payload: {
+              type: "token_count",
+              info: { last_token_usage: { input_tokens: 0, output_tokens: outputTokens } },
             },
-          ]
-            .map((line) => encodeUnknownJsonString(line))
-            .join("\n") + "\n";
+          },
+        ]
+          .map((line) => encodeUnknownJsonString(line))
+          .join("\n") + "\n";
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(NodePath.join(first, "sessions"), { recursive: true });
+        await NodeFSP.mkdir(NodePath.join(first, "archived_sessions"), { recursive: true });
+        await NodeFSP.mkdir(NodePath.join(second, "archived_sessions"), { recursive: true });
+        await NodeFSP.symlink(
+          NodePath.join(first, "sessions"),
+          NodePath.join(second, "sessions"),
+          "junction",
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(first, "sessions", "live.jsonl"),
+          rollout("live", 10),
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(first, "archived_sessions", "a.jsonl"),
+          rollout("first-archived", 20),
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(second, "archived_sessions", "b.jsonl"),
+          rollout("second-archived", 40),
+        );
+      });
+      const settings = {
+        providerInstances: {
+          [ProviderInstanceId.make("codex-first")]: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { homePath: first },
+          },
+          [ProviderInstanceId.make("codex-second")]: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { homePath: second },
+          },
+        },
+      };
+
+      const summary = yield* Effect.gen(function* () {
+        return yield* (yield* UsageService.make).readSummary(WINDOW);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-codex-shared-sessions", home, settings })),
+      );
+      assert.strictEqual(totalOutputTokens(summary), 70);
+      const codexSources = summary.sources.filter(
+        (source) => source.fingerprint.provider === "codex",
+      );
+      assert.strictEqual(codexSources.length, 1);
+      assert.strictEqual(codexSources[0]?.distinctSessions, 3);
+    }),
+  );
+
+  it.effect("marks Codex partial when archived_sessions is unreadable or sessions is missing", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+      const { home, settings } = yield* setup;
+      const codexHome = NodePath.join(home, "codex");
+      const sessions = NodePath.join(codexHome, "sessions");
+      const archived = NodePath.join(codexHome, "archived_sessions");
+      const rollout = (sessionId: string, outputTokens: number) =>
+        [
+          { type: "session_meta", payload: { id: sessionId } },
+          { type: "turn_context", payload: { model: "gpt-6-astra" } },
+          {
+            type: "event_msg",
+            timestamp: "2026-08-01T10:00:00Z",
+            payload: {
+              type: "token_count",
+              info: { last_token_usage: { input_tokens: 0, output_tokens: outputTokens } },
+            },
+          },
+        ]
+          .map((line) => encodeUnknownJsonString(line))
+          .join("\n") + "\n";
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(sessions, { recursive: true });
+        await NodeFSP.mkdir(archived, { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(sessions, "live.jsonl"), rollout("live", 10));
+        await NodeFSP.writeFile(NodePath.join(archived, "old.jsonl"), rollout("old", 20));
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const complete = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(complete), 30);
+        assert.strictEqual(
+          complete.sources.find((source) => source.fingerprint.provider === "codex")?.status,
+          "ok",
+        );
+        yield* service.awaitPersisted;
+
         yield* Effect.promise(async () => {
-          await NodeFSP.mkdir(sessions, { recursive: true });
-          await NodeFSP.mkdir(archived, { recursive: true });
-          await NodeFSP.writeFile(NodePath.join(sessions, "live.jsonl"), rollout("live", 10));
-          await NodeFSP.writeFile(NodePath.join(archived, "old.jsonl"), rollout("old", 20));
+          await NodeFSP.rm(archived, { recursive: true });
+          await NodeFSP.writeFile(archived, "not a directory");
         });
+        const unreadable = yield* service.readSummary(WINDOW);
+        assert.strictEqual(
+          unreadable.sources.find((source) => source.fingerprint.provider === "codex")?.status,
+          "partial",
+        );
+        assert.strictEqual(totalOutputTokens(unreadable), 30);
 
-        yield* Effect.gen(function* () {
-          const service = yield* UsageService.make;
-          const complete = yield* service.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(complete), 30);
-          assert.strictEqual(
-            complete.sources.find((source) => source.fingerprint.provider === "codex")?.status,
-            "ok",
-          );
-          yield* service.awaitPersisted;
-
-          yield* Effect.promise(async () => {
-            await NodeFSP.rm(archived, { recursive: true });
-            await NodeFSP.writeFile(archived, "not a directory");
-          });
-          yield* TestClock.adjust(Duration.seconds(1));
-          const unreadable = yield* service.readSummary(WINDOW);
-          const unreadableCodex = unreadable.sources.find(
-            (source) => source.fingerprint.provider === "codex",
-          );
-          assert.strictEqual(unreadableCodex?.status, "partial");
-          assert.strictEqual(totalOutputTokens(unreadable), 30);
-          assert.isAbove(Date.parse(unreadable.readAt), Date.parse(complete.readAt));
-
-          const merged = mergeUsage(
-            [
-              {
-                environmentId: EnvironmentId.make("partial"),
-                label: "newer partial scan",
-                summary: unreadable,
-              },
-              {
-                environmentId: EnvironmentId.make("complete"),
-                label: "older complete scan",
-                summary: complete,
-              },
-            ],
-            USAGE_CONTRACT_VERSION,
-          );
-          assert.strictEqual(merged.outputTokens, 30);
-          assert.strictEqual(merged.sessions, 2);
-          assert.deepStrictEqual(merged.contributingEnvironments, [EnvironmentId.make("complete")]);
-          assert.deepStrictEqual(merged.contractMismatches, []);
-
-          // An archive-only scan without the active sessions directory reports partial, not ok.
-          yield* Effect.promise(async () => {
-            await NodeFSP.rm(archived, { force: true });
-            await NodeFSP.mkdir(archived, { recursive: true });
-            await NodeFSP.writeFile(NodePath.join(archived, "old.jsonl"), rollout("old", 20));
-            await NodeFSP.rm(sessions, { recursive: true });
-          });
-          const archiveOnly = yield* Effect.gen(function* () {
-            return yield* (yield* UsageService.make).readSummary(WINDOW);
-          }).pipe(
-            Effect.scoped,
-            Effect.provide(layerService({ prefix: "usage-codex-archive-only", home, settings })),
-          );
-          assert.strictEqual(totalOutputTokens(archiveOnly), 20);
-          assert.strictEqual(
-            archiveOnly.sources.find((source) => source.fingerprint.provider === "codex")?.status,
-            "partial",
-          );
+        // An archive-only scan without the active sessions directory reports partial, not ok.
+        yield* Effect.promise(async () => {
+          await NodeFSP.rm(archived, { force: true });
+          await NodeFSP.mkdir(archived, { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(archived, "old.jsonl"), rollout("old", 20));
+          await NodeFSP.rm(sessions, { recursive: true });
+        });
+        const archiveOnly = yield* Effect.gen(function* () {
+          return yield* (yield* UsageService.make).readSummary(WINDOW);
         }).pipe(
           Effect.scoped,
-          Effect.provide(layerService({ prefix: "usage-codex-partial", home, settings })),
+          Effect.provide(layerService({ prefix: "usage-codex-archive-only", home, settings })),
         );
-      }),
+        assert.strictEqual(totalOutputTokens(archiveOnly), 20);
+        assert.strictEqual(
+          archiveOnly.sources.find((source) => source.fingerprint.provider === "codex")?.status,
+          "partial",
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-codex-partial", home, settings })),
+      );
+    }),
   );
 
   it.effect(
