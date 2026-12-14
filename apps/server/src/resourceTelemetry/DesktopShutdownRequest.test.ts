@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercises a real inherited pipe and process exit in a subprocess.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises a real inherited pipe and process exit in a subprocess.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 
@@ -15,7 +15,7 @@ it("runs the server's shutdown finalizers when the desktop asks it to stop", asy
     ],
     { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"] },
   );
-  // @effect-diagnostics-next-line globalTimers:off -- Bounds the native subprocess on failure; success waits for process exit.
+  // oxlint-disable-next-line effecttsgo/global-timers -- Bounds the native subprocess on failure; success waits for process exit.
   const watchdog = setTimeout(() => child.kill("SIGKILL"), 8_000);
   let output = "";
   let errors = "";

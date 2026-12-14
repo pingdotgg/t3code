@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Node boundary code with no Effect platform service for it; timers outside an Effect runtime
 import type { ComputerUseSettings } from "@t3tools/computer-use-contracts/settings";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeReadline from "node:readline";

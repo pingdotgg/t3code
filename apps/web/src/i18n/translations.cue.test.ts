@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads the catalogs gt writes, as the app loads them.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the catalogs gt writes, as the app loads them.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

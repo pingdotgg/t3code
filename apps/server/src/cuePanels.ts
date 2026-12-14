@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - fs.watch is used for live panel hot-reload.
+// oxlint-disable effecttsgo/node-builtin-import -- fs.watch is used for live panel hot-reload.
 import * as NodeFS from "node:fs";
 
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";

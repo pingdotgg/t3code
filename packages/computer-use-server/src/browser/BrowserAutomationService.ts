@@ -1,7 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalDate:off
-// @effect-diagnostics globalFetch:off
-// @effect-diagnostics globalTimers:off
+// oxlint-disable effecttsgo/node-builtin-import -- Node boundary code with no Effect platform service for it
+// oxlint-disable effecttsgo/global-date -- wall-clock reads outside an Effect Clock
+// oxlint-disable effecttsgo/global-fetch -- plain fetch outside an Effect HttpClient
+// oxlint-disable effecttsgo/global-timers -- timers outside an Effect runtime
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import * as NodeFSP from "node:fs/promises";

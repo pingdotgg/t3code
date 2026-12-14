@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Windows may end the process as soon as a session-end listener returns, so the write is synchronous
+// oxlint-disable effecttsgo/node-builtin-import -- Windows may end the process as soon as a session-end listener returns, so the write is synchronous
 import * as NodeFS from "node:fs";
 
 import {

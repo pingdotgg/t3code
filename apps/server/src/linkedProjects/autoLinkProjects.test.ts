@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Node boundary code with no Effect platform service for it
 import * as NodePath from "node:path";
 
 import { type OrchestrationV2TurnItem, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts";

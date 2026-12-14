@@ -3,7 +3,7 @@
  * whitelisted class, a file name and a stack hash before they leave the
  * process that saw them; no message or stack text is ever recorded.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off - A process that is dying runs no more fibers; the crash is written synchronously.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A process that is dying runs no more fibers; the crash is written synchronously.
 import * as NodeFS from "node:fs";
 
 import {

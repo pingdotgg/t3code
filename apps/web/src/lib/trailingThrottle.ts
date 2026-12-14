@@ -1,5 +1,3 @@
-// @effect-diagnostics globalTimers:off - a DOM-side throttle for layout reads, outside an Effect runtime.
-
 /**
  * Runs `fn` at most once per `intervalMs`: the first call runs now, later ones within the
  * interval collapse into one trailing run, so the last state is always read.

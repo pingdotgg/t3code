@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- macOS Keychain lookup for remy-token runs via /usr/bin/security.
-// @effect-diagnostics globalFetch:off -- Parley bridge calls the external Worker URL directly without requiring HttpClient in the tasks layer.
+// oxlint-disable effecttsgo/node-builtin-import -- macOS Keychain lookup for remy-token runs via /usr/bin/security.
+// oxlint-disable effecttsgo/global-fetch -- Parley bridge calls the external Worker URL directly without requiring HttpClient in the tasks layer.
 import * as NodeChildProcess from "node:child_process";
 import { TaskError } from "@t3tools/tasks-contracts/v1";
 import * as Effect from "effect/Effect";

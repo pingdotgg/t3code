@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalFetch:off globalDate:off -- Standalone zero-dep operator CLI script.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-fetch, effecttsgo/global-date -- Standalone zero-dep operator CLI script.
 /** Prints Cue install pings alongside GitHub Releases download counts and 14-day traffic. */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

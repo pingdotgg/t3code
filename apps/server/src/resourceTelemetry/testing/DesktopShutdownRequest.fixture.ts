@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Writes the marker synchronously from a finalizer.
+// oxlint-disable effecttsgo/node-builtin-import -- Writes the marker synchronously from a finalizer.
 // A stand-in desktop backend: the server's desktop telemetry receiver under runMain, with the
 // desktop's descriptor layout (bootstrap on fd 3, telemetry on fd 4). It prints "stopped" from
 // its shutdown finalizer, and writes `T3_TEST_SHUTDOWN_MARKER` when set. The desktop's quit

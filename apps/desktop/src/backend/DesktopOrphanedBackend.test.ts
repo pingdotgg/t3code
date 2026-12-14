@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Spawns one throwaway child and writes its runtime record.
+// oxlint-disable effecttsgo/node-builtin-import -- Spawns one throwaway child and writes its runtime record.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

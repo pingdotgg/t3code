@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests run the file check against real and temporary trees.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests run the file check against real and temporary trees.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

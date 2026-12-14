@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Test harness loads the SQL migration and exercises it against node:sqlite.
+// oxlint-disable effecttsgo/node-builtin-import -- Test harness loads the SQL migration and exercises it against node:sqlite.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";

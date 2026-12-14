@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Checks for a real zsh to run the startup file with.
+// oxlint-disable effecttsgo/node-builtin-import -- Checks for a real zsh to run the startup file with.
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";

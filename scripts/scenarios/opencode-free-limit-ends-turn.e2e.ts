@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - a plain Node server streams the fake OpenCode SSE feed.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- a plain Node server streams the fake OpenCode SSE feed.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";

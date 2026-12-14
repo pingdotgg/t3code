@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Standalone Cloudflare Worker with zero runtime dependencies.
+// oxlint-disable effecttsgo/global-date -- Standalone Cloudflare Worker with zero runtime dependencies.
 const MAX_BODY_BYTES = 1_024;
 const DAY_MS = 24 * 60 * 60 * 1_000;
 

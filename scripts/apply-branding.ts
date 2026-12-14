@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A plain file pass over the working tree that reports what it changed.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A plain file pass over the working tree that reports what it changed.
 /**
  * Rewrites user-visible T3 copy to Cue. Idempotent: run it after a
  * merge from upstream, then `node scripts/check-branding.ts`.

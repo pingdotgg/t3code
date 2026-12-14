@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - one existence check per imported Pi session file
+// oxlint-disable effecttsgo/node-builtin-import -- one existence check per imported Pi session file
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

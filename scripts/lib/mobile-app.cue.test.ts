@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds throwaway checkout roots on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- builds throwaway checkout roots on disk.
 import { describe, expect, it } from "vite-plus/test";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Node boundary code with no Effect platform service for it
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 

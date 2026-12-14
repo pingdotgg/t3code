@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads one JSON file and signals one PID the server itself recorded.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads one JSON file and signals one PID the server itself recorded.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

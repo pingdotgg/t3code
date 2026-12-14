@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the scenario stages a fake opencode binary it can kill.
+// oxlint-disable effecttsgo/node-builtin-import -- the scenario stages a fake opencode binary it can kill.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

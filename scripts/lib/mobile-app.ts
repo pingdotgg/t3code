@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Vite loads this before dependency installation and service initialization.
+// oxlint-disable effecttsgo/node-builtin-import -- Vite loads this before dependency installation and service initialization.
 // apps/mobile is upstream's app and outside our pnpm workspace (pnpm-workspace.yaml), so
 // `vp i` leaves it without node_modules, and its vite.config.ts cannot load without them.
 import * as NodeFS from "node:fs";

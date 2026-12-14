@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalDate:off
-// @effect-diagnostics globalTimers:off
+// oxlint-disable effecttsgo/node-builtin-import -- Node boundary code with no Effect platform service for it
+// oxlint-disable effecttsgo/global-date -- wall-clock reads outside an Effect Clock
+// oxlint-disable effecttsgo/global-timers -- timers outside an Effect runtime
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
@@ -127,7 +127,7 @@ interface ChromeTab {
 }
 
 /** A failure reported to agents with the same tags desktop hosts use. */
-// @effect-diagnostics-next-line extendsNativeError:off - thrown in Playwright promise code; the tryPromise catch unwraps it.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- thrown in Playwright promise code; the tryPromise catch unwraps it.
 export class ChromePreviewHostError extends Error {
   readonly remote: PreviewAutomationRemoteError;
 

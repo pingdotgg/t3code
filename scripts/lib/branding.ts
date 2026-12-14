@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Branding scripts are plain file passes run before and after upstream merges.
+// oxlint-disable effecttsgo/node-builtin-import -- Branding scripts are plain file passes run before and after upstream merges.
 import * as NodeChildProcess from "node:child_process";
 
 /**
