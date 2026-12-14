@@ -24,7 +24,7 @@ class MachineLockError extends Schema.TaggedError<MachineLockError>()("MachineLo
   cause: Schema.Defect(),
 }) {}
 
-const lockDirectory = () => NodePath.join(NodeOS.tmpdir(), "t3code-provider-updates");
+export const lockDirectory = () => NodePath.join(NodeOS.tmpdir(), "t3code-provider-updates");
 
 const machineLockFile = (lockKey: string) =>
   NodePath.join(

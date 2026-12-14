@@ -1,7 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The installing marker coordinates Node server processes.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { ProviderInstanceId } from "@t3tools/contracts";
 import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
@@ -13,6 +12,8 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+
+import { lockDirectory } from "./providerMaintenanceCommandCoordinator.ts";
 
 // Executions share `room` and an update drains it. A Semaphore lets a smaller request overtake a
 // waiting larger one, so an update first holds `turnstile` and new executions queue behind it.
@@ -167,17 +168,19 @@ export const make = (marker: InstallingMarker) => {
   ) {
     // A stable order keeps two updates that share instances from deadlocking.
     const instanceGates = yield* Effect.forEach(Array.from(new Set(instanceIds)).sort(), gateFor);
+    // Marked only once this server's own work has drained, so other servers wait for the install
+    // alone.
+    const marked = installation
+      ? Effect.scoped(Effect.andThen(marker.hold(installation), effect))
+      : effect;
     const drained = instanceGates.reduceRight(
       (inner, gate) => gate.room.withPermits(ROOM_PERMITS)(inner),
-      effect,
+      marked,
     );
-    const gated = instanceGates.reduceRight(
+    return yield* instanceGates.reduceRight(
       (inner, gate) => gate.turnstile.withPermits(1)(inner),
       drained,
     );
-    return yield* installation
-      ? Effect.scoped(Effect.andThen(marker.hold(installation), gated))
-      : gated;
   });
 
   const setInstallationResolver = (
@@ -194,5 +197,5 @@ export const make = (marker: InstallingMarker) => {
 };
 
 export const layer = Layer.sync(ProviderInstallationGate, () =>
-  make(fileInstallingMarker(NodePath.join(NodeOS.tmpdir(), "t3code-provider-updates"))),
+  make(fileInstallingMarker(lockDirectory())),
 );
