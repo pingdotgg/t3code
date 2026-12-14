@@ -226,9 +226,18 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
 
   const markRegistrationsChecked = Effect.fn("RelayEnvironmentDiscovery.markRegistrationsChecked")(
     function* (generation: number) {
-      if ((yield* Ref.get(accountGeneration)) === generation) {
-        yield* Ref.set(lastRegistrationCheckAtMs, Option.some(yield* Clock.currentTimeMillis));
+      if ((yield* Ref.get(accountGeneration)) !== generation) {
+        return;
       }
+      const current = yield* SubscriptionRef.get(state);
+      const hasFailedStatus = Array.from(current.environments.values()).some(
+        (entry) => entry.availability === "error",
+      );
+      if (hasFailedStatus || Option.isSome(current.error)) {
+        yield* Ref.set(lastRegistrationCheckAtMs, Option.none());
+        return;
+      }
+      yield* Ref.set(lastRegistrationCheckAtMs, Option.some(yield* Clock.currentTimeMillis));
     },
   );
 
@@ -263,6 +272,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
           if ((yield* Ref.get(accountGeneration)) !== generation) {
             return;
           }
+          yield* Ref.set(lastRegistrationCheckAtMs, Option.none());
           yield* SubscriptionRef.update(state, (current) => ({
             ...current,
             refreshing: false,
@@ -330,6 +340,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
           if ((yield* Ref.get(accountGeneration)) !== generation) {
             return;
           }
+          yield* Ref.set(lastRegistrationCheckAtMs, Option.none());
           yield* SubscriptionRef.update(state, (current) => ({
             ...current,
             refreshing: false,
@@ -400,9 +411,13 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   // Drain any application-active request queued while this focus sweep held the lock.
   const requestFocusedRegistrationCheck = foregroundCheckLock.withPermitsIfAvailable(1)(
     Effect.gen(function* () {
+      const current = yield* SubscriptionRef.get(state);
       const last = yield* Ref.get(lastRegistrationCheckAtMs);
       const now = yield* Clock.currentTimeMillis;
-      if (Option.isNone(last) || now - last.value >= FOCUS_RECHECK_COOLDOWN_MS) {
+      const needsRetry = !current.listed || Option.isSome(current.error);
+      const cooldownElapsed =
+        Option.isNone(last) || now < last.value || now - last.value >= FOCUS_RECHECK_COOLDOWN_MS;
+      if (needsRetry || cooldownElapsed) {
         yield* checkRegistrations();
       }
       while (yield* Ref.getAndSet(registrationCheckRequested, false)) {
