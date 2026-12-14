@@ -768,7 +768,7 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.type(HtmlLocator.label("Search threads"), "#42");
-      yield* play.expect(HtmlLocator.role("img", { name: /^#42, / })).toHaveText("#42+1");
+      yield* play.expect(HtmlLocator.role("img", { name: /#42\b/ })).toHaveText("#42+1");
     }).pipe(
       Effect.provide(
         LayersFixtures.makeTestWith(

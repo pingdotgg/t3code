@@ -12590,6 +12590,7 @@
   "a71dbfe78544267d": ["Ta bort ", ["title"]],
   "d87195520fdeccd9": "Ta bort tråden ”den här tråden”?",
   "d926353d5202f4a0": ["Arkiverad ", ["archived"], " · Skapad ", ["created"]],
+  "a1cf50ddc345b7f3": "Sök arkiverade trådar",
   "3ef2f40a87c9dfca": "Arkiverade trådar",
   "e15dec65e9af7991": "Inga arkiverade trådar",
   "de02a440be900529": "Trådar du arkiverar finns kvar här och kan återställas när som helst.",
@@ -12599,6 +12600,8 @@
   "ce399c8daf2eb57c": "Rensad från Klara.",
   "b248f0d328e78d43": "Läser in arkiverade trådar",
   "d0091af66f464127": "Kontrollerar anslutna miljöer.",
+  "17465962a6b31078": "Inga matchande arkiverade trådar",
+  "bf48d23c0e9359d6": "Prova en annan titel, ett annat projekt eller en annan miljö.",
   "351355c7f6227ad5": "Anpassad",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Ljust",
@@ -13115,7 +13118,7 @@
   "d5955ff43dc976f4": "Fristående trådfönster",
   "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster",
   "2f50aa20dc2b1bf0": "Trådgrupper",
-  "cb6e8342b756a092": "beta grupp relaterade trådar sidofält datorer",
+  "5e44213d3518a6cd": "beta grupp relaterade trådar sidofält datorer lägg till i grupp flytta till grupp organisera efter ämne projekt förgreningar subagenter",
   "87826b0c9c56666e": "dölj verktygsanrop kommandon redigeringar sökningar arbetslogg aktivitet tyst chatt zen bara slutliga svar",
   "c5fe746ec731243f": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren tal meddela läs upp meddelanden aktivitet steg",
   "6a6e92b79568d715": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren fönstertitel fliktitel alt tab aktivitetsfält trådstatus ordning arbetar godkännande",
@@ -14300,7 +14303,7 @@
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
   "56b3ec0ed2a93d48": "Visa trådar i mappar på två rader: titeln, sedan gren, pull request och agent.",
-  "450a2adc716f74ab": "Håll den här datorns relaterade trådar samlade i sidofältet, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. När det är av behåller trådarna sina grupper, men inget visar dem.",
+  "163de303cac06994": "Välj ”Lägg till i grupp…” eller ”Flytta till grupp…” i sidofältet (under ”Organisera” om det visas). Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "3c308ae0ad70a2b1": "Högerklicka på en tråd för att öppna den i ett eget fönster.",
   "53d1365efb943e75": "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Logga in på T3 Connect för att använda gästlänkar.",
   "8bb8d1bc38d22560": [
@@ -15850,7 +15853,6 @@
   "dabce79473702a2b": "Väck grupp",
   "7a5fe3b80532692e": "Pausa grupp",
   "53f81ff92ff07943": "Tråd-ID",
-  "5d17cc8341b19ee1": "Trådlänk",
   "e33e526a47f7ef55": "Gren",
   "c5fc2d75a8e09dbd": "Sökväg",
   "f9849d33b5718e2e": "Lossa",
@@ -15870,7 +15872,7 @@
   "4e4aef4304d3d46b": "Återgå till huvudfönstret",
   "fdce7a834dd0dc4e": "Öppna i eget fönster",
   "4412f47232ce48f8": "Lämna över",
-  "6a8b89b94e69fc3b": "Kopiera",
+  "dbffeb94bb6f66bb": "Kopiera annat",
   "232e5d23fb153493": "Arkivera",
   "3929694003d683ca": "Ta bort…",
   "b0ee53f27b5d15c8": ["Ny tråd på ", ["branch"]],
@@ -15888,6 +15890,7 @@
   "d5c00487eb087c4c": ["Generera om titlar (", ["count"], ")"],
   "0dd9c50df357f591": ["Markera som oläst (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Ta bort (", ["count"], ")"],
+  "6a8b89b94e69fc3b": "Kopiera",
   "67f48ea219837606": [
     [
       "term",
@@ -18496,8 +18499,5 @@
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
   "0114626b2f60c7b9": ["Komprimeras automatiskt vid cirka ", ["tokens"], " token."],
   "65ffeb57c792abf4": "Härkomst och sidochattar",
-  "7c2184e604649f63": "Stoppa den aktuella omgången för att byta worktree.",
-  "5e44213d3518a6cd": "beta grupp relaterade trådar sidofält datorer lägg till i grupp flytta till grupp organisera efter ämne projekt förgreningar subagenter",
-  "163de303cac06994": "Välj ”Lägg till i grupp…” eller ”Flytta till grupp…” i sidofältet (under ”Organisera” om det visas). Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
-  "dbffeb94bb6f66bb": "Kopiera annat"
+  "7c2184e604649f63": "Stoppa den aktuella omgången för att byta worktree."
 }

@@ -12744,6 +12744,7 @@
   "a71dbfe78544267d": [["title"], " löschen"],
   "d87195520fdeccd9": "Thread „dieser Thread“ löschen?",
   "d926353d5202f4a0": ["Archiviert ", ["archived"], " · Erstellt ", ["created"]],
+  "a1cf50ddc345b7f3": "Archivierte Threads durchsuchen",
   "3ef2f40a87c9dfca": "Archivierte Threads",
   "e15dec65e9af7991": "Keine archivierten Threads",
   "de02a440be900529": "Threads, die du archivierst, bleiben hier und können jederzeit wiederhergestellt werden.",
@@ -12753,6 +12754,8 @@
   "ce399c8daf2eb57c": "Aus „Erledigt“ entfernt.",
   "b248f0d328e78d43": "Archivierte Threads werden geladen",
   "d0091af66f464127": "Verbundene Umgebungen werden geprüft.",
+  "17465962a6b31078": "Keine passenden archivierten Threads",
+  "bf48d23c0e9359d6": "Versuch einen anderen Titel, ein anderes Projekt oder eine andere Umgebung.",
   "351355c7f6227ad5": "Benutzerdefiniert",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Hell",
@@ -13276,7 +13279,7 @@
   "d5955ff43dc976f4": "Thread-Pop-out-Fenster",
   "0419a86dcbff1088": "beta popout ablösen schwebend eigenständig thread fenster",
   "2f50aa20dc2b1bf0": "Thread-Gruppen",
-  "cb6e8342b756a092": "beta gruppe zusammengehörige threads seitenleiste rechner",
+  "5e44213d3518a6cd": "beta gruppe zusammengehörige threads seitenleiste rechner zur Gruppe hinzufügen in Gruppe verschieben organisieren nach Thema Projekte Forks Subagenten",
   "87826b0c9c56666e": "tool-aufrufe ausblenden befehle bearbeitungen suchen arbeitsprotokoll aktivität ruhiger chat zen nur endgültige antworten",
   "c5fe746ec731243f": "barrierefreiheit a11y screenreader nvda jaws voiceover orca sprachausgabe ansagen vorlesen nachrichten aktivität schritte",
   "6a6e92b79568d715": "barrierefreiheit a11y screenreader nvda jaws voiceover orca sprachausgabe fenstertitel tab-titel alt tab taskleiste thread status reihenfolge arbeitet genehmigung",
@@ -14472,7 +14475,7 @@
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
   "56b3ec0ed2a93d48": "Ordner-Threads zweizeilig anzeigen: den Titel, darunter Branch, Pull Request und Agent.",
-  "450a2adc716f74ab": "Hält zusammengehörige Threads dieses Rechners in der Seitenleiste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Solange es aus ist, behalten seine Threads ihre Gruppen, aber nichts zeigt sie an.",
+  "163de303cac06994": "Wähle in der Seitenleiste „Zur Gruppe hinzufügen…“ oder „In Gruppe verschieben…“ (ggf. unter „Organisieren“). Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "3c308ae0ad70a2b1": "Klicke mit der rechten Maustaste auf einen Thread, um ihn in einem eigenen Fenster zu öffnen.",
   "53d1365efb943e75": "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Melde dich bei T3 Connect an, um Gastlinks zu nutzen.",
   "8bb8d1bc38d22560": [
@@ -16043,7 +16046,6 @@
   "dabce79473702a2b": "Gruppe reaktivieren",
   "7a5fe3b80532692e": "Gruppe zurückstellen",
   "53f81ff92ff07943": "Thread-ID",
-  "5d17cc8341b19ee1": "Thread-Link",
   "e33e526a47f7ef55": "Branch",
   "c5fc2d75a8e09dbd": "Pfad",
   "f9849d33b5718e2e": "Loslösen",
@@ -16063,7 +16065,7 @@
   "4e4aef4304d3d46b": "Zurück zum Hauptfenster",
   "fdce7a834dd0dc4e": "In eigenem Fenster öffnen",
   "4412f47232ce48f8": "Übergeben",
-  "6a8b89b94e69fc3b": "Kopieren",
+  "dbffeb94bb6f66bb": "Anderes kopieren",
   "232e5d23fb153493": "Archivieren",
   "3929694003d683ca": "Löschen…",
   "b0ee53f27b5d15c8": ["Neuer Thread auf ", ["branch"]],
@@ -16081,6 +16083,7 @@
   "d5c00487eb087c4c": ["Titel neu erzeugen (", ["count"], ")"],
   "0dd9c50df357f591": ["Als ungelesen markieren (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Löschen (", ["count"], ")"],
+  "6a8b89b94e69fc3b": "Kopieren",
   "67f48ea219837606": [
     [
       "term",
@@ -18739,8 +18742,5 @@
   "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
   "0114626b2f60c7b9": ["Wird bei etwa ", ["tokens"], " Tokens automatisch komprimiert."],
   "65ffeb57c792abf4": "Herkunft und Nebenchats",
-  "7c2184e604649f63": "Stoppe die aktuelle Runde, um den Worktree zu wechseln.",
-  "5e44213d3518a6cd": "beta gruppe zusammengehörige threads seitenleiste rechner zur Gruppe hinzufügen in Gruppe verschieben organisieren nach Thema Projekte Forks Subagenten",
-  "163de303cac06994": "Wähle in der Seitenleiste „Zur Gruppe hinzufügen…“ oder „In Gruppe verschieben…“ (ggf. unter „Organisieren“). Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
-  "dbffeb94bb6f66bb": "Anderes kopieren"
+  "7c2184e604649f63": "Stoppe die aktuelle Runde, um den Worktree zu wechseln."
 }

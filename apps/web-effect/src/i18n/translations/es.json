@@ -12704,6 +12704,7 @@
   "a71dbfe78544267d": ["Eliminar ", ["title"]],
   "d87195520fdeccd9": "¿Eliminar el hilo \"este hilo\"?",
   "d926353d5202f4a0": ["Archivado ", ["archived"], " · Creado ", ["created"]],
+  "a1cf50ddc345b7f3": "Buscar hilos archivados",
   "3ef2f40a87c9dfca": "Hilos archivados",
   "e15dec65e9af7991": "No hay hilos archivados",
   "de02a440be900529": "Los hilos que archivas siguen aquí y se pueden restaurar en cualquier momento.",
@@ -12713,6 +12714,8 @@
   "ce399c8daf2eb57c": "Quitado de Resueltos.",
   "b248f0d328e78d43": "Cargando hilos archivados",
   "d0091af66f464127": "Comprobando los entornos conectados.",
+  "17465962a6b31078": "No hay hilos archivados que coincidan",
+  "bf48d23c0e9359d6": "Prueba otro título, proyecto o entorno.",
   "351355c7f6227ad5": "Personalizado",
   "80015361e96c9fa9": "Sistema",
   "a5e20701f9d2dcdd": "Claro",
@@ -13225,7 +13228,7 @@
   "d5955ff43dc976f4": "Ventanas emergentes de hilos",
   "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana",
   "2f50aa20dc2b1bf0": "Grupos de hilos",
-  "cb6e8342b756a092": "beta grupo hilos relacionados barra lateral máquinas",
+  "5e44213d3518a6cd": "beta grupo hilos relacionados barra lateral máquinas añadir a un grupo mover a un grupo organizar por tema proyectos bifurcaciones subagentes",
   "87826b0c9c56666e": "ocultar llamadas a herramientas comandos ediciones búsquedas registro de trabajo actividad chat silencioso zen solo respuestas finales",
   "c5fe746ec731243f": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador voz anunciar leer en voz alta mensajes actividad pasos",
   "6a6e92b79568d715": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador título de ventana título de pestaña alt tab barra de tareas estado del hilo orden en curso aprobación",
@@ -14423,7 +14426,7 @@
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y Pospuestos y Resueltos quedan debajo de las carpetas.",
   "56b3ec0ed2a93d48": "Muestra los hilos de las carpetas en dos líneas: el título y, debajo, la rama, la pull request y el agente.",
-  "450a2adc716f74ab": "Mantén juntos en la barra lateral los hilos relacionados de esta máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Mientras está desactivado, sus hilos conservan sus grupos, pero nada los muestra.",
+  "163de303cac06994": "En la barra lateral, elige «Añadir a un grupo…» o «Mover a un grupo…» (en «Organizar» si aparece). Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "3c308ae0ad70a2b1": "Haz clic derecho en un hilo para abrirlo en su propia ventana.",
   "53d1365efb943e75": "Comparte un hilo con un invitado que lo ve en directo en un navegador y envía mensajes que tú apruebas. Inicia sesión en T3 Connect para usar enlaces de invitado.",
   "8bb8d1bc38d22560": [
@@ -15978,7 +15981,6 @@
   "dabce79473702a2b": "Reactivar grupo",
   "7a5fe3b80532692e": "Posponer grupo",
   "53f81ff92ff07943": "ID del hilo",
-  "5d17cc8341b19ee1": "Enlace del hilo",
   "e33e526a47f7ef55": "Rama",
   "c5fc2d75a8e09dbd": "Ruta",
   "f9849d33b5718e2e": "Desfijar",
@@ -15998,7 +16000,7 @@
   "4e4aef4304d3d46b": "Volver a la ventana principal",
   "fdce7a834dd0dc4e": "Abrir en ventana independiente",
   "4412f47232ce48f8": "Transferir",
-  "6a8b89b94e69fc3b": "Copiar",
+  "dbffeb94bb6f66bb": "Copiar otros",
   "232e5d23fb153493": "Archivar",
   "3929694003d683ca": "Eliminar…",
   "b0ee53f27b5d15c8": ["Nuevo hilo en ", ["branch"]],
@@ -16016,6 +16018,7 @@
   "d5c00487eb087c4c": ["Regenerar títulos (", ["count"], ")"],
   "0dd9c50df357f591": ["Marcar como no leídos (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Eliminar (", ["count"], ")"],
+  "6a8b89b94e69fc3b": "Copiar",
   "67f48ea219837606": [
     [
       "term",
@@ -18652,8 +18655,5 @@
   "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
   "0114626b2f60c7b9": ["Se compacta automáticamente hacia los ", ["tokens"], " tokens."],
   "65ffeb57c792abf4": "Linaje y chats laterales",
-  "7c2184e604649f63": "Detén el turno actual para cambiar de worktree.",
-  "5e44213d3518a6cd": "beta grupo hilos relacionados barra lateral máquinas añadir a un grupo mover a un grupo organizar por tema proyectos bifurcaciones subagentes",
-  "163de303cac06994": "En la barra lateral, elige «Añadir a un grupo…» o «Mover a un grupo…» (en «Organizar» si aparece). Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
-  "dbffeb94bb6f66bb": "Copiar otros"
+  "7c2184e604649f63": "Detén el turno actual para cambiar de worktree."
 }

@@ -13763,6 +13763,7 @@
   "a71dbfe78544267d": ["Usuń ", ["title"]],
   "d87195520fdeccd9": "Usunąć wątek \\\"ten wątek\\\"?",
   "d926353d5202f4a0": ["Zarchiwizowano ", ["archived"], " · Utworzono ", ["created"]],
+  "a1cf50ddc345b7f3": "Przeszukaj zarchiwizowane wątki",
   "3ef2f40a87c9dfca": "Zarchiwizowane wątki",
   "e15dec65e9af7991": "Brak zarchiwizowanych wątków",
   "de02a440be900529": "Zarchiwizowane wątki pozostają tutaj i można je przywrócić w dowolnym momencie.",
@@ -13772,6 +13773,8 @@
   "ce399c8daf2eb57c": "Usunięte z Dokończonych.",
   "b248f0d328e78d43": "Wczytywanie zarchiwizowanych wątków",
   "d0091af66f464127": "Sprawdzanie połączonych środowisk.",
+  "17465962a6b31078": "Brak pasujących zarchiwizowanych wątków",
+  "bf48d23c0e9359d6": "Spróbuj innego tytułu, projektu albo środowiska.",
   "351355c7f6227ad5": "Niestandardowy",
   "80015361e96c9fa9": "Systemowy",
   "a5e20701f9d2dcdd": "Jasny",
@@ -14292,7 +14295,7 @@
   "d5955ff43dc976f4": "Osobne okna wątków",
   "0419a86dcbff1088": "beta popout odłącz pływające osobne wątek okno",
   "2f50aa20dc2b1bf0": "Grupy wątków",
-  "cb6e8342b756a092": "beta grupa powiązane wątki panel boczny komputery",
+  "5e44213d3518a6cd": "beta grupa powiązane wątki panel boczny komputery dodaj do grupy przenieś do grupy organizuj uporządkuj według tematu projekty forki subagenci",
   "87826b0c9c56666e": "ukryj wywołania narzędzi komendy edycje wyszukiwania dziennik pracy aktywność cichy czat zen tylko ostateczne odpowiedzi",
   "c5fe746ec731243f": "dostępność a11y czytnik ekranu nvda jaws voiceover orca narrator mowa ogłaszaj czytaj na głos wiadomości aktywność kroki",
   "6a6e92b79568d715": "dostępność a11y czytnik ekranu nvda jaws voiceover orca narrator tytuł okna tytuł karty alt tab pasek zadań status wątku kolejność praca zatwierdzenie",
@@ -15545,7 +15548,7 @@
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
   "56b3ec0ed2a93d48": "Pokazuj wątki folderów w dwóch wierszach: tytuł, a pod nim gałąź, pull request i agent.",
-  "450a2adc716f74ab": "Trzymaj powiązane wątki tego komputera razem na pasku bocznym, z wątkami z innych projektów i komputerów. Jego agenci mogą odczytywać i zmieniać grupy. Włącz to dla każdego komputera. Gdy jest wyłączone, jego wątki zachowują grupy, ale nic ich nie pokazuje.",
+  "163de303cac06994": "Na pasku bocznym wybierz „Dodaj do grupy…” lub „Przenieś do grupy…” (w „Uporządkuj”, jeśli jest widoczne). Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
   "3c308ae0ad70a2b1": "Kliknij wątek prawym przyciskiem myszy, aby otworzyć go w osobnym oknie.",
   "53d1365efb943e75": "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Zaloguj się do T3 Connect, aby korzystać z linków gości.",
   "8bb8d1bc38d22560": [
@@ -17180,7 +17183,6 @@
   "dabce79473702a2b": "Wybudź grupę",
   "7a5fe3b80532692e": "Odłóż grupę",
   "53f81ff92ff07943": "Identyfikator wątku",
-  "5d17cc8341b19ee1": "Link do wątku",
   "e33e526a47f7ef55": "Gałąź",
   "c5fc2d75a8e09dbd": "Ścieżka",
   "f9849d33b5718e2e": "Odepnij",
@@ -17200,7 +17202,7 @@
   "4e4aef4304d3d46b": "Wróć do głównego okna",
   "fdce7a834dd0dc4e": "Otwórz w osobnym oknie",
   "4412f47232ce48f8": "Przekaż",
-  "6a8b89b94e69fc3b": "Kopiuj",
+  "dbffeb94bb6f66bb": "Kopiuj inne",
   "232e5d23fb153493": "Archiwizuj",
   "3929694003d683ca": "Usuń…",
   "b0ee53f27b5d15c8": ["Nowy wątek na ", ["branch"]],
@@ -17218,6 +17220,7 @@
   "d5c00487eb087c4c": ["Wygeneruj ponownie tytuły (", ["count"], ")"],
   "0dd9c50df357f591": ["Oznacz jako nieprzeczytane (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Usuń (", ["count"], ")"],
+  "6a8b89b94e69fc3b": "Kopiuj",
   "67f48ea219837606": [
     [
       "term",
@@ -20084,8 +20087,5 @@
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
   "0114626b2f60c7b9": ["Kompaktuje automatycznie przy około ", ["tokens"], " tokenów."],
   "65ffeb57c792abf4": "Pochodzenie i czaty poboczne",
-  "7c2184e604649f63": "Zatrzymaj bieżącą turę, aby przełączyć worktree.",
-  "5e44213d3518a6cd": "beta grupa powiązane wątki panel boczny komputery dodaj do grupy przenieś do grupy organizuj uporządkuj według tematu projekty forki subagenci",
-  "163de303cac06994": "Na pasku bocznym wybierz „Dodaj do grupy…” lub „Przenieś do grupy…” (w „Uporządkuj”, jeśli jest widoczne). Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
-  "dbffeb94bb6f66bb": "Kopiuj inne"
+  "7c2184e604649f63": "Zatrzymaj bieżącą turę, aby przełączyć worktree."
 }

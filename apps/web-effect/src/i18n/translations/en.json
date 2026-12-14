@@ -12326,6 +12326,7 @@
   "a71dbfe78544267d": ["Delete ", ["title"]],
   "d87195520fdeccd9": "Delete thread \"this thread\"?",
   "d926353d5202f4a0": ["Archived ", ["archived"], " · Created ", ["created"]],
+  "a1cf50ddc345b7f3": "Search archived threads",
   "3ef2f40a87c9dfca": "Archived threads",
   "e15dec65e9af7991": "No archived threads",
   "de02a440be900529": "Threads you archive stay here and can be restored at any time.",
@@ -12335,6 +12336,8 @@
   "ce399c8daf2eb57c": "Cleared from Settled.",
   "b248f0d328e78d43": "Loading archived threads",
   "d0091af66f464127": "Checking connected environments.",
+  "17465962a6b31078": "No matching archived threads",
+  "bf48d23c0e9359d6": "Try another title, project, or environment.",
   "351355c7f6227ad5": "Custom",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Light",
@@ -12847,7 +12850,7 @@
   "d5955ff43dc976f4": "Thread pop-out windows",
   "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
   "2f50aa20dc2b1bf0": "Thread groups",
-  "cb6e8342b756a092": "beta group related threads sidebar machines",
+  "5e44213d3518a6cd": "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
   "87826b0c9c56666e": "hide tool calls commands edits searches work log activity quiet chat zen final answers only",
   "c5fe746ec731243f": "accessibility a11y screen reader nvda jaws voiceover orca narrator speech announce read aloud messages activity steps",
   "6a6e92b79568d715": "accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval",
@@ -14030,7 +14033,7 @@
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
   "56b3ec0ed2a93d48": "Show folder threads on two lines: the title, then the branch, pull request, and agent.",
-  "450a2adc716f74ab": "Keep this machine's related threads together in the sidebar, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. While off, its threads keep their groups but nothing shows them.",
+  "163de303cac06994": "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
   "3c308ae0ad70a2b1": "Right-click a thread to open it in its own window.",
   "53d1365efb943e75": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.",
   "8bb8d1bc38d22560": [
@@ -15500,7 +15503,6 @@
   "dabce79473702a2b": "Wake group",
   "7a5fe3b80532692e": "Snooze group",
   "53f81ff92ff07943": "Thread ID",
-  "5d17cc8341b19ee1": "Thread link",
   "e33e526a47f7ef55": "Branch",
   "c5fc2d75a8e09dbd": "Path",
   "f9849d33b5718e2e": "Unpin",
@@ -15520,7 +15522,7 @@
   "4e4aef4304d3d46b": "Return to main window",
   "fdce7a834dd0dc4e": "Pop out into window",
   "4412f47232ce48f8": "Hand off",
-  "6a8b89b94e69fc3b": "Copy",
+  "dbffeb94bb6f66bb": "Copy other",
   "232e5d23fb153493": "Archive",
   "3929694003d683ca": "Delete…",
   "b0ee53f27b5d15c8": ["New thread on ", ["branch"]],
@@ -15538,6 +15540,7 @@
   "d5c00487eb087c4c": ["Regenerate titles (", ["count"], ")"],
   "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
+  "6a8b89b94e69fc3b": "Copy",
   "67f48ea219837606": [
     [
       "term",
@@ -18112,8 +18115,5 @@
   "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
   "0114626b2f60c7b9": ["Compacts automatically at about ", ["tokens"], " tokens."],
   "65ffeb57c792abf4": "Lineage and side chats",
-  "7c2184e604649f63": "Stop the current turn to switch worktrees.",
-  "5e44213d3518a6cd": "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
-  "163de303cac06994": "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
-  "dbffeb94bb6f66bb": "Copy other"
+  "7c2184e604649f63": "Stop the current turn to switch worktrees."
 }

@@ -12750,6 +12750,7 @@
   "a71dbfe78544267d": ["Supprimer ", ["title"]],
   "d87195520fdeccd9": "Supprimer le fil « ce fil » ?",
   "d926353d5202f4a0": ["Archivé ", ["archived"], " · Créé ", ["created"]],
+  "a1cf50ddc345b7f3": "Rechercher dans les fils archivés",
   "3ef2f40a87c9dfca": "Fils archivés",
   "e15dec65e9af7991": "Aucun fil archivé",
   "de02a440be900529": "Les fils que vous archivez restent ici et peuvent être restaurés à tout moment.",
@@ -12759,6 +12760,8 @@
   "ce399c8daf2eb57c": "Retiré de Clos.",
   "b248f0d328e78d43": "Chargement des fils archivés",
   "d0091af66f464127": "Vérification des environnements connectés.",
+  "17465962a6b31078": "Aucun fil archivé correspondant",
+  "bf48d23c0e9359d6": "Essayez un autre titre, projet ou environnement.",
   "351355c7f6227ad5": "Personnalisé",
   "80015361e96c9fa9": "Système",
   "a5e20701f9d2dcdd": "Clair",
@@ -13275,7 +13278,7 @@
   "d5955ff43dc976f4": "Fenêtres de fil détachées",
   "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre",
   "2f50aa20dc2b1bf0": "Groupes de fils",
-  "cb6e8342b756a092": "bêta groupe fils liés barre latérale machines",
+  "5e44213d3518a6cd": "bêta groupe fils liés barre latérale machines ajouter à un groupe déplacer vers un groupe organiser par sujet projets forks sous-agents",
   "87826b0c9c56666e": "masquer appels d’outils commandes modifications recherches journal de travail activité discussion silencieuse zen réponses finales uniquement",
   "c5fe746ec731243f": "accessibilité a11y lecteur d’écran nvda jaws voiceover orca narrateur synthèse vocale annoncer lire à voix haute messages activité étapes",
   "6a6e92b79568d715": "accessibilité a11y lecteur d’écran nvda jaws voiceover orca narrateur titre de fenêtre titre d’onglet alt tab barre des tâches statut du fil ordre en cours approbation",
@@ -14481,7 +14484,7 @@
   "9d32746c0e493ffb": "Bêta",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
   "56b3ec0ed2a93d48": "Affiche les fils des dossiers sur deux lignes : le titre, puis la branche, la pull request et l’agent.",
-  "450a2adc716f74ab": "Garde ensemble dans la barre latérale les fils liés de cette machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Tant qu'il est désactivé, ses fils gardent leurs groupes, mais rien ne les affiche.",
+  "163de303cac06994": "Dans la barre latérale, choisissez « Ajouter à un groupe… » ou « Déplacer vers un groupe… » (sous « Organiser » si présent). Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "3c308ae0ad70a2b1": "Faites un clic droit sur un fil pour l’ouvrir dans sa propre fenêtre.",
   "53d1365efb943e75": "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Connectez-vous à T3 Connect pour utiliser les liens invités.",
   "8bb8d1bc38d22560": [
@@ -16055,7 +16058,6 @@
   "dabce79473702a2b": "Réactiver le groupe",
   "7a5fe3b80532692e": "Mettre le groupe en veille",
   "53f81ff92ff07943": "ID du fil",
-  "5d17cc8341b19ee1": "Lien du fil",
   "e33e526a47f7ef55": "Branche",
   "c5fc2d75a8e09dbd": "Chemin",
   "f9849d33b5718e2e": "Désépingler",
@@ -16075,7 +16077,7 @@
   "4e4aef4304d3d46b": "Revenir à la fenêtre principale",
   "fdce7a834dd0dc4e": "Détacher dans une fenêtre",
   "4412f47232ce48f8": "Transférer",
-  "6a8b89b94e69fc3b": "Copier",
+  "dbffeb94bb6f66bb": "Copier autre chose",
   "232e5d23fb153493": "Archiver",
   "3929694003d683ca": "Supprimer…",
   "b0ee53f27b5d15c8": ["Nouveau fil sur ", ["branch"]],
@@ -16093,6 +16095,7 @@
   "d5c00487eb087c4c": ["Régénérer les titres (", ["count"], ")"],
   "0dd9c50df357f591": ["Marquer comme non lu (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Supprimer (", ["count"], ")"],
+  "6a8b89b94e69fc3b": "Copier",
   "67f48ea219837606": [
     [
       "term",
@@ -18737,8 +18740,5 @@
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
   "0114626b2f60c7b9": ["Compactage automatique vers ", ["tokens"], " tokens."],
   "65ffeb57c792abf4": "Lignée et discussions annexes",
-  "7c2184e604649f63": "Arrêtez le tour en cours pour changer de worktree.",
-  "5e44213d3518a6cd": "bêta groupe fils liés barre latérale machines ajouter à un groupe déplacer vers un groupe organiser par sujet projets forks sous-agents",
-  "163de303cac06994": "Dans la barre latérale, choisissez « Ajouter à un groupe… » ou « Déplacer vers un groupe… » (sous « Organiser » si présent). Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
-  "dbffeb94bb6f66bb": "Copier autre chose"
+  "7c2184e604649f63": "Arrêtez le tour en cours pour changer de worktree."
 }
