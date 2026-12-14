@@ -1,3 +1,4 @@
+import { bidiTitle } from "../lib/bidi.ts";
 import {
   type ChatAttachment,
   CheckpointId,
@@ -6188,7 +6189,7 @@ function renderHeader(
                         .ref(TitleButton)
                         .attr("type", "button")
                         .attr("aria-label", m(msg`Thread actions for ${{ title: options.title }}`))
-                        .attr("title", options.title)
+                        .attr("title", bidiTitle(options.title))
                         .class(
                           "group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                         )
@@ -6225,7 +6226,7 @@ function renderHeader(
                                 "aria-label",
                                 m(msg`Thread actions for ${{ title: options.title }}`),
                               )
-                              .attr("title", options.title)
+                              .attr("title", bidiTitle(options.title))
                               .class(
                                 "group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                               )
