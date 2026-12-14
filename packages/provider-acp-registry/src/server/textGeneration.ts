@@ -30,7 +30,9 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
   const fs = yield* FileSystem.FileSystem;
   const run: TextGenerationOperations.Runner = Effect.fn("AcpRegistryTextGeneration.run")(
     function* (request) {
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-text-" });
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-text-" });
+      // An ACP agent watching an 8.3 short path can hit a libuv assertion on Windows.
+      const cwd = yield* fs.realPath(directory);
       const runtime = yield* makeAcpRegistryManagementRuntime({ ...input, cwd });
       // ACP replaces and clears messages by ID, so each message keeps its own text.
       const messages = yield* Ref.make(new Map<string, string>());
