@@ -108,6 +108,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
     }),
   ),
   githubInbox: Schema.optionalKey(Schema.Boolean),
+  githubInboxSync: Schema.optionalKey(Schema.Boolean),
   pullRequests: Schema.optionalKey(Schema.Boolean),
   pullRequestChecks: Schema.optionalKey(Schema.Boolean),
   issues: Schema.optionalKey(Schema.Boolean),

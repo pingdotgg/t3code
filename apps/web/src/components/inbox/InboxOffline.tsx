@@ -1,12 +1,23 @@
-import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
-import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
+import {
+  PullRequestDiffLoader,
+  PullRequestDiffCredentialRejectedError,
+} from "@t3tools/client-runtime/state/pull-requests";
 import {
   createEnvironmentQueryAtomFamily,
   createEnvironmentRpcQueryAtomFamily,
   executeAtomQuery,
+  squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  EnvironmentAuthInvalidError,
+  EnvironmentOperationForbiddenError,
+  EnvironmentScopeRequiredError,
+  IssueOperationError,
+  IssueUnavailableError,
+  PullRequestOperationError,
+  PullRequestUnavailableError,
   IssueTrackerKind,
   pullRequestConversationThreads,
   WS_METHODS,
@@ -15,6 +26,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { T } from "gt-react";
@@ -23,6 +35,16 @@ import { useContext, useEffect, useEffectEvent } from "react";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import type { InboxItem } from "./inbox";
+import {
+  PREVIEW_LIMIT,
+  pages,
+  previewVersion,
+  savedPreview,
+  savePreview,
+  snapshots,
+  type Preview,
+} from "./inboxCache";
+export { useSavedInboxPages } from "./inboxCache";
 
 // The normal PR queries persist to disk. Release full answers as soon as we take an excerpt.
 const issue = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
@@ -47,7 +69,6 @@ export const inboxDiff = createEnvironmentQueryAtomFamily(connectionAtomRuntime,
   }),
 });
 
-const MAX_ITEMS = 3;
 const MAX_COMMENTS = 10;
 const MAX_PATCH = 32_768;
 const MAX_LINES = 400;
@@ -89,72 +110,94 @@ function discussion(comments: readonly Comment[]) {
   }));
 }
 
-interface Preview {
-  body?: string;
-  comments: ReturnType<typeof discussion>;
-  patch?: string;
-  partial: boolean;
+const priority = Atom.make<string | undefined>(undefined).pipe(Atom.setIdleTTL(0));
+
+export function useInboxPriority(id: string | undefined) {
+  const registry = useContext(RegistryContext);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Feed visible selection to the app-wide background queue.
+  useEffect(() => {
+    registry.set(priority, id);
+    return () => registry.set(priority, undefined);
+  }, [id, registry]);
 }
 
-const previews = Atom.make<ReadonlyMap<string, Preview>>(new Map()).pipe(Atom.setIdleTTL(0));
+const permanent = Schema.is(
+  Schema.Union([
+    IssueUnavailableError,
+    PullRequestUnavailableError,
+    PullRequestDiffCredentialRejectedError,
+    EnvironmentAuthInvalidError,
+    EnvironmentScopeRequiredError,
+    EnvironmentOperationForbiddenError,
+  ]),
+);
 
-async function prefetch(
+const isIssueError = Schema.is(IssueOperationError);
+const isPullRequestError = Schema.is(PullRequestOperationError);
+
+function retryable(failure: Parameters<typeof squashAtomCommandFailure>[0]) {
+  const error = squashAtomCommandFailure(failure);
+  if (permanent(error)) return false;
+  if (isIssueError(error)) return !error.reason;
+  if (isPullRequestError(error)) return !error.reason && error.operation !== "routeIdentity";
+  return true;
+}
+
+async function readPreview(
   registry: AtomRegistry.AtomRegistry,
-  items: readonly InboxItem[],
+  item: InboxItem,
   signal: AbortSignal,
 ) {
-  for (const item of items) {
-    if (signal.aborted) return;
-    const key = keyOf(item);
-    const { environmentId, projectId, repository, number, host } = item;
-    const cached = registry.get(previews).get(key);
-    if (!projectId || (cached && (item.type === "issue" || cached.patch !== undefined))) continue;
-    const save = (preview: Preview) => {
-      if (!signal.aborted)
-        registry.update(previews, (current) => new Map(current).set(key, preview));
-    };
-    const options = {
-      refresh: true,
-      reportFailure: false,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
-    };
-    if (item.type === "issue") {
-      const input = {
-        projectId,
-        host,
-        tracker: IssueTrackerKind.make("github"),
-        scope: repository,
-        key: String(number),
-        refresh: true,
-      };
-      const result = await executeAtomQuery(registry, issue({ environmentId, input }), options);
-      if (
-        result._tag !== "Success" ||
-        result.value.viewer?.toLowerCase() !== item.viewer.toLowerCase()
-      )
-        continue;
-      const detail = result.value;
-      save({
-        body: excerpt(detail.body, 4096),
-        comments: discussion(detail.comments),
-        partial:
-          !!detail.commentsUnavailable ||
-          !!detail.commentsCursor ||
-          detail.comments.length > MAX_COMMENTS,
-      });
-      continue;
-    }
-
+  const { environmentId, projectId, repository, number, host } = item;
+  const cached = savedPreview(registry.get(snapshots).get(environmentId), item);
+  const current = cached?.version === previewVersion(item) ? cached.preview : null;
+  if (!projectId) return false;
+  const options = {
+    refresh: true,
+    reportFailure: false,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+  };
+  if (item.type === "issue") {
     const input = {
       projectId,
       host,
-      repository,
-      number,
-      expectedAccountId: item.accountId,
-      allowStale: false,
+      tracker: IssueTrackerKind.make("github"),
+      scope: repository,
+      key: String(number),
+      refresh: true,
     };
+    const result = await executeAtomQuery(registry, issue({ environmentId, input }), options);
+    if (result._tag === "Failure") return retryable(result);
+    if (signal.aborted || result.value.viewer?.toLowerCase() !== item.viewer.toLowerCase())
+      return false;
+    const detail = result.value;
+    if (detail.commentsUnavailable) return true;
+    savePreview(registry, item, {
+      body: excerpt(detail.body, 4096),
+      comments: discussion(detail.comments),
+      partial:
+        detail.body.length > 4096 ||
+        !!detail.commentsCursor ||
+        detail.comments.length > MAX_COMMENTS,
+    });
+    return false;
+  }
+
+  const input = {
+    projectId,
+    host,
+    repository,
+    number,
+    expectedAccountId: item.accountId,
+    allowStale: false,
+  };
+  let discussionPreview: Preview;
+  if (current) {
+    discussionPreview = current;
+  } else {
     const result = await executeAtomQuery(registry, activity({ environmentId, input }), options);
-    if (options.signal.aborted || result._tag !== "Success") continue;
+    if (result._tag === "Failure") return retryable(result);
+    if (signal.aborted) return false;
     const threads = pullRequestConversationThreads(result.value);
     const byId = new Map<string, Comment>(
       result.value.comments.map((comment) => [comment.id, comment]),
@@ -164,53 +207,103 @@ async function prefetch(
         byId.set(comment.id, { ...comment, path: thread.path });
       }
     }
-    const comments = discussion(
-      [...byId.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
-    );
-    const partial =
-      byId.size > MAX_COMMENTS ||
-      result.value.commentsTruncated ||
-      !!result.value.reviewThreadsTruncated ||
-      threads.some((thread) => !!thread.nextCommentsCursor);
-    save({ comments, partial: true });
-    const changes = await executeAtomQuery(registry, inboxDiff({ environmentId, input }), options);
-    if (changes._tag !== "Success" || !changes.value) continue;
-    const { patch, truncated, nextCursor, omittedFileStats } = changes.value;
-    const savedPatch = excerpt(patch, MAX_PATCH).split("\n", MAX_LINES).join("\n");
-    save({
-      comments,
-      patch: savedPatch,
+    discussionPreview = {
+      comments: discussion(
+        [...byId.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
+      ),
       partial:
-        partial || truncated || !!nextCursor || !!omittedFileStats?.length || savedPatch !== patch,
-    });
+        byId.size > MAX_COMMENTS ||
+        result.value.commentsTruncated ||
+        !!result.value.reviewThreadsTruncated ||
+        threads.some((thread) => !!thread.nextCommentsCursor),
+    };
   }
+  const changes = await executeAtomQuery(registry, inboxDiff({ environmentId, input }), options);
+  if (signal.aborted) return false;
+  if (changes._tag === "Failure" || !changes.value) {
+    if (!cached) savePreview(registry, item, discussionPreview);
+    return changes._tag === "Failure" ? retryable(changes) : true;
+  }
+  const { patch, truncated, nextCursor, omittedFileStats } = changes.value;
+  const savedPatch = excerpt(patch, MAX_PATCH).split("\n", MAX_LINES).join("\n");
+  savePreview(registry, item, {
+    comments: discussionPreview.comments,
+    patch: savedPatch,
+    partial:
+      discussionPreview.partial ||
+      truncated ||
+      !!nextCursor ||
+      !!omittedFileStats?.length ||
+      savedPatch !== patch,
+  });
+  return false;
+}
+
+function schedule(registry: AtomRegistry.AtomRegistry, items: readonly InboxItem[]) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  const queue = items.filter((item) => {
+    const saved = savedPreview(registry.get(snapshots).get(item.environmentId), item);
+    return (
+      saved?.version !== previewVersion(item) ||
+      (item.type === "pullRequest" && saved.preview.patch === undefined)
+    );
+  });
+  if (!queue.length) return;
+  let retries: InboxItem[] = [];
+  const delays = [5000, 30_000];
+  const advance = async () => {
+    const item = queue.shift();
+    if (controller.signal.aborted || !item) return;
+    const retry = await readPreview(registry, item, controller.signal);
+    if (controller.signal.aborted) return;
+    if (retry) retries.push(item);
+    if (queue.length) timer = setTimeout(advance, 1000);
+    else {
+      const delay = delays.shift();
+      if (delay === undefined || !retries.length) return;
+      queue.push(...retries);
+      retries = [];
+      timer = setTimeout(advance, delay);
+    }
+  };
+  timer = setTimeout(advance, 150);
+  return () => {
+    controller.abort();
+    clearTimeout(timer);
+  };
 }
 
 export function useInboxPrefetch(items: readonly InboxItem[], enabled: boolean, offline: boolean) {
   const registry = useContext(RegistryContext);
-  useAtomMount(previews);
-  const targets: InboxItem[] = [];
-  if (enabled) {
-    for (const item of items) {
-      if (item.projectId) targets.push(item);
-      if (targets.length === MAX_ITEMS) break;
-    }
-  }
+  const selected = useAtomValue(priority);
+  const saved = useAtomValue(pages);
+  const targets =
+    enabled && !offline
+      ? items
+          .filter((item) => {
+            const snapshot = saved.get(item.environmentId);
+            return (
+              item.projectId &&
+              snapshot &&
+              snapshot.page.accountId === item.accountId &&
+              snapshot.page.viewer === item.viewer
+            );
+          })
+          .sort(
+            (a, b) =>
+              Number(b.id === selected) - Number(a.id === selected) ||
+              Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+          )
+          .slice(0, PREVIEW_LIMIT)
+      : [];
   const windowKey = targets.length ? JSON.stringify(targets.map(keyOf)) : null;
   const currentTargets = useEffectEvent(() => targets);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel outstanding reads on disconnect, account changes or opt-out.
   useEffect(() => {
-    const current = windowKey === null ? [] : currentTargets();
-    const keys = new Set(current.map(keyOf));
-    const cache = registry.get(previews);
-    if ([...cache.keys()].some((key) => !keys.has(key))) {
-      registry.set(previews, new Map([...cache].filter(([key]) => keys.has(key))));
-    }
-    if (offline || current.length === 0) return;
-    const controller = new AbortController();
-    void prefetch(registry, current, controller.signal);
-    return () => controller.abort();
-  }, [registry, windowKey, offline]);
+    if (windowKey === null) return;
+    return schedule(registry, currentTargets());
+  }, [registry, windowKey]);
 }
 
 export function InboxPatch({ patch }: { patch: string }) {
@@ -245,7 +338,12 @@ export function InboxPatch({ patch }: { patch: string }) {
 }
 
 export function InboxOfflinePreview({ item }: { item: InboxItem }) {
-  const preview = useAtomValue(previews).get(keyOf(item));
+  const entry = savedPreview(useAtomValue(snapshots).get(item.environmentId), item);
+  const preview = entry?.preview;
+  const partial =
+    preview?.partial ||
+    entry?.version !== previewVersion(item) ||
+    (item.type === "pullRequest" && preview?.patch === undefined);
   return (
     <article key={item.id} className="h-full space-y-4 overflow-y-auto p-4 text-sm wrap-anywhere">
       <header className="space-y-1">
@@ -262,12 +360,12 @@ export function InboxOfflinePreview({ item }: { item: InboxItem }) {
       ) : (
         <>
           {preview.body ? <p className="whitespace-pre-wrap">{preview.body}</p> : null}
-          {preview.partial ? (
+          {partial ? (
             <p className="text-xs text-muted-foreground">
               <T>Some content is unavailable offline.</T>
             </p>
           ) : null}
-          {preview.comments.length > 0 || !preview.partial ? (
+          {preview.comments.length > 0 || !partial ? (
             <section className="space-y-2">
               <h3 className="font-medium">
                 <T>Discussion</T>

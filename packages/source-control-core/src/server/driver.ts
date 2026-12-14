@@ -73,8 +73,17 @@ export interface SourceControlDriverInstance {
     Scope.Scope
   >;
   readonly inbox?: {
+    readonly getIdentity: () => Effect.Effect<
+      {
+        readonly accountId: string;
+        readonly viewer: string;
+        readonly credentialFingerprint: string;
+      },
+      InboxError
+    >;
     readonly list: (
       input: InboxListInput,
+      expectedCredential?: string,
     ) => Effect.Effect<Omit<InboxListResult, "projectId">, InboxError>;
     readonly done: (input: InboxDoneInput) => Effect.Effect<void, InboxError>;
   };

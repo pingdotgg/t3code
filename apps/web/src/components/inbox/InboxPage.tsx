@@ -60,7 +60,8 @@ import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import type { InboxItem } from "./inbox";
 import { useInbox } from "./useInbox";
-import { InboxOfflinePreview } from "./InboxOffline";
+import { InboxSyncStatus } from "./InboxSyncStatus";
+import { InboxOfflinePreview, useInboxPriority } from "./InboxOffline";
 
 const InboxChanges = lazy(async () => ({ default: (await import("./InboxChanges")).InboxChanges }));
 
@@ -280,6 +281,8 @@ export function InboxPage() {
     canMarkDone,
     partial,
     offline,
+    cachedIds,
+    previewIds,
   } = useInbox();
   type Tab = { id: string; view: "timeline" | "code" | "changes" };
   const [tabs, setTabs] = useState<Tab[]>([]);
@@ -298,6 +301,7 @@ export function InboxPage() {
   }
   const active = openTabs.find((tab) => tab.id === activeId);
   const selected = active ? byId.get(active.id) : items[current];
+  useInboxPriority(selected?.id);
   const target = (active || preview) && selected ? detailTarget(selected) : null;
   const labels = new Map(environments.map((env) => [env.environmentId, env.label]));
   const open = (item: InboxItem, view: Tab["view"] = "timeline") => {
@@ -404,7 +408,14 @@ export function InboxPage() {
     <InboxActions
       item={item}
       canMarkDone={canMarkDone(item)}
-      loadNotifications={!error && !loading && !canMarkDone(item) ? loadMore : null}
+      loadNotifications={
+        item.threadId === null &&
+        !cachedIds.has(item.environmentId) &&
+        !loading &&
+        !canMarkDone(item)
+          ? loadMore
+          : null
+      }
       pending={pending.has(item.id)}
       done={done}
       later={later}
@@ -436,6 +447,7 @@ export function InboxPage() {
               <T>Offline</T>
             </Badge>
           ) : null}
+          <InboxSyncStatus />
           <InboxButton label={gt`Refresh`} disabled={loading || offline} onClick={refresh}>
             {loading ? <Spinner /> : <RefreshCwIcon />}
           </InboxButton>
@@ -602,7 +614,7 @@ export function InboxPage() {
             </div>
             <div className="min-h-0 flex-1">
               <Suspense fallback={<Spinner />}>
-                {offline ? (
+                {previewIds.has(selected.environmentId) ? (
                   <InboxOfflinePreview item={selected} />
                 ) : active?.view === "changes" && selected.edits ? (
                   <InboxChanges

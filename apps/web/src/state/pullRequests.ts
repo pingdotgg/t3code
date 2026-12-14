@@ -21,6 +21,7 @@ import {
   PullRequestOperationError,
   PullRequestUnavailableError,
   type EnvironmentId,
+  type InboxListInput,
   type ProjectId,
   type PullRequestChecksState,
   type PullRequestFilesViewedResult,
@@ -943,7 +944,13 @@ function createMergedEnvironmentQuery<Input, A>(
 
 export const useInboxLists = createMergedEnvironmentQuery(
   "web-inbox:list",
-  pullRequestEnvironment.inboxList,
+  ({
+    environmentId,
+    input: { watch, ...input },
+  }: EnvironmentQueryTarget<InboxListInput & { watch: boolean }>) =>
+    watch
+      ? pullRequestEnvironment.inboxWatch({ environmentId, input })
+      : pullRequestEnvironment.inboxList({ environmentId, input }),
 );
 
 const usePullRequestHostListsQuery = createMergedEnvironmentQuery(

@@ -2,6 +2,7 @@ import {
   AuthSourceControlWriteScope,
   type EnvironmentId,
   type InboxListResult,
+  type InboxOutboxEntry,
 } from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -34,7 +35,7 @@ import {
   rememberInboxPings,
   rememberInboxEdits,
 } from "./inbox";
-import { useInboxPrefetch } from "./InboxOffline";
+import { useInboxPrefetch, useSavedInboxPages } from "./InboxOffline";
 
 const loadChanges = () => import("./InboxChanges");
 
@@ -96,12 +97,22 @@ function useInboxData(active: boolean, inSettings: boolean) {
     setPreviousKey(pagingKey);
     setPages(new Map());
   }
+  const streaming = new Set(
+    supported
+      .filter(({ serverConfig }) => serverConfig?.environment.capabilities.githubInboxSync)
+      .map((env) => env.environmentId),
+  );
   const enabled = active || backgroundSync;
   const targets = enabled
     ? [...allowed].flatMap((environmentId) =>
         Array.from({ length: active ? (pages.get(environmentId) ?? 1) : 1 }, (_, index) => ({
           environmentId,
-          input: { ownPullRequests, ownIssues, page: index + 1 },
+          input: {
+            ownPullRequests,
+            ownIssues,
+            page: index + 1,
+            watch: streaming.has(environmentId),
+          },
         })),
       )
     : [];
@@ -117,25 +128,40 @@ function useInboxData(active: boolean, inSettings: boolean) {
     if (!result.hasMore) exhausted.add(id);
     return true;
   });
-  const offline = backgroundSync && networkStatus === "offline" && !live.length;
-  const [saved, setSaved] = useState<typeof live>([]);
-  const [snapshot, setSnapshot] = useState<typeof query.values | null>(null);
-  if ((backgroundSync && snapshot !== query.values) || (!backgroundSync && snapshot !== null)) {
-    setSnapshot(backgroundSync ? query.values : null);
-    if (!backgroundSync) setSaved([]);
-    else if (networkStatus !== "offline" && !query.isPending) {
-      const seen = new Set<EnvironmentId>();
-      setSaved(live.filter(([id]) => !seen.has(id) && seen.add(id)));
-    }
+  const saved = useSavedInboxPages(live, {
+    enabled: backgroundSync,
+    ownPullRequests,
+    ownIssues,
+    pending: query.isPending,
+    failed,
+  });
+  const cached = saved.filter(([id]) => !connected.includes(id));
+  const cachedIds = new Set(cached.map(([id]) => id));
+  const offline = !live.length && (cached.length > 0 || networkStatus === "offline");
+  const results = [...live, ...cached];
+  const firstPages = new Map<EnvironmentId, InboxListResult>();
+  for (const [id, page] of results) if (!firstPages.has(id)) firstPages.set(id, page);
+  const previewIds = new Set(cachedIds);
+  if (backgroundSync) {
+    for (const [id] of saved) if (firstPages.get(id)?.stale) previewIds.add(id);
   }
-  const results = offline
-    ? saved.filter(([id]) => environments.some(({ environmentId }) => environmentId === id))
-    : live;
+  const sync = [...firstPages].map(([environmentId, page]) => ({
+    environmentId,
+    label: environments.find((env) => env.environmentId === environmentId)?.label ?? page.viewer,
+    accountId: page.accountId,
+    viewer: page.viewer,
+    syncedAt: page.syncedAt,
+    stale:
+      page.stale ?? page.partial?.notifications ?? page.partial?.authored ?? page.partial?.authors,
+    offline: cachedIds.has(environmentId),
+    outbox: page.outbox ?? [],
+  }));
   const lastPages = new Map(results);
   const missingNotifications = new Set<string>();
   const incompleteAccounts = new Set<string>();
-  for (const [, result] of results) {
-    if (result.partial) incompleteAccounts.add(result.accountId);
+  for (const [id, result] of results) {
+    if (result.partial || result.stale || cachedIds.has(id))
+      incompleteAccounts.add(result.accountId);
     if (result.partial?.notifications) missingNotifications.add(result.accountId);
   }
   const partial = incompleteAccounts.size > 0 || (failed.size > 0 && results.length > 0);
@@ -149,19 +175,63 @@ function useInboxData(active: boolean, inSettings: boolean) {
   useEffect(() => {
     if (query.values.length > 0) rememberPings();
   }, [query.values]);
-  useInboxPrefetch(items, backgroundSync, offline);
+  useInboxPrefetch(
+    items.filter(
+      (item) => !cachedIds.has(item.environmentId) && !firstPages.get(item.environmentId)?.stale,
+    ),
+    backgroundSync,
+    offline,
+  );
   const sections = groupInboxItems(settings, items);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [failure, setFailure] = useState<string | null>(null);
   const markDone = useAtomCommand(pullRequestEnvironment.inboxDone);
+  const manageOutbox = useAtomCommand(pullRequestEnvironment.inboxOutbox);
+  const [acting, setActing] = useState(false);
+  async function outboxAction(
+    environmentId: EnvironmentId,
+    expectedAccountId: string,
+    entry: InboxOutboxEntry,
+    action: "retry" | "discard",
+  ) {
+    if (acting || !streaming.has(environmentId)) return;
+    setActing(true);
+    setFailure(null);
+    const result = await manageOutbox({
+      environmentId,
+      input: { expectedAccountId, threadId: entry.threadId, updatedAt: entry.updatedAt, action },
+    });
+    setActing(false);
+    if (result._tag === "Failure") {
+      setFailure(formatEnvironmentQueryError(result.cause));
+      return;
+    }
+    if (action === "discard" && entry.repository && entry.number) {
+      const id = JSON.stringify([expectedAccountId, entry.repository.toLowerCase(), entry.number]);
+      updateHistory((current) => {
+        const state = current[id];
+        if (state?.doneAt !== entry.updatedAt) return current;
+        return { ...current, [id]: { pings: state.pings, unhandled: state.pings } };
+      });
+    }
+  }
   function canMarkDone(item: InboxItem) {
-    if (offline) return false;
+    if (offline || cachedIds.has(item.environmentId)) return false;
+    if (
+      firstPages
+        .get(item.environmentId)
+        ?.outbox?.some(
+          (entry) => entry.threadId === item.threadId && entry.updatedAt === item.updatedAt,
+        )
+    )
+      return false;
     if (item.threadId !== null) return true;
     // An authored result can precede its GitHub notification by several pages.
     const last = lastPages.get(item.environmentId);
     return (
       !!last &&
       !query.isPending &&
+      !last.stale &&
       !missingNotifications.has(item.accountId) &&
       !(last.notificationsHaveMore ?? last.hasMore)
     );
@@ -173,7 +243,15 @@ function useInboxData(active: boolean, inSettings: boolean) {
       setPending((ids) => new Set(ids).add(item.id));
       const result = await markDone({
         environmentId: item.environmentId,
-        input: { threadId: item.threadId, expectedAccountId: item.accountId },
+        input: {
+          threadId: item.threadId,
+          expectedAccountId: item.accountId,
+          ...(streaming.has(item.environmentId) && {
+            updatedAt: item.updatedAt,
+            repository: item.repository,
+            number: item.number,
+          }),
+        },
       });
       setPending((ids) => {
         const next = new Set(ids);
@@ -208,20 +286,34 @@ function useInboxData(active: boolean, inSettings: boolean) {
     return true;
   }
 
-  useLiveRefresh(refresh, { enabled: active && !backgroundSync, intervalMs: 120_000 });
-  const refreshFirstPage = useEffectEvent(() => {
-    if (!query.isPending) query.refresh(targets.filter(({ input }) => input.page === 1));
+  // Older servers only expose the one-shot list RPC. Live servers own their polling schedule.
+  const legacy = targets.filter(
+    ({ environmentId, input }) => !input.watch || failed.has(environmentId),
+  );
+  const refreshLegacy = useEffectEvent(() => {
+    if (!query.isPending && legacy.length) query.refresh(legacy);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only opted-in devices refresh GitHub while the app is in the background.
+  useLiveRefresh(
+    () => {
+      if (query.isPending) return false;
+      query.refresh(legacy);
+      return true;
+    },
+    { enabled: active && !backgroundSync && legacy.length > 0, intervalMs: 120_000 },
+  );
+  const legacyBackground = backgroundSync && legacy.length > 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Compatibility with hosts predating the shared inbox stream.
   useEffect(() => {
-    if (!backgroundSync) return;
-    const timer = setInterval(refreshFirstPage, 120_000);
+    if (!legacyBackground) return;
+    const timer = setInterval(refreshLegacy, 120_000);
     return () => clearInterval(timer);
-  }, [backgroundSync]);
+  }, [legacyBackground]);
 
   const more = offline
     ? []
-    : [...lastPages].filter(([id, page]) => page.hasMore && (pages.get(id) ?? 1) < 1000);
+    : [...lastPages].filter(
+        ([id, page]) => !cachedIds.has(id) && page.hasMore && (pages.get(id) ?? 1) < 1000,
+      );
   function loadMore() {
     if (query.isPending) return;
     setPages((current) => {
@@ -250,16 +342,23 @@ function useInboxData(active: boolean, inSettings: boolean) {
     ? null
     : (failure ??
       query.error?.message ??
-      (missingNotifications.size > 0
-        ? gt`GitHub notifications are unavailable. Refresh before marking your own items done.`
-        : partial
-          ? gt`Some GitHub data is unavailable. Refresh to retry.`
-          : null) ??
+      (results.some(([, page]) => page.stale)
+        ? gt`GitHub sync is delayed. Retrying automatically.`
+        : missingNotifications.size > 0
+          ? gt`GitHub notifications are unavailable. Refresh before marking your own items done.`
+          : partial
+            ? gt`Some GitHub data is unavailable. Refresh to retry.`
+            : null) ??
       (allowed.size === 0 && active
         ? gt`Connect to an environment with GitHub inbox access.`
         : null));
   return {
     ...sections,
+    sync,
+    acting,
+    outboxAction,
+    cachedIds,
+    previewIds,
     accounts: [...new Set(accounts.values())],
     hasFailedSources: failed.size > 0 || partial,
     partial:

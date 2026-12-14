@@ -858,8 +858,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
           ([call]) => call.operation === "inboxNotifications",
         );
         expect(notification?.[0]).toMatchObject({
-          path: "notifications?all=true&is_done=false&per_page=100&page=2",
+          path: "notifications?all=true&is_done=false&per_page=50&page=2",
         });
+        const search = mockedExecute.mock.calls.find(
+          ([call]) => call.operation === "inboxAuthored",
+        )?.[0];
+        expect(search?.kind === "rest" && search.path).toContain("per_page=100&page=2");
         expect(page).toMatchObject({
           viewer: "me",
           accountId: "42",
@@ -1021,8 +1025,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect("distinguishes later notification pages from later authored inbox pages", () =>
     Effect.gen(function* () {
-      const inbox = yield* GitHubInbox.make;
       for (const next of ["inboxNotifications", "inboxAuthored"]) {
+        const inbox = yield* GitHubInbox.make;
         mockedExecute.mockImplementation((call) => {
           if (call.operation === "getRoutingIdentity")
             return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
@@ -1038,6 +1042,159 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(page).not.toHaveProperty("partial");
       }
     }),
+  );
+
+  it.effect("honors the inbox poll interval and revalidates only this credential's page", () =>
+    Effect.gen(function* () {
+      let fingerprint = "first-inbox";
+      mockedCredential.mockImplementation((host) =>
+        defaultCredential(host).pipe(Effect.map((held) => ({ ...held, fingerprint }))),
+      );
+      const modified = "Thu, 25 Oct 2012 15:16:27 GMT";
+      const requests: GitHubRest.GitHubRestInput[] = [];
+      const seen: number[] = [];
+      let changed = false;
+      mockedExecute.mockImplementation((call) => {
+        if (call.kind === "graphql") {
+          const nodes = Object.fromEntries(
+            Object.entries(call.variables ?? {}).flatMap(([key, value]) => {
+              if (!key.includes("number") || typeof value !== "number") return [];
+              seen.push(value);
+              return [
+                [
+                  key.replace("number", "repository"),
+                  { issueOrPullRequest: { __typename: "Issue", author: null, ...noComments } },
+                ],
+              ];
+            }),
+          );
+          return Effect.succeed(output(encodeJson({ data: nodes })));
+        }
+        if (call.operation === "getRoutingIdentity")
+          return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
+        if (call.operation === "inboxAuthored") return Effect.succeed(output('{"items":[]}'));
+        requests.push(call);
+        if (call.ifModifiedSince && !changed)
+          return Effect.succeed(output("", false, false, { "x-poll-interval": "90" }, 304));
+        const body = call.path.endsWith("&page=2")
+          ? [inboxThread(changed ? 2 : 4, "Issue")]
+          : [inboxThread(1, "Issue"), inboxThread(changed ? 3 : 2, "Issue")];
+        return Effect.succeed(
+          output(encodeJson(body), false, false, {
+            "x-poll-interval": "75",
+            "last-modified": modified,
+            link: '<next>; rel="next"',
+          }),
+        );
+      });
+      const inbox = yield* GitHubInbox.make;
+      const input = { ownIssues: false, ownPullRequests: false };
+      const [initial, other] = yield* Effect.all(
+        [inbox.list(input), inbox.list({ ...input, ownIssues: true })],
+        { concurrency: 2 },
+      );
+      expect(initial).toMatchObject({ pollAfterSeconds: 75, notificationsHaveMore: true });
+      expect(other.entries).toEqual(initial.entries);
+      expect(requests).toHaveLength(1);
+      expect(seen).toEqual([1, 2]);
+      yield* TestClock.adjust("74 seconds");
+      expect((yield* inbox.list(input)).pollAfterSeconds).toBe(1);
+      expect(requests).toHaveLength(1);
+      yield* TestClock.adjust("1 second");
+      const unchanged = yield* inbox.list(input);
+      expect(requests[1]?.ifModifiedSince).toBe(modified);
+      expect(unchanged).toMatchObject({
+        entries: initial.entries,
+        pollAfterSeconds: 90,
+        notificationsHaveMore: true,
+      });
+      expect(seen).toEqual([1, 2]);
+      const more = { ...input, page: 2 };
+      yield* inbox.list(more);
+      expect(requests[2]?.ifModifiedSince).toBeUndefined();
+      changed = true;
+      yield* TestClock.adjust("90 seconds");
+      const update = yield* inbox.list(input);
+      expect(update.entries.map((item) => item.number)).toEqual([1, 3]);
+      expect(requests[3]?.ifModifiedSince).toBe(modified);
+      expect((yield* inbox.list(more)).entries.map((item) => item.number)).toEqual([2]);
+      expect(requests[4]?.ifModifiedSince).toBeUndefined();
+      expect(seen).toEqual([1, 2, 4, 3]);
+      fingerprint = "second-inbox";
+      yield* inbox.list(input);
+      expect(requests).toHaveLength(6);
+      expect(requests[5]?.ifModifiedSince).toBeUndefined();
+      expect(seen).toEqual([1, 2, 4, 3, 1, 3]);
+    }),
+  );
+
+  it.effect(
+    "checks for newer activity before replaying queued Done and evicts completed notifications",
+    () =>
+      Effect.gen(function* () {
+        mockedCredential.mockImplementation((host) =>
+          defaultCredential(host).pipe(
+            Effect.map((held) => ({ ...held, fingerprint: "queue-test" })),
+          ),
+        );
+        const thread = inboxThread(7, "Issue");
+        const updated = "2026-07-01T02:00:00Z";
+        let deletes = 0;
+        mockedExecute.mockImplementation((call) => {
+          if (call.kind === "graphql")
+            return Effect.succeed(
+              output(
+                encodeJson({
+                  data: {
+                    _0_repository: {
+                      issueOrPullRequest: { __typename: "Issue", author: null, ...noComments },
+                    },
+                  },
+                }),
+              ),
+            );
+          if (call.operation === "getRoutingIdentity")
+            return Effect.succeed(output(encodeJson({ id: 42, login: "me" })));
+          if (call.operation === "inboxNotifications")
+            return Effect.succeed(output(encodeJson([thread])));
+          if (call.method === "DELETE") {
+            deletes++;
+            return Effect.succeed(output(""));
+          }
+          if (deletes > 0)
+            return Effect.fail(
+              new GitHubRequestPolicy.GitHubApiNotFoundError({
+                host: call.host,
+                operation: call.operation,
+              }),
+            );
+          return Effect.succeed(output(encodeJson({ ...thread, updated_at: updated })));
+        });
+        const inbox = yield* GitHubInbox.make;
+        expect(yield* inbox.getIdentity()).toEqual({
+          accountId: "42",
+          viewer: "me",
+          credentialFingerprint: "queue-test",
+        });
+        const read = { ownIssues: false, ownPullRequests: false };
+        expect((yield* Effect.flip(inbox.list(read, "other"))).reason).toBe("account-changed");
+        expect((yield* inbox.list(read)).pollAfterSeconds).toBe(60);
+        const done = {
+          expectedAccountId: "42",
+          threadId: thread.id,
+          updatedAt: thread.updated_at,
+          repository: thread.repository.full_name,
+          number: 7,
+        };
+        yield* inbox.done(done);
+        expect(deletes).toBe(0);
+        expect((yield* inbox.list(read)).entries[0]?.updatedAt).toBe(updated);
+        expect((yield* Effect.flip(inbox.done({ ...done, number: 99 }))).reason).toBe("failed");
+        yield* inbox.done({ ...done, updatedAt: updated });
+        yield* inbox.done({ ...done, updatedAt: updated });
+        expect(deletes).toBe(1);
+        expect((yield* inbox.list(read)).entries).toHaveLength(0);
+      }),
   );
 
   it.effect("keeps pending inbox notifications when authored search fails", () =>
@@ -1084,9 +1241,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
           Effect.map((held) => ({ ...held, fingerprint: "inbox-authors" })),
         ),
       );
-      const inbox = yield* GitHubInbox.make;
       const input = { ownIssues: false, ownPullRequests: false };
       for (const type of ["NOT_FOUND", "FORBIDDEN", "INTERNAL", "RATE_LIMITED"]) {
+        const inbox = yield* GitHubInbox.make;
         route(
           ["notifications?", [inboxThread(7, "Issue"), inboxThread(8, "PullRequest")]],
           [
@@ -1120,6 +1277,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
         } else {
           expect(page).not.toHaveProperty("partial");
         }
+        const before = variablesOf("issueOrPullRequest").length;
+        const retry = yield* inbox.list(input);
+        if (type === "RATE_LIMITED") expect(retry.partial).toEqual(page.partial);
+        else
+          expect(variablesOf("issueOrPullRequest")).toHaveLength(
+            page.partial ? before + 1 : before,
+          );
       }
     }),
   );
@@ -1161,16 +1325,16 @@ layer("GitHubPullRequestApi.layer", (it) => {
         Array.from({ length: 50 }, (_, index) => [`_${index}_repository`, repository]),
       );
       route(
-        ["notifications?", threads],
+        ["notifications?", threads.slice(0, 50)],
         ["search/issues?", { items }],
         ["issueOrPullRequest", { data }],
         ["user", { id: 42, login: "me" }],
       );
       const inbox = yield* GitHubInbox.make;
       const page = yield* inbox.list({ ownIssues: false, ownPullRequests: true });
-      expect(page.entries).toHaveLength(200);
+      expect(page.entries).toHaveLength(150);
       expect(page.entries.every((item) => item.lastCommitAt && item.lastCommentAt)).toBe(true);
-      expect(variablesOf("issueOrPullRequest")).toHaveLength(4);
+      expect(variablesOf("issueOrPullRequest")).toHaveLength(3);
     }),
   );
 

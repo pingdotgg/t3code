@@ -38,6 +38,7 @@ export interface GitHubRestInput {
   readonly accept?: string;
   /** Revalidate cached answers; 304 returns successfully without spending quota. */
   readonly ifNoneMatch?: string;
+  readonly ifModifiedSince?: string;
   readonly maxResponseBytes?: number;
   /** Use the status and headers for a success, but still read error bodies. */
   readonly discardSuccessBody?: boolean;
@@ -191,7 +192,8 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const rest: GitHubRest["Service"]["rest"] = (input) => {
+  // The send operation owns the HTTP span.
+  const rest: GitHubRest["Service"]["rest"] = Effect.fnUntraced(function* (input: GitHubRestInput) {
     const url = `${gitHubApiUrls(input.host).rest}/${input.path.replace(/^\/+/, "")}`;
     const base = HttpClientRequest.make(input.method ?? "GET")(url).pipe(
       HttpClientRequest.setHeader("accept", input.accept ?? "application/vnd.github+json"),
@@ -200,25 +202,26 @@ export const make = Effect.gen(function* () {
       input.ifNoneMatch === undefined
         ? base
         : base.pipe(HttpClientRequest.setHeader("if-none-match", input.ifNoneMatch));
+    const conditional =
+      input.ifModifiedSince === undefined
+        ? withEtag
+        : withEtag.pipe(HttpClientRequest.setHeader("if-modified-since", input.ifModifiedSince));
     const request =
       input.body === undefined
-        ? withEtag
-        : withEtag.pipe(HttpClientRequest.bodyJsonUnsafe(input.body));
-    return SourceControlRateLimit.Interactive.pipe(
-      Effect.flatMap((interactive) =>
-        send({
-          host: input.host,
-          operation: input.operation,
-          request,
-          maxResponseBytes: input.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
-          timeout: input.timeout,
-          allowReserve: input.allowReserve ?? interactive,
-          acceptNotModified: input.ifNoneMatch !== undefined,
-          discardSuccessBody: input.discardSuccessBody === true,
-        }),
-      ),
-    );
-  };
+        ? conditional
+        : conditional.pipe(HttpClientRequest.bodyJsonUnsafe(input.body));
+    const interactive = yield* SourceControlRateLimit.Interactive;
+    return yield* send({
+      host: input.host,
+      operation: input.operation,
+      request,
+      maxResponseBytes: input.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+      timeout: input.timeout,
+      allowReserve: input.allowReserve ?? interactive,
+      acceptNotModified: input.ifNoneMatch !== undefined || input.ifModifiedSince !== undefined,
+      discardSuccessBody: input.discardSuccessBody === true,
+    });
+  });
 
   return GitHubRest.of({
     rest,

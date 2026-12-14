@@ -33,6 +33,9 @@ export type InboxEntry = typeof InboxEntry.Type;
 export const InboxDoneInput = Schema.Struct({
   expectedAccountId: TrimmedNonEmptyString,
   threadId: NotificationThreadId,
+  updatedAt: Schema.optionalKey(IsoDateTime),
+  repository: Schema.optionalKey(TrimmedNonEmptyString),
+  number: Schema.optionalKey(PositiveInt),
 });
 export type InboxDoneInput = typeof InboxDoneInput.Type;
 
@@ -56,12 +59,36 @@ export class InboxError extends Schema.TaggedError<InboxError>()("InboxError", {
   }
 }
 
+export const InboxOutboxEntry = Schema.Struct({
+  threadId: NotificationThreadId,
+  updatedAt: IsoDateTime,
+  repository: Schema.optionalKey(TrimmedNonEmptyString),
+  number: Schema.optionalKey(PositiveInt),
+  createdAt: Schema.Number,
+  attempts: Schema.Number,
+  retryAt: Schema.NullOr(Schema.Number),
+  reason: Schema.optionalKey(InboxError.fields.reason),
+});
+export type InboxOutboxEntry = typeof InboxOutboxEntry.Type;
+
+export const InboxOutboxAction = Schema.Struct({
+  updatedAt: IsoDateTime,
+  expectedAccountId: TrimmedNonEmptyString,
+  threadId: NotificationThreadId,
+  action: Schema.Literals(["retry", "discard"]),
+});
+export type InboxOutboxAction = typeof InboxOutboxAction.Type;
+
 export const InboxListResult = Schema.Struct({
   viewer: TrimmedNonEmptyString,
   accountId: TrimmedNonEmptyString,
   projectId: Schema.NullOr(ProjectId),
   entries: Schema.Array(InboxEntry),
   hasMore: Schema.Boolean,
+  pollAfterSeconds: Schema.optionalKey(PositiveInt),
+  syncedAt: Schema.optionalKey(Schema.Number),
+  stale: Schema.optionalKey(InboxError.fields.reason),
+  outbox: Schema.optionalKey(Schema.Array(InboxOutboxEntry)),
   /** An authored item may match a notification on a later page. */
   notificationsHaveMore: Schema.optionalKey(Schema.Boolean),
   truncated: Schema.optionalKey(Schema.Literal(true)),

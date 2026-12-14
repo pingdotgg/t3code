@@ -1968,6 +1968,15 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       tag: WS_METHODS.inboxList,
       staleTimeMs: 30_000,
     }),
+    inboxWatch: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:inbox:watch",
+      tag: WS_METHODS.inboxWatch,
+      idleTtlMs: 0,
+    }),
+    inboxOutbox: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:inbox:outbox",
+      tag: WS_METHODS.inboxOutbox,
+    }),
     inboxDone: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:inbox:done",
       tag: WS_METHODS.inboxDone,

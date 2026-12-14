@@ -490,8 +490,8 @@ describe("GitHubRest", () => {
 
   it.effect("maps REST 403 with an exhausted quota to a rate limit, and 304 to an answer", () => {
     let call = 0;
-    const { layer } = harness(() =>
-      ++call === 1
+    const { layer, requests } = harness(() =>
+      ++call <= 2
         ? new Response(null, { status: 304 })
         : json(
             { message: "API rate limit exceeded" },
@@ -511,6 +511,15 @@ describe("GitHubRest", () => {
         ifNoneMatch: '"abc"',
       });
       expect(notModified.status).toBe(304);
+      const modified = "Thu, 25 Oct 2012 15:16:27 GMT";
+      const notifications = yield* api.rest({
+        host: "github.com",
+        operation: "inboxNotifications",
+        path: "notifications",
+        ifModifiedSince: modified,
+      });
+      expect(notifications.status).toBe(304);
+      expect(requests[1]?.headers["if-modified-since"]).toBe(modified);
       const error = yield* Effect.flip(
         api.rest({ host: "github.com", operation: "checks", path: "repos/acme/web/pulls/7" }),
       );

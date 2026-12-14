@@ -115,6 +115,30 @@ const forkMigrationEntries = [
       yield* sql`CREATE INDEX broker_sandbox_conversations_resource_page ON broker_sandbox_conversations (resource_id,created_at_ms,thread_id)`;
     }),
   ],
+  [
+    7,
+    "GitHubInbox",
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE github_inbox_pages (
+        account_id TEXT NOT NULL, credential_scope TEXT NOT NULL, filters INTEGER NOT NULL, page INTEGER NOT NULL,
+        synced_at INTEGER NOT NULL, payload TEXT NOT NULL,
+        PRIMARY KEY (account_id, filters, page)
+      ) STRICT`;
+      yield* sql`CREATE TABLE github_inbox_outbox (
+        account_id TEXT NOT NULL, thread_id TEXT NOT NULL, updated_at TEXT NOT NULL,
+        repository TEXT, number INTEGER, created_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0, retry_at INTEGER, reason TEXT,
+        PRIMARY KEY (account_id, thread_id)
+      ) STRICT`;
+      yield* sql`CREATE INDEX github_inbox_outbox_due ON github_inbox_outbox(retry_at) WHERE retry_at IS NOT NULL`;
+      yield* sql`CREATE TABLE github_inbox_done (
+        account_id TEXT NOT NULL, thread_id TEXT NOT NULL, repository TEXT NOT NULL,
+        number INTEGER NOT NULL, updated_at TEXT NOT NULL, completed_at INTEGER NOT NULL,
+        PRIMARY KEY (account_id, thread_id)
+      ) STRICT`;
+    }),
+  ],
 ] as const;
 
 interface ForkLedgerRow {

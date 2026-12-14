@@ -3971,6 +3971,8 @@ export const layerWsRpc = (
         [WS_METHODS.sourceControlCloneRepository]: (input) =>
           sourceControlRepositories.cloneRepository(input),
         [WS_METHODS.inboxList]: (input) => sourceControlInbox.list(input),
+        [WS_METHODS.inboxWatch]: (input) => sourceControlInbox.watch(input),
+        [WS_METHODS.inboxOutbox]: (input) => sourceControlInbox.outbox(input),
         [WS_METHODS.inboxDone]: (input) => sourceControlInbox.done(input),
         [WS_METHODS.sourceControlSignInStart]: (input) => sourceControlSignIn.start(input),
         [WS_METHODS.sourceControlSignInWait]: (input) => sourceControlSignIn.wait(input),
