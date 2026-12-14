@@ -192,19 +192,22 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     ),
     saveThread: Effect.fn("NitroCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
-      const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
-      yield* waitUntilScrollIdle;
-      if (!isLatest()) return;
-      const encoded = yield* encodeThread({ environmentId, threadId, snapshot }).pipe(
-        Effect.mapError(persistenceError("save-thread")),
+      yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
+        Effect.gen(function* () {
+          yield* waitUntilScrollIdle;
+          if (!isLatest()) return;
+          const encoded = yield* encodeThread({ environmentId, threadId, snapshot }).pipe(
+            Effect.mapError(persistenceError("save-thread")),
+          );
+          if (!isLatest()) return;
+          const path = paths.thread(environmentId, threadId);
+          // A thread now too large to keep must not reopen from an older copy.
+          yield* Option.match(encoded, {
+            onNone: () => remove(path, "save-thread"),
+            onSome: (payload) => write(path, payload, "save-thread"),
+          });
+        }),
       );
-      if (!isLatest()) return;
-      const path = paths.thread(environmentId, threadId);
-      // A thread now too large to keep must not reopen from an older copy.
-      yield* Option.match(encoded, {
-        onNone: () => remove(path, "save-thread"),
-        onSome: (payload) => write(path, payload, "save-thread"),
-      });
     }),
     removeThread: Effect.fn("NitroCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
