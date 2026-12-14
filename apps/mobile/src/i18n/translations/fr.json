@@ -2515,6 +2515,13 @@
   "ff0fdf3c51df20b5": "Afficher les agents en cours et les approbations en attente dans une notification permanente",
   "abc04b5094bd38d5": "Afficher les agents en cours et les approbations en attente sur l’écran verrouillé et Dynamic Island",
   "1d8d992f311ad550": "Activité des agents",
+  "a1ec8f1b8a1475bb": [
+    "Les notifications de ",
+    ["hosts"],
+    " sont désactivées. Sur l’hôte, activez « Publier l’activité des agents » dans Paramètres → Partage et accès ou exécutez ",
+    ["command"],
+    "."
+  ],
   "4bc673fc6e560b1e": "Notifications de l’appareil",
   "cf478ef4da4e52df": "Approbations, questions et travail terminé de tous les environnements de votre compte",
   "e23d70029f516309": "Désactiver la préférence Live Activity",

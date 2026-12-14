@@ -2472,6 +2472,13 @@
   "ff0fdf3c51df20b5": "Laufende Agenten und ausstehende Freigaben in einer laufenden Benachrichtigung anzeigen",
   "abc04b5094bd38d5": "Laufende Agenten und ausstehende Freigaben auf dem Sperrbildschirm und in der Dynamic Island anzeigen",
   "1d8d992f311ad550": "Agentenaktivität",
+  "a1ec8f1b8a1475bb": [
+    "Benachrichtigungen von ",
+    ["hosts"],
+    " sind deaktiviert. Aktiviere auf dem Host unter „Einstellungen → Freigabe & Zugriff“ die Option „Agentenaktivität veröffentlichen“ oder führe ",
+    ["command"],
+    " aus."
+  ],
   "4bc673fc6e560b1e": "Gerätebenachrichtigungen",
   "cf478ef4da4e52df": "Genehmigungen, Fragen und erledigte Arbeit aus allen Umgebungen deines Kontos",
   "e23d70029f516309": "Live-Aktivitäten-Einstellung ausschalten",

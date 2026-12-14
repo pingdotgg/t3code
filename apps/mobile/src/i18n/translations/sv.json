@@ -2484,6 +2484,13 @@
   "ff0fdf3c51df20b5": "Visa aktiva agenter och väntande godkännanden i en pågående notis",
   "abc04b5094bd38d5": "Visa aktiva agenter och väntande godkännanden på låsskärmen och Dynamic Island",
   "1d8d992f311ad550": "Agentaktivitet",
+  "a1ec8f1b8a1475bb": [
+    "Aviseringar från ",
+    ["hosts"],
+    " är avstängda. Aktivera ”Publicera agentaktivitet” under Inställningar → Delning och åtkomst på värden eller kör ",
+    ["command"],
+    "."
+  ],
   "4bc673fc6e560b1e": "Enhetsaviseringar",
   "cf478ef4da4e52df": "Godkännanden, frågor och slutfört arbete från alla miljöer på ditt konto",
   "e23d70029f516309": "Stäng av inställningen för liveaktiviteter",

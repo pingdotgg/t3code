@@ -2617,6 +2617,13 @@
   "ff0fdf3c51df20b5": "Pokaż uruchomionych agentów i oczekujące zatwierdzenia w stałym powiadomieniu",
   "abc04b5094bd38d5": "Pokaż uruchomionych agentów i oczekujące zatwierdzenia na ekranie blokady i Dynamic Island",
   "1d8d992f311ad550": "Aktywność agenta",
+  "a1ec8f1b8a1475bb": [
+    "Powiadomienia z ",
+    ["hosts"],
+    " są wyłączone. Na hoście włącz opcję „Publikuj aktywność agenta” w sekcji Ustawienia → Udostępnianie i dostęp lub uruchom polecenie ",
+    ["command"],
+    "."
+  ],
   "4bc673fc6e560b1e": "Powiadomienia urządzenia",
   "cf478ef4da4e52df": "Approvals, questions and finished work, from every environment on your account",
   "e23d70029f516309": "Wyłącz preferencję Live Activity",
