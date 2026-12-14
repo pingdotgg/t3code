@@ -187,12 +187,27 @@ const Cursor = Schema.fromJsonString(
 const decodeCursor = Schema.decodeUnknownEffect(Cursor);
 const encodeCursor = Schema.encodeEffect(Cursor);
 
+export const workTypes: ReadonlySet<string> = new Set([
+  "command_execution",
+  "dynamic_tool",
+  "reasoning",
+  "file_change",
+  "web_search",
+  "file_search",
+]);
+export const settledStatuses: ReadonlySet<string> = new Set([
+  "completed",
+  "interrupted",
+  "failed",
+  "cancelled",
+]);
+
 // Only these settled work types can be folded without their body. Conversation and
 // control rows, including attachment owners, keep their normal SQL indexes.
 function eligibleWork(sql: SqlClient.SqlClient, cutoff: string) {
   return sql`
-    type IN ('command_execution','dynamic_tool','reasoning','file_change','web_search','file_search')
-    AND status IN ('completed','interrupted','failed','cancelled')
+    type IN ${sql.in([...workTypes])}
+    AND status IN ${sql.in([...settledStatuses])}
     AND inline_work_output = 0
     AND julianday(updated_at) <= julianday(${cutoff})
     AND CASE WHEN json_valid(payload_json) THEN
@@ -242,8 +257,8 @@ export const packItemsStep = Effect.fn("HistoryItems.pack")(function* (
   const pageSize = Math.min(128, MAX_HISTORY_BLOCK_ROWS);
   const page = yield* sql<{ turn_item_id: string; ordinal: number; bytes: number }>`
     SELECT turn_item_id, ordinal, CASE WHEN
-      type IN ('command_execution','dynamic_tool','reasoning','file_change','web_search','file_search')
-      AND status IN ('completed','interrupted','failed','cancelled') AND inline_work_output = 0
+      type IN ${sql.in([...workTypes])}
+      AND status IN ${sql.in([...settledStatuses])} AND inline_work_output = 0
       AND julianday(updated_at) <= julianday(${cutoff})
       THEN 74 + octet_length(turn_item_id) + octet_length(thread_id) + octet_length(run_id)
         + coalesce(octet_length(node_id),0) + coalesce(octet_length(provider_thread_id),0)
@@ -328,4 +343,32 @@ export const packItemsStep = Effect.fn("HistoryItems.pack")(function* (
       return { done: false, packedRows: rows.length, inputBytes: prepared.rawBytes };
     }),
   );
+});
+
+// Used inside both the snapshot reader and the writer's compare-and-swap transaction.
+export const readItemById = Effect.fn("HistoryItems.byId")(function* (
+  sql: SqlClient.SqlClient,
+  itemId: string,
+  threadId?: string,
+) {
+  const rows = yield* sql<ItemPayloadRow>`
+    SELECT turn_item_id, thread_id, run_id, block_id, row_index, payload_json
+    FROM timeline_items WHERE turn_item_id = ${itemId}
+    ${threadId === undefined ? sql`` : sql`AND thread_id = ${threadId}`}
+  `;
+  if (rows.length > 1) return yield* new HistoryBlockError({ reason: "identity" });
+  return yield* readItemPayloads(sql, rows);
+});
+
+export const readItemSources = Effect.fn("HistoryItems.sources")(function* (
+  sql: SqlClient.SqlClient,
+  sources: string,
+) {
+  const rows = yield* sql<ItemPayloadRow>`
+    SELECT item.turn_item_id, item.thread_id, item.run_id, item.block_id, item.row_index, item.payload_json
+    FROM json_each(${sources}) wanted CROSS JOIN timeline_items item
+      ON item.turn_item_id = json_extract(wanted.value, '$.id')
+      AND +item.thread_id = json_extract(wanted.value, '$.threadId')
+  `;
+  return yield* readItemPayloads(sql, rows);
 });

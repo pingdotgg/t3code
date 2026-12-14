@@ -35,6 +35,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
+import * as HistoryItems from "../persistence/HistoryItems.ts";
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
 import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
@@ -748,16 +749,35 @@ const layerBase: Layer.Layer<
             insert.payloadJson,
             position?.ordinal,
           );
-          const result = yield* coordinator.barrier(
-            writeProgress({
-              event,
-              prefix: insert.packedNode ? [insert.packedNode] : (position?.writes ?? []),
-              insert: insert.statement,
-              payloadLength: insert.payloadJson.length,
-              projections,
-            }),
-            [event.threadId],
-          );
+          const result = yield* coordinator
+            .barrier(
+              writeProgress({
+                event,
+                prefix: insert.packedNode ? [insert.packedNode] : (position?.writes ?? []),
+                insert: insert.statement,
+                payloadLength: insert.payloadJson.length,
+                projections,
+              }),
+              [event.threadId],
+            )
+            .pipe(
+              // A key may become packed while this batch is waiting for the writer. The
+              // uniqueness trigger aborts the whole write before the normal path restores it.
+              Effect.catchIf(
+                (error) =>
+                  event.type === "turn-item.updated" &&
+                  SqlError.isSqlError(error) &&
+                  error.reason._tag === "ConstraintError",
+                (error) =>
+                  event.type === "turn-item.updated"
+                    ? sql`SELECT 1 FROM history_items WHERE turn_item_id = ${event.payload.id}`.pipe(
+                        Effect.flatMap((rows) =>
+                          rows.length ? Effect.succeed(null) : Effect.fail(error),
+                        ),
+                      )
+                    : Effect.fail(error),
+              ),
+            );
           if (result !== null) return result;
         }
       }
@@ -1029,12 +1049,7 @@ const layerBase: Layer.Layer<
       });
       const expectedJson = yield* ProjectionStore.encodeTurnItemPayload(input.expected);
       return yield* writeIfStoredPayloadMatches(
-        sql<{ readonly payload_json: string }>`
-          SELECT payload_json
-          FROM orchestration_v2_projection_turn_items
-          WHERE turn_item_id = ${input.expected.id}
-          LIMIT 1
-        `,
+        HistoryItems.readItemById(sql, input.expected.id),
         expectedJson,
         input.events,
       );

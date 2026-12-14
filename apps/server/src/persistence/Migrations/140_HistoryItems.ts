@@ -26,13 +26,22 @@ export default Effect.gen(function* () {
   yield* sql`CREATE INDEX history_items_run ON history_items(run_id, ordinal)`;
   yield* sql`CREATE INDEX history_items_node ON history_items(node_id) WHERE node_id IS NOT NULL`;
 
+  // Position counts and offsets must stay on covering indexes in both tables.
+  yield* sql`
+    CREATE VIEW timeline_keys AS
+      SELECT thread_id, ordinal, turn_item_id FROM orchestration_v2_projection_turn_items
+      UNION ALL
+      SELECT thread_id, ordinal, turn_item_id FROM history_items
+  `;
+
+  // Match both arms’ column affinities so SQLite can push key lookups through joins.
   // Packed payload_json contains just the fields used to fold work. Read the original
   // with readItemPayloads before decoding, exporting or comparing an item.
   yield* sql`
     CREATE VIEW timeline_items AS
       SELECT turn_item_id, thread_id, run_id, node_id, parent_item_id, ordinal, type, status,
-        inline_work_output, payload_json, NULL AS block_id, NULL AS row_index,
-        octet_length(payload_json) AS payload_bytes
+        inline_work_output, payload_json, CAST(NULL AS INTEGER) AS block_id, CAST(NULL AS INTEGER) AS row_index,
+        CAST(octet_length(payload_json) AS INTEGER) AS payload_bytes
       FROM orchestration_v2_projection_turn_items
       UNION ALL
       SELECT turn_item_id, thread_id, run_id, node_id, parent_item_id, ordinal, type, status,
