@@ -875,3 +875,81 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 });
+
+describe("watching a pull request through the merge queue", () => {
+  it("consumes equal protection edits but surfaces a changed blocker", () => {
+    const comment = {
+      ...remark("mergify[bot]", "2026-10-02T12:01:00.000Z"),
+      kind: "issue-comment" as const,
+      body: "# Merge Protections\n| 🔴 | **🚦 Auto\\-queue** | you |",
+    };
+    const first = evaluatePullRequestWatch(watch(), detail(), [comment]);
+    assert.equal(first.changes.length, 1);
+    const edited = {
+      ...comment,
+      editedAt: "2026-10-02T12:02:00.000Z",
+      body: comment.body + "\nETA changed",
+    };
+    const next = evaluatePullRequestWatch(first.next, detail(), [edited]);
+    assert.deepEqual(next.changes, []);
+    assert.equal(next.next.remarksThrough, edited.editedAt);
+    const queued = detail({
+      checks: [{ ...check("Mergify Merge Queue", "pending"), description: "Queued at position 1" }],
+    });
+    assert.deepEqual(evaluatePullRequestWatch(watch(), queued, [comment]).changes, []);
+    assert.equal(
+      evaluatePullRequestWatch(next.next, queued, [
+        {
+          ...edited,
+          editedAt: "2026-10-02T12:03:00.000Z",
+          body: comment.body + "\n| 🔴 | Review | you |",
+        },
+      ]).changes.length,
+      1,
+    );
+  });
+  it("keeps queue transitions out of the merge watch reply limit", () => {
+    const tired = watch({ until: "merged", wakes: 9 });
+    const comment = {
+      ...remark("mergify[bot]", "2026-10-02T12:03:00.000Z"),
+      kind: "issue-comment" as const,
+      body: "# Merge Protections\n| 🔴 | Review | you |",
+    };
+    const result = evaluatePullRequestWatch(tired, detail(), [comment]);
+    assert.equal(result.exhausted, false);
+    assert.equal(result.changes.length, 1);
+    assert.isTrue(
+      evaluatePullRequestWatch(tired, detail(), [{ ...comment, body: "ordinary reply" }]).exhausted,
+    );
+    assert.isTrue(evaluatePullRequestWatch(watch({ wakes: 9 }), detail(), [comment]).exhausted);
+  });
+});
+
+it("ignores Mergify estimate edits but wakes for validation and removal", () => {
+  const update = (
+    minute: number,
+    state: string,
+    draft: number | null,
+    conditions: string[] = [],
+  ) => ({
+    ...remark("mergify[bot]", STARTED),
+    kind: "issue-comment" as const,
+    editedAt: `2026-10-02T12:0${minute}:00.000Z`,
+    body: `<!-- -*- Mergify Payload -*- ${JSON.stringify({ state, queued_at: STARTED, estimated_time_of_merge: minute, position: minute, speculative_check_pr: draft, required_conditions: conditions })} -*- Mergify Payload End -*- -->`,
+  });
+  const first = evaluatePullRequestWatch(watch(), detail(), [update(1, "queued", null)]);
+  const estimate = evaluatePullRequestWatch(first.next, detail(), [update(2, "queued", null)]);
+  assert.deepEqual(estimate.changes, []);
+  assert.equal(
+    evaluatePullRequestWatch(estimate.next, detail(), [update(3, "queued", null, ["build"])])
+      .changes.length,
+    1,
+  );
+  const validation = evaluatePullRequestWatch(estimate.next, detail(), [update(3, "queued", 123)]);
+  assert.equal(validation.changes.length, 1);
+  assert.equal(
+    evaluatePullRequestWatch(validation.next, detail(), [update(4, "dequeued", 123)]).changes
+      .length,
+    1,
+  );
+});

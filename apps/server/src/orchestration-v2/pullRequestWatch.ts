@@ -51,6 +51,31 @@ function isReviewAcknowledgement(remark: PullRequestComment): boolean {
   );
 }
 
+// Compare queue entries and validation drafts, ignoring position and ETA.
+// Unrecognized messages and every ejection still reach the agent.
+function queueEntry(comment: PullRequestComment): string | undefined {
+  const raw = comment.body
+    .split("-*- Mergify Payload -*-")[1]
+    ?.split("-*- Mergify Payload End -*-")[0];
+  if (!raw) return undefined;
+  try {
+    const data = JSON.parse(raw) as {
+      state?: string;
+      queued_at?: string;
+      estimated_time_of_merge?: unknown;
+      position?: unknown;
+    };
+    if (data.state === "queued" && data.queued_at && Number.isFinite(Date.parse(data.queued_at))) {
+      delete data.estimated_time_of_merge;
+      delete data.position;
+      return JSON.stringify([comment.id, data]);
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
   detail: Pick<
@@ -242,7 +267,50 @@ export function evaluatePullRequestWatch(
       remark.author?.login.toLowerCase() !== own
     );
   });
-  const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
+  const mergify = (remark: PullRequestComment) =>
+    remark.kind === "issue-comment" && /^mergify(?:\[bot\])?$/i.test(remark.author?.login ?? "");
+  let mergeQueueEntry = headMoved ? undefined : watch.mergeQueueEntry;
+  const queueUpdates = fresh.filter(
+    (r) => mergify(r) && r.body.includes("-*- Mergify Payload -*-"),
+  );
+  const latestQueue = queueUpdates.toSorted(
+    (a, b) => Date.parse(activeAt(b)) - Date.parse(activeAt(a)),
+  )[0];
+  if (latestQueue) mergeQueueEntry = queueEntry(latestQueue);
+  const admitted = checks.some(
+    (check) =>
+      check.name === "Mergify Merge Queue" &&
+      check.status === "pending" &&
+      /^(?:running merge queue checks\b|(?:(?:the|your) pull request is )?queued\b)/i.test(
+        check.description ?? "",
+      ),
+  );
+  let mergeProtections = headMoved ? undefined : watch.mergeProtections;
+  const transitions = new Set<PullRequestComment>();
+  if (latestQueue && mergeQueueEntry) transitions.add(latestQueue);
+  const actionable = fresh.filter((remark) => {
+    if (isReviewAcknowledgement(remark)) return false;
+    if (!mergify(remark)) return true;
+    if (
+      remark === latestQueue &&
+      mergeQueueEntry &&
+      !headMoved &&
+      watch.mergeQueueEntry === mergeQueueEntry
+    )
+      return false;
+    if (!remark.body.startsWith("# Merge Protections")) return true;
+    const rows = remark.body.split(/\r?\n/).filter((line) => /^\|\s*[🔴🟠🟢]/u.test(line));
+    if (!rows.length) return true;
+    transitions.add(remark);
+    const blocked = rows.filter((row) => !/^\|\s*🟢/u.test(row));
+    const conditions = remark.body.split(/\r?\n/).filter((line) => /^- \[[ xX]\]/.test(line));
+    const state = JSON.stringify([remark.id, ...rows.toSorted(), ...conditions.toSorted()]);
+    const changed = mergeProtections !== state;
+    mergeProtections = state;
+    return (
+      changed && !(admitted && blocked.length && blocked.every((row) => /Auto\\?-queue/i.test(row)))
+    );
+  });
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
@@ -285,7 +353,12 @@ export function evaluatePullRequestWatch(
 
   const commentsOnly = changes.length > 0 && changes.every((change) => change.kind === "remarks");
   const progress = headMoved || (changes.length > 0 && !commentsOnly);
-  const wakes = (progress ? 0 : watch.wakes) + (commentsOnly ? 1 : 0);
+  // Queue transitions are progress for a merge watch. Ordinary bot replies still count.
+  const queueProgress =
+    watch.until === "merged" &&
+    commentsOnly &&
+    actionable.every((remark) => transitions.has(remark));
+  const wakes = (progress ? 0 : watch.wakes) + (commentsOnly && !queueProgress ? 1 : 0);
   return {
     changes,
     next: {
@@ -299,6 +372,8 @@ export function evaluatePullRequestWatch(
       approvalAnnounced,
       remarksThrough,
       remarkIds,
+      ...(mergeProtections && { mergeProtections }),
+      ...(mergeQueueEntry && { mergeQueueEntry }),
       conflicting,
       rebaseRequired,
       mergeQueueRemovalId,
