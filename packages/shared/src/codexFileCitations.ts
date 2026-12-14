@@ -65,8 +65,8 @@ export function resolveCodexFileCitationLink(
 
   const lineRangeStart = positiveInteger(attributes?.line_range_start);
   const decodedFileUrl = decodeFileUrl(path);
-  // An encoded drive separator already belongs to a sandbox URI, not a literal filename.
-  const sandboxFile = /^sandbox:[a-z]:%5c/i.test(path) ? parseMarkdownSandboxFileLink(path) : null;
+  // A sandbox URI is already percent-encoded; escaping its `%` again would name a different file.
+  const sandboxFile = parseMarkdownSandboxFileLink(path);
   const destinationPath = sandboxFile
     ? path
     : markdownDestinationPath(path, decodedFileUrl !== null);

@@ -51,6 +51,8 @@ describe("remarkCodexDirectives", () => {
 
   it.each([
     ["sandbox:C:%5CUsers%5Creport.md", "C:\\Users\\report.md:7", "report.md"],
+    ["sandbox:/C:%5CUsers%5Creport.md", "C:\\Users\\report.md:7", "report.md"],
+    ["sandbox:C:%2FUsers%2Freport.md", "C:/Users/report.md:7", "report.md"],
     ["C:\\Users\\my%20report.md", "C:\\Users\\my%20report.md:7", "my%20report.md"],
   ])(
     "preserves the file target when rendering and copying a citation to %s",
