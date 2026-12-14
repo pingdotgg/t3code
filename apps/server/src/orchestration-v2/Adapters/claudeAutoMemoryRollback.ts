@@ -1,3 +1,5 @@
+import type * as Path from "effect/Path";
+
 import { field } from "../unknownField.ts";
 
 export interface ClaudeAutoMemoryRestore {
@@ -27,6 +29,37 @@ function fileWrite(result: unknown) {
       ? before.replaceAll(oldString, () => newString)
       : before.replace(oldString, () => newString);
   return { filePath, before, after };
+}
+
+/**
+ * Whether a Write/Edit target is auto-memory: `<projectsDir>/<project>/memory/**`, or inside one
+ * of `autoMemoryDirs` (the configured folder and its real path, since transcripts keep either).
+ */
+export function isClaudeAutoMemoryPath(
+  filePath: string,
+  roots: {
+    readonly path: Path.Path;
+    readonly projectsDir: string;
+    readonly autoMemoryDirs: ReadonlyArray<string>;
+  },
+): boolean {
+  const { path } = roots;
+  if (!path.isAbsolute(filePath)) return false;
+  const file = path.resolve(filePath);
+  const below = (root: string) => {
+    const relative = path.relative(path.resolve(root), file);
+    return relative.length > 0 &&
+      relative !== ".." &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relative)
+      ? relative
+      : undefined;
+  };
+  const [, folder, ...rest] = below(roots.projectsDir)?.split(path.sep) ?? [];
+  return (
+    (folder === "memory" && rest.length > 0) ||
+    roots.autoMemoryDirs.some((root) => below(root) !== undefined)
+  );
 }
 
 // Claude Code stamps a note's frontmatter `modified:` line on every write, after the content the

@@ -6377,25 +6377,39 @@ describe("ClaudeAdapterV2 rollback", () => {
         const memoryDir = path.join(projectDir, "memory");
         yield* fileSystem.makeDirectory(memoryDir, { recursive: true });
         const note = path.join(memoryDir, "secret-word.md");
-        yield* fileSystem.writeFileString(note, "pineapple");
+        // A user-level autoMemoryDirectory is memory too; a folder that only shares its name prefix is not.
+        const sharedDir = path.join(configDir, "memory-shared");
+        const sharedNote = path.join(sharedDir, "secret-word.md");
+        const siblingNote = path.join(`${sharedDir}2`, "secret-word.md");
+        yield* fileSystem.makeDirectory(sharedDir);
+        yield* fileSystem.makeDirectory(path.dirname(siblingNote));
+        yield* fileSystem.writeFileString(
+          path.join(configDir, "settings.json"),
+          encodeJsonString({ autoMemoryDirectory: sharedDir }),
+        );
+        for (const file of [note, sharedNote, siblingNote]) {
+          yield* fileSystem.writeFileString(file, "pineapple");
+        }
         yield* fileSystem.writeFileString(
           path.join(projectDir, `${NATIVE_SESSION}.jsonl`),
           [
             ...(headMessageId === undefined
               ? []
               : [encodeJsonString({ type: "assistant", uuid: headMessageId, parentUuid: null })]),
-            encodeJsonString({
-              type: "user",
-              uuid: "removed-note",
-              parentUuid: headMessageId ?? null,
-              isSidechain: false,
-              toolUseResult: {
-                type: "create",
-                filePath: note,
-                content: "pineapple",
-                originalFile: null,
-              },
-            }),
+            ...[note, sharedNote, siblingNote].map((filePath, index) =>
+              encodeJsonString({
+                type: "user",
+                uuid: `removed-note-${index}`,
+                parentUuid: index === 0 ? (headMessageId ?? null) : `removed-note-${index - 1}`,
+                isSidechain: false,
+                toolUseResult: {
+                  type: "create",
+                  filePath,
+                  content: "pineapple",
+                  originalFile: null,
+                },
+              }),
+            ),
           ].join("\n"),
         );
 
@@ -6409,6 +6423,8 @@ describe("ClaudeAdapterV2 rollback", () => {
           providerThreadTurns: [h.lastProviderTurn()],
         });
         assert.isFalse(yield* fileSystem.exists(note));
+        assert.isFalse(yield* fileSystem.exists(sharedNote));
+        assert.equal(yield* fileSystem.readFileString(siblingNote), "pineapple");
         assert.equal(
           rolledBack.providerThread.forkedFrom?.providerThreadId,
           providerThread.forkedFrom?.providerThreadId,

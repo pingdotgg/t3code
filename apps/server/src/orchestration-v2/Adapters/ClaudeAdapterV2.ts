@@ -28,6 +28,7 @@ import {
 } from "./claudeWorkflowProgress.ts";
 import {
   createClaudeAutoMemoryRestoreCollector,
+  isClaudeAutoMemoryPath,
   isUnchangedSinceRemovedWrite,
 } from "./claudeAutoMemoryRollback.ts";
 import {
@@ -232,6 +233,7 @@ import {
   claudeSignedOutMessage,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
+  resolveClaudeAutoMemoryDirectory,
   resolveClaudeHomePath,
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
@@ -15237,6 +15239,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
         });
 
+        const claudeAutoMemoryDirs = Effect.fnUntraced(function* (projectsDir: string) {
+          return yield* resolveClaudeAutoMemoryDirectory({
+            configDir: path.dirname(projectsDir),
+            cwd: session.cwd,
+            home: yield* HostProcess.HomeDirectory,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+        });
+
         const locateClaudeTranscript = Effect.fnUntraced(function* (nativeThreadId: string) {
           const projectsDir = yield* claudeProjectsDir;
           let newest: { readonly path: string; readonly mtime: number } | undefined;
@@ -15263,16 +15276,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const transcriptPath = yield* locateClaudeTranscript(input.nativeThreadId);
             if (transcriptPath === undefined) return;
             const projectsDir = yield* claudeProjectsDir;
-            const collector = createClaudeAutoMemoryRestoreCollector((filePath) => {
-              const relative = path.relative(projectsDir, path.resolve(filePath));
-              const [project, folder, ...rest] = relative.split(path.sep);
-              return (
-                !path.isAbsolute(relative) &&
-                project !== ".." &&
-                folder === "memory" &&
-                rest.length > 0
-              );
-            });
+            const autoMemoryDirs = yield* claudeAutoMemoryDirs(projectsDir);
+            const collector = createClaudeAutoMemoryRestoreCollector((filePath) =>
+              isClaudeAutoMemoryPath(filePath, { path, projectsDir, autoMemoryDirs }),
+            );
             yield* fileSystem.stream(transcriptPath).pipe(
               Stream.decodeText(),
               Stream.splitLines,

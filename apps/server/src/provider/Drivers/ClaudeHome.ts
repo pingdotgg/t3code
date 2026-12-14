@@ -1,3 +1,4 @@
+import { resolveSettings as resolveClaudeSettings } from "@anthropic-ai/claude-agent-sdk";
 import type { ClaudeSettings, ProviderInstanceEnvironment } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -10,6 +11,7 @@ import {
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
@@ -150,6 +152,66 @@ export const claudeLocalSettingsDirectory = Effect.fn("claudeLocalSettingsDirect
     if (path.dirname(directory) === directory) return cwd;
   }
 });
+
+const decodeClaudeAutoMemorySettings = Schema.decodeUnknownEffect(
+  fromLenientJson(
+    Schema.StructWithRest(
+      Schema.Struct({ autoMemoryDirectory: Schema.optionalKey(Schema.String) }),
+      [Schema.Record(Schema.String, Schema.Unknown)],
+    ),
+  ),
+);
+
+/**
+ * The `autoMemoryDirectory` Claude Code writes notes to for `cwd`, as configured and as its real
+ * path; empty when unset. Claude Code ignores the key in project `.claude/settings.json`, so a
+ * repository cannot point rollback deletes elsewhere; this reads only managed, user and local.
+ */
+export const resolveClaudeAutoMemoryDirectory = Effect.fn("resolveClaudeAutoMemoryDirectory")(
+  function* (input: { readonly configDir: string; readonly cwd: string; readonly home: string }) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const readSetting = (filePath: string) =>
+      fileSystem.readFileString(filePath).pipe(
+        Effect.flatMap(decodeClaudeAutoMemorySettings),
+        Effect.map((settings) => settings.autoMemoryDirectory),
+        Effect.orElseSucceed(() => undefined),
+      );
+    // resolveSettings reads the policy tier but not the remote-settings cache, so pass that in.
+    // Its user source is the host's home and its local source is cwd only, so those are read here.
+    const remote = yield* readSetting(path.join(input.configDir, "remote-settings.json"));
+    const managed = yield* Effect.tryPromise({
+      try: () =>
+        resolveClaudeSettings({
+          settingSources: [],
+          ...(remote === undefined
+            ? {}
+            : { serverManagedSettings: { autoMemoryDirectory: remote } }),
+        }),
+      catch: () => null,
+    }).pipe(
+      Effect.map((resolved) => resolved.effective.autoMemoryDirectory),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const localDirectory = yield* claudeLocalSettingsDirectory(input.cwd);
+    const candidates = [
+      path.join(localDirectory, ".claude", "settings.local.json"),
+      ...(localDirectory === input.cwd
+        ? []
+        : [path.join(input.cwd, ".claude", "settings.local.json")]),
+      path.join(input.configDir, "settings.json"),
+    ];
+    let configured = managed;
+    for (const candidate of candidates) configured ??= yield* readSetting(candidate);
+    const expanded = expandHomePath(configured?.trim() ?? "", input.home);
+    if (!path.isAbsolute(expanded)) return [];
+    const directory = path.resolve(expanded);
+    const realDirectory = yield* fileSystem
+      .realPath(directory)
+      .pipe(Effect.orElseSucceed(() => directory));
+    return realDirectory === directory ? [directory] : [directory, realDirectory];
+  },
+);
 
 export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationGroupKey")(
   function* (
