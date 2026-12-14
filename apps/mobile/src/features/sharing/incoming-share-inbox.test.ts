@@ -174,5 +174,23 @@ describe("IncomingShareInbox", () => {
     await expect(inbox.reserve("share-stable", destination)).resolves.toEqual([
       { ...draft("share-stable"), destination },
     ]);
+    await expect(
+      inbox.reserve("share-stable", { ...destination, threadId: "thread-1" }),
+    ).rejects.toThrow();
+
+    await expect(inbox.releaseReservation("share-stable", destination)).resolves.toEqual([
+      draft("share-stable"),
+    ]);
+    await expect(
+      inbox.reserve("share-stable", { ...destination, threadId: "thread-1" }),
+    ).resolves.toEqual([
+      { ...draft("share-stable"), destination: { ...destination, threadId: "thread-1" } },
+    ]);
+    await expect(
+      inbox.releaseReservation("share-stable", { ...destination, threadId: "thread-1" }),
+    ).resolves.toEqual([draft("share-stable")]);
+    await expect(inbox.reserve("share-stable", destination)).resolves.toEqual([
+      { ...draft("share-stable"), destination },
+    ]);
   });
 });

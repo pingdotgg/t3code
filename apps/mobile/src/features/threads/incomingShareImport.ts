@@ -57,11 +57,11 @@ function isShareImportInFlight(phase: ShareImportPhase): boolean {
 }
 
 /**
- * One draft route importing one share into one draft. Plain data, compared
+ * One route importing one share into one composer draft. Plain data, compared
  * structurally, so the screen can build it on every render.
  */
 export interface ShareImportTarget {
-  /** The draft route's flow key; the import is abandoned once it leaves the stack. */
+  /** The route's flow key; the import is abandoned once it leaves the stack. */
   readonly flowKey: string;
   readonly routeKey: string;
   readonly draftKey: string;
@@ -104,12 +104,13 @@ export interface ShareImportDeps {
   readonly onImportFailure: (target: ShareImportTarget, error: unknown) => void;
   /** Reported even after the route left: the undo is still incomplete. */
   readonly onCancelFailure: (target: ShareImportTarget, error: unknown) => void;
-  /** Leaves the draft route once its import is cancelled. */
+  /** Handles cancel completion (leaves a draft route, or dismisses on an existing thread). */
   readonly leave: (target: ShareImportTarget) => void;
 }
 
 interface Entry {
   readonly target: ShareImportTarget;
+  readonly shareCreatedAt: string | null;
   phase: ShareImportPhase;
   readonly controller: AbortController;
   /** Set when another draft of the same route took over before this import finished. */
@@ -134,6 +135,7 @@ function keyOf(target: ShareImportTarget): string {
     target.draftKey,
     target.destination.environmentId,
     target.destination.projectId,
+    target.destination.threadId ?? null,
     target.shareId,
   ]);
 }
@@ -144,7 +146,7 @@ interface ImportedShare {
 }
 
 /**
- * Share imports for draft routes. Imports do durable writes, so each is tied to
+ * Share imports for draft and thread routes. Imports do durable writes, so each is tied to
  * its target, not an atom node that can be rebuilt. Reading a target's phase atom
  * starts its import at most once; alerts, navigation and notifications all
  * follow an await, never run inside the read.
@@ -292,8 +294,16 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
 
   function start(target: ShareImportTarget): Entry {
     const key = keyOf(target);
+    const currentShareCreatedAt = deps.getShare(target.shareId)?.createdAt ?? null;
     const existing = entries.get(key);
-    if (existing) return existing;
+    if (existing) {
+      const isFreshReplay =
+        (existing.phase === "done" || existing.phase === "cancelled") &&
+        currentShareCreatedAt !== null &&
+        currentShareCreatedAt !== existing.shareCreatedAt;
+      if (!isFreshReplay) return existing;
+      entries.delete(key);
+    }
     // A route imports into one draft at a time; a superseded import stops at
     // its next step and no longer reports failures.
     for (const [otherKey, other] of entries) {
@@ -304,6 +314,7 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
     }
     const entry: Entry = {
       target,
+      shareCreatedAt: currentShareCreatedAt,
       phase: "idle",
       controller: new AbortController(),
       superseded: false,
@@ -377,6 +388,9 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
     /** Whether this route already moved the share into one of its drafts. */
     importedAtom(flowKey: string, shareId: string) {
       return isImportedAtom(JSON.stringify([flowKey, shareId]));
+    },
+    start(target: ShareImportTarget): ShareImportPhase {
+      return start(target).phase;
     },
     retry(target: ShareImportTarget): void {
       const key = keyOf(target);

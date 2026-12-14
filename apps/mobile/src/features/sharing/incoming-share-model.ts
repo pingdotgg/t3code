@@ -33,11 +33,24 @@ export interface IncomingShareDraft {
 export interface IncomingShareDestination {
   readonly environmentId: string;
   readonly projectId: string;
+  readonly threadId?: string;
+}
+
+export function sameIncomingShareDestination(
+  left: IncomingShareDestination,
+  right: IncomingShareDestination,
+): boolean {
+  return (
+    left.environmentId === right.environmentId &&
+    left.projectId === right.projectId &&
+    left.threadId === right.threadId
+  );
 }
 
 const IncomingShareDestinationSchema = Schema.Struct({
   environmentId: Schema.String,
   projectId: Schema.String,
+  threadId: Schema.optional(Schema.String),
 });
 
 export const IncomingShareDraftSchema = Schema.Struct({

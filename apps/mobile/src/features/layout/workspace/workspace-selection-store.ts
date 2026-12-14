@@ -37,18 +37,37 @@ const REMEMBERS = Platform.OS === "ios";
 // the foreground rather than on every chat switch.
 let selections: WorkspaceSelections = {};
 let saved = selections;
+let lastThread: WorkspaceSelections["threads"];
+let savedLastThread: WorkspaceSelections["threads"];
+let hydrated = false;
 let hydration: Promise<void> | null = null;
+let appStateSubscribed = false;
 // The chat a tab switch or a cold start reopened by itself, until the user opens something.
 let reopened: WorkspaceSelections["threads"];
 let reopenings = 0;
 
 function save() {
-  const writing = selections;
-  if (saved === writing) return;
-  // Marked saved only once written, so a failed write is retried on the next background.
-  void savePreferencesPatch({ workspaceSelections: writing })
+  if (REMEMBERS) {
+    const writing = selections;
+    if (saved === writing) return;
+    // Marked saved only once written, so a failed write is retried on the next background.
+    void savePreferencesPatch({ workspaceSelections: writing })
+      .then(() => {
+        saved = writing;
+      })
+      .catch(() => undefined);
+    return;
+  }
+  const writing = lastThread;
+  if (savedLastThread === writing) return;
+  void savePreferencesPatch({
+    workspaceSelections:
+      writing === undefined
+        ? {}
+        : { threads: { environmentId: writing.environmentId, threadId: writing.threadId } },
+  })
     .then(() => {
-      saved = writing;
+      savedLastThread = writing;
     })
     .catch(() => undefined);
 }
@@ -76,17 +95,40 @@ function withoutRouteKeys(saved: WorkspaceSelections | undefined): WorkspaceSele
 
 /** Loads the saved selections once; pages visited before it resolves win over saved ones. */
 export function hydrateWorkspaceSelections() {
-  if (!REMEMBERS) return Promise.resolve();
   hydration ??= loadPreferences()
     .then((preferences) => {
-      selections = { ...withoutRouteKeys(preferences.workspaceSelections), ...selections };
-      saved = selections;
-      AppState.addEventListener("change", (status) => {
-        if (status !== "active") save();
-      });
+      const stored = withoutRouteKeys(preferences.workspaceSelections);
+      if (REMEMBERS) {
+        selections = { ...stored, ...selections };
+        saved = selections;
+      } else {
+        lastThread ??= stored.threads;
+        savedLastThread = stored.threads;
+      }
+      if (!appStateSubscribed) {
+        appStateSubscribed = true;
+        AppState.addEventListener("change", (status) => {
+          if (status !== "active") save();
+        });
+      }
     })
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .then(() => {
+      hydrated = true;
+    });
   return hydration;
+}
+
+export function isWorkspaceSelectionsHydrated(): boolean {
+  return hydrated;
+}
+
+export function lastOpenedWorkspaceThread(): {
+  readonly environmentId: string;
+  readonly threadId: string;
+} | null {
+  const thread = REMEMBERS ? selections.threads : lastThread;
+  return thread ? { environmentId: thread.environmentId, threadId: thread.threadId } : null;
 }
 
 export function currentWorkspaceSelections() {
@@ -98,8 +140,18 @@ export function currentWorkspaceSelections() {
  * showing. The initial state, such as a cold start's reopened chat, reaches only `onReady`.
  */
 export function recordWorkspaceSelections(state: NavigationState | undefined) {
-  if (!REMEMBERS || !state) return;
+  if (!state) return;
   const routes = state.routes.slice(0, state.index + 1);
+  if (!REMEMBERS) {
+    const updated = workspaceSelectionsIn(routes, lastThread ? { threads: lastThread } : {});
+    if (updated.threads && !sameThread(updated.threads, lastThread)) {
+      lastThread = {
+        environmentId: updated.threads.environmentId,
+        threadId: updated.threads.threadId,
+      };
+    }
+    return;
+  }
   selections = workspaceSelectionsIn(routes, selections);
   // Opening another chat, or anything from the reopened one, makes what is on screen the user's.
   if (
@@ -202,6 +254,7 @@ export function workspaceThreadReturnPosition(environmentId: EnvironmentId, thre
 export function forgetWorkspaceThread(environmentId: EnvironmentId, threadId: ThreadId) {
   const { threads, ...rest } = selections;
   if (threads && sameThread(threads, { environmentId, threadId })) selections = rest;
+  if (lastThread && sameThread(lastThread, { environmentId, threadId })) lastThread = undefined;
   if (reopened && sameThread(reopened, { environmentId, threadId })) reopened = undefined;
 }
 

@@ -209,4 +209,58 @@ describe("incoming share imports", () => {
     expect(deps.onImportFailure).not.toHaveBeenCalled();
     watched.unmount();
   });
+
+  it("re-imports a fresh share with the same id on the same thread route after done", async () => {
+    const { deps, inbox, imports } = setup();
+    const target = importTarget({
+      flowKey: "thread:route-1:env-1:thread-1",
+      draftKey: "env-1:thread-1",
+      destination: { ...destination, threadId: "thread-1" },
+    });
+
+    imports.start(target);
+    await imports.settled(target);
+    expect(deps.consume).toHaveBeenCalledTimes(1);
+
+    inbox.set("share-1", { ...share(), createdAt: "2026-01-01T00:01:00.000Z" });
+    imports.start(target);
+    await imports.settled(target);
+    expect(deps.consume).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears inFlightAtom after consume so a queued second share on the same thread can start", async () => {
+    const { deps, inbox, imports, registry } = setup();
+    const flowKey = "thread:route-1:env-1:thread-1";
+    const threadDestination = { ...destination, threadId: "thread-1" };
+    const first = importTarget({
+      flowKey,
+      draftKey: "env-1:thread-1",
+      destination: threadDestination,
+      shareId: "share-1",
+    });
+    const second = importTarget({
+      flowKey,
+      draftKey: "env-1:thread-1",
+      destination: threadDestination,
+      shareId: "share-2",
+    });
+    inbox.set("share-2", { ...share(), id: "share-2", createdAt: "2026-01-01T00:01:00.000Z" });
+
+    let startedSecond = false;
+    const stop = registry.subscribe(imports.inFlightAtom(flowKey), (inFlight) => {
+      if (!inFlight && !startedSecond) {
+        startedSecond = true;
+        imports.start(second);
+      }
+    });
+
+    imports.start(first);
+    expect(registry.get(imports.inFlightAtom(flowKey))).toBe(true);
+    await imports.settled(first);
+    await imports.settled(second);
+    stop();
+
+    expect(startedSecond).toBe(true);
+    expect(deps.consume).toHaveBeenCalledTimes(2);
+  });
 });
