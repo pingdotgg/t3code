@@ -286,4 +286,11 @@ it("matches plain-text paragraph and line-break splitting across user and assist
       [{ name: "design", displayName: "Design" }],
     ),
   ).toEqual(["Use Design now"]);
+  expect(
+    searchableMessageSegments({
+      role: "assistant",
+      text: "First\n\t\nSecond\n\n1.\tItem",
+      streaming: false,
+    }),
+  ).toEqual(["First", "Second", "Item"]);
 });

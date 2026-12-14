@@ -114,12 +114,16 @@ interface TextTree {
 // Any character or line-boundary pattern that could trigger CommonMark, GFM autolinks/tables,
 // file-path autolinking, HTML/entities, Codex directives, insights, or line-whitespace trimming.
 const PLAIN_TEXT_DISQUALIFIER =
-  /[\u0000-\u0008\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|!@★]|(?:^|\n)(?: |[#>=+-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/i;
+  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|!@★]|(?:^|\n)(?: |[#>=+-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/i;
 
 function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean): string[] | null {
   if (PLAIN_TEXT_DISQUALIFIER.test(markdown)) return null;
-  const trimmed = markdown.replace(/^\n+|\n+$/g, "");
-  if (trimmed.length === 0) return [];
+  let start = 0;
+  let end = markdown.length;
+  while (start < end && markdown[start] === "\n") start++;
+  while (end > start && markdown[end - 1] === "\n") end--;
+  if (start === end) return [];
+  const trimmed = markdown.slice(start, end);
   const segments: string[] = [];
   for (const paragraph of trimmed.split(/\n{2,}/)) {
     if (!preserveBreaks) {
