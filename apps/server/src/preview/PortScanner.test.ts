@@ -1,3 +1,5 @@
+import * as NodeNet from "node:net";
+
 import { it as effectIt } from "@effect/vitest";
 import { ThreadId, type DiscoveredLocalServer } from "@t3tools/contracts";
 import * as ProcessGroup from "@t3tools/provider-core/server/processGroup";
@@ -16,6 +18,7 @@ import { FetchHttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
+import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PortScanner from "./PortScanner.ts";
 
@@ -522,8 +525,54 @@ effectIt.effect("ignores a partial Windows netstat snapshot when one query exits
       { port: 5173, pid: 1234, processName: "node", url: "http://localhost:5173" },
     ]);
     expect(requests).toEqual([]);
-  }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layer), Effect.provideService(WindowsTcpListeners.NativeBinding, null));
 });
+
+effectIt.effect(
+  "reads Windows IPv4 and IPv6 TCP listeners natively via FFI without spawning netstat",
+  () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) !== "win32") return;
+      const bindServer = (host: string) =>
+        Effect.acquireRelease(
+          Effect.promise(
+            () =>
+              new Promise<{ readonly server: NodeNet.Server; readonly port: number }>(
+                (resolve, reject) => {
+                  const server = NodeNet.createServer();
+                  server.once("error", reject);
+                  server.listen(0, host, () => {
+                    const address = server.address();
+                    if (address === null || typeof address === "string") {
+                      server.close();
+                      reject(new Error(`Unexpected socket address for ${host}`));
+                      return;
+                    }
+                    resolve({ server, port: address.port });
+                  });
+                },
+              ),
+          ),
+          ({ server }) =>
+            Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
+        );
+      const v4 = yield* bindServer("127.0.0.1");
+      const v6 = yield* bindServer("::1");
+      let spawnCalls = 0;
+      const runner: ProcessRunner.ProcessRunner["Service"] = {
+        run: () =>
+          Effect.sync(() => {
+            spawnCalls += 1;
+            throw new Error("should not spawn netstat when native FFI is available");
+          }),
+      };
+      const listeners = yield* WindowsTcpListeners.queryWindowsTcpListeners(runner, "netstat.exe");
+      expect(spawnCalls).toBe(0);
+      expect(listeners).not.toBeNull();
+      expect(listeners).toContainEqual({ port: v4.port, pid: process.pid });
+      expect(listeners).toContainEqual({ port: v6.port, pid: process.pid });
+    }).pipe(Effect.scoped),
+);
 
 effectIt.effect("rechecks the socket owner before stopping a Linux server without lsof", () => {
   let holder = "4242";
@@ -1051,6 +1100,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
       Effect.scoped,
       Effect.provide(layer),
       Effect.provideService(WindowsProcessEnvironment.NativeBinding, null),
+      Effect.provideService(WindowsTcpListeners.NativeBinding, null),
     );
   },
 );
