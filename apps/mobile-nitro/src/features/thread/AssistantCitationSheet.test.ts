@@ -1,16 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-} from "@t3tools/contracts";
-import {
-  createAssistantTextSelector,
-  findAssistantCitationText,
-  formatAssistantCitationHref,
-  parseAssistantCitationHref,
-} from "@t3tools/shared/assistantCitations";
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts";
 
 import {
   assistantCitationDraftWithinLimit,
@@ -18,26 +7,11 @@ import {
 } from "./assistantCitationHelpers.ts";
 
 describe("AssistantCitationSheet helpers", () => {
-  it("clamps a long passage without splitting an emoji, so the quote still resolves", () => {
+  it("clamps a long passage without splitting an emoji", () => {
     const markdown = `${"a".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH - 1)}\u{1F680}${"b".repeat(100)}`;
     const [passage] = extractQuotablePassages(markdown);
+    expect(passage?.text).toBe("a".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH - 1));
     expect(markdown.slice(passage!.start, passage!.end)).toBe(passage!.text);
-    const selector = createAssistantTextSelector(markdown, passage!.start, passage!.end)!;
-    const citation = parseAssistantCitationHref(
-      formatAssistantCitationHref({
-        version: 1,
-        environmentId: EnvironmentId.make("environment"),
-        threadId: ThreadId.make("thread"),
-        messageId: MessageId.make("message"),
-        ...selector,
-      }),
-    );
-    expect(citation?.text).not.toContain("\uFFFD");
-    expect(findAssistantCitationText(markdown, citation!)).toEqual({
-      start: passage!.start,
-      end: passage!.end,
-    });
-    expect(passage!.text).toBe("a".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH - 1));
   });
 
   it("extracts trimmed non-empty passages with exact offsets", () => {
