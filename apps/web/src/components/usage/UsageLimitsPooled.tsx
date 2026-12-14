@@ -68,13 +68,13 @@ export function UsageLimitsSection({
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
-  const empty = pools.length === 0 && externalLinks.length === 0 && quotaSources.length === 0;
-  if (empty && accessPrompts.length > 0) return <UsageAccessQuestion prompts={accessPrompts} />;
+  const hasBalances =
+    pools.length > 0 ||
+    quotaSources.some((source) =>
+      source.quotaAccounts?.some((account) => account.windows.length > 0),
+    );
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      {empty && notices.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{gt`No limits reported.`}</p>
-      ) : null}
       {pools.map((pool) => (
         <UsageLimitLedger
           key={pool.driver}
@@ -133,7 +133,13 @@ export function UsageLimitsSection({
           <ManageUsageButton link={link} />
         </section>
       ))}
-      <LimitNotices notices={notices} />
+      {!hasBalances && accessPrompts.length > 0 ? (
+        <UsageAccessQuestion prompts={accessPrompts} />
+      ) : !hasBalances && externalLinks.length === 0 && notices.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{gt`No limits reported.`}</p>
+      ) : (
+        <LimitNotices notices={notices} />
+      )}
     </div>
   );
 }

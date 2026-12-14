@@ -166,7 +166,7 @@ export function ThreadDetailsUsage({
             instanceId={providerInstanceId}
             providers={providers}
           />
-        ) : (notice || resolved?.kind === "stale") && quotas.length === 0 ? (
+        ) : resolved?.kind === "stale" || (notice && quotas.length === 0) ? (
           <UsageRow
             label={gt({ context: "usage limits row label" })`Limits`}
             fill={null}
