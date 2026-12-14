@@ -8,8 +8,10 @@ import { useMemo, useSyncExternalStore } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
-import { useComposerDraftPreview } from "../../state/composerDrafts.ts";
-import { newChatDraftAtom } from "../../state/newChat.ts";
+import { clearDraftAttachments } from "../../state/composerAttachments.ts";
+import { clearComposerDraft, dictatedChatsAtom } from "../../state/composerDrafts.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { type NewChatDraft, newChatDraftAtom, resetNewChat } from "../../state/newChat.ts";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import { resolveVoiceComposerPresentation } from "../voice/voiceInputPresentation.ts";
 import {
@@ -35,46 +37,61 @@ const PROJECT_ICON_SIZE = 20;
 export type ListedTask =
   | PendingTask
   | (Pick<PendingTask, "key" | "title" | "environmentId" | "projectId" | "branch"> & {
-      readonly draft: true;
+      readonly draft: NewChatDraft;
       readonly failure?: never;
     });
 
 export function usePendingTasks(): ReadonlyArray<ListedTask> {
   const m = useMessages();
   const queued = useAtomValue(pendingTasksAtom);
-  const draft = useAtomValue(newChatDraftAtom);
+  const chats = useAtomValue(dictatedChatsAtom);
   const { subscribe, getSnapshot } = globalVoiceSession;
   const ownerKey = useSyncExternalStore(subscribe, () => getSnapshot().ownerKey);
   const state = useSyncExternalStore(subscribe, () => getSnapshot().state);
-  const key = draft?.environmentId
-    ? scopedThreadKey({ environmentId: draft.environmentId, threadId: draft.threadId })
-    : null;
-  const preview = useComposerDraftPreview(key);
-  const title =
-    ownerKey === key &&
-    (state.phase === "recording" ||
-      state.phase === "transcribing" ||
-      state.phase === "post-processing")
+  const status =
+    state.phase === "recording" ||
+    state.phase === "transcribing" ||
+    state.phase === "post-processing"
       ? resolveVoiceComposerPresentation(state, m).statusLabel
-      : preview;
+      : null;
   return useMemo(() => {
-    if (!draft?.projectId || !draft.environmentId || !title) return queued;
-    return [
-      {
-        draft: true as const,
-        key: `draft-task:${draft.threadId}`,
+    const rows: ListedTask[] = [];
+    for (const { key, chat, text } of chats) {
+      const title = (ownerKey === key ? status : null) ?? text.trim().split("\n", 1)[0];
+      if (!chat.projectId || !chat.environmentId || !title) continue;
+      rows.push({
+        draft: chat,
+        key: `draft-task:${key}`,
         title,
-        environmentId: draft.environmentId,
-        projectId: draft.projectId,
-        branch: draft.baseBranch,
-      },
-      ...queued,
-    ];
-  }, [draft, queued, title]);
+        environmentId: chat.environmentId,
+        projectId: chat.projectId,
+        branch: chat.baseBranch,
+      });
+    }
+    return rows.length ? [...rows, ...queued] : queued;
+  }, [chats, ownerKey, queued, status]);
 }
 
 /** apps/mobile's confirmation before a pending task leaves the outbox; delivery waits meanwhile. */
-async function confirmDelete(task: PendingTask): Promise<boolean> {
+async function confirmDelete(task: ListedTask): Promise<boolean> {
+  if ("draft" in task) {
+    const confirmed = await confirmAlert({
+      title: mNow(msg("Discard draft?")),
+      message: mNow(msg`“${{ title: task.title }}” will be removed.`),
+      confirmTitle: mNow(msg({ context: "verb, discards a draft" })`Discard`),
+      destructive: true,
+    });
+    if (!confirmed) return false;
+    const key = scopedThreadKey({
+      environmentId: task.environmentId,
+      threadId: task.draft.threadId,
+    });
+    globalVoiceSession.cancel(key);
+    clearComposerDraft(key);
+    clearDraftAttachments(key, task.environmentId);
+    resetNewChat(task.draft);
+    return true;
+  }
   const release = holdQueuedChat(task.messageId);
   try {
     const confirmed = await confirmAlert({
@@ -192,16 +209,20 @@ export function PendingTaskRow(props: {
     },
   ];
   const handleAction = (id: string): Promise<boolean> => {
-    if ("draft" in task) return Promise.resolve(false);
-    return id === "retry" ? retryQueuedChat(task.messageId).then(() => true) : confirmDelete(task);
+    return id === "retry" && !("draft" in task)
+      ? retryQueuedChat(task.messageId).then(() => true)
+      : confirmDelete(task);
   };
 
   const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
     <Pressable
-      onPress={() =>
-        "draft" in task ? openNewChatWithDraft() : void openTask(task, props.environmentLabel)
-      }
+      onPress={() => {
+        if ("draft" in task) {
+          appAtomRegistry.set(newChatDraftAtom, task.draft);
+          openNewChatWithDraft();
+        } else void openTask(task, props.environmentLabel);
+      }}
       style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
     >
       <View
@@ -294,14 +315,6 @@ export function PendingTaskRow(props: {
     </Pressable>
   );
 
-  if ("draft" in task) {
-    return (
-      <View>
-        {props.showDivider ? <UnsentDivider sidebarPane={sidebarPane} /> : null}
-        {row}
-      </View>
-    );
-  }
   return (
     <View>
       {props.showDivider ? <UnsentDivider sidebarPane={sidebarPane} /> : null}

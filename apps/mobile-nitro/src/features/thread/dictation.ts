@@ -4,9 +4,13 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { useIsFocused } from "../../lib/screenState.ts";
+import { keepDictatedChat } from "../../state/composerDrafts.ts";
+import { newChatDraftAtom } from "../../state/newChat.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
 import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "../../state/voice.ts";
 import { globalVoiceSession, useGlobalVoiceInput } from "../voice/voiceSession.ts";
@@ -75,6 +79,14 @@ export function useDictation(draft: {
       const captured = draftRef.current;
       if (voiceInputBlocksSubmission(globalVoiceSession.getSnapshot().state)) return;
       const startSnapshot = captured.read();
+      const chat = appAtomRegistry.get(newChatDraftAtom);
+      if (
+        chat?.environmentId &&
+        scopedThreadKey({ environmentId: chat.environmentId, threadId: chat.threadId }) ===
+          captured.ownerKey
+      ) {
+        keepDictatedChat(captured.ownerKey, chat);
+      }
       void globalVoiceSession.start({
         ownerKey: captured.ownerKey,
         label: captured.label,

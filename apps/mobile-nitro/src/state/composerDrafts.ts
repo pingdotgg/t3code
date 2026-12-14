@@ -9,6 +9,7 @@ import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
 import { t3Platform } from "../platform/native.ts";
+import type { NewChatDraft } from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 /**
@@ -22,6 +23,7 @@ const SAVE_DELAY_MS = 300;
 export interface ComposerDraft {
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  readonly dictatedChat?: NewChatDraft;
 }
 
 const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
@@ -109,11 +111,21 @@ export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }
 
-export function useComposerDraftPreview(key: string | null): string {
-  return useAtomValue(state, (value) =>
-    key === null ? "" : (value.drafts[key]?.text.trim().split("\n", 1)[0] ?? ""),
-  );
+// The active NewChat screen can switch to a different project or thread during transcription.
+export function keepDictatedChat(key: string, chat: NewChatDraft): void {
+  update(key, (draft) => ({ ...draft, dictatedChat: chat }));
 }
+
+export const dictatedChatsAtom = Atom.withEquality(
+  Atom.make((get) =>
+    Object.entries(get(state).drafts).flatMap(([key, draft]) =>
+      draft.dictatedChat ? [{ key, chat: draft.dictatedChat, text: draft.text }] : [],
+    ),
+  ),
+  (a, b) =>
+    a.length === b.length &&
+    a.every(({ chat, text }, i) => chat === b[i]?.chat && text === b[i]?.text),
+);
 
 /** Resolves once the saved drafts file has been read into memory. */
 export function waitForComposerDraftsLoaded(): Promise<void> {
@@ -161,7 +173,7 @@ export function composerDraftContext(
 
 export function clearComposerDraft(key: string): void {
   const draft = readComposerDraft(key);
-  if (draft.text === "" && draft.records.length === 0) return;
+  if (draft.text === "" && draft.records.length === 0 && !draft.dictatedChat) return;
   update(key, () => EMPTY_DRAFT);
 }
 

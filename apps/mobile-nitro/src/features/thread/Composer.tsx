@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
+import { scopedThreadKey as draftKeyOf } from "@t3tools/client-runtime/environment";
 import {
   isProviderSkillUserInvocable,
   resolveProviderSkillsForCwd,
@@ -516,8 +517,6 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
 // Each mounted thread composer, so the queue sheet's Edit and quote actions can update its draft.
 const draftLoaders = new Map<string, (text: string, caret?: number) => void>();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
-
-const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
 /** Puts `text` in the thread's composer, if it is on screen. */
 export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {

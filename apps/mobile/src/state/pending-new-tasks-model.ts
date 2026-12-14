@@ -40,6 +40,7 @@ export interface PendingDraftTask {
   readonly createdAt: string;
   readonly draftKey: string;
   readonly draft: ComposerDraft;
+  readonly cancelDictation?: () => void;
 }
 
 function composerDraftHasUserContent(draft: ComposerDraft): boolean {
@@ -117,7 +118,11 @@ export function buildPendingNewTasks(
   input: {
     readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
     readonly drafts: Readonly<Record<string, ComposerDraft>>;
-    readonly voice?: { readonly ownerKey: string; readonly status: string } | null;
+    readonly voice?: {
+      readonly ownerKey: string;
+      readonly status: string;
+      readonly cancel: () => void;
+    } | null;
     readonly sendGate: ThreadOutboxSendGate;
   },
   resolve: MessageResolver = m,
@@ -143,11 +148,11 @@ export function buildPendingNewTasks(
     });
   }
   for (const [draftKey, draft] of Object.entries(input.drafts)) {
-    const status = input.voice?.ownerKey === draftKey ? input.voice.status : null;
+    const voice = input.voice?.ownerKey === draftKey ? input.voice : null;
     if (
       !isNewTaskDraftKey(draftKey) ||
       !draft.project ||
-      (!status && !composerDraftHasUserContent(draft))
+      (!voice && !composerDraftHasUserContent(draft))
     ) {
       continue;
     }
@@ -158,7 +163,8 @@ export function buildPendingNewTasks(
       projectId: draft.project.projectId,
       projectTitle: undefined,
       projectCwd: undefined,
-      title: status ?? deriveUnsentThreadTitle(draft, resolve),
+      title: voice?.status ?? deriveUnsentThreadTitle(draft, resolve),
+      ...(voice ? { cancelDictation: voice.cancel } : {}),
       createdAt: draft.project.createdAt,
       draftKey,
       draft,

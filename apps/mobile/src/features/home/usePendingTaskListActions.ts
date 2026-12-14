@@ -19,15 +19,6 @@ import { withThreadDismissal } from "./thread-dismissal";
 // A repeated Delete tap would read the first confirmation's hold as an editor's and drop it.
 const deletingMessageIds = new Set<string>();
 
-async function discardDraft(draftKey: string) {
-  const { voiceInputAtom } = await import("../voice-input/VoiceInputProvider");
-  appAtomRegistry.get(voiceInputAtom).session.cancel(draftKey);
-  clearComposerDraftContent(draftKey, {
-    clearModelSelection: true,
-    clearWorkspaceSelection: true,
-  });
-}
-
 export function usePendingTaskListActions(
   selectThreadRoute: (params: ReactNavigation.RootParamList["Thread"]) => void,
 ): {
@@ -65,9 +56,15 @@ export function usePendingTaskListActions(
             text: m(msg({ context: "verb, discards a draft" })`Discard`),
             style: "destructive",
             onPress: () => {
+              // A queued send can fire while the row is animating out.
+              pendingTask.cancelDictation?.();
               void withThreadDismissal(
                 pendingTask.key,
-                () => discardDraft(pendingTask.draftKey),
+                async () =>
+                  clearComposerDraftContent(pendingTask.draftKey, {
+                    clearModelSelection: true,
+                    clearWorkspaceSelection: true,
+                  }),
                 () => true,
               );
             },
