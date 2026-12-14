@@ -82,6 +82,40 @@ function createHarness(
 describe("environment voice input", () => {
   beforeEach(() => resetVoiceInputGlobalsForTests());
 
+  it("attaches the stopped recording without sending audio to transcription or cleanup", async () => {
+    const attach = vi.fn(async () => undefined);
+    const getTranscriber = vi.fn(() => null);
+    const postProcess = vi.fn(() => null);
+    const harness = createHarness({
+      getRecordingHandler: () => attach,
+      getTranscriber,
+      postProcess,
+    });
+    await harness.controller.start();
+    expect(harness.controller.currentState.phase).toBe("recording");
+    await harness.controller.stop();
+    expect(attach).toHaveBeenCalledWith("file:///voice.m4a", { signal: expect.any(AbortSignal) });
+    expect(getTranscriber).not.toHaveBeenCalled();
+    expect(postProcess).not.toHaveBeenCalled();
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+    expect(harness.commits).toEqual([]);
+    expect(harness.controller.currentState.phase).toBe("idle");
+
+    attach.mockRejectedValueOnce(
+      new VoiceTranscriptionError({
+        code: "transcription-failed",
+        message: "Attachment limit reached.",
+      }),
+    );
+    await harness.controller.start();
+    await harness.controller.stop();
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      error: "Attachment limit reached.",
+      errorAction: "retry",
+    });
+  });
+
   it("retries failed batch audio without recording again, then deletes it", async () => {
     const transcribe = vi
       .fn<PreparedVoiceTranscription["transcribe"]>()
@@ -188,6 +222,8 @@ describe("environment voice input", () => {
 describe("resolveTranscriptCommit", () => {
   it.each([
     ["Hello", "world", "Hello world"],
+    ["আগে", "কোড দেখো", "আগে কোড দেখো"],
+    ["पहले", "कोड देखो", "पहले कोड देखो"],
     ["你好", "世界", "你好世界"],
   ])(
     "preserves script boundaries with an autodetected language: %s + %s",
@@ -203,6 +239,8 @@ describe("resolveTranscriptCommit", () => {
   it.each([
     ["Korean", "코드를", 3, "검토해 주세요", "ko_KR", "코드를 검토해 주세요"],
     ["a non-ASCII word after the caret", "Änderungen", 0, "Weitere", "de_DE", "Weitere Änderungen"],
+    ["Bangla after the caret", "কোডটা", 0, "আগে", "auto", "আগে কোডটা"],
+    ["Hindi after the caret", "कोड देखो", 0, "पहले", "auto", "पहले कोड देखो"],
     ["spaceless Japanese", "修正キャッシュ", 7, "テストも", "ja-JP", "修正キャッシュテストも"],
   ])(
     "inserts at a caret with the recorded language's word spacing: %s",
