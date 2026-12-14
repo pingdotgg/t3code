@@ -20,7 +20,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { makeAcpAdapterV2, type AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import { makeAcpAdapter, type AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 import {
   acpRequestError,
   acpTransportError,
@@ -74,10 +74,10 @@ import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 import {
-  type AntigravityAdapterV2Options,
+  type AntigravityAdapterOptions,
   makeAntigravityAcpAdapterFlavor,
-  makeAntigravityAdapterV2,
-} from "./AntigravityAdapterV2.ts";
+  makeAntigravityAdapter,
+} from "./AntigravityAdapter.ts";
 
 const layerSession = AdapterHarness.testLayer();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -367,12 +367,12 @@ interface OpenAgyOptions {
   readonly agentVersion?: string;
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: "default" | "plan";
-  readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
+  readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly modelSelection?: ModelSelection;
   readonly initialNativeThreadId?: string;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
-  readonly onSessionEvent?: AntigravityAdapterV2Options["onSessionEvent"];
-  readonly flavorOverrides?: Partial<AcpAdapterV2Flavor>;
+  readonly onSessionEvent?: AntigravityAdapterOptions["onSessionEvent"];
+  readonly flavorOverrides?: Partial<AcpAdapterFlavor>;
   readonly enableContinuation?: boolean;
   readonly ensureThread?: boolean;
   readonly runtime?:
@@ -393,7 +393,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const controllers: Array<FakeAcpRuntimeController> = [];
   let spawnCount = 0;
 
-  const adapterOptions: AntigravityAdapterV2Options = {
+  const adapterOptions: AntigravityAdapterOptions = {
     instanceId,
     selfInvocation,
     withProcess: (_stop, task) => task,
@@ -437,7 +437,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const needsCustomFlavor =
     options.flavorOverrides !== undefined || options.enableContinuation !== false;
   const adapter = needsCustomFlavor
-    ? yield* makeAcpAdapterV2({
+    ? yield* makeAcpAdapter({
         instanceId,
         selfInvocation,
         flavor: {
@@ -461,7 +461,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
           onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
         },
       })
-    : yield* makeAntigravityAdapterV2(adapterOptions);
+    : yield* makeAntigravityAdapter(adapterOptions);
 
   const modelSelection: ModelSelection = options.modelSelection ?? {
     instanceId,
@@ -607,7 +607,7 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
   };
 });
 
-describe("AntigravityAdapterV2 compaction", () => {
+describe("AntigravityAdapter compaction", () => {
   it.effect.each([
     { nativeGoals: true, compact: false },
     { nativeGoals: false, compact: true },
@@ -625,7 +625,7 @@ describe("AntigravityAdapterV2 compaction", () => {
         const commandNames = compact ? ["compact"] : ["plan", "logout"];
         let capturedController: FakeAcpRuntimeController | undefined;
 
-        const adapter = yield* makeAntigravityAdapterV2({
+        const adapter = yield* makeAntigravityAdapter({
           instanceId: ProviderInstanceId.make("antigravity-compaction-test"),
           selfInvocation: yield* resolveSelfInvocation(),
           withProcess: (_stop, task) => task,
@@ -718,7 +718,7 @@ describe("AntigravityAdapterV2 compaction", () => {
   );
 });
 
-describe("AntigravityAdapterV2 profile MCP wait", () => {
+describe("AntigravityAdapter profile MCP wait", () => {
   it.live.each(["ready", "stopped"] as const)(
     "keeps another process's cache from releasing a prompt that is $0",
     (outcome) =>
@@ -829,7 +829,7 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
   );
 });
 
-describe("AntigravityAdapterV2 session open", () => {
+describe("AntigravityAdapter session open", () => {
   it.effect.each([
     {
       name: "browser sign-in",
@@ -849,7 +849,7 @@ describe("AntigravityAdapterV2 session open", () => {
   ] as const)("classifies $name during session open", ({ cause, requiresSignIn }) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("antigravity-sign-in-test");
-      const adapter = yield* makeAntigravityAdapterV2({
+      const adapter = yield* makeAntigravityAdapter({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: () => Effect.fail(cause),
@@ -861,7 +861,7 @@ describe("AntigravityAdapterV2 session open", () => {
           threadId: ThreadId.make("thread-antigravity-sign-in"),
           providerSessionId: ProviderSessionId.make("provider-session-antigravity-sign-in"),
           modelSelection: { instanceId, model: "gemini-test-low" },
-          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
             runtimeMode: "full-access",
             interactionMode: "default",
             cwd: process.cwd(),
@@ -877,7 +877,7 @@ describe("AntigravityAdapterV2 session open", () => {
   );
 });
 
-describe("AntigravityAdapterV2 client file system", () => {
+describe("AntigravityAdapter client file system", () => {
   it.effect("serves confined reads and leaves edits to the agent's diff tools", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -940,7 +940,7 @@ describe("AntigravityAdapterV2 client file system", () => {
   );
 });
 
-describe("AntigravityAdapterV2 workspace changes", () => {
+describe("AntigravityAdapter workspace changes", () => {
   it.effect("confines file requests to the workspace of the turn in progress", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1038,7 +1038,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
 
       const workspacePolicy = (
         extraRoots: ReadonlyArray<string>,
-      ): Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy> => ({
+      ): Partial<ProviderAdapter.ProviderAdapterRuntimePolicy> => ({
         cwd: primary.folder,
         ...(extraRoots.length === 0
           ? {}
@@ -1082,7 +1082,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
   );
 });
 
-describe("AntigravityAdapterV2 silent prompts", () => {
+describe("AntigravityAdapter silent prompts", () => {
   // regression: #44286 agy finished the reply but never answered session/prompt
   it.effect("completes a silent prompt whose session log already records the finished reply", () =>
     Effect.gen(function* () {
@@ -1114,7 +1114,7 @@ describe("AntigravityAdapterV2 silent prompts", () => {
   );
 });
 
-describe("AntigravityAdapterV2 html_render pages", () => {
+describe("AntigravityAdapter html_render pages", () => {
   it.effect("shows the page html_render published when the agent reports only a summary", () =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -1519,7 +1519,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
   );
 });
 
-describe("AntigravityAdapterV2 work after the prompt ends", () => {
+describe("AntigravityAdapter work after the prompt ends", () => {
   it.effect("continues in one run when a finished daemon wakes the agent", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ IsDaemon: true, WaitMsBeforeAsync: 500 });
@@ -1908,13 +1908,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           ...(hasPendingReply ? { hasPendingReply } : {}),
         },
       );
-    const steerEvents = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+    const steerEvents = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
       events.flatMap((e) =>
         e.type === "steer.updated"
           ? [[e.messageId, e.status, e.atPromptStart ?? false] as const]
           : [],
       );
-    const finalAssistantTexts = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+    const finalAssistantTexts = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
       events.flatMap((e) =>
         e.type === "turn_item.updated" &&
         e.turnItem.type === "assistant_message" &&
@@ -2014,7 +2014,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               },
             ],
           });
-          const ingest = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+          const ingest = (event: ProviderAdapter.ProviderAdapterEvent) =>
             ingestor.ingestNormalized({
               providerSessionId,
               providerInstanceId: agy.instanceId,
@@ -2748,7 +2748,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 });
 
-describe("AntigravityAdapterV2 executed model", () => {
+describe("AntigravityAdapter executed model", () => {
   it.effect("records the model agy's transcript reports on the completed provider turn", () =>
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-model-");
@@ -2771,10 +2771,10 @@ describe("AntigravityAdapterV2 executed model", () => {
   );
 });
 
-describe("AntigravityAdapterV2 runtime mode ceiling", () => {
+describe("AntigravityAdapter runtime mode ceiling", () => {
   const modesSetFor = Effect.fn("modesSetFor")(function* (
     pickedMode: string,
-    modes: Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "runtimeMode" | "maxRuntimeMode">,
+    modes: Pick<ProviderAdapter.ProviderAdapterRuntimePolicy, "runtimeMode" | "maxRuntimeMode">,
   ) {
     const instanceId = ProviderInstanceId.make("antigravity-ceiling-test");
     const agy = yield* openAgyHarness({
@@ -2821,7 +2821,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
 });
 
 // regression: #39917 a runtime replacing a dead agent must resume rather than dropping the model list
-describe("AntigravityAdapterV2 runtime restart", () => {
+describe("AntigravityAdapter runtime restart", () => {
   const threadAfterExit = Effect.fn("threadAfterExit")(function* (omits: "load" | "first-resume") {
     const activations: Array<"load" | "resume"> = [];
     let resumeCalls = 0;
@@ -2873,7 +2873,7 @@ describe("AntigravityAdapterV2 runtime restart", () => {
   );
 });
 
-describe("AntigravityAdapterV2 session system prompt", () => {
+describe("AntigravityAdapter session system prompt", () => {
   it.effect(
     "carries PR linking once per turn on 1.5.1, which does not advertise a system prompt append",
     () =>
@@ -2888,7 +2888,7 @@ describe("AntigravityAdapterV2 session system prompt", () => {
   );
 });
 
-describe("AntigravityAdapterV2 update_steps checklist", () => {
+describe("AntigravityAdapter update_steps checklist", () => {
   it.effect("shows agy's update_steps calls as the thread's task list, not tool rows", () =>
     Effect.gen(function* () {
       const agy = yield* openAgyHarness({
@@ -2937,7 +2937,7 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
   );
 });
 
-describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
+describe("AntigravityAdapter mid-turn restart recovery", () => {
   // regression: #47620 silent prompt after usage_update once native log finishes recycles runtime
   it.effect(
     "completes a silent prompt after usage_update once the native log finishes and recycles the runtime",

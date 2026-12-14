@@ -10,13 +10,10 @@ import {
 } from "@t3tools/contracts";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
-import {
-  AcpRegistryAdapterV2Driver,
-  AcpRegistryDriver,
-} from "@t3tools/provider-acp-registry/server";
+import { AcpRegistryAdapterDriver, AcpRegistryDriver } from "@t3tools/provider-acp-registry/server";
 import {
   ACP_REGISTRY_PROVIDER,
-  makeAcpRegistryAdapterV2,
+  makeAcpRegistryAdapter,
   type AcpRegistryLiveConfiguration,
 } from "@t3tools/provider-acp-registry/testing";
 import { ACP_SESSION_MODE_OPTION_ID } from "@t3tools/provider-acp/server/sessionConfig";
@@ -356,7 +353,7 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
   let retiredRuntimes = 0;
   let spawnCount = 0;
 
-  const adapter = yield* makeAcpRegistryAdapterV2({
+  const adapter = yield* makeAcpRegistryAdapter({
     selfInvocation: yield* resolveSelfInvocation(),
     instanceId,
     settings,
@@ -433,7 +430,7 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
   };
 });
 
-describe("AcpRegistryAdapterV2", () => {
+describe("AcpRegistryAdapter", () => {
   it.effect.each([
     { commandPath: "/root/.local/bin/agy", offers: 1 },
     { commandPath: "/opt/bin/other-agent", offers: 0 },
@@ -863,7 +860,7 @@ describe("AcpRegistryAdapterV2", () => {
       ) {
         let launched: NodeJS.ProcessEnv | undefined;
         const instanceId = ProviderInstanceId.make("acp-registry-launch-env");
-        const adapter = yield* makeAcpRegistryAdapterV2({
+        const adapter = yield* makeAcpRegistryAdapter({
           selfInvocation: yield* resolveSelfInvocation(),
           instanceId,
           settings: yield* decodeRegistrySettings(config),
@@ -886,7 +883,7 @@ describe("AcpRegistryAdapterV2", () => {
             threadId: ThreadId.make("thread-launch-env"),
             providerSessionId: ProviderSessionId.make("session-launch-env"),
             modelSelection: { instanceId, model: "default" },
-            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
               runtimeMode: "full-access",
               interactionMode: "default",
               cwd: process.cwd(),
@@ -1065,7 +1062,7 @@ describe("AcpRegistryAdapterV2", () => {
   it.effect("never steers Copilot by cancelling its prompt", () =>
     Effect.gen(function* () {
       const steering = Effect.fn("steering")(function* (config: Record<string, unknown>) {
-        const adapter = yield* AcpRegistryAdapterV2Driver.create({
+        const adapter = yield* AcpRegistryAdapterDriver.create({
           instanceId: ProviderInstanceId.make("acp-registry-steering"),
           displayName: undefined,
           environment: [],
