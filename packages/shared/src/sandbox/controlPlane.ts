@@ -13,6 +13,7 @@ import {
   type SandboxProfileSetting,
   type SandboxProfileSettingChange,
   type SandboxPublishedUrl,
+  SandboxSleepThreadSnapshot,
   type SandboxTeamMember,
   type SandboxTeamProgram,
   type SandboxTeamResult,
@@ -570,6 +571,7 @@ const JsonSandboxEntrySchema = Schema.Struct({
   tags: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   gateway: Schema.optional(Schema.NullOr(Schema.Array(JsonSandboxUrlSchema))),
   urls: Schema.optional(Schema.NullOr(Schema.Array(JsonSandboxUrlSchema))),
+  sleepThreads: Schema.optional(Schema.NullOr(Schema.Array(SandboxSleepThreadSnapshot))),
 });
 
 const decodeSandboxListJson = decodeJsonResult(
@@ -650,6 +652,14 @@ export function parseSandboxListOutput(
     const hasS3Plugin = Boolean(profileInfo?.hasS3Plugin || entry.s3EnvironmentId);
     const urls = normalizeSandboxPublishedUrls(entry.gateway, entry.urls);
     const provider = present(entry.provider);
+    const sleepThreads =
+      !awake && entry.sleepThreads && entry.sleepThreads.length > 0
+        ? entry.sleepThreads.map((t) => ({
+            threadId: t.threadId,
+            status: t.status,
+            ...(t.updatedAt != null ? { updatedAt: t.updatedAt } : {}),
+          }))
+        : null;
     return {
       name: entry.name,
       profile: entry.profile,
@@ -670,6 +680,7 @@ export function parseSandboxListOutput(
       ...(entry.s3EnvironmentId ? { s3EnvironmentId: entry.s3EnvironmentId } : {}),
       ...(entry.tags && Object.keys(entry.tags).length > 0 ? { tags: { ...entry.tags } } : {}),
       ...(urls.length > 0 ? { urls } : {}),
+      ...(sleepThreads !== null ? { sleepThreads } : {}),
     };
   });
 }

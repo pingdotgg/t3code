@@ -1,4 +1,6 @@
+import type { SandboxSleepThreadSnapshot } from "@t3tools/contracts";
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
+import type { SandboxSleepState } from "./sandboxLogic.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
 export type ThreadListStatus =
@@ -11,6 +13,7 @@ export type ThreadListStatus =
   | "preparing"
   | "working"
   | "waiting"
+  | "paused"
   | "failed"
   | "limited"
   | "ready";
@@ -27,15 +30,30 @@ export type ThreadListStatusInput = Pick<
   | "remoteWorking"
 > & {
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
+  readonly sandboxSleepState?: SandboxSleepState | null | undefined;
+  readonly sandboxSleepThread?: SandboxSleepThreadSnapshot | null | undefined;
 };
 
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
   readonly lastVisitedAt?: string | null | undefined;
+  readonly sandboxSleepState?: SandboxSleepState | null | undefined;
+  readonly sandboxSleepThread?: SandboxSleepThreadSnapshot | null | undefined;
 };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
+  if (thread.sandboxSleepState === "asleep" && thread.sandboxSleepThread != null) {
+    if (thread.sandboxSleepThread.status !== "completed") return false;
+    const completedAt = thread.sandboxSleepThread.updatedAt ?? thread.latestRun?.completedAt;
+    if (!completedAt) return false;
+    const completedAtMs = Date.parse(completedAt);
+    if (Number.isNaN(completedAtMs)) return false;
+    if (!thread.lastVisitedAt) return false;
+    const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
+    if (Number.isNaN(lastVisitedAtMs)) return true;
+    return completedAtMs > lastVisitedAtMs;
+  }
   const completedAt = thread.latestRun?.completedAt;
   if (!completedAt) return false;
   if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {
@@ -64,6 +82,31 @@ export function resolveThreadRequest(thread: ThreadListStatusInput) {
 }
 
 export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {
+  if (thread.sandboxSleepState === "asleep") {
+    if (thread.sandboxSleepThread != null) {
+      switch (thread.sandboxSleepThread.status) {
+        case "approval":
+          return "approval";
+        case "input":
+          return "input";
+        case "failed":
+          return "failed";
+        case "limited":
+          return "limited";
+        case "paused":
+          return "paused";
+        case "completed":
+        case "ready":
+          return "ready";
+      }
+    }
+    const request = resolveThreadRequest(thread);
+    if (request) return request;
+    if (thread.runtime?.status === "failed") {
+      return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
+    }
+    return "ready";
+  }
   const request = resolveThreadRequest(thread);
   if (request) return request;
   const connectionStatus = resolveThreadConnectionStatus(thread);
@@ -93,9 +136,36 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
 /** Row status: a failure the user has already opened settles to ready, like Done. */
 export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): ThreadListStatus {
   const status = resolveThreadListStatus(thread);
+  if (
+    status === "failed" &&
+    thread.sandboxSleepState === "asleep" &&
+    thread.sandboxSleepThread?.status === "failed"
+  ) {
+    if (thread.lastVisitedAt && thread.sandboxSleepThread.updatedAt) {
+      const visitedMs = Date.parse(thread.lastVisitedAt);
+      const failedMs = Date.parse(thread.sandboxSleepThread.updatedAt);
+      if (!Number.isNaN(visitedMs) && !Number.isNaN(failedMs) && visitedMs >= failedMs) {
+        return "ready";
+      }
+    }
+    return "failed";
+  }
   // A runtime failure without a failed run has nothing to date it, so it stays.
   if (status !== "failed" || thread.latestRun?.status !== "failed") return status;
   return hasUnseenRunFailure(thread) ? status : "ready";
+}
+
+export type AsleepThreadActivity = "paused" | "completed" | "idle" | null;
+
+export function resolveAsleepThreadActivity(input: {
+  readonly sandboxSleepState: SandboxSleepState | null | undefined;
+  readonly sandboxSleepThread: SandboxSleepThreadSnapshot | null | undefined;
+  readonly isSendBusy?: boolean | undefined;
+}): AsleepThreadActivity {
+  if (input.sandboxSleepState !== "asleep" || input.isSendBusy === true) return null;
+  if (input.sandboxSleepThread?.status === "paused") return "paused";
+  if (input.sandboxSleepThread?.status === "completed") return "completed";
+  return "idle";
 }
 
 /** Whether a row steps back visually: it is busy, or it is read and has nothing new. */

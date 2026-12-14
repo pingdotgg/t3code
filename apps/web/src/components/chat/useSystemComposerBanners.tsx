@@ -23,6 +23,7 @@ import {
   useEnvironmentDisconnectDelay,
   useEnvironmentStateHeldFor,
 } from "../../hooks/useEnvironmentDisconnectDelay";
+import { type SandboxSleepThreadStatus } from "@t3tools/contracts";
 import type { SandboxSleepState } from "../../state/sandbox.logic";
 import { serverEnvironment } from "../../state/server";
 import { type EnvironmentPresentation } from "../../state/environments";
@@ -57,6 +58,7 @@ interface SystemComposerBannersInput {
   readonly automaticEnvironment: boolean;
   readonly autoUpdateEnvironments: ReadonlyArray<EnvironmentPresentation>;
   readonly activeSandboxSleepState?: SandboxSleepState | null | undefined;
+  readonly activeSandboxSleepThreadStatus?: SandboxSleepThreadStatus | null | undefined;
   readonly activeSandboxName?: string | null | undefined;
   readonly onWakeActiveSandbox?: (() => void) | undefined;
   readonly sandboxDispatchBusy?: boolean | undefined;
@@ -77,6 +79,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     automaticEnvironment,
     autoUpdateEnvironments,
     activeSandboxSleepState = null,
+    activeSandboxSleepThreadStatus = null,
     activeSandboxName = null,
     onWakeActiveSandbox,
     sandboxDispatchBusy = false,
@@ -233,7 +236,10 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         title: activeSandboxDisplayName
           ? gt`Sandbox ${{ sandbox: activeSandboxDisplayName }} is asleep`
           : gt`Sandbox is asleep`,
-        description: gt`Send a message to wake it automatically, or wake it now.`,
+        description:
+          activeSandboxSleepThreadStatus === "paused"
+            ? gt`Paused mid-turn when the sandbox slept. Wake it to resume or send a message.`
+            : gt`Send a message to wake it automatically, or wake it now.`,
         actions:
           onWakeActiveSandbox || disconnectAction ? (
             <>

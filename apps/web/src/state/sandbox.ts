@@ -45,6 +45,7 @@ import {
   type SandboxRemoveProfileInput,
   type SandboxRemoveTeamMemberInput,
   type SandboxSetProfileSettingInput,
+  type SandboxSleepThreadSnapshot,
   type SandboxStatusInput,
   type SandboxStatusResult,
   type SandboxTeamInput,
@@ -1368,6 +1369,10 @@ export interface SandboxSleepStateSnapshot {
   readonly byEnvironmentId: ReadonlyMap<EnvironmentId, SandboxSleepState>;
   readonly bySandboxName: ReadonlyMap<string, SandboxSleepState>;
   readonly sandboxNameByEnvironmentId: ReadonlyMap<EnvironmentId, string>;
+  readonly sleepThreadsByEnvironmentId: ReadonlyMap<
+    EnvironmentId,
+    ReadonlyMap<string, SandboxSleepThreadSnapshot>
+  >;
 }
 
 /**
@@ -1504,14 +1509,24 @@ export function useSandboxSleepStates(
   }
 
   const byEnvironmentId = new Map<EnvironmentId, SandboxSleepState>();
+  const sleepThreadsByEnvironmentId = new Map<
+    EnvironmentId,
+    ReadonlyMap<string, SandboxSleepThreadSnapshot>
+  >();
   let statusRefreshTarget: string | null = null;
   for (const [envId, name] of sandboxNameByEnvironmentId) {
     const presentation = presentations.get(envId);
-    const sandboxStatus =
-      (sandboxEntryByEnvironmentId.get(envId) ?? sandboxEntryByName.get(name))?.status ?? null;
+    const sandbox = sandboxEntryByEnvironmentId.get(envId) ?? sandboxEntryByName.get(name);
+    const sandboxStatus = sandbox?.status ?? null;
     const sleepState = resolveSleepStateFor(name, envId, sandboxStatus, presentation);
     if (sleepState !== null) {
       byEnvironmentId.set(envId, sleepState);
+      if (sleepState === "asleep" && sandbox?.sleepThreads && sandbox.sleepThreads.length > 0) {
+        sleepThreadsByEnvironmentId.set(
+          envId,
+          new Map(sandbox.sleepThreads.map((t) => [t.threadId, t])),
+        );
+      }
     }
     if (
       statusRefreshTarget === null &&
@@ -1541,6 +1556,7 @@ export function useSandboxSleepStates(
     byEnvironmentId,
     bySandboxName,
     sandboxNameByEnvironmentId,
+    sleepThreadsByEnvironmentId,
   };
 }
 

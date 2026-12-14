@@ -1,6 +1,8 @@
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useGT, useMessages, plural, part as gtPart } from "gt-react";
+import { useGT, useMessages, plural, part as gtPart, T } from "gt-react";
+import { CircleCheckIcon, CirclePauseIcon } from "lucide-react";
+import { resolveAsleepThreadActivity } from "@t3tools/client-runtime/state/thread-status";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -1906,12 +1908,35 @@ export default function ChatView(props: ChatViewProps) {
     compactionRunning,
     activeRunId: activeRuntime?.activeRunId,
   });
-  const isWorking = deriveTimelineWorking({
+  const isActiveSandboxEnvironment =
+    activeThread != null && sandboxEnvironmentIds.has(activeThread.environmentId);
+  const activeSandboxSleepState =
+    isActiveSandboxEnvironment && activeThread != null
+      ? (sandboxSleepStates.byEnvironmentId.get(activeThread.environmentId) ?? null)
+      : null;
+  const activeSandboxName =
+    isActiveSandboxEnvironment && activeThread != null
+      ? (sandboxSleepStates.sandboxNameByEnvironmentId.get(activeThread.environmentId) ??
+        formatSandboxDisplayLabel(activeEnvironment?.label))
+      : null;
+  const activeSandboxSleepThread =
+    activeSandboxSleepState === "asleep" && activeThread != null
+      ? (sandboxSleepStates.sleepThreadsByEnvironmentId
+          .get(activeThread.environmentId)
+          ?.get(activeThread.id) ?? null)
+      : null;
+  const asleepThreadActivity = resolveAsleepThreadActivity({
+    sandboxSleepState: activeSandboxSleepState,
+    sandboxSleepThread: activeSandboxSleepThread,
+    isSendBusy,
+  });
+  const rawIsWorking = deriveTimelineWorking({
     phase,
     isSendBusy,
     isCompacting,
     runlessWorkStartedAt,
   });
+  const isWorking = asleepThreadActivity === null ? rawIsWorking : false;
   const activeContextWindow = deriveLatestContextWindowSnapshot(
     serverVisibleTurnItems ?? [],
     activeThreadLiveTokenUsage,
@@ -1922,8 +1947,10 @@ export default function ChatView(props: ChatViewProps) {
     serverThreadShell,
   );
   const activeWorkStartedAt =
-    deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
-    runlessWorkStartedAt;
+    asleepThreadActivity === null
+      ? (deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
+        runlessWorkStartedAt)
+      : null;
   // Until the server has the run, a send shows the provider it is starting, not the thinking brain.
   const dispatchedProviderEntry =
     providerInstanceEntries.find((entry) => entry.instanceId === localDispatchProviderInstanceId) ??
@@ -3004,17 +3031,6 @@ export default function ChatView(props: ChatViewProps) {
     onDiffPanelOpen,
   });
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
-  const isActiveSandboxEnvironment =
-    activeThread != null && sandboxEnvironmentIds.has(activeThread.environmentId);
-  const activeSandboxSleepState =
-    isActiveSandboxEnvironment && activeThread != null
-      ? (sandboxSleepStates.byEnvironmentId.get(activeThread.environmentId) ?? null)
-      : null;
-  const activeSandboxName =
-    isActiveSandboxEnvironment && activeThread != null
-      ? (sandboxSleepStates.sandboxNameByEnvironmentId.get(activeThread.environmentId) ??
-        formatSandboxDisplayLabel(activeEnvironment?.label))
-      : null;
   const canWakeActiveSandbox =
     isActiveSandboxEnvironment &&
     activeThread !== undefined &&
@@ -3059,7 +3075,9 @@ export default function ChatView(props: ChatViewProps) {
     runtimeMode,
     isWorking,
     // A waiting run is checkpoint drain; Stop there reaches its background work.
-    runIsLive: (isWorking && activeRuntime?.status !== "waiting") || phase === "connecting",
+    runIsLive:
+      asleepThreadActivity === null &&
+      ((isWorking && activeRuntime?.status !== "waiting") || phase === "connecting"),
     pendingBackgroundTasks,
     turnItems: serverProjection?.turnItems ?? EMPTY_TURN_ITEMS,
     activePendingApproval,
@@ -3285,6 +3303,7 @@ export default function ChatView(props: ChatViewProps) {
     automaticEnvironment,
     autoUpdateEnvironments,
     activeSandboxSleepState,
+    activeSandboxSleepThreadStatus: activeSandboxSleepThread?.status ?? null,
     activeSandboxName,
     onWakeActiveSandbox: canWakeActiveSandbox ? handleWakeActiveSandbox : undefined,
     sandboxDispatchBusy: sandboxDispatch.busy,
@@ -4724,9 +4743,26 @@ export default function ChatView(props: ChatViewProps) {
                   isPreparingWorktree={isPreparingWorktree}
                   footer={timelineFooter}
                   footerStatus={
-                    shownThreadSyncPhase === null ? null : (
+                    shownThreadSyncPhase !== null ? (
                       <ThreadSyncStatus phase={shownThreadSyncPhase} />
-                    )
+                    ) : asleepThreadActivity === "paused" ? (
+                      <div className="flex items-center gap-1.5 text-xs text-warning-foreground">
+                        <CirclePauseIcon aria-hidden className="size-3.5 shrink-0" />
+                        <span>
+                          <T>Paused when sandbox went to sleep</T>
+                        </span>
+                      </div>
+                    ) : asleepThreadActivity === "completed" &&
+                      (rawIsWorking ||
+                        (activeThreadShell?.latestRun?.status !== "completed" &&
+                          activeLatestRun?.status !== "completed")) ? (
+                      <div className="flex items-center gap-1.5 text-xs text-success-foreground">
+                        <CircleCheckIcon aria-hidden className="size-3.5 shrink-0" />
+                        <span>
+                          <T>Finished before sandbox slept</T>
+                        </span>
+                      </div>
+                    ) : null
                   }
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? []}

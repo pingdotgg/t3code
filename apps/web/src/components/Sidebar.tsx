@@ -4022,6 +4022,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           sandboxSleepState={
                             sandboxSleepStates.byEnvironmentId.get(thread.environmentId) ?? null
                           }
+                          sandboxSleepThread={
+                            sandboxSleepStates.sleepThreadsByEnvironmentId
+                              .get(thread.environmentId)
+                              ?.get(thread.id) ?? null
+                          }
                           reservePendingStatusWidth={
                             section === "settled" && rowVariant === "slim" && settledHasPendingSync
                           }

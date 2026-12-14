@@ -25,6 +25,10 @@ import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
+import {
+  liveSandboxSleepStatusByEnvironmentIdAtom,
+  liveSandboxSleepThreadsByEnvironmentIdAtom,
+} from "../../state/sandbox";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
@@ -222,6 +226,12 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     icon: "circle.dashed.inset.filled",
     className: "text-foreground-muted",
     iconTintClassName: "accent-foreground-muted",
+  },
+  paused: {
+    label: msg({ context: "thread status, paused when sandbox slept" })`Paused`,
+    icon: "pause",
+    className: "text-warning-foreground",
+    iconTintClassName: "accent-warning-foreground",
   },
   failed: {
     label: msg({ context: "thread status" })`Failed`,
@@ -1491,9 +1501,24 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? { ...rowAppearance.swipeContainerStyle, marginVertical: 0 }
       : rowAppearance.swipeContainerStyle;
 
-  const rawStatus = resolveThreadListV2Status(thread);
-  const status = resolveThreadListV2RowStatus(thread);
-  const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
+  const liveSandboxSleepStatus = useAtomValue(
+    liveSandboxSleepStatusByEnvironmentIdAtom,
+    (statuses) => statuses.get(thread.environmentId) ?? null,
+  );
+  const liveSandboxSleepThread = useAtomValue(
+    liveSandboxSleepThreadsByEnvironmentIdAtom,
+    (byEnv) => byEnv.get(thread.environmentId)?.get(thread.id) ?? null,
+  );
+  const sandboxSleepState =
+    liveSandboxSleepStatus === "asleep" && thread.connectionPhase !== "connected"
+      ? ("asleep" as const)
+      : null;
+  const sandboxSleepThread = sandboxSleepState === "asleep" ? liveSandboxSleepThread : null;
+  const statusThread =
+    sandboxSleepState === "asleep" ? { ...thread, sandboxSleepState, sandboxSleepThread } : thread;
+  const rawStatus = resolveThreadListV2Status(statusThread);
+  const status = resolveThreadListV2RowStatus(statusThread);
+  const isUnread = status === "ready" && threadHasUnseenCompletion(statusThread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const liveSyncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>
     ids.has(thread.environmentId),

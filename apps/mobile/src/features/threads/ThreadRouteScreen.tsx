@@ -75,6 +75,7 @@ import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
+import { liveSandboxSleepStatusByEnvironmentIdAtom } from "../../state/sandbox";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import {
   useEnvironmentDisplayLabel,
@@ -736,7 +737,14 @@ function ThreadRouteContent(
     selectedThreadDetailRef,
     selectedThreadProject,
     selectedEnvironmentConnection,
+    selectedEnvironmentRuntime,
   } = useThreadSelection();
+  const routeSandboxSleepStatus = useAtomValue(liveSandboxSleepStatusByEnvironmentIdAtom, (map) =>
+    selectedThread ? (map.get(selectedThread.environmentId) ?? null) : null,
+  );
+  const selectedSandboxAsleepBeforeConnect =
+    routeSandboxSleepStatus === "asleep" &&
+    selectedEnvironmentRuntime?.connectionState !== "connected";
   const selectedEnvironmentLabel = useEnvironmentDisplayLabel(
     selectedEnvironmentConnection?.environmentId ?? null,
     selectedEnvironmentConnection?.environmentLabel ?? null,
@@ -780,7 +788,9 @@ function ThreadRouteContent(
     userInputRequestId: requests.activePendingUserInput?.requestId ?? null,
     shellRequestId: selectedThread?.source.pendingRuntimeRequest?.id ?? null,
     shellPendingUserInput: selectedThread?.hasPendingUserInput === true,
-    working: composer.activeWorkStartedAt !== null || composer.isCompacting,
+    working:
+      !selectedSandboxAsleepBeforeConnect &&
+      (composer.activeWorkStartedAt !== null || composer.isCompacting),
     run: composer.selectedThreadAnnouncedRun,
     detailBehind: composer.selectedThreadDetailBehindShell,
   });
@@ -1619,6 +1629,7 @@ function ThreadRouteContent(
         pendingHandoff={composer.pendingHandoff}
         activityRun={composer.selectedThreadActivityRun}
         activeWorkStartedAt={
+          (routeSandboxSleepStatus === "asleep" && routeConnectionState !== "connected") ||
           creationState?.kind === "preparing" ||
           (worktreeSetup !== null && setupTurnStartedAt === null)
             ? null

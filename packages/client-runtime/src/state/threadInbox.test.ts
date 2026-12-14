@@ -6,7 +6,13 @@ import {
   isThreadWorking,
   sortInboxThreadsByReturn,
 } from "./threadInbox.ts";
-import { resolveThreadListStatus } from "./threadStatus.ts";
+import {
+  hasUnseenCompletion,
+  resolveAsleepThreadActivity,
+  resolveThreadListRowStatus,
+  resolveThreadListStatus,
+  shouldRecedeThreadListRow,
+} from "./threadStatus.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -260,5 +266,141 @@ describe("resolveThreadListStatus", () => {
         runtime: { ...runtime, status: "idle" as const, lastError: "persisted" },
       }),
     ).toBe("waiting");
+  });
+
+  it("reconciles asleep sandbox threads from sleepThreads snapshot and restores live state on wake", () => {
+    const staleWorking = {
+      ...idle,
+      connectionPhase: "reconnecting" as const,
+      runtime: { ...runtime, status: "running" as const },
+    };
+
+    expect(
+      resolveThreadListStatus({
+        ...staleWorking,
+        sandboxSleepState: "asleep",
+        sandboxSleepThread: {
+          threadId: "t-1",
+          status: "paused",
+          updatedAt: "2026-12-13T10:00:00.000Z",
+        },
+      }),
+    ).toBe("paused");
+    expect(
+      shouldRecedeThreadListRow({
+        status: "paused",
+        isUnread: false,
+        isWoke: false,
+        isActive: false,
+        isSelected: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      resolveThreadListStatus({
+        ...staleWorking,
+        sandboxSleepState: "asleep",
+        sandboxSleepThread: {
+          threadId: "t-1",
+          status: "completed",
+          updatedAt: "2026-12-13T10:05:00.000Z",
+        },
+      }),
+    ).toBe("ready");
+    expect(
+      hasUnseenCompletion({
+        latestRun: null,
+        lastVisitedAt: "2026-12-13T10:00:00.000Z",
+        sandboxSleepState: "asleep",
+        sandboxSleepThread: {
+          threadId: "t-1",
+          status: "completed",
+          updatedAt: "2026-12-13T10:05:00.000Z",
+        },
+      }),
+    ).toBe(true);
+    expect(
+      hasUnseenCompletion({
+        latestRun: null,
+        lastVisitedAt: "2026-12-13T10:06:00.000Z",
+        sandboxSleepState: "asleep",
+        sandboxSleepThread: {
+          threadId: "t-1",
+          status: "completed",
+          updatedAt: "2026-12-13T10:05:00.000Z",
+        },
+      }),
+    ).toBe(false);
+
+    expect(
+      resolveThreadListRowStatus({
+        ...staleWorking,
+        latestRun: null,
+        lastVisitedAt: "2026-12-13T10:00:00.000Z",
+        sandboxSleepState: "asleep",
+        sandboxSleepThread: {
+          threadId: "t-1",
+          status: "failed",
+          updatedAt: "2026-12-13T10:05:00.000Z",
+        },
+      }),
+    ).toBe("failed");
+    expect(
+      resolveThreadListRowStatus({
+        ...staleWorking,
+        latestRun: null,
+        lastVisitedAt: "2026-12-13T10:06:00.000Z",
+        sandboxSleepState: "asleep",
+        sandboxSleepThread: {
+          threadId: "t-1",
+          status: "failed",
+          updatedAt: "2026-12-13T10:05:00.000Z",
+        },
+      }),
+    ).toBe("ready");
+
+    expect(
+      resolveThreadListStatus({
+        ...staleWorking,
+        sandboxSleepState: "asleep",
+        sandboxSleepThread: null,
+      }),
+    ).toBe("ready");
+
+    // Waking / awake restores live state.
+    expect(
+      resolveThreadListStatus({
+        ...staleWorking,
+        connectionPhase: "connected",
+        sandboxSleepState: "awake",
+        sandboxSleepThread: null,
+      }),
+    ).toBe("working");
+
+    expect(
+      resolveAsleepThreadActivity({
+        sandboxSleepState: "asleep",
+        sandboxSleepThread: { threadId: "t-1", status: "paused" },
+      }),
+    ).toBe("paused");
+    expect(
+      resolveAsleepThreadActivity({
+        sandboxSleepState: "asleep",
+        sandboxSleepThread: { threadId: "t-1", status: "completed" },
+      }),
+    ).toBe("completed");
+    expect(
+      resolveAsleepThreadActivity({
+        sandboxSleepState: "asleep",
+        sandboxSleepThread: { threadId: "t-1", status: "paused" },
+        isSendBusy: true,
+      }),
+    ).toBeNull();
+    expect(
+      resolveAsleepThreadActivity({
+        sandboxSleepState: "awake",
+        sandboxSleepThread: { threadId: "t-1", status: "paused" },
+      }),
+    ).toBeNull();
   });
 });

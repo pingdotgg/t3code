@@ -62,6 +62,9 @@ export class AgentAwarenessRelay extends Context.Service<
   {
     readonly publishThread: (threadId: ThreadId) => Effect.Effect<void>;
     readonly drain: Effect.Effect<void>;
+    readonly flushBeforeShutdown: (options?: {
+      readonly interruptedThreadIds?: ReadonlyArray<ThreadId>;
+    }) => Effect.Effect<void>;
     readonly requestCatchUp: () => Effect.Effect<void>;
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
@@ -442,6 +445,7 @@ export const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
   const signingKey = yield* EnvironmentSigningKey;
+  const httpClient = yield* HttpClient.HttpClient;
   const scope = yield* Effect.scope;
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
@@ -494,7 +498,7 @@ export const make = Effect.gen(function* () {
     HttpApiClient.make(RelayApi, {
       baseUrl: relayConfig.url,
       transformClient: relayEnvironmentClient(relayConfig.environmentCredential),
-    });
+    }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
 
   let cachedRelayClient: Effect.Success<ReturnType<typeof makeRelayClient>> | undefined;
   let publishedRelayConfig: NonNullable<Effect.Success<typeof readRelayConfig>> | undefined;
@@ -557,7 +561,10 @@ export const make = Effect.gen(function* () {
     yield* Ref.set(publishedStateByThreadRef, new Map());
   });
 
-  const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
+  const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (
+    threadId: ThreadId,
+    options?: { readonly skipConfirmation?: boolean },
+  ) {
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
     if (!publishAgentActivity) {
       yield* cancelPublishRetries;
@@ -696,7 +703,9 @@ export const make = Effect.gen(function* () {
     // Confirm tombstones over live state to avoid removing active cards.
     // Confirm completion: a run can end moments before its continuation starts, and the relay
     // alerts on every move into completed.
-    const requiresConfirmation = snapshot.state === null || snapshot.state?.phase === "completed";
+    const requiresConfirmation =
+      options?.skipConfirmation !== true &&
+      (snapshot.state === null || snapshot.state?.phase === "completed");
     if (requiresConfirmation) {
       if (snapshot.state?.phase === "completed") heldCompletions.add(threadId);
       const nowMs = (yield* DateTime.now).epochMilliseconds;
@@ -932,6 +941,69 @@ export const make = Effect.gen(function* () {
   const publishThread: AgentAwarenessRelay["Service"]["publishThread"] = (threadId) =>
     enqueueThreadPublish(threadId).pipe(Effect.andThen(worker.drain));
 
+  const flushBeforeShutdown: AgentAwarenessRelay["Service"]["flushBeforeShutdown"] = Effect.fn(
+    "AgentAwarenessRelay.flushBeforeShutdown",
+  )(
+    function* (options) {
+      const publishAgentActivity = yield* readPublishAgentActivityEnabled.pipe(
+        Effect.orElseSucceed(() => false),
+      );
+      if (!publishAgentActivity) return;
+      const relayConfig = yield* readRelayConfig.pipe(Effect.orElseSucceed(() => null));
+      if (!relayConfig || relayConfig.environmentCredential === rejectedEnvironmentCredential)
+        return;
+      yield* cancelPublishRetries;
+      yield* worker.drain.pipe(Effect.timeoutOption("1 second"));
+      const environmentId = yield* serverEnvironment.getEnvironmentId;
+      const [projectSnapshot, activitySnapshot, publishedStateByThread] = yield* Effect.all([
+        projects.snapshot,
+        threads.getAgentAwarenessSnapshot(undefined, {
+          completedAfter: DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
+        }),
+        Ref.get(publishedStateByThreadRef),
+      ]);
+      const activeThreadIds = resolveAgentAwarenessRelayActiveThreadIds({
+        environmentId,
+        startedAt,
+        projects: projectSnapshot.projects,
+        threads: activitySnapshot.threads,
+      });
+      const targetIds = new Set<ThreadId>(activeThreadIds);
+      for (const threadId of publishedStateByThread.keys()) {
+        if (hasLivePublishedState(publishedStateByThread, threadId)) {
+          targetIds.add(threadId);
+        }
+      }
+      for (const threadId of publishConfirmDeadlines.keys()) targetIds.add(threadId);
+      for (const threadId of heldCompletions) targetIds.add(threadId);
+      for (const threadId of pausedThreads) targetIds.add(threadId);
+      for (const threadId of options?.interruptedThreadIds ?? []) targetIds.add(threadId);
+      if (targetIds.size === 0) return;
+      yield* Effect.forEach(
+        [...targetIds],
+        (threadId) =>
+          publishThreadUnsafe(threadId, { skipConfirmation: true }).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.void
+                : Effect.logWarning("agent activity shutdown flush failed", {
+                    threadId,
+                    cause: Cause.pretty(cause),
+                  }),
+            ),
+          ),
+        { concurrency: 4, discard: true },
+      ).pipe(Effect.timeoutOption("5 seconds"), Effect.asVoid);
+    },
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.void
+        : Effect.logWarning("agent activity shutdown flush failed", {
+            cause: Cause.pretty(cause),
+          }),
+    ),
+  );
+
   schedulePublishRetry = Effect.fnUntraced(function* (threadId: ThreadId) {
     const attempts = publishRetries.get(threadId)?.attempts ?? 0;
     const delayMs =
@@ -1129,6 +1201,7 @@ export const make = Effect.gen(function* () {
   return AgentAwarenessRelay.of({
     publishThread,
     drain: worker.drain,
+    flushBeforeShutdown,
     requestCatchUp: Effect.fn("AgentAwarenessRelay.requestCatchUp")(function () {
       return Queue.offer(catchUpRequests, undefined).pipe(Effect.asVoid);
     }),

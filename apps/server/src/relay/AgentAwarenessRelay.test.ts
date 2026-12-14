@@ -994,3 +994,73 @@ it.effect("catches up after startup without polling after success", () =>
     assert.equal(publications[1]?.state?.threadId, THREAD_ID);
   }),
 );
+
+describe("flushBeforeShutdown", () => {
+  it.effect(
+    "flushes held completed transitions and interrupted thread tombstones immediately without waiting 5 seconds",
+    () =>
+      Effect.gen(function* () {
+        const { relay, currentShell, publications } = yield* makeTestRelay();
+        yield* relay.publishThread(THREAD_ID);
+        assert.deepEqual(
+          publications.map((publication) => publication.state?.phase ?? null),
+          ["running"],
+        );
+
+        yield* Ref.set(
+          currentShell,
+          shell({
+            status: "completed",
+            latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:01.000Z"),
+          }),
+        );
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 1);
+
+        yield* relay.flushBeforeShutdown();
+        assert.deepEqual(
+          publications.map((publication) => publication.state?.phase ?? null),
+          ["running", "completed"],
+        );
+
+        // An interrupted thread whose previous state was running also clears its relay card immediately.
+        const secondShell = yield* Ref.make<OrchestrationV2ThreadShell>(
+          shell({ id: SECOND_THREAD_ID }),
+        );
+        const interrupted = yield* makeTestRelay({
+          readShell: (threadId) =>
+            threadId === SECOND_THREAD_ID ? Ref.get(secondShell) : Effect.succeed(null),
+        });
+        yield* interrupted.relay.publishThread(SECOND_THREAD_ID);
+        assert.equal(interrupted.publications.length, 1);
+        yield* Ref.set(
+          secondShell,
+          shell({
+            id: SECOND_THREAD_ID,
+            status: "interrupted",
+            updatedAt: DateTime.makeUnsafe("2026-09-04T12:00:02.000Z"),
+          }),
+        );
+        yield* interrupted.relay.flushBeforeShutdown({
+          interruptedThreadIds: [SECOND_THREAD_ID],
+        });
+        assert.deepEqual(
+          interrupted.publications.map((publication) => publication.state?.phase ?? null),
+          ["running", null],
+        );
+      }),
+  );
+
+  it.effect("is a no-op when the environment is unlinked or activity publishing is disabled", () =>
+    Effect.gen(function* () {
+      const unlinked = yield* makeTestRelay({ linked: false });
+      yield* unlinked.relay.flushBeforeShutdown({ interruptedThreadIds: [THREAD_ID] });
+      assert.equal(unlinked.publications.length, 0);
+
+      const disabled = yield* makeTestRelay();
+      yield* disabled.secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("false"));
+      yield* disabled.relay.flushBeforeShutdown({ interruptedThreadIds: [THREAD_ID] });
+      assert.equal(disabled.publications.length, 0);
+    }),
+  );
+});

@@ -75,6 +75,7 @@ export interface ProviderRuntimeReconciliationSummary {
   readonly closedRequests: number;
   readonly retiredEffects: number;
   readonly requeuedEffects: number;
+  readonly interruptedThreadIds?: ReadonlyArray<ThreadId>;
 }
 
 export class ProviderRuntimeRecoveryService extends Context.Service<
@@ -1128,6 +1129,7 @@ export const make = Effect.gen(function* () {
     let stoppedSessions = 0;
     let closedRequests = 0;
     let retiredEffects = 0;
+    const interruptedThreadIds: ThreadId[] = [];
     const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
     const stoppedThisPass = new Map<string, RecoverySession>();
     const grouped = trigger === "shutdown" && threadIds.length > 1;
@@ -1159,6 +1161,7 @@ export const make = Effect.gen(function* () {
           }
           cancelledEffectIds.push(...result.cancelledEffectIds);
           resends.push(...result.resends);
+          if (result.terminalizedRuns > 0) interruptedThreadIds.push(threadId);
           terminalizedRuns += result.terminalizedRuns;
           stoppedSessions += result.stoppedSessions;
           closedRequests += result.closedRequests;
@@ -1197,6 +1200,7 @@ export const make = Effect.gen(function* () {
       closedRequests,
       retiredEffects: retiredEffects + outboxReconciliation.cancelled,
       requeuedEffects: outboxReconciliation.requeued,
+      interruptedThreadIds,
     } satisfies ProviderRuntimeReconciliationSummary;
   });
 

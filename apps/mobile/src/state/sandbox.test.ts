@@ -165,6 +165,8 @@ import {
   forgetRemovedSandbox,
   isDeletedSandboxEnvironment,
   liveSandboxNamesByEnvironmentIdAtom,
+  liveSandboxSleepStatusByEnvironmentIdAtom,
+  liveSandboxSleepThreadsByEnvironmentIdAtom,
   sandboxHostCommands,
   sandboxStatusAtom,
   signOutOfControlPlane,
@@ -438,6 +440,7 @@ describe("sandboxes in direct mode", () => {
                 profile: "team",
                 status: "asleep",
                 s3EnvironmentId: relayEnv,
+                sleepThreads: [{ threadId: "t-1", status: "paused" }],
               },
             ]),
           ),
@@ -451,6 +454,10 @@ describe("sandboxes in direct mode", () => {
       sandboxName: "api-box",
       sandboxProfile: "team",
     });
+    expect(registry().get(liveSandboxSleepStatusByEnvironmentIdAtom).get(relayEnv)).toBe("asleep");
+    expect(
+      registry().get(liveSandboxSleepThreadsByEnvironmentIdAtom).get(relayEnv)?.get("t-1")?.status,
+    ).toBe("paused");
     await vi.waitFor(() => {
       expect(mocks.preferences.sandboxEnvironments).toEqual({ [relayEnv]: "api-box" });
     });

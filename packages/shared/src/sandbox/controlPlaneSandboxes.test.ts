@@ -722,6 +722,61 @@ describe("control plane sandboxes", () => {
     expect("urls" in (sandboxes[3] ?? {})).toBe(false);
   });
 
+  it("forwards sleepThreads on asleep sandboxes and omits them when awake or empty", () => {
+    const sandboxes = parseSandboxListOutput(
+      JSON.stringify({
+        sandboxes: [
+          {
+            name: "asleep-threads",
+            profile: "team",
+            status: "asleep",
+            sleepThreads: [
+              {
+                threadId: "thread-1",
+                status: "paused",
+                updatedAt: "2026-12-13T10:00:00.000Z",
+              },
+              {
+                threadId: "thread-2",
+                status: "completed",
+                updatedAt: null,
+              },
+            ],
+          },
+          {
+            name: "awake-threads",
+            profile: "team",
+            status: "awake",
+            sleepThreads: [{ threadId: "thread-3", status: "paused" }],
+          },
+          {
+            name: "asleep-empty",
+            profile: "team",
+            status: "asleep",
+            sleepThreads: [],
+          },
+        ],
+      }),
+      [],
+    );
+
+    expect(sandboxes[0]?.sleepThreads).toEqual([
+      {
+        threadId: "thread-1",
+        status: "paused",
+        updatedAt: "2026-12-13T10:00:00.000Z",
+      },
+      {
+        threadId: "thread-2",
+        status: "completed",
+      },
+    ]);
+    expect(sandboxes[1]?.sleepThreads).toBeUndefined();
+    expect("sleepThreads" in (sandboxes[1] ?? {})).toBe(false);
+    expect(sandboxes[2]?.sleepThreads).toBeUndefined();
+    expect("sleepThreads" in (sandboxes[2] ?? {})).toBe(false);
+  });
+
   it("validates arbitrary provider slugs and propagates discovered providers on status", async () => {
     expect(requestedSandboxProvider({ provider: "exe.dev" })).toBe("exe.dev");
     expect(requestedSandboxProvider({ provider: "docker_local" })).toBe("docker_local");

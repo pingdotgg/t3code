@@ -39,6 +39,24 @@ export const SandboxPublishedUrl = Schema.Struct({
 });
 export type SandboxPublishedUrl = typeof SandboxPublishedUrl.Type;
 
+export const SandboxSleepThreadStatus = Schema.Literals([
+  "completed",
+  "paused",
+  "failed",
+  "limited",
+  "approval",
+  "input",
+  "ready",
+]);
+export type SandboxSleepThreadStatus = typeof SandboxSleepThreadStatus.Type;
+
+export const SandboxSleepThreadSnapshot = Schema.Struct({
+  threadId: Schema.String,
+  status: SandboxSleepThreadStatus,
+  updatedAt: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type SandboxSleepThreadSnapshot = typeof SandboxSleepThreadSnapshot.Type;
+
 export const SandboxEntry = Schema.Struct({
   name: Schema.String,
   profile: Schema.String,
@@ -56,6 +74,7 @@ export const SandboxEntry = Schema.Struct({
   s3EnvironmentId: Schema.optional(Schema.NullOr(Schema.String)),
   tags: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   urls: Schema.optional(Schema.Array(SandboxPublishedUrl)),
+  sleepThreads: Schema.optional(Schema.Array(SandboxSleepThreadSnapshot)),
 });
 export type SandboxEntry = typeof SandboxEntry.Type;
 

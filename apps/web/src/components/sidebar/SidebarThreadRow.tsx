@@ -36,6 +36,7 @@ import {
   type ContextMenuSource,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type SandboxSleepThreadSnapshot,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
@@ -51,6 +52,7 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
   CircleDotDashedIcon,
+  CirclePauseIcon,
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
@@ -398,6 +400,7 @@ function SidebarThreadTooltip({
   environmentMachine: EnvironmentMachineKind;
   isSandbox?: boolean | undefined;
   sandboxSleepState?: SandboxSleepState | null | undefined;
+  sandboxSleepThread?: SandboxSleepThreadSnapshot | null | undefined;
   providerEntry: SidebarProviderEntry | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   showInstanceBadge: boolean;
@@ -791,6 +794,7 @@ const TOP_STATUS_ICONS = {
   connection: UnplugIcon,
   working: CircleDashedIcon,
   waiting: CircleDotDashedIcon,
+  paused: CirclePauseIcon,
   input: MessageCircleQuestionIcon,
   request: UserRoundIcon,
   approval: ShieldQuestionIcon,
@@ -832,49 +836,55 @@ export function resolveThreadStatusPresentation(
           icon: "waiting" as const,
           className: "text-muted-foreground",
         }
-      : input.status === "approval"
+      : input.status === "paused"
         ? {
-            label: gt({ context: "thread status: needs approval" })`Approval`,
-            icon: "approval" as const,
+            label: gt({ context: "thread status: paused when sandbox slept" })`Paused`,
+            icon: "paused" as const,
             className: "text-warning-foreground",
           }
-        : input.status === "input"
+        : input.status === "approval"
           ? {
-              label: gt({ context: "thread status: needs user input" })`Input`,
-              icon: "input" as const,
-              className: "text-indigo-600 dark:text-indigo-300",
+              label: gt({ context: "thread status: needs approval" })`Approval`,
+              icon: "approval" as const,
+              className: "text-warning-foreground",
             }
-          : input.status === "request"
+          : input.status === "input"
             ? {
-                label: gt({ context: "thread status: guest request" })`Request`,
-                icon: "request" as const,
-                className: "text-guest-foreground",
+                label: gt({ context: "thread status: needs user input" })`Input`,
+                icon: "input" as const,
+                className: "text-indigo-600 dark:text-indigo-300",
               }
-            : input.status === "limited"
+            : input.status === "request"
               ? {
-                  label: gt({ context: "thread status: usage limited" })`Limited`,
-                  icon: "failed" as const,
-                  className: "text-warning-foreground",
+                  label: gt({ context: "thread status: guest request" })`Request`,
+                  icon: "request" as const,
+                  className: "text-guest-foreground",
                 }
-              : input.status === "failed"
+              : input.status === "limited"
                 ? {
-                    label: gt({ context: "thread status" })`Failed`,
+                    label: gt({ context: "thread status: usage limited" })`Limited`,
                     icon: "failed" as const,
-                    className: "text-error-foreground",
+                    className: "text-warning-foreground",
                   }
-                : input.woke
+                : input.status === "failed"
                   ? {
-                      label: gt({ context: "thread status: woke from snooze" })`Woke`,
-                      icon: "woke" as const,
-                      className: "text-warning-foreground",
+                      label: gt({ context: "thread status" })`Failed`,
+                      icon: "failed" as const,
+                      className: "text-error-foreground",
                     }
-                  : input.unread
+                  : input.woke
                     ? {
-                        label: gt({ context: "thread status" })`Done`,
-                        icon: "done" as const,
-                        className: "text-success-foreground",
+                        label: gt({ context: "thread status: woke from snooze" })`Woke`,
+                        icon: "woke" as const,
+                        className: "text-warning-foreground",
                       }
-                    : null;
+                    : input.unread
+                      ? {
+                          label: gt({ context: "thread status" })`Done`,
+                          icon: "done" as const,
+                          className: "text-success-foreground",
+                        }
+                      : null;
 }
 
 type SidebarThreadRowProps = {
@@ -920,6 +930,7 @@ type SidebarThreadRowProps = {
   environmentMachine: EnvironmentMachineKind;
   isSandbox?: boolean | undefined;
   sandboxSleepState?: SandboxSleepState | null | undefined;
+  sandboxSleepThread?: SandboxSleepThreadSnapshot | null | undefined;
   /** Settled slim rows reserve the "Pending" column width while any sibling is pending sync. */
   reservePendingStatusWidth?: boolean | undefined;
   project: EnvironmentProject | null;
@@ -1126,8 +1137,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
-  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
-  const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const isSandbox = props.isSandbox === true;
+  const sandboxSleepState = isSandbox ? (props.sandboxSleepState ?? null) : null;
+  const sandboxSleepThread =
+    sandboxSleepState === "asleep" ? (props.sandboxSleepThread ?? null) : null;
+  const isUnread = hasUnseenCompletion({
+    ...thread,
+    lastVisitedAt,
+    sandboxSleepState,
+    sandboxSleepThread,
+  });
+  const status = resolveThreadListRowStatus({
+    ...thread,
+    lastVisitedAt,
+    sandboxSleepState,
+    sandboxSleepThread,
+  });
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =
@@ -1182,8 +1207,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
     : formatModelSlugName(thread.modelSelection.model);
 
-  const isSandbox = props.isSandbox === true;
-  const sandboxSleepState = isSandbox ? (props.sandboxSleepState ?? null) : null;
   const sandboxDisplayLabel = isSandbox
     ? displaySandboxEnvironmentName(props.environmentLabel, sandboxNameScript)
     : null;
@@ -2534,6 +2557,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   environmentMachine: EnvironmentMachineKind;
   isSandbox?: boolean | undefined;
   sandboxSleepState?: SandboxSleepState | null | undefined;
+  sandboxSleepThread?: SandboxSleepThreadSnapshot | null | undefined;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   isHighlighted: boolean;
   scrollIntoView: boolean;

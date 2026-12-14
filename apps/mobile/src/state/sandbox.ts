@@ -46,6 +46,7 @@ import {
   type SandboxRemoveTeamMemberInput,
   type SandboxSetProfileSettingInput,
   type SandboxSleepInput,
+  type SandboxSleepThreadSnapshot,
   type SandboxStatusInput,
   type SandboxStatusResult,
   type SandboxTeamResult,
@@ -258,6 +259,36 @@ export const liveSandboxProfilesByEnvironmentIdAtom = Atom.make<ReadonlyMap<Envi
   new Map(),
 ).pipe(Atom.keepAlive, Atom.withLabel("sandbox:live-profiles"));
 
+export const liveSandboxSleepStatusByEnvironmentIdAtom = Atom.make<
+  ReadonlyMap<EnvironmentId, SandboxEntry["status"]>
+>(new Map()).pipe(Atom.keepAlive, Atom.withLabel("sandbox:live-sleep-status"));
+
+export const liveSandboxSleepThreadsByEnvironmentIdAtom = Atom.make<
+  ReadonlyMap<EnvironmentId, ReadonlyMap<string, SandboxSleepThreadSnapshot>>
+>(new Map()).pipe(Atom.keepAlive, Atom.withLabel("sandbox:live-sleep-threads"));
+
+function sameSleepThreadsMap(
+  left: ReadonlyMap<EnvironmentId, ReadonlyMap<string, SandboxSleepThreadSnapshot>>,
+  right: ReadonlyMap<EnvironmentId, ReadonlyMap<string, SandboxSleepThreadSnapshot>>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [envId, leftThreads] of left) {
+    const rightThreads = right.get(envId);
+    if (!rightThreads || leftThreads.size !== rightThreads.size) return false;
+    for (const [threadId, leftThread] of leftThreads) {
+      const rightThread = rightThreads.get(threadId);
+      if (
+        !rightThread ||
+        leftThread.status !== rightThread.status ||
+        leftThread.updatedAt !== rightThread.updatedAt
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 function sameStringMap(
   left: ReadonlyMap<EnvironmentId, string>,
   right: ReadonlyMap<EnvironmentId, string>,
@@ -287,12 +318,24 @@ function reconcileSandboxStatus(status: SandboxStatusResult): void {
   );
   const nextLiveNames = new Map<EnvironmentId, string>();
   const nextLiveProfiles = new Map<EnvironmentId, string>();
+  const nextLiveSleepStatuses = new Map<EnvironmentId, SandboxEntry["status"]>();
+  const nextLiveSleepThreads = new Map<
+    EnvironmentId,
+    ReadonlyMap<string, SandboxSleepThreadSnapshot>
+  >();
+  const recordSandboxEntry = (id: EnvironmentId, sandbox: SandboxEntry) => {
+    liveIds.add(id);
+    nextLiveNames.set(id, sandbox.name);
+    if (sandbox.profile) nextLiveProfiles.set(id, sandbox.profile);
+    nextLiveSleepStatuses.set(id, sandbox.status);
+    if (sandbox.status === "asleep" && sandbox.sleepThreads && sandbox.sleepThreads.length > 0) {
+      nextLiveSleepThreads.set(id, new Map(sandbox.sleepThreads.map((t) => [t.threadId, t])));
+    }
+  };
   for (const sandbox of status.sandboxes) {
     const id = findSandboxEnvironmentId({ sandbox, entries, sandboxEnvironments });
     if (id !== null && entries.get(id)?.target._tag !== "PrimaryConnectionTarget") {
-      liveIds.add(id);
-      nextLiveNames.set(id, sandbox.name);
-      if (sandbox.profile) nextLiveProfiles.set(id, sandbox.profile);
+      recordSandboxEntry(id, sandbox);
     }
   }
   for (const [environmentId, entry] of entries) {
@@ -304,9 +347,7 @@ function reconcileSandboxStatus(status: SandboxStatusResult): void {
       knownSandboxName: sandboxEnvironments[environmentId],
     });
     if (matched) {
-      liveIds.add(environmentId);
-      nextLiveNames.set(environmentId, matched.name);
-      if (matched.profile) nextLiveProfiles.set(environmentId, matched.profile);
+      recordSandboxEntry(environmentId, matched);
     }
   }
   if (!sameStringMap(appAtomRegistry.get(liveSandboxNamesByEnvironmentIdAtom), nextLiveNames)) {
@@ -316,6 +357,22 @@ function reconcileSandboxStatus(status: SandboxStatusResult): void {
     !sameStringMap(appAtomRegistry.get(liveSandboxProfilesByEnvironmentIdAtom), nextLiveProfiles)
   ) {
     appAtomRegistry.set(liveSandboxProfilesByEnvironmentIdAtom, nextLiveProfiles);
+  }
+  if (
+    !sameStringMap(
+      appAtomRegistry.get(liveSandboxSleepStatusByEnvironmentIdAtom),
+      nextLiveSleepStatuses,
+    )
+  ) {
+    appAtomRegistry.set(liveSandboxSleepStatusByEnvironmentIdAtom, nextLiveSleepStatuses);
+  }
+  if (
+    !sameSleepThreadsMap(
+      appAtomRegistry.get(liveSandboxSleepThreadsByEnvironmentIdAtom),
+      nextLiveSleepThreads,
+    )
+  ) {
+    appAtomRegistry.set(liveSandboxSleepThreadsByEnvironmentIdAtom, nextLiveSleepThreads);
   }
   const newlyDiscovered = [...nextLiveNames.entries()].filter(
     ([id, name]) => sandboxEnvironments[id] !== name,

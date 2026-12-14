@@ -444,6 +444,11 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
     icon: "circle.dashed.inset.filled",
     color: (theme) => theme.muted,
   },
+  paused: {
+    label: msg({ context: "thread status, paused when sandbox slept" })`Paused`,
+    icon: "pause",
+    color: (theme) => theme.warningForeground,
+  },
   failed: {
     label: msg({ context: "thread status" })`Failed`,
     icon: "exclamationmark.circle",

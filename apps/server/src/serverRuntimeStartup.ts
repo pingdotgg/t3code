@@ -529,6 +529,11 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       );
       const reconciliation = yield* providerRuntimeRecovery.reconcile("shutdown");
       yield* Effect.logInfo("V2 orchestration shutdown reconciliation completed", reconciliation);
+      yield* agentAwarenessRelay.flushBeforeShutdown(
+        reconciliation.interruptedThreadIds !== undefined
+          ? { interruptedThreadIds: reconciliation.interruptedThreadIds }
+          : undefined,
+      );
     }).pipe(
       Effect.withSpan("server.shutdown"),
       Effect.catchCause((cause) =>
