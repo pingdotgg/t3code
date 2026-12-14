@@ -1,11 +1,14 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   type OrchestrationV2Command,
   type OrchestrationV2Run,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2TurnItem,
   ProviderThreadId,
   ProviderDriverKind,
   ProviderSessionId,
@@ -15,6 +18,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -32,8 +36,13 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -43,6 +52,64 @@ import {
   ThreadWorktreeRestore,
   WorktreeRecreateError,
 } from "../workspace/restoreMissingWorktree.ts";
+
+const driver = ProviderDriverKind.make("codex");
+const codexInstanceId = ProviderInstanceId.make("codex");
+const modelSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
+
+const makeStubAdapter = (
+  instanceId: ProviderInstanceId,
+): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+  instanceId,
+  driver,
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession: () => Effect.die("ThreadManagementService test does not execute provider turns"),
+});
+
+const makeLayer = (options?: {
+  readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
+  readonly worktreeRestore?: Layer.Layer<ThreadWorktreeRestore>;
+  readonly agentScope?: Layer.Layer<never>;
+  readonly runEffectWorker?: boolean;
+}) => {
+  const layerDb = SqlitePersistence.layerMemory;
+  const layerSettings = ServerSettings.layerTest(options?.settings);
+  const layerCore = ProviderReplayHarness.layerWithRegistry(
+    { name: "thread-management-test" },
+    ProviderAdapterRegistry.layerFromAdapters(
+      options?.adapters ?? [makeStubAdapter(codexInstanceId)],
+    ),
+    {
+      databaseLayer: layerDb,
+      runEffectWorker: options?.runEffectWorker ?? false,
+      ...(options?.settings === undefined ? {} : { settings: options.settings }),
+    },
+  );
+  const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
+  const layerWorktreeRestore =
+    options?.worktreeRestore ??
+    Layer.succeed(ThreadWorktreeRestore, {
+      takeRecreated: () => Effect.undefined,
+      restore: () => Effect.void,
+    });
+  const layerMgmt = Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerCore,
+        layerReceipts,
+        layerSettings,
+        LegacyV1ThreadImporter.layer.pipe(Layer.provide(Layer.mergeAll(layerCore, layerDb))),
+        layerWorktreeRestore,
+      ),
+    ),
+  );
+  const base = Layer.mergeAll(layerCore, layerReceipts, layerSettings, layerMgmt).pipe(
+    Layer.provideMerge(NodeCrypto.layer),
+  );
+  return options?.agentScope === undefined ? base : base.pipe(Layer.provide(options.agentScope));
+};
 
 it("stamps authoritative provenance on commands that create threads or messages", () => {
   const command: OrchestrationV2Command = {
@@ -284,6 +351,11 @@ it.effect.each([
             dispatched.push(command.type);
             return { sequence: 1, storedEvents: [] } as never;
           }),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(CommandOutputHub.CommandOutputHub)({
+        withLiveOutput: Effect.succeed,
       }),
     ),
     Layer.provide(ServerSettings.layerTest()),
@@ -1559,3 +1631,80 @@ it.effect(
       }).pipe(Effect.provide(layerTest));
     }),
 );
+
+it.effect("item, timeline and transcript reads carry a running command's live output", () => {
+  const projectId = ProjectId.make("project:thread-management:live-output");
+  const threadId = ThreadId.make("thread:thread-management:live-output");
+  const itemId = TurnItemId.make("item:thread-management:live-output");
+  const layer = makeLayer();
+
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const hub = yield* CommandOutputHub.CommandOutputHub;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const now = yield* DateTime.now;
+
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${threadId}:create`),
+      threadId,
+      projectId,
+      title: "Live output",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    const command: OrchestrationV2TurnItem = {
+      id: itemId,
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "running",
+      title: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+      type: "command_execution",
+      input: "serve",
+      output: "starting\n",
+    };
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make(`${threadId}:item`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: command,
+        },
+      ],
+    });
+    yield* hub.append({ threadId, itemId, chunk: "starting\nready\n" });
+
+    const outputOf = (item: OrchestrationV2TurnItem | null | undefined) =>
+      item?.type === "command_execution" ? item.output : undefined;
+    expect(outputOf((yield* threads.getTurnItem({ threadId, itemId })).item)).toBe(
+      "starting\nready\n",
+    );
+    const page = yield* threads.getTimelinePage(threadId, { view: "activity", limit: 10 });
+    expect(outputOf(page.items[0]?.item)).toBe("starting\nready\n");
+    const transcript = yield* threads.getThreadTranscript(threadId);
+    expect(outputOf(transcript.items[0]?.item)).toBe("starting\nready\n");
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:live-output")),
+    }),
+  );
+});

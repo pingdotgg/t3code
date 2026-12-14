@@ -1079,7 +1079,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       );
       return { attached: Deferred.await(attached), terminal: Fiber.join(terminal) };
     });
-  it.effect.each([false, true, "thread", "failed", "burst", "poll"] as const)(
+  it.effect.each([false, true, "thread", "failed", "burst", "poll", "stream"] as const)(
     "tracks native background shells through launch, retained output, stop=%s",
     (stop) =>
       Effect.gen(function* () {
@@ -1091,6 +1091,28 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           assistantMessageID: "msg_assistant",
           id: "call-shell",
         };
+        const streamShell = {
+          id: shellID,
+          command: "echo retained",
+          status: "running",
+          cwd: WORK,
+          shell: "/bin/sh",
+          file: "/remote/output",
+          metadata: { sessionID: SESSION },
+          time: { started: 1 },
+        };
+        const shellOutputEntry = (
+          output: string,
+          cursor: number,
+          size = cursor,
+          query: Record<string, string> | "<any>" = "<any>",
+        ): ReadonlyArray<ProviderReplayEntry> => [
+          out("shell.output", query),
+          reply("shell.output", {
+            location: { directory: WORK },
+            data: { output, cursor, size, truncated: false },
+          }),
+        ];
         const gate = makeProviderReplayGate(["shell-exit"]);
         const { runtime, thread } = yield* resumed(
           [
@@ -1115,15 +1137,66 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               undefined,
               2,
             ),
-            out("shell.output", "<any>"),
-            reply("shell.output", {
-              location: { directory: WORK },
-              data: { output: "retained\n", cursor: 9, size: 9, truncated: false },
-            }),
+            ...shellOutputEntry("retained\n", 9),
             ...(stop === "poll"
               ? [out("shell.output", "<any>"), reply("shell.output", "<hang>")]
               : []),
+            ...(stop === "stream"
+              ? [
+                  { type: "runtime_exit", status: "success" } as const,
+                  out("event.subscribe"),
+                  out("shell.list", "<any>"),
+                  reply("shell.list", { location: { directory: WORK }, data: [streamShell] }),
+                  out("shell.get", { id: shellID }),
+                  reply("shell.get", { location: { directory: WORK }, data: streamShell }),
+                  ...shellOutputEntry("reconnected\n", 21, 21, { id: shellID, cursor: "9" }),
+                  out("session.active"),
+                  replyData("session.active", { [SESSION]: { type: "running" } }),
+                  out("message.list", { limit: "50" }),
+                  reply("message.list", {
+                    data: [
+                      {
+                        id: "msg_assistant",
+                        time: { created: 2 },
+                        type: "assistant",
+                        agent: "build",
+                        model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+                        content: [
+                          {
+                            type: "tool",
+                            id: "call-shell",
+                            name: "shell",
+                            executed: false,
+                            state: {
+                              status: "completed",
+                              input: { command: "echo retained", background: true },
+                              content: [{ type: "text", text: "Launched" }],
+                              metadata: { shellID },
+                            },
+                            time: { created: 2, ran: 2, completed: 2 },
+                          },
+                        ],
+                        finish: "stop",
+                      },
+                      {
+                        id: PROMPT_ID,
+                        time: { created: 1 },
+                        type: "user",
+                        text: "hi",
+                      },
+                    ],
+                    cursor: {},
+                  }),
+                  out("permission.list", { sessionID: SESSION }),
+                  replyData("permission.list", []),
+                  out("session.form.list", { sessionID: SESSION }),
+                  replyData("session.form.list", []),
+                ]
+              : []),
             event("session.execution.succeeded", { sessionID: SESSION }),
+            ...(stop === "stream"
+              ? shellOutputEntry("polled\n", 28, 28, { id: shellID, cursor: "21" })
+              : []),
             ...(stopped
               ? []
               : [
@@ -1134,26 +1207,17 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                   ),
                 ]),
             ...(stop === "burst"
-              ? Array.from({ length: 5 }, (_, page) => [
-                  out("shell.output", { cursor: String(9 + page * 65536) }),
-                  reply("shell.output", {
-                    location: { directory: WORK },
-                    data: {
-                      output:
-                        page === 4 ? "x".repeat(65519) + "FINAL DIAGNOSTIC\n" : "x".repeat(65536),
-                      cursor: 9 + (page + 1) * 65536,
-                      size: 9 + 5 * 65536,
-                      truncated: false,
-                    },
-                  }),
-                ]).flat()
-              : [
-                  out("shell.output", "<any>"),
-                  reply("shell.output", {
-                    location: { directory: WORK },
-                    data: { output: "", cursor: 9, size: 9, truncated: false },
-                  }),
-                ]),
+              ? Array.from({ length: 5 }, (_, page) =>
+                  shellOutputEntry(
+                    page === 4 ? "x".repeat(65519) + "FINAL DIAGNOSTIC\n" : "x".repeat(65536),
+                    9 + (page + 1) * 65536,
+                    9 + 5 * 65536,
+                    { cursor: String(9 + page * 65536) },
+                  ),
+                ).flat()
+              : stop === "stream"
+                ? shellOutputEntry("done\n", 33, 33, { id: shellID, cursor: "28" })
+                : shellOutputEntry("", 9)),
             ...(stopped
               ? [
                   out("shell.remove", { id: shellID, "location[directory]": WORK }),
@@ -1162,16 +1226,24 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                 ]
               : []),
           ],
-          { replayGate: gate },
+          { replayGate: gate, ...(stop === "stream" ? { version: "2.2.1" as const } : {}) },
         );
         const items: Array<import("@t3tools/contracts").OrchestrationV2TurnItem> = [];
+        const deltas: Array<
+          Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "command_output.delta" }>
+        > = [];
         const shellStarted = yield* Deferred.make<void>();
+        const polledDelta = yield* Deferred.make<void>();
         const terminal = yield* runtime.events.pipe(
           Stream.tap((e) =>
             Effect.gen(function* () {
               if (e.type === "provider_thread.updated") {
                 for (const task of e.providerThread.pendingBackgroundTasks ?? [])
                   assert.isUndefined(task.awaited);
+              }
+              if (e.type === "command_output.delta") {
+                deltas.push(e);
+                if (e.chunk === "polled\n") yield* Deferred.succeed(polledDelta, undefined);
               }
               if (e.type !== "turn_item.updated") return;
               items.push(e.turnItem);
@@ -1189,9 +1261,22 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           yield* TestClock.adjust("2 seconds");
         }
         yield* Fiber.join(terminal);
+        const commandItemsOf = () =>
+          items.flatMap((item) => (item.type === "command_execution" ? [item] : []));
+        const commandCountAtLaunch = commandItemsOf().length;
         assert.isTrue(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
         for (const awaited of [true, false, true]) {
           const roster = yield* runtime.events.pipe(
+            Stream.tap((e) =>
+              Effect.gen(function* () {
+                if (e.type === "command_output.delta") {
+                  deltas.push(e);
+                  if (e.chunk === "polled\n") yield* Deferred.succeed(polledDelta, undefined);
+                } else if (e.type === "turn_item.updated") {
+                  items.push(e.turnItem);
+                }
+              }),
+            ),
             Stream.filter(
               (e) =>
                 e.type === "provider_thread.updated" &&
@@ -1229,8 +1314,13 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         );
         const settled = yield* runtime.events.pipe(
           Stream.tap((e) =>
-            Effect.sync(() => {
-              if (e.type === "turn_item.updated") items.push(e.turnItem);
+            Effect.gen(function* () {
+              if (e.type === "command_output.delta") {
+                deltas.push(e);
+                if (e.chunk === "polled\n") yield* Deferred.succeed(polledDelta, undefined);
+              } else if (e.type === "turn_item.updated") {
+                items.push(e.turnItem);
+              }
             }),
           ),
           Stream.filter(
@@ -1241,7 +1331,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           Stream.runHead,
           Effect.forkScoped,
         );
-        if (stop === "thread")
+        if (stop === "stream") {
+          yield* TestClock.adjust("2 seconds");
+          yield* Deferred.await(polledDelta);
+          gate.release("shell-exit");
+        } else if (stop === "thread")
           yield* runtime.interruptTurn({
             providerThread: thread,
             providerTurnId: yield* providerTurnId,
@@ -1259,11 +1353,39 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           }),
           { matched: [] },
         );
-        assert.deepInclude(items.filter((i) => i.type === "command_execution").at(-1), {
+        const commandItems = commandItemsOf();
+        const finalCommand = commandItems.at(-1);
+        assert.equal(commandItems.length, commandCountAtLaunch + 1);
+        assert.lengthOf(
+          commandItems.filter((i) => i.status === "running" && i.output !== undefined),
+          1,
+        );
+        assert.deepEqual(
+          deltas.map((d) => ({
+            threadId: d.threadId,
+            itemId: d.itemId,
+            chunk: d.chunk,
+            replace: d.replace,
+          })),
+          (stop === "stream" ? ["retained\n", "reconnected\n", "polled\n"] : ["retained\n"]).map(
+            (chunk, index) => ({
+              threadId,
+              itemId: finalCommand?.id,
+              chunk,
+              replace: index === 0 ? true : undefined,
+            }),
+          ),
+        );
+        assert.deepInclude(finalCommand, {
           type: "command_execution",
           status: stopped ? "interrupted" : stop === "failed" ? "failed" : "completed",
           ...(stop === "failed" ? { exitCode: 7 } : {}),
-          output: stop === "burst" ? "x".repeat(262127) + "FINAL DIAGNOSTIC\n" : "retained\n",
+          output:
+            stop === "burst"
+              ? "x".repeat(262127) + "FINAL DIAGNOSTIC\n"
+              : stop === "stream"
+                ? "retained\nreconnected\npolled\ndone\n"
+                : "retained\n",
         });
         assert.isFalse(items.some((i) => i.type === "subagent"));
       }),
@@ -1377,11 +1499,18 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         },
       );
       const items: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      const deltas: Array<
+        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "command_output.delta" }>
+      > = [];
       const shellEnded = yield* Deferred.make<void>();
       const rosterEnded = yield* Deferred.make<void>();
       yield* runtime.events.pipe(
         Stream.runForEach((event) =>
           Effect.gen(function* () {
+            if (event.type === "command_output.delta") {
+              deltas.push(event);
+              return;
+            }
             if (
               event.type === "provider_thread.updated" &&
               event.sessionScoped === true &&
@@ -1465,6 +1594,24 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           input: info.command,
           output: "retained",
         });
+        assert.deepEqual(
+          deltas.map((d) => ({
+            threadId: d.threadId,
+            itemId: d.itemId,
+            chunk: d.chunk,
+            replace: d.replace,
+          })),
+          discovery === "settled"
+            ? []
+            : [
+                {
+                  threadId: projected.turnItem.threadId,
+                  itemId: projected.turnItem.id,
+                  chunk: "retained",
+                  replace: true,
+                },
+              ],
+        );
       }
     }),
   );
