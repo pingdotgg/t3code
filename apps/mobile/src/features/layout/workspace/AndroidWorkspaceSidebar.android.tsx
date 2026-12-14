@@ -1,4 +1,5 @@
 import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
+import { WorkScreen } from "../../../moorage/WorkScreen";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
@@ -54,6 +55,10 @@ export function AndroidWorkspaceSidebar() {
           renderTab={(tab) =>
             tab === "threads" ? (
               <WorkspaceThreadSidebar />
+            ) : tab === "work" ? (
+              <WorkspaceTabsContext value={context}>
+                <WorkScreen sidebar />
+              </WorkspaceTabsContext>
             ) : tab === "usage" || tab === "workflows" ? (
               <View className="flex-1 bg-screen" />
             ) : tab === "issues" ? (

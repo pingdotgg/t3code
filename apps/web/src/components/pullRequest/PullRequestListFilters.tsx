@@ -5,10 +5,8 @@ import type {
   ProjectId,
   PullRequestActor,
   PullRequestFilterOptionsInput,
-  PullRequestInvolvement,
   PullRequestLabel,
   PullRequestListFilters,
-  PullRequestListState,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import {
@@ -66,6 +64,7 @@ import { PullRequestActorAvatar } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { Unresolved } from "~/i18n/messages";
+import { RepositoriesSubmenu } from "~/moorage/products/RepositoryFilter";
 
 export interface PullRequestFilterOption<Value extends string> {
   readonly value: Value;
@@ -258,7 +257,7 @@ function PullRequestFilterRadioGroup<Value extends string>({
   );
 }
 
-export function PullRequestFilterRadioSubmenu<Value extends string>({
+function PullRequestFilterRadioSubmenu<Value extends string>({
   label,
   value,
   options,
@@ -555,12 +554,6 @@ function PullRequestLabelFilter({
 
 export function PullRequestFiltersMenu({
   onOpenChange,
-  state,
-  stateOptions,
-  onState,
-  involvement,
-  involvementOptions,
-  onInvolvement,
   filters,
   onFilters,
   authorOptions = [],
@@ -579,12 +572,6 @@ export function PullRequestFiltersMenu({
   onProject,
 }: {
   onOpenChange?: (open: boolean) => void;
-  state: PullRequestListState;
-  stateOptions: ReadonlyArray<PullRequestFilterOption<PullRequestListState>>;
-  onState: (state: PullRequestListState) => void;
-  involvement: PullRequestInvolvement;
-  involvementOptions: ReadonlyArray<PullRequestFilterOption<PullRequestInvolvement>>;
-  onInvolvement: (involvement: PullRequestInvolvement) => void;
   filters: PullRequestListFilters;
   onFilters: (filters: PullRequestListFilters) => void;
   authorOptions?: ReadonlyArray<PullRequestAuthorFacet>;
@@ -607,8 +594,6 @@ export function PullRequestFiltersMenu({
   const selectedLabels = (filters.labels ?? []).flatMap((group) => group);
   const showsServerFilter = serverOptions.length > 2;
   const filterCount = [
-    state !== "open",
-    involvement !== "all",
     host,
     showsServerFilter && server,
     projectId,
@@ -664,18 +649,7 @@ export function PullRequestFiltersMenu({
         ) : null}
       </MenuTrigger>
       <MenuPopup align="end" side="bottom">
-        <PullRequestFilterRadioSubmenu
-          label={gt({ context: "pull request filter" })`State`}
-          value={state}
-          options={stateOptions}
-          onChange={onState}
-        />
-        <PullRequestFilterRadioSubmenu
-          label={gt`Involvement`}
-          value={involvement}
-          options={involvementOptions}
-          onChange={onInvolvement}
-        />
+        <RepositoriesSubmenu />
         <MenuSeparator />
         <PullRequestAuthorFilter
           value={filters.author}
@@ -737,7 +711,7 @@ export function PullRequestFiltersMenu({
         ) : null}
         <MenuSeparator />
         <PullRequestFilterRadioSubmenu
-          label={gt({ context: "pull request filter" })`Project`}
+          label={gt`Project folder`}
           value={projectValue}
           options={projectOptions}
           onChange={(next) => {

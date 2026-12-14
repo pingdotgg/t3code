@@ -41,12 +41,12 @@ if (
 const DEVELOPMENT_ASSETS = {
   appIcon: fromRepoRoot(BRAND_ASSET_PATHS.developmentIosIconPng),
   iosIcon: fromRepoRoot(BRAND_ASSET_PATHS.developmentIconComposerProject),
-  androidAdaptiveForeground,
-  androidAdaptiveBackgroundColor: "#347FF8",
-  androidAdaptiveBackgroundImage: "./assets/android-icon-background-dev.png",
-  androidMonochromeIcon: "./assets/android-icon-mark.png",
-  androidNotificationIcon: "./assets/android-notification-icon.png",
-  androidNotificationColor: "#00639B",
+  androidAdaptiveForeground: "./assets/moorage-icon-foreground.png",
+  androidAdaptiveBackgroundColor: "#1B1B1F",
+  androidAdaptiveBackgroundImage: undefined,
+  androidMonochromeIcon: "./assets/moorage-icon-foreground.png",
+  androidNotificationIcon: "./assets/moorage-notification-icon.png",
+  androidNotificationColor: "#1B1B1F",
 } as const;
 
 const PREVIEW_ASSETS = {
@@ -73,10 +73,10 @@ const RELEASE_ASSETS = {
 
 const VARIANT_CONFIG = {
   development: {
-    appName: "T3 Code Dev",
-    scheme: "t3code-dev",
-    iosBundleIdentifier: "com.t3tools.t3code.dev",
-    androidPackage: "com.t3tools.t3code.dev",
+    appName: "Moorage Next",
+    scheme: "moorage-next-dev",
+    iosBundleIdentifier: "com.moorage.next.dev",
+    androidPackage: "com.moorage.next.dev",
     relyingParty: "clerk.t3.codes",
     assets: DEVELOPMENT_ASSETS,
   },

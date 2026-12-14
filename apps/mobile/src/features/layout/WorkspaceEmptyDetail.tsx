@@ -1,4 +1,5 @@
 import { T, useGT } from "gt-react-native";
+import { WorkEmptyDetail } from "../../moorage/WorkEmptyDetail";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Platform, Pressable, View } from "react-native";
 
@@ -20,6 +21,7 @@ export function WorkspaceEmptyDetail(props: {
   const settings = props.tab === "settings";
   if (props.tab !== undefined && props.tab !== "settings" && !workspaceUsesColumns(props.tab))
     return <View className="flex-1 bg-screen" />;
+  if (props.tab === "work") return <WorkEmptyDetail />;
   return (
     <ScreenContent surface="screen">
       <View

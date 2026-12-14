@@ -47,6 +47,7 @@ import { StandalonePage, StandalonePageHeader } from "../components/ui/standalon
 import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
 import { isElectron } from "../env";
+import { inScope, readProjectScope } from "../moorage/products/scope";
 import { useClientSettings } from "../hooks/useSettings";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -413,6 +414,14 @@ function EventRouter({
       useUiStateStore.getState().setProjectExpanded(bootstrapProjectKey, true);
 
       if (readPathname() !== "/") {
+        return;
+      }
+      if (
+        !inScope(readProjectScope(), {
+          environmentId: payload.environment.environmentId,
+          projectId: payload.bootstrapProjectId,
+        })
+      ) {
         return;
       }
       if (skipInitialBootstrapNavigationRef.current) {

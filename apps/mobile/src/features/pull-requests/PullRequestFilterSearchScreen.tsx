@@ -1,3 +1,4 @@
+import { withoutForkOriginals } from "@t3tools/client-runtime/moorage-repositories";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
@@ -23,6 +24,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { composerPullRequests } from "../../state/pull-requests";
+import { useProjects } from "../../state/entities";
 import { useDebouncedValue } from "../../state/queries";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
@@ -66,6 +68,7 @@ export function PullRequestFilterSearchScreen({
 }: StaticScreenProps<PullRequestFilterSearchParams>) {
   const navigation = useNavigation();
   const gt = useGT();
+  const projects = useProjects();
   const { kind, environmentId, environmentIds, suggestions, labelColors } = route.params;
   const listControls = usePullRequestListControls();
   const controls = listControls.controlsFor(environmentId);
@@ -86,6 +89,7 @@ export function PullRequestFilterSearchScreen({
         kind,
         ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
         ...(sent ? { query: sent } : {}),
+        ...withoutForkOriginals(projects),
       },
     })),
   );

@@ -1,3 +1,4 @@
+import type { MoorageSurface } from "./moorage/panel/surface";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
@@ -35,6 +36,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "moorage",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -117,6 +119,8 @@ export type RightPanelSurface =
   | ThreadSurface
   /** A linked environment's thread, read through `viaEnvironmentId`; it has no thread here. */
   | LinkedThreadSurface
+  /** Moorage Next's own views (a Work item, a Work list, a Milestone run), drawn by `moorage/panel`. */
+  | MoorageSurface
   /** A run opened on the Workflows page, titled as the run is for its tab. */
   | {
       id: `workflow-run:${string}`;
@@ -252,6 +256,8 @@ interface RightPanelStoreState {
     },
   ) => void;
   openIssue: (ref: ScopedThreadRef, target: IssueSurfaceTarget) => void;
+  /** With `replacedId`, the surface takes that tab's place. */
+  openMoorage: (ref: ScopedThreadRef, surface: MoorageSurface, replacedId?: string) => void;
   /**
    * Makes `target` the panel's one tab, in place of the run it held. The panel opens only the
    * first time; after that it stays as the user left it.
@@ -340,6 +346,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "moorage"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -1084,6 +1091,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               const existing = current.surfaces.find((surface) => surface.kind === "preview");
               return upsertSurface(current, existing ?? browserSurface(null));
             }
+            // Moorage surfaces always name what they show, so they open through openMoorage.
+            if (kind === "moorage") return current;
             return upsertSurface(current, singletonSurface(kind));
           }),
         ),
@@ -1193,6 +1202,18 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 return { ...rest, ...surface, ...(revealUrl ? { revealUrl } : {}) };
               }),
             };
+          }),
+        ),
+      openMoorage: (ref, surface, replacedId) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const isOpen = current.surfaces.some((entry) => entry.id === surface.id);
+            const surfaces = current.surfaces.flatMap((entry) => {
+              if (entry.id === surface.id) return surface;
+              if (entry.id === replacedId) return isOpen ? [] : surface;
+              return entry;
+            });
+            return upsertSurface({ ...current, surfaces }, surface);
           }),
         ),
       openIssue: (ref, target) =>

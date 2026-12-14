@@ -14,7 +14,9 @@ type RootParams = ReactNavigation.RootParamList;
 export type WorkspaceDetail =
   | { readonly name: "Thread"; readonly params: RootParams["Thread"] }
   | { readonly name: "PullRequest"; readonly params: RootParams["PullRequest"] }
-  | { readonly name: "Issue"; readonly params: RootParams["Issue"] };
+  | { readonly name: "Issue"; readonly params: RootParams["Issue"] }
+  | { readonly name: "WorkItem"; readonly params: RootParams["WorkItem"] }
+  | { readonly name: "Milestone"; readonly params: RootParams["Milestone"] };
 
 /** Android opens the reviewers sheet over the pull request in the same step. */
 export type WorkspaceDetailSheet = {
@@ -44,6 +46,8 @@ const IDENTITY = {
   Thread: ["environmentId", "threadId"],
   PullRequest: ["environmentId", "projectId", "repository", "number", "host"],
   Issue: ["environmentId", "projectId", "tracker", "host", "scope", "issueKey"],
+  WorkItem: ["slug", "number"],
+  Milestone: ["slug", "milestone"],
 } as const;
 
 type RouteLike = { readonly name: string; readonly key?: string; readonly params?: object };

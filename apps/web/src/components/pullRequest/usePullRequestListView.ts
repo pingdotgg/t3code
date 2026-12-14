@@ -47,6 +47,12 @@ import {
 } from "./pullRequestProjectAssignment.logic";
 import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-project-filter";
 import { pullRequestListEntryId } from "./pullRequestListGroups.logic";
+import {
+  namingProjects,
+  foldersInScope,
+  scopedPageKey,
+  useListScope,
+} from "~/moorage/products/scope";
 
 export interface PullRequestsSearch extends PullRequestListPreferences {
   readonly selectedUrl?: string | undefined;
@@ -76,6 +82,8 @@ export function usePullRequestScope(
   const { environments } = useEnvironments();
   const allProjects = useProjects();
   const projectsKnown = useAllEnvironmentShellsBootstrapped();
+  const moorageList = useListScope();
+  const moorageScope = moorageList.scope;
   const capableEnvironments = environments
     .filter((environment) => environment.serverConfig !== null)
     .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId));
@@ -89,16 +97,23 @@ export function usePullRequestScope(
         scopedEnvironmentId === null || environment.environmentId === scopedEnvironmentId,
     )
     .map((environment) => environment.environmentId);
-  const environmentKey = pullRequestEnvironmentSetKey(environmentIds);
   const capabilityKnown = environments.some((environment) => environment.serverConfig !== null);
   const pullRequestsSupported = environmentIds.length > 0;
-  const projects = allProjects.filter(
+  const everyProject = allProjects.filter(
     (project) => !project.isScratch && environmentIds.includes(project.environmentId),
+  );
+  const projects = foldersInScope(moorageScope, everyProject).filter((project) =>
+    environmentIds.includes(project.environmentId),
   );
   const environmentLabels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
-  const scopedProjectId = resolveProjectScope(search.projectId, projects, projectsKnown);
+  const environmentKey = scopedPageKey(moorageList, pullRequestEnvironmentSetKey(environmentIds));
+  const scopedProjectId = resolveProjectScope(
+    search.projectId,
+    projects,
+    projectsKnown || moorageScope !== null,
+  );
   const scopedProject = findScopedProject(projects, scopedEnvironmentId, scopedProjectId);
   const scopedProjects = pullRequestFilterProjects(projects, environmentLabels, scopedProject);
 
@@ -114,18 +129,22 @@ export function usePullRequestScope(
   const projectForRepository =
     search.repository === undefined
       ? undefined
-      : findProjectForRepository(projects, {
+      : findProjectForRepository(everyProject, {
           repository: search.repository,
           host: selectedHost,
           selectedEnvironmentId,
           scopedProjectId,
           scopedEnvironmentId,
         });
-  const linkedProjectId = resolveProjectScope(search.selectedProjectId, projects, projectsKnown);
+  const linkedProjectId = resolveProjectScope(
+    search.selectedProjectId,
+    everyProject,
+    projectsKnown,
+  );
   const selectedProject =
     linkedProjectId === undefined && search.repository !== undefined
       ? projectForRepository
-      : findScopedProject(projects, selectedEnvironmentId, linkedProjectId ?? scopedProjectId);
+      : findScopedProject(everyProject, selectedEnvironmentId, linkedProjectId ?? scopedProjectId);
   const queryEnvironmentIds = resolveQueryEnvironmentIds(
     environmentIds,
     projects,
@@ -145,8 +164,14 @@ export function usePullRequestScope(
     readonly projectIds?: ReadonlyArray<ProjectId>;
   }> => {
     const plain = queryEnvironmentIds.map((environmentId) => ({ environmentId }));
-    if (!projectsKnown || scopedProjectId !== undefined) return plain;
-    return pullRequestProjectQueries(projects, queryEnvironmentIds, availability, unreachable);
+    if (scopedProjectId !== undefined || (!projectsKnown && moorageScope === null)) return plain;
+    const queries = pullRequestProjectQueries(
+      projects,
+      queryEnvironmentIds,
+      availability,
+      unreachable,
+    );
+    return moorageScope === null ? queries : namingProjects(queries, projects);
   };
   const environmentQueries = queriesFor(hostAvailability);
   // What the page reads once a refresh forgets host reads; refresh must refetch these too.
@@ -207,6 +232,8 @@ export function usePullRequestScope(
     linkedSelection,
     expectedHosts,
     projectsKnown,
+    hasProjects: !projectsKnown || everyProject.length > 0,
+    moorageList,
   };
 }
 

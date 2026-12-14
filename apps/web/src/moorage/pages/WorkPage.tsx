@@ -1,0 +1,121 @@
+/* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
+import { SearchIcon, XIcon } from "lucide-react";
+
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import { ScrollArea } from "~/components/ui/scroll-area";
+import { useSidebarVisibility } from "~/components/ui/sidebar";
+import { itemKey } from "../panel/workItem";
+import type { WorkRowView } from "../products/model";
+import {
+  filterWork,
+  WORK_FILTERS,
+  WorkFilterIcon,
+  WorkFilterSelect,
+  type WorkFilter,
+} from "../shared/workFilter";
+import { WorkItemHead, WorkItemRow } from "../shared/WorkItemRow";
+import { PageSidebarChoices, PageSidebarSection } from "../sidebar/PageSidebar";
+
+interface ListChoices {
+  /** Every item of the Project or Product, finished ones too. */
+  readonly rows: ReadonlyArray<WorkRowView>;
+  readonly filter: WorkFilter;
+  readonly query: string;
+  readonly onFilter: (filter: WorkFilter) => void;
+  readonly onQuery: (query: string) => void;
+}
+
+export function WorkSidebar({ rows, filter, query, onFilter, onQuery }: ListChoices) {
+  return (
+    <>
+      <PageSidebarSection>
+        <Input
+          aria-label="Find work by number or title"
+          placeholder="Find by number or title"
+          value={query}
+          onChange={(event) => onQuery(event.target.value)}
+        />
+      </PageSidebarSection>
+      <PageSidebarChoices
+        title="Show"
+        value={filter}
+        options={WORK_FILTERS.map(({ key, label }) => ({
+          value: key,
+          label,
+          icon: <WorkFilterIcon filter={key} />,
+          count: filterWork(rows, key).length,
+        }))}
+        onChange={onFilter}
+      />
+    </>
+  );
+}
+
+/** What the closed left side would say: which filter is on, and what was searched for. */
+function ListBar({ rows, filter, query, onFilter, onQuery }: ListChoices) {
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
+      <div className="w-44">
+        <WorkFilterSelect rows={rows} value={filter} onChange={onFilter} />
+      </div>
+      {query.trim() ? (
+        <Button
+          size="sm"
+          variant="ghost-muted"
+          className="min-w-0 shrink"
+          aria-label={`Clear the search for ${query.trim()}`}
+          onClick={() => onQuery("")}
+        >
+          <SearchIcon />
+          <span className="min-w-0 truncate">{query.trim()}</span>
+          <XIcon />
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+export function WorkMain({
+  shown,
+  selected,
+  onOpen,
+  ...choices
+}: ListChoices & {
+  readonly shown: ReadonlyArray<WorkRowView>;
+  /** The open item, as `project:number`: two Projects can use the same number. */
+  readonly selected: string | null;
+  readonly onOpen: (row: WorkRowView) => void;
+}) {
+  const { rows, query } = choices;
+  const sidebarShown = useSidebarVisibility();
+  const severalProjects = new Set(rows.map((row) => row.project.slug)).size > 1;
+  return (
+    <>
+      {sidebarShown ? null : <ListBar {...choices} />}
+      <ScrollArea className="min-h-0 flex-1">
+        <div>
+          {shown.length > 0 ? <WorkItemHead showProject={severalProjects} /> : null}
+          {shown.map((row) => (
+            <WorkItemRow
+              key={itemKey(row)}
+              row={row}
+              selected={selected === itemKey(row)}
+              showProject={severalProjects}
+              onOpen={onOpen}
+            />
+          ))}
+        </div>
+        {shown.length === 0 ? (
+          <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+            {rows.length === 0
+              ? "No work yet."
+              : query.trim()
+                ? "Nothing matches this search."
+                : "Nothing here now."}
+          </p>
+        ) : null}
+      </ScrollArea>
+    </>
+  );
+}

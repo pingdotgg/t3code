@@ -30,8 +30,8 @@ fork's file.
 - `apps/web/vite/productName.ts`: a build step that shows that name wherever upstream's web app says
   "T3 Code" (and "T3 thread", "T3 server" and similar), including the translations, the page title
   and the web app manifest. Upstream's text and translation files stay unchanged. Names of T3's own
-  services (T3 Connect, T3 Chat, the T3 team) stay as they are. It does not run in tests or on
-  server-written text.
+  services (T3 Connect, T3 Chat, the T3 team) stay as they are. It does not run in tests, on
+  server-written text or on the fork's own sample items.
 - `apps/web/src/components/T3Wordmark.tsx`: draws Moorage's anchor instead of upstream's wordmark;
   `SidebarChrome.tsx` and `ui/standalone-page.tsx` print the product name beside it.
 - Icons: every file under `assets/dev`, `assets/nightly`, `assets/prod` and the icons in
@@ -84,6 +84,8 @@ Only ours run, all named `moorage-*.yml`:
   night, by hand, or on a pull request given the label `full tests`. Give every merge from upstream
   that label.
 - `moorage-release.yml`: publishes `main` once those tests pass (Releases, below).
+- `moorage-iphone-pictures.yml`: pictures of the phone app on an iPhone and an iPad simulator. It
+  runs only by hand, from the Actions page or by giving a pull request the label `iphone pictures`.
 
 A workflow that arrives with an upstream merge starts out enabled. After each merge, list them with
 `gh workflow list` and turn off any that is not ours with `gh workflow disable <name>`.

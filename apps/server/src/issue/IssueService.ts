@@ -128,13 +128,27 @@ interface SupportedProject extends ProjectTrackerBinding {
  */
 function resolveGitHostBindings(
   project: OrchestrationProjectShell,
+  excluded: ReadonlySet<string>,
 ): ReadonlyArray<ProjectTrackerBinding> {
-  return sourceControlDefinitions.issueBindings(project.repositoryIdentity).map((binding) => ({
-    ...binding,
-    tracker: IssueTrackerKind.make(binding.tracker),
-    accountId: null,
-  }));
+  const identity = project.repositoryIdentity;
+  // The bindings come in this order: the repository itself, then the fork `origin` names. The
+  // repository decides, not the scope: several Azure DevOps repositories share one scope.
+  const repositories = [identity?.canonicalKey, identity?.origin?.canonicalKey];
+  return sourceControlDefinitions
+    .issueBindings(identity)
+    .filter((_, index) => {
+      const key = repositories[index];
+      return key === undefined || !excluded.has(repositoryKey(key));
+    })
+    .map((binding) => ({
+      ...binding,
+      tracker: IssueTrackerKind.make(binding.tracker),
+      accountId: null,
+    }));
 }
+
+const repositoryKey = (key: string) =>
+  sourceControlDefinitions.canonicalRepositoryKey(key.toLowerCase());
 
 function findStandaloneIssueUrl(trackers: ReadonlyArray<StandaloneIssueTrackerApi>, value: string) {
   const url = parseUrl(value);
@@ -280,6 +294,7 @@ const make = Effect.gen(function* () {
   const resolveProjectTracker = (
     project: OrchestrationProjectShell,
     binding: IssueTrackerProjectBinding | undefined,
+    excluded: ReadonlySet<string>,
   ) =>
     (project.repositoryIdentity != null
       ? Effect.succeed(project.repositoryIdentity)
@@ -287,13 +302,14 @@ const make = Effect.gen(function* () {
     ).pipe(
       Effect.zipWith(resolveStandaloneBindings(binding), (repositoryIdentity, standalone) => [
         ...standalone,
-        ...resolveGitHostBindings({ ...project, repositoryIdentity }),
+        ...resolveGitHostBindings({ ...project, repositoryIdentity }, excluded),
       ]),
     );
 
   const listProjects = (filter: {
     readonly projectId?: IssueListInput["projectId"];
     readonly excludeProjectIds?: IssueListInput["excludeProjectIds"];
+    readonly excludeRepositories?: IssueListInput["excludeRepositories"];
     readonly host?: string | undefined;
     /** The link's `host:port`, for a host whose binding keeps its port. */
     readonly authority?: string | undefined;
@@ -328,10 +344,11 @@ const make = Effect.gen(function* () {
                 }),
             ),
           );
+          const excluded = new Set(filter.excludeRepositories?.map(repositoryKey));
           return yield* Effect.forEach(
             shells,
             (project) =>
-              resolveProjectTracker(project, bound.get(project.id)).pipe(
+              resolveProjectTracker(project, bound.get(project.id), excluded).pipe(
                 Effect.map((candidates) =>
                   candidates.map((candidate) => ({ project, ...candidate })),
                 ),
@@ -461,6 +478,7 @@ const make = Effect.gen(function* () {
     const { supported, unimplemented } = yield* listProjects({
       projectId: input.projectId,
       excludeProjectIds: input.excludeProjectIds,
+      excludeRepositories: input.excludeRepositories,
     });
     const host = input.host?.trim().toLowerCase();
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;

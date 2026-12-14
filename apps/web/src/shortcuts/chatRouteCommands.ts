@@ -10,6 +10,9 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
+import { startFirstCheckout } from "../moorage/products/firstStart";
+import { foldersInScope, readProjectScope } from "../moorage/products/scope";
+import { narrowSidebarScope, WHOLE_SIDEBAR } from "../moorage/products/sidebarScope";
 import {
   resolveScopedNewThreadProjectRef,
   shouldCreateNewThreadInCurrentProject,
@@ -96,7 +99,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       activeDraftThread,
       activeThread: activeThread ?? undefined,
       defaultProjectRef: resolveDefaultProjectRef(
-        readProjects(),
+        foldersInScope(readProjectScope(), readProjects()),
         useUiStateStore.getState().projectOrder,
         lastUsedProjectKey,
         appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
@@ -159,13 +162,24 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
           keys: useUiStateStore.getState().sidebarProjectScopeKeys,
           settings: selectProjectGroupingSettings(settings),
         });
+        const moorageScope = readProjectScope();
+        if (startFirstCheckout(moorageScope)) return claim(event);
+        const pickable = pickableProjectGroups(groups);
         const { activeThread, activeDraftThread } = readThreadContext();
         const scopedProjectRef = resolveScopedNewThreadProjectRef({
           shiftKey: false,
           // The folder sidebar's header button always opens the picker.
-          scopedProjectGroups: settings.boringSidebarEnabled
-            ? []
-            : pickableProjectGroups(groups).filter((group) => scopeKeys.includes(group.projectKey)),
+          scopedProjectGroups:
+            settings.boringSidebarEnabled && moorageScope === null
+              ? []
+              : narrowSidebarScope(
+                  moorageScope,
+                  {
+                    ...WHOLE_SIDEBAR,
+                    projectGroups: pickable.filter((group) => scopeKeys.includes(group.projectKey)),
+                  },
+                  pickable,
+                ).projectGroups,
           viewed: activeThread ?? activeDraftThread,
         });
         if (scopedProjectRef) {

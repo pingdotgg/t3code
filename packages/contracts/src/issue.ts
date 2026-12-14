@@ -11,6 +11,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import {
+  ExcludedRepositoryKeys,
   PullRequestActor,
   PullRequestLabel,
   PullRequestReaction,
@@ -327,6 +328,8 @@ export const IssueListInput = Schema.Struct({
   excludeProjectIds: Schema.optional(
     Schema.Array(ProjectId).check(Schema.isMaxLength(ISSUE_LIST_MAX_EXCLUDED_PROJECTS)),
   ),
+  /** Issues of repositories left out; a tracker bound to the project itself, such as Linear, stays. */
+  excludeRepositories: Schema.optional(ExcludedRepositoryKeys),
   /** Narrows to one host, named as the host itself. Absent means every host the workspace has. */
   host: Schema.optional(TrimmedNonEmptyString),
   /** Rows per scope, which with a continuation is rows per slice. */
