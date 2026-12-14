@@ -1,3 +1,4 @@
+import { bidiTitle } from "../../lib/bidi.ts";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { PullRequestRoutingPermission } from "@t3tools/client-runtime/connection";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
@@ -2955,7 +2956,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         return Settings.Section(h, {
           id: entry.primary ? "linked-environments" : `linked-environments-${source}`,
           title: severalHosts
-            ? `${m(msg("Linked environments"))} · ${entry.label}`
+            ? `${m(msg("Linked environments"))} · ${bidiTitle(entry.label)}`
             : m(msg("Linked environments")),
           headerAction: canWrite
             ? h.div.class("flex items-center gap-2").children(
