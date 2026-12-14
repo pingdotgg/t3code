@@ -3840,7 +3840,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarBotsList
               environmentIds={botsEnabledEnvironmentIds}
               environmentLabelById={environmentLabelById}
-              environmentMachineById={environmentMachineById}
               providerEntriesByEnvironment={providerEntriesByEnvironment}
               searchQuery={botSearchQuery}
               onNewBot={handleNewBot}

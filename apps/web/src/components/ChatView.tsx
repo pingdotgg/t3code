@@ -97,7 +97,6 @@ import {
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
   type AssistantCitation,
-  type BotId,
   type ResponseContextRecord,
   type ChatFileAttachment,
   type EnvironmentId,
@@ -359,6 +358,7 @@ import {
 } from "./chat/ChatOverlayHosts";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
+import type { BotConversation } from "./bots/botConversation";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
@@ -506,8 +506,7 @@ type ChatViewProps =
       embedded?: SideChatParentPanel;
       /** Hides the composer model picker when the model is owned externally (e.g. a bot). */
       hideModelPicker?: boolean;
-      /** Active bot owning this view so `@` mentions offer sibling bots and exclude self. */
-      activeBotId?: BotId;
+      botConversation?: BotConversation;
       routeKind: "server";
       draftId?: never;
     }
@@ -4091,6 +4090,7 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
+                  botConversation={props.routeKind === "server" ? props.botConversation : undefined}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -4304,8 +4304,8 @@ export default function ChatView(props: ChatViewProps) {
                                 {...(props.routeKind === "server" && props.hideModelPicker
                                   ? { hideModelPicker: true }
                                   : {})}
-                                {...(props.routeKind === "server" && props.activeBotId !== undefined
-                                  ? { activeBotId: props.activeBotId }
+                                {...(props.routeKind === "server" && props.botConversation
+                                  ? { activeBotId: props.botConversation.id }
                                   : {})}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}

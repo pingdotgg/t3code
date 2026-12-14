@@ -23,6 +23,8 @@ import {
 import { ComposerPrimaryActions } from "../chat/ComposerPrimaryActions";
 import { ComposerSpeechControls, ComposerSpeechNotice } from "../chat/ComposerSpeechButton";
 import { ComposerSurface, composerMainSurfaceClassName } from "../chat/ComposerSurface";
+import { BotWelcome } from "./BotWelcome";
+import type { BotSpriteState } from "./botPresentation";
 import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 
 const EMPTY_CONTEXT_RECORDS: ComposerDraftContextRecords = new Map();
@@ -38,10 +40,14 @@ export function BotComposer({
   bot,
   canOperate,
   onStartedThread,
+  botState,
+  onResumeLatest,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
   readonly canOperate: boolean;
+  readonly botState: BotSpriteState;
+  readonly onResumeLatest?: (() => void) | undefined;
   readonly onStartedThread: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
@@ -65,6 +71,13 @@ export function BotComposer({
 
   const disabled = !canOperate || !bot.enabled;
 
+  const updateDraft = (nextText: string, nextCursor: number) => {
+    valueRef.current = nextText;
+    cursorRef.current = nextCursor;
+    setValue(nextText);
+    setCursor(nextCursor);
+  };
+
   const speechInput = useEnvironmentSpeechInput({
     environmentId,
     projectId: bot.projectId,
@@ -81,10 +94,7 @@ export function BotComposer({
       },
     }),
     commitDraft: (nextText, selection) => {
-      valueRef.current = nextText;
-      cursorRef.current = selection.end;
-      setValue(nextText);
-      setCursor(selection.end);
+      updateDraft(nextText, selection.end);
       editorRef.current?.focusAt(selection.end);
     },
   });
@@ -121,10 +131,7 @@ export function BotComposer({
       setFailure(botFailure(squashAtomCommandFailure(result)) ?? gt`The request failed.`);
       return;
     }
-    valueRef.current = "";
-    cursorRef.current = 0;
-    setValue("");
-    setCursor(0);
+    updateDraft("", 0);
     onStartedThread(result.value.threadId);
   };
 
@@ -160,134 +167,142 @@ export function BotComposer({
   };
 
   return (
-    <div className="mx-auto w-full max-w-(--chat-content-max-width) px-3 pb-4 sm:px-5 sm:pb-6">
-      {failure ? (
-        <p role="alert" className="mb-2 px-1 text-xs text-destructive">
-          {failure}
-        </p>
-      ) : null}
-      <ComposerSurface.Shell>
-        <ComposerSurface.Host>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              handleSubmit();
-            }}
-            className="relative z-10"
-          >
-            <div className={composerMainSurfaceClassName()}>
-              <div className="relative px-3 pt-2.5 pb-1.5 sm:px-3.5 sm:pt-3">
-                <ComposerPromptEditorTiptap
-                  draftKey={`bot:${environmentId}:${bot.id}`}
-                  editorRef={editorRef}
-                  ariaLabel={gt`Message ${{ name: bot.name }}`}
-                  richTextEnabled={richTextEnabled}
-                  value={value}
-                  cursor={cursor}
-                  contextRecords={EMPTY_CONTEXT_RECORDS}
-                  skills={EMPTY_SKILLS}
-                  disabled={disabled || sending || speechInput.freezesEditor}
-                  placeholder={gt`Message ${{ name: bot.name }}…`}
-                  onChange={(nextValue, nextCursor) => {
-                    valueRef.current = nextValue;
-                    cursorRef.current = nextCursor;
-                    setValue(nextValue);
-                    setCursor(nextCursor);
-                  }}
-                  onCommandKeyDown={handleCommandKeyDown}
-                  onPaste={() => {}}
-                />
-              </div>
-
-              {speechInput.preview ? (
-                <div
-                  aria-label={gt`Live transcription`}
-                  className="mx-3 mb-3 flex max-h-32 flex-col-reverse overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap sm:mx-4"
-                >
-                  <div>
-                    <span>{speechInput.preview.committed}</span>
-                    <span className="text-muted-foreground">{speechInput.preview.tentative}</span>
-                  </div>
+    <>
+      <BotWelcome
+        environmentId={environmentId}
+        bot={bot}
+        botState={botState}
+        onResumeLatest={onResumeLatest}
+        canSuggest={!disabled && !sending && !speechInput.freezesEditor && value === ""}
+        onSuggest={(prompt) => {
+          updateDraft(prompt, prompt.length);
+          editorRef.current?.focusAt(prompt.length);
+        }}
+      />
+      <div className="mx-auto w-full max-w-(--chat-content-max-width) px-3 pb-4 sm:px-5 sm:pb-6">
+        {failure ? (
+          <p role="alert" className="mb-2 px-1 text-xs text-destructive">
+            {failure}
+          </p>
+        ) : null}
+        <ComposerSurface.Shell>
+          <ComposerSurface.Host>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                handleSubmit();
+              }}
+              className="relative z-10"
+            >
+              <div className={composerMainSurfaceClassName()}>
+                <div className="relative px-3 pt-2.5 pb-1.5 sm:px-3.5 sm:pt-3">
+                  <ComposerPromptEditorTiptap
+                    draftKey={`bot:${environmentId}:${bot.id}`}
+                    editorRef={editorRef}
+                    ariaLabel={gt`Message ${{ name: bot.name }}`}
+                    richTextEnabled={richTextEnabled}
+                    value={value}
+                    cursor={cursor}
+                    contextRecords={EMPTY_CONTEXT_RECORDS}
+                    skills={EMPTY_SKILLS}
+                    disabled={disabled || sending || speechInput.freezesEditor}
+                    placeholder={gt`Message ${{ name: bot.name }}…`}
+                    onChange={updateDraft}
+                    onCommandKeyDown={handleCommandKeyDown}
+                    onPaste={() => {}}
+                  />
                 </div>
-              ) : null}
 
-              <div
-                data-chat-composer-footer="true"
-                className="flex min-w-0 flex-nowrap items-center justify-end gap-2 overflow-visible px-2 pb-2"
-              >
+                {speechInput.preview ? (
+                  <div
+                    aria-label={gt`Live transcription`}
+                    className="mx-3 mb-3 flex max-h-32 flex-col-reverse overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap sm:mx-4"
+                  >
+                    <div>
+                      <span>{speechInput.preview.committed}</span>
+                      <span className="text-muted-foreground">{speechInput.preview.tentative}</span>
+                    </div>
+                  </div>
+                ) : null}
+
                 <div
-                  className={cn(
-                    "flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2",
-                    dictationTakesFooter && "w-full",
-                  )}
+                  data-chat-composer-footer="true"
+                  className="flex min-w-0 flex-nowrap items-center justify-end gap-2 overflow-visible px-2 pb-2"
                 >
-                  <ComposerPrimaryActions
-                    compact={false}
-                    canOperateThread={canOperate && bot.enabled}
-                    pendingAction={null}
-                    isRunning={false}
-                    canInterrupt={false}
-                    voiceInputActive={voiceInputActive}
-                    isSendBusy={sending}
-                    sendDisabledReason={sendDisabledReason}
-                    isEnvironmentUnavailable={false}
-                    isPreparingWorktree={false}
-                    hasSendableContent={value.trim() !== "" || voiceInputActive}
-                    onSubmitMessage={(event) => {
-                      event.preventDefault();
-                      handleSubmit();
-                    }}
-                    onPreviousPendingQuestion={() => {}}
-                    onInterrupt={() => {}}
-                    hideCompactToggle={dictationTakesFooter}
-                    speechNotice={
-                      <ComposerSpeechNotice
-                        state={speechInput.state}
-                        download={null}
-                        disabled={disabled || sending}
-                        onStart={() => void speechInput.start()}
-                        onCancel={() => speechInput.cancel()}
-                        onCancelDownload={() => void speechInput.setup.cancelDownload()}
-                        onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-                      />
-                    }
-                    speechAction={
-                      speechInput.available ? (
-                        <ComposerSpeechControls
-                          floatingStatus
+                  <div
+                    className={cn(
+                      "flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2",
+                      dictationTakesFooter && "w-full",
+                    )}
+                  >
+                    <ComposerPrimaryActions
+                      compact={false}
+                      canOperateThread={canOperate && bot.enabled}
+                      pendingAction={null}
+                      isRunning={false}
+                      canInterrupt={false}
+                      voiceInputActive={voiceInputActive}
+                      isSendBusy={sending}
+                      sendDisabledReason={sendDisabledReason}
+                      isEnvironmentUnavailable={false}
+                      isPreparingWorktree={false}
+                      hasSendableContent={value.trim() !== "" || voiceInputActive}
+                      onSubmitMessage={(event) => {
+                        event.preventDefault();
+                        handleSubmit();
+                      }}
+                      onPreviousPendingQuestion={() => {}}
+                      onInterrupt={() => {}}
+                      hideCompactToggle={dictationTakesFooter}
+                      speechNotice={
+                        <ComposerSpeechNotice
                           state={speechInput.state}
-                          shortcutLabel={dictationShortcutLabel}
+                          download={null}
                           disabled={disabled || sending}
                           onStart={() => void speechInput.start()}
-                          onStop={() => void speechInput.stop()}
                           onCancel={() => speechInput.cancel()}
+                          onCancelDownload={() => void speechInput.setup.cancelDownload()}
                           onSkipPostProcessing={() => speechInput.skipPostProcessing()}
                         />
-                      ) : null
-                    }
-                  >
-                    <VoiceInputSetup
-                      environmentId={speechInput.transcriptionEnvironmentId}
-                      open={speechInput.setup.open}
-                      step={speechInput.setup.step}
-                      status={speechInput.status}
-                      model={speechInput.setup.model}
-                      language={speechInput.setup.language}
-                      downloading={speechInput.setup.downloading}
-                      error={speechInput.setup.error}
-                      onOpenChange={speechInput.setup.setOpen}
-                      onRetryCatalog={speechInput.setup.retryCatalog}
-                      onDownload={() => void speechInput.setup.download()}
-                      onCancelDownload={() => void speechInput.setup.cancelDownload()}
-                      onStartRecording={() => void speechInput.setup.startRecording()}
-                    />
-                  </ComposerPrimaryActions>
+                      }
+                      speechAction={
+                        speechInput.available ? (
+                          <ComposerSpeechControls
+                            floatingStatus
+                            state={speechInput.state}
+                            shortcutLabel={dictationShortcutLabel}
+                            disabled={disabled || sending}
+                            onStart={() => void speechInput.start()}
+                            onStop={() => void speechInput.stop()}
+                            onCancel={() => speechInput.cancel()}
+                            onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+                          />
+                        ) : null
+                      }
+                    >
+                      <VoiceInputSetup
+                        environmentId={speechInput.transcriptionEnvironmentId}
+                        open={speechInput.setup.open}
+                        step={speechInput.setup.step}
+                        status={speechInput.status}
+                        model={speechInput.setup.model}
+                        language={speechInput.setup.language}
+                        downloading={speechInput.setup.downloading}
+                        error={speechInput.setup.error}
+                        onOpenChange={speechInput.setup.setOpen}
+                        onRetryCatalog={speechInput.setup.retryCatalog}
+                        onDownload={() => void speechInput.setup.download()}
+                        onCancelDownload={() => void speechInput.setup.cancelDownload()}
+                        onStartRecording={() => void speechInput.setup.startRecording()}
+                      />
+                    </ComposerPrimaryActions>
+                  </div>
                 </div>
               </div>
-            </div>
-          </form>
-        </ComposerSurface.Host>
-      </ComposerSurface.Shell>
-    </div>
+            </form>
+          </ComposerSurface.Host>
+        </ComposerSurface.Shell>
+      </div>
+    </>
   );
 }
