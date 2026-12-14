@@ -1127,21 +1127,18 @@ function ThreadRouteContent(
       startTurn: continueThreadRun,
       resumeQueue: resumeThreadQueue,
     });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
+      }
       return;
     }
-    if (result._tag === "Success") {
-      armAgentAwarenessLiveActivityForLocalWork({
-        environmentId: selectedThread.environmentId,
-        threadTitle: selectedThread.title,
-        projectTitle:
-          selectedEnvironmentConnection?.environmentLabel ??
-          selectedThreadProject?.title ??
-          "T3 Code",
-      });
-    }
+    armAgentAwarenessLiveActivityForLocalWork({
+      environmentId: selectedThread.environmentId,
+      threadTitle: selectedThread.title,
+      projectTitle: selectedEnvironmentConnection?.environmentLabel ?? "T3 Code",
+    });
   };
 
   const handleOpenTerminal = (nextTerminalId?: string | null) => {
@@ -1402,8 +1399,7 @@ function ThreadRouteContent(
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: selectedThread.environmentId,
       threadTitle: selectedThread.title,
-      projectTitle:
-        selectedEnvironmentConnection?.environmentLabel ?? selectedThreadProject.title ?? "T3 Code",
+      projectTitle: selectedEnvironmentConnection?.environmentLabel ?? "T3 Code",
     });
     navigation.dispatch(
       StackActions.replace("Thread", {
