@@ -840,6 +840,11 @@ export const make = Effect.gen(function* () {
   const settleScriptRuns = yield* FiberSet.make<void>();
   const settleScriptSlot = yield* Semaphore.make(1);
   const pendingSettleScripts = yield* PendingSettleScripts.PendingSettleScripts;
+  // Scripts waiting for the last open thread in their worktree, bound to that worktree.
+  const heldSettleScripts = new Map<
+    ThreadId,
+    { readonly worktreePath: string; readonly settledAt: DateTime.Utc }
+  >();
 
   // Skip settle scripts in shared checkouts where other threads may still work.
   const runSettleScript = Effect.fn("ThreadSettlementServiceV2.runSettleScript")(
@@ -848,11 +853,19 @@ export const make = Effect.gen(function* () {
       const dequeue = pendingSettleScripts.settle(threadId, queuedAt);
       // Another thread's script in the same worktree already covered this one.
       if (!pendingSettleScripts.isQueued(threadId, queuedAt)) return;
+      const held = heldSettleScripts.get(threadId);
+      const heldIn =
+        held !== undefined && DateTime.Equivalence(held.settledAt, queuedAt)
+          ? held.worktreePath
+          : undefined;
+      if (heldIn !== undefined) heldSettleScripts.delete(threadId);
       // Read the thread once the slot is held: it may have re-engaged, moved or gone while queued.
       const queued = yield* projections.getThread(threadId);
       if (queued.deletedAt !== null || queued.settledOverride !== "settled") return yield* dequeue;
       const worktreePath = queued.worktreePath;
       if (worktreePath === null) return yield* dequeue;
+      // A held script tears down the worktree that held it, never the one its thread moved to.
+      if (heldIn !== undefined && heldIn !== worktreePath) return yield* dequeue;
       if (!(yield* fileSystem.exists(worktreePath))) {
         yield* dequeue;
         // A settle script that tears something down would otherwise be skipped with no trace.
@@ -889,7 +902,10 @@ export const make = Effect.gen(function* () {
       }
       const worktree = yield* projections.getShellSnapshot({ worktreePath });
       // Stays queued: the last thread to leave the worktree retries it.
-      if (worktreeUsedByOtherThread(threadId, worktree)) return;
+      if (worktreeUsedByOtherThread(threadId, worktree)) {
+        heldSettleScripts.set(threadId, { worktreePath, settledAt: queuedAt });
+        return;
+      }
       const run = yield* projectScripts.runForThread({
         threadId,
         projectId: thread.projectId,
@@ -991,36 +1007,15 @@ export const make = Effect.gen(function* () {
       ),
   );
 
-  // A thread that settles, archives or is deleted may be the last one a settle script waited for.
-  const retryWorktreeSettleScripts = Effect.fn(
-    "ThreadSettlementServiceV2.retryWorktreeSettleScripts",
-  )(
-    function* (threadId: ThreadId) {
-      const { worktreePath } = yield* projections.getThread(threadId);
-      if (worktreePath === null) return;
-      const worktree = yield* projections.getShellSnapshot({ worktreePath });
-      yield* Effect.forEach(
-        [...worktree.threads, ...worktree.archivedThreads],
-        (other) =>
-          other.id === threadId ||
-          other.settledAt === null ||
-          !pendingSettleScripts.isQueued(other.id, other.settledAt)
-            ? Effect.void
-            : runSettleScript(other.id, other.settledAt).pipe(FiberSet.run(settleScriptRuns)),
-        { discard: true },
-      );
-    },
-    (effect, threadId) =>
-      effect.pipe(
-        Effect.catchCauseIf(
-          (cause) => !Cause.hasInterruptsOnly(cause),
-          (cause) =>
-            Effect.logWarning("retrying a shared worktree's settle script failed", {
-              threadId,
-              cause: Cause.pretty(cause),
-            }),
-        ),
-      ),
+  // A thread that settles, archives, is deleted or moves may be the last one a held script waited
+  // for. The event names only that thread's new state, so every held script re-checks its own worktree.
+  const retryHeldSettleScripts = Effect.suspend(() =>
+    Effect.forEach(
+      [...heldSettleScripts],
+      ([threadId, { settledAt }]) =>
+        runSettleScript(threadId, settledAt).pipe(FiberSet.run(settleScriptRuns)),
+      { discard: true },
+    ),
   );
 
   const isForegroundItem = makeForegroundWorkTracker();
@@ -1029,12 +1024,14 @@ export const make = Effect.gen(function* () {
     switch (event.type) {
       case "thread.settled":
         return cleanUpSettledThread(event.threadId).pipe(
-          Effect.andThen(retryWorktreeSettleScripts(event.threadId)),
+          Effect.andThen(retryHeldSettleScripts),
           Effect.andThen(enqueueFullSweep()),
         );
       case "thread.archived":
       case "thread.deleted":
-        return retryWorktreeSettleScripts(event.threadId).pipe(Effect.andThen(enqueueFullSweep()));
+        return retryHeldSettleScripts.pipe(Effect.andThen(enqueueFullSweep()));
+      case "thread.metadata-updated":
+        return retryHeldSettleScripts;
       case "thread.pull-request-link-updated":
       case "thread.pull-request-synced":
       case "thread.issue-synced":
