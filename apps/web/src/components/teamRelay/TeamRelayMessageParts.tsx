@@ -1,5 +1,4 @@
 import type {
-  TeamRelayAttachment,
   TeamRelayChatMessage,
   TeamRelayChatPerson,
   TeamRelayReaction,
@@ -7,7 +6,6 @@ import type {
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useId } from "react";
-import { FileIcon, FileImageIcon, FileTextIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -23,57 +21,6 @@ const formatTime = (date: Date) =>
 
 function sameDay(a: Date, b: Date) {
   return a.toDateString() === b.toDateString();
-}
-
-function formatSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function fileKind(attachment: TeamRelayAttachment) {
-  const extension = attachment.name.includes(".") ? attachment.name.split(".").at(-1)! : "";
-  return extension.toUpperCase().slice(0, 6) || attachment.mime.split("/").at(-1)!.toUpperCase();
-}
-
-export function TeamRelayAttachments({
-  attachments,
-  onDownload,
-}: {
-  readonly attachments: ReadonlyArray<TeamRelayAttachment>;
-  readonly onDownload: (attachment: TeamRelayAttachment) => void;
-}) {
-  const gt = useGT();
-  return (
-    <div className="mt-1 flex flex-wrap gap-2">
-      {attachments.map((attachment) => {
-        const Icon = attachment.mime.startsWith("image/")
-          ? FileImageIcon
-          : attachment.mime.startsWith("text/") || attachment.mime === "application/pdf"
-            ? FileTextIcon
-            : FileIcon;
-        return (
-          <button
-            key={attachment.sha256}
-            type="button"
-            aria-label={gt`Download ${{ name: attachment.name }}`}
-            className="flex w-72 max-w-full items-center gap-3 rounded-lg border bg-messaging-elevated px-3 py-2 text-start outline-none hover:border-input hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-            onClick={() => onDownload(attachment)}
-          >
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-info/10 text-info-foreground">
-              <Icon aria-hidden className="size-5" />
-            </span>
-            <span className="grid min-w-0">
-              <span className="truncate font-semibold text-sm">{attachment.name}</span>
-              <span className="text-messaging-muted text-xs">
-                {fileKind(attachment)} · {formatSize(attachment.size)}
-              </span>
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
 }
 
 export function TeamRelayReactions({

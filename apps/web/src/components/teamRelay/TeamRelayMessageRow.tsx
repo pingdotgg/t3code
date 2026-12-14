@@ -25,10 +25,10 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { TeamRelayAttachments, type TeamRelayImagePreviewSource } from "./TeamRelayAttachments";
 import { TeamRelayAvatar } from "./TeamRelayAvatar";
 import {
   RELAY_MESSAGE_TEXT,
-  TeamRelayAttachments,
   TeamRelayReactions,
   TeamRelayThreadSummary,
 } from "./TeamRelayMessageParts";
@@ -83,6 +83,8 @@ export interface TeamRelayMessageHandlers {
   readonly onPin: (message: TeamRelayChatMessage, pinned: boolean) => void;
   readonly onMarkUnread: (messageId: string) => void;
   readonly onDownload: (attachment: TeamRelayAttachment) => void;
+  /** Inline previews of image attachments; without it every file shows as a card. */
+  readonly imagePreviews?: TeamRelayImagePreviewSource;
   readonly onAnswer: (
     approval: NonNullable<TeamRelayChatMessage["approval"]>,
     decision: "accept" | "decline",
@@ -304,6 +306,7 @@ export function TeamRelayMessageRow({
           <TeamRelayAttachments
             attachments={message.attachments}
             onDownload={handlers.onDownload}
+            previews={handlers.imagePreviews}
           />
         ) : null}
         {!item.removed && (message.reactions?.length ?? 0) > 0 ? (
