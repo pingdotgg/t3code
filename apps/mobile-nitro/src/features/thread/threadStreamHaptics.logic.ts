@@ -10,11 +10,13 @@ const STREAM_HAPTIC_THROTTLE_MS = 320;
  * throttle window, so a fast stream reads as texture rather than a buzz.
  */
 export function shouldTickStreamHaptic(input: {
+  readonly enabled: boolean;
   readonly previous: StreamingMessageMark | null;
   readonly latest: StreamingMessageMark | null;
   readonly lastTickAt: number;
   readonly now: number;
 }): boolean {
+  if (!input.enabled) return false;
   const { previous, latest } = input;
   if (latest === null) return false;
   if (previous?.id !== latest.id) return true;

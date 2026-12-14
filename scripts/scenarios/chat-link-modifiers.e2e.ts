@@ -30,7 +30,7 @@ test(
       window.addEventListener(
         "click",
         (event) => {
-          // @effect-diagnostics-next-line globalTimers:off - This callback runs inside the browser.
+          // oxlint-disable-next-line effecttsgo/global-timers -- This callback runs inside the browser.
           setTimeout(() => {
             document.documentElement.dataset.prevented += event.defaultPrevented ? "1" : "0";
           });

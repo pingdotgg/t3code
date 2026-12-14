@@ -10,7 +10,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { useMessages } from "../i18n/messages.ts";
-import { environmentSession } from "./server.ts";
+import { environmentSession, serverEnvironment } from "./server.ts";
 
 export const deviceEnvironment = createDeviceEnvironmentAtoms(connectionAtomRuntime);
 
@@ -26,12 +26,27 @@ const threadDevicePreviewCountAtom = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`nitro-thread-device-count:${key}`));
 });
 
+const noDevicePreviewsAtom = Atom.make(0);
+
+/** Whether the environment has device previews enabled. */
+export function useDeviceSupportEnabled(environmentId: EnvironmentId): boolean {
+  return useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.settings.enableDeviceSupport === true,
+  );
+}
+
 /** How many device previews belong to the thread. */
-export function useThreadDevicePreviewCount(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-): number {
-  return useAtomValue(threadDevicePreviewCountAtom(JSON.stringify([environmentId, threadId])));
+export function useThreadDevicePreviewCount(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly enabled: boolean;
+}): number {
+  return useAtomValue(
+    input.enabled
+      ? threadDevicePreviewCountAtom(JSON.stringify([input.environmentId, input.threadId]))
+      : noDevicePreviewsAtom,
+  );
 }
 
 // Hub tickets are single use, so each viewer resolves its own access: a new viewer
