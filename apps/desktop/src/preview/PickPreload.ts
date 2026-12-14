@@ -768,7 +768,6 @@ function startAnnotation(
     typeof window.matchMedia === "function"
       ? window.matchMedia("(prefers-reduced-motion: reduce)")
       : null;
-  let cachedLevelColor: string | null = null;
   const drawLevel = (level: number | null) => {
     const context = levelCanvas.getContext("2d");
     if (!context) return;
@@ -785,8 +784,7 @@ function startAnnotation(
       levelCanvas.height = Math.round(height * scale);
     context.setTransform(scale, 0, 0, scale, 0, 0);
     context.clearRect(0, 0, width, height);
-    cachedLevelColor ??= getComputedStyle(levelCanvas).color;
-    context.fillStyle = cachedLevelColor;
+    context.fillStyle = getComputedStyle(levelCanvas).color;
     const reducedMotion = reducedMotionQuery?.matches ?? false;
     const bars = Math.max(1, Math.floor((width + 3) / 5));
     const current = levelHistory[levelHistory.length - 1] ?? 0;

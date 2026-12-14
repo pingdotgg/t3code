@@ -190,10 +190,16 @@ process.on("message", async (message) => {
       audio = undefined;
       process.send({ type: "t3-speech-reply", ok: true });
     } else if (message.kind === "transcribe") {
-      await begin(message, false);
-      await feed(message.pcm, true);
-      const text = texts.join(" ").trim();
-      audio = undefined;
+      let text;
+      try {
+        await begin(message, false);
+        await feed(message.pcm, true);
+        text = texts.join(" ").trim();
+      } finally {
+        // The offline session lives for this batch only; a loaded model can idle for minutes.
+        resetAsr();
+        audio = undefined;
+      }
       process.send({ type: "t3-speech-reply", ok: true, text });
     }
   } catch (error) {
