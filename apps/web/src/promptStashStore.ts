@@ -45,13 +45,9 @@ const decodePersistedPromptStashState = Schema.decodeUnknownSync(PersistedPrompt
 // Encoders cannot survive reload; clear orphaned counts so entries remain restorable.
 function clearOrphanedPendingImages(entry: PromptStashEntry): PromptStashEntry {
   if (!entry.pendingImageCount) return entry;
-  const savedImageIds = new Set(
-    entry.attachments.map((image) => toKindScopedComposerContextId("image", image.id)),
-  );
   let prompt = entry.prompt;
   for (const { kind, contextId } of collectComposerContextReferences(entry.prompt)) {
-    if (kind !== "image" || savedImageIds.has(contextId)) continue;
-    prompt = removeInlineContextReference(prompt, contextId).prompt;
+    if (kind === "image") prompt = removeInlineContextReference(prompt, contextId).prompt;
   }
   return {
     ...entry,
