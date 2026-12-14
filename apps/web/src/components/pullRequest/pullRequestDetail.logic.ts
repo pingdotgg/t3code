@@ -1440,11 +1440,17 @@ function remarkText(remark: string, review: ReadonlyArray<string>): string {
     COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS - after.length - 200,
   );
   if (remark.length <= room) return `${remark}\n\n${after}`;
-  let end = room;
-  const last = remark.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  const omitted = remark.length - end;
-  return `${remark.slice(0, end)}\n… ${omitted} more characters of the review summary are omitted; read it at the review link.\n\n${after}`;
+  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
+  const characters = Array.from(remark);
+  let end = 0;
+  for (let units = 0; end < characters.length; end++) {
+    units += characters[end]!.length;
+    if (units > room) break;
+  }
+  end = graphemeCutIndex(characters, end);
+  const kept = characters.slice(0, end).join("");
+  const omitted = remark.length - kept.length;
+  return `${kept}\n… ${omitted} more characters of the review summary are omitted; read it at the review link.\n\n${after}`;
 }
 
 /** A GitHub review summary's link and the line comments it posted, which live in other threads. */
