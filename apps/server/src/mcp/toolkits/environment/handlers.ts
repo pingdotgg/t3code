@@ -12,6 +12,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as UpdateReceipts from "../../../cloud/updateReceipts.ts";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
+import { ServerBuildProvenance } from "../../../environment/ServerBuildProvenance.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as SharedSettings from "../../../sharedSettings/SharedSettings.ts";
@@ -84,10 +85,14 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     Effect.gen(function* () {
       const { descriptor, settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+      const build = yield* yield* ServerBuildProvenance;
       return {
         environmentId: descriptor.environmentId,
         label: descriptor.label,
         serverVersion: descriptor.serverVersion,
+        serverCommitSha: build.commitSha,
+        buildDirty: build.dirty,
+        gitVersion: build.gitVersion,
         platform: descriptor.platform,
         preferences: preferences(current),
         providerAccounts: yield* (yield* SharedSettings.SharedSettings).accountConfigs(current),

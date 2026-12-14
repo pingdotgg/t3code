@@ -22,6 +22,7 @@ import { renderBootServicePlist, renderBootServiceUnit } from "./cloud/bootServi
 import { ServiceLauncherHostProcess } from "./cloud/serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_CONTEXT_ENV } from "./cloud/serviceProtocol.ts";
 import * as ServerConfig from "./config.ts";
+import { ServerBuildProvenance } from "./environment/ServerBuildProvenance.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as ServerRuntimeState from "./serverRuntimeState.ts";
@@ -597,6 +598,50 @@ describe("automatic updates in the server runtime file", () => {
         const read = yield* ServerRuntimeState.readPersistedServerRuntimeState(statePath);
         assert.equal(Option.getOrThrow(read).automaticUpdates, automaticUpdates);
       }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("records the build this server runs, and reads a record without it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-runtime-build-" });
+      const statePath = path.join(root, "server-runtime.json");
+      const state = yield* ServerRuntimeState.makePersistedServerRuntimeState({
+        config: { host: undefined, devUrl: undefined },
+        port: 3773,
+      }).pipe(
+        Effect.provideService(
+          ServerBuildProvenance,
+          Effect.succeed({
+            headSha: "b".repeat(40),
+            commitSha: "a".repeat(40),
+            dirty: false,
+            gitVersion: "v2026.1214.1",
+          }),
+        ),
+      );
+      yield* ServerRuntimeState.persistServerRuntimeState({ path: statePath, state });
+      assert.deepInclude(
+        Option.getOrThrow(yield* ServerRuntimeState.readPersistedServerRuntimeState(statePath)),
+        {
+          serverCommitSha: "a".repeat(40),
+          buildDirty: false,
+          gitVersion: "v2026.1214.1",
+        },
+      );
+
+      const {
+        serverCommitSha: _commit,
+        buildDirty: _dirty,
+        gitVersion: _version,
+        ...older
+      } = state;
+      yield* fs.writeFileString(statePath, JSON.stringify(older));
+      const olderRead = Option.getOrThrow(
+        yield* ServerRuntimeState.readPersistedServerRuntimeState(statePath),
+      );
+      assert.notProperty(olderRead, "serverCommitSha");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

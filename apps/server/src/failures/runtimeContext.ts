@@ -8,9 +8,9 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { GIT_OUTPUT_MAX_BYTES } from "../../../../.github/scripts/git-history.cjs";
+import { ServerBuildProvenance } from "../environment/ServerBuildProvenance.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
-declare const __T3CODE_BUILD_COMMIT__: string;
 const sha = (value: string | undefined) =>
   value && /^[a-f0-9]{40,64}$/i.test(value) ? value : null;
 async function revision(root: string, override: string | undefined) {
@@ -36,13 +36,10 @@ export const snapshotFailureRuntime = Effect.fn("FailureLedger.snapshotRuntime")
   const configOverride = yield* Config.String("AGENT_CONFIG_SHA").pipe(
     Effect.orElseSucceed(() => ""),
   );
-  const [codeshipSha, agentConfigSha] = yield* Effect.promise(() =>
-    Promise.all([
-      typeof __T3CODE_BUILD_COMMIT__ === "string"
-        ? (sha(__T3CODE_BUILD_COMMIT__) ?? sha(sourceOverride))
-        : revision(NodePath.resolve(import.meta.dirname, "../../../.."), sourceOverride),
-      revision(NodePath.join(NodeOS.homedir(), ".agents"), configOverride),
-    ]),
+  const build = yield* yield* ServerBuildProvenance;
+  const codeshipSha = sha(sourceOverride) ?? build.headSha;
+  const agentConfigSha = yield* Effect.promise(() =>
+    revision(NodePath.join(NodeOS.homedir(), ".agents"), configOverride),
   );
   yield* sql`UPDATE failure_runtime SET codeship_sha=${codeshipSha},agent_config_sha=${agentConfigSha} WHERE id=1`;
 });

@@ -82,6 +82,10 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
     label: Schema.String,
     serverVersion: Schema.String,
+    // Optional so an answer forwarded from a linked machine on an older version still decodes.
+    serverCommitSha: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    buildDirty: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+    gitVersion: Schema.optionalKey(Schema.NullOr(Schema.String)),
     platform: ExecutionEnvironmentDescriptor.fields.platform,
     preferences: Schema.Struct(PreferenceFields),
     providerAccounts: ProviderAccounts,

@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as Environment from "../../../environment/ServerEnvironment.ts";
+import { ServerBuildProvenance } from "../../../environment/ServerBuildProvenance.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -607,6 +608,73 @@ it.effect.each([
         const decodeAnswer = Schema.decodeUnknownEffect(tool.successSchema);
         expect(yield* decodeAnswer(older)).not.toHaveProperty("providerAccounts");
       }
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(dependencies),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("reports the build it runs, which an older linked machine leaves out", () =>
+  Effect.gen(function* () {
+    const fixCommit = "a".repeat(40);
+    const dependencies = Layer.mergeAll(
+      ThreadCommandExecutor.layer,
+      Layer.succeed(McpInvocationContext.McpInvocationContext, {
+        environmentId,
+        requestNamespace: "client:build",
+        thread: undefined,
+        client: { sessionId: "build", label: "Peer", linked: false, access: "full-access" },
+        capabilities: new Set(["orchestration" as const]),
+        issuedAt: 0,
+      }),
+      Layer.mock(ThreadManagement.ThreadManagementService)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+      Layer.mock(Environment.ServerEnvironment)({
+        getDescriptor: Effect.succeed({
+          environmentId,
+          label: "Test",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "2026.1214.1",
+          capabilities: { repositoryIdentity: false },
+        }),
+      }),
+      Layer.succeed(
+        ServerBuildProvenance,
+        Effect.succeed({
+          headSha: "b".repeat(40),
+          commitSha: fixCommit,
+          dirty: true,
+          gitVersion: "v2026.1214.1-1-gbbbbbbbbbbbb",
+        }),
+      ),
+      SharedSettings.layerTest.pipe(Layer.provideMerge(Settings.ServerSettingsService.layerTest())),
+    );
+    yield* Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const read = yield* toolkit
+        .handle("t3_environment_read", {})
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(read.at(-1)?.result).toMatchObject({
+        serverVersion: "2026.1214.1",
+        serverCommitSha: fixCommit,
+        buildDirty: true,
+        gitVersion: "v2026.1214.1-1-gbbbbbbbbbbbb",
+      });
+      expect(read.at(-1)?.result).not.toHaveProperty("headSha");
+      const {
+        serverCommitSha: _commit,
+        buildDirty: _dirty,
+        gitVersion: _version,
+        ...older
+      } = (read.at(-1)?.encodedResult ?? {}) as Record<string, unknown>;
+      const decodeAnswer = Schema.decodeUnknownEffect(
+        EnvironmentToolkit.tools.t3_environment_read.successSchema,
+      );
+      expect(yield* decodeAnswer(older)).not.toHaveProperty("serverCommitSha");
     }).pipe(
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(

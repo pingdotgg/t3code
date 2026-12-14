@@ -55,6 +55,7 @@ const allowed = new Set([
   "../../../../.github/scripts/git-history.cjs",
   "../cli/config.ts",
   "../cli/thread.ts",
+  "../environment/ServerBuildProvenance.ts",
   "../peer/ThreadIntent.ts",
   "../persistence/ResumableMigration.ts",
   "../provider/CodexEffortRefusal.ts",

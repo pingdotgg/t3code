@@ -234,7 +234,7 @@ When several positive causes apply, quota comes first, then a zombie holder, spi
 
 Every push to `main` on the fork publishes a signed desktop release (`.github/workflows/release-fork.yml`) so installed apps offer it through the update button. Add no path filters, approval steps or other conditions that let a push skip it; a manual `workflow_dispatch` run is only an extra way to set a version.
 
-A release run can stay `queued` for an hour while later commits release first, so do not watch a commit's own run. Fetch tags and test `git merge-base --is-ancestor <commit> <tag>` against `gh release list -R GigaZoro/CodeShip`. `t3_environment_read` shows the `serverVersion` a machine runs; the desktop app installs an update only from its update button unless `installUpdatesAutomatically` is on.
+A release run can stay `queued` for an hour while later commits release first, so do not watch a commit's own run. Fetch tags and test `git merge-base --is-ancestor <commit> <tag>` against `gh release list -R GigaZoro/CodeShip`. `t3_environment_read` shows the `serverVersion` a machine runs and the `serverCommitSha` on `main` it was built from, so `git merge-base --is-ancestor <fix> <serverCommitSha>` tells whether it has a fix; `buildDirty` marks a build with commits or edits beyond that commit, and `null` means its source is unknown. The desktop app installs an update only from its update button unless `installUpdatesAutomatically` is on.
 
 ## Auto routing report
 

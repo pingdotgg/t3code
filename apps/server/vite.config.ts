@@ -1,8 +1,6 @@
 import "vite-plus/test/config";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolve build metadata before bundling the server.
-import * as NodeChildProcess from "node:child_process";
 import {
   codexMetadataInventory,
   codexMetadataInventoryDigest,
@@ -10,6 +8,7 @@ import {
 import { defineConfig, mergeConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
+import { resolveBuildProvenance } from "../../scripts/lib/build-provenance.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
@@ -25,20 +24,9 @@ import {
 export { shouldBundleCliDependency };
 
 const repoEnv = loadRepoEnv();
-const sourceCommit = () => {
-  const result = NodeChildProcess.spawnSync(
-    "git",
-    [
-      "--git-dir",
-      NodePath.resolve(import.meta.dirname, "../../.git"),
-      "rev-parse",
-      "--verify",
-      "HEAD",
-    ],
-    { timeout: 2000, encoding: "utf8" },
-  );
-  return result.status === 0 ? result.stdout.trim() : "";
-};
+const buildProvenance = await resolveBuildProvenance({
+  repoRoot: NodePath.resolve(import.meta.dirname, "../.."),
+});
 const UPGRADE_CHAOS_TEST = "integration/upgradeChaos.integration.test.ts";
 const serverManifestPath = NodePath.join(import.meta.dirname, "package.json");
 // The desktop packager passes APP_VERSION; it can equal the manifest at a commit tagged otherwise.
@@ -179,7 +167,7 @@ export default mergeConfig(
             : "",
         ),
         __T3CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
-        __T3CODE_BUILD_COMMIT__: JSON.stringify(sourceCommit()),
+        __T3CODE_BUILD_PROVENANCE__: JSON.stringify(buildProvenance),
         __T3CODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
         __T3CODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.T3CODE_RELAY_URL?.trim() ?? ""),
         __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
