@@ -197,6 +197,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     threadId: ThreadId,
     itemId: TurnItemId,
     chunk: Schema.String,
+    /** A task can retract its tentative output if a later frame identifies a different caller. */
+    sourceTaskId: Schema.optional(Schema.String),
     /** Replace any retained live tail before appending (e.g., cursor-zero shell recovery). */
     replace: Schema.optional(Schema.Boolean),
   }),

@@ -46,6 +46,13 @@ const MAX_LIVE_COMMANDS = 64;
 const MAX_FINISHED_COMMANDS = 16;
 const MAX_FINAL_SOURCE_CHARS = TERMINAL_OUTPUT_TAIL_CHARS * 4;
 
+interface CommandTail {
+  readonly screen: TerminalOutputScreenState;
+  readonly sourceTaskId?: string | undefined;
+  // Save only the immutable screen, never a chain of previous task records.
+  readonly previous?: TerminalOutputScreenState | undefined;
+}
+
 interface Subscriber {
   pendingAppend: string;
   needsReplace: boolean;
@@ -58,7 +65,11 @@ export type CommandOutputTarget = OrchestrationV2SubscribeCommandOutputInput;
 
 export interface CommandOutputHubShape {
   readonly append: (
-    input: CommandOutputTarget & { readonly chunk: string; readonly replace?: boolean | undefined },
+    input: CommandOutputTarget & {
+      readonly chunk: string;
+      readonly replace?: boolean | undefined;
+      readonly sourceTaskId?: string | undefined;
+    },
   ) => Effect.Effect<void>;
   /** Retains the tail briefly for settlements without output; otherwise rows use persisted output. */
   readonly finish: (input: CommandOutputTarget) => Effect.Effect<void>;
@@ -123,8 +134,8 @@ function setBounded<V>(
 export const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const tails = new Map<string, TerminalOutputScreenState>();
-  const finished = new Map<string, TerminalOutputScreenState>();
+  const tails = new Map<string, CommandTail>();
+  const finished = new Map<string, CommandTail>();
   const subscribers = new Map<string, Set<Subscriber>>();
 
   const wakeAll = (key: string, chunk: string, replace = false) =>
@@ -148,16 +159,33 @@ export const make = Effect.gen(function* () {
       { discard: true },
     );
 
-  const append: CommandOutputHubShape["append"] = ({ chunk, replace, ...target }) =>
+  const append: CommandOutputHubShape["append"] = (input) =>
     Effect.suspend(() => {
-      if (chunk.length === 0) return Effect.void;
-      const key = commandKey(target);
-      const tail = appendTerminalOutputScreen(
-        replace === true
-          ? EMPTY_TERMINAL_OUTPUT_SCREEN
-          : (tails.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN),
+      const { chunk, replace, sourceTaskId } = input;
+      if (chunk.length === 0 && !replace) return Effect.void;
+      const key = commandKey(input);
+      const current = tails.get(key);
+      if (sourceTaskId !== undefined && chunk.length === 0) {
+        // A roster can correct the owner even after finish, but never clear a newer call.
+        const entries = current ? tails : finished;
+        const source = current ?? finished.get(key);
+        if (source?.sourceTaskId !== sourceTaskId) return Effect.void;
+        if (source.previous) entries.set(key, { screen: source.previous });
+        else entries.delete(key);
+        return wakeAll(key, "", true);
+      }
+      const screen = appendTerminalOutputScreen(
+        replace ? EMPTY_TERMINAL_OUTPUT_SCREEN : (current?.screen ?? EMPTY_TERMINAL_OUTPUT_SCREEN),
         chunk,
       );
+      const previous =
+        sourceTaskId === undefined
+          ? undefined
+          : current?.sourceTaskId === sourceTaskId
+            ? current.previous
+            : current?.screen;
+      if (!current) finished.delete(key);
+      const tail = { screen, sourceTaskId, previous };
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         // Eviction invalidates viewers' state; resync on their next frame.
         for (const subscriber of subscribers.get(oldest) ?? []) {
@@ -284,7 +312,7 @@ export const make = Effect.gen(function* () {
           }
           lastFrameAt = yield* Clock.currentTimeMillis;
           throttle = COMMAND_OUTPUT_FRAME_INTERVAL_MS;
-          const tail = tails.get(key) ?? finished.get(key);
+          const tail = (tails.get(key) ?? finished.get(key))?.screen;
           if (settled !== undefined) {
             if (settled.output === undefined && tail !== undefined) {
               const formatted = formatTerminalOutput(tail);
@@ -344,7 +372,7 @@ export const make = Effect.gen(function* () {
         return item;
       }
       const key = commandKey({ threadId: item.threadId, itemId: item.id });
-      const tail = tails.get(key) ?? finished.get(key);
+      const tail = (tails.get(key) ?? finished.get(key))?.screen;
       return tail === undefined ? item : { ...item, output: formatTerminalOutput(tail).text };
     });
 

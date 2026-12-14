@@ -4745,6 +4745,17 @@ type ClaudeTaskLaunch = Pick<
   "nativeItemId" | "command" | "itemId" | "sourceThreadId" | "parentTaskId"
 >;
 
+interface ClaudeTaskBinding {
+  readonly taskId: string;
+  launch: ClaudeTaskLaunch;
+  confirmed?: boolean;
+  reader?: {
+    readonly fiber: Fiber.Fiber<void>;
+    readonly stop: Deferred.Deferred<void>;
+    readonly competingOwner: boolean;
+  };
+}
+
 function claudePendingBackgroundTask(input: {
   readonly taskId: string;
   readonly taskType: string | null;
@@ -4753,7 +4764,7 @@ function claudePendingBackgroundTask(input: {
   readonly description: string | undefined;
   // Undeclared SDK field: the subagent whose own background work this is.
   readonly parentTaskId?: unknown;
-  readonly launch: ClaudeTaskLaunch | undefined;
+  readonly launch?: ClaudeTaskLaunch;
 }): OrchestrationV2PendingBackgroundTask {
   return {
     taskId: input.taskId,
@@ -4852,7 +4863,6 @@ function claudePendingBackgroundTasksFromRoster(
 function parseClaudeBackgroundTaskEntry(
   entry: unknown,
   monitorTasks: ReadonlyMap<string, unknown>,
-  launches: ReadonlyMap<string, ClaudeTaskLaunch>,
 ): OrchestrationV2PendingBackgroundTask | null {
   if (entry === null || typeof entry !== "object") {
     return null;
@@ -4873,7 +4883,6 @@ function parseClaudeBackgroundTaskEntry(
     startedByMonitor: monitorTasks.has(taskId),
     description: typeof description === "string" ? description : undefined,
     parentTaskId: Reflect.get(entry, "parent_task_id"),
-    launch: launches.get(taskId),
   });
 }
 
@@ -6276,7 +6285,8 @@ interface ClaudeLiveQueryContext {
   // A turn that had not attached when the CLI exited fails its start with this cause.
   exitCause: Cause.Cause<ClaudeAgentSdkQueryRunnerError> | undefined;
   // Task IDs belong to this CLI process, including when its init adopts a new session ID.
-  readonly taskLaunches: Map<string, ClaudeTaskLaunch>;
+  readonly taskLaunches: Map<string, ClaudeTaskBinding>;
+  readonly childShellOwners: Map<string, ThreadId | null>;
   readonly subagentsFromEarlierProcesses: ReadonlySet<ActiveClaudeSubagent>;
   // Subagents this process still ran when a replacement took over; only its exit can end them.
   handedOffSubagents: ReadonlySet<ActiveClaudeSubagent>;
@@ -6304,10 +6314,7 @@ interface ActiveClaudeToolCall {
   readonly startedAt: DateTime.Utc;
   readonly presentation?: ClaudeToolPresentation;
   backgrounded?: boolean;
-  outputTail?: {
-    readonly fiber: Fiber.Fiber<void>;
-    readonly stop: Deferred.Deferred<void>;
-  };
+  outputTail?: ClaudeTaskBinding;
 }
 
 interface ClaudeSubagentProjectionTarget {
@@ -7093,17 +7100,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         );
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveClaudeTurnContext | null>(null);
-        // Waits for the tail's last read so its output lands before the call settles.
-        const stopTaskOutputTail = (toolCall: ActiveClaudeToolCall) =>
-          Effect.suspend(() => {
-            const tail = toolCall.outputTail;
-            if (!tail) return Effect.void;
-            delete toolCall.outputTail;
-            return Deferred.succeed(tail.stop, undefined).pipe(
-              Effect.andThen(Fiber.await(tail.fiber)),
-              Effect.asVoid,
-            );
-          });
         const sdkMessageLock = yield* Semaphore.make(1);
         // A settled turn's model change applies in the background; a reader of the live selection
         // waits for it, since `setModel` lands before the selection records it.
@@ -8391,15 +8387,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               if (tasks.length === 0) {
                 updated.delete(nativeThreadId);
               } else {
-                updated.set(
-                  nativeThreadId,
-                  new Map(
-                    tasks.map((task) => {
-                      const previous = current.get(nativeThreadId)?.get(task.taskId);
-                      return [task.taskId, { ...previous, ...task }] as const;
-                    }),
-                  ),
-                );
+                updated.set(nativeThreadId, new Map(tasks.map((task) => [task.taskId, task])));
               }
               return updated;
             });
@@ -8904,10 +8892,48 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return { node, turnItem };
         };
 
-        const emitToolCallArtifacts = Effect.fnUntraced(function* (artifacts: {
-          readonly node: OrchestrationV2ExecutionNode;
-          readonly turnItem: OrchestrationV2TurnItem;
-        }) {
+        const retractTaskOutput = Effect.fnUntraced(function* (binding: ClaudeTaskBinding) {
+          const { taskId, launch } = binding;
+          if (binding.reader) {
+            const { fiber } = binding.reader;
+            delete binding.reader;
+            yield* Fiber.interrupt(fiber);
+          }
+          // A late owner can correct a finished tail even after its file reader stopped.
+          if (launch.sourceThreadId && launch.itemId) {
+            yield* emitProviderEvent({
+              type: "command_output.delta",
+              driver: CLAUDE_PROVIDER,
+              threadId: launch.sourceThreadId,
+              itemId: launch.itemId,
+              chunk: "",
+              sourceTaskId: taskId,
+              replace: true,
+            });
+          }
+        });
+
+        const emitToolCallArtifacts = Effect.fnUntraced(function* (
+          artifacts: ReturnType<typeof buildToolCallArtifacts>,
+          binding?: ClaudeTaskBinding,
+        ) {
+          if (binding?.reader) {
+            const { fiber, stop, competingOwner } = binding.reader;
+            // Subscribers cache the final frame and close. Never make an unconfirmed
+            // preview the fallback when the tool returns no output and a sibling could own it.
+            if (
+              competingOwner &&
+              !binding.confirmed &&
+              artifacts.turnItem.type === "command_execution" &&
+              artifacts.turnItem.output === undefined
+            ) {
+              yield* retractTaskOutput(binding);
+            } else {
+              delete binding.reader;
+              yield* Deferred.succeed(stop, undefined);
+              yield* Fiber.await(fiber);
+            }
+          }
           yield* emitProviderEvent({
             type: "node.updated",
             driver: CLAUDE_PROVIDER,
@@ -10307,7 +10333,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             startedAt: yield* DateTime.now,
           };
           if (subagent !== undefined) {
-            return yield* startSubagentToolCall(subagentProjectionTarget(subagent), call);
+            const started = yield* startSubagentToolCall(subagentProjectionTarget(subagent), call);
+            // A delayed task_started can arrive after this child returns its tool result.
+            const live = Ref.getUnsafe(queryContext);
+            if (
+              live?.nativeThreadId === input.context.nativeThreadId &&
+              (started.classification.itemType === "command_execution" ||
+                started.toolName === "Monitor")
+            ) {
+              const owners = live.childShellOwners;
+              const prior = owners.get(input.nativeItemId);
+              owners.set(
+                input.nativeItemId,
+                prior === undefined || prior === subagent.childThreadId
+                  ? subagent.childThreadId
+                  : null,
+              );
+              if (owners.size > 256) owners.delete(owners.keys().next().value!);
+            }
+            return started;
           }
           return yield* startToolCall({
             ...call,
@@ -10577,7 +10621,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (toolNonExecutionKind === "user-rejected" &&
               input.context !== null &&
               (yield* Ref.get(interruptedTurns)).has(input.context.providerTurnId));
-          yield* stopTaskOutputTail(toolCall);
           yield* emitToolCallArtifacts(
             buildToolCallArtifacts({
               idPrefix: toolCall.idPrefix,
@@ -10605,6 +10648,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               updatedAt: input.completedAt,
               presentation: toolCall.presentation,
             }),
+            toolCall.outputTail,
           );
           input.registry.delete(toolCall.nativeItemId);
         });
@@ -11091,7 +11135,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         }) {
           const calls = [...input.toolCalls.values()];
           for (const toolCall of calls) {
-            yield* stopTaskOutputTail(toolCall);
             yield* emitToolCallArtifacts(
               buildToolCallArtifacts({
                 idPrefix: toolCall.idPrefix,
@@ -11111,6 +11154,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 updatedAt: input.completedAt,
                 presentation: toolCall.presentation,
               }),
+              toolCall.outputTail,
             );
           }
           input.toolCalls.clear();
@@ -12412,51 +12456,114 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
         });
 
-        const backgroundTaskStart = (
+        const bindBackgroundTask = Effect.fnUntraced(function* (
           liveQuery: ClaudeLiveQueryContext,
           context: ActiveClaudeTurnContext | null,
           message: Extract<SDKMessage, { type: "system"; subtype: "task_started" }>,
-        ) => {
-          // Either frame can arrive first. Conflicting parents cannot safely identify a call.
+        ): Effect.fn.Return<{
+          binding: ClaudeTaskBinding;
+          call?: ActiveClaudeToolCall | undefined;
+        }> {
+          const taskId = message.task_id;
+          const nativeItemId = message.tool_use_id?.trim();
           const listed = Ref.getUnsafe(pendingBackgroundTasksByNativeThread)
             .get(liveQuery.nativeThreadId)
-            ?.get(message.task_id)?.parentTaskId;
-          const parentTaskId = message.parent_task_id?.trim() || listed;
-          if (listed !== undefined && listed !== parentTaskId) {
-            return { call: undefined, launch: {} };
-          }
-          const parent = parentTaskId ? { parentTaskId } : {};
-          const nativeItemId = message.tool_use_id?.trim();
-          if (!nativeItemId) return { call: undefined, launch: parent };
-          const call = findTaskToolCall(context, nativeItemId, parentTaskId, liveQuery);
-          // Older clients match nativeItemId to the root timeline. Omit it on ambiguous tasks.
-          if (
-            call === null ||
-            (Reflect.get(message, "owned_by_subagent") === true && call?.runId !== null)
-          ) {
-            return { call: undefined, launch: parent };
-          }
-          const command =
-            call?.classification.itemType === "command_execution" || call?.toolName === "Monitor"
-              ? firstStringInputField(call.input, ["command"])
+            ?.get(taskId)?.parentTaskId;
+          const parentTool = Reflect.get(message, "parent_tool_use_id");
+          const fromTool =
+            typeof parentTool === "string" && parentTool
+              ? Ref.getUnsafe(sessionSubagentTaskIdsByToolUseId).get(parentTool)
               : undefined;
-          const launch: ClaudeTaskLaunch = {
-            ...parent,
-            nativeItemId,
-            ...(call && command !== undefined
-              ? {
-                  command,
-                  itemId: transcriptItemId(call.nativeItemId, call.idPrefix),
-                  sourceThreadId: call.threadId,
-                }
-              : {}),
+          const parentTaskId = message.parent_task_id?.trim() || listed || fromTool;
+          const ownedBySubagent = Reflect.get(message, "owned_by_subagent");
+          const root = ownedBySubagent === false;
+          const conflict =
+            (listed !== undefined && listed !== parentTaskId) ||
+            (parentTool && (!fromTool || fromTool !== parentTaskId)) ||
+            (root && parentTaskId !== undefined);
+          const confirmed = parentTaskId !== undefined || root;
+          const binding: ClaudeTaskBinding = {
+            taskId,
+            launch: parentTaskId && !conflict ? { parentTaskId } : {},
+            confirmed,
           };
-          return { call, launch };
-        };
+          const call =
+            !nativeItemId || conflict
+              ? null
+              : root
+                ? (context?.toolCalls.get(nativeItemId) ?? null)
+                : findTaskToolCall(context, nativeItemId, parentTaskId, liveQuery);
+
+          // A second start can label the same task, even after its call returned. Never
+          // leave a reader on the old command when the new parent contradicts it.
+          const previous = liveQuery.taskLaunches.get(taskId);
+          const owner = previous?.launch.sourceThreadId;
+          if (previous && owner) {
+            const isRoot = owner === (context ?? liveQuery.lastTurn)?.input.threadId;
+            const matches = parentTaskId
+              ? owner === Ref.getUnsafe(sessionSubagentsByTaskId).get(parentTaskId)?.childThreadId
+              : root
+                ? isRoot
+                : ownedBySubagent !== true || !isRoot;
+            if (
+              !conflict &&
+              matches &&
+              (!nativeItemId || nativeItemId === previous.launch.nativeItemId)
+            ) {
+              previous.confirmed ||= confirmed;
+              if (parentTaskId) previous.launch = { ...previous.launch, parentTaskId };
+              return { binding: previous, call: call?.threadId === owner ? call : undefined };
+            }
+            yield* retractTaskOutput(previous);
+            if (previous.confirmed) return { binding };
+          }
+
+          // Older clients match nativeItemId to the root timeline. Omit it on ambiguous tasks.
+          if (!nativeItemId || call === null || (ownedBySubagent === true && call?.runId !== null))
+            return { binding };
+          const priorChild = liveQuery.childShellOwners.get(nativeItemId);
+          if (!confirmed && priorChild !== undefined && priorChild !== call?.threadId)
+            return { binding };
+          binding.launch = { ...binding.launch, nativeItemId };
+          if (
+            !call ||
+            (call.classification.itemType !== "command_execution" && call.toolName !== "Monitor")
+          )
+            return { binding, call };
+          binding.launch = {
+            ...binding.launch,
+            command: firstStringInputField(call.input, ["command"]),
+            itemId: transcriptItemId(call.nativeItemId, call.idPrefix),
+            sourceThreadId: call.threadId,
+          };
+          const prior = call?.outputTail;
+          if (
+            prior?.reader &&
+            !prior.confirmed &&
+            confirmed &&
+            message.task_type === "local_bash"
+          ) {
+            yield* retractTaskOutput(prior);
+            liveQuery.taskLaunches.delete(prior.taskId);
+            const listed = Ref.getUnsafe(pendingBackgroundTasksByNativeThread)
+              .get(liveQuery.nativeThreadId)
+              ?.get(prior.taskId);
+            if (listed) {
+              const { taskId, kind, description } = listed;
+              yield* upsertPendingBackgroundTask(liveQuery.nativeThreadId, {
+                taskId,
+                kind,
+                description,
+              });
+              yield* emitRosterUpdate(liveQuery.nativeThreadId, context);
+            }
+          }
+          return { binding, call };
+        });
 
         const applyBackgroundTaskRosterMessage = Effect.fnUntraced(function* (input: {
           readonly liveQuery: ClaudeLiveQueryContext;
-          readonly launch?: ClaudeTaskLaunch;
+          readonly binding?: ClaudeTaskBinding;
           readonly message: SDKMessage;
           readonly activeContext: ActiveClaudeTurnContext | null;
         }) {
@@ -12483,9 +12590,36 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (taskId, task) =>
                 task.nativeThreadId === nativeThreadId && !listedTaskIds.has(taskId),
             );
+            const current = (yield* Ref.get(pendingBackgroundTasksByNativeThread)).get(
+              nativeThreadId,
+            );
+            const children = yield* Ref.get(sessionSubagentsByTaskId);
             for (const entry of roster) {
-              const task = parseClaudeBackgroundTaskEntry(entry, monitorTasks, taskLaunches);
-              if (task !== null) nextTasks.push(task);
+              const task = parseClaudeBackgroundTaskEntry(entry, monitorTasks);
+              if (!task) continue;
+              const binding = taskLaunches.get(task.taskId);
+              const previous = current?.get(task.taskId);
+              const launch = binding?.launch ?? previous;
+              // The roster can first name a parent after an unlabelled start. A different
+              // owner invalidates both the command link and this task's pending file reads.
+              if (
+                task.parentTaskId &&
+                launch?.nativeItemId &&
+                (launch.parentTaskId !== undefined
+                  ? launch.parentTaskId !== task.parentTaskId
+                  : !launch.sourceThreadId ||
+                    children.get(task.parentTaskId)?.childThreadId !== launch.sourceThreadId)
+              ) {
+                yield* retractTaskOutput(binding ?? { taskId: task.taskId, launch });
+                taskLaunches.delete(task.taskId);
+                nextTasks.push(task);
+              } else {
+                if (binding && task.parentTaskId) {
+                  binding.confirmed = true;
+                  binding.launch = { ...binding.launch, parentTaskId: task.parentTaskId };
+                }
+                nextTasks.push({ ...previous, ...binding?.launch, ...task });
+              }
             }
             yield* replacePendingBackgroundTasks(nativeThreadId, nextTasks);
             rosterChanged = true;
@@ -12494,15 +12628,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               return false;
             }
             // Foreground tasks can move to the background after their tool call has ended.
-            const launch =
-              input.launch ??
-              backgroundTaskStart(input.liveQuery, input.activeContext, message).launch;
-            taskLaunches.set(message.task_id, launch);
-            for (const oldest of taskLaunches.keys()) {
+            const binding =
+              input.binding ??
+              (yield* bindBackgroundTask(input.liveQuery, input.activeContext, message)).binding;
+            taskLaunches.set(message.task_id, binding);
+            for (const [oldest, entry] of taskLaunches) {
               if (taskLaunches.size <= 64) break;
-              taskLaunches.delete(oldest);
+              if (!entry.reader) taskLaunches.delete(oldest);
             }
-            if (message.is_backgrounded === false) {
+            if (
+              message.is_backgrounded === false &&
+              !Ref.getUnsafe(pendingBackgroundTasksByNativeThread)
+                .get(nativeThreadId)
+                ?.has(message.task_id)
+            ) {
               return false;
             }
             yield* upsertPendingBackgroundTask(
@@ -12517,7 +12656,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 }),
                 description:
                   typeof message.description === "string" ? message.description : undefined,
-                launch,
+                launch: binding.launch,
               }),
             );
             rosterChanged = true;
@@ -13540,7 +13679,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
           if (message.type === "system" && message.subtype === "task_started") {
             if (isClaudeNonSubagentTask(message)) {
-              const { call: tailedCall, launch } = backgroundTaskStart(liveQuery, context, message);
+              const { call: tailedCall, binding } = yield* bindBackgroundTask(
+                liveQuery,
+                context,
+                message,
+              );
               if (tailedCall !== undefined && message.is_backgrounded === true) {
                 tailedCall.backgrounded = true;
               }
@@ -13550,10 +13693,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 // Older Claude Code builds omit the flag on foreground calls.
                 message.is_backgrounded !== true &&
                 tailedCall?.classification.itemType === "command_execution" &&
-                tailedCall.outputTail === undefined
+                !tailedCall.outputTail?.reader
               ) {
                 const itemId = transcriptItemId(tailedCall.nativeItemId, tailedCall.idPrefix);
                 const stop = yield* Deferred.make<void>();
+                const competingOwner =
+                  !binding.confirmed &&
+                  Array.from(Ref.getUnsafe(sessionSubagentsByTaskId).values()).some(
+                    (child) =>
+                      !liveQuery.subagentsFromEarlierProcesses.has(child) &&
+                      child.task.status === "running",
+                  );
                 const fiber = yield* tailClaudeTaskOutput({
                   root: liveQuery.taskOutputRoot,
                   sessionId: message.session_id,
@@ -13565,6 +13715,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       driver: CLAUDE_PROVIDER,
                       threadId: tailedCall.threadId,
                       itemId,
+                      sourceTaskId: message.task_id,
                       chunk,
                     }),
                 }).pipe(
@@ -13572,12 +13723,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   Effect.provideService(Path.Path, path),
                   Effect.forkIn(sessionScope),
                 );
-                tailedCall.outputTail = { fiber, stop };
+                binding.reader = { fiber, stop, competingOwner };
+                tailedCall.outputTail = binding;
               }
               context.ignoredTaskIds.add(message.task_id);
               yield* applyBackgroundTaskRosterMessage({
                 liveQuery,
-                launch,
+                binding,
                 message,
                 activeContext: context,
               });
@@ -15748,6 +15900,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             stopping: false,
             exitCause: undefined,
             taskLaunches: new Map(),
+            childShellOwners: new Map(),
             handedOffSubagents: new Set(),
             subagentsFromEarlierProcesses: new Set(
               [...(yield* Ref.get(sessionSubagentsByTaskId)).values()].filter(

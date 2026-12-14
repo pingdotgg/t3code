@@ -8564,9 +8564,11 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
         }),
         F.taskStarted({ taskId: "unknown", taskType: "local_bash", toolUseId: "shared" }),
         subagentToolResult("launch-b", "shared", "B"),
+        F.taskStarted({ taskId: "late", taskType: "local_bash", toolUseId: "shared" }),
         F.bgTasksChanged([
           { task_id: "shell-b", task_type: "local_bash", description: "Background check" },
           { task_id: "unknown", task_type: "local_bash", description: "Unlabelled check" },
+          { task_id: "late", task_type: "local_bash", parent_task_id: "second" },
         ]),
         subagentToolResult("launch-a", "shared", "A"),
       ]);
@@ -8582,6 +8584,7 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
         [
           ["shell-b", children.get("second"), "shared"],
           ["unknown", undefined, undefined],
+          ["late", undefined, undefined],
         ],
       );
       assert.deepEqual(

@@ -306,6 +306,17 @@ layer("CommandOutputHub", (it) => {
       });
       const late = yield* subscribeFrames(threadId);
       assert.equal((yield* takeFrame(late)).text, "retained\nmore\n");
+
+      // A late parent can retract one task's output without losing the command's earlier tail.
+      const target = { threadId, itemId: ITEM_ID, sourceTaskId: "tentative" };
+      yield* hub.append({ ...target, chunk: "other task" });
+      yield* hub.append({ ...target, sourceTaskId: "unrelated", chunk: "", replace: true });
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* takeFrame(late)).text, "other task");
+      yield* hub.finish(target);
+      yield* hub.append({ ...target, chunk: "", replace: true });
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* takeFrame(late)).text, "retained\nmore\n");
     }),
   );
 
