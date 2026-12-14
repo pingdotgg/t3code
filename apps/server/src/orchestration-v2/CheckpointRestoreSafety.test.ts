@@ -41,7 +41,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { layerNoTaskFolders } from "./testkit/ProviderTurnStartFixtures.ts";
+import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
   makeProviderSession,
@@ -52,8 +52,8 @@ import {
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
-} from "./testkit/PersistenceFixtures.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+} from "../../testkit/PersistenceFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
   checkpointCapturedEvent,
   checkpointScopeCreatedEvent,
@@ -61,7 +61,7 @@ import {
   makeCheckpointScope,
   makeRollbackAdapter,
   workspaceFoldersTestLayer,
-} from "./testkit/CheckpointFixtures.ts";
+} from "../../testkit/CheckpointFixtures.ts";
 
 const NOW = DateTime.makeUnsafe("2026-09-20T00:00:00.000Z");
 const DRIVER = ProviderDriverKind.make("codex");

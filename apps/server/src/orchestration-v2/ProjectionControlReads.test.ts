@@ -32,7 +32,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
-import { makePersistenceLayers, makeProviderSession } from "./testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers, makeProviderSession } from "../../testkit/PersistenceFixtures.ts";
 
 const threadId = ThreadId.make("thread:control-reads");
 const providerThreadId = ProviderThreadId.make("provider-thread:control-reads");

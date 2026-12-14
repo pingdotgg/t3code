@@ -324,9 +324,6 @@ const PR_LOOKUP_GIT_STATE_TTL = Duration.minutes(5);
 // Turn end looks up the PR ~0.5 s after local status; older reads are read again.
 const LOCAL_STATUS_GIT_READS_HANDOFF_TTL = Duration.seconds(5);
 const SETTLED_PR_LOOKUP_RECHECK_INTERVAL = Duration.minutes(15);
-// Shared by every background caller (backfill, settlement, cleanup), so startup discovery
-// cannot fill the git and forge process slots that foreground work also needs.
-const BRANCH_PR_LOOKUP_CONCURRENCY = 4;
 const PR_THREAD_CONTEXT_BYTES = 16_000;
 const NO_THREAD_CONTEXT = { history: undefined, producedBy: undefined };
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
@@ -2599,6 +2596,17 @@ export const make = Effect.gen(function* () {
     return Arr.sort(merged, pullRequestUpdatedAtDescOrder)[0] ?? null;
   });
 
+  // Cleanup holds a permit for the whole lookup. Background sweeps take one per local
+  // read or unbatched request so a GitHub batch can collect more than four heads.
+  const branchPrLookups = yield* Semaphore.make(4);
+  const withCleanupPermit = <A, E, R>(lookup: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(GitVcsDriver.BackgroundGitWork, (background) =>
+      background ? lookup : branchPrLookups.withPermit(lookup),
+    );
+  const withBackgroundPermit = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(GitVcsDriver.BackgroundGitWork, (background) =>
+      background ? branchPrLookups.withPermit(read) : read,
+    );
   const findLatestPrForHeadContext = Effect.fn("findLatestPrForHeadContext")(function* (
     cwd: string,
     headContext: BranchHeadContext,
@@ -2617,12 +2625,13 @@ export const make = Effect.gen(function* () {
     );
     let pageWasFull = false;
     for (const headSelector of probe.headSelectors) {
-      const pullRequests = yield* provider.listChangeRequests({
+      const read = provider.listChangeRequests({
         cwd,
         headSelector,
         state: "all",
         limit: probe.limit,
       });
+      const pullRequests = yield* probe.batches ? read : withBackgroundPermit(read);
       pageWasFull ||= pullRequests.length >= probe.limit;
 
       for (const pr of pullRequests.map(toPullRequestInfo)) {
@@ -2640,13 +2649,14 @@ export const make = Effect.gen(function* () {
     }
     // Forks reusing the head name can fill the page before the branch's own open PR.
     if (pageWasFull) {
-      const openPr = yield* findOpenPr(
+      const read = findOpenPr(
         cwd,
         headContext,
         headContext.headRepositoryOwnerLogin
           ? `${headContext.headRepositoryOwnerLogin}:${headContext.headBranch}`
           : undefined,
       );
+      const openPr = yield* withBackgroundPermit(read);
       if (openPr) return openPr;
     }
     return parsed[0] ?? null;
@@ -3722,7 +3732,7 @@ export const make = Effect.gen(function* () {
     key: string,
     fresh: boolean,
     read: Effect.Effect<string | null, E>,
-    memoized?: RememberedPrLookupValue,
+    getMemoized?: () => RememberedPrLookupValue | undefined,
   ) {
     const entryKey = `${cwd}\u0000${key}`;
     const now = yield* Clock.currentTimeMillis;
@@ -3737,6 +3747,7 @@ export const make = Effect.gen(function* () {
     // invalidateStatus bumps the epoch. A read that started before a T3 git
     // action, or before a newer read finished, must not replace their state.
     const epoch = prLookupEpoch(cwd);
+    const memoized = getMemoized?.();
     const useMemoized =
       memoized !== undefined &&
       (remembered === undefined || remembered.readAtMs <= memoized.readAtMs);
@@ -3753,8 +3764,7 @@ export const make = Effect.gen(function* () {
     }
     prLookupGitStateByKey.set(entryKey, { readAtMs, value });
     return value;
-  });
-  const branchPrLookups = yield* Semaphore.make(BRANCH_PR_LOOKUP_CONCURRENCY);
+  }, withBackgroundPermit);
   const settledPrLookupByBranchKey = new Map<
     string,
     { readonly url: string; readonly fingerprint: string; readonly confirmedAtMs: number }
@@ -3787,7 +3797,7 @@ export const make = Effect.gen(function* () {
             `config\u0000${key}`,
             fresh,
             gitCore.readConfigValue(cwd, key),
-            canReuseMemo(shared) ? shared.configValues.get(key) : undefined,
+            () => (canReuseMemo(shared) ? shared.configValues.get(key) : undefined),
           ),
         ).pipe(Effect.orElseSucceed(() => null));
       const readRemoteUrlKey = (remoteName: string | null) =>
@@ -3799,7 +3809,7 @@ export const make = Effect.gen(function* () {
                 `remoteUrl\u0000${remoteName}`,
                 fresh,
                 readRemoteUrl(cwd, remoteName),
-                canReuseMemo(shared) ? shared.remoteUrls.get(remoteName) : undefined,
+                () => (canReuseMemo(shared) ? shared.remoteUrls.get(remoteName) : undefined),
               ),
             ).pipe(
               Effect.orElseSucceed(() => null),
@@ -4018,7 +4028,7 @@ export const make = Effect.gen(function* () {
     const latest =
       cached.latest ??
       (options.includeHeadRepository === true
-        ? yield* findMergedPrInHeadRepository(cacheCwd, cached.headContext)
+        ? yield* withBackgroundPermit(findMergedPrInHeadRepository(cacheCwd, cached.headContext))
         : null);
     if (latest === null) return null;
     if (
@@ -4132,7 +4142,7 @@ export const make = Effect.gen(function* () {
       });
     }
     return confirmed;
-  }, branchPrLookups.withPermits(1));
+  }, withCleanupPermit);
 
   const checkedOutPullRequest: GitManager["Service"]["checkedOutPullRequest"] = Effect.fn(
     "checkedOutPullRequest",

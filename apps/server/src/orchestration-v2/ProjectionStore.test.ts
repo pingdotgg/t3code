@@ -75,7 +75,7 @@ import {
   providerThreadUpdatedEvent,
   runEvent,
   threadCreatedEvent,
-} from "./testkit/PersistenceFixtures.ts";
+} from "../../testkit/PersistenceFixtures.ts";
 
 declare module "node:sqlite" {
   interface StatementSync {
