@@ -3584,6 +3584,9 @@
   "d6e16bc660376879": ["Kör · ", ["label"]],
   "82aeb2358dc16045": ["Väntar på ", ["groups"]],
   "1bd9dfcadea4c554": ["Kör ", ["groups"]],
+  "4b4347a583a51a97": "Behöver dig",
+  "2b33fbdee40824e8": "Behöver dig",
+  "94d9357656f20c22": ["Väntar på dig · ", ["tasks"]],
   "d0a56145cb89b208": "Väntar på en subagent",
   "b20c254fc4f4c948": "Kör en subagent",
   "70e182db5b885c48": "Väntar på ett kommando",
@@ -10386,6 +10389,7 @@
   "aae1e87a3919b642": "Den kan ha ont om minne. Tvångsstopp dödar dess processer.",
   "e9d48e7c2bae2f68": "Tvångsstoppar...",
   "b9a547b1936fb658": "Tvångsstoppa",
+  "b1ce6149856a7fd3": "Väntar på dig",
   "3ec95125ff90f5aa": [
     "Väntar · ",
     {
