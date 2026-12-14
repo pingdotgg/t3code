@@ -7,11 +7,9 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
 
 import { assert, describe, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import {
   EnvironmentId,
@@ -50,29 +48,14 @@ import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAcco
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as UsageService from "./UsageService.ts";
-import * as MuseSdk from "../../../../packages/provider-muse/src/server/sdk.ts";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
 import { SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
-
-vi.mock("node:fs/promises", { spy: true });
-vi.mock("../../../../packages/provider-muse/src/server/sdk.ts", async (importOriginal) => {
-  const original = await importOriginal<typeof MuseSdk>();
-  return {
-    ...original,
-    createMuseSdkHostEffect: vi.fn(() =>
-      Effect.fail(
-        new original.MuseSdkError({
-          operation: "start",
-          cause: new Error("Muse is not installed in this test"),
-        }),
-      ),
-    ),
-  };
-});
 
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -254,20 +237,27 @@ const layerService = (input: {
   readonly environment?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
   readonly hostname?: string;
-  readonly secretStore?: Partial<ServerSecretStore.ServerSecretStore["Service"]>;
+  readonly museUsageHome?: MuseUsageHome.MuseUsageHome["Service"];
 }) =>
   layerCursorUsageAccounts(CursorAccountReader.layer).pipe(
     Layer.provideMerge(AntigravityUsage.layer),
-    Layer.provideMerge(MuseUsageHome.layer),
+    Layer.provideMerge(
+      Layer.succeed(
+        MuseUsageHome.MuseUsageHome,
+        input.museUsageHome ??
+          MuseUsageHome.MuseUsageHome.of({
+            resolve: () => Effect.succeedSome(undefined),
+          }),
+      ),
+    ),
     Layer.provideMerge(ProviderHostLive.layer),
     Layer.provideMerge(CodexUsageHistory.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
-    Layer.provideMerge(Layer.mock(BackgroundPolicy.BackgroundPolicy)({})),
     Layer.provideMerge(
-      Layer.mock(ServerSecretStore.ServerSecretStore)({
-        get: () => Effect.succeedNone,
-        ...input.secretStore,
-      }),
+      BackgroundPolicy.layer.pipe(
+        Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+      ),
     ),
+    Layer.provideMerge(ServerSecretStore.layer),
     Layer.provideMerge(
       ServerConfig.layerTest(process.cwd(), NodePath.join(input.home, input.prefix)),
     ),
@@ -1054,15 +1044,6 @@ describe("UsageService", () => {
             encodeUnknownJsonString(entry("not-a-session")) + "\n",
           );
         });
-        using _create = vi.spyOn(MuseSdk, "createMuseSdkHostEffect").mockImplementation((options) =>
-          Effect.succeed({
-            initializeResult: {
-              grantedCapabilities: [],
-              museHome: NodePath.join(options.environment?.XDG_DATA_HOME ?? home, "muse"),
-            },
-            close: async () => {},
-          } as unknown as MuseSdk.MuseSdkHost),
-        );
         yield* Effect.gen(function* () {
           const service = yield* UsageService.make;
           const window = {
@@ -1154,12 +1135,15 @@ describe("UsageService", () => {
           assert.closeTo(repriced?.costUsd ?? NaN, 0.000486, 1e-12);
         }).pipe(
           Effect.scoped,
-          Effect.provideService(SpawnExecutableResolution, (command: string) => command),
           Effect.provide(
             layerService({
               prefix: "usage-muse",
               home,
               environment: { XDG_DATA_HOME: NodePath.dirname(museHome) },
+              museUsageHome: MuseUsageHome.MuseUsageHome.of({
+                resolve: ({ environment }) =>
+                  Effect.succeedSome(NodePath.join(environment.XDG_DATA_HOME ?? home, "muse")),
+              }),
               settings: {
                 ...settings,
                 providerInstances: {
@@ -1191,16 +1175,11 @@ describe("UsageService", () => {
       const { transcript, settings, home } = yield* setup;
       yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
       const museStarted = yield* Deferred.make<void>();
-      const museReady = yield* Deferred.make<MuseSdk.MuseSdkHost>();
+      const museReady = yield* Deferred.make<string>();
       const museHome = NodePath.join(home, "muse");
       yield* Effect.promise(() =>
         NodeFSP.mkdir(NodePath.join(museHome, "sessions"), { recursive: true }),
       );
-      using _create = vi
-        .spyOn(MuseSdk, "createMuseSdkHostEffect")
-        .mockImplementation(() =>
-          Deferred.succeed(museStarted, undefined).pipe(Effect.andThen(Deferred.await(museReady))),
-        );
       const museSources = (summary: UsageSummary) =>
         summary.sources
           .filter((source) => source.fingerprint.provider === "muse")
@@ -1213,18 +1192,25 @@ describe("UsageService", () => {
         const refresh = yield* Effect.forkChild(
           service.readSummary({ ...WINDOW, awaitRefresh: true }),
         );
-        yield* Deferred.succeed(museReady, {
-          initializeResult: { grantedCapabilities: [], museHome },
-          close: async () => {},
-        } as unknown as MuseSdk.MuseSdkHost);
+        yield* Deferred.succeed(museReady, museHome);
         return [pending, yield* Fiber.join(refresh)] as const;
       }).pipe(
         Effect.scoped,
-        Effect.provideService(SpawnExecutableResolution, (command: string) => command),
         Effect.provide(
           layerService({
             prefix: "usage-muse-pending",
             home,
+            museUsageHome: MuseUsageHome.MuseUsageHome.of({
+              resolve: ({ awaitRefresh }) =>
+                Effect.gen(function* () {
+                  yield* Deferred.succeed(museStarted, undefined);
+                  if (awaitRefresh) {
+                    return Option.some(yield* Deferred.await(museReady));
+                  }
+                  const ready = yield* Deferred.poll(museReady);
+                  return Option.isSome(ready) ? Option.some(yield* ready.value) : Option.none();
+                }),
+            }),
             settings: {
               ...settings,
               providerInstances: {
@@ -1321,6 +1307,14 @@ describe("UsageService", () => {
       ].entries()) {
         const cursor = makeFakeCursor();
         const summary = yield* Effect.gen(function* () {
+          if (Option.isSome(testCase.stored)) {
+            const host = yield* ProviderHost.ProviderHost;
+            const credentials = yield* host.credentials(
+              "cursor",
+              ProviderInstanceId.make("cursor"),
+            );
+            yield* credentials.set(testCase.stored.value);
+          }
           const service = yield* makeWithCursor(cursor.read);
           return yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
         }).pipe(
@@ -1331,7 +1325,6 @@ describe("UsageService", () => {
               settings: withDefaultInstances(settings, "cursor"),
               platform: "darwin",
               environment: testCase.environment,
-              secretStore: { get: () => Effect.succeed(testCase.stored) },
             }),
           ),
         );
@@ -2113,20 +2106,23 @@ describe("UsageService", () => {
             if (malformed > 0) assert.match(source?.message ?? "", /1 malformed or inconsistent/);
             else assert.notMatch(source?.message ?? "", /malformed|inconsistent/);
           };
-          const open = vi.spyOn(NodeFSP, "open");
-          open.mockClear();
-          yield* Effect.addFinalizer(() => Effect.sync(() => open.mockRestore()));
+          const opened: string[] = [];
+          const observeReads = Effect.provideService(
+            UsageService.TranscriptReadObserver,
+            (filePath) => {
+              opened.push(filePath);
+            },
+          );
           const first = yield* UsageService.make;
-          const cold = yield* first.readSummary(WINDOW);
-          assert.isTrue(open.mock.calls.some(([path]) => path === transcript));
+          const cold = yield* first.readSummary(WINDOW).pipe(observeReads);
+          assert.isTrue(opened.includes(transcript));
           verify(cold, 20, 20, 1);
           yield* first.awaitPersisted;
           const restarted = yield* UsageService.make;
-          open.mockClear();
-          verify(yield* first.readSummary(WINDOW), 20, 20, 1);
-          verify(yield* restarted.readSummary(WINDOW), 20, 20, 1);
-          assert.isFalse(open.mock.calls.some(([path]) => path === transcript));
-          open.mockRestore();
+          opened.length = 0;
+          verify(yield* first.readSummary(WINDOW).pipe(observeReads), 20, 20, 1);
+          verify(yield* restarted.readSummary(WINDOW).pipe(observeReads), 20, 20, 1);
+          assert.isFalse(opened.includes(transcript));
 
           const append = "\n" + counted(10, 2, 140, 30) + "\n";
           content += append;

@@ -33,6 +33,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
@@ -92,6 +93,37 @@ const outdatedManagedRuntime: ProviderInstallState = {
   installedVersion: "1.5.17",
   canRemove: true,
 };
+
+const makeTestInstallation = (
+  managedDirectory: string,
+  overrides: Partial<AntigravityInstallation.AntigravityInstallation["Service"]> = {},
+): AntigravityInstallation.AntigravityInstallation["Service"] =>
+  AntigravityInstallation.AntigravityInstallation.of({
+    managedDirectory,
+    supported: true,
+    resolve: () => Effect.die("unused"),
+    acquire: () => Effect.die("unused"),
+    compatibility: (version) =>
+      Effect.succeed(
+        resolveProviderCompatibility(
+          ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+          ProviderDriverKind.make("antigravity"),
+          version,
+        ),
+      ),
+    resolveCompatiblePath: () => Effect.succeed(null),
+    start: Effect.succeed(noManagedRuntime),
+    cancel: () => Effect.succeed(noManagedRuntime),
+    state: Effect.succeed(noManagedRuntime),
+    changes: Stream.make(noManagedRuntime),
+    latestVersion: Effect.succeed(null),
+    latestVersionChanges: Stream.make(null),
+    checkForUpdate: Effect.void,
+    fetchChannelVersion: Effect.succeed(null),
+    invalidateUpdateCheck: Effect.void,
+    remove: () => Effect.void,
+    ...overrides,
+  });
 
 const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
@@ -226,9 +258,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const updateChecked = yield* Deferred.make<void>();
   let updateCheckInvalidations = 0;
   const installSteps = options.installSteps ?? [];
-  const layerInstallation = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
-    managedDirectory: root,
-    supported: true,
+  const installation = makeTestInstallation(root, {
     state: SubscriptionRef.get(installState),
     changes:
       installSteps.length > 0
@@ -242,14 +272,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     invalidateUpdateCheck: Effect.sync(() => {
       updateCheckInvalidations += 1;
     }),
-    compatibility: (version) =>
-      Effect.succeed(
-        resolveProviderCompatibility(
-          ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-          ProviderDriverKind.make("antigravity"),
-          version,
-        ),
-      ),
     resolve: () =>
       Effect.gen(function* () {
         if (controls.failResolution) {
@@ -344,7 +366,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       ...(options.environment ?? []),
     ].map((variable) => ({ ...variable, sensitive: false })),
   }).pipe(
-    Effect.provide(layerInstallation),
+    Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observedSpawner),
     Effect.provideService(
       ModelCatalog.ModelCatalog,
@@ -400,12 +422,12 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
 const layerDeps = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-antigravity-driver-config-",
 }).pipe(
-  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(
-    Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-      shouldRunScopeWork: () => Effect.succeed(false),
-    }),
+    BackgroundPolicy.layer.pipe(
+      Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+    ),
   ),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(
     Layer.succeed(
       ProviderEventLoggers.ProviderEventLoggers,
@@ -1075,19 +1097,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           config: AntigravityDriver.defaultConfig(),
           environment: [],
         }).pipe(
-          Effect.provide(
-            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
-              managedDirectory: config.stateDir,
-              supported: true,
-              state: Effect.succeed(noManagedRuntime),
-              changes: Stream.make(noManagedRuntime),
-              latestVersion: Effect.succeed(null),
-              latestVersionChanges: Stream.make(null),
-              fetchChannelVersion: Effect.succeed(null),
-              invalidateUpdateCheck: Effect.void,
-              resolve: () => Effect.die("unused"),
-              acquire: () => Effect.die("unused"),
-            }),
+          Effect.provideService(
+            AntigravityInstallation.AntigravityInstallation,
+            makeTestInstallation(config.stateDir),
           ),
         );
         expect(yield* fs.exists(directories.runtimeTemp)).toBe(false);

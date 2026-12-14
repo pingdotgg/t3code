@@ -22,6 +22,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
@@ -115,13 +116,27 @@ const expectedCommands = [
   { name: "logout", description: "Sign out of Google" },
 ];
 
+const makeBackgroundPolicyLayer = (runBackgroundWork: boolean) =>
+  runBackgroundWork
+    ? Layer.effect(
+        BackgroundPolicy.BackgroundPolicy,
+        Effect.gen(function* () {
+          const policy = yield* BackgroundPolicy.make();
+          return BackgroundPolicy.BackgroundPolicy.of({
+            ...policy,
+            shouldRunScopeWork: () => Effect.succeed(true),
+          });
+        }),
+      ).pipe(
+        Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+      )
+    : BackgroundPolicy.layer.pipe(
+        Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+      );
+
 const makeLayerTest = (runBackgroundWork: boolean) =>
   ProviderHostLive.layer.pipe(
-    Layer.provideMerge(
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(runBackgroundWork),
-      }),
-    ),
+    Layer.provideMerge(makeBackgroundPolicyLayer(runBackgroundWork)),
     Layer.provideMerge(ServerSettings.layerTest()),
     Layer.provideMerge(ServerSecretStore.layer),
     Layer.provide(

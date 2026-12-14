@@ -1,7 +1,7 @@
-// oxlint-disable effecttsgo/node-builtin-import -- builds archive fixtures with zlib on disk and spies on the real execFile probe
-import * as NodeChildProcess from "node:child_process";
+// oxlint-disable effecttsgo/node-builtin-import -- builds archive fixtures with zlib on disk
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -10,10 +10,12 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { vi } from "vite-plus/test";
+import * as Stream from "effect/Stream";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as DocumentText from "./DocumentText.ts";
 import { extractDocumentText } from "./documentTextWorker.ts";
 import * as Cleanup from "../orchestration-v2/ResourceCleanupService.ts";
@@ -23,8 +25,6 @@ import * as PreviewManager from "../preview/Manager.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as NodeZlib from "node:zlib";
 import { appendUserInputAttachmentPaths } from "./userInputAttachments.ts";
-
-vi.mock("node:child_process", { spy: true });
 
 const layer = Layer.merge(
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-answer-paths-" }),
@@ -187,54 +187,35 @@ describe("question answer paths", () => {
   );
 
   it.effect.each([false])("limits the child heap for standalone=%s", (standalone) =>
-    Effect.acquireUseRelease(
-      Effect.promise(async () => {
-        const { execFile } = await vi.importActual<typeof NodeChildProcess>("node:child_process");
-        const probe = vi.spyOn(NodeChildProcess, "execFile");
-        probe.mockImplementation(((
-          file: string,
-          _args: readonly string[],
-          options: NodeChildProcess.ExecFileOptionsWithStringEncoding,
-          callback: (
-            error: NodeChildProcess.ExecFileException | null,
-            stdout: string,
-            stderr: string,
-          ) => void,
-        ) =>
-          execFile(
-            file,
-            [
-              "-e",
-              'process.stdout.write(String(require("node:v8").getHeapStatistics().heap_size_limit))',
-            ],
-            options,
-            callback,
-          )) as typeof NodeChildProcess.execFile);
-        return probe;
-      }),
-      () =>
-        Effect.gen(function* () {
-          const config = yield* ServerConfig.ServerConfig;
-          const path = NodePath.join(config.attachmentsDir, "heap.rtf");
-          NodeFS.writeFileSync(path, String.raw`{\rtf1 hello}`);
-          const extracted = yield* Effect.gen(function* () {
-            return yield* (yield* DocumentText.DocumentText).ensure(path);
-          }).pipe(
-            Effect.provide(Layer.fresh(DocumentText.layer)),
-            Effect.provideService(HostProcess.IsExecutable, standalone),
-            Effect.provideService(HostProcess.Environment, {
-              ...process.env,
-              NODE_OPTIONS: "--max-old-space-size=1024",
-            }),
-          );
-          expect(extracted).toBe(extractedTextPath(path));
-          const heapLimit = Number(NodeFS.readFileSync(extractedTextPath(path), "utf8"));
-          expect(heapLimit).toBeGreaterThan(192 * 1024 * 1024);
-          // Newer V8 versions reserve up to 192 MiB for the young generation as well.
-          expect(heapLimit).toBeLessThanOrEqual(384 * 1024 * 1024);
-        }).pipe(Effect.provide(layer)),
-      (probe) => Effect.sync(() => probe.mockRestore()),
-    ),
+    Effect.gen(function* () {
+      if (yield* HostProcess.isWindows) return;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const probeExecutable = NodePath.join(config.attachmentsDir, "heap-probe.mjs");
+      NodeFS.writeFileSync(
+        probeExecutable,
+        '#!/usr/bin/env node\nimport * as v8 from "node:v8";\nprocess.stdout.write(String(v8.getHeapStatistics().heap_size_limit));\n',
+      );
+      yield* fs.chmod(probeExecutable, 0o755);
+      const path = NodePath.join(config.attachmentsDir, "heap.rtf");
+      NodeFS.writeFileSync(path, String.raw`{\rtf1 hello}`);
+      const extracted = yield* Effect.gen(function* () {
+        return yield* (yield* DocumentText.DocumentText).ensure(path);
+      }).pipe(
+        Effect.provide(Layer.fresh(DocumentText.layer)),
+        Effect.provideService(HostProcess.ExecutablePath, probeExecutable),
+        Effect.provideService(HostProcess.IsExecutable, standalone),
+        Effect.provideService(HostProcess.Environment, {
+          ...process.env,
+          NODE_OPTIONS: "--max-old-space-size=1024",
+        }),
+      );
+      expect(extracted).toBe(extractedTextPath(path));
+      const heapLimit = Number(NodeFS.readFileSync(extractedTextPath(path), "utf8"));
+      expect(heapLimit).toBeGreaterThan(192 * 1024 * 1024);
+      // Newer V8 versions reserve up to 192 MiB for the young generation as well.
+      expect(heapLimit).toBeLessThanOrEqual(384 * 1024 * 1024);
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect("extracts notebook cells and outputs once and keeps both readable paths", () =>
@@ -392,10 +373,39 @@ describe("question answer paths", () => {
           Cleanup.layer.pipe(
             Layer.provide(
               Layer.mergeAll(
-                Layer.mock(TerminalManager.TerminalManager)({}),
-                Layer.mock(PreviewManager.PreviewManager)({}),
-                Layer.mock(DeviceService.DeviceService)({}),
-                Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+                Layer.effect(
+                  TerminalManager.TerminalManager,
+                  Effect.flatMap(ServerConfig.ServerConfig, (serverConfig) =>
+                    TerminalManager.makeWithOptions({
+                      logsDir: serverConfig.terminalLogsDir,
+                      ptyAdapter: { spawn: () => Effect.die("unused pty") },
+                    }),
+                  ),
+                ).pipe(Layer.provide(ProcessRunner.layer)),
+                PreviewManager.layer.pipe(Layer.provide(NodeCrypto.layer)),
+                Layer.effect(
+                  DeviceService.DeviceService,
+                  DeviceService.makeWithHosts(new Map()),
+                ).pipe(Layer.provide(Layer.merge(ServerSettings.layerTest(), NodeCrypto.layer))),
+                Layer.succeed(
+                  ScheduledTaskService.ScheduledTaskService,
+                  ScheduledTaskService.ScheduledTaskService.of({
+                    list: () => Effect.die("unused"),
+                    find: () => Effect.die("unused"),
+                    findSettled: () => Effect.die("unused"),
+                    subscribeList: () => Stream.empty,
+                    upsert: () => Effect.die("unused"),
+                    setEnabled: () => Effect.die("unused"),
+                    delete: () => Effect.die("unused"),
+                    deleteForThread: () => Effect.void,
+                    moveThreadTasks: () => Effect.void,
+                    runNow: () => Effect.die("unused"),
+                    rotateWebhookToken: () => Effect.die("unused"),
+                    listWebhookDeliveries: () => Effect.die("unused"),
+                    getWebhookDelivery: () => Effect.die("unused"),
+                    triggerWebhook: () => Effect.die("unused"),
+                  }),
+                ),
               ),
             ),
           ),

@@ -304,6 +304,11 @@ const decodeCachedSources = Schema.decodeUnknownOption(
   }),
 );
 
+export const TranscriptReadObserver = Context.Reference<((filePath: string) => void) | undefined>(
+  "t3/usage/UsageService/TranscriptReadObserver",
+  { defaultValue: () => undefined },
+);
+
 export class UsageService extends Context.Service<
   UsageService,
   {
@@ -1337,6 +1342,8 @@ export const make = Effect.gen(function* () {
         ? cached.position
         : undefined;
 
+    const onTranscriptRead = yield* TranscriptReadObserver;
+    onTranscriptRead?.(filePath);
     const parsed = yield* Effect.promise(() => readTranscriptRecords(filePath, format, resumeFrom));
     // A read failure is not an empty transcript: caching it under this
     // (size, mtime) would silently drop the file's usage until it changes.

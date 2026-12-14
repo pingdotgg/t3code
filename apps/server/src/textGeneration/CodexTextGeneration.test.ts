@@ -5,12 +5,15 @@ import {
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -18,10 +21,12 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import { HttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
 
@@ -537,6 +542,51 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
   );
 });
 
+const makeStaticSnapshot = (snapshot: ServerProvider): ManagedServerProvider => ({
+  resolveMaintenance: () =>
+    Effect.succeed({ provider: snapshot.driver, packageName: null, update: null }),
+  getSnapshot: Effect.succeed(snapshot),
+  refresh: Effect.succeed(snapshot),
+  streamChanges: Stream.empty,
+  applyUsageLimits: () => Effect.void,
+});
+
+const makeUnusedOrchestrationAdapter = (
+  instanceId: ProviderInstanceId,
+  driver: ProviderDriverKind,
+) =>
+  ProviderAdapter.ProviderAdapterV2.of({
+    instanceId,
+    driver,
+    getCapabilities: () => Effect.die("unused"),
+    planSelectionTransition: () => Effect.die("unused"),
+    openSession: () => Effect.die("unused"),
+  });
+
+const layerProviderInstanceRegistry = (instances: ReadonlyArray<ProviderInstance>) =>
+  Layer.effect(
+    ProviderInstanceRegistry.ProviderInstanceRegistry,
+    Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
+      ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+        ...empty,
+        listInstances: Effect.succeed(instances),
+        getInstance: (id) =>
+          Effect.succeed(instances.find((instance) => instance.instanceId === id)),
+      }),
+    ),
+  ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
+
+const layerUnusedSourceControlRegistry = Layer.succeed(
+  SourceControlProviderRegistry.SourceControlProviderRegistry,
+  SourceControlProviderRegistry.SourceControlProviderRegistry.of({
+    resolveLink: () => Effect.die("unused"),
+    get: () => Effect.die("unused"),
+    resolveHandle: () => Effect.die("unused"),
+    resolve: () => Effect.die("unused"),
+    discover: Effect.succeed([]),
+  }),
+);
+
 const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
@@ -644,8 +694,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         continuationIdentity: { driverKind: driver, continuationKey: instanceId },
         displayName: undefined,
         enabled: true,
-        snapshot: { getSnapshot: Effect.succeed(snapshot) } as ProviderInstance["snapshot"],
-        orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+        snapshot: makeStaticSnapshot(snapshot),
+        orchestrationAdapter: makeUnusedOrchestrationAdapter(instanceId, driver),
         textGeneration: TextGeneration.TextGeneration.of({
           generateCommitMessage: () => Effect.die("unused"),
           generatePrContent: () => Effect.die("unused"),
@@ -660,36 +710,39 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         }),
       };
     });
+    const settingsLayer = ServerSettings.layerTest({
+      providerInstances: {
+        [fallback]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          config: { customModels: [threadDefault.model] },
+        },
+      },
+      defaultModelSelection: threadDefault,
+      ...(primaryState.endsWith("fallback disabled for project")
+        ? {
+            projectSettingsOverrides: {
+              [projectId]: { providerInstances: { [fallback]: { enabled: false } } },
+            },
+          }
+        : {}),
+    });
     const service = yield* TextGeneration.make.pipe(
       Effect.provide(
         Layer.mergeAll(
-          Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-            listInstances: Effect.succeed(instances),
-            getInstance: (id) =>
-              Effect.succeed(instances.find((instance) => instance.instanceId === id)),
-          }),
-          ServerSettings.layerTest({
-            providerInstances: {
-              [fallback]: {
-                driver: ProviderDriverKind.make("claudeAgent"),
-                config: { customModels: [threadDefault.model] },
-              },
-            },
-            defaultModelSelection: threadDefault,
-            ...(primaryState.endsWith("fallback disabled for project")
-              ? {
-                  projectSettingsOverrides: {
-                    [projectId]: { providerInstances: { [fallback]: { enabled: false } } },
-                  },
-                }
-              : {}),
-          }),
-          Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
-          Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
-            resolveLink: () => Effect.die("unused"),
-          }),
+          layerProviderInstanceRegistry(instances),
+          TextGenerators.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("unexpected http request")),
+              ),
+            ),
+            Layer.provide(NodeServices.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+          layerUnusedSourceControlRegistry,
           ProviderInstallationGate.layer,
-        ),
+        ).pipe(Layer.provideMerge(settingsLayer)),
       ),
     );
     const generated = yield* service
@@ -735,28 +788,27 @@ it.effect.each(["openrouter", "opencode"] as const)(
       const claude = ProviderInstanceId.make("claudeAgent");
       const driver = ProviderDriverKind.make("claudeAgent");
       const calls: ModelSelection[] = [];
+      const claudeSnapshot: ServerProvider = {
+        instanceId: claude,
+        driver,
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        version: null,
+        checkedAt: "1970-01-01T00:00:00Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      };
       const instance = {
         instanceId: claude,
         driverKind: driver,
         continuationIdentity: { driverKind: driver, continuationKey: claude },
         displayName: undefined,
         enabled: true,
-        snapshot: {
-          getSnapshot: Effect.succeed<ServerProvider>({
-            instanceId: claude,
-            driver,
-            enabled: true,
-            installed: true,
-            status: "ready",
-            auth: { status: "authenticated" },
-            version: null,
-            checkedAt: "1970-01-01T00:00:00Z",
-            models: [],
-            slashCommands: [],
-            skills: [],
-          }),
-        } as ProviderInstance["snapshot"],
-        orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+        snapshot: makeStaticSnapshot(claudeSnapshot),
+        orchestrationAdapter: makeUnusedOrchestrationAdapter(claude, driver),
         investigatesCheckout: true,
         textGeneration: TextGeneration.TextGeneration.of({
           generateCommitMessage: () => Effect.die("unused"),
@@ -767,7 +819,7 @@ it.effect.each(["openrouter", "opencode"] as const)(
           generateReviewGuide: (input) =>
             Effect.sync(() => {
               calls.push(input.modelSelection);
-              return {} as TextGeneration.ReviewGuideGenerationResult;
+              return { stops: [] };
             }),
         }),
       } satisfies ProviderInstance;
@@ -778,17 +830,13 @@ it.effect.each(["openrouter", "opencode"] as const)(
         instanceId: writerId,
         driverKind: openCodeDriver,
         continuationIdentity: { driverKind: openCodeDriver, continuationKey: writerId },
-        snapshot: {
-          ...instance.snapshot,
-          getSnapshot: instance.snapshot.getSnapshot.pipe(
-            Effect.map((snapshot) => ({
-              ...snapshot,
-              instanceId: writerId,
-              driver: openCodeDriver,
-              supportsTextGeneration: true,
-            })),
-          ),
-        },
+        snapshot: makeStaticSnapshot({
+          ...claudeSnapshot,
+          instanceId: writerId,
+          driver: openCodeDriver,
+          supportsTextGeneration: true,
+        }),
+        orchestrationAdapter: makeUnusedOrchestrationAdapter(writerId, openCodeDriver),
         investigatesCheckout: false,
         textGeneration: TextGenerationOperations.fromRunner(
           "OpenCode",
@@ -801,24 +849,32 @@ it.effect.each(["openrouter", "opencode"] as const)(
         TextGeneration.make.pipe(
           Effect.provide(
             Layer.mergeAll(
-              Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-                listInstances: Effect.succeed(instances),
-                getInstance: (id) =>
-                  Effect.succeed(instances.find((candidate) => candidate.instanceId === id)),
-              }),
-              ServerSettings.layerTest({}),
-              Layer.mock(TextGenerators.TextGenerators)({
-                runner: (id) =>
-                  Effect.succeed(
-                    id === "openrouter"
-                      ? () => Effect.die("a text generator cannot investigate")
-                      : undefined,
+              layerProviderInstanceRegistry(instances),
+              TextGenerators.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(
+                    HttpClient.HttpClient,
+                    HttpClient.make(() => Effect.die("a text generator cannot investigate")),
                   ),
-              }),
-              Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
-                resolveLink: () => Effect.die("unused"),
-              }),
+                ),
+                Layer.provide(NodeServices.layer),
+                Layer.provide(NodeCrypto.layer),
+              ),
+              layerUnusedSourceControlRegistry,
               ProviderInstallationGate.layer,
+            ).pipe(
+              Layer.provideMerge(
+                ServerSettings.layerTest({
+                  textGenerators: {
+                    [ProviderInstanceId.make("openrouter")]: {
+                      kind: "openaiCompatible",
+                      baseUrl: "https://openrouter.test/v1",
+                      apiKey: "test-key",
+                      enabled: true,
+                    },
+                  },
+                }),
+              ),
             ),
           ),
         );
