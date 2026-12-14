@@ -21,6 +21,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
+import * as CodexSchema from "effect-codex-app-server/schema";
 import * as Stream from "effect/Stream";
 import {
   EnvironmentId,
@@ -395,6 +396,8 @@ const codexModelCapabilities = createModelCapabilities({
   ],
 }) satisfies NonNullable<ServerProvider["models"][number]["capabilities"]>;
 
+const decodeCodexAccountResponse = Schema.decodeUnknownEffect(CodexSchema.V2GetAccountResponse);
+
 function makeCodexProbeSnapshot(
   input: Partial<CodexAppServerProviderSnapshot> = {},
 ): CodexAppServerProviderSnapshot {
@@ -689,6 +692,31 @@ it.layer(
 
         assert.strictEqual(status.status, "ready");
         assert.strictEqual(status.auth.status, "unknown");
+      }),
+    );
+
+    it.effect("keeps the selected ChatGPT workspace when usage limits fail (#55700)", () =>
+      Effect.gen(function* () {
+        const account = yield* decodeCodexAccountResponse({
+          account: { type: "chatgpt", email: "test@example.com", planType: "business" },
+          requiresOpenaiAuth: true,
+          workspaceRouting: {
+            accountRoutingOverride: "NO_CONSTRAINT",
+            backendOrigin: "https://chatgpt.com",
+            chatgptAccountId: "org-b",
+          },
+        });
+        const status = yield* checkCodexProviderStatus(defaultCodexSettings, () =>
+          Effect.succeed(
+            makeCodexProbeSnapshot({
+              account,
+              nativeUsage: true,
+              rateLimits: { failure: "Codex did not answer the usage request." },
+            }),
+          ),
+        );
+
+        assert.strictEqual(status.auth.workspaceId, "org-b");
       }),
     );
 
