@@ -784,6 +784,72 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       }),
   );
 
+  it.effect(
+    "does not stamp the shared root checkout's open PR on a new thread without a worktree",
+    () =>
+      Effect.gen(function* () {
+        // Another thread opened this PR from the shared root; this one only started there.
+        const thread = makeThread("root-review-thread", { branch: "perf/date-hot-paths" });
+        const project = defaultProject({ id: thread.projectId });
+        const activation = yield* Deferred.make<void>();
+        const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const lookedUp = yield* Deferred.make<void>();
+        const commands: Array<OrchestrationV2ServerCommand> = [];
+        const dependencies = makeHarnessLayer({
+          projects: [project],
+          threads: [thread],
+          domainEvents: Stream.fromQueue(domainEvents),
+          onDispatch: (command) => {
+            commands.push(command);
+          },
+          gitManager: {
+            branchPullRequest: () =>
+              Deferred.succeed(lookedUp, undefined).pipe(
+                Effect.as({
+                  number: 4407,
+                  url: "https://github.com/acme/project/pull/4407",
+                  title: "perf: date hot paths",
+                  baseRef: "main",
+                  headRef: "perf/date-hot-paths",
+                  state: "open" as const,
+                  updatedAt: "2026-09-19T00:00:00.000Z",
+                  closedAt: null,
+                  mergedAt: null,
+                  repositoryKey: "github.com/acme/project",
+                }),
+              ),
+          },
+          resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+          backgroundPolicy: {
+            shouldRunScopeWork: () => Effect.succeed(false),
+            shouldRunOpportunisticWork: Effect.succeed(false),
+          },
+          activation: Deferred.await(activation),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Queue.offer(domainEvents, {
+            type: "thread.created",
+            id: EventId.make(`event:${thread.id}:created`),
+            threadId: thread.id,
+            occurredAt: NOW,
+            payload: thread,
+          });
+          yield* Deferred.await(lookedUp);
+          yield* service.drain;
+        }).pipe(Effect.provide(dependencies));
+
+        expect(
+          commands.filter(
+            (command) =>
+              command.type === "thread.pull-request.sync" && command.branchPullRequest !== null,
+          ),
+        ).toEqual([]);
+      }),
+  );
+
   const mergedPullRequest43 = {
     number: 43,
     title: "Replacement work",
