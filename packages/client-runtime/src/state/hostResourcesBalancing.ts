@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalDate:off - Freshness clock for React hooks, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Freshness clock for React hooks, outside an Effect runtime.
 import type { EnvironmentId, HostResourcesSnapshot } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 

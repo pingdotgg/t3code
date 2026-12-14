@@ -1755,12 +1755,12 @@ export function useComposerSend(input: ComposerSendInput) {
                       ...(baseBranchForWorktree === undefined
                         ? plainProjectBaseBranch && { plainProjectBaseBranch }
                         : { baseBranch: baseBranchForWorktree }),
-                // A launch from a Linear issue names its branch so Linear links the PR.
-                ...(isLocalDraftThread &&
-                draftThread?.linearIssue?.branchName &&
-                linearIssueIdAtSend !== null
-                  ? { branch: draftThread.linearIssue.branchName, freeBranchName: true }
-                  : {}),
+                      // A launch from a Linear issue names its branch so Linear links the PR.
+                      ...(isLocalDraftThread &&
+                      draftThread?.linearIssue?.branchName &&
+                      linearIssueIdAtSend !== null
+                        ? { branch: draftThread.linearIssue.branchName, freeBranchName: true }
+                        : {}),
                       ...(startFromOrigin ? { startFromOrigin: true } : {}),
                       ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
                     },
