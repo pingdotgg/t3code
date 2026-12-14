@@ -40,7 +40,10 @@ const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ origin }: { orig
           draggable={false}
           className={cn(MARKDOWN_LINK_FAVICON_CLASS_NAME, "rounded-sm")}
           onError={() => {
-            failedFaviconCountByOrigin.set(origin, failedCount + 1);
+            failedFaviconCountByOrigin.set(
+              origin,
+              Math.max(failedFaviconCountByOrigin.get(origin) ?? 0, failedCount + 1),
+            );
             setFailure({ origin, count: failedCount + 1 });
           }}
         />
