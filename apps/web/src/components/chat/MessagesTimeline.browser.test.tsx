@@ -59,6 +59,11 @@ import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  decodeComposerContextClipboardHtml,
+  decodeComposerContextFragment,
+} from "@t3tools/shared/composerContextClipboard";
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -2854,4 +2859,76 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
   await vi.waitFor(() => {
     expect(rail.className).toContain("pointer-events-auto");
   });
+});
+
+it("preserves user message context references when copying in a thread pop-out", async () => {
+  const popoutWindow = window.open("about:blank", "", "popup,width=900,height=600");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  const popoutContainer = popoutWindow.document.createElement("div");
+  popoutContainer.style.cssText =
+    "height: 600px; width: 900px; display: flex; flex-direction: column;";
+  popoutWindow.document.body.appendChild(popoutContainer);
+
+  const mention = {
+    version: 1 as const,
+    kind: "mention" as const,
+    contextId: ComposerContextId.make("mention_readme"),
+    label: "README.md",
+    path: "README.md",
+  };
+  const reference = formatComposerContextReference(mention);
+  await using _screen = await render(
+    createPortal(
+      <OwnerWindowContext value={popoutWindow}>
+        <PortalContainerContext value={popoutWindow.document.body}>
+          <MessagesTimeline
+            {...baseProps()}
+            timelineEntries={[
+              message(`Check ${reference} please`, {
+                context: { version: 1, records: [mention] },
+              }),
+            ]}
+          />
+        </PortalContainerContext>
+      </OwnerWindowContext>,
+      popoutContainer,
+    ),
+  );
+
+  await vi.waitFor(() => {
+    expect(popoutContainer.querySelector("[data-markdown-copy]")).not.toBeNull();
+  });
+
+  const chip = popoutContainer.querySelector<HTMLElement>("[data-markdown-copy]");
+  const messageBody = chip?.closest(".chat-markdown");
+  if (!chip || !messageBody) throw new Error("expected rendered message chip in pop-out");
+
+  const selection = popoutWindow.document.getSelection();
+  if (!selection) throw new Error("expected pop-out selection");
+  const range = popoutWindow.document.createRange();
+  range.selectNodeContents(messageBody);
+  selection.removeAllRanges();
+  selection.addRange(range);
+
+  const PopoutClipboardEvent = (popoutWindow as typeof window).ClipboardEvent;
+  const PopoutDataTransfer = (popoutWindow as typeof window).DataTransfer;
+  const clipboardData = new PopoutDataTransfer();
+  const copyEvent = new PopoutClipboardEvent("copy", {
+    bubbles: true,
+    cancelable: true,
+    clipboardData,
+  });
+  await act(async () => {
+    chip.dispatchEvent(copyEvent);
+  });
+
+  expect(copyEvent.defaultPrevented).toBe(true);
+  expect(
+    decodeComposerContextFragment(clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME))?.records,
+  ).toEqual([mention]);
+  expect(decodeComposerContextClipboardHtml(clipboardData.getData("text/html"))?.records).toEqual([
+    mention,
+  ]);
+  expect(clipboardData.getData("text/plain")).toContain(reference);
 });

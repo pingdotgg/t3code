@@ -797,11 +797,12 @@ function UserTimelineRow({
   };
   const onBodyCopyCapture = (event: React.ClipboardEvent<HTMLDivElement>) => {
     if (resolvedContext.records.length === 0 || !event.clipboardData) return;
-    const selection = window.getSelection();
+    const ownerDocument = event.currentTarget.ownerDocument;
+    const selection = ownerDocument.getSelection();
     if (!selection || selection.isCollapsed) return;
     const copiedMarkdown: string[] = [];
     for (let index = 0; index < selection.rangeCount; index += 1) {
-      const container = document.createElement("div");
+      const container = ownerDocument.createElement("div");
       container.appendChild(selection.getRangeAt(index).cloneContents());
       // Diagram source is copied text, not authority to export context records.
       for (const element of container.querySelectorAll(
