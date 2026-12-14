@@ -444,6 +444,11 @@ export interface ProjectionCheckpointRollbackContext {
   readonly rootNodes: ReadonlyArray<OrchestrationV2ExecutionNode>;
   /** Task lists and proposed plans of the runs being rolled back that are not yet superseded. */
   readonly discardedPlans?: ReadonlyArray<OrchestrationV2PlanArtifact>;
+  /**
+   * Run-less items placed after the kept run: turns the provider ran outside T3. The provider's
+   * rollback discards them along with the runs, and no run's status hides them.
+   */
+  readonly discardedRunlessTurnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
   /** Ready checkpoints of the target scope and of repository scopes that the rollback discards. */
   readonly staleCheckpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
   readonly hasActiveRun?: boolean;
@@ -8261,23 +8266,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const targetAttempt = (yield* decodeRollbackTargetAttempts(attemptRows))[0];
             const runsToRollback = yield* decodeRows(decodeRunPayload, threadId)(runRows);
             const rolledBackRunIds = runsToRollback.map((run) => run.id);
-            const [nodeRows, turnRows, discardedInlineHandoffRows, discardedPlanRows] =
-              yield* Effect.all([
-                sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
+            const [
+              nodeRows,
+              turnRows,
+              discardedInlineHandoffRows,
+              discardedPlanRows,
+              discardedRunlessItemRows,
+            ] = yield* Effect.all([
+              sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
             WHERE thread_id = ${threadId} AND ${sql.in(
               "node_id",
               runsToRollback.map((run) => run.rootNodeId),
             )}
             ORDER BY node_id ASC`,
-                sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_turns
+              sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_turns
             WHERE thread_id = ${threadId} AND (
               provider_thread_id = ${providerThread.id}
               OR provider_turn_id = ${targetAttempt?.providerTurnId ?? null}
               OR run_attempt_id = ${targetAttempt?.id ?? null})
             ORDER BY provider_thread_id ASC, ordinal ASC`,
-                rolledBackRunIds.length === 0
-                  ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
-                  : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_context_handoffs
+              rolledBackRunIds.length === 0
+                ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
+                : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_context_handoffs
             WHERE thread_id = ${threadId}
               AND to_provider_thread_id = ${providerThread.id}
               AND json_extract(payload_json, '$.delivery.status') = 'inline'
@@ -8289,17 +8299,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
               )
             ORDER BY rowid ASC`,
-                rolledBackRunIds.length === 0
-                  ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
-                  : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_plans
+              rolledBackRunIds.length === 0
+                ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
+                : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_plans
             WHERE thread_id = ${threadId} AND status <> 'superseded'
               AND run_id IN ${sql.in(rolledBackRunIds)}
             ORDER BY plan_id ASC`,
-              ]);
+              // Imported history sits ahead of the first run and survives every rollback.
+              rolledBackRunIds.length === 0
+                ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
+                : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId} AND run_id IS NULL
+              AND ordinal >= ${Math.max(targetOrdinal, 1) * 1_000_000}
+            ORDER BY ordinal ASC`,
+            ]);
             return {
               ...context,
               rewindHandoff,
               discardedPlans: yield* decodeRows(decodePlanJson, threadId)(discardedPlanRows),
+              discardedRunlessTurnItems: yield* decodeRows(
+                decodeTurnItemPayload,
+                threadId,
+              )(discardedRunlessItemRows),
               discardedInlineHandoffs: yield* decodeRows(
                 decodeContextHandoffPayload,
                 threadId,

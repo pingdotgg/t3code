@@ -72,7 +72,7 @@ const make = Effect.gen(function* () {
     return {
       providerThread,
       afterNativeTurnId: turn.nativeTurnRef.nativeId,
-      lastRunId: runs.toSorted((left, right) => right.ordinal - left.ordinal)[0]?.id,
+      lastRunOrdinal: Math.max(0, ...runs.map((run) => run.ordinal)),
     };
   });
 
@@ -109,14 +109,14 @@ const make = Effect.gen(function* () {
           const added = outside.filter((message) => !existing.has(message.id));
           if (added.length === 0) return 0;
           yield* eventSink.write({
+            // They happened after the last run, and run-less items otherwise sort ahead of every run.
+            runlessTurnItemsAfterRun: current.lastRunOrdinal,
             events: added.flatMap((message, index) =>
               ImportedHistory.importedMessageEvents({
                 prefix: EVENT_PREFIX,
                 threadId,
                 index,
                 messageId: message.id,
-                // They happened after the last run; run-less messages sort ahead of every run.
-                ...(current.lastRunId === undefined ? {} : { runId: current.lastRunId }),
                 message: {
                   role: message.role,
                   text: message.text,

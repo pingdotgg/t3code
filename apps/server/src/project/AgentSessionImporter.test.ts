@@ -651,11 +651,15 @@ it.effect("appends an exchange made outside T3 once, after the last T3 turn", ()
     const { thread } = yield* projections.getThreadRecords(threadId, []);
     const driver = ProviderDriverKind.make("codex");
     // Items of a run sort by that run, and run-less ones ahead of every run.
-    const ran = (ordinal: number, texts: ReadonlyArray<string>) => {
+    const ran = (
+      ordinal: number,
+      texts: ReadonlyArray<string>,
+      status: "completed" | "rolled_back" = "completed",
+    ) => {
       const runId = RunId.make(`${threadId}:run:${ordinal}`);
       return [
         {
-          id: EventId.make(runId),
+          id: EventId.make(`${runId}:${status}`),
           type: "run.updated" as const,
           threadId,
           occurredAt: now,
@@ -669,7 +673,7 @@ it.effect("appends an exchange made outside T3 once, after the last T3 turn", ()
             userMessageId: MessageId.make(`${runId}:prompt`),
             rootNodeId: null,
             activeAttemptId: null,
-            status: "completed" as const,
+            status,
             requestedAt: now,
             startedAt: now,
             completedAt: now,
@@ -683,9 +687,12 @@ it.effect("appends an exchange made outside T3 once, after the last T3 turn", ()
             threadId,
             index,
             messageId: MessageId.make(`${runId}:${index}`),
-            runId,
             message: { role: index === 1 ? "assistant" : "user", text, createdAt: timestamp },
-          }),
+          }).map((event) =>
+            event.type === "turn-item.updated"
+              ? { ...event, payload: { ...event.payload, runId } }
+              : event,
+          ),
         ),
       ];
     };
@@ -742,18 +749,66 @@ it.effect("appends an exchange made outside T3 once, after the last T3 turn", ()
       ),
       NativeHistorySync.NativeHistorySync,
     );
+    // A fork cut at the run before the outside exchange never received it.
+    const forkId = ThreadId.make(`${threadId}:fork`);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`${forkId}:created`),
+          type: "thread.created",
+          threadId: forkId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            id: forkId,
+            activeProviderThreadId: null,
+            forkedFrom: { type: "run", threadId, runId: RunId.make(`${threadId}:run:1`) },
+          },
+        },
+      ],
+    });
+    const texts = (id: ThreadId) =>
+      projections
+        .getTimelinePage(id, { view: "messages", limit: 10 })
+        .pipe(
+          Effect.map((page) =>
+            page.items.flatMap(({ item }) => ("text" in item && item.text ? [item.text] : [])),
+          ),
+        );
     const once = sync(threadId);
     expect((yield* Effect.all([once, once], { concurrency: 2 })).sort()).toEqual([0, 2]);
     expect(yield* once).toBe(0);
     yield* sink.write({ events: ran(2, ["Back in T3"]) });
-    const page = yield* projections.getTimelinePage(threadId, { view: "messages", limit: 10 });
-    expect(page.items.map(({ item }) => ("text" in item ? item.text : null))).toEqual([
+    expect(yield* texts(threadId)).toEqual([
       "Again",
       "T3 reply",
       "Again",
       "Outside reply",
       "Back in T3",
     ]);
+    expect(yield* texts(forkId)).toEqual(["Again", "T3 reply"]);
+    // A rewind to the first run hands the exchanges after it to a run it rolls back.
+    const page = yield* projections.getTimelinePage(threadId, { view: "messages", limit: 10 });
+    yield* sink.write({
+      events: [
+        ...ran(2, [], "rolled_back"),
+        ...page.items.flatMap(({ item }) =>
+          item.runId === null
+            ? [
+                {
+                  id: EventId.make(`rewound:${item.id}`),
+                  type: "turn-item.updated" as const,
+                  threadId,
+                  occurredAt: now,
+                  payload: { ...item, runId: RunId.make(`${threadId}:run:2`) },
+                },
+              ]
+            : [],
+        ),
+      ],
+    });
+    expect(yield* texts(threadId)).toEqual(["Again", "T3 reply"]);
+    expect(yield* texts(forkId)).toEqual(["Again", "T3 reply"]);
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 

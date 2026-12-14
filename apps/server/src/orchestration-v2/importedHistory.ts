@@ -1,7 +1,6 @@
 import {
   EventId,
   MessageId,
-  type RunId,
   type ThreadId,
   TurnItemId,
   type OrchestrationV2ConversationMessage,
@@ -27,11 +26,6 @@ export function importedMessageEvents(input: {
   readonly index: number;
   /** Names the message when the same one can be read again, so a second import changes nothing. */
   readonly messageId?: MessageId;
-  /**
-   * The run the message follows. Its items then sort after that run's, go into forks cut at or
-   * after it, and are hidden when it is rolled back. Without one the message precedes every run.
-   */
-  readonly runId?: RunId;
   readonly message: ImportedHistoryMessage;
 }): ReadonlyArray<OrchestrationV2DomainEvent> {
   const ordinal = input.index + 1;
@@ -42,7 +36,7 @@ export function importedMessageEvents(input: {
   const common = {
     id: turnItemId,
     threadId: input.threadId,
-    runId: input.runId ?? null,
+    runId: null,
     nodeId: null,
     providerThreadId: null,
     providerTurnId: null,
@@ -72,7 +66,7 @@ export function importedMessageEvents(input: {
     creationSource: "server",
     id: messageId,
     threadId: input.threadId,
-    runId: input.runId ?? null,
+    runId: null,
     nodeId: null,
     role: input.message.role,
     text: input.message.text,

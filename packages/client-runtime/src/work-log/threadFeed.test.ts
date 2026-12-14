@@ -149,6 +149,42 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
   expect(messageFoldRunId(entries, item.id, presented)).toBe(runId);
 });
 
+it("keeps a run's reply unfolded when messages from outside T3 follow it", () => {
+  const outside = { runId: null, nodeId: null };
+  const presented = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(assistantMessage(), 1),
+      projected(
+        {
+          ...userMessage(),
+          ...outside,
+          id: TurnItemId.make("item-outside-user"),
+          messageId: MessageId.make("message-outside-user"),
+        },
+        2,
+      ),
+      projected(
+        {
+          ...assistantMessage(),
+          ...outside,
+          id: TurnItemId.make("item-outside-assistant"),
+          messageId: MessageId.make("message-outside-assistant"),
+        },
+        3,
+      ),
+    ]),
+    null,
+    new Set(),
+  );
+  expect(presented.map((entry) => entry.type)).toEqual([
+    "message",
+    "message",
+    "message",
+    "message",
+  ]);
+});
+
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {
   const startedAt = "2026-06-20T00:00:01.000Z";
   const prompt = projected({ ...userMessage(), text: "/compact", idleCompaction: "onReturn" }, 0);
