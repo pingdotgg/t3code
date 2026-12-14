@@ -5,7 +5,9 @@ import { resolveWebLocaleSelection } from "./locales";
 describe("resolveWebLocaleSelection", () => {
   it.each([
     ["system", ["zh-TW", "en-GB"], "en", undefined],
+    ["system", ["it-IT", "en-US"], "it", undefined],
     ["de", ["en-US"], "de", "de"],
+    ["it", ["en-US"], "it", "it"],
   ] as const)("%s with browser languages %j", (language, browserLocales, catalog, formatting) => {
     expect(resolveWebLocaleSelection(language, browserLocales)).toEqual({
       catalogLocale: catalog,
