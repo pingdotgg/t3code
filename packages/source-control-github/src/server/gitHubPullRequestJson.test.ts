@@ -588,6 +588,15 @@ describe("pull request detail decoding", () => {
     ]) {
       expect(checksOf(rollup)).toEqual([[["check", "action-required"]], "pending"]);
     }
+    const timer = { ...held, pendingDeploymentRequest: { reviewers: { totalCount: 0 } } };
+    for (const rollup of [
+      [timer, held],
+      [held, timer],
+      [running, held],
+      [held, running],
+    ]) {
+      expect(checksOf(rollup)).toEqual([[["check", "pending"]], "pending"]);
+    }
   });
 
   it("drops a cancelled check whose workflow run was superseded by a newer run on the head", () => {
