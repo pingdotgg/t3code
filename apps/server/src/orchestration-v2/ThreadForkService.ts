@@ -140,6 +140,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         createdAt: input.createdAt,
         updatedAt: input.createdAt,
         archivedAt: null,
+        archivedByThreadId: undefined,
         settledOverride: null,
         settledAt: null,
         snoozedUntil: null,

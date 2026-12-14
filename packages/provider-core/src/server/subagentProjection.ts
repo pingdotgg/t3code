@@ -92,6 +92,7 @@ export function makeSubagentChildThread(input: {
     createdAt: input.now,
     updatedAt: input.now,
     archivedAt: null,
+    archivedByThreadId: undefined,
     settledOverride: null,
     settledAt: null,
     snoozedUntil: null,
