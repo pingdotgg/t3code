@@ -295,59 +295,56 @@ it.effect.each(["pending", "resolved"] as const)(
       });
     }).pipe(
       Effect.provide(
-        layerThreadToolkit.pipe(
-          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-          Layer.provide(NodeCrypto.layer),
-          Layer.provide(
-            Layer.mock(ThreadManagement.ThreadManagementService)({
-              getThreadShell: () => Effect.succeed(shell),
-              getProjectThreadRecords: () =>
-                Effect.succeed({
-                  ...projection,
-                  runtimeRequests: [
-                    {
-                      id: requestId,
-                      nodeId: NodeId.make("root"),
-                      providerTurnId: null,
-                      nativeRequestRef: null,
-                      kind: "user_input",
-                      status,
-                      responseCapability: { type: "message" },
-                      createdAt: shell.createdAt,
-                      resolvedAt: status === "resolved" ? shell.updatedAt : null,
-                      answers: { size: "large" },
-                    },
-                  ],
-                  turnItems: [
-                    {
-                      id: TurnItemId.make("answered-question-item"),
-                      threadId,
-                      runId: null,
-                      nodeId: null,
-                      providerThreadId: null,
-                      providerTurnId: null,
-                      nativeItemRef: null,
-                      parentItemId: null,
-                      ordinal: 0,
-                      status: "completed",
-                      title: null,
-                      startedAt: shell.createdAt,
-                      completedAt: shell.updatedAt,
-                      updatedAt: shell.updatedAt,
-                      type: "user_input_request",
-                      requestId,
-                      questions: [],
-                    },
-                  ],
-                }),
-              dispatch: (command) =>
-                Effect.sync(() => {
-                  dispatched.push(command);
-                  return { sequence: 1, storedEvents: [] };
-                }),
-            }),
-          ),
-        ),
+        layerThreadServer({
+          seedThreads: [shell],
+          wrapThreads: () => ({
+            getThreadShell: () => Effect.succeed(shell),
+            getProjectThreadRecords: () =>
+              Effect.succeed({
+                ...projection,
+                runtimeRequests: [
+                  {
+                    id: requestId,
+                    nodeId: NodeId.make("root"),
+                    providerTurnId: null,
+                    nativeRequestRef: null,
+                    kind: "user_input",
+                    status,
+                    responseCapability: { type: "message" },
+                    createdAt: shell.createdAt,
+                    resolvedAt: status === "resolved" ? shell.updatedAt : null,
+                    answers: { size: "large" },
+                  },
+                ],
+                turnItems: [
+                  {
+                    id: TurnItemId.make("answered-question-item"),
+                    threadId,
+                    runId: null,
+                    nodeId: null,
+                    providerThreadId: null,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 0,
+                    status: "completed",
+                    title: null,
+                    startedAt: shell.createdAt,
+                    completedAt: shell.updatedAt,
+                    updatedAt: shell.updatedAt,
+                    type: "user_input_request",
+                    requestId,
+                    questions: [],
+                  },
+                ],
+              }),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command);
+                return { sequence: 1, storedEvents: [] };
+              }),
+          }),
+        }),
       ),
     );
   },
