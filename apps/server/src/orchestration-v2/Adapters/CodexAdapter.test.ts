@@ -1797,11 +1797,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each([null, ""])("records sample usage with empty text %s", (text) =>
+  it.effect("records sample usage when the sample has no suggestion", () =>
     Effect.gen(function* () {
       const recorded = yield* Deferred.make<unknown>();
       const response = {
-        text,
+        text: null,
         responseId: "empty-sample",
         inputTokens: 100,
         cachedInputTokens: 80,

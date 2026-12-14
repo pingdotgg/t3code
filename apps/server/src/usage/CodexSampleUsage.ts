@@ -24,9 +24,13 @@ export class CodexSampleUsageWriteError extends Schema.TaggedError<CodexSampleUs
   "CodexSampleUsageWriteError",
   {
     stage: Schema.Literals(["usage.decode", "usage.mkdir", "usage.append"]),
-    cause: Schema.Defect(),
+    cause: Schema.optional(Schema.Defect()),
   },
-) {}
+) {
+  override get message(): string {
+    return `Failed to record Codex sample usage (${this.stage}).`;
+  }
+}
 
 interface Sample {
   readonly instanceId: ProviderInstanceId;
@@ -65,10 +69,7 @@ const make = Effect.gen(function* () {
     )
       return;
     if (usage.cachedInputTokens > usage.inputTokens) {
-      return yield* new CodexSampleUsageWriteError({
-        stage: "usage.decode",
-        cause: "Cached input exceeds total input tokens.",
-      });
+      return yield* new CodexSampleUsageWriteError({ stage: "usage.decode" });
     }
     const timestamp = DateTime.formatIso(yield* DateTime.now);
     // thread/sample is ephemeral. Keep its receipts in T3's state, using the native response ID
