@@ -29,17 +29,25 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { VcsProcessTimeoutError } from "@t3tools/contracts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import type * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import {
+  checkpointStoreTestLayer,
+  workspaceFoldersTestLayer,
+} from "./testkit/checkpointFixtures.ts";
 
 // `git -C <cwd> -c <config> log ...` reads as `log`.
 const gitSubcommand = (args: ReadonlyArray<string>) => {
@@ -48,27 +56,66 @@ const gitSubcommand = (args: ReadonlyArray<string>) => {
   return args[index] ?? "";
 };
 
-const layerProjectionStoreTest = Layer.mergeAll(
-  ThreadCommandExecutor.layer,
-  ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
-  SqlitePersistence.layerMemory,
-).pipe(Layer.provideMerge(NodeCrypto.layer));
+const layerProjectionStoreTest = (() => {
+  const databaseLayer = SqlitePersistence.layerMemory;
+  const runtimeLayer = ProviderReplayHarness.layerWithRegistry(
+    { name: "checkpoint-capture-service" },
+    ProviderAdapterRegistry.layerFromAdapters([]),
+    { databaseLayer, runEffectWorker: false },
+  );
+  return Layer.mergeAll(
+    databaseLayer,
+    runtimeLayer,
+    IdAllocator.layer,
+    ThreadCommandExecutor.layer,
+    ThreadManagement.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(runtimeLayer, CommandReceiptStore.layer, ServerSettings.layerTest({})),
+      ),
+      Layer.provide(databaseLayer),
+    ),
+  ).pipe(Layer.provideMerge(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer)));
+})();
 
-const layerNoTrackedFolders = Layer.merge(
-  NodeServices.layer,
-  Layer.mock(WorkspaceFolders.WorkspaceFolders)({
-    forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),
-    submodules: () => Effect.succeed([]),
-  }),
-);
+const layerNoTrackedFolders = Layer.merge(NodeServices.layer, workspaceFoldersTestLayer());
+
+const observeEventSink = (
+  realSink: EventSink.EventSinkV2["Service"],
+  onCommit?: (events: ReadonlyArray<OrchestrationV2DomainEvent>) => Effect.Effect<void>,
+) =>
+  Layer.succeed(EventSink.EventSinkV2, {
+    ...realSink,
+    commitCommand: (input) =>
+      realSink
+        .commitCommand(input)
+        .pipe(Effect.tap(() => (onCommit === undefined ? Effect.void : onCommit(input.events)))),
+  });
+
+const decoratedCheckpointServiceLayer = (
+  overrides: Partial<CheckpointService.CheckpointServiceV2["Service"]>,
+) =>
+  Layer.effect(
+    CheckpointService.CheckpointServiceV2,
+    Effect.map(CheckpointService.CheckpointServiceV2, (base) =>
+      CheckpointService.CheckpointServiceV2.of({
+        ...base,
+        ...overrides,
+      }),
+    ),
+  ).pipe(
+    Layer.provide(
+      Layer.fresh(CheckpointService.layer).pipe(
+        Layer.provide(
+          Layer.mergeAll(IdAllocator.layer, layerNoTrackedFolders, checkpointStoreTestLayer()),
+        ),
+        Layer.provide(NodeCrypto.layer),
+      ),
+    ),
+  );
 
 const threadId = ThreadId.make("thread:checkpoint-capture-delegated");
 const projectId = ProjectId.make("project:checkpoint-capture-delegated");
-const runId = RunId.make("run:checkpoint-capture-delegated");
-const scopeId = CheckpointScopeId.make("scope:checkpoint-capture-delegated");
 const rootNodeId = NodeId.make("node:checkpoint-capture-delegated-root");
-const taskId = NodeId.make("node:checkpoint-capture-task");
-const deliveryMessageId = MessageId.make("message:checkpoint-capture-delivery");
 const providerThreadId = ProviderThreadId.make("provider-thread:checkpoint-capture-delegated");
 const providerInstanceId = ProviderInstanceId.make("codex");
 const driver = ProviderDriverKind.make("codex");
@@ -85,6 +132,15 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
     "captures without decoding history or losing newer delegated completion, ordinal=$ordinal, ref lookup fails=$refLookupFails",
     ({ ordinal, refLookupFails }) =>
       Effect.gen(function* () {
+        const threadId = ThreadId.make(`thread:checkpoint-capture-delegated:${ordinal}`);
+        const runId = RunId.make(`run:checkpoint-capture-delegated:${ordinal}`);
+        const scopeId = CheckpointScopeId.make(`scope:checkpoint-capture-delegated:${ordinal}`);
+        const rootNodeId = NodeId.make(`node:checkpoint-capture-delegated-root:${ordinal}`);
+        const taskId = NodeId.make(`node:checkpoint-capture-task:${ordinal}`);
+        const deliveryMessageId = MessageId.make(`message:checkpoint-capture-delivery:${ordinal}`);
+        const providerThreadId = ProviderThreadId.make(
+          `provider-thread:checkpoint-capture-delegated:${ordinal}`,
+        );
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
         const now = yield* DateTime.now;
         const later = DateTime.add(now, { seconds: 1 });
@@ -169,7 +225,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           updatedAt: now,
         };
         const readyBaseline = {
-          id: CheckpointId.make("checkpoint:baseline-0"),
+          id: CheckpointId.make(`checkpoint:baseline-0:${ordinal}`),
           threadId,
           scopeId,
           runId: null,
@@ -177,13 +233,13 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           parentCheckpointId: null,
           ordinalWithinScope: 0,
           appRunOrdinal: null,
-          ref: CheckpointRef.make("checkpoint-ref:baseline-0"),
+          ref: CheckpointRef.make(`checkpoint-ref:baseline-0:${ordinal}`),
           status: "ready" as const,
           files: [],
           capturedAt: now,
         };
         const captured = {
-          id: CheckpointId.make("checkpoint:captured-1"),
+          id: CheckpointId.make(`checkpoint:captured-1:${ordinal}`),
           threadId,
           scopeId,
           runId,
@@ -191,7 +247,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           parentCheckpointId: readyBaseline.id,
           ordinalWithinScope: ordinal,
           appRunOrdinal: ordinal,
-          ref: CheckpointRef.make("checkpoint-ref:captured-1"),
+          ref: CheckpointRef.make(`checkpoint-ref:captured-1:${ordinal}`),
           status: "ready" as const,
           files: [],
           capturedAt: now,
@@ -312,18 +368,19 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           "Failure",
         );
 
+        const realEventSink = yield* EventSink.EventSinkV2;
         const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
-        const layerCapture = CheckpointCaptureService.layer.pipe(
+        const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
           Layer.provide(
             Layer.mergeAll(
               IdAllocator.layer,
               refLookupFails
-                ? CheckpointService.layer.pipe(
+                ? Layer.fresh(CheckpointService.layer).pipe(
                     Layer.provide(
                       Layer.mergeAll(
                         IdAllocator.layer,
                         layerNoTrackedFolders,
-                        Layer.mock(CheckpointStore.CheckpointStore)({
+                        checkpointStoreTestLayer({
                           listAuthoredPaths: () => Effect.succeed(null),
                           isGitRepository: () => Effect.succeed(true),
                           captureCheckpoint: () => Effect.succeed(null),
@@ -340,27 +397,14 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                       ),
                     ),
                   )
-                : Layer.mock(CheckpointService.CheckpointServiceV2)({
-                    capturesSoFar: () => Effect.succeed(0),
-                    repositoryScopes: () => Effect.succeed([]),
+                : decoratedCheckpointServiceLayer({
                     materializeBaselineCheckpoint: () =>
                       Effect.die(
                         "baseline materialization must be skipped when ordinal 0 is ready",
                       ),
                     capture: () => Effect.succeed(captured),
                   }),
-              Layer.mock(EventSink.EventSinkV2)({
-                commitCommand: (input) =>
-                  Ref.set(committed, input.events).pipe(
-                    Effect.as({
-                      commandId: input.commandId,
-                      committed: true,
-                      sequence: 1,
-                      events: input.events,
-                      effects: [],
-                    } as never),
-                  ),
-              }),
+              observeEventSink(realEventSink, (events) => Ref.set(committed, events)),
             ),
           ),
         );
@@ -624,14 +668,13 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         },
       });
 
+      const realEventSink = yield* EventSink.EventSinkV2;
       const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
-      const layerCapture = CheckpointCaptureService.layer.pipe(
+      const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
-            Layer.mock(CheckpointService.CheckpointServiceV2)({
-              capturesSoFar: () => Effect.succeed(0),
-              repositoryScopes: () => Effect.succeed([]),
+            decoratedCheckpointServiceLayer({
               materializeBaselineCheckpoint: () => Effect.die("the baseline is already ready"),
               capture: () =>
                 Effect.succeed({
@@ -644,10 +687,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   ref: CheckpointRef.make("checkpoint-ref:stop-race-captured-1"),
                 }),
             }),
-            Layer.mock(EventSink.EventSinkV2)({
-              commitCommand: (input) =>
-                Ref.set(committed, input.events).pipe(Effect.as({ committed: true } as never)),
-            }),
+            observeEventSink(realEventSink, (events) => Ref.set(committed, events)),
           ),
         ),
       );
@@ -827,17 +867,18 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           },
         });
 
+        const realEventSink = yield* EventSink.EventSinkV2;
         const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
-        const layerCapture = CheckpointCaptureService.layer.pipe(
+        const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
           Layer.provide(
             Layer.mergeAll(
               IdAllocator.layer,
-              CheckpointService.layer.pipe(
+              Layer.fresh(CheckpointService.layer).pipe(
                 Layer.provide(
                   Layer.mergeAll(
                     IdAllocator.layer,
                     layerNoTrackedFolders,
-                    Layer.mock(CheckpointStore.CheckpointStore)({
+                    checkpointStoreTestLayer({
                       isGitRepository: () => Effect.succeed(true),
                       hasCheckpointRef: () => Effect.succeed(true),
                       captureCheckpoint: () => Effect.succeed(null),
@@ -847,10 +888,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   ),
                 ),
               ),
-              Layer.mock(EventSink.EventSinkV2)({
-                commitCommand: (input) =>
-                  Ref.set(committed, input.events).pipe(Effect.as({ committed: true } as never)),
-              }),
+              observeEventSink(realEventSink, (events) => Ref.set(committed, events)),
             ),
           ),
         );
@@ -1066,14 +1104,13 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           files: [],
           capturedAt: cancelledAt,
         };
+        const realEventSink = yield* EventSink.EventSinkV2;
         const commits = yield* Ref.make(0);
-        const layerCapture = CheckpointCaptureService.layer.pipe(
+        const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
           Layer.provide(
             Layer.mergeAll(
               IdAllocator.layer,
-              Layer.mock(CheckpointService.CheckpointServiceV2)({
-                capturesSoFar: () => Effect.succeed(0),
-                repositoryScopes: () => Effect.succeed([]),
+              decoratedCheckpointServiceLayer({
                 materializeBaselineCheckpoint: () =>
                   Effect.die("baseline materialization must be skipped when ordinal 0 is ready"),
                 capture: () =>
@@ -1082,14 +1119,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                     Effect.orDie,
                   ),
               }),
-              Layer.mock(EventSink.EventSinkV2)({
-                commitCommand: (input) =>
-                  Effect.forEach(input.events, (event) => projectionStore.apply(event)).pipe(
-                    Effect.andThen(Ref.update(commits, (count) => count + 1)),
-                    Effect.as({ committed: true } as never),
-                    Effect.orDie,
-                  ),
-              }),
+              observeEventSink(realEventSink, () => Ref.update(commits, (count) => count + 1)),
             ),
           ),
         );
@@ -1298,17 +1328,18 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         },
       ];
       yield* Effect.forEach(events, (candidate) => projectionStore.apply(candidate));
+      const realEventSink = yield* EventSink.EventSinkV2;
       const gitUnavailable = () => Effect.die("side chats must not snapshot the shared worktree");
-      const layerCapture = CheckpointCaptureService.layer.pipe(
+      const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
-            CheckpointService.layer.pipe(
+            Layer.fresh(CheckpointService.layer).pipe(
               Layer.provide(
                 Layer.mergeAll(
                   IdAllocator.layer,
                   layerNoTrackedFolders,
-                  Layer.mock(CheckpointStore.CheckpointStore)({
+                  checkpointStoreTestLayer({
                     isGitRepository: gitUnavailable,
                     captureCheckpoint: gitUnavailable,
                     hasCheckpointRef: gitUnavailable,
@@ -1316,13 +1347,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                 ),
               ),
             ),
-            Layer.mock(EventSink.EventSinkV2)({
-              commitCommand: (input) =>
-                Effect.forEach(input.events, (committed) => projectionStore.apply(committed)).pipe(
-                  Effect.as({ committed: true } as never),
-                  Effect.orDie,
-                ),
-            }),
+            observeEventSink(realEventSink),
           ),
         ),
       );
@@ -1401,17 +1426,19 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           }),
         ),
       ).pipe(Layer.provide(VcsProcess.layer), Layer.provide(layerNode));
-      const layerCheckpointStore = CheckpointStore.layer.pipe(
-        Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(layerVcsProcess))),
+      const layerCheckpointStore = Layer.fresh(CheckpointStore.layer).pipe(
+        Layer.provide(Layer.fresh(VcsDriverRegistry.layer).pipe(Layer.provide(layerVcsProcess))),
         Layer.provide(layerNode),
       );
-      const layerCheckpointService = CheckpointService.layer.pipe(
+      const realEventSink = yield* EventSink.EventSinkV2;
+      const realThreads = yield* ThreadManagement.ThreadManagementService;
+      const layerCheckpointService = Layer.fresh(CheckpointService.layer).pipe(
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
             layerNode,
             layerCheckpointStore,
-            Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+            workspaceFoldersTestLayer({
               forThread: () =>
                 Ref.get(folders).pipe(
                   Effect.map((current) => ({ folders: current, extraRoots: [] })),
@@ -1426,20 +1453,16 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         layerNode,
         layerVcsProcess,
         layerCheckpointService,
-        CheckpointCaptureService.layer.pipe(
+        Layer.fresh(CheckpointCaptureService.layer).pipe(
           Layer.provide(
             Layer.mergeAll(
               IdAllocator.layer,
               layerCheckpointService,
-              Layer.mock(EventSink.EventSinkV2)({
-                commitCommand: (input) =>
-                  Effect.forEach(input.events, (event) => projectionStore.apply(event)).pipe(
-                    Effect.andThen(Ref.set(committed, input.events)),
-                    Effect.andThen(Ref.update(commits, (count) => count + 1)),
-                    Effect.as({ committed: true } as never),
-                    Effect.orDie,
-                  ),
-              }),
+              observeEventSink(realEventSink, (events) =>
+                Ref.set(committed, events).pipe(
+                  Effect.andThen(Ref.update(commits, (count) => count + 1)),
+                ),
+              ),
             ),
           ),
         ),
@@ -1448,10 +1471,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             Layer.mergeAll(
               layerNode,
               layerCheckpointStore,
-              Layer.mock(ThreadManagement.ThreadManagementService)({
-                getCheckpointContext: (id) =>
-                  projectionStore.getCheckpointContext(id).pipe(Effect.orDie),
-              }),
+              Layer.succeed(ThreadManagement.ThreadManagementService, realThreads),
             ),
           ),
         ),
@@ -2062,24 +2082,17 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         files: [],
         capturedAt: now,
       });
-      const layerCapture = CheckpointCaptureService.layer.pipe(
+      const realEventSink = yield* EventSink.EventSinkV2;
+      const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
-            Layer.mock(CheckpointService.CheckpointServiceV2)({
-              capturesSoFar: () => Effect.succeed(0),
-              repositoryScopes: () => Effect.succeed([]),
+            decoratedCheckpointServiceLayer({
               materializeBaselineCheckpoint: (input) =>
                 Effect.succeed(checkpoint(input.ordinalWithinScope)),
               capture: () => Effect.succeed(checkpoint(1)),
             }),
-            Layer.mock(EventSink.EventSinkV2)({
-              commitCommand: (input) =>
-                Effect.forEach(input.events, (event) => projectionStore.apply(event)).pipe(
-                  Effect.as({ committed: true } as never),
-                  Effect.orDie,
-                ),
-            }),
+            observeEventSink(realEventSink),
           ),
         ),
       );
