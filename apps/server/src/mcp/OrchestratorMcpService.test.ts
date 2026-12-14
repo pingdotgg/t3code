@@ -5273,6 +5273,120 @@ describe("OrchestratorMcpService provider resolution", () => {
       ),
   );
 
+  it.effect.each([
+    { held: false, preparedBy: "the delegation" },
+    { held: true, preparedBy: "its memory admission" },
+  ] as const)(
+    "a delegated worktree child held=$held for memory is prepared by $preparedBy",
+    ({ held }) =>
+      Effect.gen(function* () {
+        const childRunId = RunId.make("run:mcp-delegate-held-child");
+        const prepared = yield* Ref.make<ReadonlyArray<string>>([]);
+        const task = {
+          id: taskId,
+          threadId: parentThreadId,
+          runId: parentRunId,
+          parentNodeId,
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: codexInstanceId,
+          providerThreadId: null,
+          childThreadId,
+          nativeTaskRef: null,
+          prompt: "Summarize the diff.",
+          title: null,
+          model: "gpt-5.4",
+          status: "running",
+          result: null,
+          startedAt: null,
+          completedAt: null,
+        };
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadEventSequence: () => Effect.succeed(0),
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId ? parentProjection([task]) : childProjection,
+              ),
+            getThreadShell: (id) => Effect.succeed(liveThreadShell(id)),
+            isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+            assertProviderInstanceEnabled: () => Effect.void,
+            dispatch: () =>
+              Effect.succeed({
+                sequence: 2,
+                storedEvents: [
+                  {
+                    sequence: 1,
+                    commandId: null,
+                    event: { type: "subagent.updated", payload: task },
+                  },
+                  {
+                    sequence: 2,
+                    commandId: null,
+                    event: {
+                      type: "run.created",
+                      threadId: childThreadId,
+                      payload: {
+                        id: childRunId,
+                        workspacePreparation: { type: "root" },
+                        ...(held
+                          ? { memoryAdmission: { waitingSince: DateTime.makeUnsafe(0) } }
+                          : {}),
+                      },
+                    },
+                  },
+                ],
+              } as never),
+          }),
+          providerRegistryLayer([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+          ]),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          ServerSettings.layerTest(),
+        );
+        const layerService = OrchestratorMcpService.layer.pipe(
+          Layer.provide(Layer.mock(CommandRunner.CommandRunner)({})),
+          Layer.provide(
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              prepareRun: (input) => Ref.update(prepared, (runs) => [...runs, input.runId]),
+            }),
+          ),
+          Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          yield* service.delegateTask(scope, {
+            task: "Summarize the diff.",
+            target: { driverKind: ProviderDriverKind.make("codex") },
+            mode: "async",
+            clientRequestId: `delegate-held-${held}`,
+          });
+        }).pipe(Effect.provide(layerService.pipe(Layer.provide(layerDependencies))));
+
+        assert.deepEqual(yield* Ref.get(prepared), held ? [] : [childRunId]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            MemoryAdmission.layerTest(held ? memoryShortage : null),
+            Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(false) }),
+          ),
+        ),
+      ),
+  );
+
   const spawnDependencies = (input: {
     readonly tasks: Ref.Ref<ReadonlyArray<Record<string, unknown>>>;
     readonly dispatched: Ref.Ref<ReadonlyArray<OrchestrationV2ServerCommand>>;

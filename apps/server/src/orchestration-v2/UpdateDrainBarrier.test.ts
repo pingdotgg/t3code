@@ -444,6 +444,60 @@ it.effect(
 );
 
 it.effect(
+  "a mode=async delegation asked for while memory is short waits for memory through a drain's end",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const drain = yield* UpdateDrain.UpdateDrain;
+      const parent = yield* seedLiveParent("delegation-memory-drain");
+      const delegate = (task: string, waitForMemory: boolean) =>
+        orchestrator.dispatch({
+          type: "delegated_task.request",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make(`command:delegate:${task}`),
+          parentThreadId: parent.threadId,
+          parentRunId: parent.runId,
+          parentNodeId: parent.rootNodeId,
+          task,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+          ...(waitForMemory ? { waitForMemory: true as const } : {}),
+        });
+      const childRun = (task: string) =>
+        Effect.gen(function* () {
+          const subagents = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents;
+          const childThreadId = subagents.find(
+            (candidate) => candidate.prompt === task,
+          )!.childThreadId!;
+          return {
+            threadId: childThreadId,
+            run: (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!,
+          };
+        });
+
+      const lease = yield* acquireDrain(drain);
+      yield* delegate("Waits for memory", true);
+      // Held only by the drain: its start after the drain shows the drain's end was handled.
+      yield* delegate("Held by the drain", false);
+      const waiting = yield* childRun("Waits for memory");
+      const heldByDrain = yield* childRun("Held by the drain");
+      const drainEnded = yield* Effect.forkChild(
+        waitForRunStarting(heldByDrain.threadId, heldByDrain.run.id),
+        { startImmediately: true },
+      );
+      yield* releaseDrain(lease);
+      yield* Fiber.join(drainEnded);
+
+      const after = (yield* childRun("Waits for memory")).run;
+      assert.equal(waiting.run.queueHeldByUpdateDrain, undefined);
+      assert.isTrue(orchestrationV2RunAwaitsMemory(after));
+    }).pipe(Effect.provide(makeLayerTest())),
+);
+
+it.effect(
   "startup reconciliation leaves runs queued solely by update drain unheld so they start after restart",
   () =>
     Effect.gen(function* () {

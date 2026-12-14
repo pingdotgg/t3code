@@ -5697,10 +5697,13 @@ const make = Effect.gen(function* () {
             );
             // The child's preparing run already counts against the repo cap, so its checkout is
             // prepared after the admission reservation ends rather than counted twice meanwhile.
+            // A child held for memory is prepared by the workspace.prepare its admission adds;
+            // preparing it here too could set up the same checkout twice.
             const prepareChildRun =
               childThreadId !== null &&
               childRunEvent?.event.type === "run.created" &&
-              childRunEvent.event.payload.workspacePreparation !== undefined
+              childRunEvent.event.payload.workspacePreparation !== undefined &&
+              childRunEvent.event.payload.memoryAdmission === undefined
                 ? threadLaunch.prepareRun({
                     commandId,
                     threadId: childThreadId,
