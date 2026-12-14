@@ -216,7 +216,7 @@ const serveProbeResponse = (request: HttpClientRequest.HttpClientRequest, status
     new Response(status === 200 ? T3_DESCRIPTOR_BODY : null, { status }),
   );
 
-const layerServeConfig = (host = "127.0.0.1") =>
+const layerServeConfig = (host: string) =>
   Layer.effect(
     ServerConfig.ServerConfig,
     Effect.map(ServerConfig.ServerConfig, (config) => ({

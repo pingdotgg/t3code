@@ -91,7 +91,14 @@ const appProviderThread: OrchestrationV2ProviderThread = {
   updatedAt: now,
 };
 
-const appItem = (output: unknown): OrchestrationV2TurnItem => ({
+const app = {
+  attachmentId: "thread-app-00000000-0000-0000-0000-000000000000-html",
+  server: "weather",
+  tool: "get_weather",
+  resourceUri: "ui://weather/dashboard",
+};
+
+const appItem: OrchestrationV2TurnItem = {
   id: itemId,
   threadId,
   runId: null,
@@ -109,14 +116,7 @@ const appItem = (output: unknown): OrchestrationV2TurnItem => ({
   type: "dynamic_tool",
   toolName: "weather.get_weather",
   input: {},
-  output,
-});
-
-const app = {
-  attachmentId: "thread-app-00000000-0000-0000-0000-000000000000-html",
-  server: "weather",
-  tool: "get_weather",
-  resourceUri: "ui://weather/dashboard",
+  output: { t3McpApp: app },
 };
 
 const makeAdapter = (
@@ -187,11 +187,12 @@ const makeLayer = (options?: { readonly mcpApps?: ProviderAdapter.ProviderAdapte
   return Layer.mergeAll(layerCore, layerProjection, layerThreads, layerModelContext, layerRequests);
 };
 
-const seedAppThread = Effect.fn("seedAppThread")(function* (options: {
-  readonly item: OrchestrationV2TurnItem;
-  readonly live?: boolean;
-  readonly seedLineage?: boolean;
-}) {
+const seedAppThread = Effect.fn("seedAppThread")(function* (
+  options: {
+    readonly live?: boolean;
+    readonly seedLineage?: boolean;
+  } = {},
+) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const putThread = (thread: OrchestrationV2AppThread) =>
@@ -221,7 +222,7 @@ const seedAppThread = Effect.fn("seedAppThread")(function* (options: {
     type: "turn-item.updated",
     threadId,
     occurredAt: now,
-    payload: options.item,
+    payload: appItem,
   });
   if (options.live !== false) {
     yield* providerSessions.open({
@@ -301,7 +302,7 @@ describe("McpAppRequests", () => {
   it.effect("calls tools on the app's own server and reports their read-only hint", () => {
     const { calls, mcpApps } = makeMcpApps();
     return Effect.gen(function* () {
-      yield* seedAppThread({ item: appItem({ t3McpApp: app }) });
+      yield* seedAppThread();
       const requests = yield* McpAppRequests.McpAppRequests;
       const result = yield* requests.callTool({
         threadId,
@@ -326,7 +327,7 @@ describe("McpAppRequests", () => {
   it.effect("refuses tools hidden from apps or missing from the server", () => {
     const { calls, mcpApps } = makeMcpApps();
     return Effect.gen(function* () {
-      yield* seedAppThread({ item: appItem({ t3McpApp: app }) });
+      yield* seedAppThread();
       const requests = yield* McpAppRequests.McpAppRequests;
       const before = calls.length;
       for (const name of ["model_only", "unknown"]) {
@@ -341,7 +342,7 @@ describe("McpAppRequests", () => {
 
   it.effect("keeps each app's latest model context, without a live session", () =>
     Effect.gen(function* () {
-      yield* seedAppThread({ item: appItem({ t3McpApp: app }), live: false });
+      yield* seedAppThread({ live: false });
       const requests = yield* McpAppRequests.McpAppRequests;
       const own = { threadId, itemId, conversationThreadId: threadId };
       yield* requests.updateModelContext({
@@ -380,7 +381,7 @@ describe("McpAppRequests", () => {
 
   it.effect("stores a fork's model context under the fork, and refuses unrelated threads", () =>
     Effect.gen(function* () {
-      yield* seedAppThread({ item: appItem({ t3McpApp: app }), live: false, seedLineage: true });
+      yield* seedAppThread({ live: false, seedLineage: true });
       const requests = yield* McpAppRequests.McpAppRequests;
       const content = [{ type: "text", text: "Seen from the fork" }];
       yield* requests.updateModelContext({

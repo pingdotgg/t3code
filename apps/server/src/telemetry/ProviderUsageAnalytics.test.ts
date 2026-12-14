@@ -25,10 +25,7 @@ import {
   type ProviderTurnSegment,
 } from "./ProviderUsageAnalytics.ts";
 
-const makeServerProvider = (
-  driver: string,
-  models: ReadonlyArray<{ readonly slug: string; readonly aliases?: ReadonlyArray<string> }>,
-): ServerProvider => ({
+const makeServerProvider = (driver: string, models: ReadonlyArray<string>): ServerProvider => ({
   instanceId: ProviderInstanceId.make(driver),
   driver: ProviderDriverKind.make(driver),
   enabled: true,
@@ -37,9 +34,9 @@ const makeServerProvider = (
   status: "ready",
   auth: { status: "authenticated" },
   checkedAt: "2026-06-01T12:00:00.000Z",
-  models: models.map((model) => ({
-    ...model,
-    name: model.slug,
+  models: models.map((slug) => ({
+    slug,
+    name: slug,
     isCustom: false,
     capabilities: null,
   })),
@@ -48,14 +45,8 @@ const makeServerProvider = (
 });
 
 const providers: ReadonlyArray<ServerProvider> = [
-  makeServerProvider("codex", [{ slug: "gpt-6-sol" }]),
-  makeServerProvider("pi", [{ slug: "/Users/jane/models/llama.gguf", aliases: ["pi-local"] }]),
-  makeServerProvider("claudeAgent", [{ slug: "claude-opus-5-5" }, { slug: "claude-haiku-4-5" }]),
-  // Antigravity ships models before the bundled manifest lists them.
-  makeServerProvider("antigravity", [
-    { slug: "gemini-4-neon", aliases: ["antigravity-default"] },
-    { slug: "gemini-4-hydrogen" },
-  ]),
+  makeServerProvider("codex", ["gpt-6-sol"]),
+  makeServerProvider("claudeAgent", ["claude-opus-5-5"]),
 ];
 const label = (driver: string, model: string) => modelLabel(providers, driver, model);
 
@@ -73,32 +64,24 @@ const complete = (
   ...extra,
 });
 
-const turn = (
-  id: string,
-  usage: TurnTokenUsage | undefined,
-  status: OrchestrationV2ProviderTurn["status"] = "completed",
-): OrchestrationV2ProviderTurn => ({
+const turn = (id: string, usage: TurnTokenUsage): OrchestrationV2ProviderTurn => ({
   id: ProviderTurnId.make(id),
   providerThreadId: ProviderThreadId.make("provider-thread"),
   nodeId: NodeId.make(`node:${id}`),
   runAttemptId: null,
   nativeTurnRef: null,
   ordinal: 1,
-  status,
+  status: "completed",
   startedAt: at(1_000),
   completedAt: at(4_000),
-  ...(usage === undefined ? {} : { turnTokenUsage: usage }),
+  turnTokenUsage: usage,
 });
 
-const context = (
-  runId: string,
-  segment: ProviderTurnSegment,
-  model = "gpt-6-sol",
-): ProviderTurnAnalyticsContext => ({
+const context = (runId: string, segment: ProviderTurnSegment): ProviderTurnAnalyticsContext => ({
   runId: RunId.make(runId),
   modelSelection: {
     instanceId: ProviderInstanceId.make("codex"),
-    model,
+    model: "gpt-6-sol",
     options: [
       { id: "reasoningEffort", value: "xhigh" },
       { id: "serviceTier", value: "priority" },
@@ -110,11 +93,11 @@ const context = (
   segment,
 });
 
-const settled = (runId: string, childrenRunning = false) => ({
+const settled = (runId: string) => ({
   runId: RunId.make(runId),
   status: "completed" as const,
   completedAt: at(9_000),
-  childrenRunning,
+  childrenRunning: false,
 });
 
 describe("provider usage reporting", () => {

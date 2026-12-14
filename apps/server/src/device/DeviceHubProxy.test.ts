@@ -9,6 +9,7 @@ import {
   LOCAL_DEVICE_HOST_ID,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -125,6 +126,7 @@ const makeProxyFixture = Effect.fn("makeProxyFixture")(function* (options?: {
   readonly upstream?: DeviceHost.DeviceHostReady["upstream"];
   readonly stream?: ReadableStream<Uint8Array>;
 }) {
+  const clock = yield* Clock.Clock;
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const sessions = yield* SessionStore.SessionStore;
   let finalized = 0;
@@ -173,6 +175,7 @@ const makeProxyFixture = Effect.fn("makeProxyFixture")(function* (options?: {
     Effect.sync(() =>
       HttpRouter.toWebHandler(
         DeviceHubProxy.layer.pipe(
+          Layer.provideMerge(Layer.succeed(Clock.Clock, clock)),
           Layer.provideMerge(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
           Layer.provideMerge(Layer.succeed(SessionStore.SessionStore, sessions)),
           Layer.provideMerge(layerDevices),
@@ -199,280 +202,268 @@ const makeProxyFixture = Effect.fn("makeProxyFixture")(function* (options?: {
   };
 });
 
-it.layer(makeAuthLayer("t3-device-hub-proxy-"), { excludeTestServices: true })(
-  "device hub proxy",
-  (it) => {
-    it.effect("releases the upstream response after forwarding its body and strips tickets", () =>
-      Effect.gen(function* () {
-        const { handler, auth, issueBearer, requests, finalized } = yield* makeProxyFixture();
-        const session = yield* issueBearer([AuthOrchestrationReadScope]);
-        const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
-        const response = yield* Effect.promise(() =>
-          handler(
-            new Request(
-              `http://t3.test/api/device-hub/api/devices?wsTicket=${encodeURIComponent(Redacted.value(ticket))}`,
-            ),
+it.layer(makeAuthLayer("t3-device-hub-proxy-"))("device hub proxy", (it) => {
+  it.effect("releases the upstream response after forwarding its body and strips tickets", () =>
+    Effect.gen(function* () {
+      const { handler, auth, issueBearer, requests, finalized } = yield* makeProxyFixture();
+      const session = yield* issueBearer([AuthOrchestrationReadScope]);
+      const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
+      const response = yield* Effect.promise(() =>
+        handler(
+          new Request(
+            `http://t3.test/api/device-hub/api/devices?wsTicket=${encodeURIComponent(Redacted.value(ticket))}`,
           ),
-        );
-        expect(response.status).toBe(200);
-        expect(yield* Effect.promise(() => response.text())).toBe("frame");
-        expect(response.headers.get("set-cookie")).toBeNull();
-        expect(response.headers.get("clear-site-data")).toBeNull();
-        // Opened as a page, a hub response gets an opaque origin and no script.
-        expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
-        expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-        expect(requests).toEqual(["http://hub.test/api/devices"]);
-        expect(finalized()).toBe(1);
-      }),
-    );
+        ),
+      );
+      expect(response.status).toBe(200);
+      expect(yield* Effect.promise(() => response.text())).toBe("frame");
+      expect(response.headers.get("set-cookie")).toBeNull();
+      expect(response.headers.get("clear-site-data")).toBeNull();
+      // Opened as a page, a hub response gets an opaque origin and no script.
+      expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(requests).toEqual(["http://hub.test/api/devices"]);
+      expect(finalized()).toBe(1);
+    }),
+  );
 
-    it.effect("stops an open HTTP stream and releases its upstream on session invalidation", () =>
+  it.effect("stops an open HTTP stream and releases its upstream on session invalidation", () =>
+    Effect.gen(function* () {
+      const stream = new ReadableStream<Uint8Array>({
+        start: (controller) => controller.enqueue(new Uint8Array([1])),
+      });
+      const { handler, sessions, issueBearer, finalized } = yield* makeProxyFixture({ stream });
+      const session = yield* issueBearer([AuthOrchestrationReadScope]);
+      const response = yield* Effect.promise(() =>
+        handler(
+          new Request("http://t3.test/api/device-hub/vendor/serve-sim/helper/device/stream.avcc", {
+            headers: { authorization: `Bearer ${session.token}` },
+          }),
+        ),
+      );
+      expect(response.status).toBe(200);
+      const reader = response.body!.getReader();
+      expect(yield* Effect.promise(() => reader.read())).toEqual({
+        done: false,
+        value: new Uint8Array([1]),
+      });
+      yield* sessions.revoke(session.sessionId);
+      expect((yield* Effect.promise(() => reader.read())).done).toBe(true);
+      expect(finalized()).toBe(1);
+    }),
+  );
+
+  it.effect("rejects input socket /vendor/serve-sim/helper/ws for a read-only session", () =>
+    Effect.gen(function* () {
+      const { handler, issueBearer, requests } = yield* makeProxyFixture();
+      const session = yield* issueBearer([AuthOrchestrationReadScope]);
+      const response = yield* Effect.promise(() =>
+        handler(
+          new Request("http://t3.test/api/device-hub/vendor/serve-sim/helper/ws", {
+            headers: {
+              upgrade: "websocket",
+              authorization: `Bearer ${session.token}`,
+            },
+          }),
+        ),
+      );
+      expect(response.status).toBe(403);
+      expect(requests).toEqual([]);
+    }),
+  );
+
+  it.effect("requires operate scope for stream tuning", () =>
+    Effect.gen(function* () {
+      const { handler, issueBearer } = yield* makeProxyFixture();
+      const readOnly = yield* issueBearer([AuthOrchestrationReadScope]);
+      const operator = yield* issueBearer([AuthOrchestrationOperateScope]);
+      const path = "http://t3.test/api/device-hub/vendor/serve-emu/api/stream-settings";
+      const rejected = yield* Effect.promise(() =>
+        handler(
+          new Request(path, {
+            method: "POST",
+            headers: { authorization: `Bearer ${readOnly.token}` },
+          }),
+        ),
+      );
+      expect(rejected.status).toBe(403);
+      const allowed = yield* Effect.promise(() =>
+        handler(
+          new Request(path, {
+            method: "POST",
+            headers: { authorization: `Bearer ${operator.token}` },
+          }),
+        ),
+      );
+      expect(allowed.status).toBe(200);
+      yield* Effect.promise(() => allowed.text());
+    }),
+  );
+
+  it.effect("lets a viewer negotiate a WebRTC stream with read scope", () =>
+    Effect.gen(function* () {
+      const { handler, issueBearer, requests, headers } = yield* makeProxyFixture();
+      const session = yield* issueBearer([AuthOrchestrationReadScope]);
+      const offer = yield* Effect.promise(() =>
+        handler(
+          new Request("http://t3.test/api/device-hub/vendor/serve-sim/helper/udid-1/webrtc/offer", {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${session.token}`,
+              "content-type": "application/json",
+            },
+            body: '{"type":"offer"}',
+          }),
+        ),
+      );
+      expect(offer.status).toBe(200);
+      yield* Effect.promise(() => offer.text());
+      expect(requests).toEqual(["http://hub.test/vendor/serve-sim/helper/udid-1/webrtc/offer"]);
+      expect(headers[0]?.["content-type"]).toBe("application/json");
+    }),
+  );
+
+  it.effect(
+    "lets a viewer read Android stream capabilities and signal WebRTC with read scope",
+    () =>
       Effect.gen(function* () {
-        const stream = new ReadableStream<Uint8Array>({
-          start: (controller) => controller.enqueue(new Uint8Array([1])),
-        });
-        const { handler, sessions, issueBearer, finalized } = yield* makeProxyFixture({ stream });
+        const { handler, issueBearer, requests } = yield* makeProxyFixture();
         const session = yield* issueBearer([AuthOrchestrationReadScope]);
-        const response = yield* Effect.promise(() =>
-          handler(
-            new Request(
-              "http://t3.test/api/device-hub/vendor/serve-sim/helper/device/stream.avcc",
-              { headers: { authorization: `Bearer ${session.token}` } },
-            ),
-          ),
+        const authHeader = { authorization: `Bearer ${session.token}` };
+        const hub = "http://t3.test/api/device-hub/vendor/serve-emu";
+        const api = yield* Effect.promise(() =>
+          handler(new Request(`${hub}/api?device=session-1`, { headers: authHeader })),
         );
-        expect(response.status).toBe(200);
-        const reader = response.body!.getReader();
-        expect(yield* Effect.promise(() => reader.read())).toEqual({
-          done: false,
-          value: new Uint8Array([1]),
-        });
-        yield* sessions.revoke(session.sessionId);
-        expect((yield* Effect.promise(() => reader.read())).done).toBe(true);
-        expect(finalized()).toBe(1);
-      }),
-    );
-
-    it.effect.each(["/vendor/serve-sim/helper/ws"])(
-      "rejects input socket %s for a read-only session",
-      (path) =>
-        Effect.gen(function* () {
-          const { handler, issueBearer, requests } = yield* makeProxyFixture();
-          const session = yield* issueBearer([AuthOrchestrationReadScope]);
-          const response = yield* Effect.promise(() =>
+        expect(api.status).toBe(200);
+        yield* Effect.promise(() => api.text());
+        for (const action of ["offer", "close"]) {
+          const signal = yield* Effect.promise(() =>
             handler(
-              new Request(`http://t3.test/api/device-hub${path}`, {
-                headers: {
-                  upgrade: "websocket",
-                  authorization: `Bearer ${session.token}`,
-                },
+              new Request(`${hub}/webrtc/${action}?device=session-1`, {
+                method: "POST",
+                headers: { ...authHeader, "content-type": "application/json" },
+                body: '{"sessionId":"viewer"}',
               }),
             ),
           );
-          expect(response.status).toBe(403);
-          expect(requests).toEqual([]);
-        }),
-    );
-
-    it.effect("requires operate scope for stream tuning", () =>
-      Effect.gen(function* () {
-        const { handler, issueBearer } = yield* makeProxyFixture();
-        const readOnly = yield* issueBearer([AuthOrchestrationReadScope]);
-        const operator = yield* issueBearer([AuthOrchestrationOperateScope]);
-        const path = "http://t3.test/api/device-hub/vendor/serve-emu/api/stream-settings";
-        const rejected = yield* Effect.promise(() =>
-          handler(
-            new Request(path, {
-              method: "POST",
-              headers: { authorization: `Bearer ${readOnly.token}` },
-            }),
-          ),
-        );
-        expect(rejected.status).toBe(403);
-        const allowed = yield* Effect.promise(() =>
-          handler(
-            new Request(path, {
-              method: "POST",
-              headers: { authorization: `Bearer ${operator.token}` },
-            }),
-          ),
-        );
-        expect(allowed.status).toBe(200);
-        yield* Effect.promise(() => allowed.text());
+          expect(signal.status).toBe(200);
+          yield* Effect.promise(() => signal.text());
+        }
+        expect(requests).toEqual([
+          "http://hub.test/vendor/serve-emu/api?device=session-1",
+          "http://hub.test/vendor/serve-emu/webrtc/offer?device=session-1",
+          "http://hub.test/vendor/serve-emu/webrtc/close?device=session-1",
+        ]);
+        expect(
+          (yield* Effect.promise(() =>
+            handler(new Request(`${hub}/api`, { method: "POST", headers: authHeader })),
+          )).status,
+        ).toBe(405);
+        expect(
+          (yield* Effect.promise(() =>
+            handler(new Request(`${hub}/webrtc/offer`, { headers: authHeader })),
+          )).status,
+        ).toBe(405);
       }),
-    );
+  );
 
-    it.effect("lets a viewer negotiate a WebRTC stream with read scope", () =>
-      Effect.gen(function* () {
-        const { handler, issueBearer, requests, headers } = yield* makeProxyFixture();
-        const session = yield* issueBearer([AuthOrchestrationReadScope]);
-        const offer = yield* Effect.promise(() =>
-          handler(
-            new Request(
-              "http://t3.test/api/device-hub/vendor/serve-sim/helper/udid-1/webrtc/offer",
-              {
-                method: "POST",
-                headers: {
-                  authorization: `Bearer ${session.token}`,
-                  "content-type": "application/json",
-                },
-                body: '{"type":"offer"}',
-              },
-            ),
+  it.effect("sends requests a host routes itself to its upstream with its credentials", () =>
+    Effect.gen(function* () {
+      const { handler, issueBearer, requests, headers } = yield* makeProxyFixture({
+        upstream: (hubPath, search) =>
+          Effect.succeed(
+            hubPath === "/vendor/serve-sim/api"
+              ? {
+                  url: `https://session.test${hubPath.slice("/vendor/serve-sim".length)}?${search}`,
+                  headers: { authorization: "Bearer session-token" },
+                  protocols: [],
+                }
+              : null,
           ),
-        );
-        expect(offer.status).toBe(200);
-        yield* Effect.promise(() => offer.text());
-        expect(requests).toEqual(["http://hub.test/vendor/serve-sim/helper/udid-1/webrtc/offer"]);
-        expect(headers[0]?.["content-type"]).toBe("application/json");
-      }),
-    );
-
-    it.effect(
-      "lets a viewer read Android stream capabilities and signal WebRTC with read scope",
-      () =>
-        Effect.gen(function* () {
-          const { handler, issueBearer, requests } = yield* makeProxyFixture();
-          const session = yield* issueBearer([AuthOrchestrationReadScope]);
-          const authHeader = { authorization: `Bearer ${session.token}` };
-          const hub = "http://t3.test/api/device-hub/vendor/serve-emu";
-          const api = yield* Effect.promise(() =>
-            handler(new Request(`${hub}/api?device=session-1`, { headers: authHeader })),
-          );
-          expect(api.status).toBe(200);
-          yield* Effect.promise(() => api.text());
-          for (const action of ["offer", "close"]) {
-            const signal = yield* Effect.promise(() =>
-              handler(
-                new Request(`${hub}/webrtc/${action}?device=session-1`, {
-                  method: "POST",
-                  headers: { ...authHeader, "content-type": "application/json" },
-                  body: '{"sessionId":"viewer"}',
-                }),
-              ),
-            );
-            expect(signal.status).toBe(200);
-            yield* Effect.promise(() => signal.text());
-          }
-          expect(requests).toEqual([
-            "http://hub.test/vendor/serve-emu/api?device=session-1",
-            "http://hub.test/vendor/serve-emu/webrtc/offer?device=session-1",
-            "http://hub.test/vendor/serve-emu/webrtc/close?device=session-1",
-          ]);
-          expect(
-            (yield* Effect.promise(() =>
-              handler(new Request(`${hub}/api`, { method: "POST", headers: authHeader })),
-            )).status,
-          ).toBe(405);
-          expect(
-            (yield* Effect.promise(() =>
-              handler(new Request(`${hub}/webrtc/offer`, { headers: authHeader })),
-            )).status,
-          ).toBe(405);
-        }),
-    );
-
-    it.effect("sends requests a host routes itself to its upstream with its credentials", () =>
-      Effect.gen(function* () {
-        const { handler, issueBearer, requests, headers } = yield* makeProxyFixture({
-          upstream: (hubPath, search) =>
-            Effect.succeed(
-              hubPath === "/vendor/serve-sim/api"
-                ? {
-                    url: `https://session.test${hubPath.slice("/vendor/serve-sim".length)}?${search}`,
-                    headers: { authorization: "Bearer session-token" },
-                    protocols: [],
-                  }
-                : null,
-            ),
-        });
-        const session = yield* issueBearer([AuthOrchestrationReadScope]);
-        const routed = yield* Effect.promise(() =>
-          handler(
-            new Request(
-              "http://t3.test/api/device-hub/vendor/serve-sim/api?device=udid-1&hostId=eas",
-              { headers: { authorization: `Bearer ${session.token}` } },
-            ),
+      });
+      const session = yield* issueBearer([AuthOrchestrationReadScope]);
+      const routed = yield* Effect.promise(() =>
+        handler(
+          new Request(
+            "http://t3.test/api/device-hub/vendor/serve-sim/api?device=udid-1&hostId=eas",
+            { headers: { authorization: `Bearer ${session.token}` } },
           ),
-        );
-        expect(routed.status).toBe(200);
-        expect(routed.headers.get("set-cookie")).toBeNull();
-        yield* Effect.promise(() => routed.text());
-        expect(requests).toEqual(["https://session.test/api?device=udid-1"]);
-        expect(headers[0]?.authorization).toBe("Bearer session-token");
-        const unrouted = yield* Effect.promise(() =>
-          handler(
-            new Request(
-              "http://t3.test/api/device-hub/vendor/serve-sim/helper/udid-2/stream.mjpeg",
-              { headers: { authorization: `Bearer ${session.token}` } },
-            ),
-          ),
-        );
-        expect(unrouted.status).toBe(404);
-        expect(requests).toHaveLength(1);
-      }),
-    );
+        ),
+      );
+      expect(routed.status).toBe(200);
+      expect(routed.headers.get("set-cookie")).toBeNull();
+      yield* Effect.promise(() => routed.text());
+      expect(requests).toEqual(["https://session.test/api?device=udid-1"]);
+      expect(headers[0]?.authorization).toBe("Bearer session-token");
+      const unrouted = yield* Effect.promise(() =>
+        handler(
+          new Request("http://t3.test/api/device-hub/vendor/serve-sim/helper/udid-2/stream.mjpeg", {
+            headers: { authorization: `Bearer ${session.token}` },
+          }),
+        ),
+      );
+      expect(unrouted.status).toBe(404);
+      expect(requests).toHaveLength(1);
+    }),
+  );
 
-    it.effect("never forwards the vendor shell endpoint", () =>
-      Effect.gen(function* () {
-        const { handler, issueBearer, requests } = yield* makeProxyFixture();
-        const session = yield* issueBearer([AuthOrchestrationOperateScope]);
-        const response = yield* Effect.promise(() =>
-          handler(
-            new Request("http://t3.test/api/device-hub/vendor/serve-sim/exec", {
+  it.effect("never forwards the vendor shell endpoint", () =>
+    Effect.gen(function* () {
+      const { handler, issueBearer, requests } = yield* makeProxyFixture();
+      const session = yield* issueBearer([AuthOrchestrationOperateScope]);
+      const response = yield* Effect.promise(() =>
+        handler(
+          new Request("http://t3.test/api/device-hub/vendor/serve-sim/exec", {
+            method: "POST",
+            headers: { authorization: `Bearer ${session.token}` },
+          }),
+        ),
+      );
+      expect(response.status).toBe(404);
+      expect(requests).toEqual([]);
+    }),
+  );
+
+  it.effect("captures serve-sim screenshots through hosts with their own stream routing", () =>
+    Effect.gen(function* () {
+      const { handler, issueBearer, requests, screenshots } = yield* makeProxyFixture({
+        upstream: () => Effect.succeed(null),
+      });
+      const session = yield* issueBearer([AuthOrchestrationReadScope]);
+      const response = yield* Effect.promise(() =>
+        handler(
+          new Request(
+            "http://t3.test/api/device-hub/vendor/serve-sim/api/screenshot?device=udid-1&hostId=pool",
+            {
               method: "POST",
               headers: { authorization: `Bearer ${session.token}` },
-            }),
+            },
           ),
-        );
-        expect(response.status).toBe(404);
-        expect(requests).toEqual([]);
-      }),
-    );
+        ),
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("image/png");
+      expect(new Uint8Array(yield* Effect.promise(() => response.arrayBuffer()))).toEqual(
+        VALID_PNG,
+      );
+      expect(requests).toEqual([]);
+      expect(screenshots).toEqual([{ hostId: "pool", deviceId: "udid-1" }]);
+    }),
+  );
 
-    it.effect.each(["serve-sim"])(
-      "captures %s screenshots through hosts with their own stream routing",
-      (vendor) =>
-        Effect.gen(function* () {
-          const { handler, issueBearer, requests, screenshots } = yield* makeProxyFixture({
-            upstream: () => Effect.succeed(null),
-          });
-          const session = yield* issueBearer([AuthOrchestrationReadScope]);
-          const response = yield* Effect.promise(() =>
-            handler(
-              new Request(
-                `http://t3.test/api/device-hub/vendor/${vendor}/api/screenshot?device=udid-1&hostId=pool`,
-                {
-                  method: "POST",
-                  headers: { authorization: `Bearer ${session.token}` },
-                },
-              ),
-            ),
-          );
-          expect(response.status).toBe(200);
-          expect(response.headers.get("content-type")).toBe("image/png");
-          expect(new Uint8Array(yield* Effect.promise(() => response.arrayBuffer()))).toEqual(
-            VALID_PNG,
-          );
-          expect(requests).toEqual([]);
-          expect(screenshots).toEqual([{ hostId: "pool", deviceId: "udid-1" }]);
-        }),
-    );
+  it.effect("translates missing authentication credentials to HTTP 401", () =>
+    Effect.gen(function* () {
+      const { handler, requests } = yield* makeProxyFixture();
+      const response = yield* Effect.promise(() =>
+        handler(new Request("http://t3.test/api/device-hub/api/devices")),
+      );
+      expect(response.status).toBe(401);
+      expect(requests).toEqual([]);
+    }),
+  );
+});
 
-    it.effect("translates missing authentication credentials to HTTP 401", () =>
-      Effect.gen(function* () {
-        const { handler, requests } = yield* makeProxyFixture();
-        const response = yield* Effect.promise(() =>
-          handler(new Request("http://t3.test/api/device-hub/api/devices")),
-        );
-        expect(response.status).toBe(401);
-        expect(requests).toEqual([]);
-      }),
-    );
-  },
-);
-
-it.live(
+it.effect(
   "translates internal session credential validation failures to HTTP 500 without leaking diagnostics",
   () =>
     Effect.gen(function* () {

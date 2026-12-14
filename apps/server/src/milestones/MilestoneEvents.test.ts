@@ -124,7 +124,7 @@ type JsonRpcResponse = {
   readonly error?: { readonly code: number; readonly data?: unknown };
 };
 
-const serveWith = Effect.fnUntraced(function* (settings: { readonly workflowsEnabled: boolean }) {
+const serve = Effect.gen(function* () {
   const sessions = yield* SessionStore.SessionStore;
   const clientSession = yield* sessions.issue({
     subject: "milestone-events-bot",
@@ -172,7 +172,7 @@ const serveWith = Effect.fnUntraced(function* (settings: { readonly workflowsEna
           }),
         ),
       ),
-      Layer.provide(ServerSettings.layerTest(settings)),
+      Layer.provide(ServerSettings.layerTest({ workflowsEnabled: true })),
       Layer.provide(
         Layer.succeed(
           McpHttpServer.McpClientAuthenticator,
@@ -217,7 +217,7 @@ const serveWith = Effect.fnUntraced(function* (settings: { readonly workflowsEna
   const http = yield* HttpClient.HttpClient;
   const post = (
     method: string,
-    params: Record<string, unknown> = {},
+    params: Record<string, unknown>,
     options: { readonly token?: string; readonly name?: string | null; readonly id?: number } = {},
   ) => {
     const name = options.name === undefined ? params.name : options.name;
@@ -317,7 +317,6 @@ const serveWith = Effect.fnUntraced(function* (settings: { readonly workflowsEna
     subscribe,
   };
 });
-const serve = serveWith({ workflowsEnabled: true });
 
 const layerSessionStore = SessionStore.layer.pipe(
   Layer.provide(SqlitePersistence.layerMemory),

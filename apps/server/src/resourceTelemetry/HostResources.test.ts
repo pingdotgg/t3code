@@ -27,7 +27,6 @@ interface DiskFixture {
 
 interface HostProbeOptions {
   readonly busy?: number;
-  readonly load?: number;
   readonly disk?: DiskFixture;
   readonly worktreesDisk?: DiskFixture | null;
   readonly disksByPath?: Readonly<Record<string, DiskFixture>>;
@@ -48,7 +47,6 @@ const DEFAULT_DISK: DiskFixture = {
 // An 8-CPU host; every cpus() call advances each CPU by 100 ms at `busy` utilization.
 function makeHostProbes(options: HostProbeOptions = {}) {
   const busy = options.busy ?? 0;
-  const load = options.load ?? 0;
   const disk = options.disk ?? DEFAULT_DISK;
   const worktreesDisk = options.worktreesDisk ?? null;
   const disksByPath = options.disksByPath ?? {};
@@ -92,7 +90,7 @@ function makeHostProbes(options: HostProbeOptions = {}) {
     },
     totalmem: () => 4 * 1024 ** 3,
     freemem: () => 2 * 1024 ** 3,
-    loadavg: () => [load, load, load],
+    loadavg: () => [0, 0, 0],
     availableParallelism: () => 8,
     cpus: () => {
       const elapsed = 100 * reads++;
@@ -852,7 +850,7 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
-  it.effect("reads I/O pressure from the container's own cgroup, not the host's", () =>
+  it.effect("falls back from a missing agents io.pressure to the root cgroup, not the host's", () =>
     Effect.gen(function* () {
       const pressure = yield* (yield* HostResources.HostResources).readPressure;
       expect(pressure.io).toBe("none");

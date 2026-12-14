@@ -145,11 +145,11 @@ it.effect("negotiates compact guest SSE snapshots and history pages on the wire"
       };
       assert.isUndefined(defaultRawEvent.item.ids);
       const defaultDecodedEvent = decodeGuestStreamEvent(defaultDataLine!.slice("data: ".length));
-      assert.strictEqual(defaultDecodedEvent.type, "thread");
-      if (defaultDecodedEvent.type === "thread" && defaultDecodedEvent.item.kind === "snapshot") {
-        assert.isUndefined(defaultDecodedEvent.item.turnItemsOmitLocalVisible);
-        assert.strictEqual(defaultDecodedEvent.item.projection.turnItems.length, 1);
+      if (defaultDecodedEvent.type !== "thread" || defaultDecodedEvent.item.kind !== "snapshot") {
+        return assert.fail("Expected a thread snapshot event.");
       }
+      assert.isUndefined(defaultDecodedEvent.item.turnItemsOmitLocalVisible);
+      assert.strictEqual(defaultDecodedEvent.item.projection.turnItems.length, 1);
 
       const streamResponse = yield* Effect.promise(() =>
         handler(
@@ -172,12 +172,12 @@ it.effect("negotiates compact guest SSE snapshots and history pages on the wire"
       };
       assert.isArray(rawEvent.item.ids);
       const decodedEvent = decodeGuestStreamEvent(rawEventJson);
-      assert.strictEqual(decodedEvent.type, "thread");
-      if (decodedEvent.type === "thread" && decodedEvent.item.kind === "snapshot") {
-        assert.strictEqual(decodedEvent.item.turnItemsOmitLocalVisible, true);
-        assert.strictEqual(decodedEvent.item.projection.turnItems.length, 0);
-        assert.strictEqual(decodedEvent.item.projection.visibleTurnItems[0]?.item.id, turnItem.id);
+      if (decodedEvent.type !== "thread" || decodedEvent.item.kind !== "snapshot") {
+        return assert.fail("Expected a thread snapshot event.");
       }
+      assert.strictEqual(decodedEvent.item.turnItemsOmitLocalVisible, true);
+      assert.strictEqual(decodedEvent.item.projection.turnItems.length, 0);
+      assert.strictEqual(decodedEvent.item.projection.visibleTurnItems[0]?.item.id, turnItem.id);
       assert.deepStrictEqual(seenStreamOptions, [
         { compactTurnItems: false, dedupeBodies: false, compactIds: false },
         { compactTurnItems: true, dedupeBodies: true, compactIds: true },

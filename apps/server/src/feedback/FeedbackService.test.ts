@@ -63,8 +63,8 @@ const at = (ms: number) => DateTime.makeUnsafe(ms);
 
 const makeRun = (
   ordinal: number,
-  started = true,
-  status: OrchestrationV2Run["status"] = started ? "completed" : "queued",
+  started: boolean,
+  status: OrchestrationV2Run["status"],
 ): OrchestrationV2Run => ({
   id: RunId.make(`run:${ordinal}`),
   threadId,

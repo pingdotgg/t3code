@@ -122,22 +122,15 @@ const gitHubMedia = sourceControlDefinitions.mediaUrl(
 )!.definition;
 
 /** Only GitHub's driver, as with TanStack Source's feature flag off (the default). */
-const gitHubMediaDriver = (respond: (url: string) => Response, upstreamMillis = () => 0) =>
+const gitHubMediaDriver = (respond: (url: string) => Response) =>
   Layer.succeed(
     BuiltInDrivers.SourceControlDrivers,
     BuiltInDrivers.fromInstances([
       fakeSourceControlDriverInstance(gitHubMedia.kind, {
         pullRequests: null,
         fetchMedia: (request) =>
-          TestClock.adjust(upstreamMillis()).pipe(
-            Effect.andThen(
-              Effect.sync(() =>
-                HttpClientResponse.fromWeb(
-                  HttpClientRequest.get(request.url),
-                  respond(request.url),
-                ),
-              ),
-            ),
+          Effect.sync(() =>
+            HttpClientResponse.fromWeb(HttpClientRequest.get(request.url), respond(request.url)),
           ),
       }),
     ]),
@@ -1619,10 +1612,8 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       }),
     );
     return Effect.gen(function* () {
-      const decodeAssetCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
-
       // Every client and server release spells the resource this way on the wire.
-      const { resource } = yield* decodeAssetCreateUrlInput({
+      const { resource } = yield* decodeCreateUrlInput({
         resource: { _tag: "github-media", cwd: "/repo", url },
       });
       const issued = yield* issueAssetUrl({ resource });

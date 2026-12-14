@@ -7,11 +7,11 @@ import { NetworkInterfaces, publicProxy } from "./publicProxy.ts";
 
 const OWN_PUBLIC_IPV4 = "198.51.100.7";
 
-const connectThrough = (proxyPort: number, target: Buffer, version = 5) =>
+const connectThrough = (proxyPort: number, target: Buffer) =>
   Effect.callback<{ readonly code: number; readonly socket: NodeNet.Socket }>((resume) => {
     const socket = NodeNet.connect(proxyPort, "127.0.0.1", () => {
       socket.write(Buffer.from([5, 1, 0]));
-      socket.write(Buffer.concat([Buffer.from([version, 1, 0]), target]));
+      socket.write(Buffer.concat([Buffer.from([5, 1, 0]), target]));
     });
     // The proxy may reset a refused connection.
     socket.on("error", () => {});
