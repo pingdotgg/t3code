@@ -692,6 +692,7 @@ export type ActiveThreadListEntry = Pick<
 export interface OlderSettledThreadsQuery {
   readonly before: OrchestrationV2OlderSettledCursor;
   readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+  readonly excludeAgentCreated?: boolean | undefined;
   readonly limit: number;
 }
 
@@ -12557,7 +12558,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
-    )(function* ({ before, projectIds, limit }) {
+    )(function* ({ before, projectIds, excludeAgentCreated, limit }) {
       // GROUP BY favors the project index. Use it for project lookups, but filter global reads
       // in the active index before checking delegatedFrom in the payload.
       const index =
@@ -12584,6 +12585,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND ${field("$.lineage.sideChat")} IS NOT 1
           AND ${field("$.settledOverride")} = 'settled'
           ${projectIds === undefined ? sql`` : sql`AND t.project_id IN ${sql.in(projectIds)}`}
+          ${
+            excludeAgentCreated === true
+              ? sql`AND json_extract(t.payload_json, '$.createdBy') IS NOT 'agent'`
+              : sql``
+          }
       `;
       const belowCursor =
         before.threadId === undefined

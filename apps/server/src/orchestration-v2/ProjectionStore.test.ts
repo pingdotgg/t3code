@@ -3227,6 +3227,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
       readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
       readonly archived?: boolean;
       readonly snoozedUntilDay?: number;
+      readonly createdBy?: "user" | "agent";
     }) =>
       store.apply({
         id: EventId.make(`event:older:${input.name}`),
@@ -3234,7 +3235,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
         threadId: id(input.name),
         occurredAt: now,
         payload: {
-          createdBy: "user",
+          createdBy: input.createdBy ?? "user",
           creationSource: "web",
           id: id(input.name),
           projectId: ProjectId.make(input.project ?? "project:a"),
@@ -3312,6 +3313,22 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+
+    yield* createThread({ name: "mine", settledDay: 2, project: "project:scratch" });
+    yield* createThread({
+      name: "bot",
+      settledDay: 3,
+      project: "project:scratch",
+      createdBy: "agent",
+    });
+    const scratch = [ProjectId.make("project:scratch")];
+    const page = (excludeAgentCreated: boolean, limit: number) =>
+      store.listOlderSettledThreads({ before, projectIds: scratch, excludeAgentCreated, limit });
+    assert.deepEqual((yield* page(false, 10)).threadIds, [id("bot"), id("mine")]);
+    assert.deepEqual((yield* page(true, 10)).threadIds, [id("mine")]);
+    assert.deepEqual((yield* page(true, 0)).counts, [
+      { projectId: ProjectId.make("project:scratch"), count: 1 },
+    ]);
   }).pipe(Effect.provide(layerTest)),
 );
 
