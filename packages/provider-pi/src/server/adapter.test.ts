@@ -2518,6 +2518,23 @@ describe("PiAdapterV2", () => {
   );
 
   piTest(
+    "does not report an unread steer as delivered when Pi exits",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      fake.setStreaming(true);
+      const messageId = yield* turn.steer("Queued behind a tool");
+      yield* harness.awaitEventOf("steer.updated", (event) => event.status === "pending");
+      yield* fake.closeStdout;
+      assert.equal((yield* turn.awaitTerminal()).status, "failed");
+      assert.deepInclude(
+        yield* harness.awaitEventOf("steer.updated", (event) => event.status !== "pending"),
+        { messageId, status: "cancelled" },
+      );
+    }),
+  );
+
+  piTest(
     "shows displayable extension custom messages in-turn and late notifications after settlement",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
