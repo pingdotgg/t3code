@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
-import { fileDisplayName } from "@t3tools/shared/path";
+import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -15,6 +15,7 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { primaryServerKeybindingsAtom } from "../../state/server";
+import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
@@ -70,6 +71,7 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   // Access picks its environment on the page itself.
   "/settings/access",
   "/settings/about",
+  "/settings/open-source-licenses",
 ]);
 
 interface SettingsScopeMenuProps {
@@ -193,7 +195,11 @@ function ScopeOptionLabel({
     <>
       <PickerRowContent
         icon={option.icon}
-        title={<span className="truncate">{option.label}</span>}
+        title={
+          <span className="truncate" dir={textDirection(option.label)}>
+            {option.label}
+          </span>
+        }
         description={
           option.secondary ? (
             <span className="truncate text-xs text-muted-foreground">{option.secondary}</span>
@@ -255,10 +261,14 @@ function ScopeMenu({
     <Trigger
       aria-label={`${ariaLabel}: ${label}`}
       render={<Button variant="outline" size="sm" />}
-      className="min-w-0 max-w-[min(100%,18rem)]"
+      // A percentage max-width is ignored when sizing the wrapping group, so the group would
+      // reserve the full label width. A fixed cap plus shrink keeps narrow rows inside the page.
+      className="min-w-0 max-w-72 shrink"
     >
       {icon}
-      <span className="min-w-0 truncate">{label}</span>
+      <span className="min-w-0 truncate" dir={textDirection(label)}>
+        {label}
+      </span>
       <ChevronDownIcon
         aria-hidden
         strokeWidth={1.75}
@@ -291,17 +301,16 @@ function ScopeMenu({
           return allOption ? breakOptionIndex + 1 : breakOptionIndex;
         })()
       : -1;
-    const needle = hasPopupContent ? query.trim().normalize("NFD").toLowerCase() : "";
+    const needle = hasPopupContent ? foldSearchText(query.trim()) : "";
     const filteredValues =
       !hasPopupContent || needle.length === 0
         ? choiceValues
         : choiceValues.filter((choiceValue) => {
             const option = optionByValue.get(choiceValue);
             if (!option) return false;
-            return `${option.label} ${option.secondary ?? ""} ${option.value}`
-              .normalize("NFD")
-              .toLowerCase()
-              .includes(needle);
+            return foldSearchText(
+              `${option.label} ${option.secondary ?? ""} ${option.value}`,
+            ).includes(needle);
           });
     const selectedValue = choiceValues.includes(value) ? value : null;
     const initialSelectedIndex =

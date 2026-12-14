@@ -25,7 +25,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const driver = ProviderDriverKind.make("claudeAgent");
 const instanceId = ProviderInstanceId.make("claudeAgent");
@@ -142,7 +142,6 @@ const runDelegation = (input: {
       ProviderAdapterRegistry.layerSingle(adapter),
       {
         runEffectWorker: false,
-        runContinuationWorker: true,
         wrapProjectionStore: (store) => ({
           ...store,
           getThreadRecords: (threadId, fields, filter) =>
@@ -427,7 +426,7 @@ it.effect("stopping a delegated child with a queued message does not report the 
     const layerTest = ProviderReplayHarness.layerWithRegistry(
       { name: "delegated-stop-race" },
       ProviderAdapterRegistry.layerSingle(adapter),
-      { runEffectWorker: false, runContinuationWorker: true },
+      { runEffectWorker: false },
     );
 
     return yield* Effect.gen(function* () {
