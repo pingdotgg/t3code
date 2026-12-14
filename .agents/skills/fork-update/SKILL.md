@@ -50,17 +50,15 @@ If the SDK is also newer, bump it as one more commit on top.
 
 ## 4. Verify
 
-Install in the worktree, then follow [VERIFY.md](VERIFY.md) from it. It lists each check, what it
-costs, how to read its result and when it may be skipped. After a rebuild every check is owed.
-Act only on what the checks report, and record each pass in its row.
-
-A cloud session cannot run `live`, `skill`, `request` or `app`; report them as OWED and leave
-them for the owner's machine.
+Install dependencies in the worktree and follow the [Copilot test plan](VERIFY.md).
+Use section 2 for an SDK bump
+or provider-only update and section 3 for a new stable release. Report any selected check
+that needs the owner's machine or sign-in.
 
 ## 5. Hand over
 
 The rebuild replaces the working branch, so it needs a force-push. **Ask the owner first**, and
-show them one line per check. Once they agree:
+summarize the results. Once they agree:
 
 ```sh
 git push --force-with-lease origin rebuild/<tag>:feat/github-copilot-provider-stable

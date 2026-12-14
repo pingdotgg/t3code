@@ -16,8 +16,10 @@ fork-only: never include it in a pull request to another repository.
 
 Refresh these with `node scripts/fork-check.ts status`.
 
-The rebuild of 2026-12-14 replaced branch head `c79ba6c5e3`. Only the free checks ran on it, by the
-owner's choice: `live`, `skill`, `request` and `app` are owed on the owner's machine.
+The rebuild of 2026-12-14 replaced branch head `c79ba6c5e3`. The SDK runtime check passed at
+`241ff12953`. The standard live checks and the Auto, steering and Autopilot checks passed
+on CLI 1.0.125 by `fdfabfb18d`. Long context needs a sign-in that offers it. The Windows
+release build and the first-message skill check still need testing on the owner's machine.
 
 Stable is the only working branch. The owner had the nightly branch (`5b1a02d133`),
 `copilot/cli-compat-update` (`ef104c4510`) and a leftover cloud branch (`48c60e039b`) deleted on
@@ -215,12 +217,12 @@ Windows machine, outside the repository. The two reviews of pull request 2 are n
   while it runs, or its imports do not resolve.
   On a machine with a stored Copilot sign-in a scratch `COPILOT_HOME` does not sign you out:
   the runtime found the sign-in and answered, so a send there spends real requests.
-- `vp run check:changed` on its own compares against `main` and runs out of time. Use
-  `fork-check.ts verify`, which compares against the release tag.
+- `vp run check:changed` defaults to `main`, which can time out on this fork. Pass the
+  previous branch tip for an incremental push. Release verification uses the release tag.
 
 ## Windows check for the next build
 
-The `app` check in [VERIFY.md](.agents/skills/fork-update/VERIFY.md) lists what to look at.
+The release section of [VERIFY.md](.agents/skills/fork-update/VERIFY.md) lists what to look at.
 Before building, back up
 `~/.t3/userdata` by copying it, and set `$env:T3CODE_DESKTOP_VERSION` to the release version, or
 the build reports the previous one. Installing replaces the official app. With Binary path empty

@@ -109,10 +109,8 @@ conflict and prints the next command.
 
 ## Verifying an update
 
-Verify after every rebuild, sensslen pickup or SDK bump, and before pushing a change to the
-provider. The checklist is [VERIFY.md](.agents/skills/fork-update/VERIFY.md): one row per check
-with what it proves, what it costs, when it may be skipped and where it last passed. Read it when
-you verify, and record each pass there.
+Follow the [Copilot test plan](.agents/skills/fork-update/VERIFY.md). Check the behavior
+that changed. Reserve full fork verification for a new stable release or Windows release build.
 
 ## Our fixes and sensslen
 
