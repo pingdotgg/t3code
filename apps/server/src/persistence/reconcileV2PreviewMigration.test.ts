@@ -110,6 +110,7 @@ describe("V2 preview upgrade", () => {
         [128, "DropUnusedNodeAndTurnItemIndexes"],
         [129, "EffectClaimIndex"],
         [130, "ActiveShellIndexDelegatedFrom"],
+        [131, "TurnItemFoldPlanningIndexes"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -263,6 +264,7 @@ describe("V2 preview upgrade", () => {
         [128, "DropUnusedNodeAndTurnItemIndexes"],
         [129, "EffectClaimIndex"],
         [130, "ActiveShellIndexDelegatedFrom"],
+        [131, "TurnItemFoldPlanningIndexes"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

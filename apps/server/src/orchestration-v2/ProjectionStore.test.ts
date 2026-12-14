@@ -6401,9 +6401,49 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             .prepare(`EXPLAIN QUERY PLAN ${query}`)
             .all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>))
             .map((row) => String(row.detail));
-          assert.isTrue(
-            plan.some((detail) => detail.includes("turn_items_thread_ordinal_idx")),
-            plan.join("\n"),
+          // Both readers of the runs past an ordinal range over the window index alone. Through
+          // the 055 index each row scanned, folded work included, costs a table read.
+          const tailQuery = turnFoldStatements.find(([text]) => text.includes("tail_runs AS"));
+          assert.isDefined(tailQuery);
+          const tailPlan = copy
+            .prepare(`EXPLAIN QUERY PLAN ${tailQuery![0]}`)
+            .all(...(tailQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
+            .map((row) => String(row.detail));
+          const windowScan =
+            "USING COVERING INDEX orchestration_v2_projection_turn_items_window_ordinal_idx (thread_id=? AND ordinal>";
+          // The tail has two such scans: its nonfolding rows, and the runs past them.
+          for (const [scans, expected] of [
+            [plan, 1],
+            [tailPlan, 2],
+          ] as const) {
+            assert.lengthOf(
+              scans.filter((detail) => detail.includes(windowScan)),
+              expected,
+              scans.join("\n"),
+            );
+            assert.isFalse(
+              scans.some((detail) =>
+                detail.includes("turn_items_thread_ordinal_idx (thread_id=? AND ordinal>"),
+              ),
+              scans.join("\n"),
+            );
+          }
+          // The fold plan finds work rows through its index and reads no node row. The index
+          // from the cheaper migration 131 lacks the tool name and workspace preparation
+          // expressions, so those two still read the payload until a follow-up restores them.
+          const foldPlanQuery = turnFoldStatements.find(([text]) =>
+            text.includes("FROM json_each(?) AS wanted"),
+          );
+          assert.isDefined(foldPlanQuery);
+          const foldPlan = copy
+            .prepare(`EXPLAIN QUERY PLAN ${foldPlanQuery![0]}`)
+            .all(...(foldPlanQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
+            .map((row) => String(row.detail))
+            .join("\n");
+          assert.include(foldPlan, "orchestration_v2_projection_turn_items_fold_run_idx");
+          assert.include(
+            foldPlan,
+            "USING COVERING INDEX orchestration_v2_projection_nodes_root_idx",
           );
           const boundedRunsQuery = turnFoldStatements.find(([text]) =>
             text.includes("SELECT payload_json FROM orchestration_v2_projection_runs"),
