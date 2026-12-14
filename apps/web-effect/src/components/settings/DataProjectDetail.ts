@@ -90,6 +90,7 @@ export function ProjectDetail(
         })
           .attr("type", "text")
           .attr("aria-label", m(msg("Project name")))
+          .attr("dir", "auto")
           .on("change", ({ value }) => ProjectsSettingsMessage.CommittedName({ value })),
       }),
       Settings.Row(h, {
