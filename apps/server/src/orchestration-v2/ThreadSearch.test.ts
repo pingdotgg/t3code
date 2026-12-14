@@ -222,6 +222,54 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     }),
   );
 
+  it.effect("reads only the scoped projects' threads through the project index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_project_updated_idx"),
+        ),
+        plan.map((row) => row.detail).join("\n"),
+      );
+    }),
+  );
+
+  it.effect("reads unscoped eligible threads through the active shell index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
+        ),
+        plan.map((row) => row.detail).join("\n"),
+      );
+
+      // Older settled title search must reject rows on indexed settled and lineage columns
+      // before SQLite reads the table row and parses payload_json.
+      const olderSettled = yield* sql<{
+        readonly opcode: string;
+        readonly p1: number;
+        readonly p3: number;
+      }>`EXPLAIN ${ThreadSearch.olderSettledTitleCandidatesQuery(sql, { before: "2026-06-01T00:00:00.000Z", projectIds: null })}`;
+      const seekIndex = olderSettled.findIndex((row) => row.opcode === "DeferredSeek");
+      assert.isAtLeast(seekIndex, 0);
+      const seek = olderSettled[seekIndex]!;
+      const tableReadIndex = olderSettled.findIndex(
+        (row, index) => index > seekIndex && row.opcode === "Column" && row.p1 === seek.p3,
+      );
+      const indexReadsBeforeTable = olderSettled
+        .slice(seekIndex + 1, tableReadIndex)
+        .filter((row) => row.opcode === "Column" && row.p1 === seek.p1);
+      assert.isAtLeast(indexReadsBeforeTable.length, 4);
+    }),
+  );
+
   it.effect("returns one finished user or assistant match per active thread", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -692,10 +740,23 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
             [trust, true],
           ],
         );
+        const cyrillic = ThreadId.make("thread:cyrillic");
+        yield* Effect.forEach(
+          [
+            thread(cyrillic, project),
+            message(cyrillic, "cyrillic", "user", "Обновить ПОИСК ΟΔΥΣΣΕΑΣ"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
         // Without the index (an SQLite build without FTS5 trigrams) search scans instead.
         yield* sql`DROP TABLE orchestration_v2_message_search`;
         assert.deepEqual(yield* threadIds("検索"), [threadId]);
         assert.deepEqual(yield* threadIds("fts"), [threadId]);
+        // lower() folds only ASCII, so a scan still matches other scripts in any case.
+        for (const query of ["обновить поиск", "οδυσσεας"]) {
+          assert.deepEqual(yield* threadIds(query), [cyrillic], query);
+        }
       }),
   );
 });
