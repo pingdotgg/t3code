@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import {
   type LimitPace,
+  type LimitPoolMember,
   type LimitPoolWindow,
   paceOf,
   paceRemainingPercent,
@@ -36,6 +37,7 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
+import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -229,16 +231,21 @@ export function ThreadDetailsUsage({
               </CollapsibleTrigger>
               <CollapsiblePanel>
                 <div className="mx-1 flex flex-wrap gap-x-3 gap-y-1 pt-0.5">
-                  {limits.map(({ key, reading }) => (
-                    <LimitRow
-                      key={key}
-                      anchor={limitsRef}
-                      reading={reading}
-                      now={now}
-                      accountLabel={accountLabel}
-                      showUsed={showUsed}
-                    />
-                  ))}
+                  {limits.flatMap(({ key, reading }) => {
+                    const { pool } = reading;
+                    const props = { anchor: limitsRef, now, showUsed, accountLabel };
+                    if (pool?.kind !== "weekly" || pool.columns.length === 1) {
+                      return <LimitRow key={key} {...props} reading={reading} />;
+                    }
+                    return pool.members.map((member) => (
+                      <LimitRow
+                        key={JSON.stringify([key, member.account.key])}
+                        {...props}
+                        member={member}
+                        reading={limitReading(member.window, now, showUsed)}
+                      />
+                    ));
+                  })}
                 </div>
               </CollapsiblePanel>
             </Collapsible>
@@ -401,12 +408,14 @@ function limitValueColor(tone: UsageTone) {
 function LimitRow({
   anchor,
   reading,
+  member,
   now,
   accountLabel,
   showUsed,
 }: {
   readonly anchor: RefObject<HTMLDivElement | null>;
   readonly reading: ReturnType<typeof limitReading>;
+  readonly member?: LimitPoolMember;
   readonly now: number;
   readonly accountLabel: string | undefined;
   readonly showUsed: boolean;
@@ -416,7 +425,10 @@ function LimitRow({
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const { window, pool, left, displayed, pace, timeLeft, next, ahead, tone } = reading;
   const accounts = pool?.members.length ?? 1;
-  const from = pool && poolSources(pool);
+  const from = member ? poolSources({ members: [member] }) : pool && poolSources(pool);
+  const name = member?.account.displayName ?? member?.account.email;
+  const chip = name?.includes("@") ? name : null;
+  const identity = chip ? gt`Account ${{ initials: accountInitials(chip) }}` : name;
   const sourceLabels = from
     ? [...from.hubs, ...(from.signedIn ? [gt`Signed-in accounts`] : [])]
     : [];
@@ -431,7 +443,7 @@ function LimitRow({
         }
       : null;
   const details = [
-    accountLabel || null,
+    identity || accountLabel || null,
     pace && timeLeft !== null
       ? `${m(PACE_LABEL[pace])} · ${gt`${{ timeLeft }}% of the window left`}`
       : null,
@@ -451,7 +463,7 @@ function LimitRow({
       : gt`${{ label: window.label }}: ${{ left }}% left`;
   const ariaValue = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`;
   const descriptionId = useId();
-  const wide = window.label.length > 9 || window.label.includes("·");
+  const wide = member !== undefined || window.label.length > 9 || window.label.includes("·");
   return (
     <Tooltip>
       <TooltipTrigger
@@ -492,7 +504,14 @@ function LimitRow({
             />
           ) : null}
         </span>
-        <span className="min-w-0 wrap-anywhere">{window.label}</span>
+        <span className="flex min-w-0 items-center gap-1.5 wrap-anywhere">
+          {window.label}
+          {chip ? (
+            <AccountChip email={chip} />
+          ) : name ? (
+            <span className="truncate text-muted-foreground">{name}</span>
+          ) : null}
+        </span>
         <span
           className={cn(
             "inline-flex shrink-0 items-center gap-0.5 font-medium tabular-nums",
