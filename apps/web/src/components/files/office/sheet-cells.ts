@@ -187,6 +187,43 @@ export function skipHidden(
   return { anchor: selection.anchor, focus };
 }
 
+/** Selects the first visible cell of a cell's merge, or the nearest visible cell if it is hidden. */
+export function selectCell(
+  cell: CellAddr,
+  merges: readonly CellRange[],
+  hidden: { readonly rows: readonly Span[]; readonly columns: readonly Span[] },
+): Selection {
+  const merge = merges.find((candidate) => contains(candidate, cell)) ?? {
+    top: cell.row,
+    bottom: cell.row,
+    left: cell.col,
+    right: cell.col,
+  };
+  const firstVisible = (range: CellRange) => ({
+    row: visible(range.top, hidden.rows, lastCell.row),
+    col: visible(range.left, hidden.columns, lastCell.col),
+  });
+  const landed = firstVisible(merge);
+  const target = merges.find((candidate) => contains(candidate, landed));
+  return selectionAt(target ? firstVisible(target) : landed);
+}
+
+function visible(start: number, spans: readonly Span[], last: number) {
+  let index = start;
+  while (index <= last) {
+    const span = spans.find((candidate) => index >= candidate.start && index <= candidate.end);
+    if (!span) return index;
+    index = span.end + 1;
+  }
+  index = start - 1;
+  while (index >= 0) {
+    const span = spans.find((candidate) => index >= candidate.start && index <= candidate.end);
+    if (!span) return index;
+    index = span.start - 1;
+  }
+  return start;
+}
+
 /** Runs an engine call that throws on input it cannot take, such as a viewport with too many cells to draw. */
 export function attempt<T>(run: () => T): T | undefined {
   try {
