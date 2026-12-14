@@ -17,6 +17,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -69,16 +70,16 @@ const hasState = Schema.is(
   Schema.Struct({ state: PullRequestState, isDraft: Schema.optional(Schema.Boolean) }),
 );
 const isInvalidation = Schema.is(PullRequestInvalidateInput);
-const READ_DEADLINE = "30 seconds";
-const unresponsive = (environmentId: EnvironmentId) =>
-  new EnvironmentRpcUnavailableError({
-    environmentId,
-    ...translatableMessage(msg("The environment did not respond to the PR request.")),
-  });
 const readTimeout = (environmentId: EnvironmentId) =>
   Effect.timeoutOrElse({
-    duration: READ_DEADLINE,
-    orElse: () => Effect.fail(unresponsive(environmentId)),
+    duration: "30 seconds",
+    orElse: () =>
+      Effect.fail(
+        new EnvironmentRpcUnavailableError({
+          environmentId,
+          ...translatableMessage(msg("The environment did not respond to the PR request.")),
+        }),
+      ),
   });
 interface RoutedRead {
   origin: EnvironmentId;
@@ -548,39 +549,24 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
     }
     if (!allowed) return yield* observeOrigin(request(tag, input));
     const strictInput = { ...input, allowStale: false };
-    // The deadline frees a read to try another environment. A host whose account the origin cannot
-    // name has no other environment to try, so its read is left to answer however long it takes.
-    const source = yield* Effect.cached(
-      observeOrigin(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const reading = yield* Effect.forkScoped(request(tag, strictInput));
-            const answered = yield* Fiber.join(reading).pipe(Effect.timeoutOption(READ_DEADLINE));
-            if (Option.isSome(answered)) return answered.value;
-            const unroutable = yield* request(WS_METHODS.pullRequestsRouting, input).pipe(
-              Effect.as(false),
-              Effect.timeout("2 seconds"),
-              Effect.catch((error) =>
-                Effect.succeed(
-                  error._tag === "PullRequestUnavailableError" &&
-                    error.reason === "provider-unsupported",
-                ),
-              ),
-            );
-            return yield* unroutable
-              ? Fiber.join(reading)
-              : Effect.fail(unresponsive(origin.target.environmentId));
-          }),
-        ),
-      ),
+    // The deadline ends a wait, never the read: when no other environment turns out to be able to
+    // answer, the origin's read is joined again and answers however long it takes.
+    const scope = yield* Scope.make();
+    const reading = yield* Effect.cached(
+      Effect.forkIn(observeOrigin(request(tag, strictInput)), scope),
     );
+    const source = Effect.flatMap(reading, Fiber.join);
     const sourceEntry = entries.get(origin.target.environmentId);
     const routed = routedRequest(tag, strictInput, source);
     return yield* (
       sourceEntry !== undefined && isLocal(sourceEntry)
-        ? source.pipe(Effect.catch(() => routed))
+        ? source.pipe(
+            readTimeout(origin.target.environmentId),
+            Effect.catch(() => routed),
+          )
         : routed
     ).pipe(
+      Effect.ensuring(Scope.close(scope, Exit.void)),
       Effect.catch((error) =>
         input.allowStale !== false &&
         (tag === WS_METHODS.pullRequestsSummary || tag === WS_METHODS.pullRequestsDetail)

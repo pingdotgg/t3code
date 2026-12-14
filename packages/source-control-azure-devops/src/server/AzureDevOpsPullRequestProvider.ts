@@ -203,7 +203,7 @@ export const make = Effect.gen(function* () {
 
   const EMPTY_DIFF_SLICE: ProviderDiffSlice = { patch: "", truncated: false, nextCursor: null };
 
-  // PR locations are immutable; every pull request read records one so later reads can skip it.
+  // PR locations are immutable; every read and listing records them so later reads can skip it.
   const locations = new Map<string, AzureDevOpsRepositoryLocation>();
   // A pushed iteration never changes, so neither do its commits nor its change list.
   const knownIterations = new Map<string, ReadonlyArray<AzureDevOpsIteration>>();
@@ -424,6 +424,14 @@ export const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError(fail("listChangeRequests")),
+          Effect.map((batch) => {
+            for (const { number, location } of batch.items) {
+              if (location !== null) {
+                remember(locations, LOCATION_CACHE_CAPACITY, `${input.cwd} ${number}`, location);
+              }
+            }
+            return batch;
+          }),
           Effect.map((batch) => ({
             items: batch.items.map(toChangeRequest),
             truncated: batch.truncated,
@@ -474,41 +482,57 @@ export const make = Effect.gen(function* () {
 
     getChangeRequest: Effect.fn("AzureDevOpsPullRequestProvider.getChangeRequest")(
       function* (input) {
-        const pullRequest = yield* readPullRequest(input);
-        const location = pullRequest.location;
-        // Each is its own az process, and only the change list waits on another's answer.
-        const [{ headSha, changedFiles }, checks, labels] = yield* Effect.all(
-          [
-            location === null
-              ? Effect.succeed({ headSha: undefined, changedFiles: 0 })
-              : cli.listIterations({ cwd: input.cwd, location, number: input.number }).pipe(
-                  Effect.orElseSucceed((): ReadonlyArray<AzureDevOpsIteration> => []),
-                  Effect.flatMap((iterations) =>
-                    listLatestChanges({
-                      cwd: input.cwd,
-                      location,
-                      number: input.number,
-                      iterations,
-                    }).pipe(
-                      Effect.map((listed) => listed.changes.length),
-                      Effect.orElseSucceed(() => 0),
-                      Effect.map((changedFiles) => ({
-                        // The trial merge's lastMergeSourceCommit can lag behind a new source push.
-                        headSha: iterations.at(-1)?.headCommit,
-                        changedFiles,
-                      })),
+        const checked = (pullRequest: AzureDevOpsPullRequest) =>
+          readChecks(input, pullRequest).pipe(
+            Effect.orElseSucceed((): ReadonlyArray<PullRequestCheck> => []),
+            Effect.map((checks) => ({ pullRequest, checks })),
+          );
+        const located = (location: AzureDevOpsRepositoryLocation | null) =>
+          location === null
+            ? Effect.succeed({ headSha: undefined, changedFiles: 0, labels: null })
+            : Effect.all(
+                [
+                  cli.listIterations({ cwd: input.cwd, location, number: input.number }).pipe(
+                    Effect.orElseSucceed((): ReadonlyArray<AzureDevOpsIteration> => []),
+                    Effect.flatMap((iterations) =>
+                      listLatestChanges({
+                        cwd: input.cwd,
+                        location,
+                        number: input.number,
+                        iterations,
+                      }).pipe(
+                        Effect.map((listed) => listed.changes.length),
+                        Effect.orElseSucceed(() => 0),
+                        Effect.map((changedFiles) => ({
+                          // The trial merge's lastMergeSourceCommit can lag behind a new source push.
+                          headSha: iterations.at(-1)?.headCommit,
+                          changedFiles,
+                        })),
+                      ),
                     ),
                   ),
+                  cli
+                    .listLabels({ cwd: input.cwd, location, number: input.number })
+                    .pipe(Effect.orElseSucceed(() => null)),
+                ],
+                { concurrency: "unbounded" },
+              ).pipe(Effect.map(([changes, labels]) => ({ ...changes, labels })));
+        // Each read is its own az process. One opened from a list already has its location, so
+        // only the policies wait on the pull request and only the change list on the iterations.
+        const held = recall(locations, `${input.cwd} ${input.number}`);
+        const [{ pullRequest, checks }, { headSha, changedFiles, labels: listedLabels }] =
+          yield* held === undefined
+            ? readPullRequest(input).pipe(
+                Effect.flatMap((pullRequest) =>
+                  Effect.all([checked(pullRequest), located(pullRequest.location)], {
+                    concurrency: "unbounded",
+                  }),
                 ),
-            readChecks(input, pullRequest).pipe(Effect.orElseSucceed(() => [])),
-            location === null
-              ? Effect.succeed(pullRequest.labels)
-              : cli
-                  .listLabels({ cwd: input.cwd, location, number: input.number })
-                  .pipe(Effect.orElseSucceed(() => pullRequest.labels)),
-          ],
-          { concurrency: "unbounded" },
-        );
+              )
+            : Effect.all([readPullRequest(input).pipe(Effect.flatMap(checked)), located(held)], {
+                concurrency: "unbounded",
+              });
+        const labels = listedLabels ?? pullRequest.labels;
         const detail: ProviderChangeRequestDetail = {
           ...toChangeRequest(pullRequest),
           labels,

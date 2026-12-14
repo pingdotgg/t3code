@@ -148,33 +148,27 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
     Effect.gen(function* () {
       const previousHead = "a".repeat(40);
       const latestHead = "c".repeat(40);
-      mockedExecute
-        .mockReturnValueOnce(
-          Effect.succeed(
-            output(json({ ...pullRequestRow, lastMergeSourceCommit: { commitId: previousHead } })),
-          ),
-        )
-        .mockReturnValueOnce(
-          Effect.succeed(
-            output(
-              json({
-                value: [
-                  {
-                    id: 2,
-                    sourceRefCommit: { commitId: latestHead },
-                    commonRefCommit: { commitId: "b".repeat(40) },
-                  },
-                  ...oneIteration.value,
-                ],
-              }),
-            ),
-          ),
-        )
-        .mockReturnValueOnce(Effect.succeed(output(json({ changeEntries: [] }))))
-        .mockReturnValueOnce(Effect.succeed(output("[]")))
-        .mockReturnValueOnce(
-          Effect.succeed(output(json({ count: 1, value: [{ id: "4f1c", name: "release-1.0" }] }))),
-        );
+      // The reads overlap, so each command is answered by what it asks for.
+      const answers = {
+        pullRequestIterations: json({
+          value: [
+            {
+              id: 2,
+              sourceRefCommit: { commitId: latestHead },
+              commonRefCommit: { commitId: "b".repeat(40) },
+            },
+            ...oneIteration.value,
+          ],
+        }),
+        pullRequestIterationChanges: json({ changeEntries: [] }),
+        policy: "[]",
+        pullRequestLabels: json({ count: 1, value: [{ id: "4f1c", name: "release-1.0" }] }),
+        show: json({ ...pullRequestRow, lastMergeSourceCommit: { commitId: previousHead } }),
+      };
+      mockedExecute.mockImplementation(({ args }) => {
+        const asked = Object.entries(answers).find(([name]) => args.includes(name));
+        return asked === undefined ? Effect.die(args) : Effect.succeed(output(asked[1]));
+      });
       const provider = yield* AzureDevOpsPullRequestProvider.make;
       const detail = yield* provider.getChangeRequest({
         cwd: "/w",
@@ -184,8 +178,11 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
       });
 
       expect(detail.headSha).toBe(latestHead);
-      expect(argsOfCall(2)).toContain("iterationId=2");
-      expect(argsOfCall(4)).toContain("pullRequestLabels");
+      expect(
+        mockedExecute.mock.calls.find(([{ args }]) => args.includes("pullRequestIterationChanges")),
+      ).toSatisfy(([{ args }]: [{ args: ReadonlyArray<string> }]) =>
+        args.includes("iterationId=2"),
+      );
       expect(detail.labels).toEqual([{ name: "release-1.0", color: null }]);
       expect(mockedExecute).toHaveBeenCalledTimes(5);
     }),

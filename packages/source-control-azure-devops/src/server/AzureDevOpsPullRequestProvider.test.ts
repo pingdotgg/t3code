@@ -180,6 +180,8 @@ describe("overlapping reads of one pull request", () => {
     const provider = yield* make.pipe(
       Effect.provide(
         Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+          listPullRequests: () =>
+            Effect.succeed({ items: [PULL_REQUEST], truncated: false, cursorAdvance: 1 }),
           getPullRequest: () => read("show", PULL_REQUEST, shown),
           listIterations: () => read("iterations", [ITERATION]),
           listIterationChanges: () =>
@@ -212,6 +214,29 @@ describe("overlapping reads of one pull request", () => {
       expect((yield* Fiber.join(detail)).changedFiles).toBe(1);
       expect((yield* Fiber.join(checks)).checks).toEqual([]);
       expect(started.filter((name) => name === "policies")).toHaveLength(1);
+    }),
+  );
+
+  it.effect("waits on no other read for one opened from a list, which named its repository", () =>
+    Effect.gen(function* () {
+      const { provider, started, shown, release } = yield* gated;
+      yield* provider.listChangeRequests({
+        ...input,
+        state: "open",
+        involvement: "all",
+        viewer: "maria",
+        limit: 10,
+      });
+      const detail = yield* Effect.forkChild(provider.getChangeRequest(input), {
+        startImmediately: true,
+      });
+      yield* Effect.yieldNow;
+
+      expect(started.toSorted()).toEqual(["iterations", "labels", "show"]);
+      yield* Deferred.succeed(shown, undefined);
+      yield* Deferred.succeed(release, undefined);
+      expect((yield* Fiber.join(detail)).changedFiles).toBe(1);
+      expect(started.toSorted()).toEqual(["changes", "iterations", "labels", "policies", "show"]);
     }),
   );
 

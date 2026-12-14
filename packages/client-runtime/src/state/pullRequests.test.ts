@@ -431,14 +431,20 @@ const makeTestRuntime = Effect.fn("makeTestRuntime")(function* (
 });
 
 it.effect.each([
-  { host: "no other environment can serve", routable: false },
-  { host: "another environment could serve", routable: true },
+  { name: "is kept when the origin cannot name the host's account", routable: false, local: false },
+  {
+    name: "is kept on a local origin once nothing else can serve it",
+    routable: false,
+    local: true,
+  },
+  { name: "is given up for a host another environment could serve", routable: true, local: false },
 ] as const)(
-  "with two environments, a detail read past the deadline on a host $host",
-  ({ routable }) =>
+  "with two environments, an origin detail read that outlasts the deadline $name",
+  ({ routable, local }) =>
     Effect.gen(function* () {
       const detail = { projectId: ProjectId.make("project-1"), number: 7 };
       const origin = {
+        // A busy origin answers the routing question too late to be heard.
         [WS_METHODS.pullRequestsRouting]: () =>
           routable
             ? Effect.succeed({
@@ -447,7 +453,9 @@ it.effect.each([
                 viewer: "maria",
                 accountId: "123",
               })
-            : Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" })),
+            : Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" })).pipe(
+                Effect.delay("3 seconds"),
+              ),
         [WS_METHODS.pullRequestsDetail]: () =>
           Effect.succeed(detail).pipe(Effect.delay("31 seconds")),
       } as unknown as WsRpcProtocolClient;
@@ -455,7 +463,7 @@ it.effect.each([
         [WS_METHODS.pullRequestsRoutingIdentity]: () =>
           Effect.succeed({ host: "github.com", provider: "github", viewer: "li", accountId: "9" }),
       } as unknown as WsRpcProtocolClient;
-      const { environmentRegistry, supervisor } = yield* makeTestRuntime(origin, other);
+      const { environmentRegistry, supervisor } = yield* makeTestRuntime(origin, other, local);
       const reading = yield* createPullRequestRouter()(WS_METHODS.pullRequestsDetail, {
         projectId: detail.projectId,
         repository: "acme/web",
@@ -469,7 +477,7 @@ it.effect.each([
         Effect.exit,
         Effect.forkChild,
       );
-      yield* TestClock.adjust("31 seconds");
+      yield* TestClock.adjust("40 seconds");
       const answer = yield* Fiber.join(reading);
 
       if (routable) expect(Exit.isFailure(answer)).toBe(true);
