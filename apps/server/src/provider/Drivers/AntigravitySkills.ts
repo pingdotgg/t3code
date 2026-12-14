@@ -36,6 +36,9 @@ export function antigravityUserSkillDirectories(
   ];
 }
 
+/** Scope of the skills agy bundles. agy activates only some of them, and lists those as commands. */
+export const ANTIGRAVITY_BUILTIN_SKILL_SCOPE = "system";
+
 const MAX_SKILL_BYTES = 1_000_000;
 const MAX_SCAN_BYTES = 8_000_000;
 const MAX_SCAN_ENTRIES = 10_000;
@@ -537,7 +540,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   // wins, and optional: one it cannot read, or a budget already spent, keeps the skills found so far.
   yield* scanDirectory(
     path.join(input.profileDirectory, "antigravity-acp", "builtin", "skills"),
-    "system",
+    ANTIGRAVITY_BUILTIN_SKILL_SCOPE,
     "directory",
   ).pipe(Effect.catchTags({ AntigravitySkillsProbeError: () => Effect.void }));
   return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
