@@ -5,6 +5,7 @@ import {
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalCloseInput,
+  type TerminalMetadataStreamEvent,
   type TerminalOpenInput,
   type TerminalResizeInput,
   type TerminalSummary,
@@ -159,10 +160,39 @@ export function createTerminalEnvironmentAtoms<R, E>(
       ? Stream.concat(Stream.fromEffect(Effect.sync(() => latest)), updates)
       : updates;
   };
+  // A detached view never sees its shell end, so its cached cursor would resume a session the
+  // server already closed; the server then answers "closed" to the attach of a reused terminal id.
+  const forgetEndedTerminals = (
+    environmentId: EnvironmentId,
+    event: TerminalMetadataStreamEvent,
+  ) => {
+    const keyOf = (terminal: { readonly threadId: string; readonly terminalId: string }) =>
+      terminalSessionKey({ environmentId, input: terminal });
+    if (event.type === "remove") {
+      cachedBuffers.delete(keyOf(event));
+      return;
+    }
+    if (event.type === "upsert") {
+      if (event.terminal.status === "exited" || event.terminal.status === "error") {
+        cachedBuffers.delete(keyOf(event.terminal));
+      }
+      return;
+    }
+    const live = new Set(
+      event.terminals
+        .filter((terminal) => terminal.status === "starting" || terminal.status === "running")
+        .map(keyOf),
+    );
+    const environmentPrefix = JSON.stringify([environmentId]).slice(0, -1) + ",";
+    for (const key of cachedBuffers.keys()) {
+      if (key.startsWith(environmentPrefix) && !live.has(key)) cachedBuffers.delete(key);
+    }
+  };
   const metadataFeed = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:terminal:metadata",
-    subscribe: (_input: null) =>
+    subscribe: (_input: null, environmentId: EnvironmentId) =>
       subscribe(WS_METHODS.subscribeTerminalMetadata, {}).pipe(
+        Stream.tap((event) => Effect.sync(() => forgetEndedTerminals(environmentId, event))),
         Stream.scan(
           (): TerminalMetadataFeed => ({ terminals: [], snapshotId: Symbol() }),
           (feed, event): TerminalMetadataFeed => ({
