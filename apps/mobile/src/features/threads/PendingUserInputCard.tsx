@@ -7,9 +7,9 @@ import {
   textDirection,
   type TextDirection,
 } from "@t3tools/shared/textDirection";
-import { useNavigation } from "@react-navigation/native";
-import { T, useGT, plural, part } from "gt-react-native";
-import { useRef } from "react";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import { T, useGT, useMessages, plural, part } from "gt-react-native";
+import { useCallback, useRef } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
 import Animated, {
   useAnimatedStyle,
@@ -34,6 +34,9 @@ import {
   resolveFileLinkPath,
   resolveWorkspaceRelativeFilePath,
 } from "../files/filePath";
+import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
+import { CompactVoiceWaveform } from "../voice-input/ComposerDictationControl";
+import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import { useLiveThreadLinkLabels } from "../../state/entities";
 import {
   isPendingUserInputOptionSelected,
@@ -46,6 +49,7 @@ export interface PendingUserInputCardProps {
   readonly threadId: ThreadId;
   readonly workspaceRoot: string | null;
   readonly canOperateThread: boolean;
+  readonly composerDraftKey: string;
   readonly pendingUserInput: PendingUserInput;
   readonly maxHeight: DerivedValue<number>;
   readonly collapsed: boolean;
@@ -121,6 +125,46 @@ function QuestionText(props: {
       onLinkPress={openLink}
       preserveSoftBreaks={props.preserveSoftBreaks}
     />
+  );
+}
+
+// The question hides the composer. Keep its recording controls in flow instead of putting
+// the window-level dictation overlay over the options and submit button.
+function QuestionDictationControls({ draftKey }: { readonly draftKey: string }) {
+  const voice = useGlobalVoiceInput();
+  const gt = useGT();
+  const resolve = useMessages();
+  const { session } = voice;
+  const active = voice.isBusy && voice.ownerKey === draftKey;
+  useFocusEffect(
+    useCallback(() => {
+      if (!active) return;
+      return session.focusQuestionRecording(draftKey);
+    }, [active, draftKey, session]),
+  );
+  if (!active) return null;
+  const { statusLabel } = resolveVoiceComposerPresentation(voice.state, resolve);
+  return (
+    <View className="shrink-0 flex-row items-center gap-2">
+      <ControlPill icon="xmark" accessibilityLabel={gt`Cancel dictation`} onPress={voice.cancel} />
+      <Text
+        textRole="footnote"
+        className="min-w-0 flex-1 text-foreground-secondary"
+        numberOfLines={1}
+      >
+        {statusLabel}
+      </Text>
+      {voice.state.phase === "recording" ? (
+        <>
+          <CompactVoiceWaveform audioLevels={voice.audioLevels} />
+          <ControlPill
+            icon="stop.fill"
+            accessibilityLabel={gt`Stop voice input`}
+            onPress={voice.stop}
+          />
+        </>
+      ) : null}
+    </View>
   );
 }
 
@@ -232,6 +276,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       className="overflow-hidden gap-2.5 rounded-[20px] border border-border bg-card-alt p-4"
       style={cardAnimatedStyle}
     >
+      {!props.collapsed ? <QuestionDictationControls draftKey={props.composerDraftKey} /> : null}
       <ScrollView
         bounces={false}
         className="min-h-0"

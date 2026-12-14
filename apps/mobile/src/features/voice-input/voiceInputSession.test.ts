@@ -241,6 +241,29 @@ describe("global voice input", () => {
     session.cancel("first");
   });
 
+  it("hands dictation to an incoming question without changing the transcript destination", async () => {
+    const { session, recorder } = createSession();
+    const commit = vi.fn();
+    session.setOwnerFocused("draft", true);
+    await session.start(
+      createVoiceInputTarget("draft", () => "hello", commit, { start: 5, end: 5 }),
+    );
+    session.setOwnerFocused("draft", false);
+
+    expect(session.focusQuestionRecording("other")).toBeUndefined();
+    const collapse = session.focusQuestionRecording("draft");
+    expect(session.getSnapshot().focusedOwners.has("draft")).toBe(true);
+    collapse?.();
+    expect(session.getSnapshot().focusedOwners.has("draft")).toBe(false);
+    expect(recorder.stop).not.toHaveBeenCalled();
+
+    const close = session.focusQuestionRecording("draft");
+    await session.controller.stop();
+    close?.();
+    expect(commit).toHaveBeenCalledWith("hello spoken text", { start: 17, end: 17 });
+    expect(session.focusQuestionRecording("draft")).toBeUndefined();
+  });
+
   it("finishes the original draft at the recording limit while it is off screen", async () => {
     const { session, recorder } = createSession();
     const commit = vi.fn();

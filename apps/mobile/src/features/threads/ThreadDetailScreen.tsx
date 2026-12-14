@@ -2024,6 +2024,7 @@ function ThreadDetailBody(
                             threadId={props.selectedThread.id}
                             workspaceRoot={props.threadCwd}
                             canOperateThread={props.canOperateThread}
+                            composerDraftKey={props.composerDraftKey ?? selectedThreadKey}
                             pendingUserInput={props.activePendingUserInput}
                             maxHeight={pendingUserInputMaxHeight}
                             collapsed={userInputCollapsed}

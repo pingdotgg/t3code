@@ -137,6 +137,15 @@ export class VoiceInputSession {
 
   readonly getSnapshot = (): VoiceInputSnapshot => this.snapshot;
 
+  /** A question replaces the editor but the recording still belongs to its original draft. */
+  focusQuestionRecording(draftKey: string): (() => void) | undefined {
+    if (this.ownerKey !== draftKey || !voiceInputBlocksSubmission(this.controller.currentState)) {
+      return undefined;
+    }
+    this.setOwnerFocused(draftKey, true);
+    return () => this.setOwnerFocused(draftKey, false);
+  }
+
   setOwnerFocused(ownerKey: string, focused: boolean): void {
     // A draft the user left never sends on its own; its transcript still lands in it.
     const dropsSend = !focused && this.pendingSend?.ownerKey === ownerKey;
