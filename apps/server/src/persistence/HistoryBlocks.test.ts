@@ -53,6 +53,23 @@ const ordinary = Effect.gen(function* () {
   );
 });
 
+it.effect("reads a pre-existing v1 block independently of the current encoder", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* historySchema;
+    yield* sql`
+      INSERT INTO history_blocks VALUES (
+        1, 'items', 't', NULL, 1, 'zstd', 1, 39, 44,
+        x'08c67bf9b34f6997c3f6907e9764264b94938028c83051c5f05e0fb0de0d046c',
+        x'28b52ffd20271d0100d805000100800200800306000000efbbbf610062040300000000ff000200608c011001'
+      )
+    `;
+    assert.deepStrictEqual((yield* readHistoryBlock(sql, "items", 1)).rows, [
+      [null, -9223372036854775808n, -0, "\uFEFFa\0b", new Uint8Array([0, 255, 0])],
+    ]);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
 it.effect("round trips SQLite scalar types and rolls a late restore back with the caller", () =>
   Effect.gen(function* () {
     const { sql, id } = yield* setup.pipe(Effect.provideService(SqlClient.SafeIntegers, true));
