@@ -6301,6 +6301,40 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.notEqual(deepened?.inputStamp, shallowInputs?.inputStamp);
         assert.notEqual(deepenedWorktree?.inputStamp, worktreeInputs?.inputStamp);
 
+        // Remotes are derived from `git config --list -z` without spawning `git remote`.
+        const remoteConfigRepo = yield* makeTmpDir("git-vcs-driver-remote-config-");
+        yield* git(remoteConfigRepo, ["init", "-b", "main"]);
+        yield* git(remoteConfigRepo, ["config", "user.email", "test@example.com"]);
+        yield* git(remoteConfigRepo, ["config", "user.name", "Test"]);
+        yield* git(remoteConfigRepo, ["commit", "--allow-empty", "-m", "init"]);
+        yield* git(remoteConfigRepo, ["config", "remote.pushDefault", "origin"]);
+        const spanNames: Array<string> = [];
+        const recordSpans = Tracer.make({
+          span: (options) => {
+            spanNames.push(options.name);
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        const noRemotePoll = yield* driver
+          .readStatusPoll(remoteConfigRepo, "main", false)
+          .pipe(Effect.withTracer(recordSpans));
+        assert.isNotNull(noRemotePoll);
+        assert.isFalse(noRemotePoll!.details.hasPrimaryRemote);
+        assert.notInclude(spanNames, "GitVcsDriver.listRemoteNames");
+        yield* git(remoteConfigRepo, [
+          "remote",
+          "add",
+          "my.remote",
+          NodeURL.pathToFileURL(remote).href,
+        ]);
+        const withRemotePoll = yield* driver
+          .readStatusPoll(remoteConfigRepo, "main", false)
+          .pipe(Effect.withTracer(recordSpans));
+        assert.isNotNull(withRemotePoll);
+        assert.isTrue(withRemotePoll!.details.hasPrimaryRemote);
+        assert.notEqual(withRemotePoll!.inputStamp, noRemotePoll!.inputStamp);
+        assert.notInclude(spanNames, "GitVcsDriver.listRemoteNames");
+
         yield* git(cwd, ["checkout", "--detach"]);
         yield* git(cwd, ["commit", "--allow-empty", "-m", "detached"]);
         assert.notEqual(yield* snapshot, fetched);
