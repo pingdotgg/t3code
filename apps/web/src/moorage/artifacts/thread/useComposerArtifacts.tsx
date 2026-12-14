@@ -5,14 +5,15 @@ import { useEffect, useEffectEvent, useState, type RefObject } from "react";
 import { pendingDraftWork } from "~/components/chat/pendingDraftWork";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "~/components/CommandPalette.logic";
 import { toastManager } from "~/components/ui/toast";
-import { composerTargetKey, type DraftId } from "~/composerDraftStore";
+import { composerTargetKey, useComposerDraftStore, type DraftId } from "~/composerDraftStore";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { useDebouncedValue } from "~/state/queries";
 import { ArtifactPicture } from "../ArtifactPicture";
 import { useArtifactList, useKeepsArtifacts } from "../data";
 import { labelOf, type Artifact, type ArtifactAt } from "../kinds";
 import { ArtifactDialog } from "./ArtifactDialog";
-import { artifactFiles, draggedArtifact } from "./artifactFiles";
+import { draggedArtifact, readForMessage } from "./artifactFiles";
 import {
   sendArtifact,
   takeArtifacts,
@@ -94,6 +95,7 @@ export function useComposerArtifacts({
   ready,
   promptRef,
   addFiles,
+  replaceText,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly target: ScopedThreadRef | DraftId;
@@ -105,29 +107,52 @@ export function useComposerArtifacts({
   readonly addFiles: (
     files: File[],
     options: { readonly selection: { start: number; end: number } },
-  ) => Promise<boolean>;
+  ) => Promise<{ readonly staged: number }>;
+  readonly replaceText: (
+    start: number,
+    end: number,
+    text: string,
+    options: { readonly expandedCursorAfterReplace: number },
+  ) => boolean;
 }) {
   const keeps = useKeepsArtifacts(threadRef.environmentId);
   const [picking, setPicking] = useState(false);
   const targetKey = composerTargetKey(target);
   const waiting = useWaitingArtifacts(targetKey);
 
+  /** `behind` is how much of a sentence stands after the cursor, which then stays in it. */
+  const addText = useStableCallback(
+    (messageKey: string, text: string, place: typeof target, behind: number | null) => {
+      if (messageKey === attachmentTargetKey && ready) {
+        const { length } = promptRef.current;
+        const expandedCursorAfterReplace = behind === null ? length + text.length : length - behind;
+        if (replaceText(length, length, text, { expandedCursorAfterReplace })) return;
+      }
+      // Its file went into a message that the box no longer shows.
+      const { getComposerDraft, setPrompt } = useComposerDraftStore.getState();
+      setPrompt(place, `${getComposerDraft(place)?.prompt ?? ""}${text}`);
+    },
+  );
+
   const attach = ({ title, at, ...address }: Omit<SentArtifact, "title"> & { title?: string }) => {
     const name = title === undefined ? "the artifact" : `“${title}”`;
     pendingDraftWork.begin(attachmentTargetKey);
     const toastId = toastManager.add({ type: "loading", title: `Attaching ${name}…`, timeout: 0 });
-    void artifactFiles(address)
-      .then((files) => {
-        if (files === null) {
+    void readForMessage(address)
+      .then(async (read) => {
+        if (read === null) {
           toastManager.add({
             type: "error",
             title: `Could not attach ${name}`,
             description: "Its file could not be read. Try again in a moment.",
           });
-          return undefined;
+          return;
         }
-        const start = at ?? promptRef.current.length;
-        return addFiles([...files], { selection: { start, end: start } });
+        const { length } = promptRef.current;
+        const start = at ?? length;
+        const { staged } = await addFiles([...read.files], { selection: { start, end: start } });
+        const behind = at === undefined ? null : length - at;
+        if (staged > 0 && read.text) addText(attachmentTargetKey, read.text, target, behind);
       })
       .finally(() => {
         toastManager.close(toastId);

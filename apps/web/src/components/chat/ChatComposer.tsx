@@ -3872,7 +3872,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     attachmentTargetKey,
     ready: canInsertComposerText,
     promptRef,
-    addFiles: addComposerAttachments,
+    addFiles: stageComposerAttachments,
+    replaceText: applyPromptReplacementStable,
   });
 
   // Capture drops before the editor; mention handlers own native propagation and moves.

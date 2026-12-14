@@ -41,11 +41,23 @@ async function noteFiles(environmentId: EnvironmentId, artifact: MoorageArtifact
   ];
 }
 
+/** A Snap's words and facts, on lines of their own below what the message already says. */
+function snapText({ title, words, facts, file }: MoorageArtifact) {
+  const named = title !== file?.name && !words.startsWith(title);
+  const lines = [
+    ...(named ? [title] : []),
+    ...(words ? [words] : []),
+    ...facts.map(([label, value]) => `${label}: ${value}`),
+  ];
+  return lines.length === 0 ? "" : `\n${lines.join("\n")}\n`;
+}
+
 /** What a message takes along for an artifact, read now; null when it can't be read. */
-export async function artifactFiles({
-  environmentId,
-  number,
-}: ArtifactAddress): Promise<ReadonlyArray<File> | null> {
+export async function readForMessage({ environmentId, number }: ArtifactAddress): Promise<{
+  readonly files: ReadonlyArray<File>;
+  /** What the person can read and change in the message box. */
+  readonly text: string;
+} | null> {
   const result = await executeAtomQuery(
     appAtomRegistry,
     artifactsEnvironment.artifact({ environmentId, input: { number } }),
@@ -53,7 +65,10 @@ export async function artifactFiles({
   );
   if (result._tag === "Failure") return null;
   const artifact = result.value;
-  if (artifact.kind === "note") return noteFiles(environmentId, artifact);
+  if (artifact.kind === "note") {
+    const files = await noteFiles(environmentId, artifact);
+    return files && { files, text: "" };
+  }
   const file = await readFile({ environmentId, artifact });
-  return file && [file];
+  return file && { files: [file], text: artifact.kind === "snap" ? snapText(artifact) : "" };
 }
