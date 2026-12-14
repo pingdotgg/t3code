@@ -56,6 +56,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { LIVE_STREAM_MAX_ITEMS, LiveStreamBufferError } from "./LiveStreamBudget.ts";
 import { restoreHistoryBlock } from "../persistence/HistoryBlocks.ts";
 import { packNodesStep, restoreHistoryNodes } from "../persistence/HistoryNodes.ts";
+import { packItemsStep, restoreHistoryItems } from "../persistence/HistoryItems.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -439,6 +440,178 @@ it.effect(
       assert.isEmpty(yield* sql`SELECT block_id FROM history_nodes`);
       assert.equal(yield* sink.latestSequence(), sequence + 1);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
+it.effect(
+  "keeps mixed work pages, counts and full tool results through rollback and late writes",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("item-history"), now);
+      const threadId = thread.id;
+      const runId = RunId.make("run");
+      const rootNodeId = NodeId.make("root");
+      const output = "large result\n".repeat(5000);
+      const command = (id: string, result: string) =>
+        ({
+          type: "turn-item.updated",
+          id: EventId.make(id),
+          threadId,
+          runId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(id),
+            threadId,
+            runId,
+            nodeId: null,
+            parentItemId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "command_execution",
+            input: "echo done",
+            output: result,
+          },
+        }) satisfies OrchestrationV2DomainEvent;
+      const first = command("first", output);
+      const last = command("last", "after");
+      const app = {
+        ...command("app", ""),
+        payload: {
+          ...command("app", "").payload,
+          type: "dynamic_tool",
+          toolName: "app",
+          output: { t3McpApp: {} },
+        },
+      } satisfies OrchestrationV2DomainEvent;
+      yield* sink.write({
+        events: [
+          threadCreatedEvent({ id: "thread", thread, now }),
+          {
+            type: "run.created",
+            id: EventId.make("run"),
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId,
+              ordinal: 1,
+              providerInstanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("message"),
+              rootNodeId,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          first,
+          app,
+          last,
+        ],
+      });
+      const key = { threadId, itemId: first.payload.id };
+      const read = Effect.all({
+        item: store.getTurnItem(key),
+        window: store.getThreadSnapshotWindow(threadId, { rowLimit: 10, deferWork: "turn" }),
+        page: store.getTimelinePage(threadId, { view: "activity", limit: 2, afterPosition: 0 }),
+        history: store.getProviderSwitchHistory(threadId, [runId]),
+        exportBytes: store.getTranscriptByteFloor(threadId, 1),
+        counts: sql`SELECT * FROM orchestration_v2_projection_turn_item_counts`,
+        totals: sql`SELECT * FROM orchestration_v2_projection_thread_item_counts`,
+        positions: sql`SELECT * FROM orchestration_v2_turn_item_positions ORDER BY ordinal`,
+      });
+      const before = yield* read;
+      const ordinary = sql`SELECT * FROM orchestration_v2_projection_turn_items ORDER BY turn_item_id`;
+      const original = yield* ordinary;
+      const sequence = yield* sink.latestSequence();
+      const pack = packItemsStep(sql, DateTime.formatIso(now), null, () => Effect.void);
+      assert.equal((yield* pack).packedRows, 2);
+      assert.equal((yield* pack).packedRows, 0);
+      assert.deepEqual(yield* read, before);
+      assert.equal(yield* sink.latestSequence(), sequence);
+      assert.deepEqual(
+        yield* sql`SELECT turn_item_id FROM orchestration_v2_projection_turn_items`,
+        [{ turn_item_id: "app" }],
+      );
+      const [block] = yield* sql<{ block_id: number }>`SELECT block_id FROM history_blocks`;
+      yield* sql
+        .withTransaction(restoreHistoryBlock(sql, "items", block!.block_id, restoreHistoryItems))
+        .pipe(Effect.provideService(SqlClient.SafeIntegers, true));
+      assert.deepEqual(yield* ordinary, original);
+      assert.equal((yield* pack).packedRows, 2);
+      const change = {
+        ...first,
+        id: EventId.make("changed"),
+        payload: { ...first.payload, output: "late" },
+      };
+      const expected = before.item;
+      if (expected?.type !== "command_execution") assert.fail("Missing command");
+      assert.isFalse(
+        (yield* sink.writeIfTurnItemUnchanged({ expected: change.payload, events: [change] }))
+          .committed,
+      );
+      yield* sql`CREATE TRIGGER reject_item BEFORE UPDATE ON orchestration_v2_projection_turn_items
+      BEGIN SELECT RAISE(ABORT, 'rejected'); END`;
+      yield* sink.write({ events: [change] }).pipe(Effect.flip);
+      assert.equal(yield* sink.latestSequence(), sequence);
+      assert.lengthOf(yield* sql`SELECT * FROM history_items`, 2);
+      yield* sql`DROP TRIGGER reject_item`;
+      assert.lengthOf(yield* sink.write({ events: [change] }), 1);
+      assert.deepEqual(yield* store.getTurnItem(key), { ...expected, output: "late" });
+      assert.isEmpty(yield* sql`SELECT * FROM history_blocks`);
+      assert.equal(yield* sink.latestSequence(), sequence + 1);
+      assert.deepEqual((yield* read).counts, before.counts);
+      assert.equal((yield* pack).packedRows, 2);
+      assert.isTrue(
+        (yield* sink.writeIfTurnItemUnchanged({
+          expected: { ...expected, output: "late" },
+          events: [{ ...first, id: EventId.make("revert") }],
+        })).committed,
+      );
+      assert.deepEqual(yield* store.getTurnItem(key), expected);
+      assert.equal((yield* pack).packedRows, 2);
+      yield* sql`INSERT INTO history_node_groups (block_id, root_node_id)
+        SELECT block_id, ${rootNodeId} FROM history_blocks`;
+      yield* sql`DELETE FROM history_blocks`.pipe(Effect.flip);
+      assert.lengthOf(yield* sql`SELECT * FROM history_items`, 2);
+      yield* sql`DELETE FROM history_node_groups`;
+      yield* sql`UPDATE history_blocks SET checksum = zeroblob(32)`;
+      yield* store.getTurnItem(key).pipe(Effect.flip);
+      yield* sink.write({ events: [{ ...change, id: EventId.make("corrupt") }] }).pipe(Effect.flip);
+      assert.equal(yield* sink.latestSequence(), sequence + 2);
+      assert.lengthOf(yield* sql`SELECT * FROM history_items`, 2);
+    }).pipe(
+      Effect.provide(
+        Layer.unwrap(
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const dir = yield* fs.makeTempDirectoryScoped({ prefix: "item-history-" });
+            const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
+              Layer.provide(NodeCrypto.layerDigest),
+              Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(dir, "statev2.sqlite"))),
+            );
+            return EventSink.layer.pipe(Layer.provideMerge(stores));
+          }),
+        ).pipe(Layer.provide(NodeServices.layer)),
+      ),
+    ),
 );
 
 it.effect(

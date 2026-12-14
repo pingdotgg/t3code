@@ -26,6 +26,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import type * as Statement from "effect/sql/Statement";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as RcMap from "effect/RcMap";
 import * as Semaphore from "effect/Semaphore";
@@ -35,6 +36,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
+import * as HistoryItems from "../persistence/HistoryItems.ts";
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
 import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
@@ -748,16 +750,30 @@ const layerBase: Layer.Layer<
             insert.payloadJson,
             position?.ordinal,
           );
-          const result = yield* coordinator.barrier(
-            writeProgress({
-              event,
-              prefix: insert.packedNode ? [insert.packedNode] : (position?.writes ?? []),
-              insert: insert.statement,
-              payloadLength: insert.payloadJson.length,
-              projections,
-            }),
-            [event.threadId],
-          );
+          const result = yield* coordinator
+            .barrier(
+              writeProgress({
+                event,
+                prefix: insert.packedNode ? [insert.packedNode] : (position?.writes ?? []),
+                insert: insert.statement,
+                payloadLength: insert.payloadJson.length,
+                projections,
+              }),
+              [event.threadId],
+            )
+            .pipe(
+              // Migration 140 aborts the batch on a packed key. Another writer may already
+              // have restored the block by the time we retry, so use the trigger's error.
+              Effect.catchIf(
+                (error) =>
+                  event.type === "turn-item.updated" &&
+                  SqlError.isSqlError(error) &&
+                  error.reason._tag === "ConstraintError" &&
+                  Predicate.hasProperty(error.reason.cause, "message") &&
+                  error.reason.cause.message === "turn item already stored",
+                () => Effect.succeed(null),
+              ),
+            );
           if (result !== null) return result;
         }
       }
@@ -1029,12 +1045,7 @@ const layerBase: Layer.Layer<
       });
       const expectedJson = yield* ProjectionStore.encodeTurnItemPayload(input.expected);
       return yield* writeIfStoredPayloadMatches(
-        sql<{ readonly payload_json: string }>`
-          SELECT payload_json
-          FROM orchestration_v2_projection_turn_items
-          WHERE turn_item_id = ${input.expected.id}
-          LIMIT 1
-        `,
+        HistoryItems.readItemById(sql, input.expected.id),
         expectedJson,
         input.events,
       );

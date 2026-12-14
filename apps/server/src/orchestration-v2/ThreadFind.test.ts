@@ -17,6 +17,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import { packItemsStep } from "../persistence/HistoryItems.ts";
 import * as Statement from "effect/sql/Statement";
 import * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
@@ -468,7 +470,16 @@ describe("V2 thread find", () => {
         ]);
         yield* putItems([
           { ...item("inherited", 1, "needle", "assistant_message", parent), runId: parentRun },
-          { ...item("after-fork", 2, "needle", "assistant_message", parent), runId: laterRun },
+          {
+            ...item("tool", 2, "", "assistant_message", parent),
+            runId: parentRun,
+            type: "dynamic_tool",
+            toolName: "lookup",
+            input: {},
+            output: "done",
+          },
+          { ...item("empty", 3, "", "assistant_message", parent), runId: parentRun },
+          { ...item("after-fork", 4, "needle", "assistant_message", parent), runId: laterRun },
         ]);
         const child = thread(threadId, projectId);
         if (child.type !== "thread.created") return;
@@ -484,6 +495,18 @@ describe("V2 thread find", () => {
           },
         ]);
         yield* putItems([item("local", 1, "needle")]);
+        const sql = yield* SqlClient.SqlClient;
+        let cursor: string | null = null;
+        let packed = 0;
+        for (;;) {
+          const step = yield* packItemsStep(sql, DateTime.formatIso(at(3)), cursor, (next) => {
+            cursor = next;
+            return Effect.void;
+          });
+          packed += step.packedRows;
+          if (step.done) break;
+        }
+        assert.equal(packed, 1);
         const inherited = yield* projection.searchThread({ threadId, query: "needle" });
         assert.equal(inherited.totalMatches, 2);
         assert.equal(inherited.match?.entryId, "inherited");
@@ -499,7 +522,7 @@ describe("V2 thread find", () => {
             snapshotSequence: snapshot.snapshotSequence,
             sourceThreadId: threadId,
             sourceItemId: "local",
-            position: 2,
+            position: 4,
           }),
         );
         assert.deepEqual(
