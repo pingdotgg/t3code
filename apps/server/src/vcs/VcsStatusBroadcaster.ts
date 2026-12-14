@@ -32,6 +32,7 @@ import type {
 } from "@t3tools/contracts";
 import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@t3tools/contracts";
 import { mergeGitStatusParts } from "@t3tools/shared/git";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -41,6 +42,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import { pollGitMetadata } from "./pollGitMetadata.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
@@ -374,6 +376,7 @@ export const make = Effect.gen(function* () {
   const workflow = yield* GitWorkflowService.GitWorkflowService;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const fs = yield* FileSystem.FileSystem;
+  const pollMetadata = (yield* HostProcess.Platform) === "darwin";
   const path = yield* Path.Path;
   const changesPubSub = yield* Effect.acquireRelease(
     PubSub.unbounded<VcsStatusChange>(),
@@ -1312,6 +1315,15 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const watchGitDirectory = (
+    directory: string,
+    entry: ".git" | "HEAD" | "tables.list",
+    onReady: () => void,
+  ): ReturnType<typeof fs.watch> =>
+    pollMetadata
+      ? pollGitMetadata(fs, path, directory, entry, onReady)
+      : fs.watch(directory, { onReady });
+
   // `git init` in the terminal calls no RPC, so a plain folder waits for its `.git` to appear.
   // Git recognizes the repository only once its HEAD and refs (or reftable/) are written, and a
   // gitfile's target can lag the gitfile, so each `.git` event retries until Git sees it.
@@ -1320,7 +1332,7 @@ export const make = Effect.gen(function* () {
     cwd: string,
     ready: Deferred.Deferred<void>,
   ) {
-    return yield* fs.watch(cwd, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) }).pipe(
+    return yield* watchGitDirectory(cwd, ".git", () => Deferred.doneUnsafe(ready, Exit.void)).pipe(
       // On Windows a watch outlives its deleted directory and reports it ~150k times a second.
       Stream.takeUntilEffect((event) =>
         event._tag === "Remove"
@@ -1395,7 +1407,7 @@ export const make = Effect.gen(function* () {
       Deferred.doneUnsafe(ready, Exit.void);
     };
     const watchReftable = (dir: string) =>
-      fs.watch(dir, { onReady: () => markReady(dir) }).pipe(
+      watchGitDirectory(dir, "tables.list", () => markReady(dir)).pipe(
         Stream.takeUntilEffect((e) =>
           e._tag === "Remove"
             ? fs.exists(dir).pipe(Effect.map((ok) => !ok))
@@ -1421,50 +1433,46 @@ export const make = Effect.gen(function* () {
         Stream.ensuring(Effect.sync(() => markReady(dir))),
       );
     // Git replaces HEAD by renaming HEAD.lock, which a watch on the file itself would lose.
-    yield* fs
-      .watch(headDirectory, {
-        onReady: () => markReady(headDirectory),
-      })
-      .pipe(
-        // On Windows a watch outlives its deleted directory and reports it ~150k times a second.
-        Stream.takeUntilEffect((event) =>
-          event._tag === "Remove"
-            ? fs.exists(headDirectory).pipe(Effect.map((exists) => !exists))
-            : Effect.succeed(false),
+    yield* watchGitDirectory(headDirectory, "HEAD", () => markReady(headDirectory)).pipe(
+      // On Windows a watch outlives its deleted directory and reports it ~150k times a second.
+      Stream.takeUntilEffect((event) =>
+        event._tag === "Remove"
+          ? fs.exists(headDirectory).pipe(Effect.map((exists) => !exists))
+          : Effect.succeed(false),
+      ),
+      // Commits rewrite index; soft resets and other ref moves through HEAD unlink HEAD.lock
+      // after updating the branch ref (filtering to Remove avoids firing while the lock is held).
+      Stream.filter((event) => {
+        const name = path.basename(event.path);
+        return (
+          name === "HEAD" || name === "index" || (name === "HEAD.lock" && event._tag === "Remove")
+        );
+      }),
+      // Reftable repos keep a static HEAD placeholder and replace tables.list (and commondir's in worktrees).
+      (headEvents) =>
+        reftableDirs.reduce(
+          (merged, dir) => Stream.merge(merged, watchReftable(dir), { haltStrategy: "left" }),
+          headEvents,
         ),
-        // Commits rewrite index; soft resets and other ref moves through HEAD unlink HEAD.lock
-        // after updating the branch ref (filtering to Remove avoids firing while the lock is held).
-        Stream.filter((event) => {
-          const name = path.basename(event.path);
-          return (
-            name === "HEAD" || name === "index" || (name === "HEAD.lock" && event._tag === "Remove")
-          );
+      // A new repository may have moved HEAD before its watch was ready, so it reads once then.
+      (headEvents) =>
+        existingHead === null
+          ? Stream.merge(headEvents, Stream.fromEffect(Deferred.await(watching)))
+          : headEvents,
+      // On arrival: the cache keeps the old branch until reads below land, and they can retry.
+      Stream.tap(() =>
+        Effect.sync(() => {
+          branchConfirmedUnder.delete(cwd);
+          headGenerations.set(cwd, (headGenerations.get(cwd) ?? 0) + 1);
         }),
-        // Reftable repos keep a static HEAD placeholder and replace tables.list (and commondir's in worktrees).
-        (headEvents) =>
-          reftableDirs.reduce(
-            (merged, dir) => Stream.merge(merged, watchReftable(dir), { haltStrategy: "left" }),
-            headEvents,
-          ),
-        // A new repository may have moved HEAD before its watch was ready, so it reads once then.
-        (headEvents) =>
-          existingHead === null
-            ? Stream.merge(headEvents, Stream.fromEffect(Deferred.await(watching)))
-            : headEvents,
-        // On arrival: the cache keeps the old branch until reads below land, and they can retry.
-        Stream.tap(() =>
-          Effect.sync(() => {
-            branchConfirmedUnder.delete(cwd);
-            headGenerations.set(cwd, (headGenerations.get(cwd) ?? 0) + 1);
-          }),
-        ),
-        // A rebase moves HEAD many times; refresh once for whatever arrived during a refresh.
-        Stream.buffer({ capacity: 1, strategy: "sliding" }),
-        Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
-        // Detailed status waits behind its own reads; the branch keeps up on the stage above.
-        Stream.buffer({ capacity: 1, strategy: "sliding" }),
-        Stream.runForEach(() => retryCheckedOutRef(cwd, reconcileCheckedOutRef(cwd))),
-      );
+      ),
+      // A rebase moves HEAD many times; refresh once for whatever arrived during a refresh.
+      Stream.buffer({ capacity: 1, strategy: "sliding" }),
+      Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
+      // Detailed status waits behind its own reads; the branch keeps up on the stage above.
+      Stream.buffer({ capacity: 1, strategy: "sliding" }),
+      Stream.runForEach(() => retryCheckedOutRef(cwd, reconcileCheckedOutRef(cwd))),
+    );
   });
 
   const retainHeadWatcher = Effect.fn("VcsStatusBroadcaster.retainHeadWatcher")(function* (
