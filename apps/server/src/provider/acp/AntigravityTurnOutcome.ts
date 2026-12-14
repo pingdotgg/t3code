@@ -89,6 +89,7 @@ const TRANSPORT_ERROR_LINE =
 const NATIVE_SESSION_ID = /^[\w-]+$/;
 
 interface LastStep {
+  readonly index: number;
   readonly type: number;
   readonly status: number | null;
   readonly payload: Uint8Array | null;
@@ -133,7 +134,7 @@ const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
 // The final step is the current prompt's own; whether the model answered spans the whole turn.
 const lastStepAfter =
   (index: number, turnStartIndex: number) =>
-  (database: NodeSqlite.DatabaseSync): LastStep | undefined => {
+  (database: NodeSqlite.DatabaseSync): LastStep | null => {
     const columns = new Set(
       database
         .prepare("SELECT name FROM pragma_table_info('steps')")
@@ -150,12 +151,12 @@ const lastStepAfter =
          FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1`,
       )
       .get(MAX_ERROR_PAYLOAD_BYTES, index);
-    if (typeof row?.type !== "number") return undefined;
+    if (typeof row?.idx !== "number" || typeof row.type !== "number") return null;
     const status = typeof row.status === "number" ? row.status : null;
     // A DONE planner step with tool calls still expects tool execution, not turn completion.
     let plannerFinal = row.type === PLANNER_RESPONSE_STEP_TYPE && status === DONE_STEP_STATUS;
     if (plannerFinal && hasFormat) {
-      if (row.format !== 0 || typeof row.idx !== "number") {
+      if (row.format !== 0) {
         plannerFinal = false;
       } else {
         const full = database
@@ -173,6 +174,7 @@ const lastStepAfter =
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
     return {
+      index: row.idx,
       type: row.type,
       status,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
@@ -339,10 +341,13 @@ function turnFailure(
 
 const conversationSegments = ["antigravity-acp", "conversations"];
 
-type PromptOutcomeCheck = (
-  result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
-) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
+interface PromptOutcomeCheck {
+  (
+    result: EffectAcpSchema.PromptResponse,
+    options?: { readonly retired?: boolean; readonly detachedAt?: DateTime.Utc },
+  ): Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
+  readonly afterLastCheck?: () => PromptOutcomeCheck | undefined;
+}
 
 interface PromptBaseline {
   readonly root: string;
@@ -416,19 +421,35 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         turnBaseline.identity.ino === before.identity.ino))
       ? turnBaseline.startIndex
       : startIndex;
-  const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
+  return makeOutcomeCheck(
+    { root: before.root, sessionId, identity: before.identity, startIndex },
+    segments,
+    turnStartIndex,
+  );
+});
+
+function makeOutcomeCheck(
+  baseline: PromptBaseline,
+  segments: ReadonlyArray<string>,
+  turnStartIndex = baseline.startIndex,
+): PromptOutcomeCheck {
+  let observed: PromptBaseline | undefined;
+  let checked = false;
+  let fileMismatched = false;
+  const { root, identity, startIndex } = baseline;
+  const check = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
-    options?: { readonly retired?: boolean },
+    options?: { readonly retired?: boolean; readonly detachedAt?: DateTime.Utc },
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const after = yield* Effect.tryPromise({
-      try: () => antigravityManagedPath(before.root, segments, "file"),
+      try: () => antigravityManagedPath(root, segments, "file"),
       catch: sessionLogError,
     }).pipe(Effect.orElseSucceed(() => undefined));
     const sameFile =
       after !== undefined &&
-      (before.identity === undefined ||
-        (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
+      (identity === undefined ||
+        (after.info.dev === identity.dev && after.info.ino === identity.ino));
     const step = sameFile
       ? yield* readSteps(after.path, lastStepAfter(startIndex, turnStartIndex)).pipe(
           Effect.tapError(() =>
@@ -437,19 +458,25 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           Effect.orElseSucceed(() => undefined),
         )
       : undefined;
+    checked = true;
+    if (after !== undefined && !sameFile) fileMismatched = true;
+    if (step !== undefined && after !== undefined) {
+      observed = { ...baseline, identity: after.info, startIndex: step?.index ?? startIndex };
+    }
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
-    const now = retired ? undefined : yield* DateTime.now;
-    const failure = turnFailure(result.stopReason, step, now);
-    // The reply finished but session/prompt never answered.
-    const finished = retired && failure === undefined && step?.plannerFinal === true;
+    const now = options?.detachedAt ?? (retired ? undefined : yield* DateTime.now);
+    const failure = turnFailure(result.stopReason, step ?? undefined, now);
+    const finished =
+      (retired || options?.detachedAt !== undefined) &&
+      failure === undefined &&
+      step?.plannerFinal === true;
     return finished ? ("completed" as const) : failure;
   });
-  promptBaselines.set(check, {
-    root: before.root,
-    sessionId,
-    identity: before.identity,
-    startIndex,
+  const withHandoff = Object.assign(check, {
+    afterLastCheck: () =>
+      !checked || fileMismatched ? undefined : makeOutcomeCheck(observed ?? baseline, segments),
   });
-  return check;
-});
+  promptBaselines.set(withHandoff, baseline);
+  return withHandoff;
+}

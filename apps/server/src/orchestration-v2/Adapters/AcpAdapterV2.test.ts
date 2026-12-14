@@ -1,6 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Stop SSE test runs a loopback HTTP server.
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -601,6 +603,145 @@ describe("AcpAdapterV2", () => {
         outputTokens: 30,
       });
       assert.equal(promptOrdinal, 2, "continuation turn must not dispatch session/prompt");
+    }).pipe(Effect.provide(layerTest)),
+  );
+  it.effect.each([
+    "usage-update",
+    "native-completion",
+    "between-check-and-detach",
+    "late-quiet-window",
+  ] as const)("settles a buffered Antigravity quota failure (%s)", (scenario) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const profile = yield* fileSystem.makeTempDirectoryScoped();
+      const conversations = NodePath.join(profile, "antigravity-acp", "conversations");
+      yield* fileSystem.makeDirectory(conversations, { recursive: true });
+      const log = yield* Effect.acquireRelease(
+        Effect.sync(
+          () => new NodeSqlite.DatabaseSync(NodePath.join(conversations, `${SESSION_ID}.db`)),
+        ),
+        (database) => Effect.sync(() => database.close()),
+      );
+      log.exec(
+        "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+      );
+      const append = log.prepare(
+        "INSERT INTO steps (step_type, status, step_payload) VALUES (?, 3, ?)",
+      );
+      const quotaBanner = "Individual quota reached. Resets in 1h.";
+      const recordQuotaFailure = () =>
+        append.run(17, Buffer.from(`RESOURCE_EXHAUSTED (code 429): ${quotaBanner}`));
+      const racesDetach = scenario === "between-check-and-detach";
+      const lateQuota = scenario === "late-quiet-window";
+      const usageUpdate = scenario !== "native-completion" && !lateQuota;
+      const firstQuietProbe = yield* Deferred.make<void>();
+      let insertedAfterCheck = false;
+      let prompts = 0;
+      let finalizeDelay: Duration.Input = "0 millis";
+      const acp = yield* openAcpHarness({
+        instanceId: ProviderInstanceId.make("acp-test-wake-outcome"),
+        threadId: ThreadId.make("thread-acp-wake-outcome"),
+        continuation: true,
+        testHooks: {
+          onDeferredFinalizeScheduled: (delay) =>
+            Effect.sync(() => {
+              finalizeDelay = delay;
+            }),
+        },
+        flavor: {
+          enablePostSettleContinuation: true,
+          deferFinalizeForBackgroundWork: true,
+          replyEndsWithUsageUpdate: true,
+          unsettledReplyVerifyGrace: "10 seconds",
+          watchPromptOutcome: (id, turnStart) =>
+            watchAntigravityPromptOutcome(profile, id, turnStart).pipe(
+              Effect.map((check) => {
+                if (lateQuota) {
+                  return Object.assign((...args: Parameters<typeof check>) => check(...args), {
+                    afterLastCheck: () => {
+                      const detached = check.afterLastCheck?.();
+                      if (detached === undefined) return undefined;
+                      return Object.assign(
+                        (...args: Parameters<typeof detached>) =>
+                          detached(...args).pipe(
+                            Effect.tap((outcome) =>
+                              outcome === undefined
+                                ? Deferred.succeed(firstQuietProbe, undefined)
+                                : Effect.void,
+                            ),
+                          ),
+                        detached,
+                      );
+                    },
+                  });
+                }
+                return racesDetach && prompts === 0
+                  ? Object.assign(
+                      (...args: Parameters<typeof check>) =>
+                        check(...args).pipe(
+                          Effect.tap(() =>
+                            Effect.sync(() => {
+                              if (!insertedAfterCheck) {
+                                recordQuotaFailure();
+                                insertedAfterCheck = true;
+                              }
+                            }),
+                          ),
+                        ),
+                      check,
+                    )
+                  : check;
+              }),
+            ),
+        },
+        runtime: {
+          onPrompt: () =>
+            Effect.sync(() => {
+              prompts += 1;
+              recordQuotaFailure();
+              return END_TURN;
+            }),
+        },
+      });
+      const sendWake = (text: string) => acp.controller().emitSessionUpdate(u.msg(text));
+      const closeReply = () =>
+        acp.controller().emitSessionUpdate({
+          sessionUpdate: "usage_update",
+          used: 3,
+          size: 10,
+        });
+
+      const initial = yield* acp.thread.startTurn("Work on this.");
+      assert.equal((yield* initial.awaitTerminal()).status, "failed");
+
+      if (!racesDetach && !lateQuota) {
+        if (!usageUpdate) append.run(15, Buffer.from("Finished the background task."));
+        yield* sendWake("Finished the background task.");
+        if (usageUpdate) yield* closeReply();
+        const ok = yield* acp.thread.startTurn("Background task completed.", acp.continuation);
+        yield* TestClock.adjust(finalizeDelay);
+        assert.equal((yield* ok.awaitTerminal()).status, "completed");
+        recordQuotaFailure();
+      }
+
+      yield* sendWake(quotaBanner);
+      if (usageUpdate) yield* closeReply();
+      const wakeStartedAt = yield* DateTime.now;
+      const wakeTurn = yield* acp.thread.startTurn("Background task completed.", acp.continuation);
+      yield* TestClock.adjust(finalizeDelay);
+      if (lateQuota) {
+        yield* Deferred.await(firstQuietProbe);
+        recordQuotaFailure();
+        yield* TestClock.adjust("110 seconds");
+      }
+      const wake = yield* wakeTurn.awaitTerminal();
+      assert.equal(wake.status, "failed");
+      assert.equal(wake.failure?.class, "usage_limit");
+      assert.equal(
+        wake.failure?.resetAt,
+        DateTime.formatIso(DateTime.add(wakeStartedAt, { hours: 1 })),
+      );
+      assert.equal(prompts, 1);
     }).pipe(Effect.provide(layerTest)),
   );
 
