@@ -532,7 +532,7 @@ describe("pools", () => {
     ]);
   });
 
-  it("excludes unauthenticated stale limits and joins an email-less report to the sole workspace account", () => {
+  it("excludes limits an older server retained for a signed-out login", () => {
     const healthy = provider({
       auth: { status: "authenticated", email: "personal@example.com", workspaceId: "ws-personal" },
       usageLimits: {
@@ -547,58 +547,17 @@ describe("pools", () => {
         windows: [{ ...weekly, id: "secondary", usedPercent: 1 }],
       },
     });
-    const staleEmailMissing = provider({
-      auth: { status: "unknown", workspaceId: "ws-personal" },
-      usageLimits: {
-        checkedAt: "2026-09-02T04:40:00.000Z",
-        windows: [{ ...weekly, id: "secondary", usedPercent: 1 }],
-      },
-    });
-    const withExpired = new Map([
-      [
-        EnvironmentId.make("env-expired"),
-        { entry: { target: { label: "Expired" } }, serverConfig: { providers: [expired] } },
-      ],
-      [EnvironmentId.make("env-healthy"), { ...laptop, serverConfig: { providers: [healthy] } }],
-    ]);
-    const expiredAccounts = collectLimitAccounts(withExpired);
-    expect(expiredAccounts).toHaveLength(1);
-    expect(expiredAccounts[0]?.email).toBe("personal@example.com");
-    expect(expiredAccounts[0]?.limits.windows[0]?.usedPercent).toBe(2);
-    expect(expiredAccounts[0]?.environments.map((env) => env.label)).toEqual(["Laptop"]);
-
-    const withEmailLess = new Map([
-      [
-        EnvironmentId.make("env-stale"),
-        { entry: { target: { label: "Stale" } }, serverConfig: { providers: [staleEmailMissing] } },
-      ],
-      [EnvironmentId.make("env-healthy"), { ...laptop, serverConfig: { providers: [healthy] } }],
-    ]);
-    const joinedAccounts = collectLimitAccounts(withEmailLess);
-    expect(joinedAccounts).toHaveLength(1);
-    expect(joinedAccounts[0]?.email).toBe("personal@example.com");
-    expect(joinedAccounts[0]?.limits.windows[0]?.usedPercent).toBe(2);
-
-    // Do not merge an email-less report when two distinct accounts share the same workspace.
-    const teammate = provider({
-      instanceId: ProviderInstanceId.make("codex-2"),
-      auth: { status: "authenticated", email: "teammate@example.com", workspaceId: "ws-personal" },
-      usageLimits: {
-        checkedAt: "2026-09-03T11:30:00.000Z",
-        windows: [{ ...weekly, id: "secondary", usedPercent: 20 }],
-      },
-    });
-    const sharedWorkspace = new Map([
-      [
-        EnvironmentId.make("env-stale"),
-        { entry: { target: { label: "Stale" } }, serverConfig: { providers: [staleEmailMissing] } },
-      ],
-      [
-        EnvironmentId.make("env-healthy"),
-        { ...laptop, serverConfig: { providers: [healthy, teammate] } },
-      ],
-    ]);
-    expect(collectLimitAccounts(sharedWorkspace)).toHaveLength(3);
+    const accounts = collectLimitAccounts(
+      new Map([
+        [
+          EnvironmentId.make("env-expired"),
+          { entry: { target: { label: "Expired" } }, serverConfig: { providers: [expired] } },
+        ],
+        [EnvironmentId.make("env-healthy"), { ...laptop, serverConfig: { providers: [healthy] } }],
+      ]),
+    );
+    expect(accounts.map((account) => account.email)).toEqual(["personal@example.com"]);
+    expect(accounts[0]?.environments.map((env) => env.label)).toEqual(["Laptop"]);
   });
 
   it.each([
@@ -1207,6 +1166,16 @@ describe("/usage-limits", () => {
       plan: "Codex OSS",
     });
     expect(report?.notices).toEqual([]);
+  });
+
+  it("leaves out limits an older server retained for a signed-out instance", () => {
+    const expired = provider({
+      instanceId: ProviderInstanceId.make("codex-expired"),
+      auth: { status: "unauthenticated" },
+      usageLimits: { ...limits, checkedAt: "2026-09-03T11:30:00.000Z" },
+    });
+    const report = collectProviderUsageLimits(selected.instanceId, [selected, expired], [], now);
+    expect(report?.accounts.map((account) => account.instanceId)).toEqual([selected.instanceId]);
   });
 
   it("supports a source-only provider and keeps duplicates when the native probe failed", () => {

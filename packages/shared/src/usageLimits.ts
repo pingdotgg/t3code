@@ -249,25 +249,15 @@ const nativeReport = (provider: ServerProvider): AccountReport => ({
 // Include every enabled login, even unreadable workspaces.
 function accountKeyResolver(reports: Iterable<AccountReport>) {
   const workspaces = new Map<string, Set<string>>();
-  const accountsByWorkspace = new Map<string, Set<string>>();
   for (const report of reports) {
     const key = accountKey(report.driver, report.email, report.usageLimits);
     if (key && report.workspaceId) {
       workspaces.set(key, (workspaces.get(key) ?? new Set()).add(report.workspaceId));
-      const workspaceKey = `${report.driver}:${report.workspaceId}`;
-      accountsByWorkspace.set(
-        workspaceKey,
-        (accountsByWorkspace.get(workspaceKey) ?? new Set()).add(key),
-      );
     }
   }
   return (report: AccountReport): string | null => {
     const key = accountKey(report.driver, report.email, report.usageLimits);
-    if (!key) {
-      if (!report.workspaceId) return null;
-      const knownAccounts = accountsByWorkspace.get(`${report.driver}:${report.workspaceId}`);
-      return knownAccounts?.size === 1 ? `${[...knownAccounts][0]}:${report.workspaceId}` : null;
-    }
+    if (!key) return null;
     if (report.workspaceId) return `${key}:${report.workspaceId}`;
     const known = workspaces.get(key);
     if (!known) return key;
@@ -418,7 +408,6 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const displayName = previous.displayName ?? next.displayName;
     accounts.set(key, {
       ...previous,
-      email: winner.email ?? previous.email ?? next.email,
       displayName:
         hubEmail &&
         displayName?.toLowerCase() === PROVIDER_DISPLAY_NAMES[previous.driver]?.toLowerCase()
@@ -1096,7 +1085,13 @@ export function collectProviderUsageLimits(
     { usage: NativeSnapshot; credits: NativeSnapshot | null }
   >();
   for (const provider of providersWithLimits(providers)) {
-    if (!drivers.has(provider.driver) || !provider.usageLimits) continue;
+    if (
+      !drivers.has(provider.driver) ||
+      provider.auth.status === "unauthenticated" ||
+      !provider.usageLimits
+    ) {
+      continue;
+    }
     const accountKey = resolveKey(nativeReport(provider));
     if (routedKeys && (accountKey === null || !routedKeys.has(accountKey))) continue;
     const snapshot = { provider, limits: provider.usageLimits };
