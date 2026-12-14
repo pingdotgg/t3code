@@ -135,7 +135,7 @@ function shouldIncludeModelPickerOption(input: {
   );
 }
 
-function shouldOfferModelPickerSetup(
+export function shouldOfferModelPickerSetup(
   entry: ProviderInstanceEntry,
   options: ReadonlyArray<ModelEsque>,
 ): boolean {
@@ -1227,42 +1227,52 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                       label={teamDisabledReason ?? gt`Collaborate together in one thread`}
                       align="center"
                       render={
-                        <Toggle
-                          variant="segmented"
-                          size="segmented"
-                          type="button"
-                          data-multi-model-mode-option="team"
-                          pressed={multiModelMode === "team"}
-                          disabled={Boolean(teamDisabledReason)}
-                          onClick={() => {
-                            if (!teamDisabledReason) onMultiModelModeChange("team");
-                          }}
-                        >
-                          <UsersIcon className="size-3" />
-                          {gt`Team`}
-                        </Toggle>
+                        <span
+                          className="inline-flex"
+                          tabIndex={teamDisabledReason ? 0 : undefined}
+                        />
                       }
-                    />
+                    >
+                      <Toggle
+                        variant="segmented"
+                        size="segmented"
+                        type="button"
+                        data-multi-model-mode-option="team"
+                        pressed={multiModelMode === "team"}
+                        disabled={Boolean(teamDisabledReason)}
+                        onClick={() => {
+                          if (!teamDisabledReason) onMultiModelModeChange("team");
+                        }}
+                      >
+                        <UsersIcon className="size-3" />
+                        {gt`Team`}
+                      </Toggle>
+                    </SharedTooltipTrigger>
                     <SharedTooltipTrigger
                       label={compareDisabledReason ?? gt`Run each model in its own worktree`}
                       align="center"
                       render={
-                        <Toggle
-                          variant="segmented"
-                          size="segmented"
-                          type="button"
-                          data-multi-model-mode-option="compare"
-                          pressed={multiModelMode === "compare"}
-                          disabled={Boolean(compareDisabledReason)}
-                          onClick={() => {
-                            if (!compareDisabledReason) onMultiModelModeChange("compare");
-                          }}
-                        >
-                          <Columns2Icon className="size-3" />
-                          {gt`Compare`}
-                        </Toggle>
+                        <span
+                          className="inline-flex"
+                          tabIndex={compareDisabledReason ? 0 : undefined}
+                        />
                       }
-                    />
+                    >
+                      <Toggle
+                        variant="segmented"
+                        size="segmented"
+                        type="button"
+                        data-multi-model-mode-option="compare"
+                        pressed={multiModelMode === "compare"}
+                        disabled={Boolean(compareDisabledReason)}
+                        onClick={() => {
+                          if (!compareDisabledReason) onMultiModelModeChange("compare");
+                        }}
+                      >
+                        <Columns2Icon className="size-3" />
+                        {gt`Compare`}
+                      </Toggle>
+                    </SharedTooltipTrigger>
                   </div>
                 ) : null}
               </div>

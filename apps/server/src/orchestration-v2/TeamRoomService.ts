@@ -22,7 +22,7 @@ import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import { ThreadLaunchService } from "./ThreadLaunchService.ts";
 import { ThreadManagementService } from "./ThreadManagementService.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
-import { PeerBinding } from "./PeerRoomDispatch.ts";
+import { PeerAdmission, PeerBinding } from "./PeerRoomDispatch.ts";
 import {
   buildPeerRound1Prompt,
   buildPeerRound2Prompt,
@@ -76,6 +76,15 @@ export const TeamRoomServiceLive = Layer.effect(
         ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(run.status)
       )
         return;
+      if (run.status === "queued") {
+        yield* threads.dispatch({
+          type: "queued-run.cancel",
+          threadId,
+          runId,
+          commandId: CommandId.make(`peer-cancel:${runId}`),
+        });
+        return;
+      }
       yield* threads.dispatch({
         type: "run.interrupt",
         threadId,
@@ -115,7 +124,17 @@ export const TeamRoomServiceLive = Layer.effect(
             projectId: thread.projectId,
             workspaceStrategy: { type: "worktree", baseRef: thread.branch },
           })
-        : { type: "root" as const };
+        : thread.worktreePath
+          ? { type: "existing_worktree" as const, worktreePath: thread.worktreePath }
+          : { type: "root" as const };
+      const admission = {
+        threadId,
+        runId,
+        activeAttemptId: attempt.id,
+        projectId: thread.projectId,
+        branch: thread.branch,
+        worktreePath: thread.worktreePath,
+      };
       const startedAt = yield* DateTime.now;
       const eventBase = Effect.gen(function* () {
         return {
@@ -171,7 +190,7 @@ export const TeamRoomServiceLive = Layer.effect(
         );
       const firstOrdinal = projection.turnItems.reduce((n, i) => Math.max(n, i.ordinal + 1), 0);
       const bindings = new Map(
-        thread.teamPeers?.map((b) => [teamKey(b.modelSelection), b.threadId]),
+        thread.teamPeers?.map((b) => [teamKey(b.modelSelection), b] as const),
       );
       const collaborate = Effect.fn("TeamRoom.peer")(function* (
         peer: ModelSelection,
@@ -195,7 +214,8 @@ export const TeamRoomServiceLive = Layer.effect(
           attachments: round === 1 ? message.attachments : [],
           ...(round === 1 && message.context ? { context: message.context } : {}),
         };
-        let childThreadId = bindings.get(teamKey(peer));
+        const binding = bindings.get(teamKey(peer));
+        let childThreadId = binding?.threadId;
         const itemStart = yield* DateTime.now;
         let last: string | undefined;
         const mirror = Effect.fn("TeamRoom.mirror")(function* (
@@ -250,9 +270,7 @@ export const TeamRoomServiceLive = Layer.effect(
               shell.linkOrigin?.sessionId !== thread.linkOrigin?.sessionId ||
               shell.linkOrigin?.access !== thread.linkOrigin?.access ||
               shell.linkOrigin?.adopted !== thread.linkOrigin?.adopted ||
-              (workspaceStrategy.type === "worktree"
-                ? !shell.worktreePath
-                : shell.worktreePath !== null) ||
+              shell.worktreePath !== binding?.worktreePath ||
               shell.lineage.relationshipToParent !== "peer" ||
               shell.lineage.parentThreadId !== threadId
             )
@@ -288,26 +306,28 @@ export const TeamRoomServiceLive = Layer.effect(
           if (room.stopped) return;
           const child = childThreadId;
           if (create) {
-            yield* launch.launch({
-              commandId,
-              threadId: child,
-              projectId: thread.projectId,
-              title: peerLabel(peer),
-              modelSelection: peer,
-              runtimeMode: thread.runtimeMode,
-              interactionMode: thread.interactionMode,
-              ...(thread.toolOverrides ? { toolOverrides: thread.toolOverrides } : {}),
-              ...(thread.linkOrigin ? { linkOrigin: thread.linkOrigin } : {}),
-              lineage: {
-                relationshipToParent: "peer",
-                parentThreadId: threadId,
-                rootThreadId: thread.lineage.rootThreadId,
-              },
-              workspaceStrategy,
-              createdBy: "agent",
-              creationSource: "server",
-              initialMessage: input,
-            });
+            yield* launch
+              .launch({
+                commandId,
+                threadId: child,
+                projectId: thread.projectId,
+                title: peerLabel(peer),
+                modelSelection: peer,
+                runtimeMode: thread.runtimeMode,
+                interactionMode: thread.interactionMode,
+                ...(thread.toolOverrides ? { toolOverrides: thread.toolOverrides } : {}),
+                ...(thread.linkOrigin ? { linkOrigin: thread.linkOrigin } : {}),
+                lineage: {
+                  relationshipToParent: "peer",
+                  parentThreadId: threadId,
+                  rootThreadId: thread.lineage.rootThreadId,
+                },
+                workspaceStrategy,
+                createdBy: "agent",
+                creationSource: "server",
+                initialMessage: input,
+              })
+              .pipe(Effect.provideService(PeerAdmission, admission));
           } else {
             yield* threads
               .dispatch({
@@ -321,6 +341,10 @@ export const TeamRoomServiceLive = Layer.effect(
                 creationSource: "server",
               })
               .pipe(
+                Effect.provideService(PeerAdmission, {
+                  ...admission,
+                  childPath: binding?.worktreePath ?? null,
+                }),
                 Effect.provideService(DispatchModeLimit, {
                   runtimeMode: thread.runtimeMode,
                   interactionMode: thread.interactionMode,
@@ -333,15 +357,7 @@ export const TeamRoomServiceLive = Layer.effect(
           const childRun = runs[0];
           if (!childRun) return yield* new RoomError({ message: "Peer run was not created" });
           room.children.set(child, childRun.id);
-          bindings.set(teamKey(peer), child);
-          if (create)
-            yield* threads
-              .dispatch({
-                type: "thread.metadata.update",
-                threadId,
-                commandId: CommandId.make(key + ":bind"),
-              })
-              .pipe(Effect.provideService(PeerBinding, { modelSelection: peer, threadId: child }));
+          let needsBinding = create;
           while (!room.stopped) {
             const parent = yield* store.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
             if (
@@ -357,6 +373,31 @@ export const TeamRoomServiceLive = Layer.effect(
               turnItemRunId: childRun.id,
               turnItemTypes: ["assistant_message"],
             });
+            // A new Git worktree gets its path asynchronously during preparation.
+            if (
+              needsBinding &&
+              (workspaceStrategy.type !== "worktree" || snapshot.thread.worktreePath !== null)
+            ) {
+              const next = {
+                modelSelection: peer,
+                threadId: child,
+                worktreePath: snapshot.thread.worktreePath,
+              };
+              yield* threads
+                .dispatch({
+                  type: "thread.metadata.update",
+                  threadId,
+                  commandId: CommandId.make(key + ":bind"),
+                  expectedBranch: thread.branch,
+                  expectedWorktreePath: thread.worktreePath,
+                })
+                .pipe(
+                  Effect.provideService(PeerBinding, next),
+                  Effect.provideService(PeerAdmission, admission),
+                );
+              bindings.set(teamKey(peer), next);
+              needsBinding = false;
+            }
             const status = snapshot.runs[0]?.status;
             const reply = snapshot.turnItems
               .flatMap((i) =>

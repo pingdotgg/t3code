@@ -1,4 +1,10 @@
-import type { OrchestrationV2TeamPeerBinding, ThreadId } from "@t3tools/contracts";
+import type {
+  RunId,
+  RunAttemptId,
+  ProjectId,
+  OrchestrationV2TeamPeerBinding,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 
 // Server-only dispatch context. Neither operation is accepted from the wire.
@@ -14,3 +20,16 @@ export const PeerBinding = Context.Reference<OrchestrationV2TeamPeerBinding | un
   "t3/PeerBinding",
   { defaultValue: () => undefined },
 );
+
+export const PeerAdmission = Context.Reference<
+  | {
+      readonly threadId: ThreadId;
+      readonly projectId: ProjectId;
+      readonly runId: RunId;
+      readonly activeAttemptId: RunAttemptId;
+      readonly branch: string | null;
+      readonly worktreePath: string | null;
+      readonly childPath?: string | null;
+    }
+  | undefined
+>("t3/PeerAdmission", { defaultValue: () => undefined });

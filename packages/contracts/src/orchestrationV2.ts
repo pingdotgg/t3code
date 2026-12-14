@@ -284,6 +284,7 @@ export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage):
 
 /** Persistent backing thread for one equal peer inside a multi-agent Team room. */
 export const OrchestrationV2TeamPeerBinding = Schema.Struct({
+  worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   modelSelection: ModelSelection,
   threadId: ThreadId,
 });

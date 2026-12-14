@@ -20,7 +20,7 @@ import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { ProviderRuntimeRecoveryService } from "./ProviderRuntimeRecoveryService.ts";
-import { PeerCreation } from "./PeerRoomDispatch.ts";
+import { PeerAdmission, PeerCreation } from "./PeerRoomDispatch.ts";
 import { layerFromAdapters } from "./ProviderAdapterRegistry.ts";
 import { layerWithRegistry } from "./testkit/ProviderReplayHarness.ts";
 import type { ThreadLaunchInput } from "./ThreadLaunchService.ts";
@@ -65,13 +65,31 @@ it.live.each([
             ...(input.toolOverrides ? { toolOverrides: input.toolOverrides } : {}),
             modelSelection: input.modelSelection,
             branch: null,
-            worktreePath: input.workspaceStrategy.type === "worktree" ? `/tmp/${child}` : null,
+            worktreePath:
+              input.workspaceStrategy.type === "worktree"
+                ? `/tmp/${child}`
+                : input.workspaceStrategy.type === "existing_worktree"
+                  ? input.workspaceStrategy.worktreePath
+                  : null,
             runtimeMode: input.runtimeMode,
             interactionMode: input.interactionMode,
             createdBy: "agent",
             creationSource: "server",
           })
           .pipe(Effect.provideService(PeerCreation, input.lineage));
+        const busy = scenario === "stop" && input.modelSelection.model === teamMembers[0]!.model;
+        if (busy)
+          yield* server.dispatch({
+            type: "message.dispatch",
+            threadId: child,
+            commandId: CommandId.make("independent"),
+            messageId: MessageId.make("independent"),
+            text: "independent",
+            attachments: [],
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
+          });
         yield* server.dispatch({
           type: "message.dispatch",
           threadId: child,
@@ -79,7 +97,7 @@ it.live.each([
           messageId: message.messageId!,
           text: message.text,
           attachments: message.attachments,
-          dispatchMode: { type: "defer_start" },
+          dispatchMode: busy ? { type: "start_immediately" } : { type: "defer_start" },
           createdBy: "agent",
           creationSource: "server",
         });
@@ -96,6 +114,7 @@ it.live.each([
     server = yield* OrchestratorV2;
     const worker = yield* OrchestrationEffectWorkerV2;
     const sink = yield* EventSinkV2;
+    const worktreePath = scenario === "partial" ? "/tmp/moved-room" : null;
     const branch = scenario === "review" ? "main" : null;
     yield* server.dispatch({
       type: "thread.create",
@@ -110,7 +129,7 @@ it.live.each([
       runtimeMode: "full-access",
       interactionMode: "default",
       branch,
-      worktreePath: null,
+      worktreePath,
       createdBy: "user",
       creationSource: "web",
     });
@@ -186,7 +205,11 @@ it.live.each([
     for (const launch of launches) {
       assert.deepEqual(
         launch.workspaceStrategy,
-        branch ? { type: "worktree", baseRef: branch } : { type: "root" },
+        branch
+          ? { type: "worktree", baseRef: branch }
+          : worktreePath
+            ? { type: "existing_worktree", worktreePath }
+            : { type: "root" },
       );
       assert.deepEqual(launch.linkOrigin, running.thread.linkOrigin);
       assert.include(launch.initialMessage!.text, 'round="1"');
@@ -242,21 +265,48 @@ it.live.each([
         runId: running.runs[0]!.id,
         commandId: CommandId.make("stop"),
       });
+      // A stale sender can arrive before the Stop job has reached the coordinator.
+      const child = peers.find((p) => p.modelSelection.model === teamMembers[1]!.model)!.threadId;
+      yield* server
+        .dispatch({
+          type: "message.dispatch",
+          threadId: child,
+          commandId: CommandId.make("late"),
+          messageId: MessageId.make("late"),
+          text: "late",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "server",
+        })
+        .pipe(
+          Effect.provideService(PeerAdmission, {
+            threadId,
+            runId: running.runs[0]!.id,
+            activeAttemptId: running.attempts[0]!.id,
+            branch,
+            worktreePath,
+            projectId,
+            childPath: null,
+          }),
+          Effect.exit,
+        );
+      assert.lengthOf((yield* server.getThreadProjection(child)).messages, 1);
       yield* worker.drain();
       yield* waitFor(
         (event) =>
           event.threadId !== threadId &&
           event.type === "run.updated" &&
-          event.payload.status === "interrupted",
+          (event.payload.status === "cancelled" || event.payload.status === "interrupted"),
         2,
       );
       const stopped = yield* read;
       assert.equal(stopped.runs[0]?.status, "interrupted");
       assert.isFalse(stopped.turnItems.some((i) => i.type === "assistant_message" && i.streaming));
       for (const peer of peers)
-        assert.equal(
-          (yield* server.getThreadProjection(peer.threadId)).runs[0]?.status,
-          "interrupted",
+        assert.deepEqual(
+          (yield* server.getThreadProjection(peer.threadId)).runs.map((r) => r.status),
+          peer.threadId === child ? ["interrupted"] : ["preparing", "cancelled"],
         );
       return;
     }

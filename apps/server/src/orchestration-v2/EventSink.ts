@@ -17,6 +17,7 @@ import {
   ThreadId,
   ThreadTokenUsageSnapshot,
 } from "@t3tools/contracts";
+import { PeerAdmission } from "./PeerRoomDispatch.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -1134,6 +1135,53 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          const reject = Effect.fn("EventSink.rejectCommand")(function* (error: string) {
+            const receipt: CommandReceiptStore.CommandReceiptV2 = {
+              commandId: input.commandId,
+              threadId: input.threadId,
+              commandType: input.commandType,
+              acceptedAt: input.acceptedAt,
+              resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
+              status: "rejected",
+              error,
+            };
+            yield* commandReceipts.upsert(receipt);
+            return {
+              receipt,
+              storedEvents: [],
+              committed: false as const,
+              cancelledEffectIds: [],
+            };
+          });
+          // Stop and peer admission must be ordered by the same database write transaction.
+          const room = yield* PeerAdmission;
+          if (
+            room &&
+            (input.commandType === "message.dispatch" ||
+              input.commandType === "thread.create" ||
+              (input.commandType === "thread.metadata.update" && input.threadId === room.threadId))
+          ) {
+            const current = yield* sql`
+              SELECT 1 FROM orchestration_v2_projection_runs AS r
+              JOIN orchestration_v2_projection_threads AS t ON t.thread_id = r.thread_id
+              WHERE r.thread_id = ${room.threadId} AND r.run_id = ${room.runId}
+                AND r.status = 'running' AND json_extract(r.payload_json, '$.activeAttemptId') = ${room.activeAttemptId}
+                AND t.deleted_at IS NULL AND t.project_id = ${room.projectId}
+                AND json_extract(t.payload_json, '$.worktreePath') IS ${room.worktreePath}
+                AND json_extract(t.payload_json, '$.branch') IS ${room.branch}
+            `;
+            if (!current.length) return yield* reject("Peer room is no longer current.");
+            if (room.childPath !== undefined) {
+              const child = yield* sql`
+                SELECT 1 FROM orchestration_v2_projection_threads
+                WHERE thread_id = ${input.threadId} AND project_id = ${room.projectId}
+                  AND deleted_at IS NULL AND archived_at IS NULL
+                  AND json_extract(payload_json, '$.worktreePath') IS ${room.childPath}
+              `;
+              if (!child.length) return yield* reject("Peer workspace is no longer current.");
+            }
+          }
+
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.
           if (input.commandType === "thread.fork") {
@@ -1146,22 +1194,7 @@ const layerBase: Layer.Layer<
                 WHERE thread_id = ${sourceId} AND deleted_at IS NULL
               `;
               if (source.length === 0) {
-                const receipt: CommandReceiptStore.CommandReceiptV2 = {
-                  commandId: input.commandId,
-                  threadId: input.threadId,
-                  commandType: input.commandType,
-                  acceptedAt: input.acceptedAt,
-                  resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
-                  status: "rejected",
-                  error: "Cannot fork a missing or deleted thread.",
-                };
-                yield* commandReceipts.upsert(receipt);
-                return {
-                  receipt,
-                  storedEvents: [],
-                  committed: false as const,
-                  cancelledEffectIds: [],
-                };
+                return yield* reject("Cannot fork a missing or deleted thread.");
               }
             }
           }

@@ -16,13 +16,17 @@ import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, UsersIcon, XIcon } from "l
 import { memo, useState } from "react";
 import { cn } from "~/lib/utils";
 import type { AppModelOption } from "../../modelSelection";
-import type { ProviderInstanceEntry } from "../../providerInstances";
+import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
-import { getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
+import { resolveModelPickerSelectedModel, shouldOfferModelPickerSetup } from "./ModelPickerContent";
+import {
+  type ModelEsque,
+  getDisplayModelName,
+  getTriggerDisplayModelName,
+} from "./providerIconUtils";
 
 function statusDotClass(status: TeamMemberStatus): string {
   switch (status) {
@@ -85,21 +89,22 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
   const activeKeys = new Set<string>(roster.members.map((member) => member.key));
 
   const addableModels = props.onAddMember
-    ? props.instanceEntries
-        .filter((entry) => entry.enabled && entry.isAvailable)
-        .flatMap((entry) =>
-          (props.modelOptionsFor?.(entry) ?? entry.models)
-            .filter(
-              (model) =>
-                !activeKeys.has(teamModelKey({ instanceId: entry.instanceId, model: model.slug })),
-            )
-            .map((model) => ({
-              entry,
-              slug: model.slug,
-              name: getDisplayModelName(model),
-              key: `${entry.instanceId}:${model.slug}`,
-            })),
-        )
+    ? props.instanceEntries.filter(isProviderInstancePickerReady).flatMap((entry) => {
+        const options: readonly ModelEsque[] = props.modelOptionsFor?.(entry) ?? entry.models;
+        if (shouldOfferModelPickerSetup(entry, options)) return [];
+        return options
+          .filter(
+            (model) =>
+              !model.isUnavailable &&
+              !activeKeys.has(teamModelKey({ instanceId: entry.instanceId, model: model.slug })),
+          )
+          .map((model) => ({
+            entry,
+            slug: model.slug,
+            name: getDisplayModelName(model),
+            key: `${entry.instanceId}:${model.slug}`,
+          }));
+      })
     : [];
 
   const describeSelection = (selection: ModelSelection) => {
