@@ -290,7 +290,7 @@ host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.st
 })();</script>`;
   // Preserve captured CSP ahead of executable code, including this bootstrap.
   const prefix =
-    /^(?:\uFEFF?\s*<!doctype\s+html\s*>\s*)?(?:<meta http-equiv="Content-Security-Policy" content="[^"]*">)?/i.exec(
+    /^(?:\uFEFF?\s*<!doctype[^>]*>\s*)?(?:<meta http-equiv="Content-Security-Policy" content="[^"]*">)?/i.exec(
       html,
     )![0];
   return `${prefix || "<!doctype html>"}${bootstrap}${html.slice(prefix.length)}`;

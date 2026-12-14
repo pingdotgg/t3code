@@ -5,6 +5,7 @@ import {
   injectMcpAppCsp,
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
+  injectMcpAppThemeBootstrap,
   mcpAppContentSecurityPolicy,
   mcpAppToolCallableByApp,
   mcpAppToolResourceUri,
@@ -95,6 +96,21 @@ describe("injectMcpAppDocumentBootstrap", () => {
     expect(replies).toEqual([{ alive: 1 }, { closed: true }]);
     expect(delivered).toEqual(["hello"]);
     expect(closes).toBe(1);
+  });
+
+  it("keeps non-HTML5 doctypes and captured CSP ahead of bootstrap scripts", () => {
+    for (const doctype of [
+      '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">',
+      '<!DOCTYPE html SYSTEM "about:legacy-compat">',
+    ]) {
+      const saved = injectMcpAppCsp(`${doctype}<html><body>hi</body></html>`, undefined);
+      const served = injectMcpAppDocumentBootstrap(
+        injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(saved)),
+        "document-proof",
+      );
+      expect(served.startsWith(`${doctype}<meta http-equiv="Content-Security-Policy"`)).toBe(true);
+      expect(served.indexOf("Content-Security-Policy")).toBeLessThan(served.indexOf("<script>"));
+    }
   });
 });
 
