@@ -2,7 +2,10 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  resolveUserMessagePresentation,
+  withoutVoiceReferences,
+} from "@t3tools/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -136,7 +139,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
-        stripAttachmentOnlyBootstrapPrompt(entry.text),
+        withoutVoiceReferences(
+          stripAttachmentOnlyBootstrapPrompt(entry.text),
+          entry.context,
+          entry.attachments,
+        ),
         (text) => [
           ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
           ...collectComposerModelMentions(text).filter((mention) =>
@@ -243,7 +250,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
         const presentation = message ? resolveUserMessagePresentation(message) : null;
         const attribution = presentation?.attribution ?? null;
-        const displayText = queuedDisplayText(presentation?.text ?? text);
+        const displayText = queuedDisplayText(
+          withoutVoiceReferences(presentation?.text ?? text, context, attachments),
+        );
         const title =
           displayText ||
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
