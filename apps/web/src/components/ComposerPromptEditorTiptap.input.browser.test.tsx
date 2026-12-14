@@ -916,9 +916,9 @@ it.each([
 });
 
 it.each([
-  ["1. a\n2. b\n   - c", "9. a\n10. b\n    - c"],
-  ["1. a\n2. b\n   - c\n3. d", "9. a\n10. b\n    - c\n11. d"],
-])("pastes %j into item 9 with nested items kept under item 10", async (pasted, items) => {
+  ["1. a\n2. b\n   - c", "8. x\n9. a\n10. b\n    - c\n11. y\n    - z"],
+  ["1. a\n2. b\n   - c\n3. d", "8. x\n9. a\n10. b\n    - c\n11. d\n12. y\n    - z"],
+])("pastes %j into item 9 with nested items kept under item 10", async (pasted, expected) => {
   await using screen = await mountEditor("8. x\n9. \n10. y\n    - z");
   const { editor } = screen;
   let emptyItemAt = -1;
@@ -933,10 +933,7 @@ it.each([
     clipboardData.setData("text/plain", pasted);
     editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
   });
-  const next = items.split("\n").filter((line) => /^\d/.test(line)).length + 9;
-  expect(serializeEditorDoc(editor.state.doc).value).toBe(
-    `8. x\n${items}\n${next}. y\n${" ".repeat(String(next).length + 2)}- z`,
-  );
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
 });
 
 it.each([
