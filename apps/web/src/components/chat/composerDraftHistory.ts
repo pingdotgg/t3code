@@ -2,6 +2,7 @@ import { closeHistory, history, redo, redoDepth, undo, undoDepth } from "@tiptap
 import type { Schema } from "@tiptap/pm/model";
 import { EditorState, type Plugin, Selection } from "@tiptap/pm/state";
 
+import { type ComposerImageHistoryStep, imageHistoryStep } from "../../composer-image-history";
 import { collapseDetachedMarkdownSource } from "../../composer-markdown-source";
 import { COMPOSER_UNDO_GROUP_DELAY } from "../../composer-undo-grouping";
 import {
@@ -14,6 +15,7 @@ import {
 } from "./composerDraftHistoryCache";
 
 interface HistorySnapshot {
+  readonly imageStep?: ComposerImageHistoryStep | undefined;
   readonly doc: Record<string, unknown>;
   readonly selection: Record<string, unknown>;
 }
@@ -22,8 +24,9 @@ function hasComposerHistory(state: EditorState): boolean {
   return undoDepth(state) > 0 || redoDepth(state) > 0;
 }
 
-function snapshotOf(state: EditorState): HistorySnapshot {
+function snapshotOf(state: EditorState, imageStep?: ComposerImageHistoryStep): HistorySnapshot {
   return {
+    imageStep,
     doc: state.doc.toJSON() as Record<string, unknown>,
     selection: state.selection.toJSON() as Record<string, unknown>,
   };
@@ -61,10 +64,10 @@ function rehydrateEditorState(
     let next: EditorState | null = null;
     const applied = undo(cursor, (tr) => {
       next = cursor.apply(tr);
+      past.push(snapshotOf(next, imageHistoryStep(tr)));
     });
     if (!applied || !next) break;
     cursor = next;
-    past.push(snapshotOf(cursor));
   }
 
   cursor = cleanState;
@@ -73,10 +76,10 @@ function rehydrateEditorState(
     let next: EditorState | null = null;
     const applied = redo(cursor, (tr) => {
       next = cursor.apply(tr);
+      future.push(snapshotOf(next, imageHistoryStep(tr)));
     });
     if (!applied || !next) break;
     cursor = next;
-    future.push(snapshotOf(cursor));
   }
 
   const timeline = [...past.reverse(), snapshotOf(cleanState), ...future];
@@ -95,10 +98,14 @@ function rehydrateEditorState(
     for (let index = 0; index < rest.length; index += 1) {
       const entry = rest[index]!;
       const nextDoc = targetSchema.nodeFromJSON(entry.doc);
-      if (!replayed.doc.eq(nextDoc)) {
-        const tr = closeHistory(
-          replayed.tr.replaceWith(0, replayed.doc.content.size, nextDoc.content),
-        );
+      // Each image edit closes its own group. Past snapshots were collected going backwards.
+      const imageStep =
+        index < futureStartIndex ? past[index]?.imageStep?.invert() : entry.imageStep;
+      const docChanged = !replayed.doc.eq(nextDoc);
+      if (imageStep || docChanged) {
+        const tr = closeHistory(replayed.tr);
+        if (docChanged) tr.replaceWith(0, replayed.doc.content.size, nextDoc.content);
+        if (imageStep) tr.step(imageStep);
         replayed = replayed.apply(tr);
         if (index >= futureStartIndex) replayedFutureSteps += 1;
       }

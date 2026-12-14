@@ -1,4 +1,5 @@
 import type { Editor, EditorEvents } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
 import {
   flatToMarkdown,
   flatToPm,
@@ -11,15 +12,21 @@ import {
   formatInlineContextReference,
   inlineContextReferenceReplacement,
 } from "../lib/composerContextReferences";
+import { ComposerImageHistoryStep, type ComposerImageAddition } from "../composer-image-history";
 import { markAsClipboardEdit } from "../composer-undo-grouping";
 
 const INSERTION_ORDER_META = "composerAttachmentInsertionOrder";
 let nextInsertionOrder = 0;
 
-export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey: () => string) {
+export function captureComposerAttachmentInsertion(
+  editor: Editor,
+  readDraftKey: () => string,
+  at?: "caret",
+) {
   const order = nextInsertionOrder++;
   const draftKey = readDraftKey();
   let { from, to } = editor.state.selection;
+  if (at === "caret") to = from;
   let lost = false;
   let doc = editor.state.doc;
   // Switching threads swaps the draft without a transaction, so positions follow only this
@@ -64,7 +71,10 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
     editor.off("transaction", track);
   };
   return {
-    insert: (references: ReadonlyArray<ComposerContextReference>): boolean => {
+    insert: (
+      references: ReadonlyArray<ComposerContextReference>,
+      imageHistory?: ComposerImageAddition,
+    ): boolean => {
       dispose();
       if (editor.isDestroyed || !followDraft(editor.state.doc)) return false;
       if (lost || references.length === 0) return false;
@@ -94,6 +104,7 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
       const tr = editor.state.tr;
       if (parent.isTextblock && acceptsReference && edit.text.startsWith("\n")) tr.split(from);
       tr.replaceWith(tr.mapping.map(from), tr.mapping.map(replaceEnd), content);
+      if (imageHistory) closeHistory(tr).step(new ComposerImageHistoryStep(imageHistory));
       editor.view.dispatch(
         markAsClipboardEdit(tr, "paste").setMeta(INSERTION_ORDER_META, {
           order,

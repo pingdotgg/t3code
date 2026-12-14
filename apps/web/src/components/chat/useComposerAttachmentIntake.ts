@@ -26,6 +26,7 @@ import {
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
+import { toRetainedComposerImage, type ComposerImageAddition } from "../../composer-image-history";
 import { type PendingUserInput } from "../../session-logic";
 import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
 import {
@@ -111,6 +112,7 @@ export function useComposerAttachmentIntake(input: {
     selection?: { start: number; end: number },
     pendingInsertion?: ComposerAttachmentInsertion,
     focus?: boolean,
+    imageHistory?: ComposerImageAddition,
   ) => boolean;
   /** `replacesUpload` asks for a path only where the backend is known to share this disk. */
   readonly createLocalFileFallbackPathResolver?: () =>
@@ -521,16 +523,29 @@ export function useComposerAttachmentIntake(input: {
     for (const image of nextImages) {
       if (!storedImageIds.has(image.id)) URL.revokeObjectURL(image.previewUrl);
     }
-    if (storedImages.length > 0 && imageAttachmentsGetChips && !movedThread) {
-      insertedAny =
-        joinPreparedImagesToDraft(() =>
-          insertAttachmentReferences(
-            storedImages.map(imageContextReference),
-            undefined,
-            pendingInsertion,
-            options?.focus,
-          ),
-        ) || insertedAny;
+    if (storedImages.length > 0 && !movedThread) {
+      const draftImages = getComposerDraft(attachmentDraftTarget)?.images ?? storedImages;
+      const imageHistory: ComposerImageAddition = {
+        kind: "add",
+        targetKey: attachmentTargetKey,
+        images: draftImages
+          .map(toRetainedComposerImage)
+          .filter((image) => storedImageIds.has(image.id)),
+      };
+      if (imageAttachmentsGetChips && !questionAttachmentTarget) {
+        insertedAny =
+          joinPreparedImagesToDraft(() =>
+            insertAttachmentReferences(
+              storedImages.map(imageContextReference),
+              undefined,
+              pendingInsertion,
+              options?.focus,
+              imageHistory,
+            ),
+          ) || insertedAny;
+      } else {
+        composerEditorRef.current?.recordImageHistory(imageHistory);
+      }
     }
     // Only failures are reported here. Success must not pass `null`: by
     // now other work (a failed send, an overlapping paste) may have set a

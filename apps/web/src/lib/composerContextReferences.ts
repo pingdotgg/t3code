@@ -89,6 +89,7 @@ export function appendInlineContextReference(
 export function removeInlineContextReference(
   prompt: string,
   contextId: string,
+  onRemove?: (start: number, end: number) => void,
 ): { prompt: string; cursor: number } {
   const occurrences = collectComposerContextReferences(prompt).filter(
     (candidate) => candidate.contextId === contextId,
@@ -100,6 +101,11 @@ export function removeInlineContextReference(
     let { start, end } = occurrence;
     if (result[end] === " ") end += 1;
     else if (result[start - 1] === " ") start -= 1;
+    // The editor applies the same deletions right to left, preserving paragraph boundaries.
+    if (onRemove && end === result.length) {
+      while (start > 0 && (result[start - 1] === " " || result[start - 1] === "\t")) start--;
+    }
+    onRemove?.(start, end);
     result = `${result.slice(0, start)}${result.slice(end)}`;
     cursor = start;
   }

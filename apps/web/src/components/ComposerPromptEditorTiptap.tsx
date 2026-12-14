@@ -71,6 +71,7 @@ import {
   expandCollapsedComposerCursor,
   pastedPathQueryLength,
 } from "~/composer-logic";
+import { releaseThreadUndoShortcut } from "~/hooks/showThreadUndoNotice";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { caretLineDirection, ComposerTextDirectionExtension } from "~/composer-text-direction";
@@ -128,7 +129,15 @@ import {
   markAsClipboardEdit,
   markAsCompositionReplace,
 } from "~/composer-undo-grouping";
-import { collectInlineContextIds } from "~/lib/composerContextReferences";
+import {
+  collectInlineContextIds,
+  removeInlineContextReference,
+} from "~/lib/composerContextReferences";
+import {
+  ComposerImageHistoryStep,
+  imageHistoryStep,
+  type ComposerImageHistoryChange,
+} from "~/composer-image-history";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { isRichTextFormattingShortcut } from "~/keybindings";
@@ -191,7 +200,8 @@ export interface ComposerPromptEditorHandle {
   focusAtEnd: () => void;
   pasteAtCodeBlockEnd: (clipboardData: DataTransfer) => boolean;
   readSelectionRange: () => { start: number; end: number };
-  captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
+  captureAttachmentInsertion: (at?: "caret") => ComposerAttachmentInsertion | undefined;
+  recordImageHistory: (change: ComposerImageHistoryChange, removeContextId?: string) => boolean;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
   readSnapshot: () => {
     value: string;
@@ -204,8 +214,11 @@ export interface ComposerPromptEditorHandle {
 
 export interface ComposerPromptEditorProps {
   draftKey?: string;
+  historyResetKey?: number;
   /** The value is a question answer that temporarily replaces the draft. */
   answeringQuestion?: boolean;
+  /** Attachment target key for image undo/redo steps (defaults to draftKey). */
+  imageTargetKey?: string;
   value: string;
   cursor: number;
   richTextEnabled?: boolean;
@@ -249,6 +262,8 @@ export interface ComposerPromptEditorProps {
   onCitationSubmitAndSend?: () => boolean;
   /** Saves unsaved citation text into draftKey's replacedValue when a rewrite or draft switch replaces the document. */
   onCitationDraftSave?: (replacedValue: string, savedValue: string, draftKey: string) => void;
+  onBeforeImageHistoryChange?: (change: ComposerImageHistoryChange) => boolean;
+  onImageHistoryChange?: (change: ComposerImageHistoryChange) => void;
   /** Stored draft accessors so citation-comment dictation survives switching threads. */
   citationVoiceDraft?: ComposerCitationVoiceDraft | undefined;
   onPaste: (
@@ -1278,6 +1293,8 @@ function ComposerPromptEditorTiptapInner(
     onPageScrollRelease,
     onCitationSubmitAndSend,
     onCitationDraftSave,
+    onBeforeImageHistoryChange,
+    onImageHistoryChange,
     citationVoiceDraft,
     onPaste,
     editorRef,
@@ -1299,6 +1316,8 @@ function ComposerPromptEditorTiptapInner(
     onPageScrollRelease,
     isPathQueryActive,
     importContextFragment,
+    onBeforeImageHistoryChange,
+    onImageHistoryChange,
   }));
 
   const { environmentId } = use(ComposerContextActionsContext);
@@ -1323,6 +1342,8 @@ function ComposerPromptEditorTiptapInner(
   const [openCitation, setOpenCitation] = useState<OpenCitationComment | null>(null);
   const citationDraftRef = useRef<{ key: string; comment: string } | null>(null);
   const [isEmpty, setIsEmpty] = useState(value.length === 0);
+  const imageTargetKey = props.imageTargetKey ?? props.draftKey ?? "";
+  const historyResetKey = props.historyResetKey ?? 0;
   const draftKey = props.answeringQuestion
     ? questionAnswerKey(props.draftKey ?? "")
     : (props.draftKey ?? "");
@@ -1334,6 +1355,8 @@ function ComposerPromptEditorTiptapInner(
   }
   const hiddenThread = use(HiddenThreadContext);
   const appliedDraftKeyRef = useRef(draftKey);
+  const appliedHistoryResetKeyRef = useRef(historyResetKey);
+  const appliedTargetKeyRef = useRef(imageTargetKey);
   const draftSetAsideRef = useRef<{ key: string; state: EditorState } | null>(null);
 
   const citationCommentActions = {
@@ -1596,9 +1619,22 @@ function ComposerPromptEditorTiptapInner(
     return true;
   };
 
+  const [imageHistory] = useState(() =>
+    Extension.create({
+      name: "composer-image-history",
+      priority: 200,
+      dispatchTransaction({ transaction, next }) {
+        if (isHistoryTransaction(transaction)) {
+          const step = imageHistoryStep(transaction);
+          if (step && readCallbacks().onBeforeImageHistoryChange?.(step.change) === false) return;
+        }
+        next(transaction);
+      },
+    }),
+  );
   const editor = useEditor(
     {
-      extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
+      extensions: [...(richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS), imageHistory],
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,
@@ -1981,6 +2017,13 @@ function ComposerPromptEditorTiptapInner(
           );
         },
       },
+      onTransaction: ({ transaction }) => {
+        if (isApplyingControlledUpdateRef.current) return;
+        const step = imageHistoryStep(transaction);
+        if (!step) return;
+        if (isHistoryTransaction(transaction)) readCallbacks().onImageHistoryChange?.(step.change);
+        else releaseThreadUndoShortcut();
+      },
       onUpdate: ({ editor: updated, transaction }) => {
         // Undo can restore a chip for a skill or model the environment no longer offers.
         if (!literalText && isHistoryTransaction(transaction)) {
@@ -2127,8 +2170,12 @@ function ComposerPromptEditorTiptapInner(
     // it. Caching each draft's EditorState keeps undo isolated per thread while preserving it
     // when returning to a thread.
     const previousDraftKey = appliedDraftKeyRef.current;
-    const draftChanged = previousDraftKey !== draftKey;
+    const historyReset = appliedHistoryResetKeyRef.current !== historyResetKey;
+    const targetChanged = appliedTargetKeyRef.current !== imageTargetKey;
+    const draftChanged = previousDraftKey !== draftKey || targetChanged || historyReset;
     appliedDraftKeyRef.current = draftKey;
+    appliedHistoryResetKeyRef.current = historyResetKey;
+    appliedTargetKeyRef.current = imageTargetKey;
     const initialSelection = !hasAppliedControlledSelectionRef.current || draftChanged;
     hasAppliedControlledSelectionRef.current = true;
     const previousSnapshot = snapshotRef.current;
@@ -2192,7 +2239,7 @@ function ComposerPromptEditorTiptapInner(
         : null;
     if (draftChanged) {
       const localSetAside = draftSetAsideRef.current;
-      draftSetAsideRef.current = null;
+      if (previousDraftKey !== draftKey) draftSetAsideRef.current = null;
       citationRequestRef.current = null;
       const keepsLocalSetAside =
         !isPersistentDraftKey(previousDraftKey) && draftKey === questionAnswerKey(previousDraftKey);
@@ -2202,12 +2249,12 @@ function ComposerPromptEditorTiptapInner(
         previousDraftKey,
         isPersistentDraftKey(previousDraftKey) || keepsLocalSetAside ? "state" : "none",
       );
-      if (isPersistentDraftKey(previousDraftKey)) {
+      if (!historyReset && isPersistentDraftKey(previousDraftKey)) {
         saveComposerDraftEditorState(previousDraftKey, outgoingState, editorMode);
       } else if (keepsLocalSetAside) {
         draftSetAsideRef.current = { key: previousDraftKey, state: outgoingState };
       }
-      const restoredState = restoreSavedDraftState(localSetAside);
+      const restoredState = historyReset ? null : restoreSavedDraftState(localSetAside);
       if (restoredState) {
         applyRestoredHistoryState(restoredState);
       } else {
@@ -2292,6 +2339,8 @@ function ComposerPromptEditorTiptapInner(
     editor,
     editorMode,
     expandEditorCursor,
+    historyResetKey,
+    imageTargetKey,
     initialExpandedCursor,
     literalText,
     richText,
@@ -2444,10 +2493,33 @@ function ComposerPromptEditorTiptapInner(
         readSnapshot();
         return selectionRangeRef.current;
       },
-      captureAttachmentInsertion: () =>
-        editor
-          ? captureComposerAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
-          : undefined,
+      captureAttachmentInsertion: (at) => {
+        if (!editor || editor.isDestroyed) return undefined;
+        return captureComposerAttachmentInsertion(
+          editor,
+          () => `${appliedDraftKeyRef.current}\u0000${appliedHistoryResetKeyRef.current}`,
+          at,
+        );
+      },
+      recordImageHistory: (change, removeContextId) => {
+        if (!editor || editor.isDestroyed) return false;
+        if (appliedTargetKeyRef.current && appliedTargetKeyRef.current !== change.targetKey) {
+          return false;
+        }
+        if (change.kind !== "replace" && change.images.length === 0) return false;
+        const tr = editor.state.tr;
+        if (removeContextId && !literalText) {
+          const map = serializeEditorDoc(editor.state.doc);
+          removeInlineContextReference(map.value, removeContextId, (start, end) => {
+            const from = flatToPm(map, markdownToFlat(map, start));
+            const to = flatToPm(map, markdownToFlat(map, end));
+            if (to > from) tr.delete(from, to);
+          });
+        }
+        closeHistory(tr).step(new ComposerImageHistoryStep(change));
+        editor.view.dispatch(markAsClipboardEdit(tr, change.kind === "remove" ? "cut" : "paste"));
+        return true;
+      },
       requestCitationComment: (request) => {
         citationRequestRef.current = request;
         if (!editor) return;

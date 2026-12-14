@@ -14,7 +14,7 @@ import {
 
 import { type ServerProviderSkill } from "@t3tools/contracts";
 import type { Editor } from "@tiptap/core";
-import { closeHistory } from "@tiptap/pm/history";
+import { closeHistory, redoDepth, undoDepth } from "@tiptap/pm/history";
 import { TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -68,7 +68,16 @@ function Composer({
   editorRef = createRef<ComposerPromptEditorHandle>(),
   placeholder = "",
   placeholderSuffix,
-}: {
+  ...historyProps
+}: Pick<
+  ComposerPromptEditorProps,
+  | "draftKey"
+  | "answeringQuestion"
+  | "imageTargetKey"
+  | "historyResetKey"
+  | "onBeforeImageHistoryChange"
+  | "onImageHistoryChange"
+> & {
   value: string;
   richTextEnabled: boolean;
   skills: ReadonlyArray<ServerProviderSkill>;
@@ -84,6 +93,7 @@ function Composer({
   const [prompt, setPrompt] = useState({ value, cursor: value.length });
   return (
     <ComposerPromptEditor
+      {...historyProps}
       editorRef={editorRef}
       value={prompt.value}
       cursor={prompt.cursor}
@@ -886,6 +896,168 @@ it.each([true])(
     await vi.waitFor(() => expect(editor.getText()).toBe("DrXaft"));
   },
 );
+
+it("keeps a rejected image-restore history event intact until preflight allows it", async () => {
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  const file = new File(["img"], "shot.png", { type: "image/png" });
+  const retained = {
+    id: "shot-1",
+    name: "shot.png",
+    mimeType: "image/png",
+    sizeBytes: file.size,
+    file,
+    index: 0,
+  };
+  const chipRef = { kind: "image" as const, contextId: "image_shot-1", label: "shot.png" };
+  const ref = formatInlineContextReference(chipRef);
+  const initialPrompt = `Check ${ref} and ${ref} carefully`;
+  let allowRestore = false;
+  const applied = vi.fn();
+
+  await using screen = await render(
+    <Composer
+      value={initialPrompt}
+      richTextEnabled
+      skills={[]}
+      editorRef={editorRef}
+      onBeforeImageHistoryChange={() => allowRestore}
+      onImageHistoryChange={applied}
+    />,
+  );
+  const editor = editorIn(screen.container);
+  await act(() => {
+    editor.view.focus();
+    expect(
+      editorRef.current?.recordImageHistory(
+        { kind: "remove", targetKey: "draft-1", images: [retained] },
+        chipRef.contextId,
+      ),
+    ).toBe(true);
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("Check and carefully");
+  expect(undoDepth(editor.state)).toBe(1);
+
+  // Blocked restore: neither the chips nor the history stack advances.
+  await act(() => {
+    editor.commands.undo();
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("Check and carefully");
+  expect(undoDepth(editor.state)).toBe(1);
+  expect(applied).not.toHaveBeenCalled();
+
+  // Once space is available, the same undo event restores both chips and retained File.
+  allowRestore = true;
+  await act(() => {
+    editor.commands.undo();
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(initialPrompt);
+  expect(applied).toHaveBeenCalledWith({ kind: "add", targetKey: "draft-1", images: [retained] });
+});
+
+it("isolates question image history, restores the draft on return, and resets on historyResetKey", async () => {
+  const draftImage = {
+    id: "img-draft",
+    name: "draft.png",
+    mimeType: "image/png",
+    sizeBytes: 3,
+    file: new File(["png"], "draft.png", { type: "image/png" }),
+    index: 0,
+  };
+  const questionImage = {
+    id: "img-q1",
+    name: "question.png",
+    mimeType: "image/png",
+    sizeBytes: 3,
+    file: new File(["png"], "question.png", { type: "image/png" }),
+    index: 0,
+  };
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  const applied = vi.fn();
+
+  const view = (target = "draft-1", reset = 0, mount = 0) => (
+    <Composer
+      key={mount}
+      value=""
+      richTextEnabled
+      skills={[]}
+      editorRef={editorRef}
+      draftKey="draft-1"
+      answeringQuestion={target !== "draft-1"}
+      imageTargetKey={target}
+      historyResetKey={reset}
+      onImageHistoryChange={applied}
+    />
+  );
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => clearAllComposerDraftHistory());
+  const screen = stack.use(await render(view()));
+  const editor = () => editorIn(screen.container);
+  await act(() => {
+    editor().view.focus();
+    expect(
+      editorRef.current?.recordImageHistory({
+        kind: "add",
+        targetKey: "draft-1",
+        images: [draftImage],
+      }),
+    ).toBe(true);
+  });
+
+  // Question 1 gets its own history; switching to Question 2 and back clears Question 1's redo.
+  await screen.rerender(view("question-1", 0));
+  await act(() => {
+    editor().view.focus();
+    expect(
+      editorRef.current?.recordImageHistory({
+        kind: "add",
+        targetKey: "question-1",
+        images: [questionImage],
+      }),
+    ).toBe(true);
+    editor().commands.undo();
+  });
+  expect(redoDepth(editor().state)).toBe(1);
+
+  applied.mockClear();
+  await screen.rerender(view("question-2", 0));
+  await screen.rerender(view("question-1", 0));
+  expect(undoDepth(editor().state)).toBe(0);
+  expect(redoDepth(editor().state)).toBe(0);
+
+  // Returning to the main draft restores its set-aside image undo history.
+  await screen.rerender(view());
+  await screen.rerender(view("draft-1", 0, 1));
+  await act(() => {
+    editor().view.focus();
+    editor().commands.undo();
+  });
+  expect(applied).toHaveBeenLastCalledWith({
+    kind: "remove",
+    targetKey: "draft-1",
+    images: [draftImage],
+  });
+  expect(redoDepth(editor().state)).toBe(1);
+
+  await screen.rerender(view("draft-1", 0, 2));
+  await act(() => {
+    editor().commands.redo();
+  });
+  expect(applied).toHaveBeenLastCalledWith({
+    kind: "add",
+    targetKey: "draft-1",
+    images: [draftImage],
+  });
+
+  // Bumping historyResetKey (send/stash clear) wipes image history on an empty prompt.
+  applied.mockClear();
+  await screen.rerender(view("draft-1", 1, 2));
+  await act(() => {
+    editor().view.focus();
+    editor().commands.undo();
+    editor().commands.redo();
+  });
+  expect(applied).not.toHaveBeenCalled();
+});
 
 // regression: #55105 pasting lines into an empty item kept only the first pasted line in the list
 it.each([

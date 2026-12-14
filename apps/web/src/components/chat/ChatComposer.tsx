@@ -5,6 +5,11 @@ import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
+import {
+  toRetainedComposerImage,
+  type ComposerImageAddition,
+  type ComposerImageHistoryChange,
+} from "~/composer-image-history";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
@@ -156,6 +161,7 @@ import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBan
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   classifyComposerAttachmentFile,
+  composerImageDedupKey,
   composerOtherFilesForPresentation,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
@@ -225,6 +231,7 @@ import {
 } from "~/lib/composerContextReferences";
 import {
   attachmentContextRecord,
+  imageContextReference,
   copyableAttachmentContextRecord,
   previewAnnotationContextId,
   previewAnnotationContextRecord,
@@ -1590,10 +1597,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       appendReference: questionAttachmentTarget === null,
     });
 
+  const [editorHistoryGeneration, setEditorHistoryGeneration] = useState(0);
+
   const removeComposerImageFromDraft = (imageId: string) => {
     if (questionAttachmentTarget && activePendingIsResponding) return;
+    const images = getComposerDraft(attachmentDraftTarget)?.images ?? composerImagesRef.current;
+    const imageIndex = images.findIndex((candidate) => candidate.id === imageId);
+    const image = images[imageIndex];
+    const recordedInEditor =
+      image &&
+      composerEditorRef.current?.recordImageHistory(
+        {
+          kind: "remove",
+          targetKey: attachmentTargetKey,
+          images: [toRetainedComposerImage(image, imageIndex)],
+        },
+        imageContextReference(image).contextId,
+      );
     releaseAttachmentUpload(imageId);
-    removeComposerDraftImage(attachmentDraftTarget, imageId);
+    removeComposerDraftImage(attachmentDraftTarget, imageId, {
+      stripReferences: isLiteralPendingAnswer || !recordedInEditor,
+    });
+    if (recordedInEditor && !view.matchMedia?.("(pointer: coarse)").matches) {
+      composerEditorRef.current?.focus();
+    }
   };
 
   const removeComposerFileFromDraft = (fileId: string) => {
@@ -1704,12 +1731,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }).catch(() => null);
     if (!prepared?.ok) return null;
     await readComposerImageBytes(prepared.file);
+    const previousImages = getComposerDraft(attachmentDraftTarget)?.images ?? [];
+    const previousIndex = previousImages.findIndex((image) => image.id === imageId);
+    const previous = previousImages[previousIndex];
     // The edited bytes replace the old ones under the same id, so its finished upload is stale.
     releaseAttachmentUpload(imageId);
     if (!replaceComposerDraftImageFile(attachmentDraftTarget, imageId, prepared.file)) return null;
     const stored = getComposerDraft(attachmentDraftTarget)?.images.find(
       (image) => image.id === imageId,
     );
+    if (stored && previous) {
+      composerEditorRef.current?.recordImageHistory({
+        kind: "replace",
+        targetKey: attachmentTargetKey,
+        previous: toRetainedComposerImage(previous, previousIndex),
+        next: toRetainedComposerImage(stored, previousIndex),
+      });
+    }
     return stored ? { src: stored.previewUrl, file: stored.file } : null;
   };
   const saveComposerImageEditStable = useStableCallback(saveComposerImageEdit);
@@ -2111,6 +2149,54 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
   };
   const onPromptChangeStable = useStableCallback(onPromptChange);
+
+  const canApplyImageHistoryChangeStable = useStableCallback(
+    (change: ComposerImageHistoryChange) => {
+      if (change.targetKey !== attachmentTargetKey) return false;
+      if (questionAttachmentTarget && activePendingIsResponding) return false;
+      if (change.kind !== "add") return true;
+      const existing = getComposerDraft(attachmentDraftTarget)?.images ?? composerImagesRef.current;
+      const keys = new Set(existing.map(composerImageDedupKey));
+      const missing = change.images.filter(
+        (image) => !existing.some((item) => item.id === image.id),
+      );
+      const available = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - countReservedAttachmentsStable();
+      if (
+        missing.length <= available &&
+        missing.every((image) => !keys.has(composerImageDedupKey(image)))
+      ) {
+        return true;
+      }
+      if (activeThreadId) {
+        setThreadError(
+          activeThreadId,
+          resolveMessage(
+            msg("The draft rejected this attachment (duplicate or attachment limit reached)."),
+          ),
+        );
+      }
+      return false;
+    },
+  );
+
+  const onImageHistoryChangeStable = useStableCallback((change: ComposerImageHistoryChange) => {
+    if (change.kind === "replace") {
+      releaseAttachmentUpload(change.next.id);
+      replaceComposerDraftImageFile(attachmentDraftTarget, change.next.id, change.next.file);
+    } else if (change.kind === "remove") {
+      for (const image of change.images) {
+        releaseAttachmentUpload(image.id);
+        removeComposerDraftImage(attachmentDraftTarget, image.id, { stripReferences: false });
+      }
+    } else {
+      for (const { index, ...image } of change.images) {
+        const previewUrl = URL.createObjectURL(image.file);
+        addComposerDraftImages(attachmentDraftTarget, [{ ...image, type: "image", previewUrl }], {
+          insertAt: index,
+        });
+      }
+    }
+  });
 
   const pendingPromptCursorRef = useRef<{
     targetKey: string;
@@ -3138,6 +3224,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingThreadImportsRef,
     setComposerCursor,
     setComposerTrigger,
+    onDraftCleared: () => setEditorHistoryGeneration((generation) => generation + 1),
     importContextRecords,
     expandMobileComposer: expandMobileComposerStable,
     editingQueuedMessage:
@@ -3414,6 +3501,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selection?: { start: number; end: number },
     pendingInsertion?: ComposerAttachmentInsertion,
     focus = true,
+    imageHistory?: ComposerImageAddition,
   ): boolean => {
     if (references.length === 0) return false;
     // Question answers carry attachments beside the answer, never as chips. Falling back to
@@ -3424,7 +3512,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       liveAttachmentTargetKey: attachmentTargetKeyRef.current,
       references,
       insertReferences: () => {
-        if (pendingInsertion?.insert(references)) return true;
+        if (pendingInsertion?.insert(references, imageHistory)) return true;
+        if (
+          imageHistory &&
+          composerEditorRef.current
+            ?.captureAttachmentInsertion("caret")
+            ?.insert(references, imageHistory)
+        ) {
+          if (focus) composerEditorRef.current?.focus();
+          return true;
+        }
         if (selection) {
           const edit = inlineContextReferenceReplacement(promptRef.current, selection, references);
           return applyPromptReplacementStable(edit.start, edit.end, edit.text, {
@@ -4232,6 +4329,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         prompt?: string;
         detectTrigger?: boolean;
       }) => {
+        if (!options && promptRef.current === "" && !activePendingProgress) {
+          setEditorHistoryGeneration((generation) => generation + 1);
+        }
         const promptForState = options?.prompt ?? promptRef.current;
         const cursor = clampCollapsedComposerCursor(
           promptForState,
@@ -4803,6 +4903,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     <ComposerPromptEditor
                       draftKey={composerDraftTargetKey}
                       answeringQuestion={activePendingProgress !== null}
+                      imageTargetKey={attachmentTargetKey}
+                      historyResetKey={editorHistoryGeneration}
                       // Switching threads lands focus here, so the label names the thread.
                       ariaLabel={
                         activeThread
@@ -4836,6 +4938,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       onPageScrollRelease={onPageScrollRelease}
                       onCitationSubmitAndSend={submitCitationAndSendStable}
                       onCitationDraftSave={saveCitationDraftToPromptStable}
+                      onBeforeImageHistoryChange={canApplyImageHistoryChangeStable}
+                      onImageHistoryChange={onImageHistoryChangeStable}
                       citationVoiceDraft={citationVoiceDraft}
                       onPaste={onComposerPasteStable}
                       placeholder={
