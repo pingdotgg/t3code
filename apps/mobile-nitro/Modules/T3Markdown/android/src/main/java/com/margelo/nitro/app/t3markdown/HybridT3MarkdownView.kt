@@ -2188,7 +2188,7 @@ internal class TaskCheckboxSpan(
  */
 internal class MarkdownImageSpan(
   val url: String,
-  private val alt: String,
+  val alt: String,
   private val bitmap: Bitmap?,
   val block: Boolean,
   private val maxHeightPx: Float,
