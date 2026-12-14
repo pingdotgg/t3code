@@ -1,7 +1,9 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -56,6 +58,8 @@ const USER_HOME = "/t3-test-user-home";
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
+const writeLoginLog = `echo 'I1213 18:43:30.899282       1 server_oauth.go:314] applyAuthResult: email=person@x.com, authMethod=consumer, quotaProject=' > "$2"`;
+
 const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
@@ -81,7 +85,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   const executablePath = path.join(root, "agy");
   yield* fs.writeFileString(executablePath, `#!/bin/sh\n${input.script}\n`);
   yield* fs.chmod(executablePath, 0o755);
-  return yield* makeAntigravityUsageProbe({
+  const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
@@ -90,11 +94,12 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
   });
+  return { ...usage, profileDirectory };
 });
 
 // The fake agy is a POSIX shell script.
 describe("Antigravity usage limits", () => {
-  it.layer(NodeServices.layer)((it) => {
+  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
     it.effect("reads `agy usage --json` with the instance's sign-in", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
@@ -102,11 +107,21 @@ describe("Antigravity usage limits", () => {
           script: [
             `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
             `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
+            writeLoginLog,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });
         const limits = yield* usage.probe;
         expect(limits.unavailable).toBeUndefined();
+        expect(yield* usage.accountEmail).toBe("person@x.com");
+        // Neither credential includes an email. Replacing it invalidates the CLI's last address.
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fs.writeFileString(
+          path.join(usage.profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          "another-token",
+        );
+        expect(yield* usage.accountEmail).toBeUndefined();
         expect(limits.windows).toEqual([
           {
             id: "gemini-5h",
@@ -143,7 +158,7 @@ describe("Antigravity usage limits", () => {
           script: [
             `[ "$HOME" = ${USER_HOME} ] || { echo 'Error: Please sign in to view account usage.' >&2; exit 1; }`,
             `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
-            `echo 'I1213 18:43:30.899282       1 server_oauth.go:314] applyAuthResult: email=person@x.com, authMethod=consumer, quotaProject=' > "$2"`,
+            writeLoginLog,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });

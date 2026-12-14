@@ -8,8 +8,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { sortUsageWindows } from "@t3tools/shared/usageLimits";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -141,6 +143,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   >;
 }) {
   const fs = yield* FileSystem.FileSystem;
+  const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const caBundlePath = yield* resolveAntigravityCaBundle(
@@ -159,18 +162,20 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (allowUnified && (yield* fs.exists(path.join(profile, marker)))) return unified;
     return (yield* fs.exists(path.join(profile, legacy))) ? legacy : undefined;
   });
-  const tokenEmail = (file: string) =>
-    fs.readFileString(file).pipe(
-      Effect.map(
-        (text) =>
-          Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined,
-      ),
-      Effect.orElseSucceed(() => undefined),
+  const tokenIdentity = Effect.fn("AntigravityUsage.tokenIdentity")(function* (file: string) {
+    const text = yield* fs.readFileString(file);
+    // The CLI can report an address absent from the file. Keep it only for these exact contents.
+    const fingerprint = Hex.encode(
+      yield* digest.digest(Digest.sha256, new TextEncoder().encode(text)),
     );
+    const email =
+      Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined;
+    return { email, fingerprint };
+  });
   let lastRead:
     | {
         token: string | undefined;
-        storedEmail: string | undefined;
+        fingerprint: string | undefined;
         email: string | undefined;
       }
     | undefined;
@@ -215,16 +220,16 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     const usageHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
     const logFile = path.join(usageHome, "usage.log");
-    let storedEmail: string | undefined;
+    let copy: string | undefined;
     if (token) {
       const dir = path.join(usageHome, ".gemini", "antigravity-cli");
       yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
-      const copy = path.join(dir, token);
+      copy = path.join(dir, token);
       yield* fs.copyFile(path.join(profile, token), copy);
       yield* fs.chmod(copy, 0o600);
       if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
-      storedEmail = yield* tokenEmail(copy);
     }
+    const stored = copy ? yield* tokenIdentity(copy) : undefined;
     const env = antigravityUsageEnvironment(
       input.environment,
       token ? usageHome : undefined,
@@ -262,8 +267,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       const email =
         log?.text.match(
           /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
-        )?.[1] ?? storedEmail;
-      lastRead = { token, storedEmail, email };
+        )?.[1] ?? stored?.email;
+      lastRead = { token, fingerprint: stored?.fingerprint, email };
       return { ...limits, cliEmail: email };
     }
     if (/please sign in/i.test(stderr.text)) {
@@ -310,10 +315,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business")
         return undefined;
       const token = yield* activeToken;
-      const storedEmail = token ? yield* tokenEmail(path.join(profile, token)) : undefined;
-      return lastRead && lastRead.token === token && lastRead.storedEmail === storedEmail
+      const stored = token ? yield* tokenIdentity(path.join(profile, token)) : undefined;
+      return lastRead && lastRead.token === token && lastRead.fingerprint === stored?.fingerprint
         ? lastRead.email
-        : storedEmail;
+        : stored?.email;
     }).pipe(Effect.orElseSucceed(() => undefined)),
     clear: Effect.gen(function* () {
       lastRead = undefined;
