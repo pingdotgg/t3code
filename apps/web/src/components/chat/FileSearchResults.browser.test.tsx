@@ -20,6 +20,28 @@ describe("FileSearchResults", () => {
     expect(screen.container.querySelector("mark")?.parentElement?.textContent).toBe("TODO: check");
     expect(marks(screen.container)).toEqual(["TODO"]);
   });
+  it("does not spend the highlight limit on hidden indentation", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern="\W"
+        workspaceRoot={undefined}
+        results={[{ fileName: "a.ts", line: 1, preview: `${" ".repeat(20)}foo();` }]}
+      />,
+      { router: false },
+    );
+    expect(marks(screen.container)).toEqual(["(", ")", ";"]);
+  });
+  it("highlights a long line that only exceeds the limit through indentation", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern="TODO"
+        workspaceRoot={undefined}
+        results={[{ fileName: "a.ts", line: 1, preview: `  TODO${"x".repeat(995)}` }]}
+      />,
+      { router: false },
+    );
+    expect(marks(screen.container)).toEqual(["TODO"]);
+  });
   it("groups matches by file and highlights the pattern", async () => {
     await using screen = await render(
       <FileSearchResults

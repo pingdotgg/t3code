@@ -59,30 +59,33 @@ function patternMatcher(
   }
 }
 
-function matchRanges(text: string, matcher: RegExp | undefined): ReadonlyArray<SearchRange> {
+function visibleLine(line: string) {
+  const trimmedStart = line.trimStart();
+  return { text: trimmedStart.trimEnd(), offset: line.length - trimmedStart.length };
+}
+
+// Ranges are in the trimmed preview's coordinates. Matching the original line keeps anchors like
+// `^ {2}` working; a line only over the limit because of indentation matches its visible text.
+function matchRanges(line: string, matcher: RegExp | undefined): ReadonlyArray<SearchRange> {
+  const { text, offset } = visibleLine(line);
   if (!matcher || text.length > MAX_HIGHLIGHTED_LINE_CHARS) return [];
+  const [source, shift] = line.length > MAX_HIGHLIGHTED_LINE_CHARS ? [text, 0] : [line, offset];
   const ranges: SearchRange[] = [];
-  for (const match of text.matchAll(matcher)) {
-    if (match[0].length === 0) continue;
-    ranges.push({ start: match.index, end: match.index + match[0].length });
+  for (const match of source.matchAll(matcher)) {
+    const start = Math.max(0, match.index - shift);
+    const end = Math.min(text.length, match.index + match[0].length - shift);
+    if (start >= end) continue;
+    ranges.push({ start, end });
     if (ranges.length === MAX_HIGHLIGHTS_PER_LINE) break;
   }
   return ranges;
 }
 
 function MatchedLine(props: { readonly text: string; readonly matcher: RegExp | undefined }) {
+  const { text } = visibleLine(props.text);
   const ranges = matchRanges(props.text, props.matcher);
-  const trimmedStart = props.text.trimStart();
-  const text = trimmedStart.trimEnd();
   if (ranges.length === 0) return text;
-
-  const offset = props.text.length - trimmedStart.length;
-  const visibleRanges = ranges.flatMap((range) => {
-    const start = Math.max(0, range.start - offset);
-    const end = Math.min(text.length, range.end - offset);
-    return start < end ? [{ start, end }] : [];
-  });
-  return splitSearchText(text, visibleRanges).map((part) =>
+  return splitSearchText(text, ranges).map((part) =>
     part.highlighted ? (
       <mark key={part.start} className="rounded-xs bg-warning/20 text-foreground">
         {part.text}
