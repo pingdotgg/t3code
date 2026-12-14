@@ -11,7 +11,15 @@ export type AssetUrlState =
 export function deriveAssetUrlState(input: {
   readonly connectionPhase: EnvironmentConnectionPhase;
   readonly shared: SharedAssetUrlState;
+  /**
+   * Readers that fetch from the URL when asked (playback, web views, file text) cannot use one
+   * while the environment is down. A rendered image does not fetch again: it is in the image cache.
+   */
+  readonly requiresConnection?: boolean;
 }): AssetUrlState {
+  if (input.shared._tag === "Success" && input.requiresConnection !== true) {
+    return input.shared;
+  }
   if (
     input.connectionPhase === "offline" ||
     input.connectionPhase === "reconnecting" ||

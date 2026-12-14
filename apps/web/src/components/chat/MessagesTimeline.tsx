@@ -23,7 +23,7 @@ import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
-import { WorkLogBlock } from "./WorkLog";
+import { WorkLogBlock, WorkLogRow } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
@@ -40,6 +40,7 @@ import {
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
+import { flushSync } from "react-dom";
 import { observeResize } from "~/lib/observeResize";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -59,8 +60,10 @@ import {
   useLayoutEffect,
   useEffect,
   useEffectEvent,
+  useId,
   useRef,
   useState,
+  type ComponentRef,
   type ReactNode,
   type SyntheticEvent,
 } from "react";
@@ -154,7 +157,13 @@ import {
   McpAppTimelineRow,
 } from "./TimelineAssistantRows";
 import { V2EventTimelineRow } from "./TimelineV2EventRow";
-import { startTimelinePositionRestore } from "./useTimelinePositionRestore";
+import {
+  lastUserMessageRowIndex,
+  resolveTimelineOpeningTarget,
+  holdTimelineRowTarget,
+  startTimelinePositionRestore,
+  type TimelineRowTarget,
+} from "./useTimelinePositionRestore";
 import {
   attachTimelineViewport,
   nextListOpening,
@@ -492,6 +501,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // LegendList keys its WeakMap size cache by keyExtractor; a per-mount instance lets
   // unmounted timelines and their detached DOM be collected.
   const [keyExtractor] = useState(createTimelineKeyExtractor);
+  const openAtLastUserMessage = useClientSettings(
+    (settings) => settings.openThreadsAtLastUserMessage,
+  );
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).
@@ -511,9 +523,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // A list that opens on a thread with find open takes the opening step below,
   // so the restore runs and releases follow once for find.
   const [positionedThreadKey, setPositionedThreadKey] = useState<string | null>(() =>
-    listState.rememberedPosition?.atEnd === false || findOpen ? null : listIdentityKey,
+    listState.rememberedPosition?.atEnd === false || openAtLastUserMessage || findOpen
+      ? null
+      : listIdentityKey,
   );
   const restoringThreadPosition = positionedThreadKey !== listIdentityKey;
+  const [alignedThreadKey, setAlignedThreadKey] = useState<string | null>(null);
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [settlingListIdentity, setSettlingListIdentity] = useState<string | null>(listIdentityKey);
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
@@ -761,6 +776,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
+  // A long turn can page its user message out; that thread opens at the end like any other.
+  const anchorLastUserMessage =
+    openAtLastUserMessage &&
+    rememberedPosition?.atEnd !== false &&
+    lastUserMessageRowIndex(rows) >= 0;
+  const opensAwayFromEnd = rememberedPosition?.atEnd === false || anchorLastUserMessage;
+  // A shrinking bottom inset is a layout settle: it can reveal an earlier row whose measured
+  // height the animated follow only chases, so the end follows instantly until new rows land.
+  const [insetShrink, setInsetShrink] = useState({
+    inset: contentInsetEndAdjustment,
+    rows: null as ReadonlyArray<MessagesTimelineRow> | null,
+  });
+  if (insetShrink.inset !== contentInsetEndAdjustment) {
+    setInsetShrink({
+      inset: contentInsetEndAdjustment,
+      rows: contentInsetEndAdjustment < insetShrink.inset ? rows : insetShrink.rows,
+    });
+  }
+  const insetSettling = insetShrink.rows === rows;
   const readAloudSettings = useClientSettings((settings) => settings.readAloud);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lends the read-aloud player a way back to a reply that virtualization unmounted.
   useEffect(
@@ -825,13 +859,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const runs = useStableHandoffRuns(runsProp);
   const minimapItems = deriveTimelineMinimapItems(rows);
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
-  const restoreRowIndex =
-    restoringThreadPosition && rememberedPosition?.atEnd === false
-      ? rows.findIndex((row) => row.id === rememberedPosition.rowId)
-      : -1;
+  const restoreRowIndex = restoringThreadPosition
+    ? (resolveTimelineOpeningTarget(rows, rememberedPosition, anchorLastUserMessage)?.index ?? -1)
+    : -1;
   const restoringAlwaysRender =
     restoringThreadPosition && restoreRowIndex >= 0 ? { indices: [restoreRowIndex] } : undefined;
-  const showsEmptyState =
+  const empty =
     rows.length === 0 &&
     unmatchedPendingApprovals.length === 0 &&
     !isWorking &&
@@ -839,14 +872,35 @@ const ConversationTimeline = memo(function ConversationTimeline({
     historyControls === undefined &&
     footer === null;
   const [listOpening, setListOpening] = useState<TimelineListOpening>(() =>
-    nextListOpening({ mounted: false }, !showsEmptyState, listIdentityKey),
+    nextListOpening({ mounted: false }, !empty, listIdentityKey),
   );
+  // A fresh LegendList hides its rows until it measures them. Keep the measured
+  // viewport across a cold switch, with no rows from the previous thread.
+  const loading = empty && syncing && hideEmptyPlaceholder;
+  const showsEmptyState = empty && !(loading && listOpening.mounted);
   const nextOpening = nextListOpening(listOpening, !showsEmptyState, listIdentityKey);
   if (nextOpening !== listOpening) setListOpening(nextOpening);
   const listOpenedOn = nextOpening.mounted ? nextOpening.identity : null;
   const viewportRef = useRef<TimelineViewport | null>(null);
+  // The list can attach twice on a cold open; a restore holding the first viewport would
+  // release follow where nothing listens.
+  const [attachedViewport, setAttachedViewport] = useState<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   const restoreReady = restoringThreadPosition && rows.length > 0;
+  const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
+  const [heldOpeningTarget, setHeldOpeningTarget] = useState<{
+    readonly identity: string;
+    readonly target: TimelineRowTarget;
+  } | null>(null);
+  // Another thread, a sent message or a citation jump owns the position from then on.
+  if (
+    heldOpeningTarget &&
+    (heldOpeningTarget.identity !== listIdentityKey ||
+      anchorMessageId !== null ||
+      citationRequest !== null)
+  ) {
+    setHeldOpeningTarget(null);
+  }
   // Z: syncs LegendList's scroll position with which thread it shows. The list
   // is not keyed per thread and reports no "new data" event, and the restore
   // must land before paint, after LegendList's own layout effects applied the
@@ -855,7 +909,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores LegendList's scroll position for the shown thread before paint, after the list's own layout
   useLayoutEffect(() => {
     const list = listRef.current;
-    const viewport = viewportRef.current;
+    const viewport = attachedViewport;
     if (!restoreReady || !list || !viewport) return;
     return startTimelinePositionRestore({
       list,
@@ -863,20 +917,39 @@ const ConversationTimeline = memo(function ConversationTimeline({
       listIdentityKey,
       listOpenedOn,
       rememberedPosition,
+      anchorLastUserMessage,
       citationPending: citationRequest !== null,
       releaseForFind: findOpenAtOpening,
+      onLeftEnd: reportLeftEnd,
+      onAnchored: (target) => setHeldOpeningTarget({ identity: listIdentityKey, target }),
+      onAligned: () => setAlignedThreadKey(listIdentityKey),
       onPositioned: setPositionedThreadKey,
     });
   }, [
+    anchorLastUserMessage,
+    attachedViewport,
     citationRequest,
     findOpenAtOpening,
     listIdentityKey,
     listOpenedOn,
     listRef,
     rememberedPosition,
+    reportLeftEnd,
     restoreReady,
-    viewportRef,
   ]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the opening user message in place as LegendList's rows resize after the restore
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const viewport = attachedViewport;
+    if (!heldOpeningTarget || heldOpeningTarget.identity !== listIdentityKey || !list || !viewport)
+      return;
+    return holdTimelineRowTarget({
+      list,
+      viewport,
+      target: heldOpeningTarget.target,
+      onDone: () => setHeldOpeningTarget(null),
+    });
+  }, [attachedViewport, heldOpeningTarget, listIdentityKey, listRef]);
 
   const [timelineViewportElement, setTimelineViewportElement] = useState<HTMLDivElement | null>(
     null,
@@ -936,8 +1009,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           ...(alwaysRenderKeys.length === 0 ? {} : { keys: alwaysRenderKeys }),
         };
   const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
-  const [minimapCurrentIndex, setMinimapCurrentIndex] = useState<number | null>(null);
-  const [minimapAtEnd, setMinimapAtEnd] = useState(false);
+  const minimapRef = useRef<ComponentRef<typeof TimelineMinimap>>(null);
   const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
     if (anchorMessageId !== null && info.anchorIndex !== undefined) {
       onAnchorReady(anchorMessageId, info.anchorIndex);
@@ -1020,11 +1092,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       visibleEnd: currentRange.end,
       rowIndices: minimapRowIndices,
     });
-    setMinimapCurrentIndex((current) =>
-      current === nextCurrentIndex ? current : nextCurrentIndex,
-    );
+    minimapRef.current?.setCurrentIndex(nextCurrentIndex);
     // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
-    setMinimapAtEnd(
+    minimapRef.current?.setAtEnd(
       viewport !== undefined &&
         viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1,
     );
@@ -1093,6 +1163,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     historyControls?.gaps,
     rows,
     timelineRowHistoryEndOrdinal,
+    (row) => (row.kind === "turn-fold" && !row.expanded ? row.runId : undefined),
   );
   const historyAutoLoadSuppressed =
     restoringThreadPosition ||
@@ -1296,6 +1367,75 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
     handleScroll();
   });
+  const maintainScrollAtEnd =
+    citationPositioning ||
+    (restoringThreadPosition && opensAwayFromEnd) ||
+    anchoredEndSpace ||
+    !liveFollowEnabled ||
+    fullscreenAppRowId !== null
+      ? false
+      : isWorking &&
+          !syncing &&
+          !prefersReducedMotion &&
+          settlingListIdentity === null &&
+          !insetSettling
+        ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
+        : TIMELINE_MAINTAIN_SCROLL_AT_END;
+  // Legend animates every end pin of an animated list and queues resize pins behind a running
+  // smooth scroll, so narrowing the timeline or shrinking its height pushes the live end away.
+  // The scroll observer fires before Legend's item ResizeObserver, so also pin after rewrapped
+  // rows finish measuring in the same frame before paint.
+  const listViewportSizeRef = useRef<{ readonly width: number; readonly height: number } | null>(
+    null,
+  );
+  const laneWidthRef = useRef<number | null>(null);
+  const layoutResizedRef = useRef(false);
+  const layoutResizeResetFrameRef = useRef<number | null>(null);
+  const pendingResizePinRef = useRef(false);
+  const markLayoutResized = () => {
+    layoutResizedRef.current = true;
+    if (layoutResizeResetFrameRef.current !== null) {
+      cancelAnimationFrame(layoutResizeResetFrameRef.current);
+    }
+    layoutResizeResetFrameRef.current = requestAnimationFrame(() => {
+      layoutResizeResetFrameRef.current = null;
+      layoutResizedRef.current = false;
+    });
+  };
+  const pinEndOnResize = useStableCallback((previousHeight?: number) => {
+    if (maintainScrollAtEnd !== TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH) return;
+    const list = listRef.current;
+    if (!list) return;
+    const state = list.getState();
+    // Scroll requests clear isFollowingEnd while settling, so also honor the pre-resize end band.
+    if (
+      !state.isFollowingEnd &&
+      !resolveTimelineIsAtEnd({ ...state, scrollLength: previousHeight ?? state.scrollLength })
+    ) {
+      return;
+    }
+    if (pendingResizePinRef.current) return;
+    pendingResizePinRef.current = true;
+    queueMicrotask(() => {
+      pendingResizePinRef.current = false;
+      if (listRef.current !== list) return;
+      flushSync(() => void list.scrollToEnd({ animated: false }));
+    });
+  });
+  const pinEndOnViewportResize = useStableCallback(
+    (event: { nativeEvent: { layout: { width: number; height: number } } }) => {
+      const { width, height } = event.nativeEvent.layout;
+      const previous = listViewportSizeRef.current;
+      listViewportSizeRef.current = { width, height };
+      if (previous === null || (previous.width === width && previous.height === height)) return;
+      markLayoutResized();
+      pinEndOnResize(previous.height);
+    },
+  );
+  const handleItemSizeChanged = useStableCallback(() => {
+    scheduleMinimapRefresh();
+    if (layoutResizedRef.current) pinEndOnResize();
+  });
   // The content lane only moves or changes width with the viewport, the chat
   // width setting or the canvas insets (which resize its row frame), never with
   // streamed content; measuring per content frame would force a layout on every chunk.
@@ -1304,7 +1444,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const frame = lane?.parentElement;
     if (!lane || !frame) return;
     return observeResize([frame, lane], () => {
-      const widths = `${frame.clientWidth}:${lane.clientWidth}`;
+      const laneWidth = lane.clientWidth;
+      if (laneWidth > 0) {
+        const previousLaneWidth = laneWidthRef.current;
+        laneWidthRef.current = laneWidth;
+        if (previousLaneWidth !== null && previousLaneWidth !== laneWidth) {
+          markLayoutResized();
+        }
+      }
+      const widths = `${frame.clientWidth}:${laneWidth}`;
       if (widths === measuredLaneWidthRef.current) return;
       measuredLaneWidthRef.current = widths;
       const viewportElement = lane.closest<HTMLElement>("[data-assistant-citation-viewport]");
@@ -1489,6 +1637,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         })
       : null;
     viewportRef.current = viewport;
+    setAttachedViewport(viewport);
     const stopPreservingReadingPosition = scrollNode
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
       : undefined;
@@ -1539,10 +1688,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
       detachViewport?.();
       viewport?.dispose();
       if (viewportRef.current === viewport) viewportRef.current = null;
+      setAttachedViewport((current) => (current === viewport ? null : current));
       if (minimapRefreshFrameRef.current !== null) {
         cancelAnimationFrame(minimapRefreshFrameRef.current);
         minimapRefreshFrameRef.current = null;
       }
+      if (layoutResizeResetFrameRef.current !== null) {
+        cancelAnimationFrame(layoutResizeResetFrameRef.current);
+        layoutResizeResetFrameRef.current = null;
+      }
+      listViewportSizeRef.current = null;
+      laneWidthRef.current = null;
+      layoutResizedRef.current = false;
       listRef.current = null;
       registerTimeline?.(null);
     };
@@ -1731,12 +1888,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
             ref={attachTimelineViewportElement}
             className="relative h-full min-h-0"
             data-assistant-citation-viewport="true"
+            data-timeline-loading={loading ? "true" : undefined}
             // Scopes the find ::highlight rules in index.css to a timeline that is searching.
             data-thread-find-highlights={findActive ? "" : undefined}
           >
             {(onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
             citationThreadRef ? (
               <AssistantSelectionToolbar
+                isWorking={isWorking}
                 viewport={timelineViewportElement}
                 threadRef={citationThreadRef}
                 {...(onCiteAssistantText ? { onCite: onCiteAssistantText } : {})}
@@ -1755,26 +1914,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
               getItemType={getItemType}
               renderItem={renderItem}
               estimatedItemSize={90}
-              initialScrollAtEnd={
-                !findActive && citationRequest === null && rememberedPosition?.atEnd !== false
-              }
+              initialScrollAtEnd={!findActive && citationRequest === null && !opensAwayFromEnd}
               // Legend needs a data refresh to mount new pins without a scroll event.
               dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}
               {...(alwaysRender ? { alwaysRender } : {})}
               onLoad={handleListLoad}
               {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
               contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
-              maintainScrollAtEnd={
-                citationPositioning ||
-                (restoringThreadPosition && rememberedPosition?.atEnd === false) ||
-                anchoredEndSpace ||
-                !liveFollowEnabled ||
-                fullscreenAppRowId !== null
-                  ? false
-                  : isWorking && !syncing && !prefersReducedMotion && settlingListIdentity === null
-                    ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
-                    : TIMELINE_MAINTAIN_SCROLL_AT_END
-              }
+              maintainScrollAtEnd={maintainScrollAtEnd}
+              onLayout={pinEndOnViewportResize}
               // A restore owns the scroll position until it lands. Anchoring would
               // move it for the previous thread's header as the list swaps threads.
               maintainVisibleContentPosition={
@@ -1784,7 +1932,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               }
               maintainScrollAtEndThreshold={1}
               onScroll={handleScroll}
-              onItemSizeChanged={scheduleMinimapRefresh}
+              onItemSizeChanged={handleItemSizeChanged}
               onMetricsChange={handleListMetricsChange}
               // Keyboard scrolling only moves the focused element; F6 and clicks land here.
               tabIndex={-1}
@@ -1794,16 +1942,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
               className={cn(
                 "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
                 topFadeEnabled && "topbar-scroll-fade",
+                // Scrolling to an unmeasured row lands a frame late; don't paint the rows it passes.
+                restoringThreadPosition &&
+                  anchorLastUserMessage &&
+                  restoreRowIndex >= 0 &&
+                  alignedThreadKey !== listIdentityKey &&
+                  "invisible",
               )}
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
             />
             <TimelineMinimap
+              ref={minimapRef}
               items={minimapItems}
               hasPersistentGutter={minimapHasPersistentGutter}
               hitStrip={minimapHitStrip}
-              currentIndex={minimapCurrentIndex}
-              atEnd={minimapAtEnd}
               stripMap={minimapStripMap}
               onWheel={forwardMinimapWheel}
               onSelect={(item) => {
@@ -1868,7 +2021,7 @@ function TimelineHistoryGap({
             void onLoad();
           }}
         >
-          {loading ? gt`Loading skipped turns…` : gt`Load skipped turns`}
+          {loading ? gt`Loading skipped items…` : gt`Load skipped items`}
         </TimelineHistoryDivider>
       </div>
     </div>
@@ -1997,6 +2150,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                     row.message.role === "assistant" &&
                     !row.showAssistantMeta) ||
                   row.kind === "worktree-setup" ||
+                  row.kind === "context-compaction" ||
                   row.kind === "event" ||
                   row.kind === "attempt-fold" ||
                   row.kind === "html-render" ||
@@ -2073,6 +2227,7 @@ function WorktreeSetupTimelineRow({
   return (
     <WorktreeSetupCard
       snapshot={row.snapshot}
+      projectRoot={ctx.workspaceRoot}
       embedded={row.embedded}
       onCancel={row.embedded ? null : ctx.onCancelWorktreeSetup}
       onWorkLocally={
@@ -2095,58 +2250,68 @@ function ContextCompactionTimelineRow({
         ? gt`${{ title: row.title }} ${{ before: row.tokenCounts.before }} → ${{ after: row.tokenCounts.after }} tokens`
         : row.title
       : row.label;
+  const Icon = row.failed ? CircleAlertIcon : Minimize2Icon;
   const content = (
-    <span className="flex min-w-0 items-center gap-1.5">
-      {row.failed ? (
-        <CircleAlertIcon aria-hidden="true" className="size-3 shrink-0" />
-      ) : (
-        <Minimize2Icon aria-hidden="true" className="size-3" />
-      )}
+    <>
       {row.tokenCounts ? (
         <>
           {row.title ? (
             <T>
               <Var>{row.title}</Var> <Var>{row.tokenCounts.before}</Var>
-              <ArrowRightIcon aria-hidden="true" className="size-3" />
+              <ArrowRightIcon aria-hidden="true" className="mx-1 inline size-3" />
               <Var>{row.tokenCounts.after}</Var> tokens
             </T>
           ) : (
             <T>
               Context compacted <Var>{row.tokenCounts.before}</Var>
-              <ArrowRightIcon aria-hidden="true" className="size-3" />
+              <ArrowRightIcon aria-hidden="true" className="mx-1 inline size-3" />
               <Var>{row.tokenCounts.after}</Var> tokens
             </T>
           )}
         </>
-      ) : row.failure ? (
-        <span className="shrink-0 whitespace-nowrap">{label}</span>
       ) : (
         label
       )}
       {row.failure ? (
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- separator before server-authored failure text
-        <span className="min-w-0 opacity-80">&middot; {row.failure}</span>
+        <span className="opacity-80">
+          {" · "}
+          <span className="select-text!">{row.failure}</span>
+        </span>
       ) : null}
-    </span>
+    </>
+  );
+  const renderRow = (highlighted: boolean) => (
+    <WorkLogRow
+      icon={
+        <Icon
+          aria-hidden
+          className={cn(
+            "block size-4 shrink-0 stroke-2",
+            row.failed ? "text-destructive" : highlighted ? "text-foreground" : "text-icon-muted",
+          )}
+        />
+      }
+      label={
+        <span className={cn(row.failed && "text-destructive", highlighted && "text-foreground")}>
+          {content}
+        </span>
+      }
+      wrapLabel
+    />
   );
   return (
     <div
       role="separator"
       aria-label={row.failure ? `${label}: ${row.failure}` : label}
-      className={cn(
-        "mx-auto flex w-full max-w-(--chat-content-max-width) items-center gap-3 py-1 text-xs",
-        row.failed ? "text-destructive" : "text-muted-foreground",
-      )}
+      className="py-1"
     >
-      <span className={cn("h-px flex-1", row.failed ? "bg-destructive/30" : "bg-border/70")} />
-      <span
+      <div
         ref={row.active ? observeVisibleAnimation : undefined}
-        className="relative min-w-0 overflow-hidden"
+        className="relative w-fit max-w-full overflow-hidden"
       >
-        {content}
-        {row.active ? <ActivityShimmerOverlay>{content}</ActivityShimmerOverlay> : null}
-      </span>
-      <span className={cn("h-px flex-1", row.failed ? "bg-destructive/30" : "bg-border/70")} />
+        {renderRow(false)}
+        {row.active ? <ActivityShimmerOverlay>{renderRow(true)}</ActivityShimmerOverlay> : null}
+      </div>
     </div>
   );
 }
@@ -2240,9 +2405,11 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
   const { loading, error, toggle } = useDeferredWorkLoading(row, () =>
     ctx.onToggleAttemptFold(row.attemptId),
   );
+  const reasonId = useId();
+  const Chevron = row.expanded ? ChevronDownIcon : ChevronRightIcon;
 
   return (
-    <div>
+    <div className="border-b border-border/60 pb-1 pe-0.5">
       <button
         type="button"
         aria-expanded={row.expanded}
@@ -2250,20 +2417,20 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
         data-superseded-attempt-id={row.attemptId}
         onClick={toggle}
         aria-busy={loading}
-        className="flex w-full cursor-pointer select-none items-center gap-2 rounded-md border border-border/60 bg-muted/20 px-2.5 py-2 text-left transition-colors hover:bg-muted/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+        aria-label={error ? undefined : row.label}
+        aria-describedby={error ? undefined : reasonId}
+        className="flex w-full cursor-pointer select-none flex-wrap items-center gap-x-2.5 rounded-md p-1 text-start text-sm leading-relaxed text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       >
-        {row.expanded ? (
-          <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        ) : (
-          <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        )}
-        <span className="text-xs font-medium text-foreground/80">
+        <span className="flex min-w-0 items-center gap-1 wrap-anywhere">
           {row.label}
           {error ? ` · ${error}` : ""}
+          <Chevron className="size-3.5 shrink-0" />
         </span>
-        <span className="text-2xs text-muted-foreground">
-          <T>Cut off by a steer</T>
-        </span>
+        {error ? null : (
+          <span id={reasonId} className="min-w-0 wrap-anywhere text-xs text-muted-foreground">
+            <T>Cut off by a steer</T>
+          </span>
+        )}
       </button>
       {loading ? <WorkHistorySkeleton /> : null}
     </div>

@@ -14,36 +14,37 @@ import {
   ThreadId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import * as UsageLimitRecoveryWorker from "../orchestration-v2/UsageLimitRecoveryWorker.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as UsageLimitRecoveryWorker from "../orchestration-v2/UsageLimitRecoveryWorker.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
-import * as SecretRequests from "../secrets/SecretRequests.ts";
-import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 
@@ -52,8 +53,8 @@ const instanceId = ProviderInstanceId.make("claudeAgent");
 const modelSelection = { instanceId, model: "claude-test" };
 
 type StartedTurn = {
-  readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
-  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+  readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
+  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
 };
 
 const makeAdapter = (
@@ -61,15 +62,15 @@ const makeAdapter = (
   turns: Array<StartedTurn>,
   interrupt: () => Effect.Effect<void>,
 ) => {
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         return {
           instanceId,
           driver,
@@ -81,7 +82,7 @@ const makeAdapter = (
             status: "ready",
             cwd,
             model: modelSelection.model,
-            capabilities: ClaudeProviderCapabilitiesV2,
+            capabilities: ClaudeProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -138,22 +139,61 @@ const makeAdapter = (
 };
 
 const makeLayer = (
-  adapter: ProviderAdapter.ProviderAdapterV2["Service"],
+  adapter: ProviderAdapter.ProviderAdapter["Service"],
   sweeps: Map<string, Effect.Effect<void>>,
 ) => {
+  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
+  const layerConfig = ServerConfig.layerTest(process.cwd(), {
+    prefix: "t3-task-cancel-usage-limit-",
+  }).pipe(Layer.provide(NodeServices.layer));
+  const layerSettings = ServerSettings.layerTest();
+  const environmentId = EnvironmentId.make("environment:task-cancel-limit");
+  const layerEnvironment = Layer.succeed(
+    ServerEnvironment.ServerEnvironment,
+    ServerEnvironment.ServerEnvironment.of({
+      getEnvironmentId: Effect.succeed(environmentId),
+      getDescriptor: Effect.succeed(descriptorOf(environmentId, "Task Cancel Limit")),
+    }),
+  );
+  const layerSecrets = ServerSecretStore.layer.pipe(
+    Layer.provide(layerConfig),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const layerProjectionStore = ProjectionStore.layer.pipe(
+    Layer.provide(layerDatabase),
+    Layer.provide(NodeCrypto.layer),
+  );
+  const layerCommandReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase));
   const layerAdapters = ProviderAdapterRegistry.layerSingle(adapter);
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "task-cancel-usage-limit" },
     layerAdapters,
-    { runEffectWorker: false },
+    { databaseLayer: layerDatabase, runEffectWorker: false },
   );
-  const layerOrchestration = Layer.merge(
+  const layerOrchestration = Layer.mergeAll(
+    layerDatabase,
+    layerProjectionStore,
+    layerCommandReceipts,
     layerOrchestrator,
     ThreadManagementService.layer.pipe(
       Layer.provide(layerOrchestrator),
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
+      Layer.provide(layerSettings),
+      Layer.provide(layerCommandReceipts),
     ),
+  );
+  const layerPeers = PeerMcpClient.layer.pipe(
+    Layer.provideMerge(PeerLinks.layer),
+    Layer.provide(FetchHttpClient.layer),
+  );
+  const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
+    Layer.provideMerge(layerPeers),
+    Layer.provideMerge(layerOrchestration),
+    Layer.provideMerge(layerSecrets),
+    Layer.provideMerge(layerEnvironment),
+    Layer.provideMerge(layerSettings),
+    Layer.provideMerge(layerConfig),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerRecovery = UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(
@@ -165,35 +205,98 @@ const makeLayer = (
               sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
             }),
         }),
-        ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        layerProjectionStore,
         ServerSettings.layerTest({ autoResumeLimitedThreads: true }),
       ),
     ),
   );
-  const layerTest = Layer.merge(
-    OrchestratorMcpService.layer.pipe(
-      Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
-      Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-    ),
+  return Layer.merge(
+    OrchestratorMcpService.layer.pipe(Layer.provide(layerAdapters)),
     layerRecovery,
-  ).pipe(
-    Layer.provideMerge(layerOrchestration),
-    Layer.provide(
-      Layer.mergeAll(
-        layerAdapters,
-        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(ProjectService.ProjectService)({}),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        ServerSettings.layerTest(),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        NodeServices.layer,
-        NodeCrypto.layer,
-      ),
-    ),
-  );
-  return layerTest;
+  ).pipe(Layer.provideMerge(layerSupport));
 };
+
+const startParentAndDelegate = (options: {
+  readonly cwd: string;
+  readonly turns: ReadonlyArray<StartedTurn>;
+  readonly projectId: ProjectId;
+  readonly parentThreadId: ThreadId;
+  readonly parentText: string;
+  readonly taskText: string;
+  readonly extraThreadId?: ThreadId;
+}) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+      orchestrator.streamDomainEvents.pipe(
+        Stream.filter(predicate),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+    const turnRunning = () =>
+      watch(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      );
+    const createThread = (threadId: ThreadId, title: string, commandId: string) =>
+      orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(commandId),
+        threadId,
+        projectId: options.projectId,
+        title,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: options.cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+    yield* createThread(options.parentThreadId, "Parent", "create-parent");
+    if (options.extraThreadId !== undefined) {
+      yield* createThread(options.extraThreadId, "Other", "create-other");
+    }
+    const parentRunning = yield* turnRunning();
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-parent"),
+      threadId: options.parentThreadId,
+      messageId: MessageId.make("message:start-parent"),
+      text: options.parentText,
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* worker.drain();
+    yield* Fiber.join(parentRunning);
+
+    const parentRun = (yield* orchestrator.getThreadProjection(options.parentThreadId)).runs[0]!;
+    const childRunning = yield* turnRunning();
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate"),
+      parentThreadId: options.parentThreadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: options.taskText,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      completionWake: "always",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    yield* worker.drain();
+    yield* Fiber.join(childRunning);
+    const task = (yield* orchestrator.getThreadProjection(options.parentThreadId)).subagents[0]!;
+    const childThreadId = task.childThreadId!;
+    const child = options.turns.find((entry) => entry.turn.threadId === childThreadId)!;
+    const childTurn = (yield* orchestrator.getThreadProjection(childThreadId)).providerTurns[0]!;
+    return { orchestrator, worker, watch, parentRun, task, childThreadId, child, childTurn };
+  });
 
 // A delegated child that fails on a usage limit is armed to continue at the reset.
 // Once its parent cancels the task, nothing is waiting for that continuation.
@@ -214,77 +317,21 @@ it.effect.each([
       const layerTest = makeLayer(adapter, sweeps);
 
       yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const parentThreadId = ThreadId.make("thread:task-cancel-limit-parent");
+        const { orchestrator, worker, watch, task, childThreadId, child, childTurn } =
+          yield* startParentAndDelegate({
+            cwd,
+            turns,
+            projectId: ProjectId.make("project:task-cancel-limit"),
+            parentThreadId,
+            parentText: "Delegate a review",
+            taskText: "Review the change",
+          });
         const sweep = Effect.andThen(
           Effect.suspend(() => sweeps.get("usage-limit-recovery")!),
           worker.drain(),
         );
-        const parentThreadId = ThreadId.make("thread:task-cancel-limit-parent");
-        const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
-          orchestrator.streamDomainEvents.pipe(
-            Stream.filter(predicate),
-            Stream.take(1),
-            Stream.runDrain,
-            Effect.forkScoped,
-          );
-        const turnRunning = () =>
-          watch(
-            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-          );
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make("create-parent"),
-          threadId: parentThreadId,
-          projectId: ProjectId.make("project:task-cancel-limit"),
-          title: "Parent",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: cwd,
-          createdBy: "user",
-          creationSource: "web",
-        });
-        const parentRunning = yield* turnRunning();
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("start-parent"),
-          threadId: parentThreadId,
-          messageId: MessageId.make("message:start-parent"),
-          text: "Delegate a review",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        yield* worker.drain();
-        yield* Fiber.join(parentRunning);
-
-        const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
-        const childRunning = yield* turnRunning();
-        yield* orchestrator.dispatch({
-          type: "delegated_task.request",
-          commandId: CommandId.make("delegate"),
-          parentThreadId,
-          parentRunId: parentRun.id,
-          parentNodeId: parentRun.rootNodeId!,
-          task: "Review the change",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          completionWake: "always",
-          createdBy: "agent",
-          creationSource: "mcp",
-        });
-        yield* worker.drain();
-        yield* Fiber.join(childRunning);
-        const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
-        const childThreadId = task.childThreadId!;
-        const child = turns.find((entry) => entry.turn.threadId === childThreadId)!;
-        const childTurn = (yield* orchestrator.getThreadProjection(childThreadId))
-          .providerTurns[0]!;
 
         const scope: McpInvocationScope = {
           environmentId: EnvironmentId.make("environment:task-cancel-limit"),
@@ -338,7 +385,7 @@ it.effect.each([
               },
               threadDisposition: "reusable",
             },
-          ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+          ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
           (event) => Queue.offer(child.events, event),
           { discard: true },
         );
@@ -383,70 +430,17 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
     );
 
     yield* Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       const parentThreadId = ThreadId.make("thread:task-cancel-follow-up-parent");
-      const turnRunning = () =>
-        orchestrator.streamDomainEvents.pipe(
-          Stream.filter(
-            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-          ),
-          Stream.take(1),
-          Stream.runDrain,
-          Effect.forkScoped,
-        );
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("create-parent"),
-        threadId: parentThreadId,
-        projectId: ProjectId.make("project:task-cancel-follow-up"),
-        title: "Parent",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: cwd,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const parentRunning = yield* turnRunning();
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("start-parent"),
-        threadId: parentThreadId,
-        messageId: MessageId.make("message:start-parent"),
-        text: "Delegate a long task",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* worker.drain();
-      yield* Fiber.join(parentRunning);
-
-      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
-      const childRunning = yield* turnRunning();
-      yield* orchestrator.dispatch({
-        type: "delegated_task.request",
-        commandId: CommandId.make("delegate"),
-        parentThreadId,
-        parentRunId: parentRun.id,
-        parentNodeId: parentRun.rootNodeId!,
-        task: "Run sleep 150",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        completionWake: "always",
-        createdBy: "agent",
-        creationSource: "mcp",
-      });
-      yield* worker.drain();
-      yield* Fiber.join(childRunning);
-      const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
-      const childThreadId = task.childThreadId!;
-      const child = turns.find((entry) => entry.turn.threadId === childThreadId)!;
-      const childTurn = (yield* orchestrator.getThreadProjection(childThreadId)).providerTurns[0]!;
+      const { orchestrator, worker, task, childThreadId, child, childTurn } =
+        yield* startParentAndDelegate({
+          cwd,
+          turns,
+          projectId: ProjectId.make("project:task-cancel-follow-up"),
+          parentThreadId,
+          parentText: "Delegate a long task",
+          taskText: "Run sleep 150",
+        });
       const now = yield* DateTime.now;
       onInterrupt = Effect.forEach(
         [
@@ -465,7 +459,7 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
             failure: null,
             threadDisposition: "reusable",
           },
-        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
         (event) => Queue.offer(child.events, event),
         { discard: true },
       );
@@ -530,98 +524,28 @@ const withListedDelegate = <A, E>(
     );
 
     yield* Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      const projectId = ProjectId.make("project:task-listed-delegate");
       const parentThreadId = ThreadId.make("thread:task-listed-delegate-parent");
       const otherThreadId = ThreadId.make("thread:task-listed-delegate-other");
-      const turnRunning = () =>
-        orchestrator.streamDomainEvents.pipe(
-          Stream.filter(
-            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-          ),
-          Stream.take(1),
-          Stream.runDrain,
-          Effect.forkScoped,
-        );
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("create-parent"),
-        threadId: parentThreadId,
-        projectId,
-        title: "Parent",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: cwd,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("create-other"),
-        threadId: otherThreadId,
-        projectId,
-        title: "Other",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: cwd,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const parentRunning = yield* turnRunning();
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("start-parent"),
-        threadId: parentThreadId,
-        messageId: MessageId.make("message:start-parent"),
-        text: "Delegate a long task",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* worker.drain();
-      yield* Fiber.join(parentRunning);
-
-      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
-      const childRunning = yield* turnRunning();
-      yield* orchestrator.dispatch({
-        type: "delegated_task.request",
-        commandId: CommandId.make("delegate"),
+      const { orchestrator, worker, watch, parentRun, task } = yield* startParentAndDelegate({
+        cwd,
+        turns,
+        projectId: ProjectId.make("project:task-listed-delegate"),
         parentThreadId,
-        parentRunId: parentRun.id,
-        parentNodeId: parentRun.rootNodeId!,
-        task: "Run sleep 900",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        completionWake: "always",
-        createdBy: "agent",
-        creationSource: "mcp",
+        parentText: "Delegate a long task",
+        taskText: "Run sleep 900",
+        extraThreadId: otherThreadId,
       });
-      yield* worker.drain();
-      yield* Fiber.join(childRunning);
-      const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
 
       // The parent ends its turn while its delegate keeps running.
       const parent = turns.find((entry) => entry.turn.threadId === parentThreadId)!;
       const parentTurn = (yield* orchestrator.getThreadProjection(parentThreadId))
         .providerTurns[0]!;
-      const parentSettled = yield* orchestrator.streamDomainEvents.pipe(
-        Stream.filter(
-          (event) =>
-            event.type === "run.updated" &&
-            event.payload.id === parentRun.id &&
-            event.payload.status !== "running",
-        ),
-        Stream.take(1),
-        Stream.runDrain,
-        Effect.forkScoped,
+      const parentSettled = yield* watch(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === parentRun.id &&
+          event.payload.status !== "running",
       );
       const now = yield* DateTime.now;
       yield* Effect.forEach(
@@ -641,7 +565,7 @@ const withListedDelegate = <A, E>(
             failure: null,
             threadDisposition: "reusable",
           },
-        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
         (event) => Queue.offer(parent.events, event),
         { discard: true },
       );

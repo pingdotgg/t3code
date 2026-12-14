@@ -5,6 +5,7 @@ import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
+import { base64Bytes } from "../../lib/base64";
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
 import { officeXmlDecoder } from "./officeArchive";
@@ -28,12 +29,6 @@ const NOTEBOOK_OSC_PATTERN =
 const notebookPlainText = (text: string) =>
   terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
 
-function base64Bytes(base64: string) {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-  return bytes;
-}
 function base64ImageFits(base64: string) {
   if (
     !/^[a-z\d+/]*={0,2}$/i.test(base64) ||
@@ -74,8 +69,8 @@ async function imageData(archive: JSZip, path: string | null): Promise<string> {
 }
 let markupBytes = 0;
 const odfNotes: string[] = [];
-// Impress saves a slide number field in a slide shape as the placeholder "<number>".
 let odfSlide = 0;
+let odfPageName = "";
 // Impress marks a layer hidden on screen once in styles.xml; its objects only name the layer.
 let odfHiddenLayers = new Set<string>();
 function reserveMarkup(size: number) {
@@ -193,18 +188,28 @@ async function odfHtml(
 ): Promise<string> {
   const decorate = (value: string) =>
     decorations.reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, value);
-  const slideNumber = node.name === "text:page-number" && odfSlide && text(node) === "<number>";
+  // Impress saves slide fields as placeholders and shows an unnamed slide's "pageN" as "Slide N".
+  const slideField = !odfSlide
+    ? undefined
+    : node.name === "text:page-number" && text(node) === "<number>"
+      ? String(odfSlide)
+      : (node.name === "loext:page-name" || node.name === "text:page-name") &&
+          text(node) === "<slide-name>"
+        ? odfPageName && odfPageName !== `page${odfSlide}`
+          ? odfPageName
+          : `Slide ${odfSlide}`
+        : undefined;
   if (
     hidden &&
-    (slideNumber ||
+    (slideField !== undefined ||
       ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
         node.name,
       ))
   )
     return "";
-  if (node.name === "#text" || slideNumber)
+  if (node.name === "#text" || slideField !== undefined)
     return pipe(
-      slideNumber ? String(odfSlide) : text(node),
+      slideField ?? text(node),
       escape,
       (value) => (value ? decorate(value) : value),
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
@@ -670,6 +675,7 @@ export async function openDocument(
   const rendered = [];
   for (const page of pages) {
     odfSlide = kind === "odp" ? rendered.length + 1 : 0;
+    odfPageName = page.attrs["draw:name"]?.trim() ?? "";
     const html = await odfHtml(page, archive, listStyles);
     rendered.push({
       title: page.attrs["draw:name"]?.trim() ? page.attrs["draw:name"] : undefined,
@@ -752,7 +758,11 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         const html = notebookText(data["text/html"]);
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
         // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-        const plainIsBlank = !notebookPlainText(notebookText(data["text/plain"])).trim();
+        const plain = notebookPlainText(notebookText(data["text/plain"]));
+        const plainIsBlank = !plain.trim();
+        if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+          return { kind: "text" as const, text: plain };
+        }
         const raw = notebookText(
           output.text ??
             (plainIsBlank ? undefined : data["text/plain"]) ??
@@ -823,6 +833,17 @@ const rtfCodePageLabel = (codePage: number) =>
       10007: RTF_MAC_CYRILLIC,
       20866: "koi8-r",
       21866: "koi8-u",
+      28591: "iso-8859-1",
+      28592: "iso-8859-2",
+      28593: "iso-8859-3",
+      28594: "iso-8859-4",
+      28595: "iso-8859-5",
+      28596: "iso-8859-6",
+      28597: "iso-8859-7",
+      28598: "iso-8859-8",
+      28599: "iso-8859-9",
+      28603: "iso-8859-13",
+      28605: "iso-8859-15",
       54936: "gb18030",
     } as Record<number, string>
   )[codePage] ?? `windows-${codePage}`;
