@@ -682,6 +682,7 @@ export function HomeScreen(props: HomeScreenProps) {
         <ThreadListV2PendingRow
           pane={sidebarSurface ? "sidebar" : "screen"}
           pendingTask={item.pendingTask}
+          rowLayout={rowLayout}
           selected={
             activeNewTask?.pendingKey === item.pendingTask.key ||
             (item.pendingTask.kind === "pending" &&
