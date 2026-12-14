@@ -711,10 +711,10 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     () =>
       markdownWithInertLinkLabels(
         renderCodexInlineDirectivesAsMarkdown(props.text),
-        (href) => messageLinkTarget(href).kind !== "none",
+        (href) => messageLinkTarget(href).kind !== "none" || mentionTarget?.(href) != null,
         props.variant === "userBubble" ? undefined : markdownMathRanges,
       ),
-    [props.text, props.variant],
+    [props.text, props.variant, mentionTarget],
   );
 
   const mediaContext = useMemo<MessageImageContext>(

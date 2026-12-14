@@ -1079,15 +1079,23 @@ function visitLinkTails(
 }
 
 // md4c recognizes bare URLs, www names and email before decoding entities. Code stays literal.
-function preventLabelAutolinks(label: string) {
+function preventLabelAutolinks(label: string, findMath?: FindMathRanges) {
+  let cursor = 0;
+  let math: ReturnType<FindMathRanges> | undefined;
+  let mathIndex = 0;
   const escape = (text: string) =>
-    text.replace(
-      /(?<=https?|ftp):(?=\/\/)|(?<=www)\.|(?<!\\)@/gi,
-      (char) => `&#${char.charCodeAt(0)};`,
-    );
+    text.replace(/(?<=https?|ftp):(?=\/\/)|(?<=www)\.|(?<!\\)@/gi, (char, offset: number) => {
+      if (findMath) {
+        // Our tokenizer rejects :// in dollar math. Mask it only for locating native formulas.
+        math ??= findMath(label.replaceAll("://", ":__"));
+        const index = cursor + offset;
+        while ((math[mathIndex]?.end ?? Infinity) <= index) mathIndex++;
+        if ((math[mathIndex]?.start ?? Infinity) <= index) return char;
+      }
+      return `&#${char.charCodeAt(0)};`;
+    });
   if (!label.includes("`")) return escape(label);
   let result = "";
-  let cursor = 0;
   visitLinkTails(label, undefined, (start, end) => {
     result += escape(label.slice(cursor, start)) + label.slice(start, end);
     cursor = end;
@@ -1132,6 +1140,7 @@ export function markdownWithInertLinkLabels(
     result += text.slice(cursor, start);
     const inline = preventLabelAutolinks(
       startsBlock ? `&#${label.charCodeAt(0)};${label.slice(1)}` : label,
+      findMath,
     );
     // An unescaped bang would turn the next link into an image.
     result += text[end] === "[" ? inline.replace(/(?<!\\)((?:\\\\)*)!$/, "$1&#33;") : inline;

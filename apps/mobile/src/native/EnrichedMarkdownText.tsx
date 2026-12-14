@@ -279,7 +279,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         canOpenLink
           ? markdownWithInertLinkLabels(
               text,
-              canOpenLink,
+              (href) => canOpenLink(href) || !!enrichedModelReference(href, props.models),
               mathEnabled ? markdownMathRanges : undefined,
             )
           : text,
@@ -302,7 +302,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       ...files,
       markdown: finish(markdownWithTableBreaks(files.markdown)),
     };
-  }, [props.markdown, fileEmbedLabel, canOpenLink, mathEnabled]);
+  }, [props.markdown, props.models, fileEmbedLabel, canOpenLink, mathEnabled]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];
