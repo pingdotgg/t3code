@@ -1,9 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type Project,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProviderAdapters from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as Launch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -21,6 +28,16 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as Git from "../vcs/GitVcsDriver.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as Mcp from "./OrchestratorMcpService.ts";
+import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
+
+const sourceProject = ProjectId.make("project");
+const destinationProject = ProjectId.make("destination");
+const sourceThread = ThreadId.make("source-thread");
+const destinationThread = ThreadId.make("destination-thread");
+const shell = (id: ThreadId) => ({
+  ...liveThreadShell(id),
+  projectId: id === destinationThread ? destinationProject : sourceProject,
+});
 
 const dependencies = Layer.mergeAll(
   NodeCrypto.layer,
@@ -32,12 +49,25 @@ const dependencies = Layer.mergeAll(
     namedProjectsRoot: "/projects",
     isScratchProject: () => Effect.succeed(false),
   }),
-  Layer.mock(Projects.ProjectService)({}),
+  Layer.mock(Projects.ProjectService)({
+    getById: (id) =>
+      id === sourceProject || id === destinationProject
+        ? Effect.succeedSome({ id, workspaceRoot: `/projects/${id}` } as Project)
+        : Effect.succeedNone,
+  }),
   Layer.mock(Providers.ProviderRegistry)({}),
   Layer.mock(ProviderAdapters.ProviderAdapterRegistryV2)({}),
-  Layer.mock(Threads.ThreadManagementService)({}),
-  Layer.mock(Launch.ThreadLaunchService)({}),
-  Layer.mock(Git.GitVcsDriver)({}),
+  Layer.mock(Threads.ThreadManagementService)({
+    getThreadShell: (id) => Effect.succeed(shell(id)),
+    getThreadRecords: (id) => Effect.succeed(idleThreadProjection(shell(id))),
+  }),
+  Layer.mock(Launch.ThreadLaunchService)({ isNonGitProject: () => Effect.succeed(false) }),
+  Layer.mock(Git.GitVcsDriver)({
+    resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+    resolveDefaultBranchName: (cwd) =>
+      Effect.succeed(cwd === "/projects/destination" ? "develop" : "main"),
+    resolveCommit: () => Effect.succeed({ commitSha: "abc123" }),
+  }),
   Layer.mock(Secrets.SecretRequests)({}),
   Layer.mock(RemoteDelegation.RemoteDelegation)({}),
   Layer.mock(Scheduler.Scheduler)({ register: () => Effect.void }),
@@ -69,6 +99,7 @@ const fixture = Effect.gen(function* () {
 });
 
 const layer = Schedules.layer.pipe(Layer.provideMerge(dependencies));
+const mcpLayer = Mcp.layer.pipe(Layer.provideMerge(layer));
 
 it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
   Effect.gen(function* () {
@@ -88,4 +119,90 @@ it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
     expect((yield* schedules.list()).tasks).toEqual([]);
     expect(result._tag).toBe("Failure");
   }).pipe(Effect.provide(layer)),
+);
+
+const threadCaller = (threadId: ThreadId, live = true): McpInvocationScope => ({
+  ...client,
+  client: undefined,
+  thread: {
+    threadId,
+    providerSessionId: "test",
+    providerInstanceId: ProviderInstanceId.make(live ? "codex" : "stale-provider"),
+  },
+});
+
+it.effect.each([
+  { name: "an unbound task", bound: false, bindToCurrentThread: undefined },
+  { name: "a bound task, dropping its old binding", bound: true, bindToCurrentThread: undefined },
+  {
+    name: "a bound task into the caller's destination thread",
+    bound: true,
+    bindToCurrentThread: true,
+  },
+])("moves $name to another project without resetting its state", ({ bound, bindToCurrentThread }) =>
+  Effect.gen(function* () {
+    const { schedules, id } = yield* fixture;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE scheduled_tasks SET thread_id = ${bound ? sourceThread : null},
+      thread_mode = ${bound ? "continue" : "new_thread"}, run_count = 3,
+      last_run_status = 'succeeded', last_run_at = '2026-10-01T00:00:00.000Z'
+      WHERE task_id = ${id}`;
+    const before = (yield* schedules.list()).tasks[0]!;
+    const mcp = yield* Mcp.OrchestratorMcpService;
+    const input = { scheduledTaskId: id, projectId: destinationProject, bindToCurrentThread };
+    yield* mcp.updateScheduledTask(threadCaller(destinationThread), input);
+    const after = (yield* schedules.list()).tasks[0]!;
+    expect(after).toEqual({
+      ...before,
+      projectId: destinationProject,
+      threadId: bindToCurrentThread ? destinationThread : null,
+      threadMode: bindToCurrentThread ? "continue" : before.threadMode,
+      workspaceStrategy: bindToCurrentThread
+        ? { type: "root" }
+        : { type: "worktree", baseRef: "origin/develop", startFromOrigin: true },
+    });
+  }).pipe(Effect.provide(mcpLayer)),
+);
+
+it.effect("an update without projectId keeps the task's project instead of the caller's", () =>
+  Effect.gen(function* () {
+    const { schedules, id } = yield* fixture;
+    const mcp = yield* Mcp.OrchestratorMcpService;
+    yield* mcp.updateScheduledTask(threadCaller(destinationThread), {
+      scheduledTaskId: id,
+      title: "Edited from elsewhere",
+    });
+    expect((yield* schedules.list()).tasks[0]).toMatchObject({
+      projectId: sourceProject,
+      title: "Edited from elsewhere",
+      workspaceStrategy: { type: "root" },
+    });
+  }).pipe(Effect.provide(mcpLayer)),
+);
+
+it.effect.each([
+  {
+    name: "a binding outside the destination",
+    live: true,
+    bindToCurrentThread: true,
+    code: "invalid_request",
+  },
+  {
+    name: "a stale caller in the source project",
+    live: false,
+    bindToCurrentThread: undefined,
+    code: "parent_not_active",
+  },
+])("rejects $name without changing the task", ({ live, bindToCurrentThread, code }) =>
+  Effect.gen(function* () {
+    const { schedules, id } = yield* fixture;
+    const before = yield* schedules.list();
+    const mcp = yield* Mcp.OrchestratorMcpService;
+    const input = { scheduledTaskId: id, projectId: destinationProject, bindToCurrentThread };
+    const error = yield* mcp
+      .updateScheduledTask(threadCaller(sourceThread, live), input)
+      .pipe(Effect.flip);
+    expect(error.code).toBe(code);
+    expect(yield* schedules.list()).toEqual(before);
+  }).pipe(Effect.provide(mcpLayer)),
 );
