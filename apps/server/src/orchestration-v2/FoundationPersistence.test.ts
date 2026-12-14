@@ -3341,6 +3341,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       assert.equal(Option.getOrUndefined(unblocked)?.id, "effect:foundation-retry-order:a-start");
       yield* outbox.succeed({ effectId: "effect:foundation-retry-order:a-start", workerId });
       yield* outbox.succeed({ effectId: "effect:foundation-retry-order:b-title", workerId });
+      assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt()));
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutboxProvided))),
   );
 
