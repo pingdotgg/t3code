@@ -78,6 +78,16 @@ describe("keybinding rows match apps/web", () => {
     assert.include(labels("mod-enter"), "⇧⌘Enter");
   });
 
+  it("records the effort shortcuts as comma and period on AZERTY and Dvorak, as apps/web (#55478)", () => {
+    const press = (code: string, key: string) =>
+      keybindingFromKeyPress({ key, code, meta: false, ctrl: true, alt: false, shift: true }, MAC, {
+        layoutCharacter: true,
+      });
+    assert.strictEqual(press("Comma", "."), "ctrl+shift+,");
+    assert.strictEqual(press("KeyW", "<"), "ctrl+shift+,");
+    assert.strictEqual(press("KeyE", ">"), "ctrl+shift+.");
+  });
+
   it("records US Mac Option+E, I, N and U by their letter, and leaves bare and AltGr dead keys", () => {
     const released = { meta: false, ctrl: false, alt: false, shift: false };
     for (const options of [undefined, { layoutCharacter: true }]) {
