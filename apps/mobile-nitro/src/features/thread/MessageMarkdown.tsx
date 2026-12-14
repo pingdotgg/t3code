@@ -964,6 +964,7 @@ function MessageImage(props: {
     return (
       <View layout={{ gap: IMAGE_BLOCK_LAYOUT.gap, width }}>
         <VideoFilePreview
+          key={resolved.uri}
           url={resolved.uri}
           inline
           media={{ name: resolved.name, mimeType: resolved.mimeType }}
@@ -1033,7 +1034,13 @@ function EnvironmentVideoEmbed(props: {
   const url = state._tag === "Success" ? state.url + props.srcFragment : null;
   return (
     <View layout={{ gap: IMAGE_BLOCK_LAYOUT.gap, width: props.width }}>
-      <VideoFilePreview url={url} inline media={{ name: props.name, mimeType: props.mimeType }} />
+      <VideoFilePreview
+        // A recycled row must not hand the next message's video this one's started player.
+        key={JSON.stringify([props.environmentId, props.resource, props.srcFragment])}
+        url={url}
+        inline
+        media={{ name: props.name, mimeType: props.mimeType }}
+      />
       <ImageCaption alt={props.alt} />
     </View>
   );

@@ -304,10 +304,17 @@ export function VideoFilePreview(props: {
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [aspect, setAspect] = useState<number>(16 / 9);
-  const [playing, setPlaying] = useState(props.autoplay ?? false);
+  // The URL the inline player started with, null while the poster shows. A signed URL is renewed
+  // periodically and is lost through a reconnect; a player mounted for the next one autoplays,
+  // restarting a paused video and interrupting other apps' audio.
+  const [startedUrl, setStartedUrl] = useState(props.inline && props.autoplay ? props.url : null);
+  if (props.inline && props.autoplay && startedUrl === null && props.url !== null) {
+    setStartedUrl(props.url);
+  }
+  const url = props.inline ? (startedUrl ?? props.url) : props.url;
   const radius = props.cornerRadius ?? 12;
 
-  if (props.url === null) {
+  if (url === null) {
     return (
       <View
         layout={
@@ -326,7 +333,7 @@ export function VideoFilePreview(props: {
     const height = Math.round(Math.max(160, Math.min(360, 320 / Math.max(aspect, 0.5))));
     return (
       // Long press keeps Save, Share and Open in Safari reachable when playback fails too.
-      <MaybeMediaMenu url={props.url} media={props.media}>
+      <MaybeMediaMenu url={props.url ?? url} media={props.media}>
         <View layout={{ width: "100%" }}>
           {error !== null ? (
             <View
@@ -348,6 +355,7 @@ export function VideoFilePreview(props: {
                 compact
                 onPress={() => {
                   setError(null);
+                  setStartedUrl(props.url);
                   setAttempt((value) => value + 1);
                 }}
               />
@@ -357,10 +365,10 @@ export function VideoFilePreview(props: {
               layout={{ width: "100%", height, overflow: "hidden" }}
               style={{ background: "#000000", cornerRadius: radius }}
             >
-              {playing ? (
+              {startedUrl !== null ? (
                 <VideoPlayerView
-                  key={`${props.url}:${attempt}`}
-                  url={props.url}
+                  key={`${startedUrl}:${attempt}`}
+                  url={startedUrl}
                   autoplay
                   showsControls
                   layout={{ flex: 1 }}
@@ -373,10 +381,10 @@ export function VideoFilePreview(props: {
                 />
               ) : (
                 <VideoPoster
-                  url={props.url}
+                  url={url}
                   name={props.media?.name}
                   onAspect={setAspect}
-                  onPlay={() => setPlaying(true)}
+                  onPlay={() => setStartedUrl(url)}
                 />
               )}
             </View>
@@ -413,8 +421,8 @@ export function VideoFilePreview(props: {
         </View>
       ) : (
         <VideoPlayerView
-          key={`${props.url}:${attempt}`}
-          url={props.url}
+          key={`${url}:${attempt}`}
+          url={url}
           autoplay={props.autoplay ?? false}
           showsControls
           layout={{ flex: 1 }}
@@ -435,7 +443,7 @@ export function VideoFilePreview(props: {
             paddingRight: insets.right + 16,
           }}
         >
-          <VideoActionBar url={props.url} media={props.media} dark={error === null} />
+          <VideoActionBar url={url} media={props.media} dark={error === null} />
         </View>
       ) : null}
     </View>
