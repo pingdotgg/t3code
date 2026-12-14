@@ -400,14 +400,17 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
 
   // Window focus fires on every alt-tab and immediately after visibilitychange; skip it while
   // another check is in flight or within the cooldown so focus bursts do not storm the relay.
+  // Drain any application-active request queued while this focus sweep held the lock.
   const requestFocusedRegistrationCheck = foregroundCheckLock.withPermitsIfAvailable(1)(
     Effect.gen(function* () {
       const last = yield* Ref.get(lastRegistrationCheckAtMs);
       const now = yield* Clock.currentTimeMillis;
-      if (Option.isSome(last) && now - last.value < FOCUS_RECHECK_COOLDOWN_MS) {
-        return;
+      if (Option.isNone(last) || now - last.value >= FOCUS_RECHECK_COOLDOWN_MS) {
+        yield* checkRegistrations();
       }
-      yield* checkRegistrations();
+      while (yield* Ref.getAndSet(registrationCheckRequested, false)) {
+        yield* checkRegistrations();
+      }
     }),
   );
 
