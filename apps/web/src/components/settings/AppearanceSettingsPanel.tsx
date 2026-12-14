@@ -21,7 +21,7 @@ import {
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
 import { isElectron } from "../../env";
-import { isMacPlatform } from "../../lib/utils";
+import { supportsWindowGlass } from "../../lib/utils";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
@@ -137,7 +137,7 @@ export function AppearanceSettingsPanel() {
     : environmentStageVariant
       ? gt`Choose how Dev and Nightly environments are identified.`
       : gt`Show Dev or Nightly artwork in the sidebar header.`;
-  const macDesktop = isElectron && isMacPlatform(navigator.platform);
+  const glassDesktop = isElectron && supportsWindowGlass(navigator.platform);
   const glassOpacityRatio =
     (settings.glassOpacity - MIN_GLASS_OPACITY) / (MAX_GLASS_OPACITY - MIN_GLASS_OPACITY);
   const glassOpacitySliderStyle = {
@@ -179,7 +179,7 @@ export function AppearanceSettingsPanel() {
         </div>
       </SettingsSection>
 
-      {macDesktop ? <WindowGlassSettings /> : null}
+      {glassDesktop ? <WindowGlassSettings /> : null}
       <SettingsSection id="appearance-interface" title={gt`Interface`}>
         <SettingsRow
           {...searchableSetting("setting-appearance-contrast")}
@@ -229,7 +229,7 @@ export function AppearanceSettingsPanel() {
           }
         />
 
-        {!macDesktop ? (
+        {!glassDesktop ? (
           <SettingsRow
             {...searchableSetting("setting-glass-opacity")}
             description={gt`Higher values make menus, dialogs, and the composer more solid.`}
