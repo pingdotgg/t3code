@@ -441,9 +441,6 @@ function concealPendingQuitWindow(
   window.setOpacity(0);
 }
 
-const supportsWindowGlass = (platform: NodeJS.Platform) =>
-  platform === "darwin" || platform === "linux";
-
 const windowVibrancy = (material: WindowMaterial) =>
   material === "off" || material === "clear" ? null : material;
 
@@ -454,6 +451,7 @@ function getWorkspaceWindowOptions(
   shouldUseDarkColors: boolean,
   platform: NodeJS.Platform,
   material: WindowMaterial = DEFAULT_CLIENT_SETTINGS.windowMaterial,
+  supportsGlass = false,
 ): WorkspaceWindowOptions {
   if (platform === "darwin") {
     const vibrancy = windowVibrancy(material);
@@ -476,7 +474,7 @@ function getWorkspaceWindowOptions(
     // Linux has no vibrancy: the compositor decides whether to blur what shows through. Electron drops
     // the title bar buttons from a transparent window, but a clear background alone still reports an
     // opaque region, so the compositor leaves stale pixels behind it.
-    ...(platform === "linux" ? { transparent: true } : {}),
+    ...(platform === "linux" && supportsGlass ? { transparent: true } : {}),
     titleBarStyle: "hidden",
     titleBarOverlay: {
       color: TITLEBAR_COLOR,
@@ -611,7 +609,7 @@ export const make = Effect.gen(function* () {
     const iconPaths = yield* assets.iconPaths;
     const iconOption = getIconOption(iconPaths, environment.platform);
     shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
-    if (supportsWindowGlass(environment.platform)) {
+    if (environment.supportsWindowGlass) {
       const saved = yield* clientSettings.get.pipe(Effect.orElseSucceed(() => Option.none()));
       const settings = Option.getOrElse(saved, () => DEFAULT_CLIENT_SETTINGS);
       windowMaterial = settings.windowMaterial;
@@ -649,10 +647,19 @@ export const make = Effect.gen(function* () {
       ...(environment.platform === "darwin" ? { disableAutoHideCursor: true } : {}),
       ...iconOption,
       title: environment.displayName,
-      ...getWorkspaceWindowOptions(shouldUseDarkColors, environment.platform, windowMaterial),
+      ...getWorkspaceWindowOptions(
+        shouldUseDarkColors,
+        environment.platform,
+        windowMaterial,
+        environment.supportsWindowGlass,
+      ),
       webPreferences: {
         preload: environment.preloadPath,
         scrollBounce: true,
+        ...(environment.supportsWindowGlass && environment.platform === "linux"
+          ? { additionalArguments: ["--t3-linux-window-glass"] }
+          : {}),
+
         // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
         backgroundThrottling: false,
         contextIsolation: true,
@@ -942,7 +949,12 @@ export const make = Effect.gen(function* () {
           autoHideMenuBar: true,
           ...iconOption,
           // The chat draws its own header, like the main window.
-          ...getWorkspaceWindowOptions(shouldUseDarkColors, environment.platform, windowMaterial),
+          ...getWorkspaceWindowOptions(
+            shouldUseDarkColors,
+            environment.platform,
+            windowMaterial,
+            environment.supportsWindowGlass,
+          ),
         },
       };
     });
@@ -1603,7 +1615,7 @@ export const make = Effect.gen(function* () {
       else webContents.toggleDevTools();
     }),
     setWindowMaterial: Effect.fn("desktop.window.setWindowMaterial")(function* (material) {
-      if (!supportsWindowGlass(environment.platform) || material === windowMaterial) return;
+      if (!environment.supportsWindowGlass || material === windowMaterial) return;
       const main = yield* electronWindow.main;
       for (const window of [...Option.toArray(main), ...threadPopouts.values()]) {
         if (window.isDestroyed()) continue;

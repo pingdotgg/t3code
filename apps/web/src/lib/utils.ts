@@ -29,7 +29,10 @@ export function isWindowsPlatform(platform: string): boolean {
 
 /** Desktop platforms whose windows can show the desktop behind them. */
 export function supportsWindowGlass(platform: string): boolean {
-  return isMacPlatform(platform) || /^linux/i.test(platform);
+  return (
+    isMacPlatform(platform) ||
+    (typeof window !== "undefined" && window.desktopBridge?.linuxWindowGlass === true)
+  );
 }
 
 export function getLocalFileManagerName(
