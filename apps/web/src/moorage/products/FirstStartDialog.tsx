@@ -18,7 +18,7 @@ import type { ProjectEntry } from "./data";
 const SETUP_STEPS = (project: ProjectEntry) => [
   `Clone ${project.repository}`,
   `Check out ${project.branch}`,
-  `Run setup: ${project.setup}`,
+  ...(project.setup ? [`Run setup: ${project.setup}`] : []),
   `Add "${project.name}" to your projects in the sidebar and open your thread`,
 ];
 
@@ -49,8 +49,8 @@ export function FirstStartDialog({
         <DialogHeader>
           <DialogTitle>Start work on {project.name}</DialogTitle>
           <DialogDescription>
-            {project.name} isn't on this computer yet. Moorage Next makes the checkout for you;
-            there's no folder to pick.
+            {project.name} isn't on a connected computer yet. Moorage Next makes the checkout for
+            you; there's no folder to pick.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

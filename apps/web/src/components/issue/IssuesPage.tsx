@@ -3,6 +3,9 @@ import {
   PageSidebarChoices,
   PageSidebarSection,
 } from "../../moorage/sidebar/PageSidebar";
+import { issuePagesInScope, pairsOutside, splitHidden } from "../../moorage/products/issueScope";
+import { useListGap } from "../../moorage/products/NotCheckedOut";
+import { inScope, issueInScope, useProjectScope } from "../../moorage/products/scope";
 import { ScopeCrumbs } from "../../moorage/products/ScopeCrumbs";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
@@ -225,18 +228,25 @@ export function IssuesPage() {
   const projects = useProjects();
   const issuesSupported = useIssuesSupported();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const moorageScope = useProjectScope();
+  const listGap = useListGap("issues");
 
   const capableEnvironments = environments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
   );
   const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
-  const filterProjects = issueFilterProjects(
+  const everyFilterProject = issueFilterProjects(
     projects.filter((project) =>
       capableEnvironments.some((e) => e.environmentId === project.environmentId),
     ),
     environmentLabels,
   );
-  const hiddenProjects = issueProjectKeys(search.hideProjects);
+  const filterProjects = everyFilterProject.filter((project) =>
+    inScope(moorageScope, { environmentId: project.environmentId, projectId: project.id }),
+  );
+  const ownHidden = splitHidden(moorageScope, search.hideProjects);
+  const leftOut = [...ownHidden.own, ...pairsOutside(moorageScope, everyFilterProject)];
+  const hiddenProjects = issueProjectKeys(leftOut);
 
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
   const listInput: IssueListInput = {
@@ -255,9 +265,13 @@ export function IssuesPage() {
   const targets = everyProjectHidden
     ? []
     : issueListTargets(
-        capableEnvironments.map((e) => e.environmentId),
-        filterProjects,
-        search.hideProjects,
+        capableEnvironments
+          .map((e) => e.environmentId)
+          .filter(
+            (id) => moorageScope === null || filterProjects.some((p) => p.environmentId === id),
+          ),
+        everyFilterProject,
+        leftOut,
         listInput,
       );
   const list = useIssueList(targets);
@@ -301,11 +315,12 @@ export function IssuesPage() {
       setPages((current) => new Map(current).set(environmentId, next)),
     );
   });
+  const heldInScope = issuePagesInScope(moorageScope, held);
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
   // One tracker group's button carries on that tracker's scopes only.
   const loadMore = async (environmentId: EnvironmentId, host: string) => {
     const page = held.get(environmentId);
-    const cursors = page ? issueCursorsForHost(page.nextCursors, host) : {};
+    const cursors = issueCursorsForHost(heldInScope.get(environmentId)?.nextCursors ?? {}, host);
     if (!page || page.rereading || Object.keys(cursors).length === 0 || loadingMore !== null)
       return;
     setLoadingMore(`${environmentId} ${host}`);
@@ -327,7 +342,7 @@ export function IssuesPage() {
   const shown =
     chosenHost || hiddenProjects.size > 0
       ? new Map(
-          [...held].map(([environmentId, page]) => [
+          [...heldInScope].map(([environmentId, page]) => [
             environmentId,
             {
               ...page,
@@ -360,12 +375,12 @@ export function IssuesPage() {
             },
           ]),
         )
-      : held;
+      : heldInScope;
   const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
   const filterScopes = issueFilterScopes(
     shown,
     projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
-  );
+  ).filter(({ environmentId, input }) => issueInScope(moorageScope, { ...input, environmentId }));
 
   const hostOptions = hostOptionsFor(
     [...held.values()].flatMap((page) => page.answer.trackers),
@@ -590,6 +605,8 @@ export function IssuesPage() {
       title={gt`Issues unavailable`}
       error={gt`Update this environment's T3 Code server to browse issues.`}
     />
+  ) : listGap !== null ? (
+    listGap
   ) : noneAnswered && list.isPending ? (
     <PullRequestListGhost />
   ) : noneAnswered && list.error ? (
@@ -609,7 +626,7 @@ export function IssuesPage() {
         </EmptyTitle>
       </EmptyHeader>
       <EmptyContent>
-        <Button variant="outline" onClick={() => updateSearch({ hideProjects: undefined })}>
+        <Button variant="outline" onClick={() => updateSearch({ hideProjects: ownHidden.rest })}>
           <T>Show all projects</T>
         </Button>
       </EmptyContent>
@@ -841,8 +858,10 @@ export function IssuesPage() {
                       assignee={search.assignee}
                       onAssignee={(assignee) => updateSearch({ assignee })}
                       projects={filterProjects}
-                      hiddenProjects={hiddenProjects}
-                      onHiddenProjects={(hideProjects) => updateSearch({ hideProjects })}
+                      hiddenProjects={issueProjectKeys(ownHidden.own)}
+                      onHiddenProjects={(hidden) =>
+                        updateSearch({ hideProjects: [...ownHidden.rest, ...hidden] })
+                      }
                     />
                     <SavedViewsMenu
                       kind={ISSUE_SAVED_VIEWS}

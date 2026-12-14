@@ -41,8 +41,6 @@ export interface ProjectEntry {
   readonly branch: string;
   readonly setup: string;
   readonly checks: string;
-  /** Folder or project names that count as this Project already being on this computer. */
-  readonly matches: ReadonlyArray<string>;
   readonly items: ReadonlyArray<WorkRow>;
   readonly milestones: ReadonlyArray<Milestone>;
 }
@@ -236,7 +234,6 @@ export const PRODUCTS: ReadonlyArray<ProductEntry> = [
         branch: "main",
         setup: "pnpm install",
         checks: "pnpm check",
-        matches: ["wayfarer-app"],
         items: APP_ITEMS,
         milestones: [
           {
@@ -262,7 +259,6 @@ export const PRODUCTS: ReadonlyArray<ProductEntry> = [
         branch: "main",
         setup: "pnpm install",
         checks: "pnpm check",
-        matches: ["wayfarer-api"],
         items: API_ITEMS,
         milestones: [
           {
@@ -289,7 +285,6 @@ export const PRODUCTS: ReadonlyArray<ProductEntry> = [
         branch: "main",
         setup: "pnpm install",
         checks: "pnpm test",
-        matches: ["lantern"],
         items: [
           item(
             12,

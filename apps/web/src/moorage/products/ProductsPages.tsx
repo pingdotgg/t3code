@@ -1,9 +1,10 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import { FlagIcon, PlayIcon, PlusIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { BoxesIcon, FlagIcon, PlayIcon, PlusIcon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 
+import { PageEmptyState } from "~/components/PageEmptyState";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -24,51 +25,44 @@ import {
   WorkspaceBreadcrumbItem,
   WorkspaceBreadcrumbSeparator,
 } from "~/components/WorkspaceBreadcrumb";
-import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { isElectron } from "~/env";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import { cn } from "~/lib/utils";
 import { openWorkItemBeside } from "../panel/MoorageSurfaceContent";
 import { ProductsRightPanel, projectPanelRef, useProductsPanel } from "../panel/ProjectPanel";
 import type { ProjectEntry } from "./data";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { ALL, ProductCrumb, ProjectCrumb } from "./Crumbs";
-import { FirstStartDialog } from "./FirstStartDialog";
+import { setFirstStart } from "./firstStart";
 import { PageCrumb, useScopeNavigation } from "./PageCrumb";
-import { ALL_SCOPE, findProject, lastProjectSlug, useProducts } from "./store";
-import { useThreadsFollowProject } from "./threadScope";
+import { ALL_SCOPE, lastProjectSlug, useProducts, useProject } from "./store";
+import { chooseScope, defaultCheckout, useCheckouts } from "./scope";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { MilestoneView } from "../panel/MilestoneView";
 import { PageSidebar, PageSidebarChoices, PageSidebarSection } from "../sidebar/PageSidebar";
 import {
   stateVariant,
-  useLocalProject,
   workOf,
   type MilestoneView as MilestoneEntry,
   type WorkRowView,
 } from "./model";
 
-function PageShell({
-  crumbs,
-  actions,
-  children,
-}: {
-  readonly crumbs: ReactNode;
-  readonly actions?: ReactNode;
-  readonly children: ReactNode;
-}) {
+function NoProjects() {
+  const navigate = useNavigate();
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <WorkspacePageHeader electron={isElectron} className="border-b">
-        {crumbs}
-        <div className="min-w-0 flex-1" />
-        {actions}
-      </WorkspacePageHeader>
-      <ScrollArea className="min-h-0 flex-1">
-        <WorkspacePageContainer width="wide">{children}</WorkspacePageContainer>
-      </ScrollArea>
-    </SidebarInset>
+    <div className="flex flex-1 items-center justify-center p-6">
+      <PageEmptyState
+        icon={<BoxesIcon />}
+        title="No projects yet"
+        description="Add a product and its projects, and their work shows here."
+      >
+        <Button size="sm" onClick={() => void navigate({ to: "/settings/products", search: {} })}>
+          Open Products settings
+        </Button>
+      </PageEmptyState>
+    </div>
   );
 }
 
@@ -128,11 +122,13 @@ const GRID_WITH_PROJECT =
 function WorkTable({
   shown,
   selected,
+  empty,
   showProject,
   onOpen,
   onStart,
 }: {
   readonly shown: ReadonlyArray<WorkRowView>;
+  readonly empty: string;
   /** The open item, as `project:number`: two Projects can use the same number. */
   readonly selected: string | null;
   readonly showProject: boolean;
@@ -217,6 +213,9 @@ function WorkTable({
           </span>
         </div>
       ))}
+      {shown.length === 0 ? (
+        <p className="px-4 py-6 text-center text-muted-foreground">{empty}</p>
+      ) : null}
       {shown.length > 200 ? (
         <p className="px-4 py-2 text-xs text-muted-foreground">
           Showing the first 200 of {shown.length}. Narrow the list on the left to see the rest.
@@ -345,6 +344,9 @@ function StartDialog({
         </DialogHeader>
         <DialogPanel>
           <div className="flex flex-col gap-1">
+            {milestones.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No open Milestones.</p>
+            ) : null}
             {milestones.slice(0, 12).map((m) => (
               <button
                 key={m.key}
@@ -424,15 +426,10 @@ export function ProjectPage({
   readonly view: View;
   readonly milestoneKey: string | null;
 }) {
-  useProducts();
-  const project = findProject(projectSlug) ?? null;
-  if (!project && projectSlug !== ALL_SCOPE) {
-    return (
-      <PageShell crumbs={<h1 className="text-sm">Products</h1>}>
-        <p className="text-sm text-muted-foreground">No Project called {projectSlug}.</p>
-      </PageShell>
-    );
-  }
+  const project = useProject(projectSlug) ?? null;
+  // The address of a Project that was removed, such as one in the browser's history.
+  if (!project && projectSlug !== ALL_SCOPE)
+    return <Navigate to="/products/$projectSlug" params={{ projectSlug: ALL_SCOPE }} replace />;
   return (
     <ProjectPageFor key={projectSlug} project={project} view={view} milestoneKey={milestoneKey} />
   );
@@ -455,8 +452,8 @@ function ProjectPageFor({
   const nav = useScopeNavigation(view);
   const [filter, setFilter] = useState<Filter>("all");
   const [pending, setPending] = useState<Pending | null>(null);
-  const [firstStartOpen, setFirstStartOpen] = useState(false);
-  const local = useLocalProject(project);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const local = defaultCheckout(useCheckouts(project), primaryEnvironmentId);
   const { rows, milestones } = workOf(projects);
   const { handleNewThread } = useHandleNewThread();
   const panelRef = projectPanelRef(slug);
@@ -471,7 +468,10 @@ function ProjectPageFor({
         String(row.number).startsWith(needle) ||
         row.title.toLowerCase().includes(needle)),
   );
-  useThreadsFollowProject(project, local);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- this page's address names the Project, so a link, Back and Forward bring back its scope
+  useEffect(() => {
+    chooseScope(slug);
+  }, [slug]);
   const milestone = milestones.find((entry) => entry.key === milestoneKey) ?? milestones[0] ?? null;
 
   // On a phone an opened item covers the page, so choosing something else has to uncover it.
@@ -482,7 +482,7 @@ function ProjectPageFor({
 
   const newThread = () => {
     if (local) void handleNewThread(scopeProjectRef(local.environmentId, local.id));
-    else if (project) setFirstStartOpen(true);
+    else if (project) setFirstStart(project);
     else openCommandPalette({ open: "new-thread-in" });
   };
 
@@ -494,6 +494,7 @@ function ProjectPageFor({
             <PageSidebarSection>
               <Input
                 size="sm"
+                aria-label="Find work by number or title"
                 placeholder="Find by number or title"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -589,10 +590,13 @@ function ProjectPageFor({
       <div className="relative flex min-h-0 flex-1">
         {panel.maximized ? null : (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {view === "work" ? (
+            {projects.length === 0 ? (
+              <NoProjects />
+            ) : view === "work" ? (
               <ScrollArea className="min-h-0 flex-1">
                 <WorkTable
                   shown={shown}
+                  empty={rows.length === 0 ? "No open work." : "Nothing matches these filters."}
                   selected={openKey}
                   showProject={project === null}
                   onOpen={(row) => openWorkItemBeside(panelRef, row.project, row)}
@@ -627,14 +631,6 @@ function ProjectPageFor({
         onClose={() => setPending(null)}
         onPick={setPending}
       />
-      {project ? (
-        <FirstStartDialog
-          project={project}
-          open={firstStartOpen}
-          onOpenChange={setFirstStartOpen}
-        />
-      ) : null}
-      {nav.dialog}
     </SidebarInset>
   );
 }

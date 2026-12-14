@@ -72,6 +72,9 @@ import {
 } from "./WorkflowRunFeed";
 import { useWorkflowRunPhase, WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "./WorkflowRunProgress";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
+import { useProjectScope } from "../../moorage/products/scope";
+import { NoRunsInProject } from "../../moorage/products/workflowEmpty";
+import { useRunsInScope } from "../../moorage/products/workflowScope";
 import {
   workflowInboxLinks,
   workflowInboxNext,
@@ -240,7 +243,11 @@ export function WorkflowInbox({
 }) {
   const gt = useGT();
   const wide = useMediaQuery("md");
-  const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
+  const everyRun = useEnvironmentQuery(
+    serverEnvironment.workflowsLive({ environmentId, input: {} }),
+  );
+  const moorageScope = useProjectScope();
+  const live = { error: everyRun.error, data: useRunsInScope(environmentId, everyRun.data) };
   const canAnswer = useAtomValue(
     serverEnvironment.answerWorkflowQuestion.permissionAtom(environmentId),
   );
@@ -1045,12 +1052,17 @@ export function WorkflowInbox({
       }
     />
   );
-  if (snapshot !== undefined && snapshot.runs.length === 0 && snapshot.workflows.length === 0) {
+  if (
+    snapshot !== undefined &&
+    snapshot.runs.length === 0 &&
+    (snapshot.workflows.length === 0 || moorageScope !== null)
+  ) {
     // A link to an item or a run still shows, saying why it cannot, rather than vanishing.
     if (viewer !== null) {
       return <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">{viewer}</div>;
     }
     if (namedMissing) return notHere;
+    if (moorageScope !== null) return <NoRunsInProject scope={moorageScope} />;
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {problemAlert}

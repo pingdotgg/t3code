@@ -7,6 +7,8 @@ import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "../env";
+import { ThreadsNotCheckedOut } from "../moorage/products/ThreadsNotCheckedOut";
+import { foldersInScope, useProjectScope } from "../moorage/products/scope";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
@@ -69,8 +71,9 @@ function IndexDraftLanding() {
     expectsPrimaryEnvironment();
   const timedOut = useDeadlinePassed(waitingForPrimary ? deadline : null);
 
+  const moorageScope = useProjectScope();
   const recentProjects = sortScopedProjectsForSidebar(
-    projects.filter((project) => project.archivedAt == null),
+    foldersInScope(moorageScope, projects).filter((project) => project.archivedAt == null),
     threads,
     "updated_at",
   );
@@ -119,6 +122,7 @@ function IndexDraftLanding() {
       />
     ) : null;
   }
+  if (moorageScope !== null && bootstrapped) return <ThreadsNotCheckedOut scope={moorageScope} />;
   // A pending environment cannot prove the workspace is empty.
   return bootstrapped ? <NoProjectsHero /> : null;
 }

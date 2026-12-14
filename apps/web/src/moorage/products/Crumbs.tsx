@@ -33,7 +33,8 @@ import {
 } from "~/components/ui/select";
 import { cn } from "~/lib/utils";
 import type { ProjectEntry } from "./data";
-import { useLocalProject } from "./model";
+import { repositoryKey } from "./repository";
+import { useCheckouts } from "./scope";
 import { addProject, ALL_SCOPE, monogramOf, useProducts } from "./store";
 
 /** The Product segment of a project that belongs to no Product. */
@@ -160,12 +161,12 @@ function ProjectMenuItem({
   readonly project: ProjectEntry;
   readonly onPick: () => void;
 }) {
-  const local = useLocalProject(project);
+  const here = useCheckouts(project).length > 0;
   return (
     <MenuItem onClick={onPick}>
       <CrumbIcon text={project.monogram} />
       <MenuItemLabel>{project.name}</MenuItemLabel>
-      <MenuItemDetail>{local ? "here" : "not here yet"}</MenuItemDetail>
+      <MenuItemDetail>{here ? "here" : "not here yet"}</MenuItemDetail>
     </MenuItem>
   );
 }
@@ -256,7 +257,7 @@ export function AddProjectDialog({
     setPicked(null);
     onOpenChange(false);
   };
-  const valid = /^(https?:\/\/)?[\w.-]+\/[\w.-]+\/[\w.-]+$/.test(repository.trim());
+  const valid = repositoryKey(repository) !== null;
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogPopup className="max-w-lg">

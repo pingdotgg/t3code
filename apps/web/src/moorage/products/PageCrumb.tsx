@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useNavigate } from "@tanstack/react-router";
 import {
   CheckIcon,
@@ -10,18 +11,27 @@ import {
   SquareKanbanIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useState, type ComponentType } from "react";
+import type { ComponentType } from "react";
 
+import type { IssuesSearch } from "~/components/issue/IssuesPage";
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
+import type { PullRequestsSearch } from "~/components/pullRequest/usePullRequestListView";
+import type { WorkflowsSearch } from "~/components/workflows/WorkflowsPage";
 import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
-import { useProjects, useVisibleThreadShells } from "~/state/entities";
-import type { ProjectEntry } from "./data";
-import { FirstStartDialog } from "./FirstStartDialog";
-import { isCheckoutOf, useScopeToProject } from "./scope";
+import { useVisibleThreadShells } from "~/state/entities";
+import { usePrimaryEnvironmentId } from "~/state/environments";
+import { issueSearchInScope, pullRequestSearchInScope, workflowSearchInScope } from "./pageAddress";
+import {
+  chooseScope,
+  defaultCheckout,
+  inScope,
+  readProjectScope,
+  type ProjectScope,
+} from "./scope";
 import { ALL_SCOPE, findProject } from "./store";
 
 export type MooragePage =
@@ -45,36 +55,30 @@ const PAGES: ReadonlyArray<{
   { key: "workflows", label: "Workflows", icon: WorkflowIcon },
 ];
 
-/** Opens a Project's latest thread, or a new one when it has none. False when it isn't on this computer. */
-function useOpenProjectThreads() {
-  const projects = useProjects();
+/**
+ * The Threads page under the chosen scope: the thread already open when it belongs there, else the
+ * latest one, else a new one. The start page covers a Project with no checkout.
+ */
+function useOpenThreads(open: EnvironmentProject | null) {
   const shells = useVisibleThreadShells();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const navigate = useNavigate();
   const { handleNewThread } = useHandleNewThread();
-  return (project: ProjectEntry | null) => {
-    const local = projects.find(
-      (candidate) => project && !candidate.isScratch && isCheckoutOf(project, candidate),
-    );
-    if (project && !local) return false;
+  return (scope: ProjectScope | null) => {
+    if (open && inScope(scope, { environmentId: open.environmentId, projectId: open.id })) return;
     const latest = shells
-      .filter(
-        (shell) =>
-          !local || (shell.environmentId === local.environmentId && shell.projectId === local.id),
-      )
+      .filter((shell) => inScope(scope, shell))
       .toSorted((a, b) =>
         (b.latestUserMessageAt ?? "").localeCompare(a.latestUserMessageAt ?? ""),
       )[0];
-    if (latest) {
+    const checkout = scope ? defaultCheckout(scope.checkouts, primaryEnvironmentId) : undefined;
+    if (latest)
       void navigate({
         to: "/$environmentId/$threadId",
         params: { environmentId: latest.environmentId, threadId: latest.id },
       });
-    } else if (local) {
-      void handleNewThread(scopeProjectRef(local.environmentId, local.id));
-    } else {
-      void navigate({ to: "/" });
-    }
-    return true;
+    else if (checkout) void handleNewThread(scopeProjectRef(checkout.environmentId, checkout.id));
+    else void navigate({ to: "/" });
   };
 }
 
@@ -82,52 +86,63 @@ function useOpenProjectThreads() {
  * The breadcrumb is a filter plus a page: choosing a Product or Project keeps the page and changes
  * what it shows; choosing a page keeps the Project.
  */
-export function useScopeNavigation(page: MooragePage) {
+export function useScopeNavigation(page: MooragePage, openIn: EnvironmentProject | null = null) {
   const navigate = useNavigate();
-  const scopeTo = useScopeToProject();
-  const openThreads = useOpenProjectThreads();
-  const [firstStart, setFirstStart] = useState<ProjectEntry | null>(null);
+  const openThreads = useOpenThreads(page === "threads" ? openIn : null);
+
+  /**
+   * On a list page the address can name an open item the chosen Project doesn't have. It goes from
+   * the address before the list changes, or the page would open the item again.
+   */
+  const leaveOpenItem = (scope: ProjectScope | null, then: () => void) => {
+    const left =
+      page === "pull-requests"
+        ? navigate({
+            from: "/pull-requests",
+            search: (search: PullRequestsSearch) => pullRequestSearchInScope(scope, search),
+            replace: true,
+          })
+        : page === "issues"
+          ? navigate({
+              from: "/issues",
+              search: (search: IssuesSearch) => issueSearchInScope(scope, search),
+              replace: true,
+            })
+          : page === "workflows"
+            ? navigate({
+                from: "/workflows",
+                search: (search: WorkflowsSearch) => workflowSearchInScope(scope, search),
+                replace: true,
+              })
+            : null;
+    void left?.then(then);
+    return left !== null;
+  };
 
   const go = (target: MooragePage, slug: string) => {
-    const project = findProject(slug) ?? null;
-    if (!project && slug !== ALL_SCOPE) return;
-    scopeTo(slug);
+    if (slug !== ALL_SCOPE && !findProject(slug)) return;
+    if (target === page && leaveOpenItem(readProjectScope(slug), () => chooseScope(slug))) return;
+    chooseScope(slug);
     switch (target) {
       case "threads":
-        if (!openThreads(project)) setFirstStart(project);
-        return;
+        return openThreads(readProjectScope());
       case "work":
       case "milestones":
-        void navigate({
+        return void navigate({
           to: "/products/$projectSlug",
           params: { projectSlug: slug },
           search: target === "milestones" ? { view: "milestones" } : {},
         });
-        return;
       case "pull-requests":
-        if (page !== target)
-          void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
-        return;
+        return void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
       case "issues":
-        if (page !== target) void navigate({ to: "/issues", search: readIssueListPreferences() });
-        return;
+        return void navigate({ to: "/issues", search: readIssueListPreferences() });
       case "workflows":
-        if (page !== target) void navigate({ to: "/workflows", search: {} });
-        return;
+        return void navigate({ to: "/workflows", search: {} });
     }
   };
 
-  return {
-    switchProject: (slug: string) => go(page, slug),
-    goToPage: (target: MooragePage, slug: string) => go(target, slug),
-    dialog: firstStart ? (
-      <FirstStartDialog
-        project={firstStart}
-        open
-        onOpenChange={(open) => (open ? undefined : setFirstStart(null))}
-      />
-    ) : null,
-  };
+  return { switchProject: (slug: string) => go(page, slug), goToPage: go };
 }
 
 export function PageCrumb({
@@ -146,6 +161,7 @@ export function PageCrumb({
       <MenuTrigger
         render={<Button size="sm" variant={current ? "ghost" : "ghost-muted"} />}
         className="-mx-1.5 min-w-0"
+        aria-label={`Page: ${active.label}`}
       >
         <ActiveIcon className="size-3.5 shrink-0 opacity-70" />
         <span className="truncate">{active.label}</span>

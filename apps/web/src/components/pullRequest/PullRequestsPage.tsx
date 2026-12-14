@@ -32,6 +32,8 @@ import { T, useGT, useMessages } from "gt-react";
 
 import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
 
+import { useListGap } from "~/moorage/products/NotCheckedOut";
+import { entriesInScope, useProjectScope } from "~/moorage/products/scope";
 import {
   collectPullRequestListFacets,
   narrowPullRequestsToFilters,
@@ -173,12 +175,14 @@ const heldRowReaders = new WeakMap<
 
 function usePendingListEntries(
   input: PullRequestListInput,
-  entries: ReadonlyArray<EnvironmentPullRequestEntry> | undefined,
+  listed: ReadonlyArray<EnvironmentPullRequestEntry> | undefined,
 ) {
+  const moorageScope = useProjectScope();
   const key = JSON.stringify(input);
+  const entries = entriesInScope(moorageScope, listed ?? []);
   return useAtomValue(
     Atom.make((get) =>
-      (entries ?? []).flatMap((entry) => {
+      entries.flatMap((entry) => {
         let readers = heldRowReaders.get(entry);
         if (readers === undefined) {
           readers = new Map();
@@ -215,7 +219,6 @@ export function PullRequestsPage() {
     environmentKey,
     capabilityKnown,
     pullRequestsSupported,
-    projects,
     environmentLabels,
     scopedProjectId,
     scopedProject,
@@ -227,8 +230,10 @@ export function PullRequestsPage() {
     assignmentKey,
     linkedSelection,
     expectedHosts,
-    projectsKnown,
+    hasProjects,
+    moorageScope,
   } = usePullRequestScope(search, hostReads);
+  const listGap = useListGap("pull-requests");
   const rightPanelRef = capableEnvironments.length === 0 ? null : PULL_REQUESTS_PANEL_REF;
   const readActiveCopyTarget = useActiveCopyReferenceReader({
     panelRef: rightPanelRef,
@@ -552,7 +557,10 @@ export function PullRequestsPage() {
   if (environmentKey.length > 0 && snapshotEnvironmentKey !== environmentKey) {
     setSnapshotEnvironmentKey(environmentKey);
     if (loaded?.environmentKey !== environmentKey) {
-      const restored = restoredPullRequestList(baselineTargets);
+      const cached = restoredPullRequestList(baselineTargets);
+      // Rows of other Projects alone would read as an empty list until the answer arrives.
+      const restored =
+        cached === null || entriesInScope(moorageScope, cached.entries).length > 0 ? cached : null;
       const restoredPartition = (involvement: PullRequestInvolvement) =>
         restoredPullRequestList(
           baselineTargets.map((target) => ({ ...target, input: { ...target.input, involvement } })),
@@ -777,10 +785,10 @@ export function PullRequestsPage() {
   const viewers = baselineQuery.data?.viewers ?? listData?.viewers ?? EMPTY_VIEWERS;
   const listErrors = baselineQuery.data?.errors ?? listData?.errors ?? [];
   const facets = collectPullRequestListFacets(
-    [
+    entriesInScope(moorageScope, [
       ...(facetQuery.data?.entries ?? []),
       ...(baselineQuery.data?.entries ?? listData?.entries ?? []),
-    ],
+    ]),
     search.state,
   );
 
@@ -1362,6 +1370,8 @@ export function PullRequestsPage() {
           title={gt`Pull requests unavailable`}
           error={gt`Update your T3 Code servers to browse pull requests.`}
         />
+      ) : listGap !== null ? (
+        listGap
       ) : firstLoad ? (
         <PullRequestListGhost rows={7} caption={gt`Loading pull requests…`} />
       ) : listError && shownCount === 0 ? (
@@ -1374,12 +1384,13 @@ export function PullRequestsPage() {
         <PullRequestListGhost rows={7} />
       ) : shownCount === 0 ? (
         <PullRequestListEmptyState
-          hasProjects={!projectsKnown || projects.length > 0}
+          hasProjects={hasProjects}
           refreshing={refreshing}
           onRefresh={() => void refreshFromHost()}
           query={typedQuery}
           filtered={
             menuFiltered ||
+            scopedEnvironmentId !== null ||
             search.state !== "open" ||
             search.involvement !== "all" ||
             scopedProjectId !== undefined ||

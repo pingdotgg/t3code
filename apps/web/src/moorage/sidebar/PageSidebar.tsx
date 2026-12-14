@@ -13,6 +13,8 @@ import {
 } from "~/components/ui/sidebar";
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
+import { FirstStartDialog } from "../products/FirstStartDialog";
+import { setFirstStart, useFirstStart } from "../products/firstStart";
 
 /** The pages that put their own choices on the left; every other page keeps the thread list. */
 const PAGES = /^\/(products\/.+|pull-requests|issues|workflows)\/?$/;
@@ -31,6 +33,7 @@ function setSlot(next: HTMLElement | null) {
  * shortcuts and scroll position survive a visit to Work.
  */
 export function PageSidebarSwitch({ children }: { readonly children: ReactNode }) {
+  const starting = useFirstStart();
   const own = useLocation({ select: (location) => PAGES.test(location.pathname) });
   return (
     <>
@@ -43,6 +46,13 @@ export function PageSidebarSwitch({ children }: { readonly children: ReactNode }
           </SidebarContent>
           <SidebarChromeFooter />
         </>
+      ) : null}
+      {starting ? (
+        <FirstStartDialog
+          project={starting}
+          open
+          onOpenChange={(open) => (open ? undefined : setFirstStart(null))}
+        />
       ) : null}
     </>
   );

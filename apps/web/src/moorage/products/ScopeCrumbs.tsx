@@ -7,8 +7,8 @@ import {
 } from "~/components/WorkspaceBreadcrumb";
 import { ALL, ProductCrumb, ProjectCrumb } from "./Crumbs";
 import { PageCrumb, useScopeNavigation, type MooragePage } from "./PageCrumb";
-import { isCheckoutOf } from "./scope";
-import { ALL_SCOPE, allProjects, findProject, useLastProjectSlug, useProducts } from "./store";
+import { inScope, useProjectScope } from "./scope";
+import { ALL_SCOPE, useLastProjectSlug, useProject } from "./store";
 
 /**
  * `Product / Project / Page` at the start of a page's breadcrumb (Pull requests, Issues,
@@ -24,9 +24,8 @@ export function ScopeCrumbs({
   /** False where the page's title is a back link of its own (Workflows while editing). */
   readonly showPage?: boolean;
 }) {
-  useProducts();
   const nav = useScopeNavigation(page);
-  const project = findProject(useLastProjectSlug());
+  const project = useProject(useLastProjectSlug());
   return (
     <>
       <WorkspaceBreadcrumbItem className="shrink">
@@ -51,14 +50,14 @@ export function ScopeCrumbs({
           </h1>
         </WorkspaceBreadcrumbItem>
       ) : null}
-      {nav.dialog}
     </>
   );
 }
 
 /**
- * A thread's breadcrumb: `Product / Project / Threads / title`. Under All, and for a thread in a
- * folder that belongs to no Project, it is All and T3 Code's own project crumb (`children`).
+ * A thread's breadcrumb: `Product / Project / Threads / title`. Opening a thread never changes the
+ * scope, so the first crumbs stay what was chosen, and a thread of another repository, like every
+ * thread under All, also names T3 Code's own project (`children`).
  */
 export function ThreadScopeCrumbs({
   project,
@@ -67,26 +66,22 @@ export function ThreadScopeCrumbs({
   readonly project: EnvironmentProject | null;
   readonly children: ReactNode;
 }) {
-  useProducts();
-  const nav = useScopeNavigation("threads");
-  const everything = useLastProjectSlug() === ALL_SCOPE;
-  if (project === null) return children;
-  // Under All the first crumb stays All, whichever Project the open thread belongs to: only a
-  // choice in the breadcrumb changes the scope.
-  const linked = everything
-    ? undefined
-    : allProjects().find((entry) => isCheckoutOf(entry, project));
-  const scope = linked?.slug ?? ALL_SCOPE;
+  const nav = useScopeNavigation("threads", project);
+  const scope = useProjectScope();
+  const inside =
+    scope !== null &&
+    project !== null &&
+    inScope(scope, { environmentId: project.environmentId, projectId: project.id });
   return (
     <>
       <WorkspaceBreadcrumbItem className="shrink">
-        <ProductCrumb productName={linked?.product ?? ALL} onPick={nav.switchProject} />
+        <ProductCrumb productName={scope?.project.product ?? ALL} onPick={nav.switchProject} />
       </WorkspaceBreadcrumbItem>
       <WorkspaceBreadcrumbSeparator />
-      {linked ? (
+      {scope ? (
         <>
           <WorkspaceBreadcrumbItem className="shrink">
-            <ProjectCrumb project={linked} current={false} onPick={nav.switchProject} />
+            <ProjectCrumb project={scope.project} current={false} onPick={nav.switchProject} />
           </WorkspaceBreadcrumbItem>
           <WorkspaceBreadcrumbSeparator />
         </>
@@ -97,11 +92,11 @@ export function ThreadScopeCrumbs({
         <PageCrumb
           page="threads"
           current={false}
-          onPick={(target) => nav.goToPage(target, scope)}
+          onPick={(target) => nav.goToPage(target, scope?.project.slug ?? ALL_SCOPE)}
         />
       </WorkspaceBreadcrumbItem>
       <WorkspaceBreadcrumbSeparator />
-      {nav.dialog}
+      {scope === null || inside ? null : children}
     </>
   );
 }

@@ -10,11 +10,17 @@ import {
   SquareIcon,
   XIcon,
 } from "lucide-react";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { ReactNode } from "react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import { toastManager } from "~/components/ui/toast";
+import { useHandleNewThread } from "~/hooks/useHandleNewThread";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import type { ProjectEntry } from "../products/data";
+import { setFirstStart } from "../products/firstStart";
+import { defaultCheckout, useCheckouts } from "../products/scope";
 import { stateVariant, type WorkRowView } from "../products/model";
 import type { OpenMode } from "./openMode";
 
@@ -79,7 +85,6 @@ export function WorkItemView({
   onMode,
   onNavigate,
   onClose,
-  onStart,
 }: {
   readonly project: ProjectEntry;
   readonly number: number;
@@ -88,8 +93,15 @@ export function WorkItemView({
   readonly onMode: (mode: OpenMode) => void;
   readonly onNavigate: (number: number) => void;
   readonly onClose: () => void;
-  readonly onStart: (row: WorkRowView) => void;
 }) {
+  const { handleNewThread } = useHandleNewThread();
+  const checkout = defaultCheckout(useCheckouts(project), usePrimaryEnvironmentId());
+  const newThread = () =>
+    checkout
+      ? void handleNewThread(scopeProjectRef(checkout.environmentId, checkout.id))
+      : setFirstStart(project);
+  const pretend = (title: string) =>
+    toastManager.add({ type: "success", title, description: "Prototype: nothing is saved yet." });
   const index = rows.findIndex((row) => row.number === number);
   const row = rows[index];
   const detail = row?.detail ?? null;
@@ -107,7 +119,7 @@ export function WorkItemView({
         </span>
         {row ? <Badge variant={stateVariant(row.state)}>{row.stateLabel}</Badge> : null}
         {row?.state === "proposed" ? (
-          <Button size="xs" variant="outline">
+          <Button size="xs" variant="outline" onClick={() => pretend(`Accepted #${number}`)}>
             <CheckIcon />
             Accept
           </Button>
@@ -161,16 +173,16 @@ export function WorkItemView({
           <aside className="flex flex-col gap-3 @3xl/item:order-2">
             <div className="flex flex-wrap gap-1.5">
               {row?.state === "accepted" ? (
-                <Button size="xs" onClick={() => onStart(row)}>
+                <Button size="xs" onClick={() => pretend(`Started #${number}`)}>
                   <PlayIcon />
                   Start
                 </Button>
               ) : row?.state === "proposed" ? (
-                <Button size="xs" onClick={() => onStart(row)}>
+                <Button size="xs" onClick={newThread}>
                   Work on it
                 </Button>
               ) : null}
-              <Button size="xs" variant="outline">
+              <Button size="xs" variant="outline" onClick={newThread}>
                 <PlusIcon />
                 New thread
               </Button>

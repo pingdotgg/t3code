@@ -1,6 +1,9 @@
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useSyncExternalStore } from "react";
 
+import { useRightPanelStore } from "~/rightPanelStore";
 import { PRODUCTS, type ProductEntry, type ProjectEntry } from "./data";
+import { repositoryLabel } from "./repository";
 
 /**
  * Prototype stand-in for Moorage Next keeping Products and Projects itself: edits and new
@@ -41,12 +44,24 @@ export function useProducts(): ReadonlyArray<ProductEntry> {
   );
 }
 
-export function allProjects(): ReadonlyArray<ProjectEntry> {
+function allProjects(): ReadonlyArray<ProjectEntry> {
   return products.flatMap((product) => product.projects);
 }
 
 export function findProject(slug: string): ProjectEntry | undefined {
   return allProjects().find((project) => project.slug === slug);
+}
+
+/** The Project as it is now; `findProject` in render would keep the one it found first. */
+export function useProject(slug: string): ProjectEntry | undefined {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => findProject(slug),
+    () => findProject(slug),
+  );
 }
 
 export function monogramOf(name: string): string {
@@ -96,11 +111,8 @@ export function updateProduct(
 }
 
 export function addProject(input: { product: string; repository: string }): ProjectEntry {
-  const repoName =
-    input.repository
-      .replace(/\.git$/, "")
-      .split("/")
-      .pop() || "project";
+  const repository = repositoryLabel(input.repository);
+  const repoName = repository.split("/").pop() || "project";
   const name = repoName.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   let slug = repoName.toLowerCase();
   while (slug === ALL_SCOPE || findProject(slug)) slug = `${slug}-2`;
@@ -109,11 +121,10 @@ export function addProject(input: { product: string; repository: string }): Proj
     name,
     monogram: monogramOf(name),
     product: input.product,
-    repository: input.repository.replace(/^https?:\/\//, ""),
+    repository,
     branch: "main",
     setup: "",
     checks: "",
-    matches: [repoName.toLowerCase()],
     items: [],
     milestones: [],
   };
@@ -125,6 +136,45 @@ export function addProject(input: { product: string; repository: string }): Proj
     ),
   );
   return project;
+}
+
+/** Closes the Work items, lists and Milestones of removed Projects, wherever they were docked. */
+function closeTabsOf(slugs: ReadonlySet<string>) {
+  const store = useRightPanelStore.getState();
+  for (const [threadKey, panel] of Object.entries(store.byThreadKey)) {
+    const ref = parseScopedThreadKey(threadKey);
+    const ids = panel.surfaces
+      .filter((surface) => surface.kind === "moorage" && slugs.has(surface.key.split(":")[0]!))
+      .map((surface) => surface.id);
+    if (ref !== null && ids.length > 0) store.closeSurfaces(ref, ids);
+  }
+}
+
+function forget(removed: ReadonlyArray<ProjectEntry>, next: ReadonlyArray<ProductEntry>) {
+  const slugs = new Set(removed.map((project) => project.slug));
+  // Adding the same repository again must not bring its scope back by itself.
+  if (slugs.has(lastProjectSlug())) rememberProject(ALL_SCOPE);
+  commit(next);
+  closeTabsOf(slugs);
+}
+
+/** Takes a Project off the list. Its repository, checkouts and threads are not touched. */
+export function removeProject(slug: string) {
+  forget(
+    allProjects().filter((project) => project.slug === slug),
+    products.map((product) => ({
+      ...product,
+      projects: product.projects.filter((project) => project.slug !== slug),
+    })),
+  );
+}
+
+/** Takes a Product and its Projects off the list. */
+export function removeProduct(slug: string) {
+  forget(
+    products.filter((product) => product.slug === slug).flatMap((product) => product.projects),
+    products.filter((product) => product.slug !== slug),
+  );
 }
 
 /** Projects name their Product, so two can't share a name. */
@@ -147,6 +197,16 @@ export function lastProjectSlug(): string {
 }
 
 const lastListeners = new Set<() => void>();
+
+/** Runs `listener` when another Project becomes the scope or the Projects change. */
+export function subscribeScope(listener: () => void): () => void {
+  lastListeners.add(listener);
+  listeners.add(listener);
+  return () => {
+    lastListeners.delete(listener);
+    listeners.delete(listener);
+  };
+}
 
 /** The app's current Project, for pages whose address doesn't name one (threads, Pull requests…). */
 export function useLastProjectSlug(): string {

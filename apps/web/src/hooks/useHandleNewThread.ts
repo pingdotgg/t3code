@@ -20,6 +20,7 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { newDraftId, newThreadId } from "../lib/utils";
+import { foldersInScope, useProjectScope } from "../moorage/products/scope";
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -499,10 +500,11 @@ export function useHandleNewThread() {
       : null,
   );
   const projects = useProjects();
+  const moorageScope = useProjectScope();
   const handleNewThread = useNewThreadHandler();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const defaultProjectRef = resolveDefaultProjectRef(
-    projects,
+    foldersInScope(moorageScope, projects),
     projectOrder,
     lastUsedProjectKey,
     defaultProjectFallbackReady,

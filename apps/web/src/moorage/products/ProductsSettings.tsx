@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { BoxesIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
+import { BoxesIcon, ChevronRightIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { PageEmptyState } from "~/components/PageEmptyState";
@@ -24,12 +25,16 @@ import {
 import { Input } from "~/components/ui/input";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
+import { readLocalApi } from "~/localApi";
 import { AddProjectDialog, CrumbIcon } from "./Crumbs";
 import type { ProductEntry, ProjectEntry } from "./data";
+import { repositoryKey, repositoryLabel } from "./repository";
 import {
   addProduct,
   monogramOf,
   productNameTaken,
+  removeProduct,
+  removeProject,
   updateProduct,
   updateProject,
   useProducts,
@@ -132,9 +137,9 @@ function ProjectFields({ project }: { readonly project: ProjectEntry }) {
             value={project.repository}
             placeholder="github.com/owner/repository"
             onSave={(repository) =>
-              repository
-                ? updateProject(project.slug, { repository })
-                : warn("The project's repository cannot be empty")
+              repositoryKey(repository) === null
+                ? warn("The repository should look like github.com/owner/repository")
+                : updateProject(project.slug, { repository: repositoryLabel(repository) })
             }
           />
         }
@@ -177,6 +182,56 @@ function ProjectFields({ project }: { readonly project: ProjectEntry }) {
       />
     </SettingsSection>
   );
+}
+
+function RemoveSection({
+  kind,
+  name,
+  description,
+  message,
+  onRemove,
+}: {
+  readonly kind: "product" | "project";
+  readonly name: string;
+  readonly description: string;
+  /** What the confirmation says under its question. */
+  readonly message: ReadonlyArray<string>;
+  readonly onRemove: () => void;
+}) {
+  const confirmRemoval = async () => {
+    const api = readLocalApi();
+    if (!api) return;
+    const confirmed = await settlePromise(() =>
+      api.dialogs.confirm([`Remove ${kind} "${name}"?`, ...message].join("\n"), {
+        variant: "destructive",
+      }),
+    );
+    if (confirmed._tag === "Success" && confirmed.value) onRemove();
+  };
+  return (
+    <SettingsSection title="Danger">
+      <SettingsRow
+        title={`Remove ${kind}`}
+        description={description}
+        control={
+          <Button size="sm" variant="destructive-outline" onClick={() => void confirmRemoval()}>
+            <Trash2Icon />
+            Remove {kind}
+          </Button>
+        }
+      />
+    </SettingsSection>
+  );
+}
+
+const PROJECT_STAYS = "Its repository, checkouts and threads are not touched.";
+
+/** "its 2 projects", with what stays of them. */
+function productRemoval(count: number) {
+  if (count === 0) return "Takes the product off the list. It has no projects.";
+  return count === 1
+    ? "Takes the product and its 1 project off the list. The repository, checkouts and threads are not touched."
+    : `Takes the product and its ${count} projects off the list. Their repositories, checkouts and threads are not touched.`;
 }
 
 function ProductFields({
@@ -391,9 +446,33 @@ export function ProductsSettings() {
       <SettingsPageContainer key={`${product.slug}/${project?.slug ?? ""}`} className="gap-6">
         {sentence}
         {project ? (
-          <ProjectFields project={project} />
+          <>
+            <ProjectFields project={project} />
+            <RemoveSection
+              kind="project"
+              name={project.name}
+              description={`Takes the project off the list. ${PROJECT_STAYS}`}
+              message={[PROJECT_STAYS]}
+              onRemove={() => {
+                removeProject(project.slug);
+                pick(product.slug);
+              }}
+            />
+          </>
         ) : (
-          <ProductFields product={product} onPickProject={(slug) => pick(product.slug, slug)} />
+          <>
+            <ProductFields product={product} onPickProject={(slug) => pick(product.slug, slug)} />
+            <RemoveSection
+              kind="product"
+              name={product.name}
+              description={productRemoval(product.projects.length)}
+              message={[productRemoval(product.projects.length)]}
+              onRemove={() => {
+                removeProduct(product.slug);
+                pick();
+              }}
+            />
+          </>
         )}
       </SettingsPageContainer>
     );
@@ -404,8 +483,12 @@ export function ProductsSettings() {
       <div className="flex flex-1 flex-col justify-center gap-4">
         <PageEmptyState
           icon={<BoxesIcon />}
-          title="Choose a product"
-          description="Choose a product to manage its name, areas and projects."
+          title={products.length > 0 ? "Choose a product" : "No products yet"}
+          description={
+            products.length > 0
+              ? "Choose a product to manage its name, areas and projects."
+              : "Add a product, then the projects it is made of."
+          }
         >
           <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
             <PlusIcon />

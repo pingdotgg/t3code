@@ -160,6 +160,10 @@ const testServerConfigs = () =>
     ["environment-ssh", { settings: testState.targetSettings }],
   ]);
 
+vi.mock("../moorage/products/scope", () => ({
+  foldersInScope: (_scope: null, folders: unknown) => folders,
+  useProjectScope: () => null,
+}));
 vi.mock("../rpc/atomRegistry", () => ({
   appAtomRegistry: {
     get: (atom: unknown) =>

@@ -7,8 +7,8 @@ import { Dialog, DialogPopup } from "~/components/ui/dialog";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import type { ProjectEntry } from "../products/data";
-import { allProjects, findProject, useProducts } from "../products/store";
-import { workOf, type WorkRowView } from "../products/model";
+import { useProducts, useProject } from "../products/store";
+import { workOf } from "../products/model";
 import { setOpenMode, useOpenMode, type OpenMode } from "./openMode";
 import { moorageSurface, type MoorageSurface } from "./surface";
 import { MilestoneView } from "./MilestoneView";
@@ -40,7 +40,9 @@ export function openWorkItemBeside(
   );
 }
 
-const fallbackProject = () => allProjects()[0]!;
+function Gone({ children }: { readonly children: string }) {
+  return <p className="p-4 text-sm text-muted-foreground">{children}</p>;
+}
 
 const STATE_DOT: Record<string, string> = {
   proposed: "bg-muted-foreground/50",
@@ -57,16 +59,18 @@ function WorkListSurface({
 }) {
   const products = useProducts();
   const [projectSlug, setProjectSlug] = useState(slug);
-  const project = findProject(projectSlug) ?? fallbackProject();
-  const { rows } = workOf([project]);
+  const project = useProject(projectSlug) ?? products.flatMap((product) => product.projects)[0];
+  const { rows } = workOf(project ? [project] : []);
   const [filter, setFilter] = useState<"open" | "accepted" | "in_progress" | "proposed">("open");
   const shown = rows.filter((row) => filter === "open" || row.state === filter);
+  if (!project) return <Gone>No projects yet. Add one under Settings, Products.</Gone>;
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-sm">
       <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
         <select
           className="h-7 rounded-md border bg-background px-1.5 text-xs"
-          value={projectSlug}
+          aria-label="Project"
+          value={project.slug}
           onChange={(event) => setProjectSlug(event.target.value)}
         >
           {products
@@ -130,10 +134,11 @@ function WorkItemSurface({
   readonly threadRef: ScopedThreadRef;
 }) {
   const [slug, numberText] = itemKey.split(":");
-  const project = findProject(slug ?? "") ?? fallbackProject();
-  const { allRows } = workOf([project]);
+  const project = useProject(slug ?? "");
   const mode = useOpenMode();
   const [number, setNumber] = useState(Number(numberText));
+  if (!project) return <Gone>This Project was removed.</Gone>;
+  const { allRows } = workOf([project]);
   const surfaceId = `moorage:work-item:${itemKey}` as const;
   const onMode = (next: OpenMode) => {
     setOpenMode(next);
@@ -151,7 +156,6 @@ function WorkItemSurface({
         if (mode === "modal") onMode("panel");
         else useRightPanelStore.getState().closeSurface(threadRef, surfaceId);
       }}
-      onStart={(_row: WorkRowView) => undefined}
     />
   );
   return (
@@ -164,6 +168,19 @@ function WorkItemSurface({
   );
 }
 
+function MilestoneSurface({
+  milestone,
+  threadRef,
+}: {
+  readonly milestone: string;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const [slug, ...rest] = milestone.split(":");
+  const project = useProject(slug ?? "");
+  if (!project) return <Gone>This Project was removed.</Gone>;
+  return <MilestoneView project={project} milestoneKey={rest.join(":")} threadRef={threadRef} />;
+}
+
 /** Draws a Moorage view inside T3 Code's right panel. */
 export function MoorageSurfaceContent({
   surface,
@@ -174,15 +191,7 @@ export function MoorageSurfaceContent({
 }) {
   if (surface.view === "work-item")
     return <WorkItemSurface key={surface.key} itemKey={surface.key} threadRef={threadRef} />;
-  if (surface.view === "milestone") {
-    const [slug, ...rest] = surface.key.split(":");
-    return (
-      <MilestoneView
-        project={findProject(slug ?? "") ?? fallbackProject()}
-        milestoneKey={rest.join(":")}
-        threadRef={threadRef}
-      />
-    );
-  }
+  if (surface.view === "milestone")
+    return <MilestoneSurface key={surface.key} milestone={surface.key} threadRef={threadRef} />;
   return <WorkListSurface slug={surface.key} threadRef={threadRef} />;
 }

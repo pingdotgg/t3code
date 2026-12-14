@@ -4,9 +4,6 @@ import {
   type ProjectEntry,
   type WorkRow,
 } from "@t3tools/client-runtime/moorage-sample-work";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-
-import { useProjects } from "~/state/entities";
 
 export interface MilestoneView extends Milestone {
   readonly project: ProjectEntry;
@@ -14,28 +11,6 @@ export interface MilestoneView extends Milestone {
 
 export interface WorkRowView extends WorkRow {
   readonly project: ProjectEntry;
-}
-
-function folderName(path: string) {
-  return (
-    path
-      .replace(/[\\/]+$/, "")
-      .split(/[\\/]/)
-      .pop()
-      ?.toLowerCase() ?? ""
-  );
-}
-
-/** The T3 Code project this Project's checkout already is, if this computer has one. */
-export function useLocalProject(project: ProjectEntry | null): EnvironmentProject | undefined {
-  const projects = useProjects();
-  return projects.find(
-    (candidate) =>
-      project !== null &&
-      !candidate.isScratch &&
-      (project.matches.includes(folderName(candidate.workspaceRoot)) ||
-        project.matches.includes(candidate.title.toLowerCase())),
-  );
 }
 
 /** The Work of these Projects together; with one Project, just its own. */
