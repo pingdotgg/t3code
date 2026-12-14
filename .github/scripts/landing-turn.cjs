@@ -1469,12 +1469,16 @@ async function fetchMain(cwd, remote, branch, name, call) {
  * that worktree handoff then refuses, never the landing.
  */
 async function dropTransientRef(cwd, ref, { lockWaitMs = PACKED_REFS_WAIT_MS } = {}) {
+  // Deleting a ref that a stopped or failed fetch never wrote still waits for the lock.
+  if (!git(cwd, ["rev-parse", "--verify", "--quiet", ref], { allowFailure: true }).ok) return;
   const dropped = await gitAsync(cwd, ["update-ref", "-d", ref], {
     allowFailure: true,
     config: [["core.packedRefsTimeout", lockWaitMs]],
+    timeoutMs: lockWaitMs + CLEANUP_GIT_TIMEOUT_MS,
   });
   if (!dropped.ok) {
-    warnLanding(`delete ${ref} (\`git update-ref -d ${ref}\` removes it)`, dropped.stderr);
+    const command = `git -C ${shellQuote(cwd)} update-ref -d ${ref}`;
+    warnLanding(`delete ${ref} (\`${command}\` removes it)`, dropped.stderr);
   }
 }
 
@@ -2076,15 +2080,21 @@ async function rebaseOnto(
   // The rebase rewrites the hooks too, so a conflict in one would leave git unable to run it, even to abort.
   // The lander holds the worktree's lock, which is all they check.
   const noHooks = ["core.hooksPath", "/dev/null"];
+  // Their ends delete REBASE_HEAD, CHERRY_PICK_HEAD and an abort's AUTO_MERGE, each of which worktree handoff refuses.
+  const lockWait = ["core.packedRefsTimeout", PACKED_REFS_WAIT_MS];
   const abort = () =>
-    gitAsync(cwd, ["rebase", "--abort"], { config: [noHooks], allowFailure: true, trackChild });
+    gitAsync(cwd, ["rebase", "--abort"], {
+      config: [noHooks, lockWait],
+      allowFailure: true,
+      trackChild,
+    });
   let args = ["rebase", base];
   for (;;) {
     try {
       // Main gains tool text while a lander waits; the driver merges it, whatever git config says.
       await gitAsync(cwd, args, {
         // Without autostash the rebase refuses a dirty worktree, so undoing it below cannot lose an edit.
-        config: [...BUDGET_MERGE_CONFIG, ["rebase.autoStash", "false"], noHooks],
+        config: [...BUDGET_MERGE_CONFIG, ["rebase.autoStash", "false"], noHooks, lockWait],
         env: { GIT_EDITOR: "true" },
         signal,
         trackChild,

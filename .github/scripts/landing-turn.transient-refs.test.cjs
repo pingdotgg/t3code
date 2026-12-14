@@ -4,7 +4,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
-  testing: { dropTransientRef, fetchMain },
+  testing: { dropTransientRef, fetchMain, rebaseOnto },
 } = require("./landing-turn.cjs");
 const { setup } = require("./landing-turn.repo.testkit.cjs");
 
@@ -30,6 +30,25 @@ function holdLock(lock, ms) {
     { stdio: "ignore" },
   );
   return new Promise((resolve) => holder.once("exit", resolve));
+}
+
+/** What worktree handoff refuses after a rebase; it keeps the AUTO_MERGE a finished one leaves on HEAD's tree. */
+function rebaseLeftovers(git, cwd) {
+  const gitPath = (name) => git(cwd, "rev-parse", "--path-format=absolute", "--git-path", name);
+  const left = ["REBASE_HEAD", "CHERRY_PICK_HEAD"].filter((name) => fs.existsSync(gitPath(name)));
+  const autoMerge = gitPath("AUTO_MERGE");
+  if (
+    fs.existsSync(autoMerge) &&
+    fs.readFileSync(autoMerge, "utf8").trim() !== git(cwd, "rev-parse", "HEAD^{tree}")
+  )
+    left.push("AUTO_MERGE");
+  return left;
+}
+
+function warningsOf(t) {
+  const warnings = [];
+  t.mock.method(process.stderr, "write", (chunk) => warnings.push(String(chunk)) > 0);
+  return warnings;
 }
 
 // AB#11766: a landing 42 minutes in failed on `git update-ref -d` while another worktree held packed-refs.lock.
@@ -64,24 +83,92 @@ test("fetchMain still fails when main cannot be fetched, and leaves no ref", asy
   }
 });
 
-test("a lock held past the wait leaves the ref with a warning that names it, and fails nothing", async (t) => {
+test("a transient ref waits for the lock, a missing one does not, and a lock held past the wait only warns", async (t) => {
   const { root, git, clone } = setup();
   try {
-    const cwd = clone("stale-lock");
-    const ref = `${PREFIX}stale`;
-    git(cwd, "update-ref", ref, "HEAD");
+    const cwd = clone("drop");
+    const ref = `${PREFIX}dropped`;
     const lock = packedRefsLock(git, cwd);
-    fs.writeFileSync(lock, "");
-    const warnings = [];
-    t.mock.method(process.stderr, "write", (chunk) => warnings.push(String(chunk)) > 0);
+    const warnings = warningsOf(t);
 
-    await dropTransientRef(cwd, ref, { lockWaitMs: 0 });
-
-    assert.equal(git(cwd, "for-each-ref", "--format=%(refname)", PREFIX), ref);
-    assert.match(warnings.join(""), new RegExp(`could not delete ${ref}.*packed-refs\\.lock`));
-    fs.rmSync(lock);
+    git(cwd, "update-ref", ref, "HEAD");
+    const released = holdLock(lock, 2500);
     await dropTransientRef(cwd, ref);
+    await released;
     assert.equal(git(cwd, "for-each-ref", PREFIX), "");
+
+    // A stopped fetch never wrote its ref: nothing waits on a lock that is never let go.
+    fs.writeFileSync(lock, "");
+    await dropTransientRef(cwd, `${PREFIX}never-written`);
+    assert.deepEqual(warnings, []);
+
+    git(cwd, "update-ref", ref, "HEAD");
+    await dropTransientRef(cwd, ref, { lockWaitMs: 0 });
+    assert.equal(git(cwd, "for-each-ref", "--format=%(refname)", PREFIX), ref);
+    assert.match(
+      warnings.join(""),
+      /could not delete \S+ \(`git -C .+ update-ref -d \S+` removes it\)/,
+    );
+    assert.match(warnings.join(""), /packed-refs\.lock/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a rebase under another worktree's packed-refs lock leaves nothing that blocks handoff", async () => {
+  const { root, git, clone, commit } = setup();
+  try {
+    const cwd = clone("rebased");
+    const mover = clone("moved-main");
+    commit(mover, "moved.txt");
+    git(mover, "push", "-q", "origin", "HEAD:main");
+    commit(cwd, "topic.txt");
+    git(cwd, "fetch", "-q", "origin", "main");
+    const base = git(cwd, "rev-parse", "origin/main");
+    // Past the three deletions of a one-commit rebase at git's default one-second wait each.
+    const released = holdLock(packedRefsLock(git, cwd), 4000);
+
+    await rebaseOnto(cwd, base);
+    await released;
+
+    assert.equal(git(cwd, "rev-parse", "HEAD~1"), base);
+    assert.deepEqual(rebaseLeftovers(git, cwd), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a rebase whose abort meets another worktree's packed-refs lock leaves nothing that blocks handoff", async () => {
+  const { root, git, clone } = setup();
+  try {
+    const cwd = clone("conflicted");
+    const mover = clone("conflicting-main");
+    const change = (dir, text) => {
+      fs.writeFileSync(path.join(dir, "base.txt"), `${text}\n`);
+      git(dir, "commit", "-qam", text);
+    };
+    change(mover, "main");
+    git(mover, "push", "-q", "origin", "HEAD:main");
+    change(cwd, "topic");
+    const tip = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "fetch", "-q", "origin", "main");
+    const stopped = git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "rebase-merge");
+    let released;
+    // Taken as the abort starts, past its five deletions at git's default one-second wait each: one held from the
+    // rebase's start runs out while the rebase still waits on it.
+    const trackChild = () => {
+      if (!released && fs.existsSync(stopped)) released = holdLock(packedRefsLock(git, cwd), 5000);
+      return () => {};
+    };
+
+    await assert.rejects(rebaseOnto(cwd, git(cwd, "rev-parse", "origin/main"), { trackChild }), {
+      landingStatus: "conflict",
+    });
+    assert.ok(released, "the abort never met the lock");
+    await released;
+
+    assert.equal(git(cwd, "rev-parse", "HEAD"), tip);
+    assert.deepEqual(rebaseLeftovers(git, cwd), []);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
