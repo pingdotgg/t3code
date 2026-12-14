@@ -1,6 +1,7 @@
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import {
   detectSourceControlProviderFromRemoteUrl,
+  isGitHubSshAliasHost,
   isSshRemoteUrl,
 } from "@t3tools/shared/sourceControl";
 
@@ -174,12 +175,12 @@ export function gitHubApiHostForRemote(remoteUrl: string): string | null {
   if (provider === null) return null;
   const host = new URL(provider.baseUrl).host.toLowerCase();
   if (isSshRemoteUrl(remoteUrl) && !host.includes(".")) {
-    return host.includes("github") ? "github.com" : null;
+    return isGitHubSshAliasHost(host) ? "github.com" : null;
   }
   return provider.kind === "github" ? host : null;
 }
 
 function apiHostForHint(host: string): string {
   const normalized = host.toLowerCase();
-  return !normalized.includes(".") && normalized.includes("github") ? "github.com" : normalized;
+  return isGitHubSshAliasHost(normalized) ? "github.com" : normalized;
 }

@@ -4,6 +4,7 @@ import {
   SourceControlProviderKind,
   type SourceControlProviderAuth,
 } from "@t3tools/contracts";
+import { isGitHubSshAliasHost, isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import {
   gitHubAccountsFor,
   type GitHubSettings,
@@ -86,19 +87,28 @@ export function nextGitHubRules(
   return account === null ? rest : { ...rest, [normalized]: account };
 }
 
+function gitHubAccountHost(identity: RepositoryIdentity): string | null {
+  const { provider } = identity;
+  if (provider !== undefined && provider !== GITHUB && provider !== "unknown") return null;
+  const host = pullRequestHostOf(identity, GITHUB);
+  // An SSH alias can leave the provider unknown even when Git resolved the canonical host.
+  if (
+    (host === "github.com" || isGitHubSshAliasHost(host)) &&
+    isSshRemoteUrl(identity.locator.remoteUrl)
+  ) {
+    return "github.com";
+  }
+  return provider === "unknown" ? null : host;
+}
+
 export function gitHubRepositoryOf(
   identity: RepositoryIdentity | null | undefined,
 ): { readonly host: string; readonly repository: string } | null {
   const owner = identity?.owner?.trim().toLowerCase();
   const name = identity?.name?.trim().toLowerCase();
-  if (
-    !identity ||
-    (identity.provider !== undefined && identity.provider !== GITHUB) ||
-    !owner ||
-    !name
-  )
-    return null;
-  return { host: pullRequestHostOf(identity, GITHUB), repository: `${owner}/${name}` };
+  if (!identity || !owner || !name) return null;
+  const host = gitHubAccountHost(identity);
+  return host === null ? null : { host, repository: `${owner}/${name}` };
 }
 
 export function gitHubOwnersOnHost(
@@ -108,9 +118,9 @@ export function gitHubOwnersOnHost(
 ): ReadonlyArray<string> {
   const owners = new Set(Object.keys(rules ?? {}));
   for (const identity of identities) {
-    if (identity?.provider !== undefined && identity.provider !== GITHUB) continue;
-    const owner = identity?.owner?.trim().toLowerCase();
-    if (owner && pullRequestHostOf(identity, GITHUB) === host) owners.add(owner);
+    if (!identity || gitHubAccountHost(identity) !== host) continue;
+    const owner = identity.owner?.trim().toLowerCase();
+    if (owner) owners.add(owner);
   }
   return [...owners].sort((left, right) => left.localeCompare(right));
 }

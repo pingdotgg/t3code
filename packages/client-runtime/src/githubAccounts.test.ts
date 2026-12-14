@@ -1,6 +1,36 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupGitHubAccounts, nextGitHubHosts, nextGitHubRules } from "./githubAccounts.ts";
+import {
+  detectSourceControlProviderFromGitRemoteUrl,
+  normalizeGitRemoteUrl,
+} from "@t3tools/shared/git";
+import {
+  gitHubOwnersOnHost,
+  gitHubRepositoryOf,
+  groupGitHubAccounts,
+  nextGitHubHosts,
+  nextGitHubRules,
+} from "./githubAccounts.ts";
+
+it("offers the same GitHub account rules for an SSH alias as for github.com", () => {
+  const checkout = (remoteUrl: string) => ({
+    canonicalKey: normalizeGitRemoteUrl(remoteUrl),
+    locator: { source: "git-remote" as const, remoteName: "origin", remoteUrl },
+    provider: detectSourceControlProviderFromGitRemoteUrl(remoteUrl)!.kind,
+    owner: "Acme",
+    name: "Web",
+  });
+  const identity = checkout("git@github-work:Acme/Web.git");
+  const resolved = { ...identity, canonicalKey: "github.com/acme/web" };
+  expect(gitHubRepositoryOf(identity)).toEqual({ host: "github.com", repository: "acme/web" });
+  expect(gitHubRepositoryOf(resolved)).toEqual(gitHubRepositoryOf(identity));
+  expect(gitHubOwnersOnHost("github.com", [identity, resolved], undefined)).toEqual(["acme"]);
+  expect(gitHubRepositoryOf(checkout("git@github.acme.test:Acme/Web.git"))?.host).toBe(
+    "github.acme.test",
+  );
+  expect(gitHubRepositoryOf(checkout("https://github-work/Acme/Web.git"))).toBeNull();
+  expect(gitHubRepositoryOf(checkout("git@work:Acme/Web.git"))).toBeNull();
+});
 
 describe("groupGitHubAccounts", () => {
   it("groups logins by host, keeping broken and environment logins out of the picker", () => {
