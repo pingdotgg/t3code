@@ -1,4 +1,4 @@
-import { translatableError, errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
@@ -283,9 +283,11 @@ function reportRefreshFailure(cause: unknown, m: M) {
     cause,
     cause instanceof Error ? cause.cause : null,
   );
-  const error =
-    cause instanceof Error ? cause : translatableError(msg("Could not import shared content."));
-  Dialog.alert(m(msg("Could not import shared content")), error.message, [
+  const message =
+    cause instanceof Error
+      ? (errorDisplayMessage(cause, m) ?? cause.message)
+      : m(msg("Could not import shared content."));
+  Dialog.alert(m(msg("Could not import shared content")), message, [
     { text: m(msg("Dismiss")), style: "cancel" },
     { text: m(msg("Retry")), onPress: () => void refreshIncomingShares() },
   ]);
@@ -294,14 +296,13 @@ function reportRefreshFailure(cause: unknown, m: M) {
 // A resume while a refresh runs may carry a native handoff that refresh already
 // passed, so it queues one more refresh instead of joining the running one.
 const refreshIncomingShares = coalescedRun(async () => {
-  const m = await getMessages();
   const enabled = receiveSharingEnabled();
   try {
     publish(await incomingShareInbox.refresh({ ingestNative: enabled }));
   } catch (cause) {
     const persisted = await incomingShareInbox.refresh({ ingestNative: false }).catch(() => null);
     publish(persisted ?? snapshot.drafts);
-    reportRefreshFailure(cause, m);
+    reportRefreshFailure(cause, await getMessages());
   }
 });
 

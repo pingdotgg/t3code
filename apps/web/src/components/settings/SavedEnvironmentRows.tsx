@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import {
@@ -134,6 +135,7 @@ export function savedBackendStatus(
 }
 
 function useCopyMcpUrl() {
+  const messages = useMessages();
   const gt = useGT();
   return useCopyToClipboard<{ url: string }>({
     target: {
@@ -153,7 +155,7 @@ function useCopyMcpUrl() {
         stackedThreadToast({
           type: "error",
           title: gt`Could not copy MCP URL`,
-          description: error.message,
+          description: thrownErrorMessage(error, messages),
         }),
       );
     },
@@ -193,7 +195,7 @@ export function SavedBackendListRow({
         stackedThreadToast({
           type: "error",
           title: gt`Could not copy trace ID`,
-          description: error.message,
+          description: thrownErrorMessage(error, messages),
         }),
       );
     },

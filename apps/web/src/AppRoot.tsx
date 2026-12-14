@@ -6,10 +6,8 @@ import { useEffect } from "react";
 
 import { startBackgroundThreadAnnouncements } from "./components/BackgroundThreadAnnouncer";
 import { startHostFreezeToasts } from "./components/HostFreezeToastCoordinator";
-import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
 import { startLegacyThreadMigrationToast } from "./components/LegacyThreadMigrationToast";
 import { startPermissionUpdateNotices } from "./components/PermissionUpdateNotice";
-import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
 import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
 import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
@@ -30,11 +28,9 @@ function AppNotifications({ router }: { readonly router: AppRouter }) {
       installChatRouteCommands(router, m),
       installCommandPaletteCommands(router, { messages: m }),
       startBackgroundThreadAnnouncements(appAtomRegistry, router, m),
-      startKeybindingsUpdateToasts(m),
       startHostFreezeToasts(m),
       startLegacyThreadMigrationToast(m),
       startPermissionUpdateNotices(router, m),
-      startThreadNotifications(appAtomRegistry, router, m),
       startGuideRunNotifications(appAtomRegistry, router, m),
     ];
     if (isElectron) stop.push(startDesktopUpdateLaunchNotice(m));

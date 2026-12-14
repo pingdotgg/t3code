@@ -876,7 +876,7 @@ export function createThreadOutboxDelivery(): {
     queuedMessage: QueuedThreadMessage,
     thread: EnvironmentThreadShell,
   ) {
-    const m = yield* Effect.promise(() => getMessages());
+    const initialMessages = yield* Effect.promise(() => getMessages());
     const hasAccess = () =>
       readEnvironmentScope(queuedMessage.environmentId, AuthOrchestrationOperateScope);
     if (!hasAccess()) return;
@@ -890,7 +890,7 @@ export function createThreadOutboxDelivery(): {
         serverConfig,
         settings.modelSelection,
         thread.projectId,
-        m,
+        initialMessages,
       );
       return yield* restoreQueuedMessage(queuedMessage, `${title}. ${detail}`);
     }
@@ -898,7 +898,7 @@ export function createThreadOutboxDelivery(): {
     const runtimeModeDenial = managedRuntimeModeDenial(
       serverConfig.managedPolicy,
       settings.runtimeMode,
-      m,
+      initialMessages,
     );
     if (runtimeModeDenial !== undefined) {
       return yield* restoreQueuedMessage(queuedMessage, runtimeModeDenial);
@@ -917,7 +917,12 @@ export function createThreadOutboxDelivery(): {
       });
       if (AsyncResult.isFailure(runtimeResult)) {
         if (!hasAccess()) return;
-        const failure = reportCommandFailure(queuedMessage, runtimeResult, "settings-sync", m);
+        const failure = reportCommandFailure(
+          queuedMessage,
+          runtimeResult,
+          "settings-sync",
+          initialMessages,
+        );
         if (failure?.action === "restore") {
           return yield* restoreQueuedMessage(queuedMessage, failure.message);
         }
@@ -938,7 +943,12 @@ export function createThreadOutboxDelivery(): {
       });
       if (AsyncResult.isFailure(interactionResult)) {
         if (!hasAccess()) return;
-        const failure = reportCommandFailure(queuedMessage, interactionResult, "settings-sync", m);
+        const failure = reportCommandFailure(
+          queuedMessage,
+          interactionResult,
+          "settings-sync",
+          initialMessages,
+        );
         if (failure?.action === "restore") {
           return yield* restoreQueuedMessage(queuedMessage, failure.message);
         }
@@ -951,8 +961,10 @@ export function createThreadOutboxDelivery(): {
     const preparedExit = yield* Effect.exit(
       Effect.interruptible(prepareQueuedMessageAttachments(queuedMessage)),
     );
+    if (Exit.isFailure(preparedExit) && Cause.hasInterruptsOnly(preparedExit.cause))
+      return yield* Effect.interrupt;
+    const m = yield* Effect.promise(() => getMessages());
     if (Exit.isFailure(preparedExit)) {
-      if (Cause.hasInterruptsOnly(preparedExit.cause)) return yield* Effect.interrupt;
       const error = Cause.squash(preparedExit.cause);
       if (!hasAccess()) return;
       logThreadOutboxUploadFailure(queuedMessage, error);
@@ -1084,7 +1096,7 @@ export function createThreadOutboxDelivery(): {
     creation: QueuedThreadCreation,
     projectCwd: string,
   ) {
-    const m = yield* Effect.promise(() => getMessages());
+    const initialMessages = yield* Effect.promise(() => getMessages());
     const hasAccess = () =>
       readEnvironmentScope(queuedMessage.environmentId, AuthOrchestrationOperateScope);
     if (!hasAccess()) return;
@@ -1110,14 +1122,14 @@ export function createThreadOutboxDelivery(): {
         serverConfig,
         settings.modelSelection,
         creation.projectId,
-        m,
+        initialMessages,
       );
       return yield* restoreQueuedMessage(queuedMessage, `${title}. ${detail}`);
     }
     const runtimeModeDenial = managedRuntimeModeDenial(
       serverConfig.managedPolicy,
       settings.runtimeMode,
-      m,
+      initialMessages,
     );
     if (runtimeModeDenial !== undefined) {
       return yield* restoreQueuedMessage(queuedMessage, runtimeModeDenial);
@@ -1126,8 +1138,10 @@ export function createThreadOutboxDelivery(): {
     const preparedExit = yield* Effect.exit(
       Effect.interruptible(prepareQueuedMessageAttachments(queuedMessage)),
     );
+    if (Exit.isFailure(preparedExit) && Cause.hasInterruptsOnly(preparedExit.cause))
+      return yield* Effect.interrupt;
+    const m = yield* Effect.promise(() => getMessages());
     if (Exit.isFailure(preparedExit)) {
-      if (Cause.hasInterruptsOnly(preparedExit.cause)) return yield* Effect.interrupt;
       const error = Cause.squash(preparedExit.cause);
       if (!hasAccess()) return;
       logThreadOutboxUploadFailure(queuedMessage, error);

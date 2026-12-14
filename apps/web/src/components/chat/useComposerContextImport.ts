@@ -122,7 +122,7 @@ export function useComposerContextImport(input: {
   readonly removedQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
   readonly onRestoreQueuedAttachment?: ((attachment: ChatAttachment) => void) | undefined;
 }) {
-  const m = useMessages();
+  const m = useStableCallback(useMessages());
   const {
     environmentId,
     linkedEnvironments,

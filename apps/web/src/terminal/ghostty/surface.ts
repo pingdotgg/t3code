@@ -30,7 +30,7 @@ import {
 import symbolsFontUrl from "./fonts/SymbolsNerdFontMono-Regular.woff2?url";
 import { isMonospaceFamily } from "../../appearanceFonts";
 import { observeResize } from "../../lib/observeResize";
-import { getMessages, msg, onLocaleChange } from "gt-react";
+import { getLocale, getMessages, msg, onLocaleChange } from "gt-react";
 
 const DEFAULT_TERMINAL_FONT_SIZE = 12;
 const MIN_TERMINAL_FONT_SIZE = 6;
@@ -770,11 +770,12 @@ export class GhosttyTerminalSurface {
       "absolute inset-x-px top-0 rounded-[3px] bg-[var(--app-scrollbar-thumb)] transition-[background-color] duration-[120ms] ease-[ease-out] group-hover:bg-[var(--app-scrollbar-thumb-hover)] group-focus-visible:bg-[var(--app-scrollbar-thumb-hover)]";
     scrollbar.append(scrollbarThumb);
     const updateAccessibleNames = async () => {
+      const locale = getLocale();
       const m = await getMessages();
+      if (locale !== getLocale()) return;
       input.setAttribute("aria-label", m(msg("Terminal input")));
       scrollbar.setAttribute("aria-label", m(msg("Terminal scrollback")));
     };
-    await updateAccessibleNames();
     mount.replaceChildren(canvas, input, scrollbar);
 
     const context = canvas.getContext("2d", { alpha: false });
@@ -785,6 +786,7 @@ export class GhosttyTerminalSurface {
       void updateAccessibleNames();
     });
     try {
+      await updateAccessibleNames();
       const fontSize = terminalFontSize(options.font?.size);
       try {
         // Load bundled fonts before measuring; fallback metrics would size the wrong grid.

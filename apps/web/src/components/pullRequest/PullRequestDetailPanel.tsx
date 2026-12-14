@@ -50,6 +50,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -324,7 +325,7 @@ function reportCheckoutCommandError(error: Error, m: MessageResolver) {
   toastManager.add({
     type: "error",
     title: m(msg("Could not copy checkout command")),
-    description: error.message,
+    description: thrownErrorMessage(error, m),
   });
 }
 
@@ -698,7 +699,7 @@ export function PullRequestDetailPanel({
       toastManager.add({
         type: "error",
         title: failureTitle,
-        description: error.message,
+        description: thrownErrorMessage(error, resolve),
       }),
   });
   const copyFromShortcut = useEffectEvent((event: KeyboardEvent) => {

@@ -1,4 +1,4 @@
-import { setLocale } from "gt-react";
+import { onLocaleChange, setLocale } from "gt-react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { DEFAULT_LOCALE, resolveWebLocaleSelection } from "./locales";
@@ -23,6 +23,10 @@ async function activate(selection: ReturnType<typeof resolveWebLocaleSelection>)
   }
   if (requested !== selection) return;
   started = true;
+  applyFormatting(next);
+}
+
+function applyFormatting(next: string | undefined) {
   if (formattingLocale === next) return;
   formattingLocale = next;
   for (const listener of listeners) listener();
@@ -45,6 +49,10 @@ function applyLanguageSetting(): void {
 }
 
 export function startI18n(): void {
+  // GT notifies the provider before setLocale resolves; the same catalog can also change region without notifying.
+  onLocaleChange((locale) => {
+    if (requested?.catalogLocale === locale) applyFormatting(requested.formattingLocale);
+  });
   subscribeClientSettings(applyLanguageSetting);
   window.addEventListener("languagechange", applyLanguageSetting);
   applyLanguageSetting();
