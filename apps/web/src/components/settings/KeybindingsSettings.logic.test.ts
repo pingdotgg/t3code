@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "vite-plus/test";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import {
   compileResolvedKeybindingsConfig,
+  mergeWithDefaultKeybindings,
   parseKeybindingShortcut,
 } from "@t3tools/shared/keybindings";
 import { resolveShortcutCommand } from "../../keybindings";
@@ -36,6 +37,13 @@ describe("KeybindingsSettings.logic", () => {
         (row) => row.command,
       ),
     ).toEqual(["chat.new"]);
+  });
+
+  it("finds a command that has no shortcut assigned", () => {
+    const rows = buildKeybindingRows(mergeWithDefaultKeybindings([]), "Linux x86_64");
+    expect(
+      filterKeybindingRows(rows, "cite", undefined, "Linux x86_64").map((row) => row.command),
+    ).toEqual(["chat.citeSelection"]);
   });
 
   it("finds an accented label from an unaccented or decomposed query", () => {
