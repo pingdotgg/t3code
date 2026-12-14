@@ -17,7 +17,6 @@ import type * as SourceControlHost from "@t3tools/source-control-core/server/Sou
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
-import { bitbucketProviderFailure } from "./BitbucketPullRequestProvider.ts";
 
 type HostGit = SourceControlHost.SourceControlHost["Service"]["git"];
 
@@ -976,8 +975,12 @@ it.effect.each([false, true])(
       const read = bitbucket.request({ method: "GET", url: "/pullrequests/42" });
 
       const anonymous = yield* Effect.flip(read);
-      assert.deepInclude(anonymous, { _tag: "BitbucketAuthenticationError", retryAt: 60_000 });
-      assert.deepStrictEqual(bitbucketProviderFailure(anonymous), { reason: "unauthenticated" });
+      assert.deepInclude(anonymous, {
+        _tag: "BitbucketAuthenticationError",
+        status: 429,
+        credentialed: false,
+        retryAt: 60_000,
+      });
       assert.isUndefined(execute.mock.calls[0]?.[0].headers.authorization);
 
       yield* settings.update({
@@ -986,12 +989,16 @@ it.effect.each([false, true])(
 
       if (credentialedRateLimit) {
         const failure = yield* Effect.flip(read);
-        assert.deepInclude(failure, { _tag: "BitbucketResponseError", status: 429 });
-        const rateLimited = { reason: "rate-limited", retryAt: 30_000 } as const;
-        assert.deepStrictEqual(bitbucketProviderFailure(failure), rateLimited);
+        assert.deepInclude(failure, {
+          _tag: "BitbucketResponseError",
+          status: 429,
+          retryAt: 30_000,
+        });
         const paused = yield* Effect.flip(read);
-        assert.strictEqual(paused._tag, "SourceControlRateLimitPausedError");
-        assert.deepStrictEqual(bitbucketProviderFailure(paused), rateLimited);
+        assert.deepInclude(paused, {
+          _tag: "SourceControlRateLimitPausedError",
+          retryAt: 30_000,
+        });
       } else {
         assert.deepStrictEqual(yield* read, { body: '{"id":42}', truncated: false });
       }

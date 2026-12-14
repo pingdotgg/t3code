@@ -550,20 +550,6 @@ function toPullRequestErrorWith(
   };
 }
 
-function pausedProviderError(
-  operation: string,
-  error: SourceControlRateLimit.SourceControlRateLimitPausedError,
-): PullRequestProviderError {
-  return new PullRequestProviderError({
-    provider: error.provider,
-    operation,
-    reason: error.unauthenticatedDetail === undefined ? "rate-limited" : "unauthenticated",
-    detail: error.detail,
-    retryAt: error.retryAt,
-    cause: error,
-  });
-}
-
 function withRateLimitBackoff(
   api: PullRequestProviderApi,
   host: string,
@@ -580,7 +566,17 @@ function withRateLimitBackoff(
       Effect.map((callerInteractive) => alwaysInteractive || callerInteractive),
       Effect.flatMap((allowPaused) =>
         limits.check(key, allowPaused ? { allowPaused: true } : undefined).pipe(
-          Effect.mapError((error) => pausedProviderError(operation, error)),
+          Effect.mapError(
+            (error) =>
+              new PullRequestProviderError({
+                provider: api.kind,
+                operation,
+                reason: "rate-limited",
+                detail: error.detail,
+                retryAt: error.retryAt,
+                cause: error,
+              }),
+          ),
           Effect.flatMap((lease) =>
             effect.pipe(
               Effect.provideService(SourceControlRateLimit.Interactive, allowPaused),
@@ -1586,7 +1582,14 @@ export const make = Effect.gen(function* () {
                 host,
                 kind: api.kind,
                 viewer: null,
-                error: pausedProviderError("getViewer", error),
+                error: new PullRequestProviderError({
+                  provider: api.kind,
+                  operation: "getViewer",
+                  reason: "rate-limited",
+                  detail: error.detail,
+                  retryAt: error.retryAt,
+                  cause: error,
+                }),
               }),
             ),
           );

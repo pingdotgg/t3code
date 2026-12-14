@@ -61,7 +61,7 @@ export function bitbucketViewerPermissions(input: {
   };
 }
 
-export function bitbucketProviderFailure(
+function bitbucketProviderFailure(
   error: BitbucketPullRequestApi.BitbucketPullRequestApiError,
 ): PullRequestProviderFailure {
   if (error._tag === "BitbucketAuthenticationError") {
@@ -71,9 +71,7 @@ export function bitbucketProviderFailure(
     return { reason: "unauthenticated" };
   }
   if (error._tag === "SourceControlRateLimitPausedError") {
-    return error.unauthenticatedDetail === undefined
-      ? { reason: "rate-limited", retryAt: error.retryAt }
-      : { reason: "unauthenticated" };
+    return { reason: "rate-limited", retryAt: error.retryAt };
   }
   if (
     (error._tag === "BitbucketResponseError" || error._tag === "BitbucketResponseBodyReadError") &&

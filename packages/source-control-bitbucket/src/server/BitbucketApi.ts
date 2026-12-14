@@ -767,14 +767,14 @@ export const make = Effect.gen(function* () {
           .check(rateLimitKey, { allowPaused: interactive || method !== "GET" })
           .pipe(
             Effect.mapError((error) =>
-              error.unauthenticatedDetail === undefined
-                ? error
-                : new BitbucketAuthenticationError({
+              credential === null
+                ? new BitbucketAuthenticationError({
                     operation,
                     status: 429,
                     credentialed: false,
                     retryAt: error.retryAt,
-                  }),
+                  })
+                : error,
             ),
           );
         return yield* run(credential).pipe(
@@ -788,8 +788,6 @@ export const make = Effect.gen(function* () {
                   ...rateLimitKey,
                   lease,
                   retryAt: error.retryAt,
-                  unauthenticatedDetail:
-                    error._tag === "BitbucketAuthenticationError" ? error.detail : undefined,
                 })
               : Effect.void,
           ),

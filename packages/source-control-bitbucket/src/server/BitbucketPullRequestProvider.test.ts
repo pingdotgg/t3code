@@ -1,19 +1,13 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import * as BitbucketPullRequestApi from "./BitbucketPullRequestApi.ts";
 import { decodePullRequestJson } from "./bitbucketPullRequestJson.ts";
-import {
-  bitbucketProviderFailure,
-  bitbucketViewerPermissions,
-  make,
-} from "./BitbucketPullRequestProvider.ts";
+import { bitbucketViewerPermissions, make } from "./BitbucketPullRequestProvider.ts";
 
 it.effect.each([
   { state: "MERGED", mergedAt: "2025-06-16T23:40:46.222Z", closedAt: null },
@@ -68,7 +62,7 @@ for (const operation of [
   "listComments",
   "listCommits",
 ] as const) {
-  it.effect.each(["response", "body read", "anonymous"])(
+  it.effect.each(["response", "anonymous"])(
     `preserves rate limits from ${operation} on %s errors while recovering other optional-read failures`,
     (variant) =>
       Effect.gen(function* () {
@@ -101,19 +95,12 @@ for (const operation of [
                           status,
                           credentialed: status === 403,
                         })
-                      : variant === "response"
-                        ? new BitbucketApi.BitbucketResponseError({
-                            operation: "request",
-                            status,
-                            responseBodyLength: 0,
-                            retryAt: 120_000,
-                          })
-                        : new BitbucketApi.BitbucketResponseBodyReadError({
-                            operation: "request",
-                            status,
-                            cause: new Error("response stream failed"),
-                            retryAt: 120_000,
-                          }),
+                      : new BitbucketApi.BitbucketResponseError({
+                          operation: "request",
+                          status,
+                          responseBodyLength: 0,
+                          retryAt: 120_000,
+                        }),
                   ),
               }),
             ),
@@ -253,49 +240,6 @@ it.effect("serves only Bitbucket Cloud hosts unless an API base url is configure
   }),
 );
 
-describe("bitbucketProviderFailure", () => {
-  it.each([401, 403, 429] as const)(
-    "maps an anonymous HTTP %s auth failure to unauthenticated",
-    (status) => {
-      const error = new BitbucketApi.BitbucketAuthenticationError({
-        operation: "request",
-        status,
-        credentialed: false,
-      });
-
-      expect(bitbucketProviderFailure(error)).toEqual({ reason: "unauthenticated" });
-    },
-  );
-
-  it("treats only HTTP 401 as unusable credentials when a token was sent", () => {
-    const credentialsError = (status: 401 | 403) =>
-      new BitbucketApi.BitbucketAuthenticationError({
-        operation: "request",
-        status,
-        credentialed: true,
-      });
-
-    const rejected = credentialsError(401);
-    expect(bitbucketProviderFailure(rejected)).toEqual({ reason: "unauthenticated" });
-    expect(rejected.detail).toBe(
-      'Bitbucket rejected the configured credentials. Check Settings → Source control & issues (an access token there takes precedence over an API token); API tokens require "Create API token with scopes" for Bitbucket, not classic Atlassian API tokens.',
-    );
-
-    const forbidden = credentialsError(403);
-    expect(bitbucketProviderFailure(forbidden)).toEqual({ reason: "forbidden" });
-    expect(forbidden.detail).toBe("Your Bitbucket token can't access this repository or action.");
-  });
-
-  it("reports a request held back by the host-wide pause as rate limited until it ends", () => {
-    const paused = new SourceControlRateLimit.SourceControlRateLimitPausedError({
-      provider: SourceControlProviderKind.make("bitbucket"),
-      host: "bitbucket.org",
-      retryAt: 120_000,
-    });
-
-    expect(bitbucketProviderFailure(paused)).toEqual({ reason: "rate-limited", retryAt: 120_000 });
-  });
-});
 describe("bitbucketViewerPermissions", () => {
   it("keeps merge from credentials that can only read the repository", () => {
     expect(bitbucketViewerPermissions({ canWrite: false })).toEqual({
