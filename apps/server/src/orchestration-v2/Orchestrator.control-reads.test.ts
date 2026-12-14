@@ -967,20 +967,17 @@ it.effect(
         turnItemTypes: ["user_message"],
       });
       assert.isAbove(fresh.turnItems.at(-1)!.ordinal, 900);
-      // Deletion reads transfer history separately to find side chats.
+      // Archive and deletion read transfer history to find side chats.
       yield* sql`DELETE FROM orchestration_v2_projection_context_transfers
         WHERE target_thread_id = ${threadId}`;
-      // Archiving reads every task of the thread to stop the ones still running.
-      yield* sql`DELETE FROM orchestration_v2_projection_subagents
-        WHERE subagent_id = 'obsolete-task'`;
-      yield* sql`DELETE FROM orchestration_v2_projection_nodes WHERE node_id = 'obsolete-task'`;
-      yield* sql`DELETE FROM orchestration_v2_projection_provider_threads
-        WHERE provider_thread_id = 'obsolete-task-thread'`;
       yield* orchestrator.dispatch({
         type: "thread.archive",
         commandId: CommandId.make("archive-with-old-history"),
         threadId,
       });
+      // Deletion still reads the thread's tasks.
+      yield* sql`DELETE FROM orchestration_v2_projection_subagents
+        WHERE subagent_id = 'obsolete-task'`;
       yield* orchestrator.dispatch({
         type: "thread.delete",
         commandId: CommandId.make("delete-with-old-history"),
@@ -1419,7 +1416,12 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
             type: "subagent.updated",
             threadId: parentThreadId,
             occurredAt: now,
-            payload: { ...task, completionDelivery: { state, observedByRunId: null } },
+            payload: {
+              ...task,
+              // The child's question can reach the store before the task leaves idle.
+              status: "idle",
+              completionDelivery: { state, observedByRunId: null },
+            },
           },
         ],
       });
@@ -3234,22 +3236,26 @@ it.effect("deletes a thread without reading its finished runs' history", () =>
 );
 
 it.effect(
-  "a running turn on a thread with no projection, such as a nested subagent's, logs nothing",
+  "checks steering once per running attempt and tolerates nested subagents without projections",
   () => {
     const warnings: Array<unknown> = [];
     const quiescence = Quiescence.makeController();
     const markerThreadId = ThreadId.make("thread:no-projection-marker");
-    const markerRead = Deferred.makeUnsafe<void>();
+    const endThreadId = ThreadId.make("thread:after-usage");
+    const endRead = Deferred.makeUnsafe<void>();
+    let markerReads = 0;
     const layer = makeTestLayer((store) => ({
       ...store,
       getThreadRecords: (threadId, fields, filter) =>
-        store
-          .getThreadRecords(threadId, fields, filter)
-          .pipe(
-            Effect.ensuring(
-              threadId === markerThreadId ? Deferred.succeed(markerRead, undefined) : Effect.void,
-            ),
+        store.getThreadRecords(threadId, fields, filter).pipe(
+          Effect.ensuring(
+            threadId === endThreadId
+              ? Deferred.succeed(endRead, undefined)
+              : Effect.sync(() => {
+                  if (threadId === markerThreadId) markerReads++;
+                }),
           ),
+        ),
     })).pipe(
       Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker)),
       Layer.provideMerge(
@@ -3281,31 +3287,76 @@ it.effect(
         createdBy: "user",
         creationSource: "web",
       });
-      const runningTurn = (threadId: ThreadId, name: string): OrchestrationV2DomainEvent => ({
-        id: EventId.make(`event:no-projection:${name}`),
-        type: "provider-turn.updated",
-        threadId,
-        occurredAt: now,
-        payload: {
-          id: ProviderTurnId.make(`provider-turn:no-projection:${name}`),
-          providerThreadId: ProviderThreadId.make(`provider-thread:no-projection:${name}`),
-          nodeId: NodeId.make(`node:no-projection:${name}`),
-          runAttemptId: RunAttemptId.make(`attempt:no-projection:${name}`),
-          nativeTurnRef: { driver: adapter.driver, nativeId: `native:${name}`, strength: "strong" },
-          ordinal: 1,
-          status: "running",
-          startedAt: now,
-          completedAt: null,
-        },
-      });
+      const runningTurn = (threadId: ThreadId, name: string) =>
+        ({
+          id: EventId.make(`event:no-projection:${name}`),
+          type: "provider-turn.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: ProviderTurnId.make(`provider-turn:no-projection:${name}`),
+            providerThreadId: ProviderThreadId.make(`provider-thread:no-projection:${name}`),
+            nodeId: NodeId.make(`node:no-projection:${name}`),
+            runAttemptId: RunAttemptId.make(`attempt:no-projection:${name}`),
+            nativeTurnRef: {
+              driver: adapter.driver,
+              nativeId: `native:${name}`,
+              strength: "strong",
+            },
+            ordinal: 1,
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+        }) satisfies OrchestrationV2DomainEvent;
       // Provider-run subagents started by another subagent get no thread projection.
       yield* eventSink.write({
         events: [runningTurn(ThreadId.make("thread:subagent:nested"), "nested")],
       });
-      // The marker's reaction is queued after the nested one's, so idle means both finished.
-      yield* eventSink.write({ events: [runningTurn(markerThreadId, "marker")] });
-      yield* Deferred.await(markerRead);
+      // A running turn checks for parked messages once. Repeated usage does not
+      // need another queue read, but a different attempt on the same thread does.
+      const marker = runningTurn(markerThreadId, "marker");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:no-projection:run"),
+            type: "run.created",
+            threadId: markerThreadId,
+            occurredAt: now,
+            payload: {
+              id: RunId.make("run:marker"),
+              threadId: markerThreadId,
+              ordinal: 1,
+              providerInstanceId: instanceId,
+              modelSelection,
+              providerThreadId: marker.payload.providerThreadId,
+              userMessageId: MessageId.make("message:marker"),
+              rootNodeId: marker.payload.nodeId,
+              activeAttemptId: marker.payload.runAttemptId,
+              status: "running",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          marker,
+          {
+            ...marker,
+            id: EventId.make("event:usage"),
+            payload: {
+              ...marker.payload,
+              tokenUsage: { usedTokens: 123, maxTokens: 1000, updatedAt: DateTime.formatIso(now) },
+            },
+          },
+          runningTurn(markerThreadId, "replacement"),
+          runningTurn(endThreadId, "end"),
+        ],
+      });
+      yield* Deferred.await(endRead);
       yield* quiescence.awaitIdle;
+      assert.equal(markerReads, 2);
       assert.deepEqual(warnings, []);
     }).pipe(Effect.provide(layer));
   },
