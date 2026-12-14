@@ -79,6 +79,7 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "orchestration_v2_projection_messages",
   "orchestration_v2_projection_nodes",
   "orchestration_v2_projection_runs",
+  "orchestration_v2_projection_session_errors",
   "orchestration_v2_projection_subagents",
   "orchestration_v2_projection_context_handoffs",
   "orchestration_v2_projection_runtime_requests",
@@ -477,7 +478,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     // A run fork shows its source's history without copying it, through any chain of forks, and a
     // pending merge-back still reads its source. Such a deleted thread keeps its content until
     // every live thread that shows it is deleted too.
-    const purgeableThreads = (deletedThreadId: ThreadId | undefined) =>
+    const purgeableThreads = (
+      deletedThreadId: ThreadId | undefined,
+      tables: readonly string[] = DELETED_THREAD_CONTENT_TABLES,
+    ) =>
       sql<{
         readonly thread_id: string;
       }>`
@@ -577,7 +581,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                       OR (effect.status = 'failed' AND effect.last_error IS NOT NULL)
                     )
                 )`,
-                ...DELETED_THREAD_CONTENT_TABLES.map(
+                ...tables.map(
                   (table) =>
                     sql`EXISTS (SELECT 1 FROM ${sql(table)} WHERE thread_id = thread.thread_id)`,
                 ),
@@ -718,7 +722,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     });
 
     const purgeThreadsOffline = Effect.fnUntraced(function* () {
-      const threads = yield* purgeableThreads(undefined);
+      // Doctor can compact a database before the new server runs its migrations.
+      const existing = yield* sql<{
+        name: string;
+      }>`SELECT name FROM sqlite_schema WHERE type = 'table'`;
+      const names = new Set(existing.map((row) => row.name));
+      const tables = DELETED_THREAD_CONTENT_TABLES.filter((table) => names.has(table));
+      const threads = yield* purgeableThreads(undefined, tables);
       if (threads.length === 0) return 0;
       const now = DateTime.formatIso(yield* DateTime.now);
       return yield* sql.withTransaction(
@@ -754,7 +764,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                   event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
                 )
             `;
-            for (const table of DELETED_THREAD_CONTENT_TABLES) {
+            for (const table of tables) {
               yield* sql`DELETE FROM ${sql(table)} WHERE thread_id = ${threadId}`;
               purged += yield* readChanges();
             }

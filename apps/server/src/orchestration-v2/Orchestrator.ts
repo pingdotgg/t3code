@@ -223,7 +223,7 @@ import {
 import {
   applyToProjection,
   emptyProjection,
-  isSnoozed,
+  isSnoozedGroupMember,
   threadShellFromProjection,
   ProjectionStoreV2,
   type ProjectionRecordField,
@@ -237,6 +237,7 @@ import {
   type ActiveThreadListEntry,
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
+  type SidebarGroup,
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -287,6 +288,11 @@ function formatQuestionReplyText(
     question.options.find((option) => option.value === entry)?.label ?? entry;
   return (typeof answer === "string" ? resolve(answer) : answer.map(resolve).join(", ")).trim();
 }
+
+export class ThreadGroupsDisabled extends Schema.TaggedError<ThreadGroupsDisabled>()(
+  "ThreadGroupsDisabled",
+  {},
+) {}
 
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
   "OrchestratorDispatchError",
@@ -633,6 +639,7 @@ export interface OrchestratorV2Shape {
     Effect.Success<ReturnType<ProjectionStoreV2["Service"]["getAgentAwarenessSnapshot"]>>,
     OrchestratorV2Error
   >;
+  readonly getSidebarGroup: (groupId: string) => Effect.Effect<SidebarGroup, OrchestratorV2Error>;
   readonly getShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, OrchestratorV2Error>;
@@ -783,6 +790,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pin.reorder":
     case "thread.active.reorder":
     case "thread.tag.set":
+    case "thread.group.reorder":
     case "thread.group.set":
     case "thread.tool-overrides.set":
     case "thread.visit":
@@ -5144,6 +5152,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     origin: "direct" | "side-chat" | "auto-settle" = "direct",
+    groupOrderAt?: DateTime.Utc,
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -5154,6 +5163,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
+    if (command.type === "thread.active.reorder") {
+      yield* refuseAboveDispatchModeLimit(command, command.threadId, thread);
+    }
     if (thread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -5808,17 +5820,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         isListedThreadLineage(member.lineage),
       );
       const nowMs = DateTime.toEpochMillis(now);
-      // As the client shows it: a wait marked for the user after the snooze wakes the member.
-      const asleep = (member: (typeof members)[number]) =>
-        isSnoozed(member, nowMs) &&
-        !(member.pendingBackgroundTasks ?? []).some(
-          (task) =>
-            task.needsUserAction === true &&
-            (member.snoozedAt == null ||
-              task.needsUserActionAt === undefined ||
-              DateTime.toEpochMillis(member.snoozedAt) < Date.parse(task.needsUserActionAt)),
-        );
-      if (members.length > 0 && members.every(asleep)) {
+      if (members.length > 0 && members.every((member) => isSnoozedGroupMember(member, nowMs))) {
         const projection = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
           turnItemTypes: [],
         });
@@ -5982,7 +5984,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             activeOrderKey: command.orderKey,
-            activeOrderAt: now,
+            activeOrderAt: groupOrderAt ?? now,
             updatedAt: thread.updatedAt,
           };
         }
@@ -18669,6 +18671,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         break;
       }
+      case "thread.group.reorder": {
+        for (const { threadId, orderKey } of command.positions) {
+          // An old or unstamped key may no longer hold even if its value matches.
+          yield* dispatchThreadMutation(
+            { type: "thread.active.reorder", commandId: command.commandId, threadId, orderKey },
+            events,
+            effects,
+            "direct",
+            command.orderedAt,
+          );
+        }
+        break;
+      }
       case "thread.settle":
       case "thread.unsettle":
       case "thread.snooze":
@@ -19340,43 +19355,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies OrchestratorV2DispatchResult;
     }
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
-    const committed = yield* eventSink
-      .commitCommand({
-        commandId: command.commandId,
-        threadId: commandThreadId(command),
-        commandType: command.type,
-        acceptedAt,
-        events:
-          cancelledTask === undefined
-            ? plan.events
-            : [
-                ...plan.events,
-                yield* makeSystemEvent({
-                  type: "subagent.updated",
-                  threadId: cancelledTask.threadId,
-                  nodeId: cancelledTask.id,
-                  occurredAt: cancelledTask.updatedAt,
-                  payload: cancelledTask,
-                }).pipe(mapDispatchError(command)),
-              ],
-        effects: plan.effects,
-        ...(plan.cancelUnsettledEffects === undefined
-          ? {}
-          : { cancelUnsettledEffects: plan.cancelUnsettledEffects }),
-        ...(plan.updateDelegatedCompletionOnlyRunId === undefined
-          ? {}
-          : { updateDelegatedCompletionOnlyRunId: plan.updateDelegatedCompletionOnlyRunId }),
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause,
+    const commit = eventSink.commitCommand({
+      commandId: command.commandId,
+      threadId: commandThreadId(command),
+      commandType: command.type,
+      acceptedAt,
+      events:
+        cancelledTask === undefined
+          ? plan.events
+          : [
+              ...plan.events,
+              yield* makeSystemEvent({
+                type: "subagent.updated",
+                threadId: cancelledTask.threadId,
+                nodeId: cancelledTask.id,
+                occurredAt: cancelledTask.updatedAt,
+                payload: cancelledTask,
+              }).pipe(mapDispatchError(command)),
+            ],
+      ...(command.type === "thread.group.reorder" ? { groupReorder: command } : {}),
+      effects: plan.effects,
+      ...(plan.cancelUnsettledEffects === undefined
+        ? {}
+        : { cancelUnsettledEffects: plan.cancelUnsettledEffects }),
+      ...(plan.updateDelegatedCompletionOnlyRunId === undefined
+        ? {}
+        : { updateDelegatedCompletionOnlyRunId: plan.updateDelegatedCompletionOnlyRunId }),
+    });
+    const committed = yield* mapDispatchError(command)(
+      command.type === "thread.group.reorder"
+        ? serverSettings.withSettingsSnapshot((settings) =>
+            Effect.gen(function* () {
+              if (!settings.threadGroupsEnabled) return yield* new ThreadGroupsDisabled({});
+              return yield* commit;
             }),
-        ),
-      );
+          )
+        : commit,
+    );
 
     if (committed.receipt.status === "rejected") {
       return yield* new OrchestratorCommandPreviouslyRejectedError({
@@ -19521,6 +19536,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.dispatchMode.type === "queue_after_active")
     ) {
       yield* ensureLaunchWorktree(command);
+    }
+    if (command.type === "thread.group.reorder") {
+      // Lock in a stable order, then commit all members' reorder events in one transaction.
+      const ids = [...new Set(command.positions.map((position) => position.threadId))].sort();
+      return yield* ids.reduceRight(
+        (locked, id) => threadDispatch.withLock(id, locked),
+        dispatchWithReceiptEffect(command),
+      );
     }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
@@ -20522,6 +20545,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),
+    getSidebarGroup: Effect.fn("OrchestratorV2.getSidebarGroup")(function (groupId) {
+      return projectionStore.getSidebarGroup(groupId).pipe(Effect.mapError(shellProjectionError));
+    }),
     getShellSnapshot: Effect.fn("OrchestratorV2.getShellSnapshot")(function (options) {
       return projectionStore.getShellSnapshot(options).pipe(Effect.mapError(shellProjectionError));
     }),

@@ -31,6 +31,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -79,7 +80,7 @@ const makeTestLayer = () => {
   const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-link-origin-" }).pipe(
     Layer.provide(NodeServices.layer),
   );
-  const layerSettings = ServerSettings.layerTest();
+  const layerSettings = ServerSettings.layerTest({ threadGroupsEnabled: true });
   const layerEnvironment = Layer.succeed(
     ServerEnvironment.ServerEnvironment,
     ServerEnvironment.ServerEnvironment.of({
@@ -263,15 +264,15 @@ const launch = (
     }),
   );
 
-const usersOwnThread = Effect.gen(function* () {
+const createUserThread = Effect.fnUntraced(function* (name: string, title: string) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const threadId = ThreadId.make("thread:users-own");
+  const threadId = ThreadId.make(`thread:${name}`);
   yield* orchestrator.dispatch({
     type: "thread.create",
-    commandId: CommandId.make("create:users-own"),
+    commandId: CommandId.make(`create:${name}`),
     threadId,
     projectId,
-    title: "The user's own",
+    title,
     modelSelection: { instanceId, model: "gpt-5" },
     // Within an `auto` link's modes, so only the fence decides.
     runtimeMode: "auto",
@@ -283,6 +284,8 @@ const usersOwnThread = Effect.gen(function* () {
   });
   return threadId;
 });
+
+const usersOwnThread = createUserThread("users-own", "The user's own");
 
 it.layer(makeTestLayer())("work a link starts", (it) => {
   it.effect("finds only the caller's accepted launch without starting or replaying work", () =>
@@ -459,6 +462,289 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       // Reads are not fenced.
       const read = yield* call(laptop, "t3_thread_read", { threadId: users });
       assert.equal(read.isError, false);
+    }),
+  );
+
+  it.effect("agents read sidebar order and reorder only the active members of one group", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const scope = { ...claudeCode, threadGroups: true };
+      const reader = { ...clientScope("reader", false, "read-only"), threadGroups: true };
+      const group = { id: "queue", name: "Merge queue" };
+      const groupId = group.id;
+      // MCP launches bind their workspace asynchronously, which can change
+      // updatedAt while the test checks that reordering leaves activity alone.
+      const create = (name: string) => createUserThread(`order-${name}`, `Order test: ${name}`);
+      const members = yield* Effect.all([
+        create("A"),
+        create("B"),
+        create("C"),
+        create("D"),
+        create("Parked"),
+        create("Sleeping"),
+      ]);
+      const [a, b, c, d, parked, sleeping] = members;
+      const other = yield* create("Unrelated");
+      for (const threadId of members) {
+        yield* orchestrator.dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make(`group:${threadId}`),
+          threadId,
+          group,
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("park"),
+        threadId: parked,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make("sleep"),
+        threadId: sleeping,
+        snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 })),
+      });
+      const read = (options: { sidebar?: "manual" | "boring" } = {}) =>
+        call(reader, "t3_thread_group", {
+          action: "read_order",
+          groupId,
+          ...options,
+        }).pipe(
+          Effect.map(
+            (result) =>
+              result.structuredContent as {
+                section: string;
+                orderedThreadIds: ThreadId[];
+              },
+          ),
+        );
+      const reorder = (orderedThreadIds: ThreadId[], caller = scope) =>
+        call(caller, "t3_thread_group", { action: "reorder", groupId, orderedThreadIds });
+      // Working limits both drops to the same top position. With it off, their keys win.
+      for (const [threadId, orderKey] of [
+        [a, "0c"],
+        [b, "0b"],
+        [c, "m"],
+        [d, "t"],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "thread.active.reorder",
+          commandId: CommandId.make(`drop:${threadId}`),
+          threadId,
+          orderKey,
+        });
+      }
+      const original = [a, b, c, d];
+      assert.deepEqual(yield* read(), { section: "active", orderedThreadIds: original });
+      assert.deepEqual((yield* read({ sidebar: "manual" })).orderedThreadIds, [b, a, c, d]);
+      const manual = yield* call(scope, "t3_thread_group", {
+        action: "reorder",
+        groupId,
+        sidebar: "manual",
+        orderedThreadIds: original,
+      });
+      assert.isFalse(manual.isError);
+      assert.deepEqual((yield* read({ sidebar: "manual" })).orderedThreadIds, original);
+      const desired = [a, c, b, d];
+      assert.equal(failureCode(yield* reorder(desired, reader)), "capability_denied");
+      for (const invalid of [
+        [a, b],
+        [a, b, c, c],
+        [a, b, c, other],
+        [a, b, c, parked],
+      ]) {
+        assert.equal(failureCode(yield* reorder(invalid)), "invalid_request");
+      }
+      assert.deepEqual((yield* read()).orderedThreadIds, original);
+      const activity = () =>
+        call(scope, "t3_thread_list", { allProjects: true, titleContains: "Order test:" }).pipe(
+          Effect.map((result) =>
+            (
+              result.structuredContent as { threads: { threadId: ThreadId; updatedAt: string }[] }
+            ).threads.map(({ threadId, updatedAt }) => [threadId, updatedAt]),
+          ),
+        );
+      yield* TestClock.adjust("1 second");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("group-send"),
+        threadId: d,
+        messageId: MessageId.make("message:group-send"),
+        text: "Continue",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const before = yield* activity();
+      assert.lengthOf(before, members.length + 1);
+      yield* TestClock.adjust("1 second");
+      const reverse = [d, c, b, a];
+      const results = yield* Effect.all([reorder(desired), reorder(reverse)], {
+        concurrency: 2,
+      });
+      for (const [index, result] of results.entries()) {
+        assert.deepEqual(result.structuredContent, {
+          section: "active",
+          orderedThreadIds: index === 0 ? desired : reverse,
+        });
+      }
+      assert.deepInclude([desired, reverse], (yield* read()).orderedThreadIds);
+      assert.isFalse((yield* reorder(desired)).isError);
+      assert.deepEqual((yield* read()).orderedThreadIds, desired);
+      assert.deepEqual((yield* read({ sidebar: "boring" })).orderedThreadIds, [d, a, b, c]);
+      const denied = yield* call(scope, "t3_thread_group", {
+        action: "reorder",
+        groupId,
+        sidebar: "boring",
+        orderedThreadIds: original,
+      });
+      assert.equal(failureCode(denied), "invalid_request");
+      assert.deepEqual((yield* read()).orderedThreadIds, desired);
+      assert.deepEqual(yield* activity(), before);
+      const snapshot = () => orchestrator.getShellSnapshot({ location: "active", groupId });
+      const saved = yield* snapshot();
+      assert.isFalse((yield* reorder(desired)).isError);
+      assert.deepEqual(yield* snapshot(), saved);
+      for (const id of [other, parked, sleeping]) {
+        assert.equal((yield* orchestrator.getThreadShell(id))?.activeOrderKey ?? null, null);
+      }
+
+      // A member leaving or a same-key drag after planning invalidates the whole move.
+      const expected = saved.threads.map(ProjectionStore.groupOrderAnchor);
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      for (const [name, ids] of [
+        ["member", [a, b, c, other]],
+        ["stamp", original],
+      ] as const) {
+        const commandId = CommandId.make(`stale-group:${name}`);
+        const stale = yield* orchestrator
+          .dispatch({
+            type: "thread.group.reorder",
+            threadId: a,
+            commandId,
+            groupId,
+            orderedAt: yield* DateTime.now,
+            expectedContext: expected.map((row) =>
+              name === "stamp" && row.id === b ? { ...row, activeOrderAt: null } : row,
+            ),
+            positions: ids.map((threadId) => ({ threadId, orderKey: "z" })),
+          })
+          .pipe(Effect.flip);
+        assert.equal(stale._tag, "OrchestratorCommandPreviouslyRejectedError");
+        const rejected = yield* threads
+          .groupOrder(groupId, "working", {
+            commandId,
+            orderedThreadIds: original,
+          })
+          .pipe(Effect.flip);
+        assert.equal(rejected._tag, "ThreadGroupOrderError");
+        assert.include(rejected.message, "Read its order again");
+        assert.deepEqual(yield* snapshot(), saved);
+      }
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const parent = yield* projections.getThread(sleeping);
+      const child = ThreadId.make("thread:group-side-chat");
+      const now = yield* DateTime.now;
+      // The provider can update a member after the reorder reads it but before the writer runs.
+      const sink = yield* EventSink.EventSinkV2;
+      const current = yield* projections.getThread(b);
+      const orderedAt = DateTime.add(now, { seconds: 1 });
+      const positions = desired.map((threadId) => ({
+        threadId,
+        orderKey: saved.threads.find((row) => row.id === threadId)!.activeOrderKey!,
+      }));
+      const commandId = CommandId.make("group:concurrent-update");
+      const committed = yield* sink.commitCommand({
+        commandId,
+        commandType: "thread.group.reorder",
+        threadId: a,
+        acceptedAt: now,
+        groupReorder: {
+          type: "thread.group.reorder",
+          commandId,
+          threadId: a,
+          orderedAt,
+          groupId,
+          positions,
+          expectedContext: expected,
+        },
+        events: yield* Effect.forEach(positions, ({ threadId, orderKey }) =>
+          Effect.gen(function* () {
+            const planned =
+              threadId === b
+                ? {
+                    ...current,
+                    title: "Stale title",
+                    updatedAt: DateTime.subtract(now, { seconds: 1 }),
+                  }
+                : yield* projections.getThread(threadId);
+            return {
+              type: "thread.active-reordered" as const,
+              id: EventId.make(`event:group-reorder:${threadId}`),
+              threadId,
+              occurredAt: orderedAt,
+              payload: { ...planned, activeOrderKey: orderKey, activeOrderAt: orderedAt },
+            };
+          }),
+        ),
+        effects: [],
+      });
+      assert.isTrue(committed.committed);
+      assert.deepEqual(yield* projections.getThread(b), { ...current, activeOrderAt: orderedAt });
+      yield* projections.apply({
+        type: "thread.created",
+        id: EventId.make("event:group-side-chat"),
+        threadId: child,
+        occurredAt: now,
+        payload: {
+          ...parent,
+          id: child,
+          group: null,
+          snoozedUntil: null,
+          snoozedAt: null,
+          lineage: { ...parent.lineage, parentThreadId: sleeping, sideChat: true },
+        },
+      });
+      yield* projections.apply({
+        type: "runtime-request.updated",
+        id: EventId.make("event:side-chat-question"),
+        threadId: child,
+        occurredAt: now,
+        payload: {
+          id: RuntimeRequestId.make("request:side-chat"),
+          nodeId: NodeId.make("node:side-chat"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "message" },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      });
+      const awake = [sleeping, ...desired];
+      assert.sameMembers((yield* read()).orderedThreadIds, awake);
+      assert.isFalse((yield* reorder(awake)).isError);
+      assert.deepEqual((yield* read()).orderedThreadIds, awake);
+
+      yield* orchestrator.dispatch({
+        type: "thread.pin",
+        commandId: CommandId.make("pin-group"),
+        threadId: a,
+        orderKey: "m",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pin",
+        commandId: CommandId.make("pin-first"),
+        threadId: d,
+        orderKey: "b",
+      });
+      const pinned = yield* read();
+      assert.equal(pinned.section, "pinned");
+      assert.deepEqual(pinned.orderedThreadIds, [d, a, b, c, sleeping]);
+      assert.equal(failureCode(yield* reorder(awake)), "invalid_request");
+      assert.deepEqual(yield* read(), pinned);
     }),
   );
 

@@ -237,14 +237,16 @@ export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.E
   );
 
 export const writesThreads = <P, A, E, R>(
-  threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
+  threads: (params: P) => ReadonlyArray<ThreadId | undefined> | OrchestratorMcpFailure,
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) =>
   declare(
     (params: P) =>
       Effect.gen(function* () {
         const caller = yield* writingCaller;
-        for (const threadId of threads(params)) {
+        const targets = threads(params);
+        if ("_tag" in targets) return yield* targets;
+        for (const threadId of targets) {
           if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
           const target = yield* caller.threads
             .getThreadShell(threadId)

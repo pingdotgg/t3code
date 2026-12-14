@@ -169,6 +169,8 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
   const trimmed = (
     row: Pick<
       ProjectionStore.ActiveShellIndexEntry,
+      | "createdAt"
+      | "group"
       | "id"
       | "projectId"
       | "lineage"
@@ -181,6 +183,8 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
   ) => ({
     id: row.id,
     projectId: row.projectId,
+    groupId: row.group?.id,
+    createdAt: iso(row.createdAt),
     lineage: row.lineage,
     settledOverride: row.settledOverride,
     settledAt: iso(row.settledAt),
@@ -3898,6 +3902,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
       readonly settledDay: number | null;
       readonly project?: string;
       readonly subagent?: boolean;
+      readonly workflowStep?: boolean;
       readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
       readonly archived?: boolean;
       readonly snoozedUntilDay?: number;
@@ -3924,6 +3929,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
             parentThreadId: input.subagent === true ? id("b") : null,
             relationshipToParent: input.subagent === true ? "subagent" : null,
             rootThreadId: input.subagent === true ? id("b") : id(input.name),
+            ...(input.workflowStep && { workflowStep: true }),
           },
           delegatedFrom: input.delegatedFrom,
           forkedFrom: null,
@@ -3945,6 +3951,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
     yield* createThread({ name: "recent", settledDay: 20 });
     yield* createThread({ name: "unsettled", settledDay: null });
     yield* createThread({ name: "child", settledDay: 1, subagent: true });
+    yield* createThread({ name: "step", settledDay: 3, project: "project:b", workflowStep: true });
     yield* createThread({
       name: "remote",
       project: "project:b",
@@ -10736,22 +10743,254 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         });
       }
       yield* assertSummary("Plan limit reached.", "usage_limit");
+      const stamp = (seconds: number) => DateTime.formatIso(DateTime.add(now, { seconds }));
+      yield* sql`INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version,
+        event_type, occurred_at, actor_kind, payload_json, metadata_json, application_event_version)
+        VALUES ('event:limit-shell:group-queue', 'thread', ${threadId}, 0, 'run.created', ${stamp(10)}, 'user', '{}', '{}', 2),
+          ('event:limit-shell:held', 'thread', ${threadId}, 1, 'run.created', ${stamp(15)}, 'user', '{}', '{}', 2),
+          ('event:limit-shell:session-failed', 'thread', ${threadId}, 2, 'provider-session.updated', ${stamp(30)}, 'provider', '{}', '{}', 2),
+          ('event:limit-shell:formed', 'thread', ${otherThreadId}, 0, 'thread.created', ${stamp(35)}, 'user',
+            '{"historyOrigin":"v1_import","creationSource":"server","lineage":{"parentThreadId":"source","relationshipToParent":"fork"}}', '{}', 2),
+          ('event:limit-shell:session-recovered', 'thread', ${threadId}, 3, 'provider-session.updated', ${stamp(20)}, 'provider', '{}', '{}', 2),
+          ('event:limit-shell:released', 'thread', ${threadId}, 4, 'run.updated', ${stamp(20)}, 'user', '{}', '{}', 2)`;
       yield* store.apply({
         id: EventId.make("event:limit-shell:session-failed"),
         type: "provider-session.updated",
         threadId,
-        occurredAt: now,
+        occurredAt: DateTime.add(now, { seconds: 30 }),
         payload: { ...session, status: "error", lastError: "Provider process exited." },
       });
       yield* assertSummary("Provider process exited.", null);
+      const peerHasError = sql`
+        SELECT error_hash IS NOT NULL AS failed FROM orchestration_v2_projection_session_errors
+        WHERE thread_id = ${otherThreadId} AND provider_instance_id = ${providerInstanceId}
+        ORDER BY history_id DESC LIMIT 1
+      `;
+      assert.deepStrictEqual(yield* peerHasError, [{ failed: 1 }]);
       yield* store.apply({
         id: EventId.make("event:limit-shell:session-recovered"),
         type: "provider-session.updated",
         threadId,
-        occurredAt: now,
+        occurredAt: DateTime.add(now, { seconds: 20 }),
         payload: session,
       });
       yield* assertSummary("Plan limit reached.", "usage_limit");
+      assert.deepStrictEqual(yield* peerHasError, [{ failed: 0 }]);
+      const requestedAt = DateTime.add(now, { seconds: 10 });
+      const queued = {
+        ...queuedProjection.runs.find((run) => run.id === queuedRunId)!,
+        requestedAt,
+      };
+      yield* store.apply({
+        id: EventId.make("event:limit-shell:group-queue"),
+        type: "run.created",
+        threadId,
+        occurredAt: requestedAt,
+        payload: queued,
+      });
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.group', json('{"id":"limit","name":"Limit"}'))
+        WHERE thread_id IN (${threadId}, ${otherThreadId})`;
+      const originAt = Effect.fnUntraced(function* (seconds: number) {
+        const created = DateTime.formatIso(DateTime.add(now, { seconds }));
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET created_at = ${created}, payload_json = json_set(payload_json, '$.createdAt', ${created})
+          WHERE thread_id = ${otherThreadId}`;
+        return (yield* store.getSidebarGroup("limit")).context.find((row) => row.id === threadId)!
+          .groupOrigin;
+      });
+      // The clock moved back after formation. Both a release and a new request look older than the group.
+      const held = {
+        ...queued,
+        id: RunId.make("run:limit-shell:held"),
+        ordinal: queued.ordinal + 1,
+        requestedAt: DateTime.add(now, { seconds: 15 }),
+      };
+      yield* store.apply({
+        id: EventId.make("event:limit-shell:held"),
+        type: "run.created",
+        threadId,
+        occurredAt: held.requestedAt,
+        payload: { ...held, queueHeld: true },
+      });
+      yield* store.apply({
+        id: EventId.make("event:limit-shell:released"),
+        type: "run.updated",
+        threadId,
+        occurredAt: DateTime.add(now, { seconds: 20 }),
+        payload: { ...held, queueHeld: false },
+      });
+      const later = RunId.make("run:limit-shell:later");
+      yield* sql`INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version,
+        event_type, occurred_at, actor_kind, payload_json, metadata_json, application_event_version)
+        VALUES ('event:limit-shell:later-queue', 'thread', ${threadId}, 5, 'run.created', ${stamp(20)}, 'user', '{}', '{}', 2)`;
+      yield* store.apply({
+        id: EventId.make("event:limit-shell:later-queue"),
+        type: "run.created",
+        threadId,
+        occurredAt: DateTime.add(now, { seconds: 20 }),
+        payload: {
+          ...queued,
+          id: later,
+          ordinal: held.ordinal + 1,
+          requestedAt: DateTime.add(now, { seconds: 20 }),
+        },
+      });
+      assert.deepStrictEqual(yield* originAt(35), {
+        secondThreadId: otherThreadId,
+        formedAt: DateTime.toEpochMillis(DateTime.add(now, { seconds: 35 })),
+        returnedAt: DateTime.toEpochMillis(requestedAt),
+      });
+      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id IN (${later}, ${held.id})`;
+      yield* sql`DELETE FROM orchestration_events WHERE stream_id = ${otherThreadId}`;
+      for (const seconds of [15, 25, 35]) {
+        assert.deepStrictEqual(yield* originAt(seconds), {
+          secondThreadId: otherThreadId,
+          formedAt: DateTime.toEpochMillis(DateTime.add(now, { seconds })),
+          returnedAt: DateTime.toEpochMillis(now),
+          estimated: true,
+        });
+      }
+      yield* sql`INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version,
+        event_type, occurred_at, actor_kind, payload_json, metadata_json, application_event_version)
+        VALUES ('event:limit-shell:limit-error', 'thread', ${threadId}, 6, 'turn-item.updated', ${stamp(40)}, 'provider', '{}', '{}', 2),
+          ('event:limit-shell:limit-failed', 'thread', ${threadId}, 7, 'run.updated', ${stamp(40)}, 'provider', '{}', '{}', 2),
+          ('event:limit-shell:retry:22', 'thread', ${threadId}, 8, 'run.updated', ${stamp(22)}, 'user', '{}', '{}', 2),
+          ('event:limit-shell:retry:30', 'thread', ${threadId}, 9, 'run.updated', ${stamp(30)}, 'provider', '{}', '{}', 2),
+          ('event:limit-shell:later', 'thread', ${otherThreadId}, 0, 'thread.created', ${stamp(35)}, 'user', '{"historyOrigin":"v1_import","creationSource":"server"}', '{}', 2)`;
+      const startedAt = DateTime.add(now, { seconds: 50 });
+      yield* store.apply({
+        id: EventId.make("event:limit-shell:group-resume"),
+        type: "run.updated",
+        threadId,
+        occurredAt: startedAt,
+        payload: { ...queued, status: "running", startedAt },
+      });
+      // Importing a backdated member later does not date the group to the import.
+      assert.deepStrictEqual(yield* originAt(35), {
+        secondThreadId: otherThreadId,
+        formedAt: DateTime.toEpochMillis(DateTime.add(now, { seconds: 35 })),
+        returnedAt: DateTime.toEpochMillis(now),
+        estimated: true,
+      });
+      yield* sql`UPDATE orchestration_events SET occurred_at = ${stamp(35)},
+        payload_json = '{"historyOrigin":"v1_import","creationSource":"mcp"}'
+        WHERE event_id = 'event:limit-shell:later'`;
+      // The failure committed before formation even though the clock stepped back.
+      const failedAt = DateTime.add(now, { seconds: 40 });
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${limitItem.id}`;
+      yield* store.apply({
+        id: EventId.make("event:limit-shell:limit-error"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: failedAt,
+        payload: { ...limitItem, updatedAt: failedAt, completedAt: failedAt },
+      });
+      yield* store.apply({
+        id: EventId.make("event:limit-shell:limit-failed"),
+        type: "run.updated",
+        threadId,
+        occurredAt: failedAt,
+        payload: { ...original, status: "failed", completedAt: failedAt },
+      });
+      assert.deepStrictEqual(yield* originAt(35), {
+        secondThreadId: otherThreadId,
+        formedAt: DateTime.toEpochMillis(DateTime.add(now, { seconds: 35 })),
+        returnedAt: DateTime.toEpochMillis(original.requestedAt),
+      });
+      // Retrying setup keeps the original ordinal, even when the retry finishes last.
+      for (const [run, status, start, at] of [
+        [queued, "completed", 12, 20],
+        [original, "preparing", null, 22],
+        [original, "failed", 25, 30],
+      ] as const) {
+        const occurredAt = DateTime.add(now, { seconds: at });
+        yield* store.apply({
+          id: EventId.make(`event:limit-shell:retry:${at}`),
+          type: "run.updated",
+          threadId,
+          occurredAt,
+          payload: {
+            ...run,
+            status,
+            startedAt: start === null ? null : DateTime.add(now, { seconds: start }),
+            completedAt: status === "preparing" ? null : occurredAt,
+          },
+        });
+      }
+      const retried = (yield* store.getSidebarGroup("limit")).context.find(
+        (row) => row.id === threadId,
+      )!;
+      assert.equal(retried.latestRunId, original.id);
+      assert.equal(DateTime.formatIso(retried.latestRunCompletedAt!), stamp(30));
+      const afterRetry = RunId.make("run:limit-shell:after-retry");
+      yield* sql`INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version,
+        event_type, occurred_at, actor_kind, payload_json, metadata_json, application_event_version)
+        VALUES ('event:limit-shell:after-retry', 'thread', ${threadId}, 10, 'run.created', ${stamp(50)}, 'user', '{}', '{}', 2)`;
+      yield* store.apply({
+        id: EventId.make("event:limit-shell:after-retry"),
+        type: "run.created",
+        threadId,
+        occurredAt: startedAt,
+        payload: { ...held, id: afterRetry, status: "running", requestedAt: startedAt, startedAt },
+      });
+      assert.deepStrictEqual(yield* originAt(35), {
+        secondThreadId: otherThreadId,
+        formedAt: DateTime.toEpochMillis(DateTime.add(now, { seconds: 35 })),
+        returnedAt: DateTime.toEpochMillis(retried.latestRunCompletedAt!),
+      });
+      // The same failure was already visible when the clock stepped back before formation.
+      yield* sql`UPDATE orchestration_events SET occurred_at = ${stamp(28)}
+        WHERE event_id = 'event:limit-shell:later'`;
+      assert.equal((yield* originAt(28))?.returnedAt, DateTime.toEpochMillis(original.requestedAt));
+      // The request precedes formation by commit order even though its time is later.
+      yield* sql`DELETE FROM orchestration_events WHERE stream_id = ${otherThreadId}`;
+      yield* sql`INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version,
+        event_type, occurred_at, actor_kind, payload_json, metadata_json, application_event_version)
+        VALUES ('event:limit-shell:during', 'thread', ${otherThreadId}, 0, 'thread.created', ${stamp(48)}, 'user', '{}', '{}', 2),
+          ('event:limit-shell:finished', 'thread', ${threadId}, 11, 'run.updated', ${stamp(52)}, 'provider', '{}', '{}', 2)`;
+      assert.equal((yield* originAt(48))?.returnedAt, DateTime.toEpochMillis(startedAt));
+      yield* sql`UPDATE orchestration_events SET occurred_at = ${stamp(55)}
+        WHERE event_id = 'event:limit-shell:during'`;
+      const finished = DateTime.add(now, { seconds: 52 });
+      yield* store.apply({
+        id: EventId.make("event:limit-shell:finished"),
+        type: "run.updated",
+        threadId,
+        occurredAt: finished,
+        payload: {
+          ...held,
+          id: afterRetry,
+          status: "completed",
+          requestedAt: startedAt,
+          startedAt,
+          completedAt: finished,
+        },
+      });
+      assert.equal((yield* originAt(55))?.returnedAt, DateTime.toEpochMillis(startedAt));
+      // A Stop accepted after completion replaces the end during checkpoint capture.
+      yield* sql`DELETE FROM orchestration_events WHERE stream_id = ${otherThreadId}`;
+      yield* sql`INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version,
+        event_type, occurred_at, actor_kind, payload_json, metadata_json, application_event_version)
+        VALUES ('event:limit-shell:before-stop', 'thread', ${otherThreadId}, 0, 'thread.created', ${stamp(55)}, 'user', '{}', '{}', 2),
+          ('event:limit-shell:stop', 'thread', ${threadId}, 12, 'run.updated', ${stamp(58)}, 'provider', '{}', '{}', 2)`;
+      const stopped = DateTime.add(now, { seconds: 58 });
+      yield* store.apply({
+        id: EventId.make("event:limit-shell:stop"),
+        type: "run.updated",
+        threadId,
+        occurredAt: stopped,
+        payload: {
+          ...held,
+          id: afterRetry,
+          status: "interrupted",
+          requestedAt: startedAt,
+          startedAt,
+          completedAt: stopped,
+        },
+      });
+      assert.equal((yield* originAt(55))?.returnedAt, DateTime.toEpochMillis(finished));
+      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id IN (${queuedRunId}, ${afterRetry})`;
       yield* store.apply({
         id: EventId.make("event:limit-shell:child-error"),
         type: "turn-item.updated",
@@ -10760,6 +10999,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         payload: {
           ...limitItem,
           id: TurnItemId.make("limit-shell:child-error"),
+          updatedAt: failedAt,
           nodeId: NodeId.make("child-node"),
           ordinal: 3,
           failure: { ...limitItem.failure, class: "provider_error", message: "Child failed." },
@@ -10774,6 +11014,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         payload: {
           ...limitItem,
           id: TurnItemId.make("limit-shell:replacement"),
+          updatedAt: failedAt,
           ordinal: 4,
           failure: { ...limitItem.failure, class: "provider_error", message: "Provider failed." },
         },
@@ -17343,6 +17584,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               typeof op.p4 === "string" &&
               (op.p4.includes("$.settledAt") || op.p4.includes("$.settledOverride")),
           ),
+        );
+        yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_remove(payload_json, '$.createdAt') WHERE thread_id = ${threadId}`;
+        assert.deepEqual(
+          (yield* store.listActiveShellIndex()).find((row) => row.id === threadId)?.createdAt,
+          now,
         );
       }),
   );

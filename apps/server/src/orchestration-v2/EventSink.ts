@@ -1,6 +1,7 @@
 import {
   CommandId,
   type OrchestrationV2Run,
+  type OrchestrationV2ServerCommand,
   OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Subagent,
@@ -224,6 +225,7 @@ export interface EventSinkV2Shape {
     EventSinkV2Error
   >;
   readonly commitCommand: (input: {
+    readonly groupReorder?: Extract<OrchestrationV2ServerCommand, { type: "thread.group.reorder" }>;
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly commandType: string;
@@ -570,6 +572,17 @@ const layerBase: Layer.Layer<
               yield* keepRecordedAnswer(input),
               keepStoredContextUsage,
             );
+            // Provider updates can commit between planning a reorder and acquiring the writer.
+            // Carry only the two order fields from the plan into the stored event.
+            if (event.type === "thread.active-reordered") {
+              const current = yield* projectionStore.getThread(event.threadId);
+              const { activeOrderKey, activeOrderAt } = event.payload;
+              return {
+                ...event,
+                providerInstanceId: current.providerInstanceId,
+                payload: { ...current, activeOrderKey, activeOrderAt },
+              };
+            }
             if (event.type !== "turn-item.updated") return event;
             const payload = yield* turnItemPositions.normalize(
               event.payload,
@@ -1124,6 +1137,52 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          const reject = Effect.fnUntraced(function* (error: string) {
+            const receipt: CommandReceiptStore.CommandReceiptV2 = {
+              commandId: input.commandId,
+              threadId: input.threadId,
+              commandType: input.commandType,
+              acceptedAt: input.acceptedAt,
+              resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
+              status: "rejected",
+              error,
+            };
+            yield* commandReceipts.upsert(receipt);
+            return {
+              receipt,
+              storedEvents: [],
+              committed: false as const,
+              cancelledEffectIds: [],
+            };
+          });
+
+          // A snooze can expire or another thread can join while the command waits for the writer.
+          if (input.groupReorder) {
+            const { groupId, positions, expectedContext } = input.groupReorder;
+            const { context, members, needsRemoteAttentionState } =
+              yield* projectionStore.getSidebarGroup(groupId);
+            const expected = new Map(expectedContext.map((row) => [row.id, row]));
+            const requested = new Set(positions.map((row) => row.threadId));
+            if (
+              needsRemoteAttentionState ||
+              members.length !== positions.length ||
+              members.some((thread) => thread.pinnedAt != null || !requested.has(thread.id)) ||
+              context.length !== expected.size ||
+              context.some((thread) => {
+                const before = expected.get(thread.id);
+                const after = ProjectionStore.groupOrderAnchor(thread);
+                return (
+                  !before ||
+                  before.activeOrderKey !== after.activeOrderKey ||
+                  before.activeOrderAt !== after.activeOrderAt ||
+                  before.unsettledAt !== after.unsettledAt
+                );
+              })
+            ) {
+              return yield* reject("The group changed. Read its order again before retrying.");
+            }
+          }
+
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive history no live fork shows.
           if (input.commandType === "thread.fork") {
@@ -1139,22 +1198,7 @@ const layerBase: Layer.Layer<
                 source.length === 0 &&
                 !(yield* projectionStore.isRunShownByLiveFork(sourceId, runId))
               ) {
-                const receipt: CommandReceiptStore.CommandReceiptV2 = {
-                  commandId: input.commandId,
-                  threadId: input.threadId,
-                  commandType: input.commandType,
-                  acceptedAt: input.acceptedAt,
-                  resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
-                  status: "rejected",
-                  error: "Cannot fork a missing or deleted thread.",
-                };
-                yield* commandReceipts.upsert(receipt);
-                return {
-                  receipt,
-                  storedEvents: [],
-                  committed: false as const,
-                  cancelledEffectIds: [],
-                };
+                return yield* reject("Cannot fork a missing or deleted thread.");
               }
             }
           }
