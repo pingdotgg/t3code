@@ -2,6 +2,7 @@ import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
+import { threadGroupColor } from "@t3tools/client-runtime/state/thread-groups";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
@@ -97,6 +98,7 @@ import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
+import { projectIconColorClassName } from "../../projectIconColors";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
@@ -1833,8 +1835,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             aria-hidden
             className={cn(
               "pointer-events-none absolute start-3 -top-px bottom-0 w-2",
-              "text-sidebar-foreground",
-              props.activeGroup ? "opacity-40" : "opacity-20",
+              thread.group
+                ? projectIconColorClassName(threadGroupColor(thread.group.id))
+                : "text-sidebar-foreground",
+              thread.group
+                ? props.activeGroup
+                  ? "opacity-60"
+                  : "opacity-35"
+                : props.activeGroup
+                  ? "opacity-40"
+                  : "opacity-20",
             )}
           >
             {props.lastInGroup ? null : (

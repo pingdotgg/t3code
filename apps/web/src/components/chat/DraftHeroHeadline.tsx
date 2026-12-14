@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { threadGroupColor } from "@t3tools/client-runtime/state/thread-groups";
 import { T, useGT, Var } from "gt-react";
 import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
@@ -23,6 +24,8 @@ import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
+import { cn } from "~/lib/utils";
+import { projectIconColorClassName } from "../../projectIconColors";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "~/hooks/useSettings";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
@@ -89,6 +92,9 @@ export function DraftHeroHeadline({
   // A boolean, so typing in a draft does not re-render the hero.
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
+  );
+  const groupId = useComposerDraftStore((store) =>
+    draftId ? (store.getDraftSession(draftId)?.group?.id ?? null) : null,
   );
   const groupName = useComposerDraftStore((store) =>
     draftId ? (store.getDraftSession(draftId)?.group?.name ?? null) : null,
@@ -274,7 +280,13 @@ export function DraftHeroHeadline({
       )}
       {groupName === null || !sendsToGroup ? null : (
         <p className="mt-2 flex max-w-full items-center justify-center gap-1.5 text-muted-foreground text-sm">
-          <ListTreeIcon aria-hidden className="size-4 shrink-0" />
+          <ListTreeIcon
+            aria-hidden
+            className={cn(
+              "size-4 shrink-0",
+              groupId && projectIconColorClassName(threadGroupColor(groupId)),
+            )}
+          />
           <span className="min-w-0 truncate">{gt`In group ${{ name: groupName }}`}</span>
         </p>
       )}

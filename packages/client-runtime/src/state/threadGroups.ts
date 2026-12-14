@@ -1,5 +1,5 @@
 import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayout.ts";
-import type { ThreadGroup } from "@t3tools/contracts";
+import { ProjectIconColor, type ThreadGroup } from "@t3tools/contracts";
 import {
   legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
@@ -8,6 +8,19 @@ import {
 } from "../threadPullRequests.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { ThreadListSection } from "./threadList.ts";
+
+const THREAD_GROUP_COLORS = ProjectIconColor.literals.filter(
+  (color): color is Exclude<ProjectIconColor, "gray"> => color !== "gray",
+);
+
+/** Deterministic palette color for a thread group, derived from its id. */
+export function threadGroupColor(groupId: string): ProjectIconColor {
+  let index = 0;
+  for (let i = 0; i < groupId.length; i++) {
+    index = (index * 31 + groupId.charCodeAt(i)) % THREAD_GROUP_COLORS.length;
+  }
+  return THREAD_GROUP_COLORS[index] ?? "blue";
+}
 
 type Grouped = { readonly group?: ThreadGroup | null | undefined };
 

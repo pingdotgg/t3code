@@ -339,6 +339,10 @@ function projectMonogramColor(title: string): ProjectIconColor {
   return ProjectIconColor.literals[index] ?? "blue";
 }
 
+export function projectIconColorHex(color: ProjectIconColor): string {
+  return PROJECT_ICON_COLORS[color];
+}
+
 export function projectChipColors(
   title: string,
   color?: ProjectIconColor,

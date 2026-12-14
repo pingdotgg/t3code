@@ -1,5 +1,5 @@
 import { formatModelSlugName } from "@t3tools/shared/model";
-import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
+import { threadGroupColor, type ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -88,6 +88,7 @@ import {
 } from "../../components/ProviderIcon";
 import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
+import { projectIconColorClassNames } from "../../lib/projectIcon";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -666,12 +667,20 @@ function ThreadGroupRail(props: {
   readonly end: boolean;
   readonly active: boolean;
   readonly sidebarPane: boolean;
+  readonly groupId?: string | undefined;
 }) {
-  const color = props.sidebarPane ? "border-drawer-foreground" : "border-foreground";
-  const opacity =
+  const color = props.groupId
+    ? projectIconColorClassNames(threadGroupColor(props.groupId)).border
+    : props.sidebarPane
+      ? "border-drawer-foreground"
+      : "border-foreground";
+  const baseOpacity =
     useControlTheme().colorScheme === "dark"
       ? { idle: 0.2, active: 0.4 }
       : THREAD_LIST_V2_GROUP_RAIL_LIGHT_OPACITY;
+  const opacity = props.groupId
+    ? { idle: baseOpacity.idle + 0.15, active: baseOpacity.active + 0.2 }
+    : baseOpacity;
   return (
     <View
       pointerEvents="none"
@@ -735,6 +744,7 @@ export const ThreadListV2GroupHeader = memo(function ThreadListV2GroupHeader(pro
   const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
+  const groupTint = projectIconColorClassNames(threadGroupColor(heading.group.id)).tint;
   const theme = useUniwindTheme();
   const inactiveNameColor = flattenThemeColor(
     themeColorWithAlpha(
@@ -819,7 +829,7 @@ export const ThreadListV2GroupHeader = memo(function ThreadListV2GroupHeader(pro
             <SymbolView
               name="chevron.down"
               size={12}
-              tintColorClassName={mutedTint}
+              tintColorClassName={groupTint}
               type="monochrome"
               style={{ transform: [{ rotate: heading.collapsed ? "-90deg" : "0deg" }] }}
             />
@@ -2493,6 +2503,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             end={props.groupEnd === true}
             active={props.groupActive === true}
             sidebarPane={sidebarPane}
+            groupId={thread.group?.id}
           />
         ) : null}
         {sidebarPane ? (

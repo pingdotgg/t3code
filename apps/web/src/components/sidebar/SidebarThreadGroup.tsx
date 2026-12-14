@@ -1,6 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
+import { threadGroupColor, threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import {
   hasUnseenCompletion,
@@ -38,6 +38,7 @@ import {
   UngroupIcon,
 } from "lucide-react";
 import { cn } from "~/lib/utils";
+import { projectIconColorClassName } from "../../projectIconColors";
 import { textDirection } from "~/textDirection";
 import {
   animateSidebarLayoutChanges,
@@ -347,7 +348,11 @@ export function SidebarThreadGroup(props: {
         )}
       >
         <ChevronDownIcon
-          className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
+          className={cn(
+            "size-3 shrink-0",
+            projectIconColorClassName(threadGroupColor(group.id)),
+            collapsed && "-rotate-90",
+          )}
         />
         <span className="min-w-0 flex-1 truncate" dir={textDirection(group.name)}>
           {group.name}
