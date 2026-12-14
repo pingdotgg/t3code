@@ -2,6 +2,7 @@ import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import {
   antigravityWindowGroup,
   displayLimitWindows,
+  limitPlanWeights,
   type LimitAccount,
   type LimitPool,
   type LimitPoolMember,
@@ -10,6 +11,7 @@ import {
   paceRemainingPercent,
   remainingPercent,
   resetMillis,
+  usageWindowExpired,
 } from "./usageLimits.ts";
 
 const isScoped = (window: ServerProviderUsageWindow) =>
@@ -27,35 +29,46 @@ function isGeneral(account: LimitAccount, window: ServerProviderUsageWindow) {
   return !isScoped(window);
 }
 
-function expired(window: ServerProviderUsageWindow, cutoff: number) {
-  const at = resetMillis(window);
-  return at !== null && at <= cutoff;
+function modelFamily(account: LimitAccount, window: ServerProviderUsageWindow) {
+  return account.driver === "antigravity" ? antigravityWindowGroup(window).key : window.id;
 }
 
 function access(account: LimitAccount, expected: ReadonlySet<string> | undefined, now: number) {
   const cutoff = Math.max(now, Date.parse(account.limits.checkedAt));
   const general = account.limits.windows.filter((w) => isGeneral(account, w));
   const checks = general.length ? general : account.limits.windows;
-  const empty = checks.filter((w) => w.usedPercent >= 100 && !expired(w, cutoff));
-  const stale = checks.some((w) => expired(w, cutoff));
   const incomplete =
     expected !== undefined &&
     !general.some((w) => w.kind === "monthly") &&
     ((expected.has("session") && !general.some((w) => w.kind === "session")) ||
       (expected.has("weekly") && !general.some((w) => w.kind === "weekly")));
 
-  // Some providers report independent model families. An empty family only affects its own models.
   const independent =
     account.driver === "antigravity" ||
     account.driver === "cursor" ||
     (account.driver === "opencode" && !general.length);
-  const family = (w: ServerProviderUsageWindow) =>
-    account.driver === "antigravity" ? antigravityWindowGroup(w).key : w.id;
-  const partial =
-    independent &&
-    empty.length > 0 &&
-    !(account.driver === "cursor" && empty.some((w) => w.id === "totalPercentUsed")) &&
-    checks.some((w) => !empty.some((e) => family(e) === family(w)));
+  // Each family waits for its last blocker. The account can serve work as soon as any family can.
+  const byFamily = independent ? new Map<string, number>() : null;
+  const empty: ServerProviderUsageWindow[] = [];
+  let stale = false;
+  let blockedUntil = 0;
+  for (const w of checks) {
+    if (usageWindowExpired(w, cutoff)) {
+      stale = true;
+      continue;
+    }
+    const spent = w.usedPercent >= 100;
+    if (spent) empty.push(w);
+    const until = spent ? (resetMillis(w) ?? Infinity) : 0;
+    if (byFamily && !(account.driver === "cursor" && w.id === "totalPercentUsed")) {
+      const family = modelFamily(account, w);
+      byFamily.set(family, Math.max(byFamily.get(family) ?? 0, until));
+    } else {
+      blockedUntil = Math.max(blockedUntil, until);
+    }
+  }
+  if (byFamily?.size) blockedUntil = Math.max(blockedUntil, Math.min(...byFamily.values()));
+  const partial = empty.length > 0 && blockedUntil === 0;
   const status = stale
     ? "stale"
     : partial
@@ -65,16 +78,14 @@ function access(account: LimitAccount, expected: ReadonlySet<string> | undefined
         : incomplete || (!general.length && !independent)
           ? "unknown"
           : "ready";
-  const blockedUntil = empty.length ? Math.max(...empty.map((w) => resetMillis(w) ?? Infinity)) : 0;
-  const readyAt =
-    stale || incomplete || status === "unknown" ? Infinity : partial ? 0 : blockedUntil;
-  return { cutoff, status, empty, readyAt, incomplete } as const;
+  const readyAt = stale || incomplete || status === "unknown" ? Infinity : blockedUntil;
+  return { cutoff, status, empty, readyAt, byFamily, incomplete } as const;
 }
 
 function limitCell(member: LimitPoolMember, row: ReturnType<typeof access>, now: number) {
-  const { reported: window, account, weight } = member;
+  const { reported: window, account } = member;
   const at = resetMillis(window);
-  const stale = expired(window, row.cutoff);
+  const stale = usageWindowExpired(window, row.cutoff);
   const scoped = account.driver === "claudeAgent" && isScoped(window);
   const blockers = row.empty.filter((empty) => {
     if (scoped) return true;
@@ -83,7 +94,7 @@ function limitCell(member: LimitPoolMember, row: ReturnType<typeof access>, now:
     }
     if (window.kind !== "session" || empty.kind !== "weekly") return false;
     if (account.driver === "antigravity") {
-      return antigravityWindowGroup(empty).key === antigravityWindowGroup(window).key;
+      return modelFamily(account, empty) === modelFamily(account, window);
     }
     return account.driver === "codex" || account.driver === "claudeAgent";
   });
@@ -96,15 +107,16 @@ function limitCell(member: LimitPoolMember, row: ReturnType<typeof access>, now:
   const timeLeft = stale || late ? null : paceRemainingPercent(window, now);
   const remaining = remainingPercent(window);
   const low = window.usedPercent >= 90 && window.usedPercent < 100;
+  const readyAt = Math.max(row.readyAt, row.byFamily?.get(modelFamily(account, window)) ?? 0);
   const overPace =
-    row.readyAt === 0 &&
+    readyAt === 0 &&
     !locked &&
     timeLeft !== null &&
     remaining > 0 &&
     paceOf(window, now) === "ahead";
   return {
     window,
-    weight,
+    readyAt,
     at,
     stale,
     late,
@@ -135,9 +147,9 @@ interface Change {
 
 // The two clocks can fire in either order. A refill under a lock changes the balance
 // but contributes nothing to the pool until access returns.
-function changes(account: LimitAccount, cell: LedgerCell): Change[] {
+function changes(account: LimitAccount, cell: LedgerCell, weight: number): Change[] {
   if (cell.stale) return [];
-  const { window, weight, at, unlock } = cell;
+  const { window, at, unlock } = cell;
   const fill = at !== null && window.usedPercent > 0 ? at : Infinity;
   const result: Change[] = [];
   if (Number.isFinite(fill)) {
@@ -211,31 +223,35 @@ function ledgerColumn(window: LimitPoolWindow, index: number, rows: readonly Led
   const queue: Change[] = [];
   const scoped = isScoped(window.members[0]!.reported);
   const readyTimes: number[] = [];
-  let current = 0;
+  const accounts = rows.flatMap((row) => {
+    const cell = row.cells[index];
+    return cell && !cell.stale && !cell.uncertain ? [row.account] : [];
+  });
+  const current = accounts.length;
+  const weights = limitPlanWeights(accounts, window.kind);
   let locked = 0;
   let blocked = 0;
   let capacity = 0;
   let balance = 0;
   for (const row of rows) {
     const cell = row.cells[index];
-    if (!scoped) readyTimes.push(row.readyAt);
+    if (!scoped) readyTimes.push(cell?.readyAt ?? row.readyAt);
     if (!cell || cell.stale) continue;
-    queue.push(...changes(row.account, cell));
+    const weight = weights?.get(row.account) ?? 1;
+    queue.push(...changes(row.account, cell, weight));
     if (cell.uncertain) continue;
-    current++;
     if (scoped) {
       const restored = cell.window.usedPercent >= 100 ? (cell.at ?? Infinity) : 0;
-      readyTimes.push(Math.max(row.readyAt, restored));
+      readyTimes.push(Math.max(cell.readyAt, restored));
     }
-    capacity += cell.weight;
-    const raw = (100 - cell.window.usedPercent) * cell.weight;
+    capacity += weight;
+    const raw = (100 - cell.window.usedPercent) * weight;
     balance += raw;
     if (cell.locked) locked += raw;
     if (cell.locked || cell.window.usedPercent >= 100) blocked++;
   }
   const total = scoped ? window.members.length : rows.length;
   const complete = current === total && current > 0;
-  const weighted = window.members.some((m) => m.weight !== window.members[0]?.weight);
   const percent = (n: number) => (capacity ? Math.round(n / capacity) : null);
   const spent = (left: number) => (capacity ? 100 - Math.round(left / capacity) : null);
   const available = balance - locked;
@@ -267,14 +283,14 @@ function ledgerColumn(window: LimitPoolWindow, index: number, rows: readonly Led
   return {
     window,
     index,
-    weighted,
+    weighted: weights !== null,
     current,
     complete,
     steps,
     scoped,
     blocked,
     capacity,
-    equivalent: Math.round(available / (weighted ? 1 : window.members[0]!.weight)) / 100,
+    equivalent: Math.round(available) / 100,
     ready: readyTimes.filter((at) => at === 0).length,
     total,
     remaining: percent(available),

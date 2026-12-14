@@ -504,9 +504,7 @@ export function UsagePage() {
             width="wide"
             className={showingLimits ? "max-w-none pt-5 pb-6 sm:px-5" : undefined}
           >
-            {accessPrompts.length > 0 ? (
-              <UsageAccessQuestion prompts={accessPrompts} />
-            ) : selectedEnvironments.length === 0 ? (
+            {selectedEnvironments.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 {environments.length === 0
                   ? showingLimits
@@ -515,7 +513,9 @@ export function UsagePage() {
                   : gt`Select an environment to see usage.`}
               </p>
             ) : showingLimits ? (
-              <UsageLimitsSection now={limitsNow} />
+              <UsageLimitsSection now={limitsNow} accessPrompts={accessPrompts} />
+            ) : accessPrompts.length > 0 ? (
+              <UsageAccessQuestion prompts={accessPrompts} />
             ) : shown === null ? (
               <UsageSkeleton />
             ) : !canReadDiagnostics ? (

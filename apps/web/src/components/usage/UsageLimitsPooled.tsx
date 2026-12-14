@@ -21,6 +21,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
+import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 import { UsageLimitLedger } from "./UsageLimitLedger";
 
 type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
@@ -50,7 +51,13 @@ function ManageUsageButton({ link }: { readonly link: ExternalUsageLink }) {
   );
 }
 
-export function UsageLimitsSection({ now: refreshedAt }: { readonly now: number }) {
+export function UsageLimitsSection({
+  now: refreshedAt,
+  accessPrompts,
+}: {
+  readonly now: number;
+  readonly accessPrompts: readonly UsageAccessPrompt[];
+}) {
   const now = Math.max(refreshedAt, Date.parse(`${useNowMinute()}:00Z`));
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
@@ -61,12 +68,11 @@ export function UsageLimitsSection({ now: refreshedAt }: { readonly now: number 
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
+  const empty = pools.length === 0 && externalLinks.length === 0 && quotaSources.length === 0;
+  if (empty && accessPrompts.length > 0) return <UsageAccessQuestion prompts={accessPrompts} />;
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      {pools.length === 0 &&
-      notices.length === 0 &&
-      externalLinks.length === 0 &&
-      quotaSources.length === 0 ? (
+      {empty && notices.length === 0 ? (
         <p className="text-sm text-muted-foreground">{gt`No limits reported.`}</p>
       ) : null}
       {pools.map((pool) => (

@@ -721,17 +721,20 @@ describe("pools", () => {
                 usageLimitSources: [
                   {
                     ...source,
-                    accounts: [
-                      ["pro", "ChatGPT Pro 200 Subscription", 100],
-                      ["plus", "ChatGPT Plus Subscription", 0],
-                    ].map(([id, plan, usedPercent]) => ({
-                      id: String(id),
+                    accounts: (
+                      [
+                        ["pro", "ChatGPT Pro 200 Subscription", 100, weekly.resetsAt],
+                        ["plus", "ChatGPT Plus Subscription", 0, weekly.resetsAt],
+                        ["expired", "Business", 0, checkedAt],
+                      ] as const
+                    ).map(([id, plan, usedPercent, resetsAt]) => ({
+                      id,
                       email: `${id}@example.com`,
                       driver: ProviderDriverKind.make("codex"),
-                      plan: String(plan),
+                      plan,
                       usageLimits: {
                         checkedAt,
-                        windows: [{ ...weekly, id: "secondary", usedPercent: Number(usedPercent) }],
+                        windows: [{ ...weekly, id: "secondary", usedPercent, resetsAt }],
                       },
                     })),
                   },
@@ -744,8 +747,10 @@ describe("pools", () => {
       now,
     );
     const [pooledWeekly] = pool?.windows ?? [];
-    // Pro 20x holds 20 of the pool's 21 capacity parts.
+    // The expired plan stays visible without changing the 20:1 split between current plans.
+    expect(pooledWeekly?.members).toHaveLength(3);
     expect(pooledWeekly?.remainingPercent).toBe(5);
+    expect(usageLimitLedger(pool!, now).columns[0]).toMatchObject({ current: 2, remaining: 5 });
     expect(
       pooledWeekly?.resets.map(({ member, restoresPercent }) => [
         member.account.email,

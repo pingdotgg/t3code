@@ -220,7 +220,7 @@ function UsageAccessActions({ choices }: { readonly choices: UsageAccessChoices 
   );
 }
 
-/** The Usage page's own content until every listed agent has an answer. The rest of the app stays usable. */
+/** Ask before showing history, or on Limits when no account has reported a balance yet. */
 export function UsageAccessQuestion({
   prompts,
 }: {

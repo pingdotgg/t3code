@@ -577,7 +577,6 @@ export function unshownFailedHubAccounts(
 export interface LimitPoolMember {
   readonly account: LimitAccount;
   readonly reported: ServerProviderUsageWindow;
-  readonly weight: number;
   readonly window: ServerProviderUsageWindow;
   readonly refillPercent: number;
 }
@@ -587,6 +586,7 @@ export interface LimitPoolWindow {
   readonly kind: ServerProviderUsageWindow["kind"];
   readonly label: string;
   readonly members: readonly LimitPoolMember[];
+  readonly currentMembers: readonly LimitPoolMember[];
   readonly columns: ReadonlyArray<
     LimitPoolMember | { readonly account: LimitAccount; readonly window: null }
   >;
@@ -765,6 +765,20 @@ function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["ki
   return undefined;
 }
 
+/** Compare plans only when all contributing readings have a known capacity. */
+export function limitPlanWeights(
+  accounts: readonly LimitAccount[],
+  kind: ServerProviderUsageWindow["kind"],
+) {
+  const capacities = accounts.map((account) => planCapacity(account, kind));
+  if (
+    capacities.some((capacity) => capacity === undefined) ||
+    capacities.every((capacity) => capacity === capacities[0])
+  )
+    return null;
+  return new Map(accounts.map((account, index) => [account, capacities[index]!]));
+}
+
 // Codex ids name slots, so pool by kind; other drivers' ids identify distinct allowances.
 function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWindow): string {
   return driver === "codex" ? window.kind : `${window.kind}:${window.id}`;
@@ -829,7 +843,7 @@ function compensatedSum(values: readonly number[]): number {
 }
 
 function poolWindows(accounts: readonly LimitAccount[], now: number): readonly LimitPoolWindow[] {
-  const byKey = new Map<string, ReturnType<typeof poolMember>[]>();
+  const byKey = new Map<string, LimitPoolMember[]>();
   for (const account of accounts) {
     for (const reported of account.limits.windows) {
       const member = poolMember(account, reported, now);
@@ -843,28 +857,31 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       else byKey.set(key, [member]);
     }
   }
-  const pools = [...byKey].map(([key, entries]): LimitPoolWindow => {
-    const first = entries[0]!.window;
-    const id = entries[0]!.account.driver === "codex" ? key : first.id;
-    // One unknown plan makes the pool incomparable by plan, so every member then counts once.
-    const capacities = entries.map((m) => planCapacity(m.account, first.kind));
-    const weighted = capacities.every((capacity) => capacity !== undefined);
-    const members = entries.map((entry, index) => ({
-      ...entry,
-      weight: weighted ? capacities[index]! : 1,
-    }));
+  const pools = [...byKey].map(([key, members]): LimitPoolWindow => {
+    const first = members[0]!.window;
+    const id = members[0]!.account.driver === "codex" ? key : first.id;
     const memberByAccount = new Map(members.map((member) => [member.account.key, member]));
-    const totalWeight = members.reduce((sum, m) => sum + m.weight, 0);
+    const currentMembers = members.filter(
+      (m) => !usageWindowExpired(m.reported, Math.max(now, Date.parse(m.account.limits.checkedAt))),
+    );
+    // Snapshot consumers still need the last reported value when the entire pool has expired.
+    const readings = currentMembers.length ? currentMembers : members;
+    const weights = limitPlanWeights(
+      readings.map((m) => m.account),
+      first.kind,
+    );
+    const weight = (member: LimitPoolMember) => weights?.get(member.account) ?? 1;
+    const totalWeight = readings.reduce((sum, m) => sum + weight(m), 0);
     // Sum in value order so reset order cannot change the rounded result.
     const usedPercent =
-      compensatedSum(members.map((m) => m.window.usedPercent * m.weight).sort((a, b) => a - b)) /
+      compensatedSum(readings.map((m) => m.window.usedPercent * weight(m)).sort((a, b) => a - b)) /
       totalWeight;
     // Judge pace only for windows with reset clocks; others add spend without elapsed time.
-    const timed = members.flatMap((m) => {
+    const timed = currentMembers.flatMap((m) => {
       const share = elapsedShare(m.window, now);
       return share === null
         ? []
-        : [{ used: m.window.usedPercent, elapsed: share, weight: m.weight }];
+        : [{ used: m.window.usedPercent, elapsed: share, weight: weight(m) }];
     });
     const timedWeight = timed.reduce((sum, t) => sum + t.weight, 0);
     const timedUsed = timed.reduce((sum, t) => sum + t.used * t.weight, 0) / timedWeight;
@@ -872,16 +889,18 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       timed.length > 0
         ? timed.reduce((sum, t) => sum + t.elapsed * t.weight, 0) / timedWeight
         : null;
+    // Widgets also need elapsed reset clocks to expire their last snapshot.
     const resets = members
       .flatMap((member) => {
         const at = resetMillis(member.window);
-        return at === null
+        return at === null || at <= Date.parse(member.account.limits.checkedAt)
           ? []
           : [
               {
                 member,
                 at,
-                restoresPercent: Math.round((member.refillPercent * member.weight) / totalWeight),
+                restoresPercent:
+                  at > now ? Math.round((member.refillPercent * weight(member)) / totalWeight) : 0,
               },
             ];
       })
@@ -892,6 +911,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       kind: first.kind,
       label: first.label,
       members,
+      currentMembers,
       columns: accounts.map(
         (account) => memberByAccount.get(account.key) ?? { account, window: null },
       ),
@@ -928,6 +948,11 @@ export function resetMillis(window: ServerProviderUsageWindow): number | null {
   if (window.resetsAt === undefined) return null;
   const at = Date.parse(window.resetsAt);
   return Number.isFinite(at) ? at : null;
+}
+
+export function usageWindowExpired(window: ServerProviderUsageWindow, cutoff: number) {
+  const at = resetMillis(window);
+  return at !== null && at <= cutoff;
 }
 
 export function elapsedShare(window: ServerProviderUsageWindow, now: number): number | null {
