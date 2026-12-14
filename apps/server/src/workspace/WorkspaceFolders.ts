@@ -26,6 +26,7 @@ import * as Schema from "effect/Schema";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { parseIgnoreFile } from "./IgnorePatterns.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 
@@ -98,6 +99,8 @@ const boundedName = (name: string) => {
   return trimmed.slice(0, end).trimEnd();
 };
 const CODE_WORKSPACE_EXTENSION = ".code-workspace";
+// Where package managers and build tools put clones of other people's repositories.
+const DEPENDENCY_FOLDERS = new Set(["deps", "vendor", "_build", "target"]);
 
 const decodeCodeWorkspace = Schema.decodeUnknownEffect(
   fromLenientJson(
@@ -280,19 +283,39 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   // history are offered. A plain child is looked into once: wrappers keep repositories under
   // folders such as `src` or `packages`. Mix clones git dependencies into `deps`.
   const isMixProject = names.includes("mix.exs");
+  // A dependency folder the project's own repository ignores holds clones a tool put there. Only
+  // those names: a wrapper commonly ignores the first-party repositories it holds too.
+  const gitignore = (yield* exists(path.join(root, ".git")))
+    ? parseIgnoreFile(
+        yield* readRegularFile(path.join(root, ".gitignore")).pipe(Effect.orElseSucceed(() => "")),
+      )
+    : null;
+  const ignoredDependency = (relative: string) => gitignore?.decide(relative, true) === "ignored";
   const children = yield* Effect.forEach(
     names.filter(
       (name) =>
-        !name.startsWith(".") && name !== "node_modules" && !(isMixProject && name === "deps"),
+        !name.startsWith(".") &&
+        name !== "node_modules" &&
+        !(isMixProject && name === "deps") &&
+        !(DEPENDENCY_FOLDERS.has(name) && ignoredDependency(name)),
     ),
     (name) => {
       const folderPath = path.join(root, name);
       return Effect.gen(function* () {
         if (yield* ownsHistory(folderPath)) return [{ path: folderPath, name: boundedName(name) }];
         if (yield* exists(path.join(folderPath, ".git"))) return [];
-        const nested = yield* Effect.filter(yield* childFolders(folderPath), ownsHistory, {
-          concurrency: DETECTION_CONCURRENCY,
-        });
+        const nested = yield* Effect.filter(
+          (yield* childFolders(folderPath)).filter(
+            (nestedPath) =>
+              // `vendor/*` ignores what the folder holds without ignoring the folder.
+              !(
+                DEPENDENCY_FOLDERS.has(name) &&
+                ignoredDependency(`${name}/${path.basename(nestedPath)}`)
+              ),
+          ),
+          ownsHistory,
+          { concurrency: DETECTION_CONCURRENCY },
+        );
         return nested.map((nestedPath) => ({
           path: nestedPath,
           name: boundedName(path.basename(nestedPath)),

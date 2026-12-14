@@ -2018,9 +2018,15 @@ const make = Effect.gen(function* () {
         input.parentWorktreePath === null
           ? null
           : yield* taskFolders.find(input.parentWorktreePath);
-      const repositories = parentFolder?.repositories.map((repository) => ({
-        path: repository.repositoryPath,
-      }));
+      // The parent's record is settled when it starts a turn; a repository deleted since then is
+      // not one the child was asked for, so it is left out instead of failing the plan.
+      const tracked =
+        parentFolder == null
+          ? []
+          : ((yield* taskFolders.plan({ projectId: input.projectId }))?.trackedRepositories ?? []);
+      const repositories = parentFolder?.repositories.flatMap((repository) =>
+        tracked.includes(repository.repositoryPath) ? [{ path: repository.repositoryPath }] : [],
+      );
       yield* TaskFolders.requireSomeRepository(
         yield* taskFolders.plan({ projectId: input.projectId, repositories }),
       );

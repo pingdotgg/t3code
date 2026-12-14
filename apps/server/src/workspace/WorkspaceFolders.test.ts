@@ -365,6 +365,25 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         found.map((folder) => folder.path),
         [path.join(workspaceRoot, "code")],
       );
+
+      // Other tools: only an ignored dependency folder is left out, and never a repository a
+      // workspace file lists. `code` is ignored too, as a wrapper ignores its own repositories.
+      yield* fileSystem.remove(path.join(workspaceRoot, "mix.exs"));
+      yield* fileSystem.writeFileString(
+        path.join(workspaceRoot, ".gitignore"),
+        "/deps/\nvendor/*\n/code/\n",
+      );
+      for (const folder of ["vendor/fake/.git", "vendor/listed/.git", "target/kept/.git"]) {
+        yield* fileSystem.makeDirectory(path.join(workspaceRoot, folder), { recursive: true });
+      }
+      yield* fileSystem.writeFileString(
+        path.join(workspaceRoot, "team.code-workspace"),
+        JSON.stringify({ folders: [{ path: "vendor/listed" }] }),
+      );
+      assert.deepEqual(
+        (yield* WorkspaceFolders.discoverFolders(workspaceRoot)).map((folder) => folder.path),
+        ["vendor/listed", "code", "target/kept"].map((folder) => path.join(workspaceRoot, folder)),
+      );
     }),
   );
 

@@ -1917,8 +1917,8 @@ const make = Effect.gen(function* () {
   }) {
     const restoreFailed = fail("create", "Could not restore the worktrees");
     // The repositories inside a project are the ones its folder holds now. A record for one the
-    // project no longer has is dropped when its place can never hold the thread's worktree again:
-    // the repository is gone, or a package manager put its own clone there. Files stay.
+    // project no longer has is dropped once its worktree is not there to keep working in: the
+    // repository is gone, or the checkout is missing or a package manager's own clone. Files stay.
     const unusable = yield* Effect.filter(
       taskFolder.repositories,
       Effect.fnUntraced(function* (repository) {
@@ -1930,7 +1930,7 @@ const make = Effect.gen(function* () {
         if (!(yield* isRepository(repository.repositoryPath))) return true;
         return yield* fileSystem.lstat(path.join(repository.worktreePath, ".git")).pipe(
           Effect.map((stat) => stat.type === "Directory"),
-          Effect.orElseSucceed(() => false),
+          Effect.orElseSucceed(() => true),
         );
       }),
     );

@@ -821,3 +821,78 @@ it.live("leaves delegated tasks out of the top-level project list", () =>
     }).pipe(Effect.provide(fixture.layer));
   }),
 );
+
+it.live(
+  "a child worktree leaves out a parent repository deleted since the parent's turn began",
+  () =>
+    withGitRepo("launch-child-repositories-", ({ tmp, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const shop = path.join(tmp, "shop");
+        const repository = Effect.fnUntraced(function* (relative: string) {
+          const cwd = path.join(shop, relative);
+          yield* fs.makeDirectory(cwd, { recursive: true });
+          for (const args of [
+            ["init", "-q", "-b", "main"],
+            [
+              "-c",
+              "user.name=Test",
+              "-c",
+              "user.email=test@example.com",
+              "commit",
+              "-q",
+              "--allow-empty",
+              "-m",
+              "base",
+            ],
+          ]) {
+            yield* git.execute({ operation: "launch-test", cwd, args });
+          }
+          return cwd;
+        });
+        const api = yield* repository("api");
+        const lib = yield* repository(path.join("deps", "lib"));
+        const layerTaskFolders = layerTaskFoldersWithGit({
+          workspaceRoot: shop,
+          trackedFolders: [],
+          thread: null,
+        }).pipe(
+          Layer.provide(
+            GitVcsDriver.layer.pipe(
+              Layer.provideMerge(ServerConfig.layerTest(shop, { prefix: "t3-launch-child-" })),
+              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+          Layer.orDie,
+        );
+        yield* Effect.gen(function* () {
+          const taskFolders = yield* TaskFolders.TaskFolders;
+          const plan = yield* taskFolders.plan({ projectId });
+          const { taskFolder } = yield* taskFolders.create({
+            plan: plan!,
+            branch: "feature",
+            projectStart: { refName: "main", baseRefName: "main" },
+            startFromOrigin: false,
+            projectCommands: "permitted",
+          });
+          assert.lengthOf(taskFolder.repositories, 2);
+          yield* fs.remove(lib, { recursive: true });
+          const fixture = makeLaunchFixture({
+            workspaceRoot: shop,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, taskFolders),
+          });
+          const repositories = yield* ThreadLaunch.ThreadLaunchService.pipe(
+            Effect.flatMap((launches) =>
+              launches.childWorktreeRepositories({
+                projectId,
+                parentWorktreePath: taskFolder.projectPath,
+              }),
+            ),
+            Effect.provide(fixture.layer),
+          );
+          assert.deepEqual(repositories, [{ path: api }]);
+        }).pipe(Effect.provide(layerTaskFolders));
+      }),
+    ),
+);

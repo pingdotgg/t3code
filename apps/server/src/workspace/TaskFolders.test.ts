@@ -1571,9 +1571,10 @@ it.live("drops only the repositories the project no longer has when a thread res
       const recloned = yield* repository("phoenix/deps/heroicons");
       const listed = yield* repository("phoenix/deps/listed");
       const deleted = yield* repository("phoenix/deps/deleted");
+      yield* repository("phoenix/deps/removed");
       state.workspaceRoot = project;
       const { taskFolder } = yield* create("feature");
-      assert.lengthOf(taskFolder.repositories, 4);
+      assert.lengthOf(taskFolder.repositories, 5);
       const checkout = (name: string) => path.join(taskFolder.projectPath, "deps", name);
       // `mix deps.get` puts its own clone where the worktree was, in a project that has since
       // become one whose `deps` discovery skips.
@@ -1591,6 +1592,8 @@ it.live("drops only the repositories the project no longer has when a thread res
       );
       // Its worktree stays behind, linked to a repository that is no longer there.
       yield* fileSystem.remove(deleted, { recursive: true });
+      // Only the checkout went; the dependency the project no longer reports is not put back.
+      yield* fileSystem.remove(checkout("removed"), { recursive: true });
       const taskFolders = yield* TaskFolders.TaskFolders;
       const restore = Effect.suspend(() =>
         taskFolders.find(taskFolder.root).pipe(
@@ -1623,6 +1626,7 @@ it.live("drops only the repositories the project no longer has when a thread res
       assert.deepEqual(yield* recorded, [api]);
       assert.equal(yield* run(checkout("listed"), "rev-parse", "--git-dir"), ".git");
       assert.isTrue(yield* fileSystem.exists(path.join(checkout("deleted"), "README.md")));
+      assert.isFalse(yield* fileSystem.exists(checkout("removed")));
     }),
   ),
 );
