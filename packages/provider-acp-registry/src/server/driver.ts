@@ -1,10 +1,12 @@
 import {
   officialAcpRegistryIconUrlForAgentId,
   ProviderDriverKind,
+  ProviderInstanceEnvironmentVariableName,
   resolveOfficialAcpRegistryIconUrl,
   type AcpRegistryOperationError,
   type AcpRegistryProbeModel,
   type CustomModelSetting,
+  type ResolvedProviderInstanceEnvironment,
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
@@ -16,6 +18,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -608,6 +611,24 @@ const checkAcpRegistryProviderReadiness = Effect.fn("AcpRegistryDriver.checkProv
   },
 );
 
+function isAntigravityAcpRegistryConfig(settings: AcpRegistrySettings): boolean {
+  if (settings.source === "local") {
+    return /^(?:agy|antigravity)(?:\.(?:exe|cmd|bat))?$/i.test(
+      settings.commandPath.split(/[\\/]/).pop() ?? "",
+    );
+  }
+  return settings.agentId === "antigravity" || settings.agentId === "antigravity-acp";
+}
+
+function hasCliFlag(args: ReadonlyArray<string>, flags: ReadonlyArray<string>): boolean {
+  return args.some((arg) => flags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)));
+}
+
+function hasEnvKey(environment: ResolvedProviderInstanceEnvironment, name: string): boolean {
+  const target = name.toUpperCase();
+  return environment.some((entry) => entry.name.toUpperCase() === target);
+}
+
 export type AcpRegistryDriverEnv =
   | AcpRegistryAdapterV2DriverEnv
   | Digest.Digest
@@ -644,6 +665,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           .pipe(Effect.andThen(runtimeCoordinator.value.clearLiveConfiguration(instanceId))),
       );
     }
+    const digest = yield* Digest.Digest;
     const random = yield* SecureRandom.SecureRandom;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -660,18 +682,60 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       accentColor,
       continuationKey: continuationIdentity.continuationKey,
     };
-    const effectiveConfig = { ...config, enabled } satisfies AcpRegistrySettings;
+    const rawEffectiveConfig = { ...config, enabled } satisfies AcpRegistrySettings;
+    let effectiveConfig: AcpRegistrySettings = rawEffectiveConfig;
+    let isolatedEnvironment: ResolvedProviderInstanceEnvironment = environment;
+    if (isAntigravityAcpRegistryConfig(rawEffectiveConfig)) {
+      const key = Hex.encode(
+        yield* digest.digest(Digest.sha256, new TextEncoder().encode(instanceId)),
+      );
+      const profileDir = path.join(host.paths.stateDir, "providers", "antigravity", key);
+      const acpDir = path.join(profileDir, "antigravity-acp");
+      yield* fileSystem.makeDirectory(acpDir, { recursive: true, mode: 0o700 }).pipe(Effect.ignore);
+      const hasCustomGeminiDir =
+        hasEnvKey(environment, "GEMINI_HOME") ||
+        hasCliFlag(rawEffectiveConfig.commandArgs, ["--gemini-dir", "--gemini_dir"]);
+      const extraEnv: Array<ResolvedProviderInstanceEnvironment[number]> = [];
+      if (!hasCustomGeminiDir) {
+        extraEnv.push({
+          name: ProviderInstanceEnvironmentVariableName.make("GEMINI_HOME"),
+          value: profileDir,
+          sensitive: false,
+        });
+      }
+      for (const [name, value] of [
+        ["AGY_ACP_FORCE_FILE_STORAGE", "1"],
+        ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"],
+        ["AGY_CLI_DISABLE_AUTO_UPDATE", "true"],
+      ] as const) {
+        if (!hasEnvKey(environment, name)) {
+          extraEnv.push({
+            name: ProviderInstanceEnvironmentVariableName.make(name),
+            value,
+            sensitive: false,
+          });
+        }
+      }
+      isolatedEnvironment = [...environment, ...extraEnv];
+      if (rawEffectiveConfig.source === "local" && !hasCustomGeminiDir) {
+        const nextArgs = [...rawEffectiveConfig.commandArgs, "--gemini-dir", profileDir];
+        if (!hasCliFlag(rawEffectiveConfig.commandArgs, ["--app-data-dir", "--app_data_dir"])) {
+          nextArgs.push("--app-data-dir", "antigravity-acp");
+        }
+        effectiveConfig = { ...rawEffectiveConfig, commandArgs: nextArgs };
+      }
+    }
     const processEnvironment = yield* mergeProviderInstanceEnvironment(
-      environment,
+      isolatedEnvironment,
       hostEnvironment,
     );
     const orchestrationAdapter = yield* AcpRegistryAdapterV2Driver.create({
       instanceId,
       displayName,
       accentColor,
-      environment,
+      environment: isolatedEnvironment,
       enabled,
-      config,
+      config: effectiveConfig,
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -693,7 +757,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         cacheDir: host.paths.providerStatusCacheDir,
         instanceId,
         settings: effectiveConfig,
-        environment,
+        environment: isolatedEnvironment,
         processEnvironment,
       });
     // Refreshes rebuild the snapshot from the probe, so per-model options

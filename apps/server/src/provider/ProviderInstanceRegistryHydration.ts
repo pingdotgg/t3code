@@ -11,10 +11,12 @@ import {
 import * as NodeUtil from "node:util";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Digest from "effect/crypto/Digest";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
@@ -22,10 +24,12 @@ import * as Stream from "effect/Stream";
 import * as ManagedProviders from "../policy/managedProviders.ts";
 import * as Settings from "../serverSettings.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
+import { clearAntigravityInstanceAuth } from "./antigravityAuthSupport.ts";
 import { BUILT_IN_DRIVERS, type BuiltInDriversEnv } from "./builtInDrivers.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
+import { resolveProviderStatusCachePath } from "./providerStatusCache.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -134,6 +138,28 @@ const vaultConfigs = (settings: ServerSettings) =>
 // A host built earlier (for the ACP registry) lacks PortDiscovery; build this one fresh.
 const providerHostLayer = Layer.fresh(ProviderHostLive.layer);
 
+function isAntigravityInstanceConfig(instance: ProviderInstanceConfig): boolean {
+  if (instance.driver === "antigravity") return true;
+  if (
+    instance.driver !== "acpRegistry" ||
+    instance.config === null ||
+    typeof instance.config !== "object" ||
+    Array.isArray(instance.config)
+  ) {
+    return false;
+  }
+  const config = instance.config as Record<string, unknown>;
+  if (config.source === "local") {
+    return (
+      typeof config.commandPath === "string" &&
+      /^(?:agy|antigravity)(?:\.(?:exe|cmd|bat))?$/i.test(
+        config.commandPath.split(/[\\/]/).pop() ?? "",
+      )
+    );
+  }
+  return config.agentId === "antigravity" || config.agentId === "antigravity-acp";
+}
+
 export const layerSettingsWatcher = (
   settingsChanges: Stream.Stream<ServerSettings>,
   // The settings the registry was built from: a change queued during startup differs from these.
@@ -143,7 +169,12 @@ export const layerSettingsWatcher = (
     Effect.gen(function* () {
       const mutator = yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
       const serverSettings = yield* Settings.ServerSettingsService;
+      const configOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+      const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
+      const pathOpt = yield* Effect.serviceOption(Path.Path);
+      const digestOpt = yield* Effect.serviceOption(Digest.Digest);
       let secretProviders = initialSettings && vaultConfigs(initialSettings);
+      let previousInstances = initialSettings?.providerInstances ?? {};
       yield* settingsChanges.pipe(
         Stream.runForEach(() =>
           // The subscription predates the seed read, so a queued change can be
@@ -151,6 +182,36 @@ export const layerSettingsWatcher = (
           serverSettings.getSettings.pipe(
             Effect.flatMap((current) =>
               Effect.gen(function* () {
+                const removed = Object.entries(previousInstances).filter(
+                  ([rawId]) => !Object.hasOwn(current.providerInstances, rawId),
+                );
+                previousInstances = current.providerInstances;
+                if (
+                  removed.length > 0 &&
+                  Option.isSome(configOpt) &&
+                  Option.isSome(fsOpt) &&
+                  Option.isSome(pathOpt)
+                ) {
+                  for (const [rawId, prevInstance] of removed) {
+                    const removedId = ProviderInstanceId.make(rawId);
+                    yield* resolveProviderStatusCachePath({
+                      cacheDir: configOpt.value.providerStatusCacheDir,
+                      instanceId: removedId,
+                    }).pipe(
+                      Effect.flatMap((cachePath) => fsOpt.value.remove(cachePath, { force: true })),
+                      Effect.provideService(Path.Path, pathOpt.value),
+                      Effect.ignore,
+                    );
+                    if (Option.isSome(digestOpt) && isAntigravityInstanceConfig(prevInstance)) {
+                      yield* clearAntigravityInstanceAuth(configOpt.value.stateDir, removedId).pipe(
+                        Effect.provideService(Digest.Digest, digestOpt.value),
+                        Effect.provideService(FileSystem.FileSystem, fsOpt.value),
+                        Effect.provideService(Path.Path, pathOpt.value),
+                        Effect.ignore,
+                      );
+                    }
+                  }
+                }
                 yield* mutator.reconcile(deriveProviderInstanceConfigMap(current));
                 // Reconcile leaves instances parked on an unreadable secret alone,
                 // and a corrected secret provider is what can make them readable.

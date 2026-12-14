@@ -400,6 +400,44 @@ describe("EnvironmentProviderSettings routing", () => {
 });
 
 describe("EnvironmentProviderSettings instance removal", () => {
+  it("offers delete for a configured optional default-slot provider, while keeping codex un-deletable", async () => {
+    await setup();
+    const antigravityId = ProviderInstanceId.make("antigravity");
+    const codexDefaultId = ProviderInstanceId.make("codex");
+    state.confirm.mockResolvedValue(true);
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [antigravityId]: {
+          driver: ProviderDriverKind.make("antigravity"),
+          enabled: true,
+        },
+        [codexDefaultId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+        },
+      },
+    };
+    await using _screen = await render(panel({ targetInstanceId: antigravityId }));
+
+    const removeAntigravity = page.getByRole("button", {
+      name: `Delete instance ${antigravityId}`,
+    });
+    await expect.element(removeAntigravity).toBeVisible();
+    await userEvent.click(removeAntigravity);
+    await vi.waitFor(() =>
+      expect(state.mutateProviderInstance).toHaveBeenCalledWith({
+        operation: "remove",
+        instanceId: antigravityId,
+      }),
+    );
+
+    await userEvent.click(page.getByRole("button", { name: "Select Codex" }));
+    await expect
+      .element(page.getByRole("button", { name: `Delete instance ${codexDefaultId}` }))
+      .not.toBeInTheDocument();
+  });
+
   it("offers delete for an ACP instance whose id is a built-in driver's default id", async () => {
     await setup();
     const instanceId = ProviderInstanceId.make("antigravity");

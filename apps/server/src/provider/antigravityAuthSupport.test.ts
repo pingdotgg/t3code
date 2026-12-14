@@ -1,8 +1,11 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -17,18 +20,23 @@ import {
   type AntigravityAuthConfig,
   type AntigravityProfile,
   buildAntigravityAcpSpawnInput,
+  clearAntigravityInstanceAuth,
   isAntigravitySignInRequiredError,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  readAntigravityAccountEmail,
+  resolveAntigravityInstanceDirectories,
+  withAntigravityAccountSelection,
 } from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
   "https://accounts.google.com/o/oauth2/v2/auth?response_type=code" +
   "&client_id=test-client&redirect_uri=http%3A%2F%2F127.0.0.1%3A46353%2F" +
   "&state=test-opaque-state&code_challenge=test-challenge&code_challenge_method=S256";
+const selectedAuthorizationUrl = withAntigravityAccountSelection(new URL(authorizationUrl));
 const authLine = `${ANTIGRAVITY_AUTH_STDOUT_PREFIX}${authorizationUrl}\n`;
 const encode = (text: string) => new TextEncoder().encode(text);
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
@@ -183,6 +191,28 @@ describe("Antigravity authorization URL", () => {
         }
       }),
   );
+  it.effect("adds prompt=select_account without duplicating it or dropping consent", () =>
+    Effect.gen(function* () {
+      const withoutPrompt = yield* parseAntigravityAuthorizationUrl(authorizationUrl);
+      expect(new URL(withoutPrompt.authorizationUrl).searchParams.get("prompt")).toBe(
+        "select_account",
+      );
+
+      const withConsent = yield* parseAntigravityAuthorizationUrl(
+        `${authorizationUrl}&prompt=consent`,
+      );
+      expect(new URL(withConsent.authorizationUrl).searchParams.get("prompt")).toBe(
+        "select_account consent",
+      );
+
+      const alreadySelecting = yield* parseAntigravityAuthorizationUrl(
+        `${authorizationUrl}&prompt=select_account+consent`,
+      );
+      expect(new URL(alreadySelecting.authorizationUrl).searchParams.get("prompt")).toBe(
+        "select_account consent",
+      );
+    }),
+  );
 });
 
 describe("Antigravity code sign-in", () => {
@@ -193,6 +223,7 @@ describe("Antigravity code sign-in", () => {
     Effect.gen(function* () {
       const pending = yield* parseAntigravityAuthorizationUrl(loginUrl, "code");
       expect(pending.redirectUri).toBe("https://antigravity.google/oauth-callback");
+      expect(new URL(pending.authorizationUrl).searchParams.get("prompt")).toBe("select_account");
       for (const other of [
         loginUrl.replace("antigravity.google", "antigravity.google.example.invalid"),
         loginUrl.replace("/o/oauth2/auth", "/o/oauth2/v2/auth"),
@@ -266,7 +297,7 @@ describe("Antigravity stdout compatibility", () => {
           onAuthorizationUrl: (url) => Effect.sync(() => void urls.push(url)),
         })(Stream.fromIterable(chunks)).pipe(Stream.decodeText(), Stream.mkString);
         expect(result).toBe(`${jsonBefore}${jsonAfter}`);
-        expect(urls).toEqual([authorizationUrl]);
+        expect(urls).toEqual([selectedAuthorizationUrl]);
       }),
   );
 
@@ -311,7 +342,7 @@ describe("Antigravity stderr compatibility", () => {
       yield* handleStderr(markerLine.slice(12, 70));
       yield* handleStderr(`${markerLine.slice(70)}another native log\n`);
 
-      expect(urls).toEqual([authorizationUrl]);
+      expect(urls).toEqual([selectedAuthorizationUrl]);
     }),
   );
 });
@@ -579,3 +610,85 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 });
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "Antigravity account email and auth cleanup",
+  (it) => {
+    it.effect("reads email from id_token_email or JWT id_token and ignores malformed files", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const acpDir = path.join(profileDirectory, "antigravity-acp");
+        yield* fs.makeDirectory(acpDir, { recursive: true });
+        const tokenPath = path.join(acpDir, "antigravity-oauth-token");
+
+        expect(yield* readAntigravityAccountEmail(profileDirectory)).toBeUndefined();
+
+        yield* fs.writeFileString(tokenPath, "{not-json");
+        expect(yield* readAntigravityAccountEmail(profileDirectory)).toBeUndefined();
+
+        yield* fs.writeFileString(
+          tokenPath,
+          JSON.stringify({ id_token_email: "alice@example.com" }),
+        );
+        expect(yield* readAntigravityAccountEmail(profileDirectory)).toBe("alice@example.com");
+
+        const jwtPayload = Buffer.from(
+          JSON.stringify({ email: "bob@example.com" }),
+          "utf8",
+        ).toString("base64url");
+        yield* fs.writeFileString(
+          tokenPath,
+          JSON.stringify({ token: { id_token: `hdr.${jwtPayload}.sig` } }),
+        );
+        expect(yield* readAntigravityAccountEmail(profileDirectory)).toBe("bob@example.com");
+      }),
+    );
+
+    it.effect(
+      "clears Antigravity tokens and runtime modes while keeping conversation history",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const targetId = ProviderInstanceId.make("antigravity_work");
+          const directories = yield* resolveAntigravityInstanceDirectories(stateDir, targetId);
+          const oauthToken = path.join(
+            directories.profile,
+            "antigravity-acp",
+            "antigravity-oauth-token",
+          );
+          const acpToken = path.join(directories.profile, "antigravity-acp", "acp_token.json");
+          const usageToken = path.join(
+            directories.profile,
+            "usage-home",
+            ".gemini",
+            "antigravity-cli",
+            "antigravity-oauth-token",
+          );
+          const runtimeModes = path.join(directories.profile, "t3-runtime-modes.json");
+          const conversationFile = path.join(
+            directories.profile,
+            "antigravity-acp",
+            "conversations",
+            "conv-1.db",
+          );
+
+          for (const file of [oauthToken, acpToken, usageToken, runtimeModes, conversationFile]) {
+            yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+            yield* fs.writeFileString(file, "data");
+          }
+
+          yield* clearAntigravityInstanceAuth(stateDir, targetId);
+
+          expect(yield* fs.exists(oauthToken)).toBe(false);
+          expect(yield* fs.exists(acpToken)).toBe(false);
+          expect(yield* fs.exists(usageToken)).toBe(false);
+          expect(yield* fs.exists(runtimeModes)).toBe(false);
+          expect(yield* fs.exists(conversationFile)).toBe(true);
+        }),
+    );
+  },
+);

@@ -195,6 +195,97 @@ export const resolveAntigravityInstanceDirectories = Effect.fn(
   } satisfies AntigravityInstanceDirectories;
 });
 
+function readEmailCandidate(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.includes("@") ? trimmed : undefined;
+}
+
+function readEmailFromJwt(jwt: unknown): string | undefined {
+  if (typeof jwt !== "string") return undefined;
+  const payload = jwt.split(".")[1];
+  if (!payload) return undefined;
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as unknown;
+    if (decoded !== null && typeof decoded === "object" && !Array.isArray(decoded)) {
+      return readEmailCandidate((decoded as Record<string, unknown>).email);
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function extractEmailFromTokenRecord(record: unknown): string | undefined {
+  if (record === null || typeof record !== "object" || Array.isArray(record)) return undefined;
+  const obj = record as Record<string, unknown>;
+  return (
+    readEmailCandidate(obj.id_token_email) ??
+    readEmailCandidate(obj.email) ??
+    readEmailCandidate(obj.user_email) ??
+    readEmailCandidate(obj.account) ??
+    readEmailFromJwt(obj.id_token)
+  );
+}
+
+function extractEmailFromTokenJson(raw: string): string | undefined {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return (
+      extractEmailFromTokenRecord(parsed) ??
+      (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+        ? extractEmailFromTokenRecord((parsed as Record<string, unknown>).token)
+        : undefined)
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+export const readAntigravityAccountEmail = Effect.fn("readAntigravityAccountEmail")(function* (
+  profileDirectory: string,
+): Effect.fn.Return<string | undefined, never, FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const filename of ["antigravity-oauth-token", "acp_token.json"]) {
+    const tokenPath = path.join(profileDirectory, "antigravity-acp", filename);
+    const raw = yield* fs
+      .readFileString(tokenPath)
+      .pipe(Effect.orElseSucceed((): string | undefined => undefined));
+    if (raw === undefined) continue;
+    const email = extractEmailFromTokenJson(raw);
+    if (email !== undefined) return email;
+  }
+  return undefined;
+});
+
+/** Clear stored credentials on instance removal while keeping conversation history for usage scans. */
+export const clearAntigravityInstanceAuth = Effect.fn("clearAntigravityInstanceAuth")(function* (
+  stateDir: string,
+  instanceId: ProviderInstanceId,
+): Effect.fn.Return<void, never, Digest.Digest | FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directories = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId).pipe(
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (directories === undefined) return;
+  for (const target of [
+    path.join(directories.profile, "antigravity-acp", "antigravity-oauth-token"),
+    path.join(directories.profile, "antigravity-acp", "acp_token.json"),
+    path.join(
+      directories.profile,
+      "usage-home",
+      ".gemini",
+      "antigravity-cli",
+      "antigravity-oauth-token",
+    ),
+    path.join(directories.profile, "t3-runtime-modes.json"),
+  ]) {
+    yield* fs.remove(target, { force: true }).pipe(Effect.ignore);
+  }
+});
+
 function quoteBrowserArgument(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
@@ -607,6 +698,18 @@ export function buildAntigravityAcpSpawnInput(input: {
 /** Where `agy acp --login` sends Google; the page shows a code the user pastes back. */
 const ANTIGRAVITY_CODE_REDIRECT_URI = "https://antigravity.google/oauth-callback";
 
+export function withAntigravityAccountSelection(url: URL): string {
+  const next = new URL(url);
+  const prompts = (next.searchParams.get("prompt") ?? "")
+    .split(/\s+/u)
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+  if (!prompts.includes("select_account")) {
+    next.searchParams.set("prompt", ["select_account", ...prompts].join(" "));
+  }
+  return next.toString();
+}
+
 export const parseAntigravityAuthorizationUrl = Effect.fn("parseAntigravityAuthorizationUrl")(
   function* (
     authorizationUrl: string,
@@ -641,10 +744,13 @@ export const parseAntigravityAuthorizationUrl = Effect.fn("parseAntigravityAutho
     ) {
       return yield* invalidUrl();
     }
-    if (kind === "code") return { authorizationUrl, redirectUri, state };
+    const selectedAuthorizationUrl = withAntigravityAccountSelection(url);
+    if (kind === "code") {
+      return { authorizationUrl: selectedAuthorizationUrl, redirectUri, state };
+    }
     const redirect = yield* decodeUrl(redirectUri).pipe(Effect.mapError(invalidUrl));
     if (Number(redirect.port) < 1_024) return yield* invalidUrl();
-    return { authorizationUrl, redirectUri, state };
+    return { authorizationUrl: selectedAuthorizationUrl, redirectUri, state };
   },
 );
 

@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AcpRegistryOperationError,
   DEFAULT_SERVER_SETTINGS,
+  ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -1043,6 +1044,108 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         expect(invalidations).toBe(1);
         yield* instance.snapshot.refresh;
         expect(Option.isSome(yield* Fiber.join(upgraded))).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "isolates GEMINI_HOME, --gemini-dir, and file token storage per local agy ACP instance",
+    () =>
+      Effect.gen(function* () {
+        type SeenInspect = {
+          readonly commandArgs: ReadonlyArray<string>;
+          readonly geminiHome: string | undefined;
+          readonly forceAcp: string | undefined;
+          readonly forceCli: string | undefined;
+          readonly sshConnection: string | undefined;
+        };
+
+        const createLocalAgy = (
+          id: string,
+          options?: {
+            readonly commandArgs?: ReadonlyArray<string>;
+            readonly geminiHome?: string;
+          },
+        ) => {
+          const seen: SeenInspect[] = [];
+          const capturingCatalog: AcpRegistrySupport.AcpRegistryCatalog["Service"] = {
+            ...catalogWithInspection({ status: "unconfigured" }),
+            inspect: (settings, environment) =>
+              Effect.sync(() => {
+                seen.push({
+                  commandArgs: settings.commandArgs,
+                  geminiHome: environment?.GEMINI_HOME,
+                  forceAcp: environment?.AGY_ACP_FORCE_FILE_STORAGE,
+                  forceCli: environment?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE,
+                  sshConnection: environment?.SSH_CONNECTION,
+                });
+                return { status: "unconfigured" } as const;
+              }),
+          };
+          return AcpRegistryDriver.create({
+            instanceId: ProviderInstanceId.make(id),
+            displayName: id,
+            enabled: true,
+            environment: options?.geminiHome
+              ? [
+                  {
+                    name: ProviderInstanceEnvironmentVariableName.make("GEMINI_HOME"),
+                    value: options.geminiHome,
+                    sensitive: false,
+                  },
+                ]
+              : [],
+            config: decodeSettings({
+              source: "local",
+              commandPath: "/usr/local/bin/agy",
+              commandArgs: options?.commandArgs ?? ["acp"],
+            }),
+          }).pipe(
+            Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, capturingCatalog),
+            Effect.map((instance) => ({ instance, seen })),
+          );
+        };
+
+        const first = yield* createLocalAgy("acp_agy_one");
+        const second = yield* createLocalAgy("acp_agy_two");
+        const custom = yield* createLocalAgy("acp_agy_custom", {
+          commandArgs: ["acp", "--gemini-dir", "/custom/gemini"],
+        });
+
+        yield* first.instance.snapshot.refresh;
+        yield* second.instance.snapshot.refresh;
+        yield* custom.instance.snapshot.refresh;
+
+        expect(first.seen.length).toBeGreaterThanOrEqual(1);
+        expect(second.seen.length).toBeGreaterThanOrEqual(1);
+        expect(custom.seen.length).toBeGreaterThanOrEqual(1);
+
+        const one = first.seen[0]!;
+        const two = second.seen[0]!;
+        const overridden = custom.seen[0]!;
+
+        expect(one.geminiHome).toBeTruthy();
+        expect(two.geminiHome).toBeTruthy();
+        expect(one.geminiHome).not.toBe(two.geminiHome);
+        expect(one.commandArgs).toEqual([
+          "acp",
+          "--gemini-dir",
+          one.geminiHome,
+          "--app-data-dir",
+          "antigravity-acp",
+        ]);
+        expect(two.commandArgs).toEqual([
+          "acp",
+          "--gemini-dir",
+          two.geminiHome,
+          "--app-data-dir",
+          "antigravity-acp",
+        ]);
+        expect(one.forceAcp).toBe("1");
+        expect(one.forceCli).toBe("1");
+        expect(one.sshConnection).toBeUndefined();
+        expect(overridden.commandArgs).toEqual(["acp", "--gemini-dir", "/custom/gemini"]);
+        expect(overridden.geminiHome).toBeUndefined();
+        expect(overridden.forceCli).toBe("1");
       }),
   );
 });
