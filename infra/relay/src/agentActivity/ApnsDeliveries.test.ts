@@ -860,6 +860,74 @@ describe("ApnsDeliveries", () => {
     );
   });
 
+  it.effect("skips a queued Done card once another thread is running", () => {
+    const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+    let executeCount = 0;
+    const finishedA: RelayAgentActivityState = {
+      ...state,
+      threadId: "thread-a" as RelayAgentActivityState["threadId"],
+      phase: "completed",
+      headline: "Done",
+      updatedAt: "1970-01-01T00:00:01.000Z",
+    };
+    const runningB: RelayAgentActivityState = {
+      ...state,
+      threadId: "thread-b" as RelayAgentActivityState["threadId"],
+      phase: "running",
+      updatedAt: "1970-01-01T00:00:02.000Z",
+    };
+    const doneAggregate: RelayAgentActivityAggregateState = {
+      title: "T3 Code",
+      subtitle: "Agent work completed",
+      activeCount: 0,
+      updatedAt: finishedA.updatedAt,
+      activities: [
+        {
+          ...aggregate.activities[0]!,
+          threadId: finishedA.threadId,
+          phase: "completed",
+          status: "Done",
+          updatedAt: finishedA.updatedAt,
+        },
+      ],
+    };
+    const payload = makeApnsDeliveryJobPayload({
+      kind: "live_activity_update",
+      userId: target.user_id,
+      deviceId: target.device_id,
+      token: "activity-token",
+      aggregate: doneAggregate,
+      createdAt: "1970-01-01T00:00:01.000Z",
+      expiresAt: "1970-01-01T00:10:00.000Z",
+      jobId: "job-update-superseded-done",
+    });
+    const signed = signApnsDeliveryJob({
+      secret: config.apnsDeliveryJobSigningSecret,
+      payload,
+    });
+    const execute = (request: HttpClientRequest.HttpClientRequest) =>
+      Effect.sync(() => {
+        executeCount += 1;
+        return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+      });
+
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      yield* deliveries.processSignedJob(yield* signed);
+
+      expect(executeCount).toBe(0);
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          attempts,
+          config: signingConfig,
+          activityStates: [finishedA, runningB],
+          execute,
+        }),
+      ),
+    );
+  });
+
   it.effect("invalidates dead Live Activity tokens after APNs unregisters them", () => {
     const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
     const invalidatedTokens: Array<
