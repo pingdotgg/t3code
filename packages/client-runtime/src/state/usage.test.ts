@@ -208,7 +208,10 @@ describe("Wrapped", () => {
     const after = wrappedSlides([...base, machine(5, 4, [20], 20)], "UTC", "en", mFallback);
     const current = wrappedPosition(before, "Models");
     expect(current.previous).toBe("Personality");
-    const connected = wrappedPosition(after, current.page?.id);
+    const loading = wrappedPosition([], current.page?.id);
+    expect(loading.previous).toBe("Models");
+    expect(loading.next).toBe("Models");
+    const connected = wrappedPosition(after, loading.next);
     expect(connected.index).toBe(current.index + 1);
     expect(connected.previous).toBe("Mobile");
     expect(connected.next).toBe("Recap");

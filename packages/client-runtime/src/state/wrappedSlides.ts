@@ -176,6 +176,9 @@ export function wrappedSlides(
         : at < Date.parse("2026-10-15T21:32:24Z")
           ? "Alpha"
           : "Beta";
+  const eraLabel = era
+    ? m({ "Pre-alpha": msg("Pre-alpha."), Alpha: msg("Alpha."), Beta: msg("Beta.") }[era])
+    : "";
   const result: Page[] = [];
   const firstDay =
     at === null
@@ -264,7 +267,7 @@ export function wrappedSlides(
         circ(882, 305, 104, gold) +
         t(882, 345, 145, era === "Beta" ? "β" : "α", ink, 900, 0, "middle") +
         t(51, 272, fit(146, classOf, 595), classOf) +
-        t(48, 424, era === "Pre-alpha" ? 116 : 177, era + ".", primary) +
+        t(48, 424, fit(era === "Pre-alpha" ? 116 : 177, eraLabel, 595), eraLabel, primary) +
         line(60, 510, datesText) +
         line(60, 552, betaText),
     );
@@ -458,7 +461,7 @@ export function wrappedSlides(
       case "Your T3 era":
         p.portrait =
           t(20, 160, fit(88, classOf, 352), classOf) +
-          t(18, 251, era === "Pre-alpha" ? 70 : 105, era + ".", primary) +
+          t(18, 251, fit(era === "Pre-alpha" ? 70 : 105, eraLabel, 352), eraLabel, primary) +
           draw(8, (i) => circ(195, 444, 152 - i * 11, i % 2 ? primary : ink)) +
           circ(195, 444, 76, gold) +
           mid(476, 110, era === "Beta" ? "β" : "α", ink) +
@@ -654,8 +657,8 @@ export function wrappedPosition(
   return {
     index,
     page: pages[index],
-    previous: pages[Math.max(0, index - 1)]?.id,
-    next: pages[index + 1]?.id ?? pages[0]?.id,
+    previous: pages[Math.max(0, index - 1)]?.id ?? current,
+    next: pages[index + 1]?.id ?? pages[0]?.id ?? current,
   };
 }
 export function wrappedStatus(
