@@ -47,6 +47,10 @@
       "types": "./src/workspaceBasenameLookup.ts",
       "default": "./src/workspaceBasenameLookup.ts"
     },
+    "./weekday-label": {
+      "types": "./src/weekdayLabel.ts",
+      "default": "./src/weekdayLabel.ts"
+    },
     "./thread-row-layout": {
       "types": "./src/threadRowLayout.ts",
       "default": "./src/threadRowLayout.ts"
