@@ -3354,8 +3354,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return updated;
           });
 
-        const clearRunningCommandItem = (nativeTurnId: string, nativeItemId: string) =>
+        const clearRunningCommandItem = (
+          nativeTurnId: string,
+          nativeItemId: string,
+          completion?: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
+        ) =>
           Ref.modify(runningCommandItemsByTurn, (current) => {
+            // Queue both events and unpin in one step. The final event may be the run's
+            // last chance to check pending work, and unpinning can let an update close Codex.
+            if (completion) Queue.offerAllUnsafe(events, completion);
             const items = current.get(nativeTurnId);
             if (items === undefined || !items.has(nativeItemId)) {
               return [items === undefined || items.size === 0, current] as const;
@@ -6659,19 +6666,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               );
               const artifacts = yield* buildCommandExecutionArtifacts(context, payload.item);
-              yield* emitProviderEvent({
-                type: "node.updated",
-                driver: CODEX_PROVIDER,
-                node: artifacts.node,
-              });
-              yield* emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CODEX_PROVIDER,
-                turnItem: artifacts.turnItem,
-                ...(settledUnknown ? { sessionScoped: true } : {}),
-              });
-              // Keep the process pinned until both completion events are queued.
-              const turnDrained = yield* clearRunningCommandItem(payload.turnId, payload.item.id);
+              const turnDrained = yield* clearRunningCommandItem(payload.turnId, payload.item.id, [
+                { type: "node.updated", driver: CODEX_PROVIDER, node: artifacts.node },
+                {
+                  type: "turn_item.updated",
+                  driver: CODEX_PROVIDER,
+                  turnItem: artifacts.turnItem,
+                  ...(settledUnknown ? { sessionScoped: true } : {}),
+                },
+              ]);
               if (settled) {
                 if (
                   context.subagent === null &&
