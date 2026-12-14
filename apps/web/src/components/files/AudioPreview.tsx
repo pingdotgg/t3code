@@ -43,7 +43,10 @@ type AudioPreviewProps = {
 
 export function AudioPreview(props: AudioPreviewProps) {
   return props.compact ? (
-    <AudioChip key={`${props.revision ?? props.src}:${!!props.failed}`} {...props} />
+    <AudioChip
+      key={`${props.src.startsWith("blob:") ? props.src : (props.revision ?? props.src)}:${!!props.failed}`}
+      {...props}
+    />
   ) : (
     <StandardAudioPreview {...props} />
   );
@@ -243,7 +246,9 @@ function AudioChip(props: AudioPreviewProps) {
             disabled={!ready}
             className="absolute inset-0 m-0 w-full cursor-pointer opacity-0"
             onChange={(event) => {
-              if (audio.current) audio.current.currentTime = event.target.valueAsNumber;
+              if (!audio.current) return;
+              audio.current.currentTime = event.target.valueAsNumber;
+              setElapsed(audio.current.currentTime);
             }}
           />
         </span>

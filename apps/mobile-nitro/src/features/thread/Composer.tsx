@@ -66,7 +66,11 @@ import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
-import { isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
+import {
+  buildModelOptions,
+  findModelOption,
+  isModelSelectionUnavailable,
+} from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { armLiveActivityForLocalWork } from "../notifications/pushRegistration.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -759,8 +763,16 @@ export function Composer(props: {
 
   const keptAttachments = queuedEdit?.existingAttachments ?? [];
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  const audioModel =
+    queuedEdit && !queuedEdit.followsThreadSelection
+      ? findModelOption(
+          picks.config,
+          buildModelOptions(picks.config, queuedEdit.modelSelection, picks.projectId),
+          queuedEdit.modelSelection,
+        )
+      : picks.current;
   const acceptsAudio =
-    dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
+    dictationEnabled && maxAudioBytes !== undefined && audioModel?.supportsAudioInput === true;
   const editable = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
     disabled: !editable,

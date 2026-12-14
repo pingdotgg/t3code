@@ -52,11 +52,17 @@ export function withoutVoiceReferences(
       ? [record.contextId]
       : [],
   );
-  return ids?.length
-    ? replaceComposerContextReferences(text, (ref) =>
-        ids.includes(ref.contextId) ? "" : ref.source,
-      )
-    : text;
+  if (!ids?.length) return text;
+  let result = "";
+  let cursor = 0;
+  for (const ref of collectComposerContextReferences(text)) {
+    if (!ids.includes(ref.contextId)) continue;
+    result += text.slice(cursor, ref.start);
+    cursor = ref.end;
+    if (text[cursor] === " " && (!result || result.endsWith(" "))) cursor++;
+    if (cursor === text.length && result.endsWith(" ")) result = result.slice(0, -1);
+  }
+  return result + text.slice(cursor);
 }
 
 export function fileQuotePreview(record: ReviewCommentContextRecord) {

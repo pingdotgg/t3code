@@ -1,3 +1,4 @@
+import { RegistryContext, useAtomMount } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -6,7 +7,9 @@ import { useGT, useMessages } from "gt-react-native";
 import { useContext, useEffect, useRef, useState } from "react";
 import { AppState, Pressable, View } from "react-native";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
-import { useLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
+import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
+import { localAttachmentPreviewAtom } from "../../lib/localAttachmentPreview";
 import { filePreviewKey } from "../../lib/filePreviewGallery";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -365,9 +368,15 @@ function VisibleFilePreview(
     "environmentId" in source ? source.environmentId : null,
     resource,
   );
-  const local = useLocalAttachmentPreview("attachment" in source ? source.attachment : null);
+  const registry = useContext(RegistryContext);
+  const local = localAttachmentPreviewAtom("attachment" in source ? source.attachment : null);
+  useAtomMount(local);
   const resolveUri = () => {
-    if ("attachment" in source) return Promise.resolve(local.uri ? { url: local.uri } : null);
+    if ("attachment" in source) {
+      return Effect.runPromise(
+        AtomRegistry.getResult(registry, local, { suspendOnWaiting: true }),
+      ).then(({ uri }) => ({ url: uri }));
+    }
     return "uri" in source ? Promise.resolve({ url: source.uri }) : refresh();
   };
   const revisioned =

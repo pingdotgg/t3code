@@ -4765,6 +4765,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               {!isComposerCollapsedMobile && queuedTiles && queuedTiles.length > 0 && (
                 <ComposerQueuedAttachmentRow
                   attachments={queuedTiles}
+                  environmentId={environmentId}
+                  onOpen={onFileOpen}
                   onRemove={onRemoveEditingQueuedAttachment}
                 />
               )}
