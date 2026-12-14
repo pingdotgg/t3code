@@ -9,12 +9,20 @@ import {
   threadHasVisiblePullRequest,
 } from "./threadGroups.ts";
 import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
+import { isListedThreadLineage, isProviderNativeSubagentThread } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
+import * as Schema from "effect/Schema";
 import { mFallback, msg, type M } from "gt-i18n";
 
-import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
+import {
+  threadRuntimeCanArchive,
+  resolveThreadProviderStack,
+  type EnvironmentThreadShell,
+} from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
+import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
+import { threadHandoffClosesComposer } from "./peerLinks.ts";
 import {
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
@@ -136,6 +144,45 @@ export function resolveThreadListV2ProviderDrivers(
 export type ThreadListV2Status = ThreadListStatus;
 export type ThreadListV2SwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
 
+export function threadTitleDeadline(thread: EnvironmentThreadShell | null) {
+  if (!thread) return null;
+  const grace = resolveThreadListV2SnoozeGateExpiryMs(thread, {
+    now: thread.latestUserMessageAt ?? "",
+  });
+  return grace === null ? null : grace + 1;
+}
+
+export function threadTitleActions(thread: EnvironmentThreadShell, now: string) {
+  if (
+    thread.archivedAt !== null ||
+    !isListedThreadLineage(thread.lineage) ||
+    isProviderNativeSubagentThread(thread.source) ||
+    threadHandoffClosesComposer(thread.handoff)
+  )
+    return null;
+
+  const snoozed = effectiveSnoozed(thread, { now });
+  if (snoozed && threadLimitRecoveryOwnsSnooze(thread)) return null;
+  return {
+    primary: snoozed
+      ? "unsnoozeThread"
+      : thread.settledOverride === "settled"
+        ? "unsettleThread"
+        : "settleThread",
+    snooze: !snoozed && canSnooze(thread, { now }),
+  } as const;
+}
+
+export function threadTitleSnoozes(now: Date, presets: readonly SnoozePresetSetting[], resolve: M) {
+  const shown = resolveSnoozePresets(now, { presets }, resolve);
+  return shown.map(({ id, label, whenLabel }) => ({
+    id,
+    title: label,
+    subtitle: whenLabel,
+    pick: () => pickSnoozePreset({ id, shown, now: new Date(), presets, resolve })?.snoozedUntil,
+  }));
+}
+
 /**
  * Presets for a row's snooze menu, read at the list's minute instead of the
  * clock: the compiler keys a row's memo on its inputs, so a clock read inside
@@ -201,6 +248,75 @@ export function resolveThreadListV2SwipeActions(input: {
     primary,
     secondary: input.snoozeSupported && input.snoozable ? "snooze" : null,
   };
+}
+
+export const THREAD_SWIPE_ACTIONS = [
+  "settle",
+  "pin",
+  "copy-thread",
+  "mark-unread",
+  "snooze",
+] as const;
+
+export const ThreadSwipePreferences = Schema.Struct({
+  full: Schema.Literals(THREAD_SWIPE_ACTIONS),
+  secondary: Schema.Literals(THREAD_SWIPE_ACTIONS),
+}).check(Schema.makeFilter(({ full, secondary }) => full !== secondary));
+export type ThreadSwipePreferences = typeof ThreadSwipePreferences.Type;
+
+export const DEFAULT_THREAD_SWIPES: ThreadSwipePreferences = {
+  full: "settle",
+  secondary: "snooze",
+};
+
+export function hasDefaultThreadSwipes(preferences: ThreadSwipePreferences) {
+  return (
+    preferences.full === DEFAULT_THREAD_SWIPES.full &&
+    preferences.secondary === DEFAULT_THREAD_SWIPES.secondary
+  );
+}
+
+export function changeThreadSwipe(
+  current: ThreadSwipePreferences,
+  slot: keyof ThreadSwipePreferences,
+  id: string,
+): ThreadSwipePreferences {
+  const action = THREAD_SWIPE_ACTIONS.find((choice) => choice === id);
+  if (!action || current[slot] === action) return current;
+  if (slot === "secondary") {
+    return action === current.full ? current : { ...current, secondary: action };
+  }
+  return {
+    full: action,
+    secondary: action === current.secondary ? current.full : current.secondary,
+  };
+}
+
+export function resolveThreadSwipeButtons(
+  defaults: ReturnType<typeof resolveThreadListV2SwipeActions>,
+  preferences: ThreadSwipePreferences = DEFAULT_THREAD_SWIPES,
+  thread: Pick<EnvironmentThreadShell, "pinnedAt" | "latestRun" | "runtime">,
+  canOperate: boolean,
+  pinningSupported: boolean,
+) {
+  if (defaults.primary === "unsnooze" || hasDefaultThreadSwipes(preferences)) return defaults;
+  function resolve(id: ThreadSwipePreferences["full"]) {
+    if (id === "settle") return defaults.primary;
+    if (id === "snooze") return defaults.secondary;
+    if (!canOperate) return null;
+    if (id === "pin") return pinningSupported ? (thread.pinnedAt == null ? "pin" : "unpin") : null;
+    if (
+      id === "mark-unread" &&
+      !(thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime))
+    )
+      return null;
+    return id;
+  }
+  // A missing primary leaves the second button tap-only.
+  return {
+    primary: resolve(preferences.full),
+    secondary: resolve(preferences.secondary),
+  } as const;
 }
 
 function submenuOrSingle<A extends ThreadListMenuAction>(
