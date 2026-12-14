@@ -16229,6 +16229,55 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isFalse(
           bytecode.some((op) => typeof op.p4 === "string" && op.p4.includes("$.delegatedFrom")),
         );
+
+        const awarenessTrace = traceSqlStatements();
+        yield* store.getAgentAwarenessSnapshot().pipe(Effect.withTracer(awarenessTrace.tracer));
+        const awarenessQuery = awarenessTrace.statements.find((statement) =>
+          statement.includes("FROM orchestration_v2_projection_threads t"),
+        );
+        assert.isDefined(awarenessQuery);
+        const awarenessPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${awarenessQuery}`,
+        ))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(awarenessPlan, "orchestration_v2_projection_threads_active_shell_idx");
+        const awarenessBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
+          `EXPLAIN ${awarenessQuery}`,
+        );
+        assert.isFalse(
+          awarenessBytecode.some(
+            (op) =>
+              typeof op.p4 === "string" &&
+              (op.p4.includes("$.lineage.relationshipToParent") ||
+                op.p4.includes("$.lineage.sideChat")),
+          ),
+        );
+
+        const unsettledTrace = traceSqlStatements();
+        yield* store
+          .getShellSnapshot({ location: "active", unsettledOnly: true })
+          .pipe(Effect.withTracer(unsettledTrace.tracer));
+        const unsettledQuery = unsettledTrace.statements.find((statement) =>
+          statement.includes("FROM orchestration_v2_projection_threads t"),
+        );
+        assert.isDefined(unsettledQuery);
+        const unsettledPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${unsettledQuery}`,
+        ))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(unsettledPlan, "orchestration_v2_projection_threads_active_shell_idx");
+        const unsettledBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
+          `EXPLAIN ${unsettledQuery}`,
+        );
+        assert.isFalse(
+          unsettledBytecode.some(
+            (op) =>
+              typeof op.p4 === "string" &&
+              (op.p4.includes("$.settledAt") || op.p4.includes("$.settledOverride")),
+          ),
+        );
       }),
   );
 });
