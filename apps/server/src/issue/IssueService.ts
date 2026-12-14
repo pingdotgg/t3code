@@ -971,13 +971,46 @@ const make = Effect.gen(function* () {
       };
       if (standalone === null) {
         const found = serve(onTracker);
-        if (found === null) {
-          return yield* new IssueOperationError({
-            operation: "resolveUrl",
-            detail: `No project in T3 Code is on ${link.host}. Add any ${link.host} project to read its issues.`,
-          });
+        if (found !== null) return found.resolved;
+        // A binding's host is the one its remote names, which a server may use for git alone and
+        // which stays the login its reads are made with. Only the server's own URL for the issue
+        // says its pages are on the link's host, so each such host is asked once, the link's
+        // repository first.
+        const everywhere = yield* listProjects({});
+        const elsewhere = [
+          ...new Set(
+            everywhere.supported
+              .filter((project) => project.tracker === tracker)
+              .map((project) => project.host),
+          ),
+        ]
+          .flatMap(
+            (host) =>
+              serve(
+                everywhere.supported.filter(
+                  (project) => project.tracker === tracker && project.host === host,
+                ),
+              ) ?? [],
+          )
+          .sort((left, right) => Number(right.served.writable) - Number(left.served.writable));
+        for (const candidate of elsewhere) {
+          const read = yield* candidate.lender.api
+            .getIssue({
+              cwd: candidate.lender.project.workspaceRoot,
+              host: candidate.lender.host,
+              scope: link.scope,
+              key: link.key,
+            })
+            .pipe(Effect.result);
+          if (read._tag === "Failure") continue;
+          if (parseUrl(read.success.url)?.host.toLowerCase() === authority) {
+            return { ...candidate.resolved, issue: toDetail(candidate.served, read.success) };
+          }
         }
-        return found.resolved;
+        return yield* new IssueOperationError({
+          operation: "resolveUrl",
+          detail: `No project in T3 Code is on ${link.host}. Add any ${link.host} project to read its issues.`,
+        });
       }
       // Team keys repeat across workspaces, and each account reaches one: try the accounts in
       // preference order, and keep the one whose canonical issue URL names the link's workspace.

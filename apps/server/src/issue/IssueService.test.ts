@@ -380,6 +380,7 @@ describe("IssueService", () => {
     "resolves a self-hosted GitLab issue URL whose web host differs from the SSH host",
     () =>
       Effect.gen(function* () {
+        const logins: string[] = [];
         const service = yield* makeService({
           projects: [
             {
@@ -398,7 +399,19 @@ describe("IssueService", () => {
               },
             },
           ],
-          trackers: [fakeTracker({ kind: IssueTrackerKind.make("gitlab") })],
+          trackers: [
+            fakeTracker({
+              kind: IssueTrackerKind.make("gitlab"),
+              // The login is the remote's host; the server names its pages on its web host.
+              getIssue: (input) => {
+                logins.push(input.host);
+                return Effect.succeed({
+                  ...issue(input.key),
+                  url: `https://gitlab.example.com/${input.scope}/-/work_items/${input.key}`,
+                });
+              },
+            }),
+          ],
         });
         for (const url of [
           "https://gitlab.example.com/group/subgroup/project/-/work_items/320",
@@ -406,11 +419,26 @@ describe("IssueService", () => {
         ]) {
           expect(yield* service.resolveUrl(url, "gitlab" as ProjectId)).toMatchObject({
             projectId: "gitlab",
+            host: "ssh.gitlab.example.com",
             scope: "group/subgroup/project",
             key: "320",
             writable: true,
           });
         }
+        // Another repository on that server is read through the project, read-only.
+        expect(
+          yield* service.resolveUrl("https://gitlab.example.com/group/other/-/issues/4"),
+        ).toMatchObject({ projectId: "gitlab", scope: "group/other", key: "4", writable: false });
+        expect(logins).toEqual(Array.from({ length: 3 }, () => "ssh.gitlab.example.com"));
+
+        // A namesake repository on a server the project's own does not name is not its issue.
+        const mirror = yield* service
+          .resolveUrl("https://gitlab.mirror.test/group/subgroup/project/-/issues/320")
+          .pipe(Effect.result);
+        expect(mirror).toMatchObject({
+          _tag: "Failure",
+          failure: { detail: expect.stringContaining("No project in T3 Code is on") },
+        });
       }).pipe(Effect.scoped),
   );
 
