@@ -83,6 +83,7 @@ export const RenameEnvironmentDialog = <Msg>(
                     onUpdate: options.onChange,
                   })
                     .attr("id", "environment-label")
+                    .attr("dir", "auto")
                     .attr("placeholder", m(msg("Machine name")))
                     .attr("maxlength", String(ENVIRONMENT_NAME_MAX_LENGTH))
                     .attr("autofocus", ""),
