@@ -260,13 +260,16 @@ export const make = Effect.gen(function* () {
   const browse: WorkspaceEntries["Service"]["browse"] = Effect.fn("WorkspaceEntries.browse")(
     function* (input) {
       const includeFiles = input.includeFiles === true;
+      // On POSIX a backslash is part of a name.
+      const separator = path.sep === "/" ? "/" : "[\\\\/]";
       // Resolving `~/.` drops the dot, but a completion that ends there is starting a hidden name.
       const dotPrefix = includeFiles
-        ? (/(?<=[\\/])\.{1,2}$/.exec(input.partialPath)?.[0] ?? "")
+        ? (new RegExp(`(?<=${separator})\\.{1,2}$`).exec(input.partialPath)?.[0] ?? "")
         : "";
       const partialPath = input.partialPath.slice(0, input.partialPath.length - dotPrefix.length);
       const resolvedInputPath = yield* resolveBrowseTarget({ ...input, partialPath }, path);
-      const endsWithSeparator = /[\\/]$/.test(partialPath) || partialPath === "~";
+      const endsWithSeparator =
+        new RegExp(`${separator}$`).test(partialPath) || partialPath === "~";
       const parentPath = endsWithSeparator ? resolvedInputPath : path.dirname(resolvedInputPath);
       const prefix = endsWithSeparator ? dotPrefix : path.basename(resolvedInputPath);
 

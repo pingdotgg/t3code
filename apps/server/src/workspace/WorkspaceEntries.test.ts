@@ -706,6 +706,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(yield* names(cwdWithSeparator)).toEqual(["config"]);
         // `<cwd>/.` resolves to the folder itself, but as a completion it starts a hidden name.
         expect(yield* names(`${cwdWithSeparator}.`)).toEqual([".config"]);
+        if (path.sep === "/") {
+          yield* writeTextFile(cwd, "a\\.txt", "");
+          expect(yield* names(`${cwdWithSeparator}a\\`)).toEqual(["a\\.txt"]);
+          expect(yield* names(`${cwdWithSeparator}a\\.`)).toEqual(["a\\.txt"]);
+        }
       }),
     );
 
