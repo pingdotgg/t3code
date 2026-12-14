@@ -1,6 +1,7 @@
 import { UNFINISHED_DRIVE_PATH } from "@t3tools/shared/markdownLinks";
 import { parseUrl } from "@t3tools/shared/url";
 
+import { isElementOfAnyWindow } from "./lib/ownerWindow";
 import { markdownMathRanges, markdownTree } from "./markdown/wordsHast";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
@@ -1109,15 +1110,17 @@ function sanitizedHtmlFrom(container: Element): string {
 const TABLE_CONTAINERS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR"]);
 
 function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
-  return node instanceof Element && (node.tagName === "OL" || node.tagName === "UL");
+  return isElementOfAnyWindow(node) && (node.tagName === "OL" || node.tagName === "UL");
 }
 
 function enclosingWrappers(node: Node): Element[] {
-  const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
+  const ref = (isElementOfAnyWindow(node) ? node : node.parentElement)?.closest(
+    "[data-footnote-ref]",
+  );
   if (ref) return [ref];
   if (isList(node))
     return node.parentElement?.hasAttribute("data-footnotes") ? [node, node.parentElement] : [node];
-  if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
+  if (!isElementOfAnyWindow(node) || !TABLE_CONTAINERS.has(node.tagName)) return [];
   const wrappers: Element[] = [];
   for (let current: Element | null = node; current; current = current.parentElement) {
     if (!TABLE_CONTAINERS.has(current.tagName)) return [];
@@ -1139,15 +1142,16 @@ function emptyListBoundary(
   side: "start" | "end",
 ): Element | null {
   const next = (node: Node) => (side === "start" ? node.nextSibling : node.previousSibling);
-  if (node instanceof Text && offset !== (side === "start" ? node.length : 0)) return null;
+  if (node.nodeType === Node.TEXT_NODE && offset !== (side === "start" ? (node as Text).length : 0))
+    return null;
 
   let boundary: Element | null = null;
   let remaining = node.childNodes[side === "start" ? offset : offset - 1] ?? null;
   while (node !== ancestor && node.parentNode) {
     for (let sibling = remaining; sibling; sibling = next(sibling)) {
-      if (sibling instanceof Text && !sibling.data.trim()) continue;
+      if (sibling.nodeType === Node.TEXT_NODE && !sibling.textContent?.trim()) continue;
       if (
-        sibling instanceof Element &&
+        isElementOfAnyWindow(sibling) &&
         isSkippedElement(sibling) &&
         !sibling.hasAttribute("data-markdown-copy") &&
         !sibling.hasAttribute("data-markdown-details")
@@ -1156,12 +1160,12 @@ function emptyListBoundary(
       }
       return boundary;
     }
-    if (node instanceof Element && node.tagName === "LI" && isList(node.parentNode)) {
+    if (isElementOfAnyWindow(node) && node.tagName === "LI" && isList(node.parentNode)) {
       boundary = node;
     } else if (boundary && isList(node)) {
       boundary = node;
     } else if (
-      node instanceof Element &&
+      isElementOfAnyWindow(node) &&
       ((node.tagName === "TD" || node.tagName === "TH") && node.parentElement?.tagName === "TR"
         ? hasTableContent(node)
         : TABLE_CONTAINERS.has(node.tagName) && (boundary !== null || hasTableContent(node)))
@@ -1209,9 +1213,9 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   const rowPadding: Array<[Element, Element]> = [];
   for (const [depth, source] of chain.entries()) {
     clone = clone?.firstChild ?? null;
-    if (!(clone instanceof Element) || !(source instanceof Element)) continue;
+    if (!isElementOfAnyWindow(clone) || !isElementOfAnyWindow(source)) continue;
     const firstCopied = chain[depth + 1] ?? source.childNodes[range.startOffset];
-    if (source.tagName === "TR" && firstCopied instanceof Element) {
+    if (source.tagName === "TR" && firstCopied && isElementOfAnyWindow(firstCopied)) {
       rowPadding.push([clone, firstCopied]);
     }
     if (source.tagName === "LI" && clone.tagName === "LI") {
