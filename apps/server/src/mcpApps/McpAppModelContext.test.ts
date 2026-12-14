@@ -31,21 +31,31 @@ const insertAppItem = (itemId: string, runId: string, runStatus: string) =>
     `;
   });
 
+const set = (thread: ThreadId, itemId: string, text: string) =>
+  Effect.gen(function* () {
+    const store = yield* McpAppModelContext.McpAppModelContext;
+    yield* store.set({
+      threadId: thread,
+      itemId: TurnItemId.make(itemId),
+      server: "todos",
+      tool: "list_todos",
+      text,
+    });
+  });
+
+const texts = (thread: ThreadId) =>
+  Effect.gen(function* () {
+    const store = yield* McpAppModelContext.McpAppModelContext;
+    const entries = yield* store.forThread(thread);
+    return entries.map((entry) => entry.text);
+  });
+
 layer("McpAppModelContext", (it) => {
   it.effect("sends only apps still in the thread's history, including a fork's", () =>
     Effect.gen(function* () {
       yield* runMigrations();
-      const store = yield* McpAppModelContext.McpAppModelContext;
       yield* insertAppItem("item-kept", "run-a", "completed");
       yield* insertAppItem("item-rolled-back", "run-bb", "rolled_back");
-      const set = (thread: ThreadId, itemId: string, text: string) =>
-        store.set({
-          threadId: thread,
-          itemId: TurnItemId.make(itemId),
-          server: "todos",
-          tool: "list_todos",
-          text,
-        });
       yield* set(threadId, "item-kept", "kept");
       yield* set(threadId, "item-rolled-back", "from a rolled-back run");
       yield* set(threadId, "item-deleted", "from an item that is gone");
@@ -53,16 +63,17 @@ layer("McpAppModelContext", (it) => {
       yield* set(forkId, "item-kept", "from the fork");
       yield* set(forkId, "item-rolled-back", "inherited before the rollback");
 
-      const texts = (thread: ThreadId) =>
-        store.forThread(thread).pipe(Effect.map((entries) => entries.map((entry) => entry.text)));
       assert.deepEqual(yield* texts(threadId), ["kept"]);
       assert.deepEqual(yield* texts(forkId), ["from the fork", "inherited before the rollback"]);
 
       yield* set(threadId, "item-kept", "");
       assert.deepEqual(yield* texts(threadId), []);
+    }),
+  );
 
-      // A scheduled fresh-context run resolved via userMessageId does not clear earlier notes,
-      // while a non-scheduled /clear fresh-context run clears notes from earlier ordinals.
+  it.effect("keeps notes across a scheduled fresh run and drops them after a /clear run", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
       const sql = yield* SqlClient.SqlClient;
       const clearThreadId = ThreadId.make("thread-context-clear");
       yield* sql`
