@@ -156,8 +156,10 @@ import {
   selectRecentTimelineWindow,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
+  THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
   type DeferredWorkMode,
+  type DetachedPrompt,
   type SelectTimelinePageResult,
   type ThreadHistoryPagePolicy,
   type ThreadHistoryPrefix,
@@ -1024,6 +1026,11 @@ export interface ProjectionStoreV2Shape {
   readonly getCheckpointContext: (
     threadId: ThreadId,
   ) => Effect.Effect<ProjectionCheckpointContext, ProjectionStoreV2Error>;
+  /** Every thread's checkpoint scope folders in scope order, read at once for restore checks. */
+  readonly getCheckpointScopeCwds: () => Effect.Effect<
+    ReadonlyMap<ThreadId, ReadonlyArray<{ readonly cwd: string }>>,
+    ProjectionStoreV2Error
+  >;
   readonly getCheckpointRefresh: (
     threadId: ThreadId,
     runId: RunId,
@@ -1099,12 +1106,19 @@ export interface ProjectionStoreV2Shape {
       readonly anchorItemId?: TurnItemId | undefined;
       readonly anchorThreadId?: ThreadId | undefined;
       readonly requiredRunId?: RunId | undefined;
+      /** Look up the prompt of a turn too long for the window; see `detachedPrompt`. */
+      readonly detachPrompt?: boolean | undefined;
     },
   ) => Effect.Effect<
     {
       readonly schemaVersion: number;
       readonly snapshotSequence: number;
       readonly projection: OrchestrationV2ThreadProjection;
+      /**
+       * The newest user turn's prompt when the window holds only rows after it. Set only
+       * with `detachPrompt`, on a thread of its own rows.
+       */
+      readonly detachedPrompt?: DetachedPrompt | undefined;
     },
     ProjectionStoreV2Error
   >;
@@ -10794,6 +10808,111 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         );
 
+    // A window from inside one long turn starts after its prompt. Rows before the window are
+    // read from older pages; the prompt joins the window on its own, so the open shows it.
+    const readDetachedPrompt = Effect.fn("ProjectionStore.readDetachedPrompt")(function* (
+      threadId: ThreadId,
+      projection: OrchestrationV2ThreadProjection,
+      options: Parameters<ProjectionStoreV2Shape["getThreadSnapshotWindow"]>[1],
+    ) {
+      const visible = projection.visibleTurnItems;
+      const first = visible[0];
+      if (
+        options.detachPrompt !== true ||
+        options.anchorItemId !== undefined ||
+        options.requiredRunId !== undefined ||
+        first === undefined ||
+        inheritedRunFork(projection.thread) !== null ||
+        visible.some((row) => row.visibility !== "local" || isThreadHistoryUserTurn(row.item))
+      ) {
+        return undefined;
+      }
+      // History hides rolled-back runs and queued input that never ran (see eligibleItems).
+      const visibleRow = (row: Statement.Fragment, run: Statement.Fragment) => sql`
+        (${run}.status IS NULL OR ${run}.status <> 'rolled_back')
+        AND NOT (
+          ${row}.type = 'user_message'
+          AND COALESCE(${run}.status IN ('queued', 'cancelled'), 0)
+          AND json_extract(${row}.payload_json, '$.inputIntent') = 'queued_turn'
+          AND (${run}.status = 'queued' OR json_extract(${run}.payload_json, '$.startedAt') IS NULL)
+        )`;
+      // The prompt must start the turn the window is inside. A later turn start, such as a
+      // wake's notification or another user turn, means the window belongs to a different turn,
+      // including one that starts at the window's first row.
+      const rows = yield* sql<{
+        // Null when the prompt is over the byte cap, so an oversized payload never leaves SQL.
+        readonly payload_json: string | null;
+        readonly has_earlier: number;
+        readonly crosses_turn: number;
+        readonly payload_length: number;
+      }>`
+        SELECT CASE
+            WHEN length(CAST(item.payload_json AS BLOB)) <= ${THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES}
+            THEN item.payload_json
+          END AS payload_json,
+          length(CAST(item.payload_json AS BLOB)) AS payload_length, EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_turn_items AS earlier
+          LEFT JOIN orchestration_v2_projection_runs AS earlier_run
+            ON earlier_run.run_id = earlier.run_id
+          WHERE earlier.thread_id = ${threadId} AND earlier.ordinal < item.ordinal
+            AND ${visibleRow(sql`earlier`, sql`earlier_run`)}
+        ) AS has_earlier, (
+          EXISTS (
+            -- A notification starts a turn only as its run's first input; a stop hook's
+            -- feedback mid-run continues the same turn.
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS boundary
+              INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+            JOIN orchestration_v2_projection_runs AS boundary_run
+              ON boundary_run.run_id = boundary.run_id
+            WHERE boundary.thread_id = ${threadId} AND boundary.type = 'notification'
+              AND boundary.ordinal > item.ordinal AND boundary.ordinal <= ${first.item.ordinal}
+              AND boundary_run.status NOT IN ('rolled_back', 'queued')
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items AS prior_input
+                WHERE prior_input.run_id = boundary.run_id
+                  AND prior_input.type IN ('user_message', 'notification')
+                  AND prior_input.ordinal < boundary.ordinal
+              )
+          ) OR EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS boundary
+              INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
+            LEFT JOIN orchestration_v2_projection_runs AS boundary_run
+              ON boundary_run.run_id = boundary.run_id
+            WHERE boundary.thread_id = ${threadId} AND boundary.type = 'user_message'
+              AND boundary.ordinal > item.ordinal AND boundary.ordinal <= ${first.item.ordinal}
+              AND json_extract(boundary.payload_json, '$.inputIntent')
+                IN ('turn_start', 'queued_turn')
+              AND ${visibleRow(sql`boundary`, sql`boundary_run`)}
+          )
+        ) AS crosses_turn
+        FROM orchestration_v2_projection_turn_items AS item
+          INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
+        LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+        WHERE item.thread_id = ${threadId} AND item.type = 'user_message'
+          AND item.ordinal < ${first.item.ordinal}
+          AND json_extract(item.payload_json, '$.createdBy') = 'user'
+          AND json_extract(item.payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
+          AND ${visibleRow(sql`item`, sql`run`)}
+        ORDER BY item.ordinal DESC
+        LIMIT 1
+      `;
+      const row = rows[0];
+      // A prompt too large to share the window's budget stays behind the top cursor.
+      if (
+        row === undefined ||
+        row.crosses_turn === 1 ||
+        row.payload_length > THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES
+      ) {
+        return undefined;
+      }
+      if (row.payload_json === null) return undefined;
+      const [item] = yield* decodeRows(
+        decodeTurnItemPayload,
+        threadId,
+      )([{ payload_json: row.payload_json }]);
+      return item === undefined ? undefined : { item, hasEarlier: row.has_earlier === 1 };
+    });
+
     const getThreadSnapshotWindow: ProjectionStoreV2Shape["getThreadSnapshotWindow"] = (
       threadId,
       options,
@@ -10828,6 +10947,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             });
             if (projection.thread.deletedAt !== null)
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+            const detachedPrompt = yield* readDetachedPrompt(threadId, projection, options);
             // Pending requests outlive their turn's window; clients read their prompt from the card.
             const retainedIds = new Set(projection.turnItems.map((item) => item.id));
             const pendingCards = (yield* decodeRows(
@@ -10866,6 +10986,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
               projection: windowProjection,
+              ...(detachedPrompt === undefined ? {} : { detachedPrompt }),
             };
           }),
         )
@@ -12739,6 +12860,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
       );
 
+    const getCheckpointScopeCwds: ProjectionStoreV2Shape["getCheckpointScopeCwds"] = () =>
+      sql<{ readonly thread_id: ThreadId; readonly cwd: string }>`
+        SELECT thread_id, json_extract(payload_json, '$.cwd') AS cwd
+        FROM orchestration_v2_projection_checkpoint_scopes
+        ORDER BY thread_id, ordinal_within_parent ASC, scope_id ASC
+      `.pipe(
+        Effect.map((rows) => Map.groupBy(rows, (row) => row.thread_id)),
+        Effect.mapError(shellSnapshotReadError),
+      );
+
     const readOnReader =
       <Args extends ReadonlyArray<unknown>, A, E, R>(
         method: (...args: Args) => Effect.Effect<A, E, R>,
@@ -12786,6 +12917,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadProviderContext: readOnReader(getThreadProviderContext),
       getRuntimeResponseContext: readOnReader(getRuntimeResponseContext),
       getCheckpointContext: readOnReader(getCheckpointContext),
+      getCheckpointScopeCwds: readOnReader(getCheckpointScopeCwds),
       getCheckpointRefresh: readOnReader(getCheckpointRefresh),
       getCheckpointCaptureContext: readOnReader(getCheckpointCaptureContext),
       getCheckpointRollbackContext: readOnReader(getCheckpointRollbackContext),

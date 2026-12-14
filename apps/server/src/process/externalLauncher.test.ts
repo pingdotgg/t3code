@@ -680,6 +680,66 @@ it.effect.skipIf(windowsHost)(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect.skipIf(windowsHost)(
+  "reveals a file written as a Windows drive path from a WSL server",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-" });
+      for (const name of ["explorer.exe", "powershell.exe", "wslpath"]) {
+        const filePath = path.join(binDir, name);
+        yield* fileSystem.writeFileString(filePath, "#!/bin/sh\n");
+        yield* fileSystem.chmod(filePath, 0o755);
+      }
+
+      const spawned: Array<ChildProcess.StandardCommand> = [];
+      yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        yield* launcher.launchEditor({
+          editor: "file-manager",
+          cwd: "F:\\work\\report.xlsx",
+          reveal: true,
+        });
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform: "linux",
+            env: {
+              PATH: binDir,
+              WSL_DISTRO_NAME: "Ubuntu-24.04",
+              WSL_INTEROP: "/run/WSL/1_interop",
+            },
+            existingPaths: ["/mnt/f/work/report.xlsx"],
+            onSpawn: (command) => {
+              spawned.push(command);
+            },
+            spawnResult: (command) => {
+              if (command.command !== "wslpath") return undefined;
+              const [flag, target] = command.args;
+              if (flag === "-u" && target === "F:\\work\\report.xlsx") {
+                return { stdout: "/mnt/f/work/report.xlsx\n" };
+              }
+              if (flag === "-w" && target === "/mnt/f/work/report.xlsx") {
+                return { stdout: "F:\\work\\report.xlsx\n" };
+              }
+              if (flag === "-w" && target === "/mnt/f/work") return { stdout: "F:\\work\n" };
+              return { exitCode: 1 };
+            },
+          }),
+        ),
+      );
+
+      const reveal = spawned.find((command) => command.command === "powershell.exe");
+      assert.ok(reveal);
+      const decodedCommand = Buffer.from(String(reveal.args.at(-1) ?? ""), "base64").toString(
+        "utf16le",
+      );
+      assert.include(decodedCommand, "('/select,\"' + 'F:\\work\\report.xlsx' + '\"')");
+      assert.include(decodedCommand, "Invoke-Item -LiteralPath 'F:\\work'");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 const STOCK_FOLDER_VERB =
   "\r\nHKEY_CLASSES_ROOT\\Directory\\shell\r\n    (Default)    REG_SZ    none\r\n\r\n";
 // reg.exe's answer for Folder\shell on stock Windows, which has no default verb.
