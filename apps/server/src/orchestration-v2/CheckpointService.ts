@@ -153,17 +153,18 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
         : [relative.split(path.sep).join("/")];
     });
     if (inside.length === 0) continue;
-    const submodules = WorkspaceFolders.parseGitmodulesPaths(
-      yield* fileSystem
-        .readFileString(path.join(outer.cwd, ".gitmodules"))
-        .pipe(Effect.orElseSucceed(() => "")),
+    const submodules = new Set(
+      WorkspaceFolders.parseGitmodulesPaths(
+        yield* fileSystem
+          .readFileString(path.join(outer.cwd, ".gitmodules"))
+          .pipe(Effect.orElseSucceed(() => "")),
+      ),
     );
-    // Git rejects even an exclude pathspec that descends into a submodule.
     const excluded = [...new Set(inside)].filter(
       (relative) =>
-        !submodules.some(
-          (submodule) => relative === submodule || relative.startsWith(`${submodule}/`),
-        ),
+        !submodules.has(relative) &&
+        // Git does not descend into these, and rejects any pathspec inside a submodule.
+        ![...inside, ...submodules].some((other) => relative.startsWith(`${other}/`)),
     );
     if (excluded.length > 0) nested.set(outer.id, excluded);
   }
