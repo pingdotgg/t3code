@@ -923,20 +923,26 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((written) =>
           written
             ? // The script that ran is for the thread's current settlement, which may be newer.
-              pendingSettleScripts
-                .settle(threadId, settledAt)
-                .pipe(
-                  Effect.andThen(
-                    Effect.forEach(
-                      [...worktree.threads, ...worktree.archivedThreads],
-                      (other) =>
-                        other.id === threadId || other.settledAt === null
-                          ? Effect.void
-                          : pendingSettleScripts.settle(other.id, other.settledAt),
-                      { discard: true },
-                    ),
+              pendingSettleScripts.settle(threadId, settledAt).pipe(
+                Effect.andThen(
+                  Effect.forEach(
+                    [...worktree.threads, ...worktree.archivedThreads],
+                    (other) => {
+                      if (
+                        other.id === threadId ||
+                        other.settledAt === null ||
+                        !pendingSettleScripts.isQueued(other.id, other.settledAt)
+                      ) {
+                        return Effect.void;
+                      }
+                      // Covered like its own run: a repeated settle event must not queue it again.
+                      settleActionRunAt.set(other.id, DateTime.toEpochMillis(other.settledAt));
+                      return pendingSettleScripts.settle(other.id, other.settledAt);
+                    },
+                    { discard: true },
                   ),
-                )
+                ),
+              )
             : Effect.sync(() => {
                 if (settleActionRunAt.get(threadId) === settledAtMs) {
                   settleActionRunAt.delete(threadId);
