@@ -69,6 +69,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -273,6 +274,7 @@ const layerStartupDependencies = (options: {
         McpProviderSessions.layer,
         McpSessionRegistryTestkit.layer,
         ProviderInstanceRegistry.layerEmpty,
+        ProviderRegistry.layerEmpty,
         CommandOutputHub.layer.pipe(
           Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, ProjectionStore.layer)),
         ),

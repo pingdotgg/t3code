@@ -31,6 +31,7 @@ import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunn
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
 import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
@@ -190,6 +191,7 @@ export const enabledInstanceSettings = (variant: {
 });
 
 export interface ProviderReplayLayerOptions {
+  readonly providerRegistry?: Layer.Layer<ProviderRegistry.ProviderRegistry>;
   readonly databaseLayer?: Layer.Layer<
     SqlClient.SqlClient,
     Migrator.MigrationError | PlatformError.PlatformError | SqlError.SqlError
@@ -435,6 +437,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(ProviderTurnStartServiceTestkit.layer),
     Layer.provide(
       Layer.mergeAll(
+        options.providerRegistry ?? ProviderRegistry.layerEmpty,
         options.providerInstances === undefined
           ? ProviderInstanceRegistry.layerEmpty
           : Layer.effect(

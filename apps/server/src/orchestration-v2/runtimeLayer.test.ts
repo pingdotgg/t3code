@@ -301,7 +301,8 @@ const antigravityProviderInstance = {
   },
 } satisfies ProviderInstance;
 
-const layerTestProviderInstanceRegistry = Layer.merge(
+const layerTestProviderInstanceRegistry = Layer.mergeAll(
+  ProviderRegistry.layerEmpty,
   ModelManifest.layerTest,
   Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
     getInstance: (instanceId) =>

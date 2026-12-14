@@ -7615,7 +7615,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
                   OR NOT ${laterReset}
                 )
-                AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                AND (
+                  json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                  OR (
+                    json_extract(t.payload_json, '$.limitRecovery.snooze') = 1
+                    AND julianday(json_extract(t.payload_json, '$.snoozedUntil')) = julianday(json_extract(item.payload_json, '$.failure.resetAt'))
+                    AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
+                  )
+                )
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
                   OR (

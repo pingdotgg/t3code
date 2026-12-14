@@ -1,8 +1,10 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -36,7 +38,16 @@ const makeSweep = Effect.gen(function* () {
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
-  yield* forkParked(Stream.runForEach(registry.streamChanges, () => due.invalidate));
+  let watched = new Map<ServerProvider["instanceId"], ServerProvider["usageLimits"]>();
+  yield* forkParked(
+    Stream.runForEach(registry.streamChanges, (providers) => {
+      for (const [instanceId, limits] of watched) {
+        const current = providers.find((provider) => provider.instanceId === instanceId);
+        if (!Equal.equals(current?.usageLimits, limits)) return due.invalidate;
+      }
+      return Effect.void;
+    }),
+  );
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -49,7 +60,14 @@ const makeSweep = Effect.gen(function* () {
       snooze: preferences.snoozeLimitedThreads,
       includePendingResumes: true,
     });
-    const providers = yield* registry.getProviders;
+    const providers = candidates.length ? yield* registry.getProviders : [];
+    watched = new Map();
+    for (const thread of candidates) {
+      if (thread.limitRecovery && !watched.has(thread.providerInstanceId)) {
+        const provider = providers.find((entry) => entry.instanceId === thread.providerInstanceId);
+        watched.set(thread.providerInstanceId, provider?.usageLimits);
+      }
+    }
     let acted = false;
     for (const thread of candidates) {
       const command = limitRecoveryCommand(
@@ -64,6 +82,9 @@ const makeSweep = Effect.gen(function* () {
       yield* Effect.gen(function* () {
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
           yield* orchestrator.autoArmLimitRecovery({
+            refresh:
+              thread.limitRecovery?.runId === command.limitRecovery.runId &&
+              thread.limitRecovery.resetAt === command.limitRecovery.resetAt,
             commandId: command.commandId,
             threadId: command.threadId,
             limitRecovery: command.limitRecovery,

@@ -19,7 +19,9 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -48,6 +50,10 @@ import {
   threadCreatedEvent,
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
+import {
+  type CapturedTurn,
+  makeCapturingCodexAdapter,
+} from "../../testkit/CapturingCodexAdapter.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { blockingUsageWindow, limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
@@ -180,7 +186,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
       assert.equal(yield* Queue.take(queries), 95_000);
       yield* Queue.offer(changes, []);
       yield* TestClock.adjust("5 seconds");
-      assert.equal(yield* Queue.take(queries), 100_000);
+      assert.equal(yield* Queue.size(queries), 0);
     }).pipe(Effect.provide(workerDeps));
   }),
 );
@@ -497,6 +503,191 @@ describe("early usage-limit recovery", () => {
     skills: [],
     usageLimits: { checkedAt: failedAt, windows: [session, weekly] },
   };
+  it("matches the nearest full window despite provider rounding, within 90 seconds", () => {
+    const target = Date.parse(resetAt);
+    const match = (offset: number) =>
+      blockingUsageWindow(thread, target, nowMs, [
+        {
+          ...provider,
+          usageLimits: {
+            checkedAt: failedAt,
+            windows: [
+              { ...session, resetsAt: iso(target + 89_000) },
+              { ...weekly, resetsAt: iso(target + offset) },
+            ],
+          },
+        },
+      ]);
+    assert.equal(match(-60_000)?.id, weekly.id);
+    assert.equal(match(500)?.id, weekly.id);
+    assert.equal(match(-91_000)?.id, session.id);
+    assert.isDefined(match(-89_000));
+    assert.isUndefined(blockingUsageWindow(thread, target + 91_000, nowMs, [provider]));
+  });
+
+  it.effect.each(["resume", "lag", "credits", "snooze", "manual", "manual-first"] as const)(
+    "rechecks an armed recovery on provider changes (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(nowMs);
+        const changes = yield* PubSub.unbounded<readonly ServerProvider[]>();
+        const lagging = scenario === "credits" || scenario === "lag";
+        let reading: ServerProvider = {
+          ...provider,
+          usageLimits: lagging
+            ? free
+            : {
+                checkedAt: failedAt,
+                windows: [
+                  session,
+                  {
+                    ...weekly,
+                    resetsAt: iso(Date.parse(resetAt) - (scenario === "resume" ? 60_000 : 0)),
+                  },
+                ],
+              },
+        };
+        let reads = 0;
+        const registry = Layer.effect(
+          ProviderRegistry.ProviderRegistry,
+          Effect.map(ProviderRegistry.ProviderRegistry, (empty) => ({
+            ...empty,
+            getProviders: Effect.sync(() => {
+              reads++;
+              return [reading];
+            }),
+            streamChanges: Stream.fromPubSub(changes),
+          })),
+        ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
+        const settings = {
+          autoResumeLimitedThreads: scenario !== "snooze",
+          snoozeLimitedThreads: true,
+        };
+        const runtime = ProviderReplayHarness.layerWithRegistry(
+          { name: "limit-recovery-" + scenario },
+          ProviderAdapterRegistry.layerSingle(
+            makeCapturingCodexAdapter(yield* Ref.make<readonly CapturedTurn[]>([]), {
+              response: "done",
+              modelSelection: TEST_MODEL_SELECTION,
+            }),
+          ),
+          { runEffectWorker: false, settings, providerRegistry: registry },
+        );
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const at = thread.latestRunCompletedAt!;
+          const run = makeRun(thread.id, thread.latestRunId!, at, {
+            status: "failed",
+            completedAt: at,
+          });
+          yield* sink.write({
+            events: [
+              threadCreatedEvent("recovery:thread", makeThread(thread.id, at), at),
+              runEvent("recovery:run", "run.created", run, at),
+              turnItemUpdatedEvent(
+                "recovery:error",
+                {
+                  id: TurnItemId.make("recovery:error"),
+                  threadId: thread.id,
+                  runId: run.id,
+                  type: "error",
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "failed",
+                  title: null,
+                  startedAt: at,
+                  completedAt: at,
+                  updatedAt: at,
+                  failure: {
+                    class: "usage_limit",
+                    message: "Limit reached.",
+                    code: null,
+                    retryable: null,
+                    resetAt,
+                  },
+                },
+                at,
+              ),
+            ],
+          });
+          const manualUntil = iso(nowMs + HOUR_MS);
+          const manualSnooze = orchestrator.dispatch({
+            type: "thread.snooze",
+            threadId: thread.id,
+            commandId: CommandId.make("manual"),
+            snoozedUntil: manualUntil,
+          });
+          if (scenario === "manual-first") yield* manualSnooze;
+          yield* Layer.build(UsageLimitRecoveryWorker.layer);
+          const projection = orchestrator.getThreadProjection(thread.id);
+          yield* TestClock.adjust("10 seconds");
+          const armed = (yield* projection).thread;
+          assert.equal(armed.limitRecovery?.autoResume, settings.autoResumeLimitedThreads);
+          assert.equal(armed.limitRecovery?.blockingWindow?.id, lagging ? undefined : weekly.id);
+          if (scenario === "credits") {
+            const before = reads;
+            yield* PubSub.publish(changes, [
+              { ...reading, version: "new", usageLimits: { ...free } },
+            ]);
+            yield* TestClock.adjust("5 seconds");
+            assert.equal(reads, before);
+          }
+          if (scenario === "lag") {
+            yield* orchestrator.dispatch({
+              type: "thread.unsnooze",
+              reason: "user",
+              threadId: thread.id,
+              commandId: CommandId.make("wake"),
+            });
+            yield* TestClock.adjust("5 seconds");
+            reading = {
+              ...provider,
+              usageLimits: { checkedAt: iso(nowMs + 10_000), windows: [weekly] },
+            };
+            yield* PubSub.publish(changes, [reading]);
+            yield* TestClock.adjust("10 seconds");
+            const backfilled = (yield* projection).thread;
+            assert.isNull(backfilled.snoozedUntil);
+            const captured = backfilled.limitRecovery;
+            assert.deepEqual(captured?.blockingWindow, {
+              id: weekly.id,
+              checkedAt: iso(nowMs + 10_000),
+            });
+            yield* TestClock.adjust("5 seconds");
+            assert.equal((yield* projection).thread.limitRecovery?.requestId, captured?.requestId);
+          }
+          if (scenario === "manual") yield* manualSnooze;
+          reading = {
+            ...provider,
+            usageLimits: { ...free, checkedAt: iso(yield* Clock.currentTimeMillis) },
+          };
+          yield* PubSub.publish(changes, [reading]);
+          yield* TestClock.adjust("10 seconds");
+          const after = yield* projection;
+          const resumes = scenario === "resume" || scenario === "lag";
+          assert.lengthOf(after.runs, resumes ? 2 : 1);
+          if (resumes) assert.equal(after.runs.at(-1)?.status, "starting");
+          if (scenario === "manual" || scenario === "manual-first" || scenario === "credits") {
+            assert.equal(
+              DateTime.formatIso(after.thread.snoozedUntil!),
+              scenario === "credits" ? resetAt : manualUntil,
+            );
+          } else {
+            assert.isNull(after.thread.snoozedUntil);
+          }
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(runtime, registry, Scheduler.layer, ServerSettings.layerTest(settings)),
+          ),
+        );
+      }),
+  );
+
   const recovery = {
     runId: thread.latestRunId!,
     resetAt,
@@ -534,6 +725,7 @@ describe("early usage-limit recovery", () => {
   it("does not mistake free windows for a credit refill or a different window for the blocker", () => {
     const creditFailure = { ...armed, limitRecovery: { ...recovery, blockingWindow: undefined } };
     assert.isNull(check(refreshed, creditFailure));
+    assert.isNull(check(provider, creditFailure));
     assert.isNull(check({ ...provider, usageLimits: { ...free, windows: [session, reset] } }));
     assert.isNull(
       check({ ...provider, usageLimits: { ...free, windows: [{ ...session, usedPercent: 0 }] } }),
