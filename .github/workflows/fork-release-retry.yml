@@ -2,8 +2,9 @@ name: J4 Code release retry
 
 # GitHub often never assigns this org's macOS job a runner and cancels it after 15 minutes, before
 # any step runs, and a hosted runner sometimes drops off mid-job ("lost communication"). Re-run just
-# the failed jobs when those are the only problems; any other failure, or the last attempt, sends
-# the optional Pushover notification instead.
+# the failed jobs when that happened, even if another job really failed: a failed mobile build must
+# not hold back the desktop release. Otherwise, or after the last attempt, send the optional
+# Pushover notification.
 
 on:
   workflow_run:
@@ -47,7 +48,7 @@ jobs:
           echo "Unassigned: ${unassigned:-none}"
           echo "Runner lost: ${lost:-none}"
           echo "Failed: ${failed:-none}"
-          if [[ -n "$unassigned$lost" && -z "$failed" && "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]]; then
+          if [[ -n "$unassigned$lost" && "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]]; then
             gh run rerun "$RUN_ID" --failed --repo "$GITHUB_REPOSITORY"
             echo "retried=true" >> "$GITHUB_OUTPUT"
           else
