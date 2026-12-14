@@ -14171,6 +14171,13 @@
       }
     ]
   ],
+  "6bd4c46bc29e6252": "In neuen Worktree verschieben",
+  "2c1641c58c272c52": "Optional (automatisch erzeugt)",
+  "856887db7d2d43c8": "Diesen Thread in einem neuen Worktree-Branch isolieren",
+  "52e6b006b1dede88": "In Worktree wird verschoben",
+  "3db70727fe49e7da": "In neuen Worktree verschoben",
+  "1233bc04fbbaaf15": "Verschieben in neuen Worktree fehlgeschlagen",
+  "c7af90c204e2faee": "Setup-Skript fehlgeschlagen.",
   "ed38905fcb789a13": [
     "Deine Sitzung auf ",
     ["targetName"],
@@ -14232,12 +14239,5 @@
   "86542df2932ed704": "Ganzes Wischen löst die erste Taste aus. Bei „Zurückstellen“ wählst du eine Uhrzeit.",
   "a244ed9424fae977": "Wischaktionen zurücksetzen",
   "2e7e31ce49484ffa": ["Öffnet den Thread. Nach links wischen für ", ["actions"], "."],
-  "21b356f469c39669": "Ungelesen",
-  "6bd4c46bc29e6252": "In neuen Worktree verschieben",
-  "2c1641c58c272c52": "Optional (automatisch erzeugt)",
-  "856887db7d2d43c8": "Diesen Thread in einem neuen Worktree-Branch isolieren",
-  "52e6b006b1dede88": "In Worktree wird verschoben",
-  "3db70727fe49e7da": "In neuen Worktree verschoben",
-  "1233bc04fbbaaf15": "Verschieben in neuen Worktree fehlgeschlagen",
-  "c7af90c204e2faee": "Setup-Skript fehlgeschlagen."
+  "21b356f469c39669": "Ungelesen"
 }
