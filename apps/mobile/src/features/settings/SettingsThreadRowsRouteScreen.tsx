@@ -50,11 +50,11 @@ import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import {
-  ThreadListV2Row,
+  ThreadListRow,
   threadRowItemNode,
   useThreadRowMetrics,
   type ThreadRowItemContent,
-} from "../threads/thread-list-v2-items";
+} from "../threads/thread-list-items";
 import { resolveThreadProviderInstance } from "../threads/thread-provider-instance";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -366,7 +366,7 @@ export function SettingsThreadRowsRouteScreen() {
               showsVerticalScrollIndicator
             >
               {samples.map((sample, index) => (
-                <ThreadListV2Row
+                <ThreadListRow
                   key={sample.thread.id}
                   preview
                   thread={sample.thread}

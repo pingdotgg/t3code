@@ -25,7 +25,7 @@ const SHELF_LABELS = {
 const SIDEBAR_EDGE_INSET = 18.5;
 export const SHELF_MIN_HEIGHT = 32;
 
-/** apps/mobile's ThreadListV2ShelfHeader: a label, the shelf's count, and a disclosure chevron. */
+/** apps/mobile's ThreadListShelfHeader: a label, the shelf's count, and a disclosure chevron. */
 export function ShelfHeader(props: {
   readonly kind: keyof typeof SHELF_LABELS;
   readonly count: number;
@@ -196,7 +196,7 @@ export function ProjectFolderMoreRow(props: {
   );
 }
 
-/** apps/mobile's ThreadListV2ShowMoreRow under the Settled shelf: the next page of settled rows. */
+/** apps/mobile's ThreadListShowMoreRow under the Settled shelf: the next page of settled rows. */
 export function ShowMoreRow(props: {
   readonly hiddenCount: number;
   readonly onPress: () => void;

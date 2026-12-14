@@ -2,10 +2,10 @@ import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { previewThreads } from "../threadRowPreviewThreads.ts";
-// Through the entry apps import, which evaluates threadListV2.ts before threadList.ts.
+// Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
 import {
-  buildThreadListV2Items,
-  buildThreadListV2ListItems,
+  buildThreadListItems,
+  buildThreadListRowItems,
   changeThreadSwipe,
   DEFAULT_THREAD_SWIPES,
   resolveThreadSwipeButtons,
@@ -41,7 +41,7 @@ it("swaps Snooze into full swipe without promoting the second button when snooze
   expect(resolveThreadSwipeButtons(wake, swipes, active!, true, true)).toEqual(wake);
 });
 
-describe("buildThreadListV2Items", () => {
+describe("buildThreadListItems", () => {
   it("starts each shelf where its rows begin and keeps the open thread under a collapsed one", () => {
     const threads = [
       { ...settledOther!, settledOverride: "settled" as const },
@@ -50,7 +50,7 @@ describe("buildThreadListV2Items", () => {
       { ...settledOpen!, settledOverride: "settled" as const },
       { ...pinned!, pinnedAt: "2026-06-01T00:00:00.000Z" },
     ];
-    const layout = buildThreadListV2Items({
+    const layout = buildThreadListItems({
       threads,
       environmentId: null,
       searchQuery: "",
@@ -76,19 +76,21 @@ describe("buildThreadListV2Items", () => {
       settledShelfHeaderIndex: 3,
     });
 
-    const rows = buildThreadListV2ListItems({
+    const rows = buildThreadListRowItems({
       ...layout,
       pendingTasks: [],
       workingShelfExpanded: true,
       settledShelfExpanded: false,
     });
-    expect(rows.map((row) => (row.type === "v2-thread" ? row.item.thread.id : row.type))).toEqual([
-      pinned!.id,
-      active!.id,
-      "v2-working-shelf",
-      working!.id,
-      "v2-settled-shelf",
-      settledOpen!.id,
-    ]);
+    expect(rows.map((row) => (row.type === "list-thread" ? row.item.thread.id : row.type))).toEqual(
+      [
+        pinned!.id,
+        active!.id,
+        "list-working-shelf",
+        working!.id,
+        "list-settled-shelf",
+        settledOpen!.id,
+      ],
+    );
   });
 });
