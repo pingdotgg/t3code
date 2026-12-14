@@ -46,9 +46,11 @@ import {
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
   isProviderNativeSubagentThread,
+  isThreadMoveMessage,
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
@@ -171,6 +173,7 @@ import {
 } from "./runFoldExpansion.ts";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
 import {
+  automationRowId,
   LoadEarlier,
   PendingGuestMessageRow,
   type TimelineActions,
@@ -194,6 +197,7 @@ import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
 // every native view (markdown text views included) on the main thread.
 const ENTRY_CELL_TYPES = [
   "user-message",
+  "automation-message",
   "assistant-message",
   "run-fold",
   "thinking",
@@ -208,7 +212,11 @@ type EntryCellType = (typeof ENTRY_CELL_TYPES)[number];
 function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
   switch (entry.type) {
     case "message":
-      return entry.message.role === "user" ? "user-message" : "assistant-message";
+      if (entry.message.role !== "user") return "assistant-message";
+      return !isThreadMoveMessage(entry.message) &&
+        resolveUserMessagePresentation(entry.message).attribution === "automation"
+        ? "automation-message"
+        : "user-message";
     case "run-fold":
     case "thinking":
     case "work-toggle":
@@ -324,7 +332,12 @@ function expandedIdsForEntry(
   entry: ThreadFeedEntry,
   expandedRows: ReadonlySet<string>,
 ): ReadonlyArray<string> {
-  if (entry.type !== "activity-group" || expandedRows.size === 0) return NO_EXPANDED_ROWS;
+  if (expandedRows.size === 0) return NO_EXPANDED_ROWS;
+  if (entry.type === "message") {
+    const rowId = automationRowId(entry.message.id);
+    return expandedRows.has(rowId) ? [rowId] : NO_EXPANDED_ROWS;
+  }
+  if (entry.type !== "activity-group") return NO_EXPANDED_ROWS;
   let matchingIds: Array<string> | undefined;
   if (expandedRows.has(entry.id)) matchingIds = [entry.id];
   for (const activity of entry.activities) {

@@ -43,11 +43,13 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   type AssistantCitation,
+  type ChatAttachment,
   type EnvironmentId,
   isThreadMoveMessage,
   MessageId,
   type OrchestrationMessageContext,
   type OrchestrationV2ProjectedTurnItem,
+  type ReviewCommentContextRecord,
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
@@ -69,15 +71,17 @@ import { msg, plural, part } from "gt-i18n";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { type ColorValue, Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { useScheduledTaskTitle } from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -260,7 +264,10 @@ const COPY_LAYOUT_30 = {
   justifyContent: "center",
 } as const;
 const FLEX_ONE = { flex: 1 } as const;
+const FLEX_ONE_MIN_ZERO = { flex: 1, minWidth: 0 } as const;
 const FLEX_SHRINK = { flexShrink: 1 } as const;
+const FLEX_SHRINK_MIN_ZERO = { flexShrink: 1, minWidth: 0 } as const;
+const NO_SHRINK = { flexShrink: 0 } as const;
 const FLEX_GROW = { flexGrow: 1 } as const;
 const ICON_SLOT = { width: 20 } as const;
 const ICON_SLOT_TOP = { width: 20, paddingTop: 3 } as const;
@@ -279,6 +286,34 @@ const USER_BUBBLE_LAYOUT = {
   paddingRight: 14,
   paddingTop: 10,
   paddingBottom: 10,
+} as const;
+const AUTOMATION_BUBBLE_COLLAPSED_LAYOUT = { maxWidth: "100%" } as const;
+const AUTOMATION_BUBBLE_EXPANDED_LAYOUT = { alignSelf: "stretch" } as const;
+const AUTOMATION_HEADER_LAYOUT = {
+  minHeight: 40,
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 6,
+  paddingLeft: 14,
+  paddingRight: 14,
+  paddingTop: 8,
+  paddingBottom: 8,
+} as const;
+const AUTOMATION_BODY_LAYOUT = {
+  gap: 8,
+  paddingLeft: 14,
+  paddingRight: 14,
+  paddingBottom: 12,
+} as const;
+const AUTOMATION_META_LAYOUT = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 8,
+  marginRight: 2,
+} as const;
+const AUTOMATION_LINK_LAYOUT = {
+  minHeight: 28,
+  justifyContent: "center",
 } as const;
 const USER_META_LAYOUT = {
   flexDirection: "row",
@@ -420,6 +455,227 @@ function inlineReferencedAttachmentIds(message: {
 }
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 
+export function automationRowId(messageId: string): string {
+  return `automation:${messageId}`;
+}
+
+function UserMessageBubbleContent(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly citations: ReturnType<typeof collectAssistantCitations>;
+  readonly bubbleAttachments: ReadonlyArray<ChatAttachment>;
+  readonly inlineAttachmentIds: ReadonlySet<string>;
+  readonly bubbleViews: Map<string, NativeView>;
+  readonly mediaWidth: number;
+  readonly markdown: string | null;
+  readonly text: string;
+  readonly shown: string;
+  readonly quotes: ReadonlyArray<{
+    readonly record: ReviewCommentContextRecord;
+    readonly start: number;
+  }>;
+}) {
+  const theme = useTheme();
+  const bubbleImages = props.bubbleAttachments.filter(isImageAttachment);
+  return (
+    <>
+      {props.citations.length > 0 ? (
+        <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {props.citations.map((match) => (
+            <Pressable
+              key={`${match.start}:${match.end}`}
+              onPress={() => openAssistantCitationSheet({ citation: match.citation })}
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                paddingLeft: 8,
+                paddingRight: 8,
+                paddingTop: 4,
+                paddingBottom: 4,
+              }}
+              style={{
+                background: `${theme.userBubbleForeground}20`,
+                cornerRadius: 10,
+              }}
+            >
+              <Icon name="text.bubble" size={11} color={theme.userBubbleForeground} />
+              <Text
+                fontSize={12}
+                fontWeight="medium"
+                color={theme.userBubbleForeground}
+                numberOfLines={1}
+                iosRenderer="label"
+              >
+                {assistantCitationLabel(match.citation)}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      {props.bubbleAttachments.map((attachment) =>
+        isImageAttachment(attachment) ? (
+          <AttachmentImage
+            key={attachment.id}
+            threadRef={props.threadRef}
+            attachment={attachment}
+            gallery={bubbleImages}
+            views={props.bubbleViews}
+            size={
+              props.inlineAttachmentIds.size > 0
+                ? { width: 96, height: 96 }
+                : {
+                    width: props.mediaWidth - 28,
+                    height: Math.round((props.mediaWidth - 28) / 1.3),
+                  }
+            }
+            cornerRadius={14}
+            background={`${theme.userBubbleForeground}26`}
+          />
+        ) : (
+          <AttachmentFileCard
+            key={attachment.id}
+            threadRef={props.threadRef}
+            attachment={attachment}
+            maxWidth={props.mediaWidth - 28}
+          />
+        ),
+      )}
+      {props.markdown !== null ? (
+        <MessageMarkdown threadRef={props.threadRef} text={props.markdown} variant="userBubble" />
+      ) : props.text.length > 0 ? (
+        <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
+          {props.shown}
+        </Text>
+      ) : null}
+      {props.quotes.map(({ record, start }) => (
+        <FileQuoteCard key={start} record={record} />
+      ))}
+    </>
+  );
+}
+
+/** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
+const AutomationMessage = memo(function AutomationMessage(props: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
+  readonly expanded: boolean;
+}) {
+  const theme = useTheme();
+  const styles = getTimelineThemeStyles(theme);
+  const m = useMessages();
+  const { threadRef, toggleRow } = useActions();
+  const { message } = props.entry;
+  const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
+  const bubbleViews = useState(() => new Map<string, NativeView>())[0];
+  const modelSwitch =
+    message.projectedItem?.item.type === "user_message"
+      ? message.projectedItem.item.modelSwitch
+      : undefined;
+  const presentation = resolveUserMessagePresentation(message);
+  const taskTitle = useScheduledTaskTitle(threadRef.environmentId, presentation.scheduledTaskId);
+  const body = splitUserMessageFileQuotes(presentation.text, message.context?.records);
+  const citations = collectAssistantCitations(body.text);
+  const withoutRefs = replaceComposerContextReferences(
+    body.text,
+    (reference) => reference.label || reference.kind,
+  );
+  const shown = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  const text = shown.trim();
+  const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
+  const attachments = message.attachments ?? [];
+  const inlineAttachmentIds = inlineReferencedAttachmentIds(message);
+  const summary = (taskTitle ?? text.split(/\r?\n/, 1)[0] ?? "").normalize("NFC");
+  const hasBody =
+    text.length > 0 || attachments.length > 0 || citations.length > 0 || body.quotes.length > 0;
+  const rowId = automationRowId(message.id);
+  const scheduledTaskId = presentation.scheduledTaskId;
+
+  return (
+    <View>
+      {modelSwitch ? (
+        <ThreadModelSwitchDivider
+          environmentId={threadRef.environmentId}
+          modelSwitch={modelSwitch}
+        />
+      ) : null}
+      <View layout={USER_OUTER_LAYOUT}>
+        <View
+          layout={
+            props.expanded ? AUTOMATION_BUBBLE_EXPANDED_LAYOUT : AUTOMATION_BUBBLE_COLLAPSED_LAYOUT
+          }
+          style={styles.userBubble}
+        >
+          <Pressable onPress={() => toggleRow(rowId)} layout={AUTOMATION_HEADER_LAYOUT}>
+            <Icon name="calendar.badge.clock" size={14} color={theme.userBubbleForegroundMuted} />
+            <Text
+              fontSize={14}
+              fontWeight="medium"
+              color={theme.userBubbleForegroundMuted}
+              numberOfLines={1}
+              iosRenderer="label"
+              layout={NO_SHRINK}
+            >
+              {m(msg("Automation"))}
+            </Text>
+            {summary.length > 0 ? (
+              <Text
+                fontSize={14}
+                color={theme.userBubbleForeground}
+                numberOfLines={1}
+                iosRenderer="label"
+                layout={props.expanded ? FLEX_ONE_MIN_ZERO : FLEX_SHRINK_MIN_ZERO}
+              >
+                {summary}
+              </Text>
+            ) : props.expanded ? (
+              <View layout={FLEX_ONE} />
+            ) : null}
+            <Chevron
+              expanded={props.expanded}
+              collapsed="down"
+              size={11}
+              color={theme.userBubbleForegroundMuted}
+            />
+          </Pressable>
+          {props.expanded && hasBody ? (
+            <View layout={AUTOMATION_BODY_LAYOUT}>
+              <UserMessageBubbleContent
+                threadRef={threadRef}
+                citations={citations}
+                bubbleAttachments={attachments}
+                inlineAttachmentIds={inlineAttachmentIds}
+                bubbleViews={bubbleViews}
+                mediaWidth={mediaWidth}
+                markdown={markdown}
+                text={text}
+                shown={shown}
+                quotes={body.quotes}
+              />
+            </View>
+          ) : null}
+        </View>
+        {props.expanded ? (
+          <View layout={AUTOMATION_META_LAYOUT}>
+            {scheduledTaskId !== undefined ? (
+              <Pressable
+                onPress={() => openScheduledTask(threadRef.environmentId, scheduledTaskId)}
+                layout={AUTOMATION_LINK_LAYOUT}
+              >
+                <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+                  {m(msg("Open automation"))}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+              {formatMessageTime(message.createdAt)}
+            </Text>
+            {text.length > 0 ? <CopyButton text={shown} /> : null}
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+});
+
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
 }) {
@@ -473,7 +729,6 @@ const UserMessage = memo(function UserMessage(props: {
       ? []
       : // A referenced file reads as a plain label in the text, so its card stays to open it.
         attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
-  const bubbleImages = bubbleAttachments.filter(isImageAttachment);
   return (
     <View>
       {modelSwitch ? (
@@ -514,75 +769,18 @@ const UserMessage = memo(function UserMessage(props: {
           body.quotes.length > 0) ? (
           <View layout={USER_BUBBLE_LAYOUT} style={styles.userBubble}>
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
-            {citations.length > 0 ? (
-              <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {citations.map((match) => (
-                  <Pressable
-                    key={`${match.start}:${match.end}`}
-                    onPress={() => openAssistantCitationSheet({ citation: match.citation })}
-                    layout={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 4,
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      paddingTop: 4,
-                      paddingBottom: 4,
-                    }}
-                    style={{
-                      background: `${theme.userBubbleForeground}20`,
-                      cornerRadius: 10,
-                    }}
-                  >
-                    <Icon name="text.bubble" size={11} color={theme.userBubbleForeground} />
-                    <Text
-                      fontSize={12}
-                      fontWeight="medium"
-                      color={theme.userBubbleForeground}
-                      numberOfLines={1}
-                      iosRenderer="label"
-                    >
-                      {assistantCitationLabel(match.citation)}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            ) : null}
-            {bubbleAttachments.map((attachment) =>
-              isImageAttachment(attachment) ? (
-                <AttachmentImage
-                  key={attachment.id}
-                  threadRef={threadRef}
-                  attachment={attachment}
-                  gallery={bubbleImages}
-                  views={bubbleViews}
-                  size={
-                    inlineAttachmentIds.size > 0
-                      ? { width: 96, height: 96 }
-                      : { width: mediaWidth - 28, height: Math.round((mediaWidth - 28) / 1.3) }
-                  }
-                  cornerRadius={14}
-                  background={`${theme.userBubbleForeground}26`}
-                />
-              ) : (
-                <AttachmentFileCard
-                  key={attachment.id}
-                  threadRef={threadRef}
-                  attachment={attachment}
-                  maxWidth={mediaWidth - 28}
-                />
-              ),
-            )}
-            {markdown !== null ? (
-              <MessageMarkdown threadRef={threadRef} text={markdown} variant="userBubble" />
-            ) : text.length > 0 ? (
-              <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
-                {shown}
-              </Text>
-            ) : null}
-            {body.quotes.map(({ record, start }) => (
-              <FileQuoteCard key={start} record={record} />
-            ))}
+            <UserMessageBubbleContent
+              threadRef={threadRef}
+              citations={citations}
+              bubbleAttachments={bubbleAttachments}
+              inlineAttachmentIds={inlineAttachmentIds}
+              bubbleViews={bubbleViews}
+              mediaWidth={mediaWidth}
+              markdown={markdown}
+              text={text}
+              shown={shown}
+              quotes={body.quotes}
+            />
           </View>
         ) : null}
         <View layout={USER_META_LAYOUT}>
@@ -678,6 +876,7 @@ function Chevron(props: {
   readonly expanded: boolean;
   readonly collapsed: "right" | "down";
   readonly size: number;
+  readonly color?: ColorValue;
 }) {
   const theme = useTheme();
   return (
@@ -690,7 +889,7 @@ function Chevron(props: {
           : `chevron.${props.collapsed}`
       }
       size={props.size}
-      color={theme.iconSubtle}
+      color={props.color ?? theme.iconSubtle}
     />
   );
 }
@@ -1639,11 +1838,21 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
   const { entry } = props.row;
   switch (entry.type) {
     case "message":
-      return entry.message.role === "user" ? (
-        <UserMessage entry={entry} />
-      ) : (
-        <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />
-      );
+      if (entry.message.role !== "user") {
+        return <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />;
+      }
+      if (
+        !isThreadMoveMessage(entry.message) &&
+        resolveUserMessagePresentation(entry.message).attribution === "automation"
+      ) {
+        return (
+          <AutomationMessage
+            entry={entry}
+            expanded={props.row.expandedRowIds.includes(automationRowId(entry.message.id))}
+          />
+        );
+      }
+      return <UserMessage entry={entry} />;
     case "run-fold":
       return (
         <RunFold
