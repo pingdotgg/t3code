@@ -5783,6 +5783,8 @@ function claudeRunIdsNotClosed(
   return new Set([...runIds].filter((runId) => !closed.has(runId)));
 }
 
+type ClaudeUnnamedNoticeRun = "inferred" | "open" | "maybe-closed";
+
 // The native run whose notice a wake's result answered, when Claude named one.
 function claudeAnsweredRunId(message: SDKMessage | undefined): string | undefined {
   return message !== undefined && isClaudeTaskNotificationOriginResult(message)
@@ -7380,12 +7382,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // The newest native run id Claude named for each task of a session. Never a T3 run id.
         const newestTaskRunIds = new Map<string, string>();
         // Checked once, when a frame first takes effect: a held frame can follow a newer run's
-        // frames, while a wake replays its buffer in the order that was admitted.
-        const admittedTaskRunFrames = new WeakSet<SDKMessage>();
+        // frames, while a wake replays its buffer in the order that was admitted. Each admitted
+        // frame keeps the newest run that was named for its task at that time.
+        const admittedTaskRunFrames = new WeakMap<SDKMessage, string | undefined>();
         const isLateTaskRunFrame = (message: SDKMessage) => {
           if (message.type !== "system" || admittedTaskRunFrames.has(message)) return false;
           if (!admitClaudeTaskRunFrame(newestTaskRunIds, message)) return true;
-          admittedTaskRunFrames.add(message);
+          admittedTaskRunFrames.set(
+            message,
+            "task_id" in message
+              ? newestTaskRunIds.get(claudeTaskRunKey(message.session_id, message.task_id))
+              : undefined,
+          );
           return false;
         };
         const wakeBuffers = yield* Ref.make(
@@ -7408,6 +7416,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 readonly nativeRunId?: string;
                 // Left for a later wake by a wake that was offered before its result.
                 readonly offered?: boolean;
+                // Kept when a user's turn took a task result that named no run. That result may
+                // have answered this notice, and no frame can tell.
+                readonly maybeAnswered?: boolean;
               }
             >
           >;
@@ -7449,21 +7460,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           nativeThreadId: string,
           nativeRunId: string,
         ) {
-          const answeredTaskId = yield* Ref.modify(
-            wakeReportsByNativeThread,
-            ({ userTurns, reports }) => {
-              const taskId = [...(reports.get(nativeThreadId) ?? [])].find(
-                ([, entry]) => entry.nativeRunId === nativeRunId,
-              )?.[0];
-              if (taskId === undefined) return [taskId, { userTurns, reports }] as const;
-              const remaining = new Map(reports.get(nativeThreadId));
-              remaining.delete(taskId);
-              return [
-                taskId,
-                { userTurns, reports: new Map(reports).set(nativeThreadId, remaining) },
-              ] as const;
-            },
-          );
+          yield* Ref.update(wakeReportsByNativeThread, ({ userTurns, reports }) => {
+            const taskId = [...(reports.get(nativeThreadId) ?? [])].find(
+              ([, entry]) => entry.nativeRunId === nativeRunId,
+            )?.[0];
+            if (taskId === undefined) return { userTurns, reports };
+            const remaining = new Map(reports.get(nativeThreadId));
+            remaining.delete(taskId);
+            return { userTurns, reports: new Map(reports).set(nativeThreadId, remaining) };
+          });
+          yield* answerNestedNotices(nativeThreadId, nativeRunId);
+        });
+        // Marks as answered the buffered nested notices that the root got for this run: those
+        // that name it, and those that name none and arrived when it was the newest run of their
+        // task. Without a run, marks each such notice that names none.
+        const answerNestedNotices = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          nativeRunId: string | undefined,
+        ) {
           const nestedTaskIds = yield* Ref.get(nestedSubagentOwnerTaskIds);
           yield* Ref.update(wakeBuffers, (current) => {
             const buffered = current.get(nativeThreadId);
@@ -7471,13 +7485,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (entry) =>
                 entry.type === "system" &&
                 entry.subtype === "task_notification" &&
-                entry.run_id === nativeRunId &&
+                (entry.run_id ??
+                  (nativeRunId === undefined ? undefined : admittedTaskRunFrames.get(entry))) ===
+                  nativeRunId &&
                 nestedTaskIds.has(entry.task_id) &&
                 !ownerOnlyNotices.has(entry),
             );
-            if (buffered === undefined || (answeredTaskId === undefined && answered.length === 0)) {
-              return current;
-            }
+            if (buffered === undefined || answered.length === 0) return current;
             for (const entry of answered) answeredNotices.add(entry);
             return new Map(current).set(nativeThreadId, {
               ...buffered,
@@ -7568,7 +7582,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           yield* Ref.update(wakeReportsByNativeThread, ({ userTurns, reports }) => {
             const held = reports.get(nativeThreadId);
             if (held === undefined) return { userTurns, reports };
-            const kept = new Map([...held].filter(([, entry]) => entry.nativeRunId !== undefined));
+            const kept = new Map(
+              [...held].flatMap(([taskId, entry]) =>
+                entry.nativeRunId === undefined
+                  ? []
+                  : [[taskId, { ...entry, maybeAnswered: true }] as const],
+              ),
+            );
             const updated = new Map(reports);
             if (kept.size === 0) updated.delete(nativeThreadId);
             else updated.set(nativeThreadId, kept);
@@ -7785,9 +7805,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               // A retired wake's notice runs that no lifecycle result has closed. Absent when a
               // notice named no run.
               readonly openRunIds?: ReadonlySet<string>;
-              // Set when nothing named the run of a retired wake's notice. A lifecycle result behind
-              // that notice may have closed its run, and no frame can tell.
-              readonly unnamedRun?: "open" | "maybe-closed";
+              // Set when a retired wake's notice named no run. "inferred": a start or a roster had
+              // named that run when the notice arrived, and `openRunIds` holds it. Otherwise nothing
+              // named it: a lifecycle result behind the notice may have closed it, and no frame can
+              // tell.
+              readonly unnamedRun?: ClaudeUnnamedNoticeRun;
               // The buffered root frames of an "undecided" turn.
               readonly undecidedTurn?: ReadonlyArray<SDKMessage>;
               // Offered as Monitor progress, which starts no delegated follow-up.
@@ -12149,6 +12171,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return owner !== undefined && owner.task.status !== "running";
         });
 
+        const recordNestedWakeReport = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          notice: Extract<SDKMessage, { readonly subtype: "task_notification" }>,
+          nativeRunId: string,
+        ) {
+          const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(notice.task_id);
+          yield* recordWakeReport(
+            nativeThreadId,
+            notice.task_id,
+            {
+              kind: "subagent",
+              label: registered?.task.title ?? undefined,
+              outcome: claudeTaskOutcome(notice.status),
+              childThreadId: registered?.childThreadId,
+            },
+            nativeRunId,
+          );
+        });
+
         const holdsNestedWakeReport = Effect.fnUntraced(function* (
           nativeThreadId: string,
           nativeRunId?: string,
@@ -12161,20 +12202,70 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
         });
 
+        // Buffered nested notices that name no run, each with the run of its task. The root got
+        // the notice, no result has answered it, and a start or a roster had named that run when
+        // it arrived and has named none newer. No report is recorded for such a notice: only a
+        // turn result that names the run ties the notice to that turn.
+        const untaggedNestedNotices = Effect.fnUntraced(function* (nativeThreadId: string) {
+          const nestedTaskIds = yield* Ref.get(nestedSubagentOwnerTaskIds);
+          const buffered = (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [];
+          return new Map(
+            buffered.flatMap((entry) => {
+              if (
+                entry.type !== "system" ||
+                entry.subtype !== "task_notification" ||
+                entry.run_id !== undefined ||
+                !nestedTaskIds.has(entry.task_id) ||
+                ownerOnlyNotices.has(entry) ||
+                answeredNotices.has(entry)
+              ) {
+                return [];
+              }
+              const runId = admittedTaskRunFrames.get(entry);
+              return runId !== undefined &&
+                runId === newestTaskRunIds.get(claudeTaskRunKey(entry.session_id, entry.task_id))
+                ? [[entry, runId] as const]
+                : [];
+            }),
+          );
+        });
+
+        // Whether a held nested notice is of this run. A notice that names no run gets its report
+        // here, so the wake of the turn that answered it names the agent.
+        const answersHeldNestedNotice = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          nativeRunId: string,
+        ) {
+          if (yield* holdsNestedWakeReport(nativeThreadId, nativeRunId)) return true;
+          const notice = [...(yield* untaggedNestedNotices(nativeThreadId))].find(
+            ([, runId]) => runId === nativeRunId,
+          )?.[0];
+          if (notice === undefined) return false;
+          yield* recordNestedWakeReport(nativeThreadId, notice, nativeRunId);
+          return true;
+        });
+
         // Whether the root turn that starts behind a cancelled wake's lifecycle results is the one
-        // Claude owes a held nested notice. It is "owed" when those results closed every run of
-        // the wake. It is "undecided" when one of them may have closed a run that nothing named:
-        // the turn is then the cancelled wake's own unless its result names the nested notice.
+        // Claude owes a held nested notice. "owed": those results closed every run of the wake,
+        // and each notice named its run. "undecided": a notice named no run, so the turn is the
+        // cancelled wake's own unless its result names the nested notice.
         const owedNestedRootTurn = Effect.fnUntraced(function* (
           nativeThreadId: string,
           wake: {
             readonly openRunIds?: ReadonlySet<string> | undefined;
-            readonly unnamedRun?: "open" | "maybe-closed" | undefined;
+            readonly unnamedRun?: ClaudeUnnamedNoticeRun | undefined;
           },
         ) {
-          if (!(yield* holdsNestedWakeReport(nativeThreadId))) return null;
-          if (wake.openRunIds?.size === 0) return "owed";
-          return wake.unnamedRun === "maybe-closed" ? "undecided" : null;
+          const closed =
+            wake.openRunIds?.size === 0
+              ? wake.unnamedRun === undefined
+                ? "owed"
+                : "undecided"
+              : wake.unnamedRun === "maybe-closed"
+                ? "undecided"
+                : null;
+          if (closed === null || (yield* holdsNestedWakeReport(nativeThreadId))) return closed;
+          return (yield* untaggedNestedNotices(nativeThreadId)).size > 0 ? "undecided" : null;
         });
 
         // The turn was the cancelled wake's own, so its frames go as they would have on arrival.
@@ -12304,7 +12395,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             requested?.retired === "undecided" &&
             answeredRunId !== undefined &&
             !isClaudeEmptyTaskNotificationSuccess(message) &&
-            (yield* holdsNestedWakeReport(wakeInput.nativeThreadId, answeredRunId));
+            (yield* answersHeldNestedNotice(wakeInput.nativeThreadId, answeredRunId));
           if (answersNestedNotice) yield* releaseContinuationLatch(wakeInput.nativeThreadId);
           const latch = answersNestedNotice ? undefined : requested;
           const retired = latch?.retired;
@@ -12350,9 +12441,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ...(latch.openRunIds === undefined
                   ? {}
                   : { openRunIds: claudeRunIdsNotClosed(latch.openRunIds, [message]) }),
-                ...(latch.unnamedRun === undefined ? {} : { unnamedRun: "maybe-closed" }),
+                ...(latch.unnamedRun === "open" ? { unnamedRun: "maybe-closed" } : {}),
               });
             } else if (message.type === "result") {
+              // The cancelled wake's own turn answered the nested notices that name no run, as
+              // its replay would have. Their summaries are the text of no later wake.
+              yield* answerNestedNotices(wakeInput.nativeThreadId, undefined);
               yield* releaseContinuationLatch(wakeInput.nativeThreadId);
               yield* offerBufferedWake(wakeInput.nativeThreadId);
             } else if (isClaudeRootTurnFrame(message)) {
@@ -12476,10 +12570,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const end = buffered?.messages.find(
             (entry) => entry.type === "result" && !isClaudeEmptyTaskNotificationSuccess(entry),
           );
-          // A recorded report names finished work, which outranks Monitor progress.
+          // A lifecycle result that opens the offer is the last frame, and names the run it closed.
+          const answeredRunId = claudeAnsweredRunId(end ?? buffered?.messages.at(-1));
+          const held = (yield* Ref.get(wakeReportsByNativeThread)).reports.get(nativeThreadId);
+          // A recorded report names finished work, which outranks Monitor progress. A report that
+          // an earlier result may have answered does not: a turn start cannot tell a Monitor event
+          // from the turn of that notice. Only a result that names its run gives it to this wake.
           const monitorEvent =
-            ((yield* Ref.get(wakeReportsByNativeThread)).reports.get(nativeThreadId)?.size ?? 0) ===
-              0 && isClaudeMonitorEventWake(buffered?.messages ?? []);
+            isClaudeMonitorEventWake(buffered?.messages ?? []) &&
+            [...(held?.values() ?? [])].every(
+              (entry) => entry.maybeAnswered === true && entry.nativeRunId !== answeredRunId,
+            );
           const shouldOffer = yield* Ref.modify(requestedContinuations, (current) => {
             if (current.has(nativeThreadId)) {
               return [false, current] as const;
@@ -12491,12 +12592,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (!shouldOffer) {
             return;
           }
-          // A lifecycle result that opens the offer is the last frame, and names the run it closed.
-          const reports = yield* takeWakeReports(
-            nativeThreadId,
-            claudeAnsweredRunId(end ?? buffered?.messages.at(-1)),
-            end === undefined,
-          );
+          const reports = monitorEvent
+            ? undefined
+            : yield* takeWakeReports(nativeThreadId, answeredRunId, end === undefined);
           const subagents = yield* Ref.get(sessionSubagentsByTaskId);
           // A notice held behind its buffered start was reported before its thread existed. Replay
           // of that start derives the thread from this provider thread and the task.
@@ -12562,30 +12660,34 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // that only its owner got is not the wake's, and gets no lifecycle result of the root.
           const lifecycleEndIndex = wakeFrames.findLastIndex(isClaudeEmptyTaskNotificationSuccess);
           const opened = wakeFrames.slice(lifecycleEndIndex + 1).some(isClaudeRootTurnFrame);
+          const untagged = yield* untaggedNestedNotices(nativeThreadId);
           const ownNotices = wakeFrames.flatMap((entry) =>
             entry.type === "system" &&
             entry.subtype === "task_notification" &&
             !ownerOnlyNotices.has(entry) &&
-            nestedRunId(entry.task_id) === undefined
+            nestedRunId(entry.task_id) === undefined &&
+            !untagged.has(entry)
               ? [entry]
               : [],
           );
-          // A notice that names no run is of the newest run that a start or a roster named for
-          // its task.
+          // A notice that names no run is of the newest run that a start or a roster had named
+          // for its task when the notice arrived. A later roster level tells nothing about it.
           const noticeRunId = (entry: (typeof ownNotices)[number]) =>
-            entry.run_id ?? newestTaskRunIds.get(claudeTaskRunKey(entry.session_id, entry.task_id));
+            entry.run_id ?? admittedTaskRunFrames.get(entry);
           const runIds = ownNotices.flatMap((entry) => noticeRunId(entry) ?? []);
           const openRunIds =
             runIds.length > 0 && runIds.length === ownNotices.length
               ? claudeRunIdsNotClosed(runIds, wakeFrames)
               : undefined;
           const unnamedNotice = ownNotices.find((entry) => noticeRunId(entry) === undefined);
-          const unnamedRun =
-            unnamedNotice === undefined
-              ? undefined
-              : lifecycleEndIndex > wakeFrames.indexOf(unnamedNotice)
-                ? ("maybe-closed" as const)
-                : ("open" as const);
+          const unnamedRun: ClaudeUnnamedNoticeRun | undefined =
+            unnamedNotice !== undefined
+              ? lifecycleEndIndex > wakeFrames.indexOf(unnamedNotice)
+                ? "maybe-closed"
+                : "open"
+              : ownNotices.some((entry) => entry.run_id === undefined)
+                ? "inferred"
+                : undefined;
           const closure = {
             ...(openRunIds === undefined ? {} : { openRunIds }),
             ...(unnamedRun === undefined ? {} : { unnamedRun }),
@@ -12598,7 +12700,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const answersNestedNotice =
             owedTurn === "undecided" &&
             turnRunId !== undefined &&
-            (yield* holdsNestedWakeReport(nativeThreadId, turnRunId));
+            (yield* answersHeldNestedNotice(nativeThreadId, turnRunId));
           // Root frames already buffered behind that lifecycle result are the owed turn's, so the
           // wake ends at the result and they stay for a wake of their own.
           const end =
@@ -12611,19 +12713,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // A result that names a nested notice's run retires it with this wake. One that names no
           // run retires the notices this wake's offer left, and none that arrived after the offer.
           // A lifecycle result that names no run answers no notice, so it retires none of them.
+          // A nested notice that names no run stays until a turn result ends the wake.
           const endRunId = claudeAnsweredRunId(end);
-          const outlivesWake = (taskId: string) => {
-            const runId = nestedRunId(taskId);
-            if (runId === undefined) return false;
+          const outlivesWake = (entry: (typeof ownNotices)[number]) => {
+            const runId = nestedRunId(entry.task_id);
+            if (runId === undefined) {
+              return (
+                untagged.has(entry) &&
+                (end === undefined || isClaudeEmptyTaskNotificationSuccess(end))
+              );
+            }
             if (end === undefined) return true;
             if (endRunId !== undefined) return endRunId !== runId;
-            return isClaudeEmptyTaskNotificationSuccess(end) || !reports?.get(taskId)?.offered;
+            return (
+              isClaudeEmptyTaskNotificationSuccess(end) || !reports?.get(entry.task_id)?.offered
+            );
           };
           const retiredTaskIds = new Set(
             retired.flatMap((entry) =>
               entry.type === "system" &&
               entry.subtype === "task_notification" &&
-              !outlivesWake(entry.task_id)
+              !outlivesWake(entry)
                 ? [entry.task_id]
                 : [],
             ),
@@ -12688,7 +12798,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           retired: "unopened" | "opened" | "undecided",
           state: {
             readonly openRunIds?: ReadonlySet<string>;
-            readonly unnamedRun?: "open" | "maybe-closed";
+            readonly unnamedRun?: ClaudeUnnamedNoticeRun;
             readonly undecidedTurn?: ReadonlyArray<SDKMessage>;
           } = {},
         ) =>
@@ -14218,18 +14328,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               !bufferedWakeSources.has(message) &&
               (yield* isRootNoticeOfNestedSubagent(message))
             ) {
-              const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
-              yield* recordWakeReport(
-                liveQuery.nativeThreadId,
-                message.task_id,
-                {
-                  kind: "subagent",
-                  label: registered?.task.title ?? undefined,
-                  outcome: claudeTaskOutcome(message.status),
-                  childThreadId: registered?.childThreadId,
-                },
-                message.run_id,
-              );
+              yield* recordNestedWakeReport(liveQuery.nativeThreadId, message, message.run_id);
             }
             yield* Ref.update(backgroundedSubagentTaskIds, (current) => {
               if (!current.has(message.task_id)) return current;
