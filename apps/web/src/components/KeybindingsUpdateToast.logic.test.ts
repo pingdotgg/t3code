@@ -19,6 +19,16 @@ function keybindingsUpdated(issueMessages: ReadonlyArray<string>): ServerConfigS
 }
 
 describe("keybindings update toast", () => {
+  it("summarizes multiple skipped shortcuts in one warning", () => {
+    const controller = createKeybindingsUpdateToastController({});
+    const event = keybindingsUpdated(Array.from({ length: 43 }, (_, i) => `Unknown command ${i}`));
+    expect(controller.handle(event)).toEqual({
+      _tag: "InvalidConfiguration",
+      message: "Skipped 43 invalid shortcuts in keybindings.json. Other shortcuts still work.",
+    });
+    expect(controller.handle(event)).toBeNull();
+  });
+
   it("shows one warning when a save and the file watcher report the same issue", () => {
     let currentTime = 0;
     const controller = createKeybindingsUpdateToastController({ now: () => currentTime });

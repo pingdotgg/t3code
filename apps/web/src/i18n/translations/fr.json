@@ -23571,5 +23571,25 @@
     "Sur cette machine, mettez T3 Code à jour manuellement vers la version ",
     ["version"],
     "."
+  ],
+  "5799c882cbd5fe62": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " raccourci invalide ignoré dans ",
+          ["file"],
+          ". Les autres raccourcis fonctionnent toujours."
+        ],
+        "other": [
+          ["count"],
+          " raccourcis invalides ignorés dans ",
+          ["file"],
+          ". Les autres raccourcis fonctionnent toujours."
+        ]
+      }
+    ]
   ]
 }

@@ -1,4 +1,7 @@
 import type { ServerConfigStreamEvent } from "@t3tools/contracts";
+import { msg, part, plural } from "gt-react";
+
+import { m } from "../i18n/messages";
 
 const KEYBINDINGS_TOAST_COOLDOWN_MS = 2_000;
 
@@ -31,7 +34,20 @@ export function createKeybindingsUpdateToastController(input: {
       }
 
       const issue = issues.find((entry) => entry.kind.startsWith("keybindings."));
-      const key = issue ? `invalid:${issue.message}` : "success";
+      const skipped = issues.filter((entry) => entry.kind === "keybindings.invalid-entry").length;
+      const message =
+        skipped > 1
+          ? m(
+              msg`${plural(
+                { count: skipped },
+                {
+                  one: part`Skipped ${{ count: skipped }} invalid shortcut in ${{ file: "keybindings.json" }}. Other shortcuts still work.`,
+                  other: part`Skipped ${{ count: skipped }} invalid shortcuts in ${{ file: "keybindings.json" }}. Other shortcuts still work.`,
+                },
+              )}`,
+            )
+          : issue?.message;
+      const key = message !== undefined ? `invalid:${message}` : "success";
       const alreadyWarned = key === lastInvalidKey;
       lastInvalidKey = issue ? key : null;
       // Every reconnect sends a snapshot: warn once per distinct problem, never a success toast.
@@ -39,9 +55,8 @@ export function createKeybindingsUpdateToastController(input: {
         return null;
       }
 
-      const decision: KeybindingsUpdateToastDecision = issue
-        ? { _tag: "InvalidConfiguration", message: issue.message }
-        : { _tag: "Success" };
+      const decision: KeybindingsUpdateToastDecision =
+        message !== undefined ? { _tag: "InvalidConfiguration", message } : { _tag: "Success" };
 
       // A save and the server's file watcher each publish the same snapshot,
       // so an identical toast inside the cooldown is the same change twice.

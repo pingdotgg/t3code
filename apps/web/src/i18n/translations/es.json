@@ -23463,5 +23463,27 @@
     "Actualiza T3 Code a la versión ",
     ["version"],
     " manualmente en este equipo."
+  ],
+  "5799c882cbd5fe62": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Se omitió ",
+          ["count"],
+          " atajo no válido en ",
+          ["file"],
+          ". Los demás atajos siguen funcionando."
+        ],
+        "other": [
+          "Se omitieron ",
+          ["count"],
+          " atajos no válidos en ",
+          ["file"],
+          ". Los demás atajos siguen funcionando."
+        ]
+      }
+    ]
   ]
 }

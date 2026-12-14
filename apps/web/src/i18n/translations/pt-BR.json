@@ -23472,5 +23472,25 @@
     "Atualize o T3 Code manualmente para a versão ",
     ["version"],
     " nesta máquina."
+  ],
+  "5799c882cbd5fe62": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " atalho inválido em ",
+          ["file"],
+          " foi ignorado. Os outros atalhos continuam funcionando."
+        ],
+        "other": [
+          ["count"],
+          " atalhos inválidos em ",
+          ["file"],
+          " foram ignorados. Os outros atalhos continuam funcionando."
+        ]
+      }
+    ]
   ]
 }
