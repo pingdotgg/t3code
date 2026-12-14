@@ -777,6 +777,33 @@ describe("pools", () => {
     ).toContainEqual(["pro@example.com", 95]);
   });
 
+  it.each([
+    { plan: "Claude Max Subscription", quota: window, remaining: 17 },
+    { plan: "Claude Max Subscription", quota: weekly, remaining: 17 },
+    { plan: "Claude Ultra Subscription", quota: weekly, remaining: 9 },
+    // Ultra has no published 5-hour multiplier, so a temporary session window falls back to 1:1.
+    { plan: "Claude Ultra Subscription", quota: window, remaining: 50 },
+  ])("weights pooled $quota.kind limits for $plan and Pro", ({ plan, quota, remaining }) => {
+    const subscription = (id: string, label: string, usedPercent: number) =>
+      provider({
+        driver: claude,
+        instanceId: ProviderInstanceId.make(id),
+        auth: { status: "authenticated", label },
+        usageLimits: { checkedAt, windows: [{ ...quota, usedPercent }] },
+      });
+    const providers = [
+      subscription("spent", plan, 100),
+      subscription("unused", "Claude Pro Subscription", 0),
+    ];
+    const accounts = collectLimitAccounts(
+      new Map([[EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers } }]]),
+    );
+    const [pooled] = collectLimitPools(accounts, now)[0]!.windows;
+    const reset = pooled?.resets.find(({ member }) => member.account.plan === plan);
+    expect.soft(pooled?.remainingPercent).toBe(remaining);
+    expect(reset?.restoresPercent).toBe(100 - remaining);
+  });
+
   it("pools windows by id across accounts and orders resets by when they land", () => {
     const input = new Map([
       [

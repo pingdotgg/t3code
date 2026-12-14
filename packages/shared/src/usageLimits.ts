@@ -764,16 +764,18 @@ const CODEX_PLAN_CAPACITY: Record<string, number> = {
   "ChatGPT Pro 100 Subscription": 5,
   "ChatGPT Pro 200 Subscription": 20,
 };
-// Claude's published plan multipliers describe the session allowance only.
-const CLAUDE_SESSION_CAPACITY: Record<string, number> = { Pro: 1, Max: 5, Ultra: 20 };
+// Max is 5x Pro (5-hour and weekly); Ultra is 10x Pro weekly with no published 5-hour multiplier.
+const CLAUDE_PLAN_CAPACITY: Record<string, number> = {
+  "Claude Pro Subscription": 1,
+  "Claude Max Subscription": 5,
+};
 
 function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["kind"]) {
-  if (!account.plan) return undefined;
-  if (account.driver === "codex" && (kind === "session" || kind === "weekly")) {
-    return CODEX_PLAN_CAPACITY[account.plan];
-  }
-  if (account.driver === "claudeAgent" && kind === "session") {
-    return CLAUDE_SESSION_CAPACITY[account.plan];
+  if (!account.plan || (kind !== "session" && kind !== "weekly")) return undefined;
+  if (account.driver === "codex") return CODEX_PLAN_CAPACITY[account.plan];
+  if (account.driver === "claudeAgent") {
+    if (account.plan === "Claude Ultra Subscription") return kind === "weekly" ? 10 : undefined;
+    return CLAUDE_PLAN_CAPACITY[account.plan];
   }
   return undefined;
 }
