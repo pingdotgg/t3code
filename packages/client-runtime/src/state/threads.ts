@@ -19,6 +19,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as Option from "effect/Option";
@@ -223,6 +224,24 @@ function matchesThreadSnapshot(
   );
 }
 
+// Search ranks come from the shell. On a warm reopen, keep the newer cursor in memory
+// and let the next cold resume replay the opens from the saved transcript's own cursor.
+function onlyOpenStatsChanged(
+  previous: EnvironmentThreadState,
+  items?: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
+): boolean {
+  if (items === undefined || Option.isNone(previous.data)) return false;
+  const visitedAt = previous.data.value.thread.lastVisitedAt?.epochMilliseconds;
+  return items.every(
+    (item) =>
+      item.kind === "synchronized" ||
+      (item.kind === "event" &&
+        item.event.type === "thread.visit-recorded" &&
+        item.event.payload.opens !== undefined &&
+        item.event.payload.lastVisitedAt?.epochMilliseconds === visitedAt),
+  );
+}
+
 function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
   return {
     ...value,
@@ -266,7 +285,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
   );
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
+  const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
   const environmentId = supervisor.target.environmentId;
+  const inRegistry = Option.match(registry, {
+    onNone: () => Effect.succeed(true),
+    onSome: (service) =>
+      SubscriptionRef.get(service.entries).pipe(Effect.map((map) => map.has(environmentId))),
+  });
+  // Only a removal counts: an environment the registry never listed still saves its cache.
+  const isEnvironmentRegistered = (yield* inRegistry) ? inRegistry : Effect.succeed(true);
   const candidate = resumeCache?.snapshot;
   const retained =
     candidate &&
@@ -332,7 +359,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // Save only completed data/cursor updates. A canceled scope must not cache
   // a cursor whose event has not reached the data yet.
   const announceRequests = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
-  const remember = Effect.gen(function* () {
+  const resumedFromMemory = retained !== undefined;
+  const remember = Effect.fnUntraced(function* (
+    items?: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
+  ) {
     const current = yield* SubscriptionRef.get(state);
     const sequence = yield* SubscriptionRef.get(lastSequence);
     // Only a synchronized projection from the scope that owns the thread is
@@ -342,15 +372,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (owns && current.status === "deleted") announceRequests([]);
     else if (owns && current.status === "live" && Option.isSome(current.data))
       announceRequests(current.data.value.runtimeRequests);
+    const projection = Option.getOrNull(current.data);
     committed = {
       state: current,
       sequence,
       acceptsBoundedSnapshots: yield* Ref.get(acceptsBoundedSocketSnapshots),
       persisted:
         committed.persisted &&
-        matchesThreadSnapshot(committed, Option.getOrNull(current.data), sequence, current.history),
+        (matchesThreadSnapshot(committed, projection, sequence, current.history) ||
+          (resumedFromMemory && onlyOpenStatsChanged(committed.state, items))),
     };
-    if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
+    if (resumeCache?.owner === owner) {
+      resumeCache.snapshot = (yield* isEnvironmentRegistered) ? committed : undefined;
+    }
   });
   const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
   let queuedSnapshot = Option.getOrUndefined(cached);
@@ -365,6 +399,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     snapshot: OrchestrationV2ThreadDetailSnapshot,
   ) {
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
+    if (!(yield* isEnvironmentRegistered)) return;
     if (committed.state.status === "deleted") return;
     if (
       committed.persisted &&
@@ -378,20 +413,24 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return;
     yield* cache.saveThread(environmentId, snapshot).pipe(
       Effect.tap(() =>
-        Effect.sync(() => {
-          savedSnapshot = snapshot;
-          if (
-            !matchesThreadSnapshot(
-              committed,
-              snapshot.projection,
-              snapshot.snapshotSequence,
-              historyMetaFromSnapshot(snapshot),
+        isEnvironmentRegistered.pipe(
+          Effect.map((registered) => {
+            savedSnapshot = snapshot;
+            if (
+              !matchesThreadSnapshot(
+                committed,
+                snapshot.projection,
+                snapshot.snapshotSequence,
+                historyMetaFromSnapshot(snapshot),
+              )
             )
-          )
-            return;
-          committed = { ...committed, persisted: true };
-          if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
-        }),
+              return;
+            committed = { ...committed, persisted: true };
+            if (resumeCache?.owner === owner) {
+              resumeCache.snapshot = registered ? committed : undefined;
+            }
+          }),
+        ),
       ),
       Effect.catch((error) =>
         Effect.logWarning("Could not persist the thread cache.").pipe(
@@ -406,9 +445,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   });
 
   yield* Effect.addFinalizer(() =>
-    Effect.suspend(() => {
+    Effect.gen(function* () {
+      if (!(yield* isEnvironmentRegistered)) {
+        if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
+        return;
+      }
       const { state: current, sequence: snapshotSequence } = committed;
-      return Option.match(current.data, {
+      yield* Option.match(current.data, {
         onNone: () => Effect.void,
         onSome: (projection) =>
           !current.history.expanded
@@ -551,7 +594,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         sequence,
       };
     });
-    yield* remember;
+    yield* remember();
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     yield* cache.removeThread(environmentId, threadId).pipe(
       Effect.catch((error) =>
@@ -938,7 +981,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           attempt = undefined;
           yield* Ref.set(awaitingCompletion, true);
         }
-        yield* remember;
+        yield* remember(items);
       }),
     );
   });
@@ -980,6 +1023,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           ? (gap?.cursor ?? null)
           : current.history.historyCursor;
     const jumping = workAnchorId === undefined && throughEntryId !== undefined;
+    const throughStart =
+      range?.throughStart === true && !jumping && !fromGap && workAnchorId === undefined;
     const reachesTarget = (item: OrchestrationV2TurnItem) =>
       item.id === throughEntryId || ("messageId" in item && item.messageId === throughEntryId);
     if (current.status === "deleted" || Option.isNone(current.data)) return { _tag: "noop" };
@@ -1026,12 +1071,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       workAnchorId !== undefined && workCursor(latest) !== null
         ? { _tag: "error", message: WORK_HISTORY_CHANGED_ERROR }
         : { _tag: "noop" };
-    if (workAnchorId === undefined)
-      yield* patchHistoryMeta((history) =>
-        holdsPosition(history, requestCursor)
-          ? { ...history, loading: true, error: null }
-          : history,
-      );
+    const markLoading =
+      workAnchorId === undefined
+        ? patchHistoryMeta((history) =>
+            holdsPosition(history, requestCursor)
+              ? { ...history, loading: true, error: null }
+              : history,
+          )
+        : Effect.void;
     const failLoad = (message: string) =>
       SubscriptionRef.modify(
         state,
@@ -1131,7 +1178,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           cursor: fetchCursor,
           throughEntryId: workAnchorId ?? throughEntryId,
           view: workAnchorId === undefined ? undefined : "work",
-          detach,
+          detach: detach || throughStart,
+          throughStart: throughStart && fetchCursor === initialCursor,
           deferTurns,
           signer: dpopSigner,
           remoteAuthorization,
@@ -1162,7 +1210,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                       })
                     : EMPTY_THREAD_HISTORY_META;
                 yield* setThread(reloadResult.snapshot.projection, { history });
-                yield* remember;
+                yield* remember();
                 yield* Queue.offer(resubscribes, undefined);
                 return { _tag: "loaded" } as const;
               }),
@@ -1213,7 +1261,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               row.item.type !== "run_interrupt_request" && row.item.ordinal <= gap.afterOrdinal,
           );
         const nextBudget =
-          workAnchorId !== undefined || jumping || closesGap
+          workAnchorId !== undefined || jumping || throughStart || closesGap
             ? null
             : nextEarlierHistoryContinuationBudget(page, continuationBudget);
         const keepPaging =
@@ -1221,7 +1269,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ? page.nextCursor !== null
             : page.detached !== true &&
               page.hasMoreHistory &&
-              (jumping ? !page.items.some(({ item }) => reachesTarget(item)) : nextBudget !== null);
+              (throughStart ||
+                (jumping
+                  ? !page.items.some(({ item }) => reachesTarget(item))
+                  : nextBudget !== null));
         if (keepPaging && (page.nextCursor === null || page.nextCursor === fetchCursor))
           return yield* failLoad(
             workAnchorId === undefined
@@ -1229,7 +1280,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               : "Work history did not advance.",
           );
         held.push(page);
-        if (jumping && keepPaging && page.nextCursor !== null) {
+        if ((jumping || throughStart) && keepPaging && page.nextCursor !== null) {
           fetchCursor = page.nextCursor;
           continue;
         }
@@ -1301,7 +1352,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 ];
               },
             );
-            if (applied._tag === "loaded") yield* remember;
+            if (applied._tag === "loaded") yield* remember();
             return applied;
           }),
         );
@@ -1311,20 +1362,23 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         requestCursor = activeCursor = fetchCursor = page.nextCursor;
       }
     });
-    return yield* runLoad.pipe(
-      Effect.onInterrupt(() =>
-        SubscriptionRef.update(state, (latest) => ({
-          ...latest,
-          history:
-            workAnchorId !== undefined || snapshotGeneration !== startGeneration
-              ? latest.history
-              : requestCursor !== null
-                ? clearActiveHistoryLoading(requestCursor, latest.history)
-                : latest.history.historyCursor === null && latest.history.loading
-                  ? { ...latest.history, loading: false }
-                  : latest.history,
-        })),
-      ),
+    return yield* Effect.acquireUseRelease(
+      markLoading,
+      () => runLoad,
+      (_, exit) =>
+        Exit.hasInterrupts(exit)
+          ? SubscriptionRef.update(state, (latest) => ({
+              ...latest,
+              history:
+                workAnchorId !== undefined || snapshotGeneration !== startGeneration
+                  ? latest.history
+                  : requestCursor !== null
+                    ? clearActiveHistoryLoading(requestCursor, latest.history)
+                    : latest.history.historyCursor === null && latest.history.loading
+                      ? { ...latest.history, loading: false }
+                      : latest.history,
+            }))
+          : Effect.void,
     );
   });
 
@@ -1361,7 +1415,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           const thread = settleTurnItems(threadId, latest.data.value, settled);
           if (thread !== latest.data.value) {
             yield* setThread(thread);
-            yield* remember;
+            yield* remember();
           }
           // An expanded timeline is never saved, so reload would bring the stale row back.
           // Repair the snapshot last handed to the cache instead, keeping its window and cursor.
@@ -1394,11 +1448,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   if (Option.isSome(historyController)) {
     const scope = yield* Scope.Scope;
     const registration = yield* historyController.value.register(environmentId, threadId, {
-      loadEarlier: (throughEntryId, workAnchorId, range) =>
-        loadEarlier(throughEntryId, workAnchorId, range).pipe(
-          Effect.forkIn(scope),
-          Effect.flatMap(Fiber.join),
-        ),
+      loadEarlier: (throughEntryId, workAnchorId, range) => {
+        const loading = Effect.forkIn(loadEarlier(throughEntryId, workAnchorId, range), scope);
+        return range?.throughStart
+          ? Effect.acquireUseRelease(loading, Fiber.join, Fiber.interrupt)
+          : Effect.flatMap(loading, Fiber.join);
+      },
       reconcilePendingWork: () =>
         reconcilePendingWork().pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
@@ -1546,7 +1601,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                       ? historyMetaFromSnapshot({ ...httpResult.snapshot, ...httpResult.history })
                       : EMPTY_THREAD_HISTORY_META;
                   yield* setThread(httpResult.snapshot.projection, { history });
-                  yield* remember;
+                  yield* remember();
                 }),
               );
               break;
@@ -1684,7 +1739,17 @@ function threadStateChanges(
         makeEnvironmentThreadState(threadId, resumeCache).pipe(Effect.map(SubscriptionRef.changes)),
       ),
     ),
-    environmentRemovals(environmentId).pipe(Stream.as(EMPTY_ENVIRONMENT_THREAD_STATE)),
+    environmentRemovals(environmentId).pipe(
+      Stream.tap(() =>
+        Effect.sync(() => {
+          if (resumeCache !== undefined) {
+            resumeCache.snapshot = undefined;
+            resumeCache.owner = undefined;
+          }
+        }),
+      ),
+      Stream.as(EMPTY_ENVIRONMENT_THREAD_STATE),
+    ),
   );
 }
 

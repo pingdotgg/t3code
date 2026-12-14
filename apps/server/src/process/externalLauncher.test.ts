@@ -303,7 +303,13 @@ it.effect.skipIf(windowsHost)(
       );
 
       assert.deepEqual(
-        spawned.map((command) => ({ command: command.command, env: command.options.env })),
+        spawned.map((command) => ({
+          command: command.command,
+          // The spawner leaves keys set to undefined out of the child's environment.
+          env: Object.fromEntries(
+            Object.entries(command.options.env ?? {}).filter(([, value]) => value !== undefined),
+          ),
+        })),
         ["xdg-open", "code"].map((command) => ({
           command,
           env: { PATH: binDir, DISPLAY: ":0" },
@@ -736,13 +742,19 @@ it.effect.each([
     reveal: "powershell",
     desktopHosted: true,
   },
+  {
+    name: "fails instead of starting an invisible Explorer from session 0",
+    session: 0,
+    reveal: "no-desktop",
+  },
 ] as const satisfies ReadonlyArray<{
   readonly name: string;
   readonly registry?: MockSpawnResult;
   readonly handler?: MockSpawnResult;
   readonly only?: string;
   readonly opener?: WindowsShellOpen.WindowsFolderOpenResult;
-  readonly reveal: "explorer" | "desktop-select" | "folder" | "powershell";
+  readonly reveal: "explorer" | "desktop-select" | "folder" | "powershell" | "no-desktop";
+  readonly session?: number;
   readonly desktopHosted?: boolean;
   readonly lookups?: number;
 }>)("$name", (testCase) =>
@@ -789,6 +801,10 @@ it.effect.each([
             return "opener" in testCase ? testCase.opener : "failed";
           },
           spawnResult: (command) => {
+            if (command.command === "C:\\Windows\\System32\\tasklist.exe") {
+              const session = "session" in testCase ? testCase.session : 1;
+              return { stdout: `"node.exe","4724","Services","${session}","60,464 K"\r\n` };
+            }
             if (!command.command.endsWith("reg.exe")) return undefined;
             const key = String(command.args[1]);
             if (key.endsWith("\\command")) return handler ?? registry;
@@ -802,7 +818,12 @@ it.effect.each([
 
     assert.deepEqual(
       spawned.map((command) => command.command),
-      Array("lookups" in testCase ? testCase.lookups : 3).fill("C:\\Windows\\System32\\reg.exe"),
+      [
+        "C:\\Windows\\System32\\tasklist.exe",
+        ...Array(
+          testCase.reveal === "no-desktop" ? 0 : "lookups" in testCase ? testCase.lookups : 3,
+        ).fill("C:\\Windows\\System32\\reg.exe"),
+      ],
     );
     assert.deepEqual(
       desktopReveals,
@@ -817,7 +838,15 @@ it.effect.each([
         : [],
     );
     assert.deepEqual(folderOpens, "opener" in testCase ? ["C:\\Users\\t3\\my project"] : []);
-    if (testCase.reveal !== "powershell") {
+    if (testCase.reveal === "no-desktop") {
+      assert.isTrue(Exit.isFailure(exit));
+      if (Exit.isFailure(exit)) {
+        assert.instanceOf(
+          Cause.squash(exit.cause),
+          ExternalLauncher.ExternalLauncherNoDesktopSessionError,
+        );
+      }
+    } else if (testCase.reveal !== "powershell") {
       assert.isTrue(Exit.isSuccess(exit));
     } else {
       // The PowerShell launch is reached; this host has no powershell.exe to run it.
@@ -955,6 +984,79 @@ it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on L
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect.skipIf(windowsHost)(
+  "discovers the Windows Cursor launcher in WSL without running it",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-wsl-" });
+      // Under WSL even `cursor --version` makes Cursor's Remote WSL scripts download its server.
+      const binDir = path.join(home, "AppData/Local/Programs/cursor/resources/app/bin");
+      const runs = path.join(home, "runs.log");
+      yield* fs.makeDirectory(binDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(binDir, "cursor"),
+        `#!/bin/sh\necho "$@" >> '${runs}'\necho 3.33.34\n`,
+      );
+      yield* fs.chmod(path.join(binDir, "cursor"), 0o755);
+      const editor = EDITORS.find((editor) => editor.id === "cursor")!;
+
+      const resolved = yield* resolveEditorCommand(editor, {
+        HOME: home,
+        PATH: binDir,
+        WSL_DISTRO_NAME: "Ubuntu",
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(Path.Path, withSystemBin(path, path.join(home, "system-bin"))),
+      );
+
+      assert.isTrue(Option.isSome(resolved));
+      assert.isFalse(yield* fs.exists(runs), "editor discovery ran the Cursor launcher");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
+  "finds Cursor in WSL behind a cursor that is not the IDE, as a link or a wrapper",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-wsl-link-" });
+      const runs = path.join(home, "runs.log");
+      const agentBin = path.join(home, "agent/bin");
+      const ideBin = path.join(home, "Cursor/resources/app/bin");
+      const local = path.join(home, ".local/bin/cursor");
+      const write = Effect.fn(function* (file: string, script: string) {
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, script);
+        yield* fs.chmod(file, 0o755);
+      });
+      yield* write(path.join(agentBin, "cursor"), "#!/bin/sh\nexit 1\n");
+      yield* write(path.join(ideBin, "cursor"), `#!/bin/sh\necho "$@" >> '${runs}'\n`);
+      yield* fs.makeDirectory(path.dirname(local), { recursive: true });
+      yield* fs.symlink(path.join(ideBin, "cursor"), local);
+      const editor = EDITORS.find((editor) => editor.id === "cursor")!;
+      const resolve = resolveEditorCommand(editor, {
+        HOME: home,
+        PATH: agentBin,
+        WSL_INTEROP: "/run/WSL/8_interop",
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(Path.Path, withSystemBin(path, path.join(home, "system-bin"))),
+      );
+      const found = Option.some({ command: local, baseArgs: ["--classic"] as const });
+
+      assert.deepEqual(yield* resolve, found);
+      assert.isFalse(yield* fs.exists(runs), "editor discovery ran the Cursor launcher");
+
+      // A wrapper around an AppImage has no install layout to recognize, so it is still asked.
+      yield* fs.remove(local);
+      yield* write(local, "#!/bin/sh\necho 3.33.34\n");
+      assert.deepEqual(yield* resolve, found);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect.each([
   { editor: "webstorm", installPath: "Applications/WebStorm 2026.2.app/Contents/MacOS/webstorm" },
 ] as const)(
@@ -1058,6 +1160,42 @@ it.effect.skipIf(windowsHost)("opens the macOS Kiro launcher on PATH without ide
       [router, ["ide", ...open]],
     ]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
+  "resolves IntelliJ IDEA's idea.sh launcher on Linux PATH after Toolbox scripts",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-idea-sh-" });
+      const bin = path.join(home, "IntelliJ IDEA 2023.3/bin");
+      yield* fs.makeDirectory(bin, { recursive: true });
+      yield* fs.writeFileString(path.join(bin, "idea.sh"), "#!/bin/sh\n");
+      yield* fs.chmod(path.join(bin, "idea.sh"), 0o755);
+      const env = { HOME: home, PATH: bin, DISPLAY: ":0" };
+      const idea = EDITORS.find((editor) => editor.id === "idea")!;
+      const resolve = () =>
+        resolveEditorCommand(idea, env).pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            stat: (f) => fs.stat(f.startsWith(home) ? f : path.join(home, "missing")),
+          }),
+        );
+
+      assert.deepEqual(yield* resolve(), Option.some({ command: "idea.sh", baseArgs: [] }));
+
+      // A numbered Toolbox launcher keeps opening the Toolbox install, as before.
+      const toolbox = path.join(home, ".local/share/JetBrains/Toolbox/scripts");
+      yield* fs.makeDirectory(toolbox, { recursive: true });
+      yield* fs.writeFileString(path.join(toolbox, "idea2"), "#!/bin/sh\n");
+      yield* fs.chmod(path.join(toolbox, "idea2"), 0o755);
+      assert.deepEqual(
+        yield* resolve(),
+        Option.some({ command: path.join(toolbox, "idea2"), baseArgs: [] }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect(
@@ -1234,4 +1372,28 @@ it.effect.each([{ platform: "win32", install: "Programs/Devin/bin/devin-desktop.
         assert.deepEqual(spawned.args, ["--goto", "/workspace with spaces/file.ts:12:4"]);
       }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+// IDEA's installer puts bin on PATH; there `idea` resolves through PATHEXT to idea.bat, whose
+// per-line pipes open one console window each when it runs detached.
+it.effect("opens JetBrains IDEs on Windows through idea64.exe when bin is on PATH", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-idea-win-" });
+    const bin = path.join(home, "Programs", "IntelliJ IDEA 2025.3.1.1", "bin");
+    yield* fs.makeDirectory(bin, { recursive: true });
+    yield* fs.writeFileString(path.join(bin, "idea.bat"), "@echo off\r\n");
+    yield* fs.writeFileString(path.join(bin, "idea64.exe"), "");
+    const editor = EDITORS.find((editor) => editor.id === "idea")!;
+    const resolved = yield* resolveEditorCommand(editor, {
+      LOCALAPPDATA: home,
+      PATH: bin,
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
+    }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+    assert.deepEqual(
+      Option.map(resolved, ({ command }) => command),
+      Option.some(path.join(bin, "idea64.exe")),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

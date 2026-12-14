@@ -723,12 +723,32 @@ describe("source control tools", () => {
   it.effect("reads the thread's branch PR compactly, adding only the sections asked", () =>
     Effect.gen(function* () {
       const asked: Array<PullRequestRef> = [];
+      const edited = {
+        id: "edited",
+        author: null,
+        body: "Review completed",
+        createdAt: "2026-11-01T00:00:00Z",
+        editedAt: "2026-11-01T00:03:00Z",
+        url: null,
+      };
       let reviewThreadsTruncated = false;
       const harness = yield* makeHarness({
         thread: branchThread,
         pullRequests: {
           detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
-          activity: () => Effect.sync(() => ({ ...activity, reviewThreadsTruncated })),
+          activity: () =>
+            Effect.sync(() => ({
+              ...activity,
+              comments: [
+                { ...edited, kind: "issue-comment" as const, path: null, reviewState: null },
+              ],
+              commentCount: 1,
+              reviewThreads: activity.reviewThreads.map((thread) => ({
+                ...thread,
+                comments: [edited],
+              })),
+              reviewThreadsTruncated,
+            })),
         },
       });
       const compact = yield* harness.call("pull_request_read", {});
@@ -764,6 +784,9 @@ describe("source control tools", () => {
       });
       const commentsOnly = yield* harness.call("pull_request_read", { include: ["comments"] });
       expect(commentsOnly.conversation?.truncated).toBe(false);
+      const timestamps = { createdAt: edited.createdAt, editedAt: edited.editedAt };
+      expect(commentsOnly.conversation?.comments?.[0]).toMatchObject(timestamps);
+      expect(result.conversation?.reviewThreads?.[0]?.comments[0]).toMatchObject(timestamps);
       const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
       expect(threadsOnly.conversation?.truncated).toBe(true);
     }),
@@ -799,6 +822,81 @@ describe("source control tools", () => {
       });
       expect(asked).toMatchObject([
         { host: "dev.azure.com", repository: "contoso/project/_git/repo", number: 123 },
+      ]);
+    }),
+  );
+
+  it.effect("reads a linked PR by number, keeping a recognised project host", () =>
+    Effect.gen(function* () {
+      const asked: Array<PullRequestRef> = [];
+      const linked = {
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 55282,
+        url: "https://github.com/pingdotgg/t3code/pull/55282",
+        source: "agent" as const,
+        linkedAt: "2026-12-13T00:00:00Z",
+        snapshot: null,
+        stack: null,
+      };
+      const dismissed = {
+        host: "github.com",
+        repository: "other/repo",
+        number: 55282,
+        url: "https://github.com/other/repo/pull/55282",
+        source: "stack-dismissed" as const,
+        linkedAt: "2026-12-12T00:00:00Z",
+        snapshot: null,
+        stack: null,
+      };
+      const harness = yield* makeHarness({
+        project: { ...makeProject(), repositoryIdentity: null },
+        thread: makeThread([dismissed, linked]),
+        pullRequests: {
+          detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+          activity: () => Effect.succeed(activity),
+        },
+      });
+      const byRepoAndNumber = yield* harness.call("pull_request_read", {
+        repository: "pingdotgg/t3code",
+        number: 55282,
+      });
+      expect(byRepoAndNumber).toMatchObject({
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 55282,
+        url: linked.url,
+      });
+      const byNumberOnly = yield* harness.call("pull_request_read", { number: 55282 });
+      expect(byNumberOnly).toMatchObject({
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 55282,
+      });
+      expect(asked).toMatchObject([
+        { host: "github.com", repository: "pingdotgg/t3code", number: 55282 },
+        { host: "github.com", repository: "pingdotgg/t3code", number: 55282 },
+      ]);
+
+      // A recognised project host wins over a link to the same repository and number elsewhere.
+      const projectAsked: Array<PullRequestRef> = [];
+      const onGitHub = yield* makeHarness({
+        thread: makeThread([
+          {
+            ...linked,
+            host: "gitlab.com",
+            repository: "t3tools/t3code",
+            url: "https://gitlab.com/t3tools/t3code/-/merge_requests/55282",
+          },
+        ]),
+        pullRequests: {
+          detail: (ref) => Effect.sync(() => projectAsked.push(ref)).pipe(Effect.as(detail)),
+          activity: () => Effect.succeed(activity),
+        },
+      });
+      yield* onGitHub.call("pull_request_read", { number: 55282 });
+      expect(projectAsked).toMatchObject([
+        { host: "github.com", repository: "t3tools/t3code", number: 55282 },
       ]);
     }),
   );

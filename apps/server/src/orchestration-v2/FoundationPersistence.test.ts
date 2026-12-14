@@ -70,22 +70,17 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
-const workerStatements = vi.hoisted(
-  (): Array<{ readonly readOnly: boolean; readonly sql: string }> => [],
-);
+const atomicBatches = vi.hoisted((): Array<Set<unknown>> => []);
 
 vi.mock("node:worker_threads", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeWorkerThreads>();
   class RecordedWorker extends actual.Worker {
-    readonly #readOnly: boolean;
-    constructor(...args: ConstructorParameters<typeof actual.Worker>) {
-      super(...args);
-      this.#readOnly = args[1]?.workerData?.readOnly === true;
-    }
     override postMessage(...args: Parameters<NodeWorkerThreads.Worker["postMessage"]>) {
       const [message] = args;
-      if (typeof message === "object" && message !== null && typeof message.sql === "string") {
-        workerStatements.push({ readOnly: this.#readOnly, sql: message.sql });
+      if (message?.atomic === true) {
+        atomicBatches.push(
+          new Set(message.batch.flatMap((statement: { params: unknown[] }) => statement.params)),
+        );
       }
       return super.postMessage(...args);
     }
@@ -127,7 +122,7 @@ const layerTest = Layer.mergeAll(
   IdAllocator.layer,
   layerProjectionMaintenanceProvided,
   layerProjectionReplayProvided,
-);
+).pipe(Layer.provide(NodeCrypto.layerSecureRandom));
 
 const providerInstanceId = ProviderInstanceId.make("codex");
 const providerDriver = ProviderDriverKind.make("codex");
@@ -296,6 +291,88 @@ function nodeComparisonEvent(thread: OrchestrationV2AppThread, now: DateTime.Utc
     },
   } satisfies OrchestrationV2DomainEvent;
 }
+
+it.effect(
+  "isolates a rejected progress write and skips repeated tool state without touching its thread",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "progress-retry-" });
+      const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
+        Layer.provide(NodeCrypto.layerDigest),
+        Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(dir, "statev2.sqlite"))),
+      );
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const threads = ["repeat", "valid", "rejected"].map((id) =>
+          makeThread(ThreadId.make(id), now),
+        );
+        yield* sink.write({
+          events: threads.map((thread) =>
+            threadCreatedEvent({ id: `created:${thread.id}`, thread, now }),
+          ),
+        });
+        const nodes = threads.map((thread) => nodeComparisonEvent(thread, now));
+        const first = nodes[0]!;
+        yield* sink.write({ events: [first] });
+        const before = yield* sink.latestSequence();
+        const repeat = {
+          ...first,
+          id: EventId.make("repeat"),
+          occurredAt: DateTime.add(now, { minutes: 1 }),
+        };
+        const write = (event: typeof first) =>
+          sink.write({ events: [event], skipUnchangedNode: true });
+        assert.deepEqual(yield* write(repeat), []);
+        const acquired = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const lock = yield* sql
+          .withTransaction(
+            Deferred.succeed(acquired, undefined).pipe(Effect.andThen(Deferred.await(release))),
+          )
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(acquired);
+        atomicBatches.length = 0;
+        const writers = yield* Effect.forEach(
+          [nodes[1]!, { ...nodes[2]!, id: first.id }, repeat],
+          (event) => write(event).pipe(Effect.exit, Effect.forkScoped({ startImmediately: true })),
+        );
+        yield* TestClock.adjust(0);
+        // A writer waiting behind the group must see its valid members, even on rollback.
+        const next = yield* sql
+          .withTransaction(projections.isNodeStored(nodes[1]!.payload))
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(lock);
+        const [valid, rejected, skipped] = yield* Effect.forEach(writers, Fiber.join);
+        assert.isTrue(yield* Fiber.join(next));
+        const ids = [nodes[1]!.id, first.id, repeat.id];
+        assert.deepEqual(
+          atomicBatches.map((params) => ids.filter((id) => params.has(id))),
+          [ids, ...ids.map((id) => [id])],
+        );
+        assert.deepEqual(
+          valid,
+          Exit.succeed([{ sequence: before + 1, commandId: null, event: nodes[1]! }]),
+        );
+        assert.isTrue(Exit.isFailure(rejected!));
+        assert.deepEqual(skipped, Exit.succeed([]));
+        assert.equal(yield* sink.latestSequence(), before + 1);
+        assert.isTrue(yield* projections.isNodeStored(nodes[1]!.payload));
+        assert.isFalse(yield* projections.isNodeStored(nodes[2]!.payload));
+        assert.deepEqual((yield* projections.getThread(first.threadId)).updatedAt, now);
+        assert.deepEqual(
+          yield* sql`SELECT last_sequence FROM orchestration_v2_projection_metadata
+        WHERE projection_name = 'thread-projections'`,
+          [{ last_sequence: before + 1 }],
+        );
+      }).pipe(Effect.provide(EventSink.layer.pipe(Layer.provideMerge(stores))));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect("commits other threads' writes ahead of a thread's queued provider snapshots", () =>
   Effect.gen(function* () {
@@ -973,16 +1050,13 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         occurredAt: now,
         payload,
       });
+      const otherRun = { ...run, id: RunId.make("run:filtered-worker-other"), threadId: other.id };
       const history = yield* sink.write({
         events: [
           threadCreatedEvent({ id: "event:filtered-worker:created", thread, now }),
           threadCreatedEvent({ id: "event:filtered-worker:other", thread: other, now }),
           runEvent("event:filtered-worker:history", run),
-          runEvent("event:filtered-worker:other-history", {
-            ...run,
-            id: RunId.make("run:filtered-worker-other"),
-            threadId: other.id,
-          }),
+          runEvent("event:filtered-worker:other-history", otherRun),
         ],
       });
       const original = yield* sql<{ readonly payload_json: string }>`
@@ -1007,6 +1081,10 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         (yield* pull).map((stored) => stored.sequence),
         [history[2]!.sequence],
       );
+      // Closing a viewer must leave the worker subscribed to the same thread.
+      yield* sink
+        .stream({ threadId: thread.id, afterSequence: history[0]!.sequence, bounded: true })
+        .pipe(Stream.runHead);
       yield* sink.write({
         events: Array.from({ length: LIVE_STREAM_MAX_ITEMS + 1 }, (_, index) => ({
           id: EventId.make(`event:filtered-worker:output:${index}`),
@@ -1019,12 +1097,13 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       const live = yield* sink.write({
         events: [
           runEvent("event:filtered-worker:live:1", { ...run, status: "interrupted" }),
+          runEvent("event:filtered-worker:other-live", { ...otherRun, status: "interrupted" }),
           runEvent("event:filtered-worker:live:2", { ...run, status: "failed" }),
         ],
       });
       assert.deepEqual(
         (yield* pull).map((stored) => stored.sequence),
-        live.map((stored) => stored.sequence),
+        [live[0]!.sequence, live[2]!.sequence],
       );
     }),
   );
@@ -2382,6 +2461,57 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutboxProvided))),
   );
 
+  it.effect("claims other threads' work ahead of a deleted thread's cleanup", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const workerId = "deleted-cleanup-worker";
+      const deletedThreadId = ThreadId.make("thread:foundation-deleted-cleanup:deleted");
+      const deleteCommandId = CommandId.make("command:foundation-deleted-cleanup:delete");
+      yield* outbox.enqueue(
+        (["scheduled-tasks.cleanup", "terminal.cleanup", "thread-content.purge"] as const).map(
+          (type, index) => ({
+            id: `effect:foundation-deleted-cleanup:a-${index}-${type}`,
+            commandId: deleteCommandId,
+            threadId: deletedThreadId,
+            request: { type },
+          }),
+        ),
+      );
+      yield* outbox.enqueue([
+        {
+          id: "effect:foundation-deleted-cleanup:b-archive-cleanup",
+          commandId: CommandId.make("command:foundation-deleted-cleanup:archive"),
+          threadId: ThreadId.make("thread:foundation-deleted-cleanup:archived"),
+          request: { type: "terminal.cleanup" },
+        },
+        {
+          id: "effect:foundation-deleted-cleanup:c-turn-start",
+          commandId: CommandId.make("command:foundation-deleted-cleanup:turn"),
+          threadId: ThreadId.make("thread:foundation-deleted-cleanup:live"),
+          request: {
+            type: "provider-turn.start",
+            runId: RunId.make("run:foundation-deleted-cleanup"),
+          },
+        },
+      ]);
+
+      const claimed: Array<string> = [];
+      while (true) {
+        const next = yield* outbox.claimNext({ workerId });
+        if (Option.isNone(next)) break;
+        claimed.push(next.value.id);
+        yield* outbox.succeed({ effectId: next.value.id, workerId });
+      }
+      assert.deepEqual(claimed, [
+        "effect:foundation-deleted-cleanup:b-archive-cleanup",
+        "effect:foundation-deleted-cleanup:c-turn-start",
+        "effect:foundation-deleted-cleanup:a-0-scheduled-tasks.cleanup",
+        "effect:foundation-deleted-cleanup:a-1-terminal.cleanup",
+        "effect:foundation-deleted-cleanup:a-2-thread-content.purge",
+      ]);
+    }).pipe(Effect.provide(Layer.fresh(layerEffectOutboxProvided))),
+  );
+
   it.effect("keeps later thread effects behind an earlier effect waiting to retry", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -2561,15 +2691,15 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }),
   );
 
-  it.effect("starts a provider turn while slow title generations are running", () =>
+  it.effect("keeps both turn slots available while limiting slow title generations", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const commandId = CommandId.make("command:foundation-title-starvation");
       const titleThreads = ["a", "b", "c"].map((suffix) =>
         ThreadId.make(`thread:foundation-title-starvation:${suffix}`),
       );
-      const turnStarted = yield* Deferred.make<void>();
-      const releaseTitles = yield* Deferred.make<void>();
+      const started = yield* Queue.unbounded<EffectOutbox.OrchestrationEffectRequestV2["type"]>();
+      const release = yield* Deferred.make<void>();
       const layerWorker = EffectWorker.layerWithOptions({
         workerId: "title-starvation-worker",
       }).pipe(
@@ -2580,9 +2710,9 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
               EffectWorker.OrchestrationEffectExecutorV2,
               EffectWorker.OrchestrationEffectExecutorV2.of({
                 execute: (effect) =>
-                  effect.request.type === "thread-title.generate"
-                    ? Deferred.await(releaseTitles)
-                    : Deferred.succeed(turnStarted, undefined).pipe(Effect.asVoid),
+                  Queue.offer(started, effect.request.type).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                  ),
               }),
             ),
           ),
@@ -2590,9 +2720,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       );
 
       yield* Effect.gen(function* () {
-        yield* EffectWorker.runDaemonWithOptions({ concurrency: 2 }).pipe(Effect.forkScoped);
-        yield* Effect.yieldNow;
-        yield* outbox.enqueue([
+        const effects = [
           ...titleThreads.map((threadId, index) => ({
             id: `effect:foundation-title-starvation:${index}-title`,
             commandId,
@@ -2602,33 +2730,27 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
               kind: { type: "regenerate" as const },
             },
           })),
-          {
-            id: "effect:foundation-title-starvation:turn-start",
+          ...titleThreads.slice(0, 2).map((threadId, index) => ({
+            id: `effect:foundation-title-starvation:turn-start:${index}`,
             commandId,
-            threadId: titleThreads[0]!,
+            threadId,
             request: {
-              type: "provider-turn.start",
-              runId: RunId.make("run:foundation-title-starvation"),
+              type: "provider-turn.start" as const,
+              runId: RunId.make(`run:foundation-title-starvation:${index}`),
             },
-          },
+          })),
+        ];
+        yield* EffectWorker.runDaemonWithOptions({ concurrency: 2 }).pipe(Effect.forkScoped);
+        yield* outbox.enqueue(effects);
+        yield* outbox.notifyAvailable(effects.length);
+        assert.deepEqual((yield* Queue.takeN(started, 3)).toSorted(), [
+          "provider-turn.start",
+          "provider-turn.start",
+          "thread-title.generate",
         ]);
-        yield* outbox.notifyAvailable(titleThreads.length + 1);
 
-        const started = yield* Deferred.await(turnStarted).pipe(
-          Effect.timeoutOption(Duration.seconds(1)),
-          Effect.forkScoped,
-        );
-        yield* TestClock.adjust(Duration.seconds(1));
-        assert.isTrue(
-          Option.isSome(yield* Fiber.join(started)),
-          "provider-turn.start was never claimed: thread title generations occupied every effect worker",
-        );
-        assert.isFalse(yield* Deferred.isDone(releaseTitles));
-
-        yield* Deferred.succeed(releaseTitles, undefined);
-        yield* Effect.forEach(titleThreads, (_, index) =>
-          outbox.awaitSettled(`effect:foundation-title-starvation:${index}-title`),
-        );
+        yield* Deferred.succeed(release, undefined);
+        yield* Effect.forEach(effects, (effect) => outbox.awaitSettled(effect.id));
       }).pipe(Effect.provide(layerWorker), Effect.scoped);
     }),
   );

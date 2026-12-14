@@ -79,7 +79,7 @@ function matchListItemFence(line: string): { marker: string; indent: number } | 
 }
 
 // Slice equality uses V8's fast string comparison instead of startsWith's code-unit loop on growing snapshots.
-function extendsPrefix(text: string, prefix: string): boolean {
+export function extendsPrefix(text: string, prefix: string): boolean {
   if (prefix.length === 0) return true;
   if (text.length < prefix.length) return false;
   return text.length === prefix.length ? text === prefix : text.slice(0, prefix.length) === prefix;

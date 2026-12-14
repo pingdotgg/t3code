@@ -264,7 +264,7 @@ const itemRoute = HttpRouter.add(
     return yield* guestShares.item(yield* sessionToken, itemId).pipe(
       Effect.flatMap((result) =>
         encodeItem(result).pipe(
-          Effect.mapError(() => new GuestShareAccessError({ reason: "unavailable" })),
+          Effect.mapError((cause) => new GuestShareAccessError({ reason: "unavailable", cause })),
         ),
       ),
       Effect.map((body) => HttpServerResponse.jsonUnsafe(body, { headers: NO_STORE })),
@@ -286,7 +286,7 @@ const historyRoute = HttpRouter.add(
     return yield* guestShares.history(yield* sessionToken, cursor).pipe(
       Effect.flatMap((page) =>
         encodeHistoryPage(compactIds ? { ...page, idTable: true as const } : page).pipe(
-          Effect.mapError(() => new GuestShareAccessError({ reason: "unavailable" })),
+          Effect.mapError((cause) => new GuestShareAccessError({ reason: "unavailable", cause })),
         ),
       ),
       Effect.map((body) => HttpServerResponse.jsonUnsafe(body, { headers: NO_STORE })),
