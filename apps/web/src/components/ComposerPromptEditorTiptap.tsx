@@ -761,7 +761,7 @@ const ComposerContextReferenceExtension = Node.create({
   },
 });
 
-function ComposerContextReferenceNodeView({ node, editor, getPos }: NodeViewProps) {
+function ComposerContextReferenceNodeView({ node, editor, getPos, deleteNode }: NodeViewProps) {
   return (
     <NodeViewWrapper
       as="span"
@@ -783,6 +783,7 @@ function ComposerContextReferenceNodeView({ node, editor, getPos }: NodeViewProp
       }}
     >
       <ComposerContextReferenceChip
+        onRemove={deleteNode}
         kind={(node.attrs.kind as string) ?? ""}
         contextId={(node.attrs.contextId as string) ?? ""}
         label={(node.attrs.label as string) ?? ""}

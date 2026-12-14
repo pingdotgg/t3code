@@ -63,7 +63,7 @@ import {
 } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   COMPUTER_USE_TOOL_SOURCE,
@@ -2270,6 +2270,7 @@ export const layerAppServerClientFactory: Layer.Layer<
               }),
           ),
         );
+        yield* trackAgentProcess(agentScope, scope, handle.pid, "codex");
         if (unit !== undefined) yield* agentScope.hold(unit, handle.pid);
         // Its shells carry each thread's T3CODE_THREAD_ID, so port discovery reads listeners' threads.
         yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>
@@ -3098,14 +3099,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         const reportMcpStartup = Effect.fn("CodexAdapterV2.reportMcpStartup")(function* (
           nativeThreadId: string,
-          context?: ActiveCodexTurnContext,
         ) {
           const failures = pendingMcpStartup.get(nativeThreadId);
           if (failures === undefined) return;
-          // Native children share their owning turn's MCP session and sign-in.
-          const root = context
-            ? rootCodexTurn(context).owner.providerThread
-            : rootProviderThreads.get(nativeThreadId);
+          const root = rootProviderThreads.get(nativeThreadId);
           const threadId = root?.appThreadId ?? appThreadByNativeThread.get(nativeThreadId);
           if (threadId === undefined) return;
           pendingMcpStartup.delete(nativeThreadId);
@@ -3266,7 +3263,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             yield* watchProviderRetry(context, continuation.retry);
           }
           yield* rememberRootProviderThread(input.turnInput.providerThread);
-          if (nativeThreadId != null) yield* reportMcpStartup(nativeThreadId, context);
+          if (nativeThreadId != null) yield* reportMcpStartup(nativeThreadId);
           return context;
         });
 
@@ -3933,8 +3930,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               updated.set(turn.nativeTurnId, activeContext);
               return updated;
             });
-            const nativeThreadId = subagent.providerThread.nativeThreadRef?.nativeId;
-            if (nativeThreadId != null) yield* reportMcpStartup(nativeThreadId, activeContext);
             yield* emitSubagentTaskUpdate({
               subagent,
               status: "running",
@@ -4225,6 +4220,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               updated.set(input.nativeThreadId, subagent);
               return updated;
             });
+            // Startup can arrive before Codex identifies the thread as a child.
+            startingMcpServers.delete(input.nativeThreadId);
+            pendingMcpStartup.delete(input.nativeThreadId);
             yield* emitProviderEvent({
               type: "app_thread.created",
               driver: CODEX_PROVIDER,
@@ -5971,6 +5969,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         yield* client.handleServerNotification("mcpServer/startupStatus/updated", (payload) =>
           Effect.gen(function* () {
             if (payload.threadId == null) return;
+            if ((yield* Ref.get(subagentThreads)).has(payload.threadId)) return;
             const starting = startingMcpServers.get(payload.threadId) ?? new Set<string>();
             if (payload.status === "starting") starting.add(payload.name);
             else starting.delete(payload.name);
@@ -5992,7 +5991,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               payload.status === "failed" ? codexMcpStartupNeedsSignIn(payload) : null,
             );
             pendingMcpStartup.set(payload.threadId, pending);
-            yield* reportMcpStartup(payload.threadId, context);
+            yield* reportMcpStartup(payload.threadId);
           }),
         );
 

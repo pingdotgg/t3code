@@ -11,6 +11,7 @@ import {
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -248,6 +249,42 @@ it.effect(
           pendingBackgroundTasks: [{ taskId: "running-task", kind: "subagent" }],
         },
       });
+      // A scheduled check's blank reply is quiet; a report is not.
+      const checks = new Map<string, ThreadId>();
+      for (const [name, reply] of [
+        ["quiet-check", " \n\t "],
+        ["reported-check", "Host is offline."],
+      ] as const) {
+        const threadId = yield* createThread(name);
+        const runId = yield* createRun(threadId);
+        checks.set(name, threadId);
+        for (const [id, role, text] of [
+          [`message:${runId}`, "user", "Report outages only."],
+          [`message:${runId}:reply`, "assistant", reply],
+        ] as const) {
+          yield* store.apply({
+            id: EventId.make(`event:${id}`),
+            type: "message.updated",
+            threadId,
+            occurredAt: old,
+            payload: {
+              createdBy: "agent",
+              creationSource: "server",
+              id: MessageId.make(id),
+              threadId,
+              runId,
+              nodeId: null,
+              role,
+              text,
+              attachments: [],
+              streaming: false,
+              ...(role === "user" ? { scheduledTaskId: ScheduledTaskId.make("task:check") } : {}),
+              createdAt: old,
+              updatedAt: old,
+            },
+          });
+        }
+      }
       const candidates = yield* store.getSettlementCandidates();
       const shell = yield* store.getShellSnapshot({ location: "active" });
       const eligible = candidates.filter((thread) =>
@@ -255,7 +292,21 @@ it.effect(
       );
       assert.deepEqual(
         new Set(eligible.map((thread) => thread.id)),
-        new Set([idle, completed, queued, snoozed, woke, background, persistent, rolledBack]),
+        new Set([
+          idle,
+          completed,
+          queued,
+          snoozed,
+          woke,
+          background,
+          persistent,
+          rolledBack,
+          ...checks.values(),
+        ]),
+      );
+      assert.deepEqual(
+        candidates.filter((thread) => thread.latestRunQuiet).map((thread) => thread.id),
+        [checks.get("quiet-check")],
       );
       assert.deepEqual(
         new Set(eligible.map((thread) => thread.id)),
@@ -268,6 +319,13 @@ it.effect(
       for (const candidate of candidates) {
         const expected = shell.threads.find((thread) => thread.id === candidate.id)!;
         assert.deepEqual(candidate.pendingBackgroundTasks, expected.pendingBackgroundTasks);
+        const memory = ProjectionStore.threadShellFromProjection(
+          yield* store.getThreadProjection(candidate.id),
+        );
+        assert.deepEqual(
+          [expected.latestRunQuiet, memory.latestRunQuiet],
+          [candidate.latestRunQuiet, candidate.latestRunQuiet],
+        );
         const settings = {
           pullRequest: null,
           nowMs: DateTime.toEpochMillis(now),

@@ -650,6 +650,7 @@ function useGrantEnvironment() {
 export function VoiceScreen() {
   const m = useMessages();
   const dictationEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.dictationEnabled);
+  const rawAudioEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.rawAudioEnabled);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { presentations, grant, grantEnvironment } = useGrantEnvironment();
@@ -659,17 +660,17 @@ export function VoiceScreen() {
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
   const grantLabel = grantEnvironment?.entry.target.label ?? "";
 
-  async function saveDictationEnabled(dictationEnabled: boolean) {
+  async function saveToggle(key: "dictationEnabled" | "rawAudioEnabled", value: boolean) {
     try {
-      await savePreferences({ dictationEnabled });
+      await savePreferences({ [key]: value });
     } catch {
-      if (readPreferences().dictationEnabled !== dictationEnabled) return;
+      if (readPreferences()[key] !== value) return;
       const retry = await confirmAlert({
         title: m(msg("Could not save settings")),
-        message: m(msg("Enable dictation")),
+        message: key === "dictationEnabled" ? m(msg("Enable dictation")) : m(msg("Raw audio")),
         confirmTitle: m(msg("Retry")),
       });
-      if (retry) void saveDictationEnabled(readPreferences().dictationEnabled);
+      if (retry && readPreferences()[key] === value) void saveToggle(key, value);
     }
   }
 
@@ -680,7 +681,7 @@ export function VoiceScreen() {
           title={m(msg("Enable dictation"))}
           value={dictationEnabled}
           disabled={!preferencesLoaded}
-          onChange={(value) => void saveDictationEnabled(value)}
+          onChange={(value) => void saveToggle("dictationEnabled", value)}
         />
       </GroupedSection>
       <GroupedSection title={m(msg("Transcribe on"))}>
@@ -790,6 +791,18 @@ export function VoiceScreen() {
           />
         </GroupedSection>
       ) : null}
+
+      <GroupedSection>
+        <ToggleRow
+          title={m(msg("Raw audio"))}
+          description={m(
+            msg("Attach a recording instead of transcribing it when the model supports audio."),
+          )}
+          value={rawAudioEnabled === true}
+          disabled={!preferencesLoaded}
+          onChange={(value) => void saveToggle("rawAudioEnabled", value)}
+        />
+      </GroupedSection>
 
       <GroupedSection>
         <GroupedRow
