@@ -19,6 +19,8 @@ import { findAppBarMenuItem, menuActionsFromAppBarItems } from "./menuActionItem
 import type { AppBarMenuItem, AppBarProps, AppBarSearch } from "./AppBar.types";
 import { useHasWorkspaceAppBar, WorkspaceAppBar } from "./WorkspaceAppBar.android";
 
+export const listSearchMode = "collapsible";
+
 function selectMenuItem(items: ReadonlyArray<AppBarMenuItem>, id: string) {
   const action = findAppBarMenuItem(items, id);
   if (action && !action.disabled) action.onPress();
