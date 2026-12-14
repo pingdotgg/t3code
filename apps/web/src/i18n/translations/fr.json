@@ -13323,6 +13323,7 @@
   ],
   "e91952ce5869d80c": "maintenant",
   "216ab7514aea1d61": "Commencer sans agent",
+  "3ea437f214bc0c1d": "Retour",
   "b089e0792d542bed": [
     "T3 Code collecte des données d’utilisation du produit pseudonymisées pour améliorer l’app. Pour vous désinscrire, consultez la",
     " ",
@@ -18382,6 +18383,7 @@
   "e466d65f3252de93": ["Impossible de mettre à jour ", ["provider"]],
   "f3d22b20bb1626fd": "La commande de mise à jour du fournisseur n’a pas pu démarrer.",
   "bf8dc75bfb03ff52": "Impossible de mettre à jour l’instance du fournisseur",
+  "16cd2351d95d9dbc": "Ce paramètre n'existe plus dans la version de T3 Code de cet environnement.",
   "1e152e52e1854268": "Cet environnement ne prend pas en charge ce paramètre. Mettez-y T3 Code à jour.",
   "169deb753849aaea": ["Supprimer l’instance du fournisseur ", ["provider"], " ?"],
   "c7cbf68c5346e288": "Impossible de supprimer l’instance du fournisseur",
