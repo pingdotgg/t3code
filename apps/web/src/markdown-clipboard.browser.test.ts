@@ -23,6 +23,12 @@ describe("restoring pasted Markdown links", () => {
       expected: "pub fn new(v: Vec<u8>) -> Self",
     },
     {
+      case: "query-like text outside a pasted link",
+      plain: "See https://example.com/api/?view=full",
+      html: '<p>See <a href="https://example.com/api/">https://example.com/api/</a>?view=full</p>',
+      expected: "See [https://example.com/api/](https://example.com/api/)?view=full",
+    },
+    {
       case: "bare web addresses that URL normalization rewrites",
       plain:
         "See https://t3.codes, https://de.wikipedia.org/wiki/Straße, https://T3.CODES/docs, https://t3.codes:443/docs, http://t3.codes:80/docs, https://t3.codes?q=1, and https://t3.codes#top.",
