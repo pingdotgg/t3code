@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId, RuntimeRequestId } from "@t3tools/contracts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider Switch & Context Handoff", () => {
@@ -17,10 +17,67 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     defaultModel: codexModel,
     providers: {
       codex: { driver: "codex" },
-      claude: { driver: "claudeAgent" },
+      claude: {
+        driver: "claudeAgent",
+        capabilities: { turns: { supportsSteeringByInterruptRestart: false } },
+      },
     },
   });
   const { codex, claude } = story.providers;
+
+  const themeQuestion = {
+    type: "user_input_request",
+    requestId: RuntimeRequestId.make("theme"),
+    status: "waiting",
+    questions: [{ id: "color", header: "Theme", question: "Which color?", options: [] }],
+  } as const;
+
+  it.effect("hands a live Claude question and its answer to the selected Codex model", () => {
+    const t1 = Thread.ref("switch-on-answer");
+    return story(
+      Story.when(Thread.create(t1, { modelSelection: claudeModel })),
+      Story.when(Thread.send(t1, "Update the theme")),
+      Story.turnStarts(t1, "Update the theme", { provider: claude }),
+      Story.emit(Provider.userInputRequest(t1, { id: "theme" })),
+      Story.emit(Provider.turnItem(t1, { ...themeQuestion, id: "theme-question" })),
+      Story.when(
+        Thread.respond(t1, "theme", { answers: { color: "Blue" }, modelSelection: codexModel }),
+      ),
+      Story.turnInterrupts(t1, { provider: claude }),
+      Story.call(claude.unloadThread, { threadId: t1 }),
+      Story.succeed(claude.unloadThread),
+      Story.turnStarts(t1, /Update the theme[\s\S]*Which color\?\nBlue/, {
+        provider: codex,
+        model: codexModel.model,
+      }),
+      Story.projection(t1, (p) => {
+        assert.equal(p.runtimeRequests[0]?.status, "resolved");
+        assert.equal(p.messages.filter((message) => message.text.includes("Blue")).length, 1);
+      }),
+    );
+  });
+
+  it.effect("queues an older question's handoff behind unrelated work", () => {
+    const t1 = Thread.ref("older-question");
+    return story(
+      Story.runningTurn(t1, "Update the theme"),
+      Story.emit(Provider.userInputRequest(t1, { id: "theme", responseMode: "message" })),
+      Story.emit(
+        Provider.turnItem(t1, { ...themeQuestion, id: "item:theme", responseMode: "message" }),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "Fix navigation")),
+      Story.turnStarts(t1, "Fix navigation"),
+      Story.when(
+        Thread.respond(t1, "theme", { answers: { color: "Blue" }, modelSelection: claudeModel }),
+      ),
+      Story.runs(t1, ["completed", "running", "queued"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t1, /Which color\?\nBlue/, { provider: claude }),
+    );
+  });
 
   it.effect("hands conversation context to the new provider and back again across switches", () => {
     const t1 = Thread.ref("round-trip-switch");

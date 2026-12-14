@@ -558,6 +558,7 @@ export const Thread = {
     input: {
       readonly decision?: ProviderApprovalDecision;
       readonly answers?: ProviderUserInputAnswers;
+      readonly modelSelection?: ModelSelection;
       readonly feedback?: string;
     },
   ): CommandBuilder => ({

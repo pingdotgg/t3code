@@ -417,7 +417,12 @@ export function usePendingThreadRequests(input: {
     const prepareAndRespond = async () => {
       const attachmentsByQuestionId = new Map<string, UserInputAttachments[string]>();
       const providerAnswers = { ...answers };
-      const threadDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+      const store = useComposerDraftStore.getState();
+      const threadDraft = store.getComposerDraft({ environmentId, threadId: activeThreadId });
+      const pick =
+        threadDraft?.modelSelectionExplicit && threadDraft.activeProvider
+          ? threadDraft.modelSelectionByProvider[threadDraft.activeProvider]
+          : undefined;
       const questionDrafts = pendingInput.questions.map((question) => {
         const target = questionAttachmentDraftId(
           environmentId,
@@ -434,7 +439,7 @@ export function usePendingThreadRequests(input: {
         if (Object.hasOwn(answers, question.id)) {
           providerAnswers[question.id] = projectPendingUserInputAnswer(
             answers[question.id],
-            answerContextRecords(draft, threadDraft),
+            answerContextRecords(draft, store.getComposerDraft(composerDraftTarget)),
           );
         }
         const attachments = draft ? [...draft.images, ...draft.files] : [];
@@ -489,6 +494,9 @@ export function usePendingThreadRequests(input: {
           threadId: activeThreadId,
           requestId,
           answers: providerAnswers,
+          ...(pick && pick.instanceId !== serverProjection?.thread.modelSelection.instanceId
+            ? { modelSelection: pick }
+            : {}),
           ...(attachmentsByQuestionId.size > 0
             ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
             : {}),

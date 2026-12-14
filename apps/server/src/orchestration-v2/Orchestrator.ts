@@ -13024,11 +13024,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.decision === "decline" || command.decision === "cancel"
           ? ("cancelled" as const)
           : ("completed" as const);
+      const useMessage =
+        runtimeRequest.responseCapability.type === "message" ||
+        (runtimeRequest.kind === "user_input" &&
+          resolvedNodeStatus === "completed" &&
+          answers !== undefined &&
+          command.modelSelection !== undefined &&
+          command.modelSelection.instanceId !== providerSession?.providerInstanceId);
       const replies: string[] = [];
-      if (
-        runtimeRequest.responseCapability.type === "message" &&
-        resolvedNodeStatus !== "cancelled"
-      ) {
+      if (useMessage && resolvedNodeStatus !== "cancelled") {
         if (approvalTurnItem?.type !== "user_input_request") {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
@@ -13045,7 +13049,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !resolveProjectProviderInstanceEnabled(
             settings,
             thread.projectId,
-            thread.providerInstanceId,
+            command.modelSelection?.instanceId ?? thread.providerInstanceId,
           )
         ) {
           return yield* new OrchestratorDispatchError({
@@ -13104,7 +13108,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       if (
-        runtimeRequest.responseCapability.type === "live" &&
+        !useMessage &&
         approvalTurnItem?.type === "user_input_request" &&
         resolvedNodeStatus === "completed"
       ) {
@@ -13136,9 +13140,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               createdBy: "user" as const,
               creationSource: "server" as const,
             }
-          : runtimeRequest.responseCapability.type === "live" &&
-              replies.length > 0 &&
-              command.createdBy !== undefined
+          : !useMessage && replies.length > 0 && command.createdBy !== undefined
             ? {
                 messageId: MessageId.make(`async-answer:${command.requestId}`),
                 text: replies.join("\n\n"),
@@ -13279,7 +13281,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         });
       }
-      if (runtimeRequest.responseCapability.type === "message") {
+      if (useMessage) {
         if (resolvedNodeStatus === "cancelled") return;
         let dispatchMode: Extract<
           OrchestrationV2Command,
@@ -13294,7 +13296,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         } = yield* projectionStore
           .getRunningTurnContext(command.threadId)
           .pipe(mapDispatchError(command));
-        if (activeRun && activeProviderTurn && activeProviderThread?.providerSessionId) {
+        if (
+          activeRun &&
+          activeProviderTurn &&
+          command.modelSelection &&
+          command.modelSelection.instanceId !== activeRun.providerInstanceId
+        ) {
+          // A recovered question can outlive the turn that asked it.
+          if (activeRun.id === approvalTurnItem?.runId) {
+            dispatchMode = { type: "restart_active", targetRunId: activeRun.id };
+          }
+        } else if (activeRun && activeProviderTurn && activeProviderThread?.providerSessionId) {
           const activeSession = yield* providerSessions
             .get(activeProviderThread.providerSessionId)
             .pipe(
@@ -13323,6 +13335,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
           createdBy: "user" as const,
           creationSource: "server" as const,
+          ...(command.modelSelection === undefined
+            ? {}
+            : { modelSelection: command.modelSelection }),
           dispatchMode,
         };
         yield* dispatchMessage(answer, events, effects);

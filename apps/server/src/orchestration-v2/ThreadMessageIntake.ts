@@ -168,10 +168,14 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
         });
       }
       // An answer by message carries its files as message attachments, not paths in its text.
-      const { runtimeRequests } = yield* threads
-        .getThreadRecords(command.threadId, ["runtimeRequests"], {
-          runtimeRequestStatuses: ["pending"],
-        })
+      const { runtimeRequests, providerSessions } = yield* threads
+        .getThreadRecords(
+          command.threadId,
+          command.modelSelection ? ["runtimeRequests", "providerSessions"] : ["runtimeRequests"],
+          {
+            runtimeRequestStatuses: ["pending"],
+          },
+        )
         .pipe(
           Effect.mapError(
             (cause) =>
@@ -181,9 +185,15 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
               }),
           ),
         );
+      const capability = runtimeRequests.find(
+        (request) => request.id === command.requestId,
+      )?.responseCapability;
       const answersByMessage =
-        runtimeRequests.find((request) => request.id === command.requestId)?.responseCapability
-          .type === "message";
+        capability?.type === "message" ||
+        (command.modelSelection !== undefined &&
+          (capability?.type !== "live" ||
+            providerSessions.find((session) => session.id === capability.providerSessionId)
+              ?.providerInstanceId !== command.modelSelection.instanceId));
       const answers = answersByMessage
         ? (command.answers ?? {})
         : yield* appendUserInputAttachmentPaths({
