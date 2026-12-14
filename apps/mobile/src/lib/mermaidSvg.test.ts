@@ -26,6 +26,10 @@ describe("mermaidSvgForNative", () => {
       /^<svg[^>]* fill="#111111"[^>]* font-family="Helvetica" font-size="16">/,
     );
     expect(native).toContain('stroke="#222222"');
+    // Labels draw without discretionary ligatures (ドル would otherwise become ㌦ on iOS).
+    expect(native).toMatch(
+      /^<svg[^>]*><g font-variant-ligatures="none">.*>Client<.*<\/g><\/svg>$/s,
+    );
     // Colors the theme leaves out keep Pele's fallback, and the corner radius becomes geometry.
     expect(native).toContain('fill="#f3f3f3"');
     expect(native).toMatch(/<rect[^>]* rx="4"/);

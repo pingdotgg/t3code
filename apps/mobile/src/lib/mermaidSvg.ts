@@ -30,13 +30,13 @@ export function mermaidSvgForNative(svg: string, theme: Readonly<Record<string, 
         .join(""),
     );
   // Attribute values only: a label's text can itself read `var(--…)`.
-  return (
-    root +
-    body.replace(
-      /(\s[\w:-]+=")([^"]*)"/g,
-      (_match, prefix: string, value: string) => `${prefix}${resolve(value)}"`,
-    )
+  const resolvedBody = body.replace(
+    /(\s[\w:-]+=")([^"]*)"/g,
+    (_match, prefix: string, value: string) => `${prefix}${resolve(value)}"`,
   );
+  // react-native-svg turns on discretionary ligatures by default, which fold Japanese
+  // katakana such as グラム into ㌘. The root ignores font attributes, so a group carries it.
+  return `${root}<g font-variant-ligatures="none">${resolvedBody.replace(/<\/svg>$/, "</g></svg>")}`;
 }
 
 /** Fills the diagram's viewBox, so an exported image reads on any background. */
