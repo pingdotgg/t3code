@@ -307,10 +307,7 @@ export function VideoFilePreview(props: {
   // The URL the inline player started with, null while the poster shows. A signed URL is renewed
   // periodically and is lost through a reconnect; a player mounted for the next one autoplays,
   // restarting a paused video and interrupting other apps' audio.
-  const [startedUrl, setStartedUrl] = useState(props.inline && props.autoplay ? props.url : null);
-  if (props.inline && props.autoplay && startedUrl === null && props.url !== null) {
-    setStartedUrl(props.url);
-  }
+  const [startedUrl, setStartedUrl] = useState<string | null>(null);
   const url = props.inline ? (startedUrl ?? props.url) : props.url;
   const radius = props.cornerRadius ?? 12;
 
