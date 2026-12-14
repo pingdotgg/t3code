@@ -9,7 +9,7 @@
 <p align="center">The open-source control plane for coding agents.</p>
 
 > [!IMPORTANT]
-> This is J4 Code, a fork of T3 Code. `main` is rebuilt every week from feature branches, so open pull requests against a feature branch, not `main`. See [Contributing to J4 Code](./.github/CONTRIBUTING.md).
+> This is J4 Code, a fork of T3 Code. Pull requests go into `main`, and upstream is merged into it every week. See [Contributing to J4 Code](./.github/CONTRIBUTING.md).
 
 <p align="center">
   <a href="https://t3.codes/download"><strong>Download</strong></a> ·

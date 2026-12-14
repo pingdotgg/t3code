@@ -2,7 +2,7 @@ name: J4 Code release
 
 # Fork-only release: builds main as "J4 Code" (see fork/rebrand.ts) and publishes a GitHub Release
 # whose installers auto-update from this repository. Upstream's release.yml stays untouched and
-# skips itself outside pingdotgg/t3code. fork-update.yml starts it after rebuilding main; by hand:
+# skips itself outside pingdotgg/t3code. fork-update.yml starts it after merging upstream; by hand:
 #   gh workflow run fork-release.yml -R DIGIMONDO-GmbH/j4code
 
 on:
