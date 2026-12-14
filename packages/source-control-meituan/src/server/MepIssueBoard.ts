@@ -89,6 +89,44 @@ function validationFields(output: string) {
   }));
 }
 
+const ANSI_ESCAPE = new RegExp("\\u001b\\[[0-9;]*[A-Za-z]", "gu");
+
+function sanitizeMepStderr(stderr: string): string {
+  return stderr
+    .replace(ANSI_ESCAPE, "")
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !/^[-\\|/\u2800-\u28FF]\s*正在/u.test(line))
+    .join(": ")
+    .replace(
+      /(?:access[_-]?token|refresh[_-]?token|ssoid|cookie|authorization|secret)\s*[=:]\s*\S+/giu,
+      "[redacted]",
+    );
+}
+
+function isTransientMepFailure(stderr: string): boolean {
+  const summary = sanitizeMepStderr(stderr);
+  if (
+    /\[越权防护\]|工作项不存在|无权限|ones2\s+sso\s+login|自动登录失败|必须是正整数|\b40[134]\b/iu.test(
+      summary,
+    )
+  )
+    return false;
+  return (
+    summary.length === 0 ||
+    /网络请求失败|fetch failed|未处理的错误|socket hang up|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|EPIPE|timed?\s*out|\b50[234]\b/iu.test(
+      summary,
+    )
+  );
+}
+
+function mepFailureSummary(exitCode: number, stderr: string): string {
+  const detail = sanitizeMepStderr(stderr).slice(0, 240);
+  return detail
+    ? `ones2 exited with code ${exitCode}: ${detail}`
+    : `ones2 exited with code ${exitCode}`;
+}
+
 function fromRow(row: typeof Row.Type, scope: string): Issue {
   const type = String(row.type.value ?? "REQUIREMENT");
   const path = type === "DEVTASK" ? "devtask" : type === "DEFECT" ? "defect" : "requirement";
@@ -156,16 +194,19 @@ export const make = Effect.gen(function* () {
     args: ReadonlyArray<string>,
     write = false,
   ) {
-    const output = yield* execute(cwd, args, write);
-    if (output.exitCode !== 0) {
+    for (let attempt = 0; ; attempt++) {
+      const output = yield* execute(cwd, args, write);
+      if (output.exitCode === 0) return output.stdout;
       const fields = validationFields(output.stderr);
+      if (!write && attempt === 0 && fields.length === 0 && isTransientMepFailure(output.stderr))
+        continue;
       return yield* new RequirementIssueError({
         operation: "mep",
         reason: fields.length ? "validation" : write ? "outcome-unknown" : "unavailable",
         fields,
+        cause: new Error(mepFailureSummary(output.exitCode, output.stderr)),
       });
     }
-    return output.stdout;
   });
   const json = Effect.fn("MepIssueBoard.json")(function* <A>(
     cwd: string,

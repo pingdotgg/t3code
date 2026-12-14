@@ -412,4 +412,81 @@ describe("MEP issue board", () => {
       expect(calls.some((args) => args[0] === "field-opt")).toBe(false);
     }),
   );
+  it.effect(
+    "retries transient ones2 read failures once, skips permanent/write retries, and records sanitized cause",
+    () =>
+      Effect.gen(function* () {
+        let mode: "transient-recover" | "permanent" | "write-transient" = "transient-recover";
+        let detailCalls = 0;
+        let updateCalls = 0;
+        const board = yield* Board.make.pipe(
+          Effect.provide(
+            TestHost.layer({
+              process: {
+                run: (input) => {
+                  if (input.args[0] === "workitem-detail") {
+                    detailCalls++;
+                    if (mode === "transient-recover" && detailCalls === 1) {
+                      return Effect.succeed({
+                        ...TestHost.processOutput(""),
+                        exitCode: ChildProcessSpawner.ExitCode(1),
+                        stderr:
+                          "- 正在查询工作项详情...\n✖ 查询工作项详情失败\n网络请求失败，请检查网络连接\n",
+                      });
+                    }
+                    if (mode === "permanent") {
+                      return Effect.succeed({
+                        ...TestHost.processOutput(""),
+                        exitCode: ChildProcessSpawner.ExitCode(1),
+                        stderr:
+                          "[越权防护] 查询工作项详情失败：无权访问 access_token=secret-value\n",
+                      });
+                    }
+                    return Effect.succeed(TestHost.processOutput(JSON.stringify(row)));
+                  }
+                  if (input.args[0] === "field-opt") {
+                    return Effect.succeed(
+                      TestHost.processOutput('[{"value":"DONE","displayValue":"完成"}]'),
+                    );
+                  }
+                  updateCalls++;
+                  return Effect.succeed({
+                    ...TestHost.processOutput(""),
+                    exitCode: ChildProcessSpawner.ExitCode(1),
+                    stderr: "网络请求失败，请检查网络连接",
+                  });
+                },
+              },
+            }),
+          ),
+        );
+
+        const detail = yield* board.read({
+          cwd: "/repo",
+          source,
+          id: "1",
+          includeTransitions: false,
+        });
+        expect(detail.id).toBe("1");
+        expect(detailCalls).toBe(2);
+
+        mode = "permanent";
+        detailCalls = 0;
+        const permanent = yield* board
+          .read({ cwd: "/repo", source, id: "1", includeTransitions: false })
+          .pipe(Effect.flip);
+        expect(permanent.reason).toBe("unavailable");
+        expect(detailCalls).toBe(1);
+        expect(permanent.cause).toBeInstanceOf(Error);
+        expect((permanent.cause as Error).message).toContain("ones2 exited with code 1");
+        expect((permanent.cause as Error).message).not.toContain("secret-value");
+
+        mode = "write-transient";
+        const writeError = yield* board
+          .setState({ cwd: "/repo", source, id: "1", state: "DONE" })
+          .pipe(Effect.flip);
+        expect(writeError.reason).toBe("outcome-unknown");
+        expect(updateCalls).toBe(1);
+      }),
+  );
 });
