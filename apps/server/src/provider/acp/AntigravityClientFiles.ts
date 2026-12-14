@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeUtil from "node:util";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isNetworkPath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as FileSystem from "effect/FileSystem";
@@ -151,18 +152,26 @@ const isVerifiedRootIntact = Effect.fn("AntigravityClientFiles.isVerifiedRootInt
 );
 
 /**
- * Find the backing directory of the linked worktree containing `cwd`. Every pointer must be a
- * bounded single-line regular file, the backing directory must be registered under its common
- * directory's `worktrees`, and its `gitdir` backlink must name this exact `.git` file.
+ * Find the linked worktree's backing directory when it contains the requested file. Git pointers
+ * must be bounded single-line regular files, the backing directory must sit under its common
+ * directory's `worktrees`, and its `gitdir` backlink must name this checkout's exact `.git` file.
  */
 const resolveGitWorktreeDirectory = Effect.fn("AntigravityClientFiles.resolveGitWorktreeDirectory")(
   function* (input: {
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
-    readonly cwd: string | null | undefined;
+    readonly cwd?: string | null;
+    readonly filePath: string;
   }) {
-    const { fileSystem, path, cwd } = input;
+    const { fileSystem, path, cwd, filePath } = input;
     if (!cwd?.trim()) return undefined;
+    // Looking up a network path can authenticate to its host before realpath returns.
+    const resolveMetadataPath = (base: string, target: string, knownPath: string) => {
+      const resolved = path.resolve(base, target);
+      return isNetworkPath(resolved) && !isInsideRoot(path, resolved, knownPath)
+        ? Effect.undefined
+        : realPath(fileSystem, resolved);
+    };
     // Walk the canonical parents, so a workspace symlinked into a worktree still finds its `.git`.
     let dir = yield* realPath(fileSystem, path.resolve(cwd));
     while (true) {
@@ -183,22 +192,29 @@ const resolveGitWorktreeDirectory = Effect.fn("AntigravityClientFiles.resolveGit
       const gitdir = lineValue(parseGitfileTarget(pointer?.contents ?? ""));
       if (pointer === undefined || gitdir === undefined) return undefined;
 
-      const gitDirectory = yield* realPath(fileSystem, path.resolve(dir, gitdir));
+      const gitDirectory = yield* resolveMetadataPath(dir, gitdir, filePath);
+      if (gitDirectory === undefined || !isInsideRoot(path, gitDirectory, filePath)) {
+        return undefined;
+      }
       const gitDirIdentity = yield* statIdentity(fileSystem, gitDirectory, "Directory");
       if (gitDirIdentity === undefined) return undefined;
 
       const commonDir = yield* readMetadataLine(fileSystem, path.join(gitDirectory, "commondir"));
       if (!commonDir) return undefined;
-      const realCommonDir = yield* realPath(fileSystem, path.resolve(gitDirectory, commonDir));
-      if (path.dirname(gitDirectory) !== path.join(realCommonDir, "worktrees")) return undefined;
+      const realCommonDir = yield* resolveMetadataPath(gitDirectory, commonDir, gitDirectory);
+      if (
+        realCommonDir === undefined ||
+        path.dirname(gitDirectory) !== path.join(realCommonDir, "worktrees")
+      ) {
+        return undefined;
+      }
 
       const backlink = yield* readMetadataLine(fileSystem, path.join(gitDirectory, "gitdir"));
       if (!backlink) return undefined;
-      const realTarget = yield* realPath(fileSystem, path.resolve(gitDirectory, backlink));
+      const realTarget = yield* resolveMetadataPath(gitDirectory, backlink, dotGit);
+      if (realTarget !== dotGit) return undefined;
       const targetIdentity = yield* statIdentity(fileSystem, realTarget, "File");
-      if (realTarget !== dotGit || !sameFileIdentity(pointer.identity, targetIdentity)) {
-        return undefined;
-      }
+      if (!sameFileIdentity(pointer.identity, targetIdentity)) return undefined;
 
       const root: VerifiedClientFileRoot = { path: gitDirectory, identity: gitDirIdentity };
       return (yield* isVerifiedRootIntact(fileSystem, root)) ? root : undefined;
@@ -263,10 +279,8 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
       const realRoot = yield* realPath(fileSystem, root).pipe(Effect.orElseSucceed(() => root));
       if (isInsideRoot(path, realRoot, real)) return { filePath: real, verifiedRoot: undefined };
     }
-    const verifiedRoot = yield* resolveGitWorktreeDirectory({ fileSystem, path, cwd: input.cwd });
-    if (verifiedRoot === undefined || !isInsideRoot(path, verifiedRoot.path, real)) {
-      return yield* outsideWorkspace(input.requestPath);
-    }
+    const verifiedRoot = yield* resolveGitWorktreeDirectory({ ...input, filePath: real });
+    if (verifiedRoot === undefined) return yield* outsideWorkspace(input.requestPath);
     return { filePath: real, verifiedRoot };
   },
 );
