@@ -773,10 +773,13 @@ const make = Effect.gen(function* () {
           ...(launch.interactionMode === undefined
             ? {}
             : { interactionMode: launch.interactionMode }),
-          // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
-          ...(launch.isolation === "worktree"
-            ? { workspaceStrategy: { type: "worktree" as const, startFromOrigin: true } }
-            : {}),
+          // A launch that names no workspace gets the peer's new-thread default, which can be a
+          // worktree, so a shared task names the project's checkout. A remote worktree branches
+          // from the peer project's default branch, fetching only its configured remote.
+          workspaceStrategy:
+            launch.isolation === "worktree"
+              ? { type: "worktree" as const, startFromOrigin: true }
+              : { type: "root" as const },
           message: launch.task,
           clientRequestId: launchKey(launch),
           // The thread there shows it is this thread's subagent, with a way back.

@@ -29,6 +29,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import { ChildProcessSpawner } from "effect/process";
 import * as HandoffTestkit from "./handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -251,9 +252,11 @@ const boxProjects: ReadonlyArray<Project> = [
   },
 ];
 
-const serveBox = (thread: BoxThread) => {
-  return servePeer(box, boxToolkitLayer(thread));
-};
+const serveBox = (thread: BoxThread) =>
+  servePeer(box, boxToolkitLayer(thread)).pipe(
+    // New threads there start in a worktree, as a user can choose for every project.
+    Effect.tap((served) => served.settings.updateSettings({ defaultThreadEnvMode: "worktree" })),
+  );
 
 const boxRunId = RunId.make("run:box");
 const boxLaterRunId = RunId.make("run:box-later");
@@ -702,11 +705,20 @@ const boxToolkitLayer = (thread: BoxThread) => {
     Layer.provide(
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/p" }),
     ),
-    // A new worktree without a base starts from the project's default remote branch.
+    // A new worktree without a base starts from the project's default remote branch. A launch
+    // that names no workspace gets the box's worktree default, from its checkout on `main`.
     Layer.provide(
       Layer.mock(GitVcsDriver.GitVcsDriver)({
         resolvePrimaryRemoteName: () => Effect.succeed("origin"),
         resolveDefaultBranchName: () => Effect.succeed("main"),
+        execute: ({ args }) =>
+          Effect.succeed({
+            exitCode: ChildProcessSpawner.ExitCode(0),
+            stdout: args[0] === "symbolic-ref" ? "main\n" : "",
+            stderr: "",
+            stdoutTruncated: false,
+            stderrTruncated: false,
+          }),
       }),
     ),
     Layer.provide(Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({})),
@@ -1624,64 +1636,71 @@ it.effect("a launch the box accepted before a restart is attached and followed o
   }),
 );
 
-it.effect("a worktree launch that never arrived is sent again as one after a restart", () =>
-  Effect.gen(function* () {
-    const launches = captureLaunches(yield* FetchHttpClient.Fetch);
-    launches.state.arriving = false;
-    return yield* Effect.scoped(
-      Effect.gen(function* () {
-        const thread = yield* makeBoxThread;
-        const b = yield* serveBox(thread);
-        const offers = yield* SubscriptionRef.make<
-          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
-        >([]);
-        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
-        const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
-        // No send reaches the box before the laptop goes down with its task launching.
-        const taskId = yield* Effect.scoped(
-          Effect.gen(function* () {
-            const retries = yield* steppedRetries;
-            const before = yield* makeLaptop(database, offers, linking).pipe(
-              Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
-            );
-            yield* linkTo(before.links, b, "full-access");
-            yield* seedParent(before);
-            const delegated = yield* before.call("delegate_task", {
-              task: "Run the full suite on the box.",
-              target: { environmentId: box.environmentId },
-              isolation: "worktree",
-            });
-            expect(delegated.structuredContent).toMatchObject({ status: "starting" });
-            yield* Queue.take(retries.failed);
-            return (delegated.structuredContent as { taskId: NodeId }).taskId;
-          }),
-        );
-        expect(yield* Ref.get(thread.launched)).toBeNull();
+it.effect.each(["worktree", "shared"] as const)(
+  "a %s launch that never arrived asks for the same checkout after a restart",
+  (isolation) =>
+    Effect.gen(function* () {
+      const launches = captureLaunches(yield* FetchHttpClient.Fetch);
+      launches.state.arriving = false;
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const thread = yield* makeBoxThread;
+          const b = yield* serveBox(thread);
+          const offers = yield* SubscriptionRef.make<
+            ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+          >([]);
+          const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+          const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+          // No send reaches the box before the laptop goes down with its task launching.
+          const taskId = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const retries = yield* steppedRetries;
+              const before = yield* makeLaptop(database, offers, linking).pipe(
+                Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+              );
+              yield* linkTo(before.links, b, "full-access");
+              yield* seedParent(before);
+              const delegated = yield* before.call("delegate_task", {
+                task: "Run the full suite on the box.",
+                target: { environmentId: box.environmentId },
+                isolation,
+              });
+              expect(delegated.structuredContent).toMatchObject({ status: "starting" });
+              yield* Queue.take(retries.failed);
+              return (delegated.structuredContent as { taskId: NodeId }).taskId;
+            }),
+          );
+          expect(yield* Ref.get(thread.launched)).toBeNull();
 
-        launches.state.arriving = true;
-        launches.state.losing = false;
-        const after = yield* makeLaptop(database, offers, linking);
-        yield* after.remote.start();
-        const attached = yield* attachedTask(after, taskId);
-        expect(attached?.remoteChild?.threadId).toBe(yield* Ref.get(thread.launched));
-        // Every send asked for the same launch and a new checkout, so the task never
-        // falls back to the project's checkout there.
-        expect(launches.state.keys.length).toBeGreaterThan(2);
-        expect(new Set(launches.state.keys).size).toBe(1);
-        expect(launches.state.workspaces).toEqual(
-          launches.state.keys.map(() => ({ type: "worktree", startFromOrigin: true })),
-        );
-        expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toMatchObject({
-          type: "worktree",
-          baseRef: "origin/main",
-        });
-        expect(yield* Ref.get(thread.launches)).toHaveLength(1);
-      }),
-    ).pipe(
-      Effect.provide(NodeHttpServer.layerTest),
-      Effect.provideService(FetchHttpClient.Fetch, launches.fetch),
-    );
-  }),
+          launches.state.arriving = true;
+          launches.state.losing = false;
+          const after = yield* makeLaptop(database, offers, linking);
+          yield* after.remote.start();
+          const attached = yield* attachedTask(after, taskId);
+          expect(attached?.remoteChild?.threadId).toBe(yield* Ref.get(thread.launched));
+          // Every send asked for the same launch and checkout, so neither a retry nor the
+          // box's worktree default changes where the task runs.
+          expect(launches.state.keys.length).toBeGreaterThan(2);
+          expect(new Set(launches.state.keys).size).toBe(1);
+          expect(launches.state.workspaces).toEqual(
+            launches.state.keys.map(() =>
+              isolation === "worktree"
+                ? { type: "worktree", startFromOrigin: true }
+                : { type: "root" },
+            ),
+          );
+          expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toEqual(
+            isolation === "worktree"
+              ? { type: "worktree", startFromOrigin: true, baseRef: "origin/main" }
+              : { type: "root" },
+          );
+          expect(yield* Ref.get(thread.launches)).toHaveLength(1);
+        }),
+      ).pipe(
+        Effect.provide(NodeHttpServer.layerTest),
+        Effect.provideService(FetchHttpClient.Fetch, launches.fetch),
+      );
+    }),
 );
 
 it.effect.each(["task_cancel", "row Stop", "parent Stop", "Stop commit"] as const)(
