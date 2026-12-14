@@ -144,7 +144,8 @@ export const make = Effect.gen(function* () {
 
   const append: CommandOutputHubShape["append"] = ({ chunk, replace, ...target }) =>
     Effect.suspend(() => {
-      if (chunk.length === 0) return Effect.void;
+      // An empty replacement clears the tail, which outranks the stored row while the command runs.
+      if (chunk.length === 0 && replace !== true) return Effect.void;
       const key = commandKey(target);
       const tail = appendTerminalOutputScreen(
         replace === true

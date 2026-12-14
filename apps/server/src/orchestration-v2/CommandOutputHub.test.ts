@@ -309,6 +309,28 @@ layer("CommandOutputHub", (it) => {
     }),
   );
 
+  it.effect("an empty replacement clears the live tail for subscribers and item reads", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      const running = yield* writeCommandItem(threadId, { status: "running", output: "a" });
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "ab", replace: true });
+      const existing = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(existing)).text, "ab");
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "", replace: true });
+      assert.deepInclude(yield* hub.withLiveOutput(running), { output: "" });
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* takeFrame(existing), {
+        kind: "replace",
+        text: "",
+        truncated: false,
+        running: true,
+      });
+      const late = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(late)).text, "");
+    }),
+  );
+
   it.effect("an item read gets a running command's live tail, not a settled one's", () =>
     Effect.gen(function* () {
       const hub = yield* CommandOutputHub.CommandOutputHub;

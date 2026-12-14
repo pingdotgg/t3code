@@ -1062,16 +1062,89 @@ function toolCallLocationsChanged(previous: AcpToolCallState, next: AcpToolCallS
   return before !== after && JSON.stringify(before) !== JSON.stringify(after);
 }
 
-export function toolCallVisibleOutputChanged(
+// A bounded tail is searched for where it continues the previous text; each try compares at
+// most the bound, so the tries are capped to keep one update's work small.
+const TOOL_CALL_TAIL_OVERLAP_TRIES = 8;
+
+const withoutTruncationMarker = (text: string) =>
+  text.startsWith(TOOL_CALL_CONTENT_TRUNCATION_MARKER)
+    ? text.slice(TOOL_CALL_CONTENT_TRUNCATION_MARKER.length)
+    : text;
+
+/** How many characters `after` adds to the end of `before`, or undefined when it does not continue it. */
+function toolOutputTextGrowth(before: string, after: string): number | undefined {
+  if (after.startsWith(before)) return after.length - before.length;
+  // Only output this module bounded is a tail whose front moves while the text grows. Requiring
+  // half of `before` to carry over keeps a rewrite that happens to share an edge from passing.
+  if (
+    !after.startsWith(TOOL_CALL_CONTENT_TRUNCATION_MARKER) ||
+    before.length > after.length + TOOL_CALL_CONTENT_MAX_CHARS
+  ) {
+    return undefined;
+  }
+  const from = withoutTruncationMarker(before);
+  const to = withoutTruncationMarker(after);
+  const probe = to.slice(0, 64);
+  let cut = from.indexOf(probe);
+  for (let tries = 0; tries < TOOL_CALL_TAIL_OVERLAP_TRIES; tries++) {
+    if (cut === -1 || cut * 2 > from.length) return undefined;
+    const added = to.length - (from.length - cut);
+    if (added >= 0 && to.startsWith(from.slice(cut))) return added;
+    cut = from.indexOf(probe, cut + 1);
+  }
+  return undefined;
+}
+
+function toolCallOutputTexts(state: AcpToolCallState): {
+  readonly texts: Readonly<Record<string, string>>;
+  readonly rest: string | undefined;
+} {
+  const texts: Record<string, string> = {
+    detail: state.detail ?? "",
+    content: toolCallContentTexts(state),
+  };
+  const rawOutput = state.data.rawOutput;
+  if (typeof rawOutput === "string") {
+    return { texts: { ...texts, rawOutput }, rest: "string" };
+  }
+  if (!isRecord(rawOutput)) {
+    return { texts, rest: JSON.stringify(rawOutput) };
+  }
+  const rest: Record<string, unknown> = {};
+  for (const [field, value] of Object.entries(rawOutput)) {
+    if (typeof value === "string") texts[`rawOutput.${field}`] = value;
+    else rest[field] = value;
+  }
+  return { texts, rest: JSON.stringify(rest) };
+}
+
+/**
+ * How much text a tool's visible output gained and how much it now holds, or undefined when
+ * anything visible changed other than by growing. Agents resend all output so far with each
+ * chunk, often mirrored in `content` and `rawOutput`, so every text is judged together.
+ */
+export function toolCallOutputGrowth(
   previous: AcpToolCallState,
   next: AcpToolCallState,
-): boolean {
-  return (
-    previous.detail !== next.detail ||
-    toolCallLocationsChanged(previous, next) ||
-    toolCallContentTexts(previous) !== toolCallContentTexts(next) ||
-    JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput)
-  );
+): { readonly appended: number; readonly size: number } | undefined {
+  if (toolCallLocationsChanged(previous, next)) return undefined;
+  const before = toolCallOutputTexts(previous);
+  const after = toolCallOutputTexts(next);
+  const fields = Object.keys(after.texts);
+  if (before.rest !== after.rest || fields.length !== Object.keys(before.texts).length) {
+    return undefined;
+  }
+  let appended = 0;
+  let size = 0;
+  for (const field of fields) {
+    const from = before.texts[field];
+    const to = after.texts[field]!;
+    const added = from === undefined ? undefined : toolOutputTextGrowth(from, to);
+    if (added === undefined) return undefined;
+    appended += added;
+    size += to.length;
+  }
+  return { appended, size };
 }
 
 export function decideToolCallUpdateEmission(
