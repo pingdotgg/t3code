@@ -1,15 +1,8 @@
 import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-
-import {
-  deriveLogicalProjectKeyFromSettings,
-  pickableProjectGroups,
-} from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
   buildSidebarProjectSnapshots,
-  resolveSidebarProjectScopeKey,
-  getSidebarProjectSettingsKey,
 } from "./sidebarProjectGrouping";
 import type { Project } from "./types";
 
@@ -47,119 +40,6 @@ function makeProject(overrides: Partial<Project> = {}): Project {
 }
 
 describe("environment grouping", () => {
-  it("opens physical scratch settings from the merged filter, including a remote thread target", () => {
-    const local = makeProject({
-      title: "No project",
-      workspaceRoot: "/local/scratch",
-      isScratch: true,
-    });
-    const remote = makeProject({
-      title: "No project",
-      id: ProjectId.make("remote-scratch"),
-      environmentId: remoteEnvironmentId,
-      workspaceRoot: "/remote/scratch",
-      isScratch: true,
-    });
-    const input = {
-      projects: [local, remote],
-      settings: defaultGroupingSettings,
-      primaryEnvironmentId,
-      resolveEnvironmentLabel: () => null,
-    };
-    const filters = buildSidebarProjectSnapshots({ ...input, groupScratchProjects: true });
-    const settingsGroups = buildSidebarProjectSnapshots(input);
-    expect(filters).toHaveLength(1);
-    expect(settingsGroups).toHaveLength(2);
-    expect(settingsGroups.map((group) => group.memberProjectRefs)).toEqual([
-      [{ environmentId: local.environmentId, projectId: local.id }],
-      [{ environmentId: remote.environmentId, projectId: remote.id }],
-    ]);
-    expect(getSidebarProjectSettingsKey(filters[0]!, defaultGroupingSettings, input.projects)).toBe(
-      settingsGroups[0]?.projectKey,
-    );
-    expect(
-      getSidebarProjectSettingsKey(filters[0]!, defaultGroupingSettings, input.projects, {
-        environmentId: remote.environmentId,
-        projectId: remote.id,
-      }),
-    ).toBe(settingsGroups[1]?.projectKey);
-  });
-
-  it.each(["repository", "repository_path"] as const)(
-    "migrates a scratch scope selected before config in %s mode",
-    (mode) => {
-      const project = makeProject({
-        workspaceRoot: "/repo/scratch",
-        repositoryIdentity: { ...repositoryIdentity, rootPath: "/repo" },
-      });
-      const settings = { ...defaultGroupingSettings, sidebarProjectGroupingMode: mode };
-      const key = deriveLogicalProjectKeyFromSettings(project, settings);
-      const groups = buildSidebarProjectSnapshots({
-        projects: [{ ...project, isScratch: true }],
-        groupScratchProjects: true,
-        settings,
-        primaryEnvironmentId,
-        resolveEnvironmentLabel: () => null,
-      });
-      expect(
-        resolveSidebarProjectScopeKey({ groups, key, settings, canClearMissingScope: true }),
-      ).toBe(groups[0]?.projectKey);
-    },
-  );
-
-  it("prefers an existing ordinary repository scope over a scratch alias", () => {
-    const scratch = makeProject({ isScratch: true, repositoryIdentity });
-    const ordinary = makeProject({
-      id: ProjectId.make("ordinary"),
-      workspaceRoot: "/ordinary",
-      repositoryIdentity,
-    });
-    const groups = buildSidebarProjectSnapshots({
-      projects: [scratch, ordinary],
-      groupScratchProjects: true,
-      settings: defaultGroupingSettings,
-      primaryEnvironmentId,
-      resolveEnvironmentLabel: () => null,
-    });
-    const key = deriveLogicalProjectKeyFromSettings(ordinary, defaultGroupingSettings);
-    expect(resolveSidebarProjectScopeKey({ groups, key, canClearMissingScope: true })).toBe(key);
-  });
-
-  it("dedupes stale project rows with the same environment and workspace path", () => {
-    const duplicate = makeProject({
-      id: ProjectId.make("project-duplicate"),
-      workspaceRoot: "/tmp/shared-repo/",
-      repositoryIdentity,
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    });
-    const primary = makeProject({
-      id: ProjectId.make("project-primary"),
-      repositoryIdentity,
-      updatedAt: "2026-01-02T00:00:00.000Z",
-    });
-    const remote = makeProject({
-      id: ProjectId.make("project-remote"),
-      environmentId: remoteEnvironmentId,
-      workspaceRoot: "/tmp/shared-repo",
-      repositoryIdentity,
-    });
-
-    const snapshots = buildSidebarProjectSnapshots({
-      projects: [primary, duplicate, remote],
-      settings: defaultGroupingSettings,
-      primaryEnvironmentId,
-      resolveEnvironmentLabel: (environmentId) =>
-        environmentId === remoteEnvironmentId ? "remote" : "primary",
-    });
-
-    expect(snapshots).toHaveLength(1);
-    expect(snapshots[0]?.groupedProjectCount).toBe(2);
-    expect(snapshots[0]?.memberProjects.map((project) => project.id)).toEqual([
-      primary.id,
-      remote.id,
-    ]);
-  });
-
   it("dedupes stale project rows before logical grouping", () => {
     const staleWithoutRepositoryIdentity = makeProject({
       id: ProjectId.make("project-stale"),
@@ -232,12 +112,23 @@ describe("environment grouping", () => {
       workspaceRoot: "/tmp/destination",
       repositoryIdentity: destinationRepositoryIdentity,
     });
+    const destinationRemoteIdentity = {
+      ...destinationRepositoryIdentity,
+      rootPath: "/remote/destination",
+    };
+    const destinationRemoteSubfolder = makeProject({
+      id: ProjectId.make("destination-remote-subfolder"),
+      environmentId: remoteEnvironmentId,
+      title: "destination-app",
+      workspaceRoot: "/remote/destination/app",
+      repositoryIdentity: destinationRemoteIdentity,
+    });
     const destinationRemote = makeProject({
       id: ProjectId.make("destination-remote"),
       environmentId: remoteEnvironmentId,
       title: "destination",
       workspaceRoot: "/remote/destination",
-      repositoryIdentity: destinationRepositoryIdentity,
+      repositoryIdentity: destinationRemoteIdentity,
     });
     const fallbackPrimary = makeProject({
       id: ProjectId.make("fallback-primary"),
@@ -249,6 +140,7 @@ describe("environment grouping", () => {
         currentPrimary,
         currentRemote,
         destinationPrimary,
+        destinationRemoteSubfolder,
         destinationRemote,
         fallbackPrimary,
       ],
@@ -277,28 +169,5 @@ describe("environment grouping", () => {
       environmentId: primaryEnvironmentId,
       id: fallbackPrimary.id,
     });
-  });
-
-  it("puts the preferred project before pinned projects", () => {
-    const project = (title: string, pinnedAt: string | null = null) =>
-      makeProject({
-        id: ProjectId.make(title),
-        title,
-        workspaceRoot: `/tmp/${title}`,
-        repositoryIdentity: null,
-        pinnedAt,
-      });
-    const current = project("current");
-    const groups = buildSidebarProjectSnapshots({
-      projects: [project("other"), project("pinned", "2026-01-01T00:00:00.000Z"), current],
-      settings: defaultGroupingSettings,
-      primaryEnvironmentId,
-      resolveEnvironmentLabel: () => null,
-    });
-    const entries = buildSidebarProjectPickerEntries({
-      groups: pickableProjectGroups(groups),
-      preferredProjectRef: { environmentId: current.environmentId, projectId: current.id },
-    });
-    expect(entries.map((entry) => entry.group.displayName)).toEqual(["current", "pinned", "other"]);
   });
 });

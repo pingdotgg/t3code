@@ -9,11 +9,19 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import { parse as parseYamlDocument } from "yaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  SKILL_MENTION_PATTERN,
+  SKILL_TRAILING_BOUNDARY,
+} from "@t3tools/shared/composerInlineTokens";
+import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-const SKILL_MENTION_PATTERN =
-  /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s|$)/gu;
 const HAS_SKILL_MENTION_PATTERN = new RegExp(SKILL_MENTION_PATTERN.source, "u");
+const SLASH_SKILL_PATTERN = new RegExp(
+  `(?:^|\\s|${SCRIPT_PUNCTUATION.source})\\/([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)${SKILL_TRAILING_BOUNDARY}`,
+  "gu",
+);
 const MAX_SKILL_DEPTH = 10;
 const MAX_SKILL_BYTES = ByteSize.bytes(1_000_000);
 const MAX_SKILL_SCAN_ENTRIES = 10_000;
@@ -49,6 +57,13 @@ class CursorSkillsProbeError extends Schema.TaggedError<CursorSkillsProbeError>(
   }
 }
 
+const isSymlinkLoop = ({ reason }: PlatformError.PlatformError) =>
+  reason._tag === "BadResource" &&
+  typeof reason.cause === "object" &&
+  reason.cause !== null &&
+  "code" in reason.cause &&
+  reason.cause.code === "ELOOP";
+
 const orUndefined = <A, R>(
   effect: Effect.Effect<A, PlatformError.PlatformError, R>,
   budget?: CursorSkillScanBudget,
@@ -57,7 +72,9 @@ const orUndefined = <A, R>(
     Effect.map((value): A | undefined => value),
     Effect.catchTags({
       PlatformError: (error) => {
-        if (error.reason._tag !== "NotFound" && budget) budget.incomplete = true;
+        // A symlink loop (ELOOP, mapped to BadResource) resolves nowhere, like a dangling link.
+        const unresolved = error.reason._tag === "NotFound" || isSymlinkLoop(error);
+        if (!unresolved && budget) budget.incomplete = true;
         return Effect.void.pipe(Effect.as(undefined));
       },
     }),
@@ -137,7 +154,7 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
   input.scannedRoots.add(rootDirectory);
   const visitedDirectories = new Set<string>();
 
-  const visit = Effect.fn("visitCursorSkillDirectory")(function* (
+  const visit = Effect.fn("visitCursorSkillDirectory", { attributes: routineSpan })(function* (
     directory: string,
     depth: number,
   ): Effect.fn.Return<void, never> {
@@ -304,4 +321,22 @@ export function rewriteCursorSkillMentions(
   return prompt.replace(SKILL_MENTION_PATTERN, (match, prefix: string, name: string) =>
     skillNames.has(name) ? `${prefix}/${name}` : match,
   );
+}
+
+/** Names invoked as `/name`, the form Cursor uses and `rewriteCursorSkillMentions` produces. */
+export function cursorSlashSkillNames(prompt: string): ReadonlySet<string> {
+  return new Set(Array.from(prompt.matchAll(SLASH_SKILL_PATTERN), (match) => match[1] ?? ""));
+}
+
+/** Cursor hides `disable-model-invocation` skills from the model, so the prompt carries them. */
+export function appendCursorInvokedSkills(
+  prompt: string,
+  skills: ReadonlyArray<{ readonly name: string; readonly contents: string }>,
+): string {
+  if (skills.length === 0) return prompt;
+  const blocks = skills.map(
+    (skill) =>
+      `<skill name="${skill.name}">\n${skill.contents.replace(FRONTMATTER_PATTERN, "").trim()}\n</skill>`,
+  );
+  return `${prompt}\n\nThe user invoked these skills. Follow their instructions:\n\n${blocks.join("\n\n")}`;
 }

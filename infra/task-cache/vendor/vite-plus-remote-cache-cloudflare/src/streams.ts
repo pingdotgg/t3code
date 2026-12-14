@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - vendored upstream protocol, not an Effect service.
+// oxlint-disable effecttsgo/global-timers -- vendored upstream protocol, not an Effect service.
 import { Buffer } from 'node:buffer';
 import { badRequest, HttpError, tooLarge } from './errors.ts';
 
@@ -23,6 +23,9 @@ export class Deadline {
     // Cancellation can precede the first awaited operation.
     void this.cancelled.catch(() => {});
     if (signal?.aborted) this.onAbort();
+  }
+  get abortSignal(): AbortSignal {
+    return this.controller.signal;
   }
   check(): void {
     if (this.controller.signal.aborted) throw new HttpError(503, 'deadline');

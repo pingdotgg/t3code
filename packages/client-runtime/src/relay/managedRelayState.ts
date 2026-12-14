@@ -1,19 +1,32 @@
+import { msg } from "gt-i18n";
+import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { RelayHostRequest } from "@t3tools/contracts/relay";
+import { hostKeyThumbprint, hostRequestCode } from "@t3tools/shared/hostRequest";
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { findErrorTraceId } from "../errors/errorTrace.ts";
 import * as ManagedRelay from "./managedRelay.ts";
-import { relayProtectedErrorMessage } from "./errorPresentation.ts";
+import { relayProtectedErrorText } from "./errorPresentation.ts";
 
 const DEFAULT_STALE_TIME_MS = 15_000;
 const DEFAULT_IDLE_TTL_MS = 5 * 60_000;
+const HOST_REQUESTS_POLL_MS = 10_000;
+// Allow for the host's two-minute provisioning timeout without starting a second timer.
+const HOST_LINK_FOLLOW_UP_POLLS = 120_000 / HOST_REQUESTS_POLL_MS;
 const CLERK_TOKEN_EXPIRY_SKEW_MS = 5_000;
+// Clerk retries a failed token request itself, but waits 3 s before the first
+// retry and longer before each next one. A fresh request usually answers at
+// once, so a slow read is replaced instead of waited out.
+const CLERK_TOKEN_READ_TIMEOUT_MS = 4_000;
+const CLERK_TOKEN_READ_ATTEMPTS = 3;
 const isManagedRelayRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
 
 export interface ManagedRelaySession {
@@ -35,12 +48,14 @@ interface ManagedRelaySessionControl {
 export interface ManagedRelaySnapshotState<A> {
   readonly data: A | null;
   readonly error: string | null;
+  /** `error` as marked text, when the failure carries it. */
+  readonly i18nError?: MarkedText;
   readonly errorTraceId: string | null;
   readonly isPending: boolean;
 }
 
 export interface ManagedRelayQueryEvent {
-  readonly operation: "environments" | "devices" | "t3chat-link";
+  readonly operation: "environments" | "devices" | "t3chat-link" | "host-requests";
   readonly stage: "clerk-token" | "relay-request";
   readonly phase: "start" | "success" | "failure";
   readonly accountId: string;
@@ -53,6 +68,7 @@ export class ManagedRelaySessionError extends Schema.TaggedError<ManagedRelaySes
   "ManagedRelaySessionError",
   {
     message: Schema.String,
+    i18nMessage: Schema.optionalKey(MarkedText),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
@@ -66,7 +82,10 @@ const managedRelaySessionControls = new WeakMap<ManagedRelaySession, ManagedRela
 
 export function createManagedRelaySession(input: ManagedRelaySessionInput): ManagedRelaySession {
   let cachedToken: { readonly token: string; readonly expiresAtMillis: number } | null = null;
-  let pendingToken: Promise<string | null> | null = null;
+  let pendingToken: {
+    readonly operation: Promise<string | null>;
+    readonly startedAtMillis: number;
+  } | null = null;
   let readClerkToken = input.readClerkToken;
   let tokenProviderGeneration = 0;
 
@@ -74,8 +93,10 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
     if (cachedToken && cachedToken.expiresAtMillis > nowMillis + CLERK_TOKEN_EXPIRY_SKEW_MS) {
       return cachedToken.token;
     }
-    if (pendingToken) {
-      return await pendingToken;
+    // A read that outlived its timeout is left running, since it still fills
+    // the cache, but later readers start a fresh one instead of joining it.
+    if (pendingToken && nowMillis - pendingToken.startedAtMillis < CLERK_TOKEN_READ_TIMEOUT_MS) {
+      return await pendingToken.operation;
     }
 
     const operationGeneration = tokenProviderGeneration;
@@ -99,11 +120,12 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
           : null;
       return token;
     });
-    pendingToken = operation;
+    const pending = { operation, startedAtMillis: nowMillis };
+    pendingToken = pending;
     try {
       return await operation;
     } finally {
-      if (pendingToken === operation) {
+      if (pendingToken === pending) {
         pendingToken = null;
       }
     }
@@ -112,15 +134,21 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
   const session: ManagedRelaySession = {
     accountId: input.accountId,
     readClerkToken: Effect.fn("clientRuntime.managedRelaySession.readClerkToken")(function* () {
-      const nowMillis = yield* Clock.currentTimeMillis;
-      return yield* Effect.tryPromise({
-        try: () => readCachedClerkToken(nowMillis),
-        catch: (cause) =>
-          new ManagedRelaySessionError({
-            message: "Could not obtain the T3 Connect session token.",
-            cause,
-          }),
-      });
+      for (let attempt = 0; attempt < CLERK_TOKEN_READ_ATTEMPTS; attempt += 1) {
+        const nowMillis = yield* Clock.currentTimeMillis;
+        const token = yield* Effect.tryPromise({
+          try: () => readCachedClerkToken(nowMillis),
+          catch: (cause) =>
+            new ManagedRelaySessionError({
+              ...translatableMessage(msg("Could not obtain the T3 Connect session token.")),
+              cause,
+            }),
+        }).pipe(Effect.timeoutOption(CLERK_TOKEN_READ_TIMEOUT_MS));
+        if (Option.isSome(token)) return token.value;
+      }
+      return yield* new ManagedRelaySessionError(
+        translatableMessage(msg("Timed out obtaining the T3 Connect session token.")),
+      );
     }),
   };
   managedRelaySessionControls.set(session, {
@@ -173,23 +201,28 @@ function readSessionClerkToken(
     Effect.filterOrFail(
       (token): token is string => Boolean(token),
       () =>
-        new ManagedRelaySessionError({
-          message: "The T3 Connect session token is unavailable.",
-        }),
+        new ManagedRelaySessionError(
+          translatableMessage(msg("The T3 Connect session token is unavailable.")),
+        ),
     ),
   );
 }
 
+const SIGN_IN_BEFORE = {
+  deregister: msg("Sign in to T3 Connect before deregistering an environment."),
+  "link-t3chat": msg("Sign in to T3 Connect before linking T3 Chat."),
+  "unlink-t3chat": msg("Sign in to T3 Connect before unlinking T3 Chat."),
+  "decide-host-request": msg("Sign in to T3 Connect before adding or rejecting a machine."),
+};
+
 function requireSessionClerkToken(
   registry: AtomRegistry.AtomRegistry,
   accountId: string,
-  action: string,
+  action: keyof typeof SIGN_IN_BEFORE,
 ): Effect.Effect<string, ManagedRelaySessionError> {
   const session = registry.get(managedRelaySessionAtom);
   if (!session || session.accountId !== accountId) {
-    return Effect.fail(
-      new ManagedRelaySessionError({ message: `Sign in to T3 Connect before ${action}.` }),
-    );
+    return Effect.fail(new ManagedRelaySessionError(translatableMessage(SIGN_IN_BEFORE[action])));
   }
   return readSessionClerkToken(session);
 }
@@ -200,11 +233,7 @@ export const deregisterManagedRelayEnvironment = Effect.fn(
   registry: AtomRegistry.AtomRegistry,
   input: { readonly accountId: string; readonly environmentId: EnvironmentId },
 ) {
-  const clerkToken = yield* requireSessionClerkToken(
-    registry,
-    input.accountId,
-    "deregistering an environment",
-  );
+  const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "deregister");
   const relay = yield* ManagedRelay.ManagedRelayClient;
   yield* relay.unlinkEnvironment({ clerkToken, environmentId: input.environmentId });
 });
@@ -213,22 +242,37 @@ export const deregisterManagedRelayEnvironment = Effect.fn(
 export const createManagedRelayT3ChatLinkRequest = Effect.fn(
   "clientRuntime.managedRelaySession.createT3ChatLinkRequest",
 )(function* (registry: AtomRegistry.AtomRegistry, input: { readonly accountId: string }) {
-  const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "linking T3 Chat");
+  const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "link-t3chat");
   const relay = yield* ManagedRelay.ManagedRelayClient;
   return (yield* relay.createT3ChatLinkRequest({ clerkToken })).url;
 });
 
 export const unlinkManagedRelayT3Chat = Effect.fn("clientRuntime.managedRelaySession.unlinkT3Chat")(
   function* (registry: AtomRegistry.AtomRegistry, input: { readonly accountId: string }) {
-    const clerkToken = yield* requireSessionClerkToken(
-      registry,
-      input.accountId,
-      "unlinking T3 Chat",
-    );
+    const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "unlink-t3chat");
     const relay = yield* ManagedRelay.ManagedRelayClient;
     yield* relay.unlinkT3Chat({ clerkToken });
   },
 );
+
+export type HostRequestDecision = "approve" | "reject";
+
+/**
+ * The code to compare with the one the machine prints, computed here so the relay cannot pick
+ * it. `null` when the key does not hash to the thumbprint an approval would send.
+ */
+export function verifiedHostRequestCode(request: RelayHostRequest): string | null {
+  if (hostKeyThumbprint(request.environmentPublicKey) !== request.hostKeyThumbprint) return null;
+  return hostRequestCode(request);
+}
+
+/** Where the relay saw the request come from, e.g. `Berlin, DE · Hetzner`. */
+export function hostRequestObservedLabel(request: RelayHostRequest): string | null {
+  const observed = request.observed;
+  if (!observed) return null;
+  const place = [observed.city, observed.country].filter(Boolean).join(", ");
+  return [place, observed.asOrganization].filter(Boolean).join(" · ") || null;
+}
 
 function requireClerkToken(
   get: Atom.AtomContext,
@@ -237,9 +281,9 @@ function requireClerkToken(
   const session = get(managedRelaySessionAtom);
   if (!session || session.accountId !== accountId) {
     return Effect.fail(
-      new ManagedRelaySessionError({
-        message: "Sign in to T3 Connect before loading relay data.",
-      }),
+      new ManagedRelaySessionError(
+        translatableMessage(msg("Sign in to T3 Connect before loading relay data.")),
+      ),
     );
   }
   return readSessionClerkToken(session);
@@ -247,18 +291,17 @@ function requireClerkToken(
 
 function describeManagedRelayFailure(cause: Cause.Cause<unknown>): {
   readonly message: string;
+  readonly i18nMessage?: MarkedText;
   readonly traceId: string | null;
 } {
   const error = Cause.squash(cause);
-  return {
-    message:
-      isManagedRelayRequestFailedError(error) && error.relayError
-        ? relayProtectedErrorMessage(error.relayError)
-        : error instanceof Error
-          ? error.message
-          : "Could not load T3 Connect data.",
-    traceId: findErrorTraceId(error),
-  };
+  const traceId = findErrorTraceId(error);
+  if (isManagedRelayRequestFailedError(error) && error.relayError) {
+    return { ...translatableMessage(...relayProtectedErrorText(error.relayError)), traceId };
+  }
+  return error instanceof Error
+    ? { ...messageFromError(error), traceId }
+    : { ...translatableMessage(msg("Could not load T3 Connect data.")), traceId };
 }
 
 export function readManagedRelaySnapshotState<A>(
@@ -268,6 +311,7 @@ export function readManagedRelaySnapshotState<A>(
   return {
     data: AsyncResult.getOrElse(result, () => null),
     error: failure?.message ?? null,
+    ...(failure?.i18nMessage !== undefined ? { i18nError: failure.i18nMessage } : {}),
     errorTraceId: failure?.traceId ?? null,
     isPending: result.waiting,
   };
@@ -294,6 +338,8 @@ export function createManagedRelayQueryManager(
     readonly staleTimeMs?: number;
     readonly idleTtlMs?: number;
     readonly onQueryEvent?: (event: ManagedRelayQueryEvent) => void;
+    /** Refresh discovery when a machine may have joined. */
+    readonly onHostLinked?: (registry: AtomRegistry.AtomRegistry) => void;
   },
 ) {
   const staleTime = options?.staleTimeMs ?? DEFAULT_STALE_TIME_MS;
@@ -391,10 +437,97 @@ export function createManagedRelayQueryManager(
       ),
   );
 
+  const rejectedRequests = new WeakSet<RelayHostRequest>();
+  const hostRequestsAtom = Atom.family((accountId: string) => {
+    let lastListed: ReadonlyArray<RelayHostRequest> = [];
+    const pollsLeft = new Map<EnvironmentId, number>();
+
+    return runtime
+      .atom((get) =>
+        Effect.gen(function* () {
+          const base = { operation: "host-requests" as const, accountId };
+          const clerkToken = yield* observe(
+            { ...base, stage: "clerk-token" },
+            requireClerkToken(get, accountId),
+          );
+          const relay = yield* ManagedRelay.ManagedRelayClient;
+          const requests = yield* observe(
+            { ...base, stage: "relay-request" },
+            relay.listHostRequests({ clerkToken }),
+          );
+          const ids = new Set(requests.map((request) => request.requestId));
+          // A claim removes the request before provisioning finishes, sometimes between polls.
+          // A cancellation on another device looks the same, so bound the extra reads.
+          for (const request of lastListed) {
+            if (!ids.has(request.requestId) && !rejectedRequests.has(request)) {
+              pollsLeft.set(request.environmentId, HOST_LINK_FOLLOW_UP_POLLS + 1);
+            }
+          }
+          lastListed = requests;
+          if (pollsLeft.size > 0) {
+            const environments = environmentsAtom(accountId);
+            const listed = AsyncResult.getOrElse(get.registry.get(environments), () => []);
+            for (const [id, remaining] of pollsLeft) {
+              if (remaining <= 1 || listed.some((env) => env.environmentId === id)) {
+                pollsLeft.delete(id);
+              } else {
+                pollsLeft.set(id, remaining - 1);
+              }
+            }
+            get.registry.refresh(environments);
+            options?.onHostLinked?.(get.registry);
+          }
+          return requests;
+        }).pipe(logListingFailure("host request")),
+      )
+      .pipe(
+        Atom.swr({ staleTime, revalidateOnMount: true }),
+        Atom.setIdleTTL(idleTtl),
+        Atom.withRefresh(HOST_REQUESTS_POLL_MS),
+        Atom.withLabel(`managed-relay:host-requests:${accountId}`),
+      );
+  });
+
+  /** Approves for the exact key the user was shown, or rejects, then reloads the list. */
+  const decideHostRequest = Effect.fn("clientRuntime.managedRelaySession.decideHostRequest")(
+    function* (
+      registry: AtomRegistry.AtomRegistry,
+      input: {
+        readonly accountId: string;
+        readonly request: RelayHostRequest;
+        readonly decision: HostRequestDecision;
+      },
+    ) {
+      const clerkToken = yield* requireSessionClerkToken(
+        registry,
+        input.accountId,
+        "decide-host-request",
+      );
+      const relay = yield* ManagedRelay.ManagedRelayClient;
+      const { requestId, hostKeyThumbprint } = input.request;
+      if (input.decision === "approve") {
+        yield* relay.approveHostRequest({ clerkToken, requestId, hostKeyThumbprint });
+        return;
+      }
+      yield* relay.rejectHostRequest({ clerkToken, requestId });
+      rejectedRequests.add(input.request);
+    },
+    (effect, registry, input) =>
+      Effect.ensuring(
+        effect,
+        Effect.sync(() => registry.refresh(hostRequestsAtom(input.accountId))),
+      ),
+  );
+
   return {
     environmentsAtom,
     devicesAtom,
     t3ChatLinkAtom,
+    hostRequestsAtom,
+    decideHostRequest,
+    refreshHostRequests(registry: AtomRegistry.AtomRegistry, accountId: string): void {
+      registry.refresh(hostRequestsAtom(accountId));
+    },
     refreshEnvironments(registry: AtomRegistry.AtomRegistry, accountId: string): void {
       registry.refresh(environmentsAtom(accountId));
     },

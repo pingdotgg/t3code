@@ -1,4 +1,5 @@
 import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
   assetUrlStateFromResult,
@@ -7,8 +8,13 @@ import {
   createProjectFaviconUrlAtomFamily,
   EMPTY_ASSET_URL_ATOM,
   makeRevisionedAssetUrlFamily,
+  retainShownAssetUrl,
+  type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { msg, useMessages } from "gt-react-native";
+import { useState } from "react";
+import { m } from "../i18n/messages";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -48,16 +54,51 @@ export function useAssetUrlState(
   resource: AssetResource | null,
   revision?: string | null,
 ): AssetUrlState {
+  return useDerivedAssetUrlState(environmentId, resource, revision, true);
+}
+
+/**
+ * {@link useAssetUrlState} for an image shown in place: once resolved, the URL stays through a
+ * dropped connection, so the loaded image stays on screen until the host refuses it.
+ */
+export function useImageAssetUrlState(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+  revision?: string | null,
+): AssetUrlState {
+  const state = useDerivedAssetUrlState(environmentId, resource, revision, false);
+  const key = JSON.stringify([environmentId, resource]);
+  const [shown, setShown] = useState<ShownAssetUrl | null>(null);
+  const next = retainShownAssetUrl(
+    shown,
+    key,
+    state,
+    state._tag === "Failure" && state.reason !== "disconnected",
+  );
+  if (next !== shown) setShown(next);
+  return state._tag === "Success" ? state : (next?.state ?? state);
+}
+
+function useDerivedAssetUrlState(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+  revision: string | null | undefined,
+  requiresConnection: boolean,
+): AssetUrlState {
   const fileAccessSession = useEnvironmentQuery(
     environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
   );
+  const messages = useMessages();
   const fileEnvironment = useEnvironmentPresentation(environmentId);
-  const fileAccess = resolveFilesystemReadAccess({
-    isCatalogReady: fileEnvironment.isReady,
-    connection: fileEnvironment.presentation?.connection ?? null,
-    session: fileAccessSession.data,
-    sessionError: fileAccessSession.error,
-  });
+  const fileAccess = resolveFilesystemReadAccess(
+    {
+      isCatalogReady: fileEnvironment.isReady,
+      connection: fileEnvironment.presentation?.connection ?? null,
+      session: fileAccessSession.data,
+      sessionError: fileAccessSession.error,
+    },
+    messages,
+  );
   const blocked = blockedAssetUrlState(resource, fileAccess);
   const preparedConnection = usePreparedConnection(environmentId);
   const connectionPhase = fileEnvironment.presentation?.connection.phase ?? "available";
@@ -76,6 +117,7 @@ export function useAssetUrlState(
     );
   return deriveAssetUrlState({
     connectionPhase,
+    requiresConnection,
     shared: shared._tag === "Failure" && result.waiting ? { _tag: "Loading" } : shared,
   });
 }
@@ -93,6 +135,15 @@ export function useRefreshAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): () => Promise<string | null> {
+  const refresh = useRefreshAssetUrlSuccess(environmentId, resource);
+  return async () => (await refresh())?.url ?? null;
+}
+
+/** {@link useRefreshAssetUrl} that also returns the server's file revision. */
+export function useRefreshAssetUrlSuccess(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+) {
   const connection = usePreparedConnection(environmentId);
   const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
@@ -105,7 +156,7 @@ export function useRefreshAssetUrl(
       await createUrl({ environmentId, input: { resource } }),
       httpBaseUrl,
     );
-    return state._tag === "Success" ? state.url : null;
+    return state._tag === "Success" ? state : null;
   };
 }
 
@@ -167,7 +218,7 @@ const freshAssetUrlFamily = Atom.family((key: FreshAssetUrlKey) =>
           : await refreshAssetUrl(key.environmentId, key.resource, signal).catch(() => null),
       catch: (cause) =>
         new AssetUrlUnavailableError({
-          message: cause instanceof Error ? cause.message : "The attachment is unavailable.",
+          message: errorDisplayMessage(cause, m) ?? m(msg("The attachment is unavailable.")),
           cause,
         }),
     }).pipe(
@@ -179,7 +230,7 @@ const freshAssetUrlFamily = Atom.family((key: FreshAssetUrlKey) =>
             }))
           : Effect.fail(
               new AssetUrlUnavailableError({
-                message: "Reconnect to this environment and try again.",
+                message: m(msg("Reconnect to this environment and try again.")),
               }),
             ),
       ),

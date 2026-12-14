@@ -15,6 +15,7 @@ import {
   type PullRequestCompletionSupport,
   type PullRequestComposerTrigger,
 } from "@t3tools/shared/pullRequestComposerTrigger";
+import { msg, useMessages } from "gt-react";
 import { CircleCheckIcon, CircleDotIcon } from "lucide-react";
 import { useId, useState, type Ref } from "react";
 import { flushSync } from "react-dom";
@@ -22,6 +23,7 @@ import { flushSync } from "react-dom";
 import { cn } from "~/lib/utils";
 import { usePullRequestFilterOptions } from "~/state/pullRequests";
 import { useDebouncedValue } from "~/state/queries";
+import { markdownProseDirection, textDirection } from "~/textDirection";
 
 import { Popover, PopoverPopup } from "../ui/popover";
 import { Textarea, type TextareaProps } from "../ui/textarea";
@@ -95,17 +97,18 @@ function useCompletions(
 }
 
 function ReferenceStateIcon({ candidate }: { candidate: PullRequestReferenceCandidate }) {
+  const m = useMessages();
   const presentation =
     candidate.kind === "change-request"
-      ? resolvePullRequestState({ state: candidate.state, isDraft: false })
+      ? resolvePullRequestState({ state: candidate.state, isDraft: false }, m)
       : candidate.state === "open"
         ? {
-            label: "Open issue",
+            label: m(msg("Open issue")),
             Icon: CircleDotIcon,
             toneClassName: PULL_REQUEST_STATE_PRESENTATION.open.toneClassName,
           }
         : {
-            label: "Closed issue",
+            label: m(msg("Closed issue")),
             Icon: CircleCheckIcon,
             toneClassName: PULL_REQUEST_STATE_PRESENTATION.merged.toneClassName,
           };
@@ -136,23 +139,25 @@ function CompletionRow({ completion }: { completion: PullRequestCompletion }) {
     <>
       <ReferenceStateIcon candidate={candidate} />
       <span className="shrink-0 font-medium tabular-nums">{candidate.reference}</span>
-      <span className="min-w-0 truncate text-muted-foreground">{candidate.title}</span>
+      <span className="min-w-0 truncate text-muted-foreground" dir={textDirection(candidate.title)}>
+        {candidate.title}
+      </span>
     </>
   );
 }
 
 const EMPTY_STATE = {
   mention: {
-    label: "Mention a user",
-    pending: "Searching users...",
-    failed: "Couldn't search users on the host",
-    none: "No matching users",
+    label: msg("Mention a user"),
+    pending: msg("Searching users..."),
+    failed: msg("Couldn't search users on the host"),
+    none: msg("No matching users"),
   },
   reference: {
-    label: "Reference an issue or change request",
-    pending: "Searching...",
-    failed: "Couldn't search the host",
-    none: "No matching issues or change requests",
+    label: msg("Reference an issue or change request"),
+    pending: msg("Searching..."),
+    failed: msg("Couldn't search the host"),
+    none: msg("No matching issues or change requests"),
   },
 } as const;
 
@@ -177,6 +182,7 @@ export function PullRequestMarkdownTextarea({
   readonly onValueChange: (value: string) => void;
   readonly completionScope: PullRequestCompletionScope | null;
 }) {
+  const m = useMessages();
   const listId = useId();
   const [element, setElement] = useState<HTMLTextAreaElement | null>(null);
   const [caret, setCaret] = useState<number | null>(null);
@@ -217,6 +223,7 @@ export function PullRequestMarkdownTextarea({
   return (
     <>
       <Textarea
+        dir={markdownProseDirection(value)}
         {...props}
         ref={(node) => {
           setElement(node);
@@ -254,7 +261,8 @@ export function PullRequestMarkdownTextarea({
                 return true;
               }
               if (candidates.length === 0) return false;
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              const plain = !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
+              if ((event.key === "ArrowDown" || event.key === "ArrowUp") && plain) {
                 const step = event.key === "ArrowDown" ? 1 : -1;
                 setHighlight({
                   query: trigger.query,
@@ -262,7 +270,6 @@ export function PullRequestMarkdownTextarea({
                 });
                 return true;
               }
-              const plain = !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
               if ((event.key === "Enter" || event.key === "Tab") && plain && active) {
                 select(active);
                 return true;
@@ -299,7 +306,7 @@ export function PullRequestMarkdownTextarea({
             <div
               id={listId}
               role="listbox"
-              aria-label={EMPTY_STATE[trigger?.kind ?? "mention"].label}
+              aria-label={m(EMPTY_STATE[trigger?.kind ?? "mention"].label)}
               className="-mx-1.5"
             >
               {candidates.map((completion, index) => (
@@ -310,7 +317,8 @@ export function PullRequestMarkdownTextarea({
                   aria-selected={index === activeIndex}
                   className={cn(
                     "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm",
-                    index === activeIndex && "bg-accent text-accent-foreground",
+                    index === activeIndex &&
+                      "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                   )}
                   onMouseMove={() => {
                     if (index !== activeIndex) setHighlight({ query: trigger?.query ?? "", index });
@@ -325,11 +333,11 @@ export function PullRequestMarkdownTextarea({
             </div>
           ) : (
             <p className="px-1 text-xs text-muted-foreground">
-              {
+              {m(
                 EMPTY_STATE[trigger?.kind ?? "mention"][
                   isPending ? "pending" : failed ? "failed" : "none"
-                ]
-              }
+                ],
+              )}
             </p>
           )}
         </PopoverPopup>

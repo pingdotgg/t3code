@@ -12,6 +12,7 @@ import {
 } from "../composerDraftStore";
 
 const mocks = vi.hoisted(() => ({
+  checkHttpOrigin: Symbol("check-http-origin"),
   connectionStateAtom: vi.fn(),
   createAssetUrl: vi.fn(),
   createUploadUrl: Symbol("create-upload-url"),
@@ -20,13 +21,31 @@ const mocks = vi.hoisted(() => ({
   runAtomCommand: vi.fn(),
   readEnvironmentScope: vi.fn(),
   readPreparedConnection: vi.fn(),
+  // Verification and minting run as Effects; tests steer them with the settled results above.
+  settledEffect: (
+    Effect: typeof import("effect/Effect"),
+    settle: () => Promise<{
+      readonly _tag: string;
+      readonly value?: unknown;
+      readonly error?: object;
+    }>,
+  ) =>
+    Effect.promise(settle).pipe(
+      Effect.flatMap((result) =>
+        result._tag === "Success" ? Effect.succeed(result.value) : Effect.fail(result.error),
+      ),
+    ),
 }));
 
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
-  executeAtomQuery: mocks.executeAtomQuery,
-  runAtomCommand: mocks.runAtomCommand,
-  squashAtomCommandFailure: (result: { readonly error: unknown }) => result.error,
-}));
+vi.mock("@t3tools/client-runtime/state/runtime", async () => {
+  const Effect = await import("effect/Effect");
+  return {
+    awaitAtomResult: (...args: ReadonlyArray<unknown>) =>
+      mocks.settledEffect(Effect, () => mocks.executeAtomQuery(...args)),
+    runAtomCommand: mocks.runAtomCommand,
+    squashAtomCommandFailure: (result: { readonly error: unknown }) => result.error,
+  };
+});
 
 vi.mock("../rpc/atomRegistry", async () => {
   const { AtomRegistry } = await import("effect/reactivity");
@@ -34,19 +53,30 @@ vi.mock("../rpc/atomRegistry", async () => {
 });
 
 vi.mock("../connection/catalog", () => ({
-  environmentCatalog: { stateAtom: mocks.connectionStateAtom },
+  environmentCatalog: {
+    stateAtom: mocks.connectionStateAtom,
+    checkHttpOrigin: mocks.checkHttpOrigin,
+  },
 }));
 
 vi.mock("../state/assets", () => ({
   assetEnvironment: { createUrl: mocks.createAssetUrl },
 }));
 
-vi.mock("../state/attachments", () => ({
-  attachmentEnvironment: {
-    createUploadUrl: mocks.createUploadUrl,
-    remove: mocks.removeUpload,
-  },
-}));
+vi.mock("../state/attachments", async () => {
+  const Effect = await import("effect/Effect");
+  return {
+    attachmentEnvironment: {
+      createUploadUrl: {
+        run: (registry: unknown, input: unknown) =>
+          mocks.settledEffect(Effect, () =>
+            mocks.runAtomCommand(registry, mocks.createUploadUrl, input),
+          ),
+      },
+      remove: mocks.removeUpload,
+    },
+  };
+});
 
 vi.mock("../state/session", () => ({
   readEnvironmentScope: mocks.readEnvironmentScope,
@@ -57,10 +87,9 @@ import {
   awaitAttachmentUploads,
   getUploadedAttachments,
   readAttachmentUpload,
+  refreshExpiredAttachmentUploads,
   releaseAttachmentUpload,
-  releaseDraftAttachment,
   releaseDraftAttachments,
-  releasePersistedAttachmentUpload,
   retryAttachmentUpload,
   startAttachmentUpload,
   useAttachmentUploadStore,
@@ -119,6 +148,10 @@ class TestXmlHttpRequest {
   complete(status = 204): void {
     this.status = status;
     this.listeners.get("load")?.();
+  }
+
+  fail(): void {
+    this.listeners.get("error")?.();
   }
 }
 
@@ -210,90 +243,43 @@ describe("attachmentUploadQueue", () => {
     vi.unstubAllGlobals();
   });
 
-  it("keeps an attachment local until its own environment grants write access", async () => {
-    const image = makeImage("permission-gain");
-    mocks.readEnvironmentScope.mockImplementation(
-      (environmentId) => environmentId === firstEnvironment,
-    );
-
-    startAttachmentUpload({ environmentId: secondEnvironment, image });
-    expect(mocks.runAtomCommand).not.toHaveBeenCalled();
-    expect(TestXmlHttpRequest.requests).toHaveLength(0);
-    expect(readAttachmentUpload(image.id)).toBeUndefined();
-    expect(image.file).not.toBeNull();
-
-    mocks.readEnvironmentScope.mockReturnValue(true);
-    startAttachmentUpload({ environmentId: secondEnvironment, image });
+  it("reuploads an expired image while retaining other ready images", async () => {
+    const images = [makeImage("first"), makeImage("second")].map((image) => ({
+      ...image,
+      name: "image.png",
+    }));
+    let minted = 0;
+    mocks.runAtomCommand.mockImplementation(async (_registry, command) => {
+      if (command !== mocks.createUploadUrl) return { _tag: "Success", value: undefined };
+      const attachmentId = `pending-test-${++minted}`;
+      return {
+        _tag: "Success",
+        value: {
+          attachmentId,
+          relativeUrl: `/api/attachments/upload/${attachmentId}`,
+          expiresAt: 1,
+        },
+      };
+    });
+    for (const image of images) startAttachmentUpload({ environmentId: firstEnvironment, image });
     await Promise.resolve();
-    const settled = awaitAttachmentUploads([image.id]);
-    TestXmlHttpRequest.requests[0]!.complete();
-    await settled;
-
-    expect(readAttachmentUpload(image.id)).toMatchObject({
-      status: "ready",
-      environmentId: secondEnvironment,
-    });
-  });
-
-  it("does not transfer bytes or retry when access is revoked while minting an upload", async () => {
-    const image = makeImage("revoke-before-bytes");
-    let finishMint: (() => void) | undefined;
-    mocks.runAtomCommand.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishMint = () =>
-            resolve({
-              _tag: "Success",
-              value: {
-                attachmentId: "pending-revoked",
-                relativeUrl: "/api/attachments/upload/pending-revoked",
-                expiresAt: 1,
-              },
-            });
-        }),
+    const initial = awaitAttachmentUploads(images.map((image) => image.id));
+    TestXmlHttpRequest.requests.forEach((request) => request.complete());
+    await initial;
+    mocks.executeAtomQuery.mockImplementation(
+      async (_registry, target: { input: { resource: { attachmentId: string } } }) =>
+        target.input.resource.attachmentId === "pending-test-1"
+          ? { _tag: "Failure", error: { _tag: "AssetAttachmentNotFoundError" } }
+          : { _tag: "Success", value: {} },
     );
-    startAttachmentUpload({ environmentId: firstEnvironment, image });
-    const settled = awaitAttachmentUploads([image.id]);
-    mocks.readEnvironmentScope.mockReturnValue(false);
-    finishMint!();
-    await settled;
-
-    expect(TestXmlHttpRequest.requests).toHaveLength(0);
-    expect(readAttachmentUpload(image.id)).toMatchObject({
-      status: "failed",
-      reason: "This connection cannot upload attachments.",
-      attachmentId: "pending-revoked",
-    });
-    retryAttachmentUpload({ environmentId: firstEnvironment, image });
-    expect(readAttachmentUpload(image.id)?.status).toBe("failed");
-    releaseAttachmentUpload(image.id);
-    expect(readAttachmentUpload(image.id)).toBeUndefined();
-    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not delete a persisted upload using another environment's grant", () => {
-    mocks.readEnvironmentScope.mockImplementation(
-      (environmentId) => environmentId === firstEnvironment,
-    );
-    releasePersistedAttachmentUpload({
-      id: "local-file",
-      environmentId: secondEnvironment,
-      attachmentId: "persisted-file",
-    });
-    expect(mocks.runAtomCommand).not.toHaveBeenCalled();
-
-    mocks.readEnvironmentScope.mockReturnValue(true);
-    releasePersistedAttachmentUpload({
-      id: "local-file",
-      environmentId: secondEnvironment,
-      attachmentId: "persisted-file",
-    });
-    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
-      expect.anything(),
-      mocks.removeUpload,
-      { environmentId: secondEnvironment, input: { attachmentId: "persisted-file" } },
-      expect.anything(),
-    );
+    const refreshing = refreshExpiredAttachmentUploads({ environmentId: firstEnvironment, images });
+    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(3));
+    TestXmlHttpRequest.requests[2]!.complete();
+    await refreshing;
+    expect(
+      getUploadedAttachments({ environmentId: firstEnvironment, images })?.map((image) => image.id),
+    ).toEqual(["pending-test-3", "pending-test-2"]);
+    expect(TestXmlHttpRequest.requests).toHaveLength(3);
   });
 
   it("uploads images immediately and sends attachment references", async () => {
@@ -379,32 +365,6 @@ describe("attachmentUploadQueue", () => {
     }
   });
 
-  it("stamps a file that lands in a draft after its upload finished", async () => {
-    const draftId = DraftId.make("draft-restored-upload");
-    const file = makeFile("restored");
-    try {
-      startAttachmentUpload({ environmentId: firstEnvironment, image: file, draftTarget: draftId });
-      await Promise.resolve();
-      const settled = awaitAttachmentUploads([file.id]);
-      TestXmlHttpRequest.requests[0]!.complete();
-      await settled;
-
-      useComposerDraftStore.getState().addFiles(draftId, [file]);
-      startAttachmentUpload({ environmentId: firstEnvironment, image: file, draftTarget: draftId });
-
-      expect(TestXmlHttpRequest.requests).toHaveLength(1);
-      expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.files).toMatchObject([
-        {
-          id: file.id,
-          uploadedAttachmentId: "pending-environment-1-restored.pdf",
-          uploadEnvironmentId: firstEnvironment,
-        },
-      ]);
-    } finally {
-      useComposerDraftStore.getState().clearComposerContent(draftId);
-    }
-  });
-
   it("turns an expired persisted file into a marker that a re-pick can replace", async () => {
     const draftId = DraftId.make("draft-expired-upload");
     const file: ComposerFileAttachment = {
@@ -475,38 +435,6 @@ describe("attachmentUploadQueue", () => {
     }
   });
 
-  it("removes a persisted upload when its draft is discarded during verification", async () => {
-    const file: ComposerFileAttachment = {
-      ...makeFile("checking"),
-      file: null,
-      uploadedAttachmentId: "pending-checking-pdf",
-      uploadEnvironmentId: firstEnvironment,
-    };
-    let resolveVerification: (result: {
-      readonly _tag: "Success";
-      readonly value: object;
-    }) => void = () => {};
-    mocks.executeAtomQuery.mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolveVerification = resolve;
-      }),
-    );
-
-    startAttachmentUpload({ environmentId: firstEnvironment, image: file });
-    releaseDraftAttachment(file);
-    resolveVerification({ _tag: "Success", value: {} });
-
-    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
-      expect.anything(),
-      mocks.removeUpload,
-      {
-        environmentId: firstEnvironment,
-        input: { attachmentId: "pending-checking-pdf" },
-      },
-      expect.anything(),
-    );
-  });
-
   it("keeps the persisted upload when retrying after a transient verification failure", async () => {
     const draftId = DraftId.make("draft-transient-verification");
     const file: ComposerFileAttachment = {
@@ -566,102 +494,6 @@ describe("attachmentUploadQueue", () => {
     }
   });
 
-  it("routes a live persisted upload through the queue release exactly once", async () => {
-    const file: ComposerFileAttachment = {
-      ...makeFile("live"),
-      file: null,
-      uploadedAttachmentId: "pending-live-pdf",
-      uploadEnvironmentId: firstEnvironment,
-    };
-    startAttachmentUpload({ environmentId: firstEnvironment, image: file });
-    await awaitAttachmentUploads([file.id]);
-    expect(readAttachmentUpload(file.id)).toMatchObject({ status: "ready" });
-
-    releaseDraftAttachment(file);
-
-    expect(readAttachmentUpload(file.id)).toBeUndefined();
-    const removeCalls = mocks.runAtomCommand.mock.calls.filter(
-      ([, command]) => command === mocks.removeUpload,
-    );
-    expect(removeCalls).toEqual([
-      [
-        expect.anything(),
-        mocks.removeUpload,
-        {
-          environmentId: firstEnvironment,
-          input: { attachmentId: "pending-live-pdf" },
-        },
-        expect.anything(),
-      ],
-    ]);
-  });
-
-  it("releases an upload URL that resolves after its image was removed", async () => {
-    const image = makeImage("image-cancelled");
-    const minted = {
-      _tag: "Success" as const,
-      value: {
-        attachmentId: "pending-environment-1-image-cancelled.png",
-        relativeUrl: "/api/attachments/upload/cancelled",
-        expiresAt: 1,
-      },
-    };
-    let resolveMint: (result: typeof minted) => void = () => {};
-    const pendingMint = new Promise<typeof minted>((resolve) => {
-      resolveMint = resolve;
-    });
-    let resolveDelete: () => void = () => {};
-    const deleted = new Promise<void>((resolve) => {
-      resolveDelete = resolve;
-    });
-    mocks.runAtomCommand.mockImplementation((_registry: unknown, command: unknown) => {
-      if (command === mocks.createUploadUrl) {
-        return pendingMint;
-      }
-      resolveDelete();
-      return Promise.resolve({ _tag: "Success", value: undefined });
-    });
-
-    startAttachmentUpload({ environmentId: firstEnvironment, image });
-    releaseAttachmentUpload(image.id);
-    resolveMint(minted);
-    await deleted;
-
-    expect(TestXmlHttpRequest.requests).toEqual([]);
-    expect(readAttachmentUpload(image.id)).toBeUndefined();
-    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
-      expect.anything(),
-      mocks.removeUpload,
-      {
-        environmentId: firstEnvironment,
-        input: { attachmentId: minted.value.attachmentId },
-      },
-      expect.anything(),
-    );
-  });
-
-  it("restores the previous environment after a replacement upload fails", async () => {
-    const image = makeImage("image-move");
-    startAttachmentUpload({ environmentId: firstEnvironment, image });
-    await Promise.resolve();
-    let settled = awaitAttachmentUploads([image.id]);
-    TestXmlHttpRequest.requests[0]!.complete();
-    await settled;
-
-    startAttachmentUpload({ environmentId: secondEnvironment, image });
-    await Promise.resolve();
-    settled = awaitAttachmentUploads([image.id]);
-    TestXmlHttpRequest.requests[1]!.complete(500);
-    await settled;
-
-    startAttachmentUpload({ environmentId: firstEnvironment, image });
-    expect(readAttachmentUpload(image.id)).toMatchObject({
-      status: "ready",
-      environmentId: firstEnvironment,
-      attachmentId: "pending-environment-1-image-move.png",
-    });
-  });
-
   it("does not let stalled uploads block another environment", async () => {
     const images = ["image-a", "image-b", "image-c", "image-d"].map(makeImage);
     for (const image of images) {
@@ -687,5 +519,54 @@ describe("attachmentUploadQueue", () => {
     await Promise.resolve();
     TestXmlHttpRequest.requests[4]!.complete();
     await awaitAttachmentUploads([images[3]!.id]);
+  });
+
+  it("checks the HTTP origin on transport error and auto-retries after route failover, not on HTTP status rejection", async () => {
+    const image = makeImage("image-stale-dns");
+    const statusImage = makeImage("image-http-500");
+
+    startAttachmentUpload({ environmentId: firstEnvironment, image: statusImage });
+    await Promise.resolve();
+    const statusSettled = awaitAttachmentUploads([statusImage.id]);
+    TestXmlHttpRequest.requests[0]!.complete(500);
+    await statusSettled;
+    expect(mocks.runAtomCommand).not.toHaveBeenCalledWith(
+      expect.anything(),
+      mocks.checkHttpOrigin,
+      expect.anything(),
+      expect.anything(),
+    );
+    releaseAttachmentUpload(statusImage.id);
+
+    startAttachmentUpload({ environmentId: firstEnvironment, image });
+    await Promise.resolve();
+    const failedSettled = awaitAttachmentUploads([image.id]);
+    TestXmlHttpRequest.requests[1]!.fail();
+    await failedSettled;
+
+    expect(readAttachmentUpload(image.id)).toMatchObject({
+      status: "failed",
+      environmentId: firstEnvironment,
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      mocks.checkHttpOrigin,
+      firstEnvironment,
+      { reportFailure: false, reportDefect: false },
+    );
+
+    // Simulates supervisor switching to a working route (connected -> connecting -> connected).
+    mocks.readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://renamed.test/" });
+    setConnected(firstEnvironment, false);
+    setConnected(firstEnvironment, true);
+    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(3));
+    expect(TestXmlHttpRequest.requests[2]!.url).toContain("https://renamed.test/");
+    const retriedSettled = awaitAttachmentUploads([image.id]);
+    TestXmlHttpRequest.requests[2]!.complete();
+    await retriedSettled;
+    expect(readAttachmentUpload(image.id)).toMatchObject({
+      status: "ready",
+      environmentId: firstEnvironment,
+    });
   });
 });

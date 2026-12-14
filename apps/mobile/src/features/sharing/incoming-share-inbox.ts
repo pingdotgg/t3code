@@ -1,4 +1,7 @@
 import type { SharePayload } from "expo-sharing";
+import { msg } from "gt-react-native";
+
+import { m } from "../../i18n/messages";
 
 import { SerializedAsyncQueue } from "../../lib/serialized-async-queue";
 import {
@@ -47,11 +50,24 @@ function sortAndDedupeIncomingShares(
 /** Serialization prevents stale loads or refreshes from restoring consumed items. */
 export class IncomingShareInbox {
   private readonly operations = new SerializedAsyncQueue();
+  // Every write to the stored drafts runs in this queue, so after an operation memory holds them.
+  private drafts: ReadonlyArray<IncomingShareDraft> | null = null;
 
   constructor(private readonly dependencies: IncomingShareInboxDependencies) {}
 
-  private runExclusive<T>(operation: () => Promise<T>): Promise<T> {
-    return this.operations.run(operation);
+  private runExclusive(
+    operation: () => Promise<ReadonlyArray<IncomingShareDraft>>,
+  ): Promise<ReadonlyArray<IncomingShareDraft>> {
+    return this.operations.run(async () => {
+      try {
+        this.drafts = await operation();
+        return this.drafts;
+      } catch (error) {
+        // A failed operation may have changed some files, so the next refresh reads them again.
+        this.drafts = null;
+        throw error;
+      }
+    });
   }
 
   private clearNativePayloads(): void {
@@ -72,13 +88,13 @@ export class IncomingShareInbox {
 
   refresh(options: { readonly ingestNative: boolean }): Promise<ReadonlyArray<IncomingShareDraft>> {
     return this.runExclusive(async () => {
+      const payloads = options.ingestNative ? this.dependencies.getPayloads() : [];
+      // A resume without a native handoff has nothing new to read.
+      if (options.ingestNative && payloads.length === 0 && this.drafts !== null) {
+        return this.drafts;
+      }
       const loaded = await this.dependencies.loadDrafts();
       const persisted = sortAndDedupeIncomingShares(loaded);
-      if (!options.ingestNative) {
-        return persisted;
-      }
-
-      const payloads = this.dependencies.getPayloads();
       if (payloads.length === 0) {
         return persisted;
       }
@@ -103,7 +119,7 @@ export class IncomingShareInbox {
         await this.cleanup(built.cleanup);
         this.clearNativePayloads();
         throw new Error(
-          draft.warnings[0] ?? "The shared content is not supported by the composer.",
+          draft.warnings[0] ?? m(msg("The shared content is not supported by the composer.")),
         );
       }
 
@@ -138,14 +154,16 @@ export class IncomingShareInbox {
       const persisted = await this.dependencies.loadDrafts();
       const target = persisted.find((draft) => draft.id === shareId);
       if (!target) {
-        throw new Error("The shared content is no longer available.");
+        throw new Error(m(msg("The shared content is no longer available.")));
       }
       if (target.destination) {
         if (
           target.destination.environmentId !== destination.environmentId ||
           target.destination.projectId !== destination.projectId
         ) {
-          throw new Error("The shared content is already reserved for another project draft.");
+          throw new Error(
+            m(msg("The shared content is already reserved for another project draft.")),
+          );
         }
         return sortAndDedupeIncomingShares(persisted);
       }
@@ -175,7 +193,9 @@ export class IncomingShareInbox {
         target.destination.environmentId !== expectedDestination.environmentId ||
         target.destination.projectId !== expectedDestination.projectId
       ) {
-        throw new Error("The shared content reservation changed before it could be released.");
+        throw new Error(
+          m(msg("The shared content reservation changed before it could be released.")),
+        );
       }
 
       const { destination: _destination, ...unreserved } = target;

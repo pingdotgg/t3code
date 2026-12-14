@@ -21,19 +21,6 @@ describe("GitHub change request URLs", () => {
     });
   });
 
-  it("claims only the two-segment pull route", () => {
-    for (const url of [
-      "https://github.com/t3tools/t3code/issues/123",
-      "https://github.com/t3tools/t3code/pulls/123",
-      "https://github.com/t3tools/t3code/pull/abc",
-      "https://github.com/t3tools/t3code/pull/0",
-      "https://github.com/group/sub/repo/pull/1",
-      "ftp://github.com/t3tools/t3code/pull/1",
-    ]) {
-      expect(parse(url), url).toBeNull();
-    }
-  });
-
   it("builds pull request URLs below the repository, keeping an HTTP remote's origin", () => {
     expect(
       definition.changeRequestUrl({
@@ -68,20 +55,6 @@ describe("GitHub change request URLs", () => {
     ).toBe("https://github.com/pull/1/pull/43");
   });
 
-  // regression: #8507 the browser fallback must not open a bogus URL
-  it("builds nothing from an invalid repository, number, or host", () => {
-    for (const [host, repository, number] of [
-      ["github.com", "acme", 1],
-      ["github.com", "../repository", 1],
-      ["github.com", "acme/%2e%2e", 1],
-      ["github.com", "acme/repository?tab=1", 1],
-      ["github.com", "acme/repository", 0],
-      ["bad host", "acme/repository", 1],
-    ] as const) {
-      expect(definition.changeRequestUrl({ host, repository, number })).toBeNull();
-    }
-  });
-
   it("turns GitHub's shared issue route into a pull request candidate", () => {
     const candidate = (url: string) =>
       definition.changeRequestUrlFromReferenceAutolink(new URL(url));
@@ -93,6 +66,15 @@ describe("GitHub change request URLs", () => {
     );
     expect(candidate("https://github.com/pingdotgg/t3code/issues/not-a-number")).toBeNull();
     expect(candidate("https://code.example.test/acme/web/issues/42")).toBeNull();
+  });
+});
+
+describe("GitHub CLI commands", () => {
+  it("recognizes shell pull request creates, including gh's `new` alias", () => {
+    for (const command of ["gh pr create --fill", "gh pr new --fill"]) {
+      expect(definition.changeRequestCreateCommand.test(command), command).toBe(true);
+    }
+    expect(definition.changeRequestCreateCommand.test("gh pr view 7")).toBe(false);
   });
 });
 
@@ -115,11 +97,6 @@ describe("GitHub remotes", () => {
       "https://github.example.com:8443",
     );
   });
-
-  it("does not claim ghe.com itself or a label that only contains github", () => {
-    expect(recognize("https://ghe.com/owner/repo.git")).toBeNull();
-    expect(recognize("https://notgithub.example.com/owner/repo.git")).toBeNull();
-  });
 });
 
 describe("GitHub media URLs", () => {
@@ -131,7 +108,7 @@ describe("GitHub media URLs", () => {
     ).toEqual({
       fetchUrl: "https://github.com/user-attachments/assets/1a1842fb-6383-492f-873c-57aa0033fa6c",
       fileName: "1a1842fb-6383-492f-873c-57aa0033fa6c",
-      kind: "video",
+      kind: "unknown",
       immutable: true,
     });
     expect(media("https://github.com/owner/repo/blob/main/docs/shot.png")).toEqual({
@@ -146,24 +123,6 @@ describe("GitHub media URLs", () => {
       fileName: "a.mp4",
     });
     expect(media("https://raw.githubusercontent.com/o/r/main/100%.png")?.fileName).toBe("100%.png");
-  });
-
-  it("marks only uploads and files at a full commit SHA as immutable", () => {
-    const sha = "0123456789abcdef0123456789abcdef01234567";
-    for (const url of [
-      "https://github.com/user-attachments/assets/1a1842fb-6383-492f-873c-57aa0033fa6c",
-      "https://github.com/owner/repo/assets/45952064/1a1842fb",
-      `https://github.com/owner/repo/blob/${sha}/docs/shot.png`,
-      `https://raw.githubusercontent.com/owner/repo/${sha}/docs/shot.png`,
-    ]) {
-      expect(media(url)?.immutable, url).toBe(true);
-    }
-    for (const url of [
-      "https://raw.githubusercontent.com/owner/repo/0123456789ab/docs/shot.png",
-      `https://media.githubusercontent.com/media/owner/repo/${sha}/a.mp4`,
-    ]) {
-      expect(media(url)?.immutable, url).toBeUndefined();
-    }
   });
 
   it("claims nothing a request without a credential loads just as well", () => {

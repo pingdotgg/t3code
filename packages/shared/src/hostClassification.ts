@@ -92,6 +92,12 @@ export const isSharedAddressSpaceHost = (host: string): boolean => {
   return parts !== null && parts[0] === 100 && parts[1]! >= 64 && parts[1]! <= 127;
 };
 
+/** RFC 2544 198.18.0.0/15: proxy and VPN TUN adapters use it for fake-IP routing, so other devices cannot reach it. */
+export const isBenchmarkingAddressHost = (host: string): boolean => {
+  const parts = parseIpv4Address(host);
+  return parts !== null && parts[0] === 198 && parts[1]! >= 18 && parts[1]! <= 19;
+};
+
 export const isPrivateNetworkHost = (host: string): boolean => {
   const normalized = normalizeHostname(host);
   if (
@@ -127,6 +133,7 @@ const PRIVATE_FAVICON_TLDS = [
   ".intranet",
   ".invalid",
   ".lan",
+  ".localdomain",
   ".onion",
   ".private",
   ".test",
@@ -174,3 +181,13 @@ export const isPublicFaviconHost = (host: string): boolean => {
   if (first === 0x3fff && (ipv6[1]! & 0xf000) === 0) return false;
   return true;
 };
+
+export const isWildcardHost = (host: string | undefined): boolean =>
+  host === "0.0.0.0" || host === "::" || host === "[::]";
+
+/** An unset, loopback, or wildcard bind host shares the port that `localhost` clients reach. */
+export const listensOnLoopback = (host: string | undefined): boolean =>
+  host === undefined || host === "" || isWildcardHost(host) || isLocalLoopbackHost(host);
+
+export const formatHostForUrl = (host: string): string =>
+  host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;

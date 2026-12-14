@@ -1,4 +1,7 @@
 import type { EnvironmentId, SshDeviceHostConfig } from "@t3tools/contracts";
+import { msg } from "gt-react";
+
+import { m } from "../../i18n/messages";
 
 export interface DeviceHostEnvironment {
   readonly environmentId: EnvironmentId;
@@ -21,25 +24,22 @@ export function groupDeviceHosts(
 ): ReadonlyArray<DeviceHostGroup> | null {
   const groups = new Map<string, DeviceHostGroup>();
   const identities = new Map<string, string>();
-  const configurations = new Map<string, string>();
   for (const environment of environments) {
     const destinations = new Set<string>();
     for (const host of environment.hosts) {
       const destination = JSON.stringify([host.target, host.port, host.identityFile]);
       const configuration = JSON.stringify([host.label, host.target, host.port, host.identityFile]);
       const previousConfiguration = identities.get(host.id);
-      const targetConfiguration = configurations.get(host.target);
       const group = groups.get(destination);
       if (
         destinations.has(destination) ||
         (previousConfiguration !== undefined && previousConfiguration !== configuration) ||
-        (targetConfiguration !== undefined && targetConfiguration !== configuration)
+        (group !== undefined && group.host.label !== host.label)
       ) {
         return null;
       }
       destinations.add(destination);
       identities.set(host.id, configuration);
-      configurations.set(host.target, configuration);
       const member = {
         environmentId: environment.environmentId,
         label: environment.label,
@@ -52,29 +52,58 @@ export function groupDeviceHosts(
   return [...groups.values()];
 }
 
+const sameDestination = (candidate: SshDeviceHostConfig, other: SshDeviceHostConfig) =>
+  candidate.target === other.target &&
+  candidate.port === other.port &&
+  candidate.identityFile === other.identityFile;
+
+/**
+ * Saving an edit to a host no list holds anymore would add it back or overwrite its replacement.
+ * Another machine holds the same host under its own id only with the same name, as grouping requires.
+ */
+export function deviceHostRemoved(
+  lists: ReadonlyArray<ReadonlyArray<SshDeviceHostConfig>>,
+  original: SshDeviceHostConfig,
+) {
+  return (
+    lists.length > 0 &&
+    !lists.some((hosts) =>
+      hosts.some(
+        (host) =>
+          host.id === original.id ||
+          (host.label === original.label && sameDestination(host, original)),
+      ),
+    )
+  );
+}
+
 export function updateDeviceHosts(
   hosts: ReadonlyArray<SshDeviceHostConfig>,
   host: SshDeviceHostConfig,
   remove: boolean,
-  original = host,
+  edited?: SshDeviceHostConfig,
 ): ReadonlyArray<SshDeviceHostConfig> {
-  const sameDestination = (candidate: SshDeviceHostConfig, other: SshDeviceHostConfig) =>
-    candidate.target === other.target &&
-    candidate.port === other.port &&
-    candidate.identityFile === other.identityFile;
+  const original = edited ?? host;
   const findDestination = (destination: SshDeviceHostConfig) => {
     const matches = hosts.filter((candidate) => sameDestination(candidate, destination));
     if (matches.length > 1) {
       throw new Error(
-        "Multiple hosts match this SSH destination. Select the environment to edit its hosts.",
+        m(
+          msg(
+            "Multiple hosts match this SSH destination. Select the environment to edit its hosts.",
+          ),
+        ),
       );
     }
     return matches[0];
   };
-  const existing =
-    hosts.find((candidate) => candidate.id === original.id) ??
-    findDestination(original) ??
-    (remove ? undefined : findDestination(host));
+  const byId = hosts.find((candidate) => candidate.id === original.id);
+  const byOriginalDestination = byId ? undefined : findDestination(original);
+  // An edited host found only by destination under another name was replaced, not renamed.
+  if (edited && byOriginalDestination && byOriginalDestination.label !== original.label) {
+    throw new Error(m(msg("This device host no longer exists.")));
+  }
+  const existing = byId ?? byOriginalDestination ?? (remove ? undefined : findDestination(host));
   if (remove) return hosts.filter((candidate) => candidate.id !== existing?.id);
   return existing
     ? hosts.map((candidate) =>

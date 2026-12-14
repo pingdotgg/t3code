@@ -3,6 +3,7 @@ import type {
   NativeStackHeaderItemMenu,
   NativeStackNavigationOptions,
 } from "@react-navigation/native-stack";
+import { useGT } from "gt-react-native";
 import { isValidElement, useEffect, useRef } from "react";
 import { StyleSheet } from "react-native";
 import { KeyboardController, useKeyboardState } from "react-native-keyboard-controller";
@@ -36,6 +37,7 @@ type Options = NativeStackNavigationOptions & {
   readonly unstable_navigationItemStyle?: "editor" | "navigator";
   readonly unstable_headerMinimizationBehavior?: StackHeaderMinimizationBehaviorIOS;
   readonly headerSubtitle?: string;
+  readonly headerTitleMenu?: StackHeaderMenuIOS;
   readonly unstable_headerSubtitle?: string;
   readonly headerSubtitleStyle?: { color?: string; fontSize?: number; fontFamily?: string };
   readonly unstable_headerCenterItems?: () => NativeStackHeaderItem[];
@@ -154,12 +156,11 @@ export function V5StackHeader(props: {
   readonly canGoBack: boolean;
   /** Workspace split columns share the vertical bar with the workspace tab bar. */
   readonly column?: "primary" | "detail";
-  /** The workspace's compose action, shown as its own group in this column's bar. */
-  readonly onCompose?: () => void;
   /** UIKit morphs search items that share an identifier between bars as columns change. */
   readonly searchIdentifier?: string;
 }) {
   const { options } = props;
+  const gt = useGT();
   const theme = useMobileNavigationTheme();
   const nativeMetrics = useNativeLayoutMetrics();
   const deviceType = useDeviceType();
@@ -242,18 +243,6 @@ export function V5StackHeader(props: {
     trailing.push(...bottom);
     bottom.length = 0;
   }
-  if (props.onCompose) {
-    const compose: HeaderItem = {
-      type: "item",
-      id: "workspace-compose",
-      title: "New task",
-      icon: { type: "sfSymbol", name: "square.and.pencil" },
-      onPress: props.onCompose,
-    };
-    if (trailing.length)
-      trailing.push({ type: "spacer", id: "compose-group", sizing: "fixed", width: 8 });
-    trailing.push(compose);
-  }
   // The vertical bar has no keyboard accessory row, so it carries its own dismiss. A regular-width
   // primary column draws a horizontal bar beside the detail column's vertical one. The first
   // trailing item sits at the bar's far end; the flexible space keeps it next to the keyboard.
@@ -267,7 +256,7 @@ export function V5StackHeader(props: {
       {
         type: "item",
         id: "dismiss-keyboard",
-        title: "Dismiss keyboard",
+        title: gt`Dismiss keyboard`,
         icon: { type: "sfSymbol", name: "keyboard.chevron.compact.down" },
         onPress: () => void KeyboardController.dismiss(),
         // The folded bar is short; keep this out of the overflow menu.
@@ -339,6 +328,7 @@ export function V5StackHeader(props: {
         subtitle={options.unstable_headerSubtitle ?? options.headerSubtitle}
         backButtonHidden={options.headerBackVisible === false}
         ios={{
+          titleMenu: options.headerTitleMenu,
           navigationItemStyle: options.unstable_navigationItemStyle,
           // Opt-ins apply only where the Duo is short: folded, or held landscape. The Duo
           // resolves `automatic` to minimize on scroll, so the tall unfolded display opts out.
@@ -359,7 +349,11 @@ export function V5StackHeader(props: {
                 hideWhenScrolling={false}
                 allowToolbarIntegration={searchOptions?.allowToolbarIntegration ?? true}
                 placement={bottomSearch ? "integrated" : (searchOptions?.placement ?? "automatic")}
-                placeholder={mailSearch?.placeholder ?? searchOptions?.placeholder ?? "Search"}
+                placeholder={
+                  mailSearch?.placeholder ??
+                  searchOptions?.placeholder ??
+                  gt({ context: "search field placeholder" })`Search`
+                }
                 onFocus={(event) => {
                   searchOptions?.onFocus?.(event);
                 }}

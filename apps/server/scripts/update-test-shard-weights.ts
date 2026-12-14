@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a one-off maintenance script with no
+// oxlint-disable effecttsgo/node-builtin-import -- a one-off maintenance script with no
 // Effect runtime; it only spawns vitest and reads and writes two files.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

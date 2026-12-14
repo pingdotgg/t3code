@@ -23,6 +23,11 @@ fragment PullRequestActionSummary on PullRequest {
   autoMergeRequest {
     mergeMethod
   }
+  isInMergeQueue
+  mergeQueueEntry {
+    state
+    position
+  }
 }
 
 mutation AddReviewThreadReply($threadId: ID!, $body: String!) {
@@ -147,6 +152,35 @@ mutation DisablePullRequestAutoMerge($pullRequestId: ID!) {
   disablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId }) {
     pullRequest {
       ...PullRequestActionSummary
+    }
+  }
+}
+
+# Its own document: Enterprise Server rejects `includeStack` wherever it is named.
+mutation DisableStackAutoMerge($pullRequestId: ID!) {
+  disablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId, includeStack: true }) {
+    pullRequest {
+      ...PullRequestActionSummary
+    }
+  }
+}
+
+mutation EnqueuePullRequest($input: EnqueuePullRequestInput!) {
+  enqueuePullRequest(input: $input) {
+    mergeQueueEntry {
+      pullRequest {
+        ...PullRequestActionSummary
+      }
+    }
+  }
+}
+
+mutation DequeuePullRequest($pullRequestId: ID!) {
+  dequeuePullRequest(input: { id: $pullRequestId }) {
+    mergeQueueEntry {
+      pullRequest {
+        ...PullRequestActionSummary
+      }
     }
   }
 }

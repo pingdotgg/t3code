@@ -1,0 +1,15 @@
+{
+  "name": "app-t3voice",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#nitro/*": "./nitrogen/generated/shared/javascript/*.cjs"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8"
+  }
+}

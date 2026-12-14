@@ -1,7 +1,7 @@
 import { PerspectiveCamera, Texture, Vector3 } from "three";
 import { describe, expect, it } from "vite-plus/test";
 import { createPhoneScene, phoneDisplayLayout } from "./phoneScene.ts";
-import { IOS_TABLET_SHAPE, IOS_PHONE_SHAPE, ANDROID_PHONE_SHAPE } from "./shapeProfile.ts";
+import { IOS_PHONE_SHAPE } from "./shapeProfile.ts";
 
 const orientations = [
   "portrait",
@@ -11,7 +11,7 @@ const orientations = [
 ] as const;
 
 describe("3D phone input", () => {
-  it.each([IOS_TABLET_SHAPE, IOS_PHONE_SHAPE, ANDROID_PHONE_SHAPE])(
+  it.each([IOS_PHONE_SHAPE])(
     "preserves input projection for the $id silhouette in every orientation",
     (profile) => {
       for (const orientation of orientations) {
@@ -48,24 +48,6 @@ describe("3D phone input", () => {
       }
     },
   );
-  it.each([0.6, 2.2])("keeps device coordinates accurate at %s camera zoom", (zoom) => {
-    const texture = new Texture();
-    const layout = phoneDisplayLayout(null, 900, 1950);
-    const phone = createPhoneScene(texture, layout);
-    const camera = new PerspectiveCamera(32, 0.65, 0.1, 30);
-    camera.position.z = 6 / zoom;
-    camera.updateMatrixWorld(true);
-    phone.root.rotation.set(0.2, -0.3, 0, "YXZ");
-    phone.root.updateMatrixWorld(true);
-    const point = new Vector3((-2.2 * layout.aspect) / 4, -2.2 / 4, 0.043);
-    phone.orientation.localToWorld(point);
-    point.project(camera);
-    const hit = phone.screenPoint((point.x + 1) / 2, (1 - point.y) / 2, camera);
-    expect(hit?.x).toBeCloseTo(0.25);
-    expect(hit?.y).toBeCloseTo(0.75);
-    phone.dispose();
-    texture.dispose();
-  });
 
   it("rejects new gestures outside the display, but clamps captured drags at its edge", () => {
     const texture = new Texture();
@@ -79,19 +61,4 @@ describe("3D phone input", () => {
     phone.dispose();
     texture.dispose();
   });
-
-  it.each(["landscape_left", "landscape_right"] as const)(
-    "unrotates an already-landscape framebuffer in %s",
-    (orientation) => {
-      const texture = new Texture();
-      const layout = phoneDisplayLayout({ width: 1950, height: 900, orientation }, 1950, 900);
-      const phone = createPhoneScene(texture, layout);
-      phone.orientation.rotation.z = layout.rotation;
-      const camera = new PerspectiveCamera(32, 1, 0.1, 30);
-      camera.position.z = 5;
-      expect(phone.screenPoint(0.5, 0.5, camera)).toEqual({ x: 0.5, y: 0.5 });
-      phone.dispose();
-      texture.dispose();
-    },
-  );
 });

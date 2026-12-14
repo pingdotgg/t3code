@@ -19,8 +19,22 @@ const boundedText = (value: string | null | undefined, maximumLength: number): s
 const boundedOpaqueValue = (value: string, maximumLength: number): string | undefined =>
   value.length > 0 && value === value.trim() && value.length <= maximumLength ? value : undefined;
 
-const choiceId = (value: string): string | undefined =>
-  value === "" ? ACP_EMPTY_OPTION_VALUE : boundedOpaqueValue(value, MAX_TEXT_LENGTH);
+// Longer than MAX_TEXT_LENGTH, so no advertised value is ever offered under this ID.
+export const ACP_LITERAL_EMPTY_OPTION_VALUE = `${ACP_EMPTY_OPTION_VALUE}/`.padEnd(257, "_");
+/** The T3 choice ID for an ACP select value, or undefined when T3 cannot offer it. */
+export const acpChoiceId = (value: string): string | undefined =>
+  value === ""
+    ? ACP_EMPTY_OPTION_VALUE
+    : value === ACP_EMPTY_OPTION_VALUE
+      ? ACP_LITERAL_EMPTY_OPTION_VALUE
+      : boundedOpaqueValue(value, MAX_TEXT_LENGTH);
+
+/** Mistral Vibe 3.1 sends its reasoning level under `thinking`, a category ACP reserves but never defined. */
+export const isAcpThoughtLevelOption = (
+  option: Pick<EffectAcpSchema.SessionConfigOption, "category" | "type">,
+): boolean =>
+  option.category === "thought_level" ||
+  (option.category === "thinking" && option.type === "select");
 
 export function flattenSelectChoices(
   options: EffectAcpSchema.SessionConfigSelectOptions,
@@ -34,26 +48,49 @@ function selectChoices(
     readonly name: string;
     readonly description?: string | null | undefined;
   }>,
+  currentValue: string | undefined,
 ): ReadonlyArray<ProviderOptionChoice> {
   const seen = new Set<string>();
   const choices: Array<ProviderOptionChoice> = [];
   for (const candidate of candidates) {
-    const id = choiceId(candidate.value);
+    const id = acpChoiceId(candidate.value);
     if (id === undefined || seen.has(id)) continue;
+    // Past the cap only the active choice is added, as one extra row: replacing a row
+    // would make a saved pick of it unknown.
+    if (choices.length >= MAX_OPTION_CHOICES && id !== currentValue) continue;
     seen.add(id);
     const description = boundedText(candidate.description, MAX_DESCRIPTION_LENGTH);
     choices.push({
       id,
-      label: boundedText(candidate.name, MAX_TEXT_LENGTH) || id,
+      label: boundedText(candidate.name, MAX_TEXT_LENGTH) || candidate.value || id,
       ...(description ? { description } : {}),
     });
-    if (choices.length === MAX_OPTION_CHOICES) break;
+    if (
+      choices.length >= MAX_OPTION_CHOICES &&
+      (currentValue === undefined || seen.has(currentValue))
+    ) {
+      break;
+    }
   }
   return choices;
 }
 
+// The extra row for an active choice is left out, so the same list with another
+// active choice still compares equal.
+const cappedChoiceIds = (choices: ReadonlyArray<ProviderOptionChoice>): ReadonlyArray<string> =>
+  choices.slice(0, MAX_OPTION_CHOICES).map((choice) => choice.id);
+
+type AcpSelectConfigOption = Extract<EffectAcpSchema.SessionConfigOption, { type: "select" }>;
+/** Omit `currentValue` when it is unknown; `""` would claim a valid empty choice. */
+type AcpSelectConfigOptionInput = Omit<AcpSelectConfigOption, "currentValue"> & {
+  readonly currentValue?: string | undefined;
+};
+
 export function acpProviderOptionDescriptors(input: {
-  readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined;
+  readonly configOptions:
+    | ReadonlyArray<EffectAcpSchema.SessionConfigOption | AcpSelectConfigOptionInput>
+    | null
+    | undefined;
   readonly modeState: AcpSessionModeState | undefined;
 }): ReadonlyArray<ProviderOptionDescriptor> {
   const descriptors: Array<ProviderOptionDescriptor> = [];
@@ -81,20 +118,23 @@ export function acpProviderOptionDescriptors(input: {
         ...base,
         type: "boolean",
         currentValue: option.currentValue,
+        ...(option.category === "mode" ? { role: "mode" as const } : {}),
       });
       if (descriptors.length === MAX_OPTION_DESCRIPTORS) return descriptors;
       continue;
     }
-    const choices = selectChoices(flattenSelectChoices(option.options));
+    const currentValue =
+      option.currentValue === undefined ? undefined : acpChoiceId(option.currentValue);
+    const choices = selectChoices(flattenSelectChoices(option.options), currentValue);
     if (choices.length === 0) {
       seen.delete(id);
       continue;
     }
     if (option.category === "mode") hasModeCategory = true;
-    if (option.category === "thought_level") {
-      mirroredModeChoiceSets.push(new Set(choices.map((choice) => choice.id)));
+    const isThoughtLevel = isAcpThoughtLevelOption(option);
+    if (isThoughtLevel) {
+      mirroredModeChoiceSets.push(new Set(cappedChoiceIds(choices)));
     }
-    const currentValue = choiceId(option.currentValue);
     descriptors.push({
       ...base,
       type: "select",
@@ -102,25 +142,30 @@ export function acpProviderOptionDescriptors(input: {
       ...(currentValue && choices.some((choice) => choice.id === currentValue)
         ? { currentValue }
         : {}),
-      ...(option.category === "thought_level" ? { role: "reasoning" as const } : {}),
+      ...(isThoughtLevel
+        ? { role: "reasoning" as const }
+        : option.category === "mode"
+          ? { role: "mode" as const }
+          : {}),
     });
     if (descriptors.length === MAX_OPTION_DESCRIPTORS) return descriptors;
   }
 
   const modeState = input.modeState;
   if (modeState !== undefined && !hasModeCategory) {
+    const currentValue = acpChoiceId(modeState.currentModeId);
     const choices = selectChoices(
       modeState.availableModes.map((mode) => ({
         value: mode.id,
         name: mode.name,
         description: mode.description,
       })),
+      currentValue,
     );
-    const currentValue = choiceId(modeState.currentModeId);
     // Some agents duplicate modes in config options; show each control once.
+    const modeIds = cappedChoiceIds(choices);
     const duplicatesKnownModeDescriptor = mirroredModeChoiceSets.some(
-      (choiceIds) =>
-        choiceIds.size === choices.length && choices.every((choice) => choiceIds.has(choice.id)),
+      (choiceIds) => choiceIds.size === modeIds.length && modeIds.every((id) => choiceIds.has(id)),
     );
     if (
       choices.length > 1 &&
@@ -136,6 +181,7 @@ export function acpProviderOptionDescriptors(input: {
         ...(currentValue && choices.some((choice) => choice.id === currentValue)
           ? { currentValue }
           : {}),
+        role: "mode",
       });
     }
   }

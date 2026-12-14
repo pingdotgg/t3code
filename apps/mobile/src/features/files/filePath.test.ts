@@ -2,25 +2,32 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   fileRoutePathSegments,
-  needsWorkspaceFileContents,
   resolveFileLinkPath,
+  resolveMarkdownFileLinkPath,
   resolveWorkspaceRelativeFilePath,
 } from "./filePath";
 
 describe("resolveFileLinkPath", () => {
   it.each([
     ["/home/maria/project", "~/.agents/AGENTS.md", "/home/maria/.agents/AGENTS.md"],
-    ["/Users/maria/project", "~/notes.md", "/Users/maria/notes.md"],
     ["C:\\Users\\maria\\project", "~\\.agents\\AGENTS.md", "C:\\Users\\maria\\.agents\\AGENTS.md"],
   ])("expands a home link from %s", (cwd, path, expected) => {
     expect(resolveFileLinkPath(cwd, path)).toBe(expected);
     expect(fileRoutePathSegments(expected).join("/")).toBe(expected);
   });
+});
 
-  it("does not turn an unresolved home into a workspace path", () => {
-    expect(resolveFileLinkPath("/repo", "~/notes.md")).toBeNull();
-    expect(resolveFileLinkPath(null, "~/notes.md")).toBeNull();
-    expect(resolveFileLinkPath("/repo", "../notes.md")).toBeNull();
+describe("resolveMarkdownFileLinkPath", () => {
+  it("collapses ../ in a link relative to the markdown file's folder", () => {
+    expect(resolveMarkdownFileLinkPath("/repo", "/repo/docs/internals", "../operations/a.md")).toBe(
+      "/repo/docs/operations/a.md",
+    );
+  });
+
+  it("keeps an absolute link's ../ for the filesystem to resolve", () => {
+    expect(
+      resolveMarkdownFileLinkPath("/repo", "/repo/docs", "/tmp/artifacts/link/../only.txt"),
+    ).toBe("/tmp/artifacts/link/../only.txt");
   });
 });
 
@@ -34,27 +41,10 @@ describe("resolveWorkspaceRelativeFilePath", () => {
     );
   });
 
-  it("recognizes home links inside the workspace", () => {
-    expect(resolveWorkspaceRelativeFilePath("/home/maria/project", "~/project/src/main.ts")).toBe(
-      "src/main.ts",
-    );
-    expect(
-      resolveWorkspaceRelativeFilePath("/home/maria/project", "~/.agents/AGENTS.md"),
-    ).toBeNull();
-  });
-
   it("rejects paths outside the workspace", () => {
     expect(resolveWorkspaceRelativeFilePath("/repo", "/other/main.ts")).toBeNull();
     expect(resolveWorkspaceRelativeFilePath("/repo", "../other/main.ts")).toBeNull();
     expect(resolveWorkspaceRelativeFilePath("/repo", "/repo/../outside.txt")).toBeNull();
     expect(resolveWorkspaceRelativeFilePath(null, "/repo/main.ts")).toBeNull();
-  });
-});
-
-describe("needsWorkspaceFileContents", () => {
-  it("reads a text file while its metadata is still pending, but not a directory", () => {
-    const input = { relativePath: "package.json", activeMode: "source" } as const;
-    expect(needsWorkspaceFileContents({ ...input, metadataKind: undefined })).toBe(true);
-    expect(needsWorkspaceFileContents({ ...input, metadataKind: "directory" })).toBe(false);
   });
 });

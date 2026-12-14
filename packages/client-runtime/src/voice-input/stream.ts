@@ -1,12 +1,15 @@
-// @effect-diagnostics globalTimers:off - imperative WebSocket callbacks own and clear their response deadline.
+// oxlint-disable effecttsgo/global-timers -- imperative WebSocket callbacks own and clear their response deadline.
+import { msg } from "gt-i18n";
+import { translatableError } from "../errors/translatable.ts";
 import {
   SPEECH_STREAM_MAX_CHUNK_BYTES,
-  SPEECH_STREAM_MAX_QUEUED_BYTES,
+  type SpeechAudioEncoding,
   SpeechStreamEvent,
   type SpeechStreamText,
   type SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { encodeSpeechPcm16 } from "@t3tools/shared/speech";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
 
@@ -14,6 +17,10 @@ const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamE
 export function openSpeechStream(input: {
   readonly url: string;
   readonly options: SpeechTranscriptionOptions;
+  /** PCM16 only when the environment's speech status advertises `supportsStreamPcm16`. */
+  readonly audioEncoding?: SpeechAudioEncoding;
+  /** False asks the environment to acknowledge audio without transcript text. */
+  readonly partialText?: boolean;
   readonly signal: AbortSignal;
   readonly canSend: () => boolean;
   readonly onText: (text: SpeechStreamText) => void;
@@ -30,10 +37,10 @@ export function openSpeechStream(input: {
   });
   // A capture failure can precede stop(), when nobody is awaiting the final result yet.
   void final.catch(() => undefined);
-  let queue: Uint8Array<ArrayBuffer>[] = [];
-  let queuedBytes = 0;
+  // Buffer raw sub-chunks and coalesce once at send time to avoid O(n^2) tail reallocations.
+  let pending: Uint8Array[] = [];
+  let pendingBytes = 0;
   const inFlight: number[] = [];
-  let inFlightBytes = 0;
   let finishing = false;
   let finishSent = false;
   let closed = false;
@@ -43,8 +50,34 @@ export function openSpeechStream(input: {
   const cleanup = () => {
     clearTimeout(timer);
     input.signal.removeEventListener("abort", abort);
-    queue = [];
-    queuedBytes = 0;
+    pending = [];
+    pendingBytes = 0;
+  };
+  const takeChunk = (): Uint8Array<ArrayBuffer> | undefined => {
+    if (pendingBytes === 0) return undefined;
+    const first = pending[0]!;
+    if (pending.length === 1 && first.byteLength <= SPEECH_STREAM_MAX_CHUNK_BYTES) {
+      pending.length = 0;
+      pendingBytes = 0;
+      return first.byteOffset === 0 &&
+        first.byteLength === first.buffer.byteLength &&
+        first.buffer instanceof ArrayBuffer
+        ? (first as Uint8Array<ArrayBuffer>)
+        : first.slice();
+    }
+    const size = Math.min(pendingBytes, SPEECH_STREAM_MAX_CHUNK_BYTES);
+    const out = new Uint8Array(size);
+    let written = 0;
+    while (written < size && pending.length > 0) {
+      const head = pending[0]!;
+      const take = Math.min(head.byteLength, size - written);
+      out.set(head.subarray(0, take), written);
+      written += take;
+      if (take === head.byteLength) pending.shift();
+      else pending[0] = head.subarray(take);
+    }
+    pendingBytes -= written;
+    return out;
   };
   const fail = (error: Error, notify = true) => {
     if (closed) return;
@@ -56,54 +89,65 @@ export function openSpeechStream(input: {
   };
   const armTimeout = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => fail(new Error("Live transcription stopped responding.")), 120_000);
+    timer = setTimeout(
+      () => fail(translatableError(msg("Live transcription stopped responding."))),
+      120_000,
+    );
   };
-  const abort = () => fail(new Error("Voice transcription was cancelled."), false);
+  const abort = () => fail(translatableError(msg("Voice transcription was cancelled.")), false);
   const pump = () => {
     if (!isReady || closed || finishSent) return;
-    if (!input.canSend()) return fail(new Error("Voice consent was revoked."));
-    while (inFlight.length < 2 && queue.length) {
-      const chunk = queue.shift()!;
+    if (!input.canSend()) return fail(translatableError(msg("Voice consent was revoked.")));
+    while (inFlight.length < 2 && pendingBytes > 0) {
+      const chunk = takeChunk()!;
       inFlight.push(chunk.byteLength);
-      inFlightBytes += chunk.byteLength;
-      queuedBytes -= chunk.byteLength;
       socket.send(chunk);
       armTimeout();
     }
-    if (finishing && !queue.length && !inFlight.length) {
+    // The environment handles frames in order, so finish follows the last audio at once
+    // instead of a round trip later.
+    if (finishing && pendingBytes === 0) {
       finishSent = true;
       socket.send(JSON.stringify({ type: "finish" }));
       armTimeout();
     }
   };
   socket.addEventListener("open", () => {
-    if (!input.canSend()) return fail(new Error("Voice consent was revoked."));
-    if (!closed) socket.send(JSON.stringify({ type: "start", options: input.options }));
+    if (!input.canSend()) return fail(translatableError(msg("Voice consent was revoked.")));
+    if (!closed)
+      socket.send(
+        JSON.stringify({
+          type: "start",
+          options: input.options,
+          ...(input.audioEncoding === "pcm16" ? { audioEncoding: "pcm16" } : {}),
+          ...(input.partialText === false ? { partialText: false } : {}),
+        }),
+      );
   });
   socket.addEventListener("message", (event) => {
     if (closed) return;
-    if (!input.canSend()) return fail(new Error("Voice consent was revoked."));
+    if (!input.canSend()) return fail(translatableError(msg("Voice consent was revoked.")));
     try {
       const message = decodeEvent(event.data);
       switch (message.type) {
         case "ready":
-          if (isReady) throw new Error("Unexpected speech stream response.");
+          if (isReady) throw translatableError(msg("Unexpected speech stream response."));
           isReady = true;
           clearTimeout(timer);
           pump();
           break;
         case "update":
           if (!inFlight.length || message.revision < revision)
-            throw new Error("Unexpected speech stream response.");
+            throw translatableError(msg("Unexpected speech stream response."));
           revision = message.revision;
-          inFlightBytes -= inFlight.shift()!;
+          inFlight.shift();
           clearTimeout(timer);
           if (message.text) input.onText(message.text);
           pump();
-          if (inFlight.length) armTimeout();
+          if (inFlight.length || finishSent) armTimeout();
           break;
         case "finished":
-          if (!finishSent) throw new Error("Unexpected speech stream response.");
+          if (!finishSent) throw translatableError(msg("Unexpected speech stream response."));
           closed = true;
           cleanup();
           resolveFinal(message.text);
@@ -113,14 +157,16 @@ export function openSpeechStream(input: {
           fail(new Error(message.message));
       }
     } catch (error) {
-      fail(error instanceof Error ? error : new Error("Invalid speech stream response."));
+      fail(
+        error instanceof Error ? error : translatableError(msg("Invalid speech stream response.")),
+      );
     }
   });
   socket.addEventListener("close", () =>
-    fail(new Error("The voice connection closed. Please record again.")),
+    fail(translatableError(msg("The voice connection closed. Please record again."))),
   );
   socket.addEventListener("error", () =>
-    fail(new Error("Could not connect to live transcription.")),
+    fail(translatableError(msg("Could not connect to live transcription."))),
   );
   input.signal.addEventListener("abort", abort, { once: true });
   armTimeout();
@@ -128,34 +174,18 @@ export function openSpeechStream(input: {
   return {
     feed: (pcm: Float32Array) => {
       if (closed || finishing) return;
-      const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
-      if (queuedBytes + inFlightBytes + bytes.byteLength > SPEECH_STREAM_MAX_QUEUED_BYTES) {
-        fail(new Error("Voice recordings are limited to five minutes."));
-        return;
-      }
-      let offset = 0;
-      while (offset < bytes.length) {
-        const tail = queue.at(-1);
-        const available = tail ? SPEECH_STREAM_MAX_CHUNK_BYTES - tail.byteLength : 0;
-        if (tail && available > 0) {
-          const appended = Math.min(available, bytes.length - offset);
-          const merged = new Uint8Array(tail.byteLength + appended);
-          merged.set(tail);
-          merged.set(bytes.subarray(offset, offset + appended), tail.byteLength);
-          queue[queue.length - 1] = merged;
-          queuedBytes += appended;
-          offset += appended;
-          continue;
-        }
-        const chunk = bytes.slice(offset, offset + SPEECH_STREAM_MAX_CHUNK_BYTES);
-        queue.push(chunk);
-        queuedBytes += chunk.byteLength;
-        offset += chunk.byteLength;
+      const bytes =
+        input.audioEncoding === "pcm16"
+          ? encodeSpeechPcm16(pcm)
+          : new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength).slice();
+      if (bytes.byteLength > 0) {
+        pending.push(bytes);
+        pendingBytes += bytes.byteLength;
       }
       try {
         pump();
       } catch {
-        fail(new Error("Could not send microphone audio."));
+        fail(translatableError(msg("Could not send microphone audio.")));
       }
     },
     finish: () => {
@@ -163,7 +193,7 @@ export function openSpeechStream(input: {
       try {
         pump();
       } catch {
-        fail(new Error("Could not finish live transcription."));
+        fail(translatableError(msg("Could not finish live transcription.")));
       }
       return final;
     },

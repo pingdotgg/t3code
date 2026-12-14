@@ -1,0 +1,4 @@
+nitrogen/generated/
+.build/
+.swiftpm/
+vendor/

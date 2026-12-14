@@ -325,9 +325,7 @@ export const make = Effect.gen(function* () {
     },
     { capacity: 256, timeToLive: (exit) => (Exit.isSuccess(exit) ? "1 second" : 0) },
   );
-  const listChecks = (
-    input: ProviderRepositoryRef & { readonly sha: string | null | undefined },
-  ) =>
+  const listChecks = (input: ProviderRepositoryRef & { readonly sha: string | null | undefined }) =>
     input.sha
       ? Cache.get(checkRuns, `${input.cwd}\n${input.repository}\n${input.sha}`)
       : Effect.succeed({ checks: [], truncated: false });
@@ -359,7 +357,7 @@ export const make = Effect.gen(function* () {
       // `/files` always answers for the newest version, so a push during the read must not be
       // kept under the version the key names.
       return readPatch(cwd, pullPath(repository, Number(number), "/files")).pipe(
-        Effect.flatMap((patch) =>
+        Effect.zipWith(
           recover(
             cli
               .api(
@@ -368,7 +366,8 @@ export const make = Effect.gen(function* () {
               )
               .pipe(Effect.map(versionKey)),
             null,
-          ).pipe(Effect.map((version) => ({ ...patch, pinned: version === commits }))),
+          ),
+          (patch, version) => ({ ...patch, pinned: version === commits }),
         ),
       );
     },

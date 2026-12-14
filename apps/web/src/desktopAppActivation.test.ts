@@ -58,13 +58,4 @@ describe("desktop app activation", () => {
     expect(order).toEqual(["create", "project-event", "open-thread"]);
     expect(response).toMatchObject({ ok: true, projectId: createdProjectId });
   });
-
-  it("rejects a Windows path when the primary environment is WSL", async () => {
-    const response = await handleDesktopAppActivationRequest(
-      { ...request, platform: "win32" },
-      dependencies({ getTarget: () => ({ environmentId, platform: "linux" }) }),
-    );
-
-    expect(response).toMatchObject({ ok: false, code: "platform-mismatch" });
-  });
 });

@@ -39,16 +39,28 @@ neither has it. A build runs in the `Mobile Dev Client` workflow (Blacksmith run
 Gradle and ccache state, and a macOS runner for iOS) when `gh` may dispatch workflows on
 `pingdotgg/t3code` and HEAD is pushed; the helper waits for the client in the shared cache.
 Otherwise, or when HEAD lacks your native edits or `T3_NATIVE_CLIENT_BUILD=local` is set, it builds
-on this machine. Main's client is built there on every native change, so most checkouts hit. One iOS simulator build serves every iPhone and iPad simulator, and one APK per
-ABI (x86_64 or arm64-v8a) serves every emulator and phone of that ABI. Build output goes to the
-log file it prints (`T3_NATIVE_CLIENT_VERBOSE=1` streams it instead). Builds are shared back when
-your task-cache login (`bash infra/task-cache/install.sh`) can write. `T3_NATIVE_CLIENT_CACHE=read`
-skips the upload and `off` skips the shared cache. Physical iPhones still use `vp run ios:dev`.
+on this machine. Main's client is built there on every native change, so most checkouts hit. One
+iOS simulator build serves every iPhone and iPad simulator, and one APK per ABI (x86_64 or
+arm64-v8a) serves every emulator and phone of that ABI. Build output goes to the log file it prints
+(`T3_NATIVE_CLIENT_VERBOSE=1` streams it instead). Builds are shared back when your task-cache login
+(`bash infra/task-cache/install.sh`) can write. `T3_NATIVE_CLIENT_CACHE=read` skips the upload and
+`off` skips the shared cache. Physical iPhones still use `vp run ios:dev`.
+
+A machine that must never build native clients (one short on memory, or shared with other work)
+can make this helper remote-only: create an empty `~/.config/t3-task-cache/remote-only` file, or set
+`T3_NATIVE_CLIENT_BUILD=remote`. The file wins over `T3_NATIVE_CLIENT_BUILD=local`, and a file the
+helper cannot check counts as present. It still uses installed clients, local and shared cache hits,
+and Blacksmith builds (which need the task-cache login and a `gh` that may dispatch the workflow).
+When those miss, it fails with the next steps instead of building here or on EAS. Running
+`vp run android:dev`, `expo run`, or `./gradlew` directly is not affected.
 
 `--session <name>` installs into an agent-device session opened elsewhere, such as a device pool
 or a cloud simulator, instead of a local device: `vp run mobile:install android --session pool-1
---metro http://<this-machine>:8081`. It uses only the cached build (x86_64 by default; `--abi`
-for ARM) and fails with the next step when no machine has built this fingerprint yet.
+--metro http://<this-machine>:8081`. Android defaults to x86_64. Use `--abi arm64-v8a` for ARM.
+With a `ci-reader` login, the session host can download the client directly from the shared cache.
+If that login is missing or the download fails, the helper resolves the client as for a local
+install and sends it to the device. The writer token stays on the caller's machine.
+Use `--prepare` to resolve the client before starting a device lease.
 
 For a read-only decision, run `node ../../scripts/mobile-native-client.ts check <ios|android>
 [device]`: exit 0 means compatible, 2 means an install is needed, and 1 means an operational error.
@@ -70,7 +82,7 @@ vp run dev:client:reset
 Run that reset once after installing or changing the Uniwind dependency patch. Cached transforms
 can otherwise reference its previous pnpm package path. Ordinary Metro starts still keep the cache.
 
-Component edits use Fast Refresh. See [mobile development lifecycle](../../docs/internals/mobile-development.md)
+Component edits use Fast Refresh. See [mobile development lifecycle](../../docs/internals/13_mobile-development.md)
 before changing runtime ownership or refresh behavior.
 
 Build and run the local iOS dev client:

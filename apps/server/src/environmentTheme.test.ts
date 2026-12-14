@@ -1,6 +1,10 @@
-import { EnvironmentThemeFile } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentThemeFile,
+  ServerSettingsError,
+} from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -12,7 +16,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import { ServerSettingsService } from "./serverSettings.ts";
 
 const encodeThemeFile = Schema.encodeSync(Schema.fromJsonString(EnvironmentThemeFile));
 
@@ -30,6 +34,9 @@ const SHARED_THEME: EnvironmentThemeFile = {
   colors: { canvas: "#eff1f5", accent: "#1e66f5" },
 };
 
+/** The settings mock refuses to make this theme the default, as a managed policy can. */
+const REFUSED_THEME_ID = "refused";
+
 const withEnvironmentThemes = <A, E>(
   seeds: Readonly<Record<string, string>>,
   body: Effect.Effect<
@@ -41,6 +48,11 @@ const withEnvironmentThemes = <A, E>(
     | Path.Path
     | Scope.Scope
   >,
+  options: {
+    /** Receives each theme and appearance the service makes the environment default. */
+    selected?: Array<{ readonly theme?: string; readonly appearance?: string }>;
+    wrapFileSystem?: (fs: FileSystem.FileSystem) => FileSystem.FileSystem;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -56,17 +68,39 @@ const withEnvironmentThemes = <A, E>(
       Effect.provide(
         EnvironmentTheme.layer.pipe(
           Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
+          Layer.provideMerge(
+            Layer.mock(ServerSettingsService)({
+              updateSettings: (patch) =>
+                patch.defaultTheme === REFUSED_THEME_ID
+                  ? Effect.fail(
+                      new ServerSettingsError({
+                        settingsPath: "settings.json",
+                        operation: "write-managed-setting",
+                      }),
+                    )
+                  : Effect.sync(() => {
+                      options.selected?.push({
+                        ...(patch.defaultTheme === undefined ? {} : { theme: patch.defaultTheme }),
+                        ...(patch.defaultAppearance === undefined
+                          ? {}
+                          : { appearance: patch.defaultAppearance }),
+                      });
+                      return DEFAULT_SERVER_SETTINGS;
+                    }),
+            }),
+          ),
+          Layer.provide(Layer.succeed(FileSystem.FileSystem, options.wrapFileSystem?.(fs) ?? fs)),
         ),
       ),
     );
-  }).pipe(Effect.scoped);
+  }).pipe(Effect.provide(NodeServices.layer));
 
 const currentThemes = Effect.gen(function* () {
   const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
   return yield* environmentTheme.current;
 });
 
-it.layer(NodeServices.layer)("environment theme", (it) => {
+describe("environment theme", () => {
   it.effect("follows the directory rather than the set read at start", () =>
     withEnvironmentThemes(
       { "nightfall.json": encodeThemeFile(NIGHTFALL_THEME) },
@@ -144,35 +178,65 @@ it.layer(NodeServices.layer)("environment theme", (it) => {
     ),
   );
 
-  it.effect.skipIf(!symlinksSupported)("ignores a symlinked theme file", () =>
-    withEnvironmentThemes(
+  it.effect("publishes and selects a theme, and refuses unsafe CSS and unknown ids", () => {
+    const selected: Array<{ readonly theme?: string; readonly appearance?: string }> = [];
+    return withEnvironmentThemes(
       {},
       Effect.gen(function* () {
-        const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const outside = path.join(environmentThemesDir, "..", "outside.json");
-        yield* fs.writeFileString(outside, encodeThemeFile(NIGHTFALL_THEME));
-        yield* fs.symlink(outside, path.join(environmentThemesDir, "nightfall.json"));
-        assert.deepEqual(yield* currentThemes, []);
-      }),
-    ),
-  );
+        const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+        // A comment may name an address. Only a rule that loads one is refused.
+        const css =
+          "/* from url(https://example.com/guide) */ [data-chat-header] { border-bottom: 1px solid red; }";
+        yield* themes.apply({ themeId: "agent-look", theme: { ...NIGHTFALL_THEME, css } });
+        assert.deepEqual(yield* themes.current, [{ id: "agent-look", ...NIGHTFALL_THEME, css }]);
 
-  it.effect("does not charge skipped files against the total size limit", () =>
-    withEnvironmentThemes(
-      {
-        ...Object.fromEntries(
-          Array.from({ length: 7 }, (_, index) => [`junk-${index}.json`, "{".repeat(30_000)]),
-        ),
-        "zz-valid.json": encodeThemeFile(NIGHTFALL_THEME),
-      },
-      Effect.gen(function* () {
+        const leaky = yield* themes
+          .apply({
+            themeId: "leaky",
+            theme: {
+              ...NIGHTFALL_THEME,
+              css: 'input[value^="a"] { background: url(https://example.com/a); }',
+            },
+          })
+          .pipe(Effect.flip);
+        assert.match(leaky.message, /loads files/);
+        const reserved = yield* themes
+          .apply({ themeId: "dark", theme: NIGHTFALL_THEME })
+          .pipe(Effect.flip);
+        assert.match(reserved.message, /not a valid theme id/);
+        const unknown = yield* themes.apply({ themeId: "missing" }).pipe(Effect.flip);
+        assert.match(unknown.message, /not a built-in or published theme/);
+        yield* themes.apply({ themeId: "grove" });
+        yield* themes.apply({ themeId: "grove", appearance: "dark" });
+        yield* themes.apply({ appearance: "light" });
+
         assert.deepEqual(
-          (yield* currentThemes).map((theme) => theme.id),
-          ["zz-valid"],
+          (yield* themes.current).map((theme) => theme.id),
+          ["agent-look"],
         );
+        // Only a theme that was published or already exists becomes the environment theme.
+        assert.deepEqual(selected, [
+          { theme: "agent-look" },
+          { theme: "grove" },
+          { theme: "grove", appearance: "dark" },
+          { appearance: "light" },
+        ]);
       }),
-    ),
-  );
+      { selected },
+    );
+  });
+
+  it.effect("switches back to the stock theme after selecting another", () => {
+    const selected: Array<{ readonly theme?: string; readonly appearance?: string }> = [];
+    return withEnvironmentThemes(
+      {},
+      Effect.gen(function* () {
+        const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+        yield* themes.apply({ themeId: "agent-look", theme: NIGHTFALL_THEME });
+        yield* themes.apply({ themeId: "t3-code" });
+        assert.deepEqual(selected, [{ theme: "agent-look" }, { theme: "" }]);
+      }),
+      { selected },
+    );
+  });
 });

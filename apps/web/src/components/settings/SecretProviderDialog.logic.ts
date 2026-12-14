@@ -11,6 +11,9 @@ import {
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-react";
+
+import { m, type MessageResolver } from "../../i18n/messages";
 
 const decodeSecretProviderId = Schema.decodeOption(SecretProviderId);
 const decodeOnePasswordConfig = Schema.decodeUnknownOption(OnePasswordSecretProviderConfig);
@@ -37,6 +40,14 @@ function secretProviderIdFromName(name: string): SecretProviderId | null {
     .slice(0, 64)
     .replace(/-$/, "");
   return Option.getOrNull(decodeSecretProviderId(slug));
+}
+
+/** Names with no Latin letter or digit (Cyrillic, CJK) have no slug, so they take the first free generic id. */
+function fallbackSecretProviderId(existingIds: ReadonlySet<string>): SecretProviderId {
+  for (let n = 1; ; n += 1) {
+    const id = SecretProviderId.make(n === 1 ? "one-password" : `one-password-${n}`);
+    if (!existingIds.has(id)) return id;
+  }
 }
 
 export interface SecretProviderDraft {
@@ -75,26 +86,27 @@ export function secretProviderFromDraft(
   draft: SecretProviderDraft,
   existingIds: ReadonlySet<string>,
   target: SecretProviderTarget,
+  resolve: MessageResolver = m,
 ): Result.Result<
   { readonly id: SecretProviderId; readonly config: SecretProviderConfig },
   SecretProviderDraftIssues
 > {
-  const label = decodeField(SecretProviderLabel, draft.name, "Enter a name.");
+  const label = decodeField(SecretProviderLabel, draft.name, resolve(msg("Enter a name.")));
   const account = decodeField(
     OnePasswordSecretProviderConfig.fields.account,
     draft.account,
-    "Enter the 1Password account.",
+    resolve(msg("Enter the 1Password account.")),
   );
 
   let id: SecretProviderId | null = null;
   let nameIssue: string | undefined;
   if (Result.isFailure(label)) {
     nameIssue = label.failure;
+  } else if (target.mode === "edit") {
+    id = target.id;
   } else {
-    id = target.mode === "edit" ? target.id : secretProviderIdFromName(label.success);
-    if (id === null) nameIssue = "The name needs at least one letter or digit.";
-    else if (target.mode === "add" && existingIds.has(id))
-      nameIssue = "A secret provider with this name exists.";
+    id = secretProviderIdFromName(label.success) ?? fallbackSecretProviderId(existingIds);
+    if (existingIds.has(id)) nameIssue = resolve(msg("A secret provider with this name exists."));
   }
 
   if (

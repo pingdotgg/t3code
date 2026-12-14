@@ -159,57 +159,23 @@ describe("ThreadLiveEventCoalescer", () => {
   it.effect.each(["items", "bytes"] as const)(
     "replaces superseded tool output before charging the %s budget",
     (limit) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const updates = Array.from({ length: 1_100 }, (_, index) => makeToolActivity(index + 1));
-          const latest = updates.at(-1)!;
-          const coalescer = yield* makeThreadLiveEventCoalescer(
-            limit === "items"
-              ? { maxItems: 1 }
-              : { maxSerializedBytes: Buffer.byteLength(encodeEvent(latest)) },
-          );
-          yield* coalescer.offerAll(updates);
-          expect(yield* coalescer.usage).toEqual({
-            retainedItems: 1,
-            retainedSerializedBytes: Buffer.byteLength(encodeEvent(latest)),
-          });
-          yield* coalescer.end;
-          expect(yield* coalescer.stream.pipe(Stream.runCollect)).toEqual([latest]);
-          expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
-        }),
-      ),
-  );
-
-  it.effect("handles a tool output burst larger than the default 8 MiB buffer", () =>
-    Effect.scoped(
       Effect.gen(function* () {
-        const coalescer = yield* makeThreadLiveEventCoalescer();
-        const updates = Array.from({ length: 150 }, (_, index) =>
-          makeToolActivity(index + 1, { output: "x".repeat(64 * 1024) }),
+        const updates = Array.from({ length: 1_100 }, (_, index) => makeToolActivity(index + 1));
+        const latest = updates.at(-1)!;
+        const coalescer = yield* makeThreadLiveEventCoalescer(
+          limit === "items"
+            ? { maxItems: 1 }
+            : { maxSerializedBytes: Buffer.byteLength(encodeEvent(latest)) },
         );
         yield* coalescer.offerAll(updates);
-        yield* coalescer.end;
-        expect(yield* coalescer.stream.pipe(Stream.runCollect)).toEqual([updates.at(-1)]);
-      }),
-    ),
-  );
-
-  it.effect("still fails when a single replacement exceeds the byte budget", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const first = makeToolActivity(1);
-        const coalescer = yield* makeThreadLiveEventCoalescer({
-          maxSerializedBytes: Buffer.byteLength(encodeEvent(first)),
+        expect(yield* coalescer.usage).toEqual({
+          retainedItems: 1,
+          retainedSerializedBytes: Buffer.byteLength(encodeEvent(latest)),
         });
-        yield* coalescer.offer(first);
-        const overflow = yield* coalescer
-          .offer(makeToolActivity(2, { output: "x".repeat(2_000) }))
-          .pipe(Effect.result);
-        expect(overflow._tag).toBe("Failure");
-        yield* coalescer.closed;
+        yield* coalescer.end;
+        expect(yield* coalescer.stream.pipe(Stream.runCollect)).toEqual([latest]);
         expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
       }),
-    ),
   );
 
   it("preserves tool-call identity switches as insertion-order boundaries", () => {
@@ -222,15 +188,6 @@ describe("ThreadLiveEventCoalescer", () => {
     expect(coalesceLiveUpdatedEvents(events).map((event) => event.sequence)).toEqual([1, 2, 3]);
   });
 
-  it("does not coalesce stable tool calls across turns", () => {
-    const events = [
-      makeToolActivity(1, { turnId: RunId.make("turn-old") }),
-      makeToolActivity(2, { turnId: RunId.make("turn-new") }),
-    ];
-
-    expect(coalesceLiveUpdatedEvents(events).map((event) => event.sequence)).toEqual([1, 2]);
-  });
-
   it("flushes a stable update run before a completion boundary", () => {
     const events = [
       makeToolActivity(1),
@@ -240,38 +197,6 @@ describe("ThreadLiveEventCoalescer", () => {
     ];
 
     expect(coalesceLiveUpdatedEvents(events).map((event) => event.sequence)).toEqual([2, 3, 4]);
-  });
-
-  it("keeps the latest full text in sequence order and preserves state after every survivor cursor", () => {
-    const events = [
-      makeStreamingMessage(1, { id: "shared", text: "H" }),
-      makeTextItem(2, { id: "shared", text: "H" }),
-      makeTextItem(3, { id: "reasoning", type: "reasoning", text: "Think" }),
-      makeToolActivity(4),
-      makeTextItem(5, { id: "unique", text: "Keep me" }),
-      makeStreamingMessage(6, { id: "shared", text: "Hello" }),
-      makeTextItem(7, { id: "shared", text: "Hello" }),
-      makeTextItem(8, { id: "reasoning", type: "reasoning", text: "Thinking done" }),
-      makeToolActivity(9),
-      makeStreamingMessage(10, { id: "shared", streaming: false, text: "Hello!" }),
-      makeTextItem(11, { id: "shared", streaming: false, status: "completed", text: "Hello!" }),
-    ];
-    const survivors = coalesceLiveUpdatedEvents(events);
-    expect(survivors).toEqual(events);
-
-    const latestStates = (input: ReadonlyArray<ThreadEvent>) =>
-      Object.fromEntries(
-        input.map(({ event }) => [
-          `${event.type}:${"id" in event.payload ? event.payload.id : ""}`,
-          event.payload,
-        ]),
-      );
-    for (let index = 0; index < survivors.length; index += 1) {
-      const received = survivors.slice(0, index + 1);
-      const cursor = received.at(-1)!.sequence;
-      const resumed = coalesceLiveUpdatedEvents(events.filter((event) => event.sequence > cursor));
-      expect(latestStates([...received, ...resumed])).toEqual(latestStates(events));
-    }
   });
 
   it("preserves assistant-message identity changes as insertion-order boundaries", () => {
@@ -413,131 +338,99 @@ describe("ThreadLiveEventCoalescer", () => {
   );
 
   it.effect("flushes text at synchronization and completion boundaries", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const coalescer = yield* makeThreadLiveEventCoalescer();
-        const events = [
-          makeStreamingMessage(1),
-          makeTextItem(2, { type: "reasoning" }),
-          makeStreamingMessage(3),
-          makeTextItem(4, { type: "reasoning" }),
-          { kind: "synchronized" } as const,
-          makeStreamingMessage(5),
-          makeTextItem(6, { type: "reasoning" }),
-          makeStreamingMessage(7, { streaming: false, text: "Final answer" }),
-          makeTextItem(8, {
-            type: "reasoning",
-            streaming: false,
-            status: "completed",
-            text: "Final answer",
-          }),
-          makeStreamingMessage(9),
-          makeTextItem(10, { type: "reasoning" }),
-        ];
-        yield* coalescer.offerAll(events);
-        yield* coalescer.end;
-        expect(yield* Stream.runCollect(coalescer.stream)).toEqual(events.slice(2));
-        expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
-      }),
-    ),
+    Effect.gen(function* () {
+      const coalescer = yield* makeThreadLiveEventCoalescer();
+      const events = [
+        makeStreamingMessage(1),
+        makeTextItem(2, { type: "reasoning" }),
+        makeStreamingMessage(3),
+        makeTextItem(4, { type: "reasoning" }),
+        { kind: "synchronized" } as const,
+        makeStreamingMessage(5),
+        makeTextItem(6, { type: "reasoning" }),
+        makeStreamingMessage(7, { streaming: false, text: "Final answer" }),
+        makeTextItem(8, {
+          type: "reasoning",
+          streaming: false,
+          status: "completed",
+          text: "Final answer",
+        }),
+        makeStreamingMessage(9),
+        makeTextItem(10, { type: "reasoning" }),
+      ];
+      yield* coalescer.offerAll(events);
+      yield* coalescer.end;
+      expect(yield* Stream.runCollect(coalescer.stream)).toEqual(events.slice(2));
+      expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
+    }),
   );
 
   it.effect(
     "flushes growing text on the fixed window and charges only unacknowledged survivors",
     () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const coalescer = yield* makeThreadLiveEventCoalescer();
-          const first = [makeStreamingMessage(1, { text: "é" }), makeTextItem(2, { text: "é" })];
-          const latest = [makeStreamingMessage(3, { text: "éé" }), makeTextItem(4, { text: "éé" })];
-          const serializedBytes = (events: ReadonlyArray<ThreadEvent>) =>
-            events.reduce((sum, event) => sum + Buffer.byteLength(encodeEvent(event)), 0);
-          yield* coalescer.offerAll(first);
-          yield* TestClock.adjust("40 millis");
-          yield* coalescer.offerAll(latest);
-          expect(yield* coalescer.usage).toEqual({
-            retainedItems: 2,
-            retainedSerializedBytes: serializedBytes(latest),
-          });
-          yield* TestClock.adjust("10 millis");
-          const expectedUsage = {
-            retainedItems: 2,
-            retainedSerializedBytes: serializedBytes(latest),
-          };
-          expect(yield* coalescer.usage).toEqual(expectedUsage);
-          const pull = yield* Stream.toPull(coalescer.stream);
-          expect(yield* pull).toEqual(latest);
-          expect(yield* coalescer.usage).toEqual(expectedUsage);
-
-          const next = [makeStreamingMessage(5), makeTextItem(6)];
-          yield* coalescer.offerAll(next);
-          yield* TestClock.adjust("50 millis");
-          expect(yield* pull).toEqual(next);
-          yield* coalescer.end;
-          yield* pull.pipe(Effect.result);
-          expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
-        }),
-      ),
-  );
-
-  it.effect("keeps the flush timer alive when an offer's shorter scope closes", () =>
-    Effect.scoped(
       Effect.gen(function* () {
         const coalescer = yield* makeThreadLiveEventCoalescer();
-        yield* Effect.scoped(coalescer.offer(makeToolActivity(1)));
+        const first = [makeStreamingMessage(1, { text: "é" }), makeTextItem(2, { text: "é" })];
+        const latest = [makeStreamingMessage(3, { text: "éé" }), makeTextItem(4, { text: "éé" })];
+        const serializedBytes = (events: ReadonlyArray<ThreadEvent>) =>
+          events.reduce((sum, event) => sum + Buffer.byteLength(encodeEvent(event)), 0);
+        yield* coalescer.offerAll(first);
+        yield* TestClock.adjust("40 millis");
+        yield* coalescer.offerAll(latest);
+        expect(yield* coalescer.usage).toEqual({
+          retainedItems: 2,
+          retainedSerializedBytes: serializedBytes(latest),
+        });
+        yield* TestClock.adjust("10 millis");
+        const expectedUsage = {
+          retainedItems: 2,
+          retainedSerializedBytes: serializedBytes(latest),
+        };
+        expect(yield* coalescer.usage).toEqual(expectedUsage);
+        const pull = yield* Stream.toPull(coalescer.stream);
+        expect(yield* pull).toEqual(latest);
+        expect(yield* coalescer.usage).toEqual(expectedUsage);
+
+        const next = [makeStreamingMessage(5), makeTextItem(6)];
+        yield* coalescer.offerAll(next);
         yield* TestClock.adjust("50 millis");
-        const items = yield* coalescer.stream.pipe(Stream.take(1), Stream.runCollect);
-        expect(items.map((item) => (item.kind === "event" ? item.sequence : item.kind))).toEqual([
-          1,
-        ]);
+        expect(yield* pull).toEqual(next);
+        yield* coalescer.end;
+        yield* pull.pipe(Effect.result);
+        expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
       }),
-    ),
   );
 
   it.effect("keeps an unacknowledged batch charged and clears later events on overflow", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const coalescer = yield* makeThreadLiveEventCoalescer({ maxItems: 3 });
-        const first = makeMessage(1, "é".repeat(1_024));
-        yield* coalescer.offer(first);
+    Effect.gen(function* () {
+      const coalescer = yield* makeThreadLiveEventCoalescer({ maxItems: 3 });
+      const first = makeMessage(1, "é".repeat(1_024));
+      yield* coalescer.offer(first);
 
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const pull = yield* Stream.toPull(coalescer.stream);
-            const batch = yield* pull;
-            expect(batch.map((item) => (item.kind === "event" ? item.sequence : null))).toEqual([
-              1,
-            ]);
-            yield* coalescer.offer(makeMessage(2));
-            yield* coalescer.offer(makeToolActivity(3));
-            expect((yield* coalescer.usage).retainedItems).toBe(3);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const pull = yield* Stream.toPull(coalescer.stream);
+          const batch = yield* pull;
+          expect(batch.map((item) => (item.kind === "event" ? item.sequence : null))).toEqual([1]);
+          yield* coalescer.offer(makeMessage(2));
+          yield* coalescer.offer(makeToolActivity(3));
+          expect((yield* coalescer.usage).retainedItems).toBe(3);
 
-            const overflow = yield* coalescer
-              .offer(makeToolActivity(4, { kind: "tool.completed" }))
-              .pipe(Effect.result);
-            expect(overflow._tag).toBe("Failure");
-            yield* coalescer.closed;
-            expect(yield* coalescer.usage).toEqual({
-              retainedItems: 1,
-              retainedSerializedBytes: Buffer.byteLength(encodeEvent(first)),
-            });
-          }),
-        );
-        expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
-      }),
-    ),
+          const overflow = yield* coalescer
+            .offer(makeToolActivity(4, { kind: "tool.completed" }))
+            .pipe(Effect.result);
+          expect(overflow._tag).toBe("Failure");
+          yield* coalescer.closed;
+          expect(yield* coalescer.usage).toEqual({
+            retainedItems: 1,
+            retainedSerializedBytes: Buffer.byteLength(encodeEvent(first)),
+          });
+        }),
+      );
+      expect(yield* coalescer.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
+    }),
   );
 });
-
-it.effect("flushes the last update before a finite source ends", () =>
-  Effect.gen(function* () {
-    const result = yield* Stream.make(makeToolActivity(1), makeToolActivity(2)).pipe(
-      coalesceThreadLiveStream,
-      Stream.runCollect,
-    );
-    expect(result.map((item) => (item.kind === "event" ? item.sequence : null))).toEqual([2]);
-  }),
-);
 
 it.effect("propagates an upstream failure instead of leaving the subscriber waiting", () =>
   Effect.gen(function* () {

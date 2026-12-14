@@ -1,17 +1,31 @@
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { createRef, type RefObject } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
 import { useDictationShortcut } from "./useDictationShortcut";
 
-vi.mock("../hooks/useSettings", () => ({ useClientSettings: () => "hold" }));
+const settings = vi.hoisted(() => ({ mode: "hold" as "hold" | "auto" | "toggle" }));
+vi.mock("../hooks/useSettings", () => ({ useClientSettings: () => settings.mode }));
 
-function Probe({ speech }: { speech: Parameters<typeof useDictationShortcut>[0]["speech"] }) {
+type ShortcutInput = Parameters<typeof useDictationShortcut>[0];
+
+function Probe({
+  speech,
+  targetRef,
+  subscribeKeys,
+}: {
+  speech: ShortcutInput["speech"];
+  targetRef?: RefObject<HTMLElement | null>;
+  subscribeKeys?: ShortcutInput["subscribeKeys"];
+}) {
   useDictationShortcut({
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     speech,
     disabled: false,
     terminalOpen: false,
     modelPickerOpen: false,
+    ...(targetRef ? { targetRef } : {}),
+    ...(subscribeKeys ? { subscribeKeys, ownsFocus: () => true } : {}),
   });
   return null;
 }
@@ -29,22 +43,18 @@ const press = (repeat = false) =>
     }),
   );
 
-function actions(available: boolean) {
+function actions(available: boolean, mode: typeof settings.mode = "hold") {
+  settings.mode = mode;
+  const stop = vi.fn(async () => {});
   return {
     available,
     state: { phase: "idle" as const, error: null, errorAction: null },
     start: vi.fn(async () => {}),
-    stop: vi.fn(async () => {}),
+    stop,
+    bindRecording: () => ({ stop, cancel: () => {} }),
     cancel: vi.fn(),
   };
 }
-
-it("leaves the browser shortcut alone when dictation is off", async () => {
-  const speech = actions(false);
-  await using _screen = await render(<Probe speech={speech} />);
-  expect(press()).toBe(true);
-  expect(speech.start).not.toHaveBeenCalled();
-});
 
 it("stops on a new press when the OS omitted keyup, but ignores autorepeat", async () => {
   const speech = actions(true);
@@ -58,6 +68,30 @@ it("stops on a new press when the OS omitted keyup, but ignores autorepeat", asy
   expect(speech.stop).not.toHaveBeenCalled();
   press();
   expect(speech.stop).toHaveBeenCalledOnce();
+});
+
+it("stops the draft that started a hold when the chord is released after its editor unmounts", async () => {
+  const speech = actions(true);
+  const bound = { stop: vi.fn(async () => {}), cancel: vi.fn() };
+  speech.bindRecording = () => bound;
+  await using screen = await render(<Probe speech={speech} />);
+  press();
+  await screen.unmount();
+  window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyD" }));
+  await speech.start.mock.results[0]?.value;
+  expect(bound.stop).toHaveBeenCalledOnce();
+  expect(speech.stop).not.toHaveBeenCalled();
+});
+
+it("cancels the draft that started a hold on Escape after another editor replaced it", async () => {
+  const speech = actions(true);
+  const bound = { stop: vi.fn(async () => {}), cancel: vi.fn() };
+  speech.bindRecording = () => bound;
+  await using screen = await render(<Probe key="first" speech={speech} />);
+  press();
+  await screen.rerender(<Probe key="second" speech={actions(true)} />);
+  window.dispatchEvent(escape());
+  expect(bound.cancel).toHaveBeenCalledOnce();
 });
 
 it("finishes a released hold after startup even if the chord was pressed again while preparing", async () => {
@@ -79,4 +113,63 @@ it("finishes a released hold after startup even if the chord was pressed again w
   await startup;
   expect(speech.start).toHaveBeenCalledOnce();
   expect(speech.stop).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { mode: "hold", heldMs: 0, stops: 1 },
+  { mode: "auto", heldMs: 300, stops: 1 },
+  { mode: "auto", heldMs: 299, stops: 0 },
+] as const)(
+  "ends a $mode press held $heldMs ms when a chord modifier is released without the letter keyup",
+  async ({ mode, heldMs, stops }) => {
+    const speech = actions(true, mode);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    await using _screen = await render(<Probe speech={speech} />);
+    using clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    press();
+    clock.mockReturnValue(heldMs);
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt", code: "AltLeft" }));
+    await speech.start.mock.results[0]?.value;
+    expect(speech.stop).not.toHaveBeenCalled();
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Meta", code: "MetaLeft" }));
+    await speech.start.mock.results[0]?.value;
+    expect(speech.stop).toHaveBeenCalledTimes(stops);
+  },
+);
+
+const escape = () =>
+  new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true });
+
+const recording = () => ({
+  ...actions(true),
+  state: { phase: "recording" as const, error: null, errorAction: null },
+});
+
+it("cancels the recording on Escape outside other shown dictation editors", async () => {
+  const speech = recording();
+  const reviewRef = createRef<HTMLTextAreaElement>();
+  const commentRef = createRef<HTMLTextAreaElement>();
+  await using screen = await render(
+    <>
+      <Probe speech={speech} targetRef={reviewRef} />
+      <Probe speech={actions(true)} targetRef={commentRef} />
+      <input aria-label="Search" />
+      <div role="dialog" aria-label="Pull request">
+        <textarea aria-label="Review" ref={reviewRef} />
+        <div hidden>
+          <textarea aria-label="Comment" ref={commentRef} />
+        </div>
+        <button type="button">Submit</button>
+      </div>
+    </>,
+  );
+  for (const control of [
+    screen.getByRole("textbox", { name: "Search" }).element(),
+    screen.getByRole("button", { name: "Submit" }).element(),
+  ]) {
+    if (!(control instanceof HTMLElement)) throw new Error("expected a focusable control");
+    control.focus();
+    control.dispatchEvent(escape());
+  }
+  expect(speech.cancel).toHaveBeenCalledTimes(2);
 });

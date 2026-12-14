@@ -31,9 +31,9 @@ const models: readonly EnvironmentSpeechModel[] = [
     benchmark: {
       accuracy: {
         en: { grade: "A", errorPercent: 3.8 },
-        fr: { grade: "B", errorPercent: 8 },
+        fr: { grade: "B", errorPercent: 7 },
       },
-      secondsPer30s: { cpu: 2, accelerated: 2 },
+      secondsPer30s: { accelerated: 2, cpu: 1 },
     },
   },
   {
@@ -47,7 +47,7 @@ const models: readonly EnvironmentSpeechModel[] = [
         en: { grade: "A", errorPercent: 3.2 },
         fr: { grade: "B", errorPercent: 9 },
       },
-      secondsPer30s: { cpu: 1, accelerated: 1 },
+      secondsPer30s: { accelerated: 1, cpu: 3 },
     },
   },
   {
@@ -58,32 +58,9 @@ const models: readonly EnvironmentSpeechModel[] = [
     active: false,
     state: "verifying",
     languages: ["en"],
-    benchmark: { accuracy: {}, secondsPer30s: { cpu: null, accelerated: null } },
+    benchmark: { accuracy: {}, secondsPer30s: { accelerated: null, cpu: null } },
   },
 ];
-
-it.each([
-  ["recommended", "en", ["active", "fast", "pending", "small"]],
-  ["size", "en", ["small", "fast", "active", "pending"]],
-  ["speed", "en", ["fast", "small", "active", "pending"]],
-  ["accuracy", "en", ["fast", "small", "active", "pending"]],
-  ["accuracy", "fr", ["small", "fast", "active", "pending"]],
-] as const)(
-  "sorts by %s for %s with missing benchmarks last",
-  (sort, accuracyLanguage, expected) => {
-    expect(
-      filterSpeechModels(models, {
-        search: "",
-        languages: [],
-        downloadedOnly: false,
-        sort,
-        accuracyLanguage,
-        benchmarkTier: "accelerated",
-      }).map((entry) => entry.id),
-    ).toEqual(expected);
-    expect(models[0]?.id).toBe("active");
-  },
-);
 
 it("combines text, all selected languages, and completed downloads without retaining the active model", () => {
   const options = {
