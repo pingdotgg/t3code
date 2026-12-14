@@ -40,6 +40,14 @@ function directions(value: string) {
 }
 
 describe("composerTextDirections", () => {
+  it("keeps a leading year on the right while typing Pashto", () => {
+    expect(directions("۱۴۰۵ ")).toEqual(["rtl"]);
+    expect(directions("۱۴۰۵ کال")).toEqual(["rtl"]);
+    expect(directions("١٤٠٥ ")).toEqual(["rtl"]);
+    expect(directions("۱۴۰۵ files")).toEqual(["ltr"]);
+    expect(directions("1405 ")).toEqual([null]);
+  });
+
   it("keeps a code block left to right inside Arabic text", () => {
     expect(directions("اكتب الدالة\n```\n// احسب مجموع القيم هنا\n```\nثم اختبرها")).toEqual([
       "rtl",
