@@ -136,6 +136,22 @@ it("diff.toggle shows the Diff tab, and closes the panel when the Diff tab is in
   assert.isNull(s.current.model.previewFind);
 });
 
+it("Lineage's subagents button shows the Subagents tab, and closes the panel when it is in front, as apps/web (#55255)", () => {
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext")
+    .send(DiffViewMessage.ReceivedSubagentsToggle({ show: true }));
+  assert.strictEqual(
+    s.current.model.surfaces.find((surface) => surface.id === s.current.model.activeId)?.kind,
+    "subagents",
+  );
+  s.resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.ReceivedSubagentsToggle({ show: false }))
+    .emitted(DiffViewEvents.RequestedClose());
+});
+
 it("diff.toggle leaves a folder with no diff as it was, as apps/web (#52359, #52915)", () => {
   const s = Story.start(DiffViewNoDeps, props)
     .shared(RightPanelStore, emptyStore("rightPanel"))

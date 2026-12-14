@@ -3107,7 +3107,11 @@ const ThreadViewBase = Html.component({
       PressedLinkedItemsChip: ($) =>
         askPanel($, PanelAsk.OpenSurface({ kind: "pullRequests" }), $.props.diffPanelOpen),
       PressedOpenSubagentsPanel: ($) =>
-        askPanel($, PanelAsk.OpenSurface({ kind: "subagents" }), $.props.diffPanelOpen),
+        askPanel(
+          $,
+          PanelAsk.ToggleSubagents({ show: !$.props.diffPanelOpen }),
+          $.props.diffPanelOpen,
+        ),
       RequestedOpenChangeRequest: ($, { url, ask, external }) => {
         const pullRequestsInApp = Option.match(AsyncResult.value($.queries.settings), {
           onNone: () => true,

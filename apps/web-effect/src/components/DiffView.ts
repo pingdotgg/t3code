@@ -439,6 +439,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   PressedClose: {},
   ReceivedPreviewToggle: { show: Schema.Boolean },
   ReceivedDiffToggle: { show: Schema.Boolean },
+  ReceivedSubagentsToggle: { show: Schema.Boolean },
   ReceivedPreviewFind: {},
   HandledPreviewFind: { seq: Schema.Number },
   PressedToggleTerminal: {},
@@ -1454,6 +1455,7 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
     OpenSurface: ({ kind }) => DiffViewMessage.PickedAddSurface({ kind }),
     TogglePreview: ({ show }) => DiffViewMessage.ReceivedPreviewToggle({ show }),
     ToggleDiff: ({ show }) => DiffViewMessage.ReceivedDiffToggle({ show }),
+    ToggleSubagents: ({ show }) => DiffViewMessage.ReceivedSubagentsToggle({ show }),
     FindInPreview: () => DiffViewMessage.ReceivedPreviewFind(),
     CopyReference: () => DiffViewMessage.PressedCopyReference(),
     Focus: () => DiffViewMessage.RequestedFocus(),
@@ -1994,6 +1996,12 @@ export const DiffViewNoDeps = Html.component({
         return show ? $.emit(DiffViewEvents.RequestedClose()) : $;
       }
       return openSurface($, DIFF_SURFACE);
+    },
+    ReceivedSubagentsToggle: ($, { show }) => {
+      const active = $.model.surfaces.find((surface) => surface.id === $.model.activeId);
+      return !show && active?.kind === "subagents"
+        ? $.emit(DiffViewEvents.RequestedClose())
+        : openSurface($, SUBAGENTS_SURFACE);
     },
     ReceivedPreviewFind: ($) => {
       const active = $.model.surfaces.find((surface) => surface.id === $.model.activeId);

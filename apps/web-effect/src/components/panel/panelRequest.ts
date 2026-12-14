@@ -57,6 +57,11 @@ export const PanelAsk = UiSchema.TaggedEnum({
   /** A surface as the "+" menu opens it, e.g. the panel opened on Linked items. */
   OpenSurface: { kind: SurfaceKind },
   /**
+   * apps/web's Lineage subagents button: the Subagents tab, or close the panel when it is already
+   * in front, unless `show` (the app just opened the panel for it).
+   */
+  ToggleSubagents: { show: Schema.Boolean },
+  /**
    * apps/web's preview.toggle: show the preview, or close the panel when it is already in front,
    * unless `show` (the app just opened the panel for it).
    */
