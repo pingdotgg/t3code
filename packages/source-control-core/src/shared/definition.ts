@@ -974,7 +974,7 @@ export function makeSourceControlDefinitionRegistry(
     mediaUrl: (value) => {
       const url = httpUrl(value);
       if (url === null) return null;
-      for (const definition of definitions) {
+      for (const definition of claimOrder) {
         const media = definition.mediaUrl?.(url);
         if (media != null) return { ...media, definition };
       }

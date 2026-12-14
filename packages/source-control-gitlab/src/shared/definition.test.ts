@@ -89,7 +89,7 @@ describe("GitLab uploads", () => {
     expect(media(`https://gitlab.com/group/sub/app/uploads/${secret}/shot.png?x=1`)).toMatchObject({
       repository: "group/sub/app",
       fileName: "shot.png",
-      fetchUrl: `https://gitlab.com/group/sub/app/uploads/${secret}/shot.png`,
+      fetchUrl: `https://gitlab.com/group/sub/app/uploads/${secret}/shot.png?x=1`,
     });
     for (const url of [
       `http://gitlab.com/group/app/uploads/${secret}/shot.png`,

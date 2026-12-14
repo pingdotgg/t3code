@@ -38,7 +38,8 @@ export function gitLabUpload(url: URL) {
   if (!match) return null;
   const [, repository, secret, fileName] = match;
   if (!repository || !secret || !fileName) return null;
-  return { repository, secret, fileName, fetchUrl: `${url.origin}${url.pathname}` };
+  // A client that may not proxy it loads `fetchUrl` itself, so a signed query has to survive.
+  return { repository, secret, fileName, fetchUrl: `${url.origin}${url.pathname}${url.search}` };
 }
 
 const KIND = SourceControlProviderKind.make("gitlab");

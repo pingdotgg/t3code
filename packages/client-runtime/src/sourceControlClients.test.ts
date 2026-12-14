@@ -221,6 +221,20 @@ describe("sourceControlClients project hosts", () => {
   );
 });
 
+describe("sourceControlClients.mediaUrl", () => {
+  // regression: GitLab's any-host upload matcher took a private TanStack Source asset.
+  it("lets a host claim its own media before GitLab's any-host uploads", () => {
+    const url =
+      "https://source.tanstack.com/acme/app.private/assets/uploads/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/shot.png";
+    expect(sourceControlClients.mediaUrl(url)?.definition.kind).toBe("tanstack-source");
+    expect(
+      sourceControlClients.mediaUrl(
+        "https://gitlab.com/group/app/uploads/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/shot.png",
+      )?.definition.kind,
+    ).toBe("gitlab");
+  });
+});
+
 describe("appSignInTargetForRemote", () => {
   it("names the repository a GitHub remote points at, in the remote's casing", () => {
     for (const remote of [
