@@ -6,11 +6,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Observe the existing synchronous shell probe without launching the user's login shell.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeOS from "node:os";
 import { assert, vi } from "vite-plus/test";
 
 import { fixPath, refreshWindowsPath } from "./os-jank.ts";
 
 vi.mock("node:child_process", { spy: true });
+vi.mock("node:os", { spy: true });
 
 effectIt.effect("hydrates PATH when the desktop handoff is absent", () =>
   Effect.acquireUseRelease(
@@ -117,6 +119,41 @@ effectIt.effect("waits longer for a login shell that times out at startup", () =
         assert.equal(env.PATH, "/opt/tools/bin:/usr/bin");
       }),
     (probe) => Effect.sync(() => probe.mockRestore()),
+  ),
+);
+
+// WSL launches the server without SHELL; terminals must still open the account's shell.
+effectIt.effect("fills a missing SHELL from the account shell but keeps an explicit one", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => ({
+      account: vi.spyOn(NodeOS, "userInfo").mockReturnValue({
+        username: "tester",
+        uid: 1000,
+        gid: 1000,
+        homedir: "/home/tester",
+        shell: "/bin/zsh",
+      }),
+      probe: vi.spyOn(NodeChildProcess, "execFileSync").mockReturnValue(""),
+    })),
+    () =>
+      Effect.gen(function* () {
+        const missing: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
+        const explicit: NodeJS.ProcessEnv = { SHELL: "/bin/bash", PATH: "/usr/bin" };
+        for (const env of [missing, explicit]) {
+          yield* fixPath().pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.Environment, env),
+            Effect.provide(NodeServices.layer),
+          );
+        }
+        assert.equal(missing.SHELL, "/bin/zsh");
+        assert.equal(explicit.SHELL, "/bin/bash");
+      }),
+    (spies) =>
+      Effect.sync(() => {
+        spies.account.mockRestore();
+        spies.probe.mockRestore();
+      }),
   ),
 );
 
