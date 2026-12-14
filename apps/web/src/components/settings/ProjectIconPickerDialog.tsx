@@ -217,10 +217,14 @@ function LucideIconPane({
 
 function EmojiPane({
   draft,
+  lastEmoji,
   onDraftChange,
+  onLastEmojiChange,
 }: {
   readonly draft: ProjectIconDraft;
+  readonly lastEmoji: string;
   readonly onDraftChange: (draft: ProjectIconDraft) => void;
+  readonly onLastEmojiChange: (emoji: string) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -249,6 +253,7 @@ function EmojiPane({
                       )}
                       onClick={() => {
                         setCustomEmoji("");
+                        onLastEmojiChange(option.emoji);
                         onDraftChange({ ...draft, emoji: option.emoji });
                       }}
                     >
@@ -273,8 +278,12 @@ function EmojiPane({
           autoComplete="off"
           onChange={(event) => {
             const value = event.currentTarget.value;
+            const emoji = firstEmoji(value);
+            const last = emoji ?? lastEmoji;
             setCustomEmoji(value);
-            onDraftChange({ ...draft, emoji: firstEmoji(value) ?? value });
+            onLastEmojiChange(last);
+            const kept = PROJECT_EMOJIS.some((option) => option.emoji === last) ? last : "";
+            onDraftChange({ ...draft, emoji: value.trim() ? (emoji ?? value) : kept });
           }}
         />
       </div>
@@ -299,6 +308,9 @@ export function ProjectIconPicker({
 }) {
   const gt = useGT();
   const m = useMessages();
+  // The last emoji picked or typed, kept here so it survives a switch to another tab.
+  // Emptying the custom emoji box keeps it only when the grid shows it.
+  const [lastEmoji, setLastEmoji] = useState(draft.emoji);
   const validMonogram = isValidProjectMonogram(
     draft.letters.normalize("NFKC").trim().toUpperCase(),
   );
@@ -360,7 +372,12 @@ export function ProjectIconPicker({
       {draft.mode === "lucide" ? (
         <LucideIconPane draft={draft} savedIcon={savedIcon} onDraftChange={onDraftChange} />
       ) : draft.mode === "emoji" ? (
-        <EmojiPane draft={draft} onDraftChange={onDraftChange} />
+        <EmojiPane
+          draft={draft}
+          lastEmoji={lastEmoji}
+          onDraftChange={onDraftChange}
+          onLastEmojiChange={setLastEmoji}
+        />
       ) : (
         <div className="space-y-1.5">
           <label
