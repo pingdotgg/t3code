@@ -860,6 +860,142 @@ describe("ApnsDeliveries", () => {
     );
   });
 
+  const doneAt = "1970-01-01T03:00:00.000Z";
+  const done: RelayAgentActivityState = { ...state, phase: "completed", updatedAt: doneAt };
+  const doneCard: RelayAgentActivityAggregateState = {
+    ...aggregate,
+    subtitle: "Agent work completed",
+    activeCount: 0,
+    updatedAt: doneAt,
+    activities: [{ ...aggregate.activities[0]!, phase: "completed", updatedAt: doneAt }],
+  };
+  const other = (
+    phase: RelayAgentActivityState["phase"],
+    updatedAt: string,
+  ): RelayAgentActivityState => ({
+    ...state,
+    threadId: "thread-other" as RelayAgentActivityState["threadId"],
+    phase,
+    updatedAt,
+  });
+  const signedUpdate = (input: {
+    readonly jobId: string;
+    readonly aggregate: RelayAgentActivityAggregateState;
+  }) =>
+    signApnsDeliveryJob({
+      secret: config.apnsDeliveryJobSigningSecret,
+      payload: makeApnsDeliveryJobPayload({
+        kind: "live_activity_update",
+        userId: target.user_id,
+        deviceId: target.device_id,
+        token: "activity-token",
+        aggregate: input.aggregate,
+        alert: { title: "Thread", body: "Done: Project" },
+        createdAt: doneAt,
+        expiresAt: "1970-01-01T03:10:00.000Z",
+        jobId: input.jobId,
+      }),
+    });
+  const sentCards = () => {
+    const sent: Array<{ alerted: boolean; card: RelayAgentActivityAggregateState }> = [];
+    const execute = (request: HttpClientRequest.HttpClientRequest) =>
+      Effect.sync(() => {
+        if (request.body._tag === "Uint8Array") {
+          const { aps } = JSON.parse(new TextDecoder().decode(request.body.body));
+          sent.push({
+            alerted: aps.alert !== undefined,
+            card: JSON.parse(aps["content-state"].props),
+          });
+        }
+        return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+      });
+    return { sent, execute };
+  };
+
+  it.effect.each([
+    {
+      name: "skips it while another thread is running",
+      others: [other("running", "1970-01-01T03:00:20.000Z")],
+      sent: false,
+    },
+    {
+      name: "skips it while another thread waits for approval",
+      others: [other("waiting_for_approval", "1970-01-01T03:00:20.000Z")],
+      sent: false,
+    },
+    {
+      name: "sends it when the other thread's running row has expired",
+      others: [other("running", "1970-01-01T00:00:00.000Z")],
+      sent: true,
+    },
+    {
+      name: "sends it beside another finish, whichever clock stamped it later",
+      others: [other("completed", "1970-01-01T03:02:00.000Z")],
+      sent: true,
+    },
+  ])("queued Done card: $name", (testCase) => {
+    const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+    const { sent, execute } = sentCards();
+
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("1970-01-01T03:00:30.000Z"));
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      yield* deliveries.processSignedJob(
+        yield* signedUpdate({ jobId: "job-done", aggregate: doneCard }),
+      );
+
+      expect(sent.map(({ card }) => card.activeCount)).toEqual(testCase.sent ? [0] : []);
+      expect(attempts).toMatchObject([
+        testCase.sent ? { apnsStatus: 200 } : { apnsReason: "Stale agent activity state skipped." },
+      ]);
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          attempts,
+          activityStates: [...testCase.others, done],
+          config: signingConfig,
+          execute,
+        }),
+      ),
+    );
+  });
+
+  it.effect("the newer card rings the completion a skipped Done card carried", () => {
+    const started = other("running", "1970-01-01T03:00:20.000Z");
+    const { sent, execute } = sentCards();
+    const workingCard: RelayAgentActivityAggregateState = {
+      ...aggregate,
+      updatedAt: started.updatedAt,
+      activities: [
+        { ...aggregate.activities[0]!, threadId: started.threadId, updatedAt: started.updatedAt },
+        doneCard.activities[0]!,
+      ],
+    };
+
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("1970-01-01T03:00:30.000Z"));
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      yield* deliveries.processSignedJob(
+        yield* signedUpdate({ jobId: "job-done", aggregate: doneCard }),
+      );
+      yield* deliveries.processSignedJob(
+        yield* signedUpdate({ jobId: "job-working", aggregate: workingCard }),
+      );
+
+      expect(sent).toMatchObject([{ alerted: true, card: { activeCount: 1 } }]);
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          attempts: [],
+          activityStates: [started, done],
+          currentTargets: [{ ...target, last_aggregate_json: JSON.stringify(aggregate) }],
+          config: signingConfig,
+          execute,
+        }),
+      ),
+    );
+  });
+
   it.effect("invalidates dead Live Activity tokens after APNs unregisters them", () => {
     const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
     const invalidatedTokens: Array<

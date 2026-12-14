@@ -566,12 +566,25 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const aggregateRowsAreCurrent = Effect.fnUntraced(function* (input: {
+  const aggregateIsCurrent = Effect.fnUntraced(function* (input: {
     readonly userId: string;
     readonly aggregate: RelayAgentActivityAggregateState;
+    readonly nowMs: number;
   }) {
     return yield* activityRows.listForUser({ userId: input.userId }).pipe(
       Effect.map((currentStates) => {
+        // Jobs can be consumed out of order. A Done card queued before another thread
+        // started must not replace that thread's card; its own job carries the Done row.
+        if (
+          input.aggregate.activeCount === 0 &&
+          makeAggregateState({
+            activeStates: currentStates,
+            terminalState: null,
+            nowMs: input.nowMs,
+          })?.activeCount
+        ) {
+          return false;
+        }
         const currentByThread = new Map(
           currentStates.map((current) => [
             `${current.environmentId}\u0000${current.threadId}`,
@@ -709,9 +722,10 @@ const make = Effect.gen(function* () {
     }
     if (
       aggregate !== null &&
-      !(yield* aggregateRowsAreCurrent({
+      !(yield* aggregateIsCurrent({
         userId: input.target.user_id,
         aggregate,
+        nowMs: now.epochMilliseconds,
       }))
     ) {
       yield* attempts.completeSourceJob({
