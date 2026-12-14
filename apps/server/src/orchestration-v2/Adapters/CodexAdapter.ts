@@ -3027,6 +3027,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             });
             yield* adapterOptions.sampleUsage
               .record({
+                instanceId: adapterOptions.instanceId,
                 nativeThreadId,
                 nativeTurnId,
                 model: context.input.modelSelection.model,

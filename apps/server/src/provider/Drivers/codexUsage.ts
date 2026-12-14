@@ -559,7 +559,11 @@ export const codexUsageReader: ProviderUsageReader<
     }
     return speeds;
   }),
-  directories: Effect.fn("codexUsageReader.directories")(function* ({ config, environment }) {
+  directories: Effect.fn("codexUsageReader.directories")(function* ({
+    instanceId,
+    config,
+    environment,
+  }) {
     if (config === undefined) return [];
     const path = yield* Path.Path;
     const environmentHome = environment.CODEX_HOME?.trim();
@@ -575,7 +579,12 @@ export const codexUsageReader: ProviderUsageReader<
         transcriptDirs: [
           sessionsDir,
           path.resolve(layout.sharedHomePath, "archived_sessions"),
-          path.join((yield* ServerConfig).stateDir, "usage", CodexSampleUsage.DIRECTORY),
+          path.join(
+            (yield* ServerConfig).stateDir,
+            "usage",
+            CodexSampleUsage.DIRECTORY,
+            encodeURIComponent(instanceId),
+          ),
         ],
       },
     ];

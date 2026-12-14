@@ -1,3 +1,4 @@
+import type { ProviderInstanceId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -28,6 +29,7 @@ export class CodexSampleUsageWriteError extends Schema.TaggedError<CodexSampleUs
 ) {}
 
 interface Sample {
+  readonly instanceId: ProviderInstanceId;
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
   readonly model: string;
@@ -44,8 +46,13 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig;
-  const directory = path.join(config.stateDir, "usage", DIRECTORY);
   const record = Effect.fn("CodexSampleUsage.record")(function* (sample: Sample) {
+    const directory = path.join(
+      config.stateDir,
+      "usage",
+      DIRECTORY,
+      encodeURIComponent(sample.instanceId),
+    );
     const usage = yield* decodeUsage(sample.response).pipe(
       Effect.mapError((cause) => new CodexSampleUsageWriteError({ stage: "usage.decode", cause })),
     );

@@ -1754,7 +1754,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
 
       const fs = yield* FileSystem.FileSystem;
       const receipt = yield* fs.readFileString(
-        `${serverConfig.stateDir}/usage/codex-samples/${encodeURIComponent(nativeThreadId())}.jsonl`,
+        `${serverConfig.stateDir}/usage/codex-samples/${encodeURIComponent(CodexAdapter.CODEX_DEFAULT_INSTANCE_ID)}/${encodeURIComponent(nativeThreadId())}.jsonl`,
       );
       assert.include(receipt, '"response_id":"resp-suggest"');
       assert.include(receipt, '"cached_input_tokens":11264');
