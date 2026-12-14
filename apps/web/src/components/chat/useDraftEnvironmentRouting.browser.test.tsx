@@ -263,19 +263,39 @@ function withOfflineMachine(
   return { ...input, environmentById };
 }
 
-it("moves an automatic draft off the preferred machine when it goes offline", async () => {
-  const { a, b, draftId, input, store } = setup();
-  const preferred = { ...input, loadBalancingSettings: { loadBalancingWeights: { [a]: 100 } } };
-  await using screen = await render(<Harness input={preferred} />);
-  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
-  await screen.rerender(<Harness input={withOfflineMachine(preferred, a)} />);
-  expect(store.getDraftSession(draftId)).toMatchObject({
-    environmentId: b,
-    environmentSelection: "auto",
-    loadBalancedEnvironmentId: b,
-  });
-  expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
-});
+it.each([false, true])(
+  "moves an automatic draft off an offline machine (higher-ranked clone target: %s)",
+  async (hasCloneTarget) => {
+    const { a, b, draftId, input, store } = setup();
+    const c = EnvironmentId.make("machine-c");
+    const preferred = {
+      ...input,
+      loadBalancingSettings: { loadBalancingWeights: { [a]: 100, [c]: 75 } },
+    };
+    if (hasCloneTarget) {
+      preferred.cloneTargets = [{ environmentId: c, label: "Machine C", machine: "desktop" }];
+      preferred.environmentById = new Map(input.environmentById).set(c, {
+        ...input.environmentById.get(b)!,
+        environmentId: c,
+        label: "Machine C",
+      });
+      preferred.providersByEnvironment = new Map(input.providersByEnvironment).set(
+        c,
+        input.providersByEnvironment.get(b)!,
+      );
+    }
+    await using screen = await render(<Harness input={preferred} />);
+    expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+    await screen.rerender(<Harness input={withOfflineMachine(preferred, a)} />);
+    expect(store.getDraftSession(draftId)).toMatchObject({
+      environmentId: b,
+      environmentSelection: "auto",
+      loadBalancedEnvironmentId: b,
+    });
+    expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
+    expect(resources.cloneProjectOverSsh).not.toHaveBeenCalled();
+  },
+);
 
 interface HarnessProps {
   input: Parameters<typeof useDraftEnvironmentRouting>[0];
