@@ -4,7 +4,6 @@ import type {
   SourceControlDriverInstance,
 } from "@t3tools/source-control-core/server/driver";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -57,14 +56,8 @@ const DRIVERS: Readonly<Record<string, DriverImport>> = {
   "azure-devops": () => import("@t3tools/source-control-azure-devops/server/driver"),
 };
 
-/** Drivers offered only while their feature flag is on. */
-const FLAGGED_DRIVERS: Readonly<Record<string, "tanstackSource">> = {
-  "tanstack-source": "tanstackSource",
-};
-
 /** @public */
 export const make = Effect.gen(function* () {
-  const flags = yield* FeatureFlags.FeatureFlags;
   const serverScope = yield* Effect.scope;
   const loaded = new Map<SourceControlProviderKind, SourceControlDriverInstance>();
 
@@ -95,10 +88,7 @@ export const make = Effect.gen(function* () {
   const drivers = new Map(
     sourceControlDefinitions.definitions.flatMap(({ kind }) => {
       const load = DRIVERS[kind];
-      const flag = FLAGGED_DRIVERS[kind];
-      return load === undefined || (flag !== undefined && !flags[flag])
-        ? []
-        : [[kind, { kind, load }] as const];
+      return load === undefined ? [] : [[kind, { kind, load }] as const];
     }),
   );
   const kinds = [...drivers.keys()];
