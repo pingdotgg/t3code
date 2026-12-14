@@ -584,6 +584,7 @@ export function resolverFailure(
   let clean = false;
   let accepted = false;
   let failed: { readonly message: string; readonly cause: string } | undefined;
+  let stopped: { readonly message: string; readonly cause: string } | undefined;
   for (const line of output.split("\n").filter(Boolean)) {
     let event: unknown;
     try {
@@ -612,7 +613,7 @@ export function resolverFailure(
         failed = { message: `resolver failed: ${detail}`, cause: `hcn-${failureClass}` };
     }
     if (event.kind === "question")
-      return { message: "resolver requested input", cause: "question" };
+      stopped ??= { message: "resolver requested input", cause: "question" };
     if (
       event.kind === "message" &&
       "role" in event &&
@@ -621,7 +622,7 @@ export function resolverFailure(
       typeof event.text === "string"
     ) {
       if (/^RESOLVER-DECLINED:/m.test(event.text))
-        return { message: event.text, cause: "declined" };
+        stopped ??= { message: event.text, cause: "declined" };
       if (/^RESOLVER-RESOLVED:/m.test(event.text)) accepted = true;
     }
     if (event.kind === "done")
@@ -629,6 +630,7 @@ export function resolverFailure(
         "cause" in event && event.cause === "clean" && "exitCode" in event && event.exitCode === 0;
   }
   if (failed) return failed;
+  if (stopped) return stopped;
   return clean && accepted
     ? undefined
     : {

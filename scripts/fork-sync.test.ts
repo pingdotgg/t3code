@@ -195,6 +195,16 @@ describe("resolverFailure", () => {
       }),
     ].join("\n");
     expect(resolverFailure(output)?.cause).toBe("hcn-timeout");
+    const declinedThenTimeout = [
+      JSON.stringify({ kind: "failure", class: "task", message: "cancelled" }),
+      JSON.stringify({ kind: "message", role: "assistant", text: "RESOLVER-DECLINED: no" }),
+      JSON.stringify({
+        kind: "done",
+        cause: "timeout",
+        failure: { class: "timeout", message: "x" },
+      }),
+    ].join("\n");
+    expect(resolverFailure(declinedThenTimeout)?.cause).toBe("hcn-timeout");
   });
 
   const output = (text: string, cause = "clean") =>
