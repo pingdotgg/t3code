@@ -531,6 +531,23 @@ describe("FCM queue batches", () => {
     },
   );
 
+  it.effect("runs the newest thread job before a replay queued between its jobs", () => {
+    const h = harness();
+    const waiting = { ...state, phase: "waiting_for_approval" as const };
+    const latest = { ...waiting, updatedAt: "1970-01-01T00:00:01.000Z" };
+    h.current.state = latest;
+    const outcomes = new Map<string, "ack" | "retry">();
+    const batch = [
+      message(outcomes, "first", { ...h.job, state: waiting, queuedAt: 1 }),
+      message(outcomes, "replay", { ...h.job, state: null, replay: true, queuedAt: 2 }),
+      message(outcomes, "latest", { ...h.job, state: latest, queuedAt: 3 }),
+    ];
+    return Effect.gen(function* () {
+      yield* FcmDeliveryQueueConsumer.processBatch(Stream.fromIterable(batch));
+      expect(h.sent.filter((sent) => sent.alert)).toHaveLength(1);
+    }).pipe(Effect.provide(h.layer));
+  });
+
   it.effect("sends only the newest state's job for a device and thread", () => {
     const h = harness();
     const completed = {

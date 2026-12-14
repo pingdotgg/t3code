@@ -33,16 +33,17 @@ export const processMessage = Effect.fn("relay.fcm_delivery_queue.process_messag
 
 // Processing re-reads the device's current card and thread state, so an older job for the same
 // device and thread would only resend what the newest one sends. Skipping it saves its queries.
-// Newest means the latest thread state; enqueue order can differ when publishes race.
+// Newest means the latest thread state; enqueue order can differ when publishes race. The newest
+// job runs where the first one sat, so a later replay cannot record its transition without alerting.
 function newestPerDeviceThread(messages: ReadonlyArray<Message>) {
-  const newest = new Map<
-    string,
-    { readonly message: Message; readonly updatedAt: string; readonly queuedAt: number }
-  >();
-  const superseded = new Set<Message>();
+  const slots: Array<{ message: Message; updatedAt: string; queuedAt: number }> = [];
+  const slotByKey = new Map<string, (typeof slots)[number]>();
   for (const message of messages) {
     const job = decodeJob(message.body);
-    if (Option.isNone(job)) continue;
+    if (Option.isNone(job)) {
+      slots.push({ message, updatedAt: "", queuedAt: 0 });
+      continue;
+    }
     const { userId, deviceId, token, state, replay, queuedAt } = job.value;
     const key = JSON.stringify([
       userId,
@@ -51,22 +52,21 @@ function newestPerDeviceThread(messages: ReadonlyArray<Message>) {
       state ? [state.environmentId, state.threadId] : replay === true,
     ]);
     const updatedAt = state?.updatedAt ?? "";
-    const previous = newest.get(key);
-    if (
-      previous &&
-      (previous.updatedAt > updatedAt ||
-        (previous.updatedAt === updatedAt && previous.queuedAt > queuedAt))
+    const slot = slotByKey.get(key);
+    if (!slot) {
+      const created = { message, updatedAt, queuedAt };
+      slots.push(created);
+      slotByKey.set(key, created);
+    } else if (
+      updatedAt > slot.updatedAt ||
+      (updatedAt === slot.updatedAt && queuedAt >= slot.queuedAt)
     ) {
-      superseded.add(message);
-      continue;
+      Object.assign(slot, { message, updatedAt, queuedAt });
     }
-    if (previous) superseded.add(previous.message);
-    newest.set(key, { message, updatedAt, queuedAt });
   }
-  return {
-    pending: messages.filter((message) => !superseded.has(message)),
-    superseded: [...superseded],
-  };
+  const pending = slots.map((slot) => slot.message);
+  const kept = new Set(pending);
+  return { pending, superseded: messages.filter((message) => !kept.has(message)) };
 }
 
 const deviceKey = (message: Message) =>
