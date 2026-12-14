@@ -4,7 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { lock } from "proper-lockfile";
+import { check, lock } from "proper-lockfile";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -71,6 +71,46 @@ const withMachineLock = <A, E, R>(
   );
   return Effect.scoped(acquire.pipe(Effect.andThen(run)));
 };
+
+const WORK_LEASE_PREFIX = "work-";
+const WORK_LEASE_STALE_MS = 60_000;
+
+/** Held while this server has active work, so other T3 servers on this machine can see it. */
+export const workLease = (directory = lockDirectory()) =>
+  Effect.acquireRelease(
+    Effect.tryPromise({
+      try: async () => {
+        await NodeFSP.mkdir(directory, { recursive: true });
+        return await lock(NodePath.join(directory, WORK_LEASE_PREFIX + NodeCrypto.randomUUID()), {
+          realpath: false,
+          stale: WORK_LEASE_STALE_MS,
+          update: 10_000,
+          onCompromised: () => {},
+        });
+      },
+      catch: (cause) => new MachineLockError({ held: false, cause }),
+    }),
+    (release) => Effect.promise(() => release().catch(() => undefined)),
+  );
+
+/** Whether any T3 server on this machine, this one included, holds a live work lease. */
+export const machineHasWork = (directory = lockDirectory()) =>
+  Effect.promise(() => NodeFSP.readdir(directory).catch((): Array<string> => [])).pipe(
+    Effect.flatMap((names) =>
+      Effect.forEach(
+        names.filter((name) => name.startsWith(WORK_LEASE_PREFIX)),
+        (name) =>
+          Effect.promise(() =>
+            check(NodePath.join(directory, name.replace(/\.lock$/, "")), {
+              realpath: false,
+              stale: WORK_LEASE_STALE_MS,
+            }).catch(() => false),
+          ),
+        { concurrency: 8 },
+      ),
+    ),
+    Effect.map((live) => live.includes(true)),
+  );
 
 export const makeProviderMaintenanceCommandCoordinator = Effect.fn(
   "makeProviderMaintenanceCommandCoordinator",

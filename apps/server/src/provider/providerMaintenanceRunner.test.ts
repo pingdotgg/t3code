@@ -33,6 +33,7 @@ import * as ProviderAutoUpdate from "./ProviderAutoUpdate.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as ModelManifest from "./ModelManifest.ts";
+import { machineHasWork, workLease } from "./providerMaintenanceCommandCoordinator.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import {
@@ -371,7 +372,8 @@ describe("providerMaintenanceRunner", () => {
         },
       ]);
       const runner = yield* makeTestRunner(registry);
-      const sweep = ProviderAutoUpdate.sweep().pipe(
+      const otherServerBusy = yield* Ref.make(false);
+      const sweep = ProviderAutoUpdate.sweep(Ref.get(otherServerBusy)).pipe(
         Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
         Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
       );
@@ -384,9 +386,12 @@ describe("providerMaintenanceRunner", () => {
       yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
       yield* settings.updateSettings({ enableProviderUpdateChecks: false });
       yield* sweep;
+      yield* settings.updateSettings({ enableProviderUpdateChecks: true });
+      yield* Ref.set(otherServerBusy, true);
+      yield* sweep;
       assert.deepStrictEqual(installed, []);
 
-      yield* settings.updateSettings({ enableProviderUpdateChecks: true });
+      yield* Ref.set(otherServerBusy, false);
       yield* sweep;
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent"]);
@@ -411,6 +416,21 @@ describe("providerMaintenanceRunner", () => {
       ),
     );
   });
+
+  it.effect("a work lease shows as machine work until it is released", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-work-lease-" });
+      assert.isFalse(yield* machineHasWork(directory));
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* workLease(directory);
+          assert.isTrue(yield* machineHasWork(directory));
+        }),
+      );
+      assert.isFalse(yield* machineHasWork(directory));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 
   it.live("runs the update command without the server's AppImage runtime", () =>
     Effect.gen(function* () {

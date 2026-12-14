@@ -5,17 +5,22 @@ import * as Layer from "effect/Layer";
 import * as KeepAwake from "../background/KeepAwake.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
+import { machineHasWork, workLease } from "./providerMaintenanceCommandCoordinator.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
-export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* () {
+export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
+  machineBusy: Effect.Effect<boolean>,
+) {
   const settings = yield* Settings.ServerSettingsService;
   const isEligible = Effect.gen(function* () {
     const current = yield* settings.getSettings;
     return (
       current.autoUpdateProviders &&
       current.enableProviderUpdateChecks &&
-      !(yield* KeepAwake.hasActiveWork)
+      !(yield* KeepAwake.hasActiveWork) &&
+      // Other T3 servers on this machine run the same CLIs and publish their work as a lease.
+      !(yield* machineBusy)
     );
   });
   if (!(yield* isEligible)) return;
@@ -44,10 +49,19 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* () {
 });
 
 export const layer = Layer.effectDiscard(
-  Effect.sleep("30 minutes").pipe(
-    Effect.andThen(sweep()),
-    Effect.catchCause((cause) => Effect.logWarning("Provider auto-update failed", { cause })),
-    Effect.forever,
-    forkParked,
-  ),
+  Effect.gen(function* () {
+    // Every server publishes its work, whether or not its own automatic updates are on.
+    yield* KeepAwake.holdWhileWanted(
+      yield* KeepAwake.activeWork,
+      Effect.scoped(Effect.andThen(workLease(), Effect.never)).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("Could not publish work lease", { cause })),
+      ),
+    ).pipe(forkParked);
+    yield* Effect.sleep("30 minutes").pipe(
+      Effect.andThen(sweep(machineHasWork())),
+      Effect.catchCause((cause) => Effect.logWarning("Provider auto-update failed", { cause })),
+      Effect.forever,
+      forkParked,
+    );
+  }),
 );
