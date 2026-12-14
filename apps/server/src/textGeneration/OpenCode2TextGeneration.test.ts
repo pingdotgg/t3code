@@ -202,18 +202,35 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
     }),
   );
 
-  it.effect.each(["discovered", "still missing", "already started"] as const)(
+  it.effect.each(["discovered", "still missing", "already started", "before prompt"] as const)(
     "retries a missing model once, before any step, after a catalog update (%s)",
     (scenario) =>
       Effect.gen(function* () {
+        const early = scenario === "before prompt";
+        const updated = {
+          type: "emit_inbound",
+          frame: {
+            type: "sdk.event",
+            event: {
+              id: "evt_0f137a9ce001qLIAQz6psEXDM5",
+              created: 1790753352143,
+              type: "model.updated",
+              location: { directory: process.cwd() },
+              data: {},
+            },
+          },
+        } as const;
         const failedAttempt = (afterStep: boolean) => {
           const label = afterStep ? "session.step.started" : "session.execution.started";
           const started = OPENCODE2_TITLE_GENERATION.findIndex(
             (entry) => "label" in entry && entry.label === label,
           );
           const sessionID = "ses_f0ec85cf6ffebfalpvV2E9nocu";
+          // Replay discovery while session.create is still in flight.
           return [
-            ...OPENCODE2_TITLE_GENERATION.slice(0, started + 1),
+            ...OPENCODE2_TITLE_GENERATION.slice(0, 3),
+            ...(early ? [updated] : []),
+            ...OPENCODE2_TITLE_GENERATION.slice(3, started + 1),
             {
               type: "emit_inbound",
               frame: {
@@ -233,19 +250,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
                 },
               },
             },
-            {
-              type: "emit_inbound",
-              frame: {
-                type: "sdk.event",
-                event: {
-                  id: "evt_0f137a9ce001qLIAQz6psEXDM5",
-                  created: 1790753352143,
-                  type: "model.updated",
-                  location: { directory: process.cwd() },
-                  data: {},
-                },
-              },
-            },
+            ...(early ? [] : [updated]),
             ...OPENCODE2_TITLE_GENERATION.slice(-2),
           ] as const;
         };
@@ -255,17 +260,25 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
             : scenario === "still missing"
               ? failedAttempt(false)
               : [];
-        const server = yield* OpenCode2AdapterV2Testkit.replayServer({
-          provider: "opencode",
-          protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
-          version: "2.0.18",
-          scenario: "opencode2_title_generation_model_unavailable",
-          entries: [
-            ...failedAttempt(scenario === "already started"),
-            ...retry,
-            { type: "runtime_exit", status: "success" },
-          ],
-        });
+        const prompted = yield* Deferred.make<void>();
+        const server = yield* OpenCode2AdapterV2Testkit.replayServer(
+          {
+            provider: "opencode",
+            protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
+            version: "2.0.18",
+            scenario: "opencode2_title_generation_model_unavailable",
+            entries: [
+              ...failedAttempt(scenario === "already started"),
+              ...retry,
+              { type: "runtime_exit", status: "success" },
+            ],
+          },
+          {
+            beforeResponse: (path) =>
+              early && path === "/api/session" ? TestClock.adjust("4 seconds") : Effect.void,
+            onPrompt: () => Deferred.doneUnsafe(prompted, Effect.void),
+          },
+        );
         const textGeneration = yield* OpenCode2TextGeneration.make().pipe(
           Effect.provideService(OpenCode2Server.OpenCode2Server, server),
         );
@@ -280,7 +293,12 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
         if (scenario === "discovered") {
           assert.equal((yield* generation).title, "Fix OAuth Login Redirect Loop");
         } else {
-          const failure = yield* Effect.flip(generation);
+          const failed = yield* generation.pipe(Effect.flip, Effect.forkScoped);
+          if (early) {
+            yield* Deferred.await(prompted);
+            yield* TestClock.adjust("3 seconds");
+          }
+          const failure = yield* Fiber.join(failed);
           assert.equal(
             failure.detail,
             "The selected model is not available in OpenCode yet. Try again or choose another model.",

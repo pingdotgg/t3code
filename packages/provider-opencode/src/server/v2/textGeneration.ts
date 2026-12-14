@@ -89,7 +89,7 @@ const attempt = Effect.fn("Opencode2TextGeneration.attempt")(function* (
   }
   const variant = OpenCodeRuntime.openCodeVariant(input.modelSelection);
   const outcome = yield* Deferred.make<Outcome>();
-  const catalogChanged = yield* Deferred.make<void>();
+  let catalogChanged: Deferred.Deferred<void> | undefined;
   let sessionId: string | undefined;
   let stepStarted = false;
   const texts = new Map<string, string>();
@@ -99,7 +99,9 @@ const attempt = Effect.fn("Opencode2TextGeneration.attempt")(function* (
     Stream.runForEach((event) => {
       // Any directory counts: paths need not match input.cwd verbatim (Windows), and a
       // needless retry only fails fast again.
-      if (event.type === "model.updated") return Deferred.succeed(catalogChanged, undefined);
+      if (event.type === "model.updated") {
+        return catalogChanged ? Deferred.succeed(catalogChanged, undefined) : Effect.void;
+      }
       // An execution end a newer server sent in a shape this build cannot
       // read still ends the generation, as it ends a turn in the adapter.
       if (event.type === "unreadable.execution.ended") {
@@ -210,7 +212,8 @@ const attempt = Effect.fn("Opencode2TextGeneration.attempt")(function* (
     }
     // Discovery may finish before the prompt is rejected. Bound the wait from the prompt,
     // not from a later failure, and never replay on a timer alone.
-    const discovery = waitForDiscovery
+    if (waitForDiscovery) catalogChanged = yield* Deferred.make<void>();
+    const discovery = catalogChanged
       ? yield* Deferred.await(catalogChanged).pipe(
           Effect.timeoutOption("3 seconds"),
           Effect.forkScoped,
