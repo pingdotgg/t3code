@@ -255,6 +255,7 @@ function sendPromptWhenIdle<A>(
  * This avoids quadratic output; scheduled flushes can run late under host load.
  */
 const ACP_TEXT_FLUSH_INTERVAL: Duration.Input = "50 millis";
+const ACP_TOOL_OUTPUT_QUIET_MS = 1_000;
 // Subagent messages are stored as finished, so they skip the server's paragraph
 // throttle and every snapshot is persisted. Match that throttle's 400 ms cadence.
 const ACP_SUBAGENT_TEXT_FLUSH_INTERVAL: Duration.Input = "400 millis";
@@ -3746,52 +3747,133 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           });
 
+        // Consecutive appends share one backing string. Each queued delta can recover its own
+        // range after eviction, without keeping a full snapshot per chunk. Rewrites start over.
+        type OutputWindow = { readonly start: number; text: string };
+        const recoverRange = (window: OutputWindow, start: number, end: number) => () =>
+          window.text.slice(start - window.start, end - window.start);
+        type ToolUpdate = Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { type: "turn_item.updated" }
+        >;
+        type ToolOutput = {
+          // A child item's providerTurnId is null. Its parent turn still owns the last flush.
+          readonly owner: ActiveAcpTurn["providerTurnId"];
+          storedSize: number;
+          pending?: { readonly event: ToolUpdate; readonly size: number };
+          command?: {
+            readonly output: string;
+            readonly start: number;
+            readonly window: OutputWindow;
+          };
+          timerArmed?: boolean;
+        };
+        const toolOutputs = new Map<OrchestrationV2TurnItem["id"], ToolOutput>();
+        const flushToolOutput = (state: ToolOutput) => {
+          if (!state.pending) return;
+          Queue.offerUnsafe(events, state.pending.event);
+          state.storedSize = state.pending.size;
+          delete state.pending;
+        };
         const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
-          Queue.offer(events, event).pipe(Effect.asVoid);
-        // Each running tool snapshot carries all output so far and is stored as its own row.
-        // Command appends stream to CommandOutputHub; other tools store one when output doubles.
-        const toolOutputStored = new Map<OrchestrationV2TurnItem["id"], number>();
-        const commandOutputStreamed = new Map<
-          OrchestrationV2TurnItem["id"],
-          { readonly output: string; readonly start: number }
-        >();
+          Effect.sync(() => {
+            if (event.type === "turn_item.updated") {
+              const item = event.turnItem;
+              const state = toolOutputs.get(item.id);
+              if (state) {
+                delete state.pending;
+                if (!isOrchestrationV2WorkActive(item.status)) toolOutputs.delete(item.id);
+              }
+            }
+            // A prompt failure can leave tools running. Their subscriber may stop at turn.terminal.
+            if (event.type === "turn.terminal") {
+              for (const [id, state] of toolOutputs) {
+                if (state.owner !== event.providerTurnId) continue;
+                flushToolOutput(state);
+                toolOutputs.delete(id);
+              }
+            }
+            Queue.offerUnsafe(events, event);
+          });
+        // One timer per tool. Measure inactivity from the latest update so a steady stream
+        // never writes full snapshots on a fixed interval.
+        const flushWhenQuiet = Effect.fnUntraced(function* (state: ToolOutput) {
+          let wait = ACP_TOOL_OUTPUT_QUIET_MS;
+          while (wait > 0) {
+            yield* Effect.sleep(wait);
+            const now = yield* Clock.currentTimeMillis;
+            const item = state.pending?.event.turnItem;
+            if (!item || item.type === "command_execution") break;
+            wait = ACP_TOOL_OUTPUT_QUIET_MS - (now - DateTime.toEpochMillis(item.updatedAt));
+            if (wait <= 0) flushToolOutput(state);
+          }
+          state.timerArmed = false;
+        });
+        // Each snapshot is stored as a separate row. Commands stream live through the hub.
+        // Other running tools store a snapshot when output doubles or goes quiet.
         const publishToolItem = Effect.fnUntraced(function* (
           delivery: "emit" | "append",
+          owner: ActiveAcpTurn["providerTurnId"],
           toolCall: AcpToolCallState,
-          event: Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }>,
+          event: ToolUpdate,
         ) {
           const item = event.turnItem;
+          if (!isOrchestrationV2WorkActive(item.status)) return yield* emitProviderEvent(event);
+          let state = toolOutputs.get(item.id);
+          if (state === undefined || state.owner !== owner) {
+            if (state) delete state.pending;
+            state = { owner, storedSize: 0 };
+            toolOutputs.set(item.id, state);
+          }
           const size = toolCallOutputSize(toolCall);
-          if (item.type === "command_execution" && isOrchestrationV2WorkActive(item.status)) {
+          if (item.type === "command_execution") {
+            if (delivery === "append") state.pending = { event, size };
             const output = item.output ?? "";
             const start = toolCall.outputStart ?? 0;
-            const streamed = commandOutputStreamed.get(item.id);
+            const streamed = state.command;
             // Once the hub holds a live tail it wins over the stored row, so every running
             // change must reach it too, rewrites and clears included.
             const changed =
               streamed === undefined || streamed.output !== output || streamed.start !== start;
             if (changed && (delivery === "append" || streamed !== undefined)) {
-              commandOutputStreamed.set(item.id, { output, start });
+              const append =
+                streamed !== undefined &&
+                extendsText(streamed.output, output, streamed.start, start);
+              const chunk = append
+                ? output.slice(streamed.start + streamed.output.length - start)
+                : output;
+              // Sliding terminal tails can discard a prefix. Rotate the recovery window once
+              // a full tail has slid out, so a long-running terminal never retains its history.
+              let window: OutputWindow;
+              if (append && start - streamed.window.start < MAX_AGENT_TERMINAL_OUTPUT_CHARS) {
+                window = streamed.window;
+                window.text = window.start === start ? output : window.text + chunk;
+              } else {
+                window = { start, text: output };
+              }
+              state.command = { output, start, window };
               yield* emitProviderEvent({
                 type: "command_output.delta",
                 driver,
                 threadId: item.threadId,
                 itemId: item.id,
-                ...(streamed !== undefined &&
-                extendsText(streamed.output, output, streamed.start, start)
-                  ? { chunk: output.slice(streamed.start + streamed.output.length - start) }
-                  : { chunk: output, replace: true }),
+                chunk,
+                ...(append
+                  ? { recoverOutput: recoverRange(window, start, start + output.length) }
+                  : { replace: true }),
               });
             }
             if (delivery === "append") return;
           }
-          if (delivery === "append" && size < 2 * (toolOutputStored.get(item.id) ?? 0)) return;
-          if (isOrchestrationV2WorkActive(item.status)) {
-            toolOutputStored.set(item.id, size);
-          } else {
-            toolOutputStored.delete(item.id);
-            commandOutputStreamed.delete(item.id);
+          if (delivery === "append" && size < 2 * state.storedSize) {
+            state.pending = { event, size };
+            if (!state.timerArmed) {
+              state.timerArmed = true;
+              yield* flushWhenQuiet(state).pipe(Effect.forkIn(sessionScope));
+            }
+            return;
           }
+          state.storedSize = size;
           yield* emitProviderEvent(event);
         });
         const withModelContextWindow = Effect.fnUntraced(function* (
@@ -5062,7 +5144,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const startedAt = context.toolStartedAt.get(key) ?? now;
           context.toolStartedAt.set(key, startedAt);
           const ordinal = resolveSubagentChildOrdinal(subagent, key);
-          yield* publishToolItem(delivery, merged, {
+          yield* publishToolItem(delivery, subagent.providerTurnId, merged, {
             type: "turn_item.updated",
             driver,
             turnItem: {
@@ -7378,7 +7460,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               input,
               ...(output === undefined ? {} : { output }),
             };
-            yield* publishToolItem(delivery, toolCall, {
+            yield* publishToolItem(delivery, context.providerTurnId, toolCall, {
               type: "turn_item.updated",
               driver,
               turnItem,
@@ -7407,7 +7489,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               inputVariant,
             });
           }
-          yield* publishToolItem(delivery, toolCall, {
+          yield* publishToolItem(delivery, context.providerTurnId, toolCall, {
             type: "turn_item.updated",
             driver,
             turnItem,

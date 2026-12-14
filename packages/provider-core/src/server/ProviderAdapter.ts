@@ -100,7 +100,7 @@ export const ProviderAdapterV2SessionStatus = Schema.Literals([
 ]);
 export type ProviderAdapterV2SessionStatus = typeof ProviderAdapterV2SessionStatus.Type;
 
-export const ProviderAdapterV2Event = Schema.Union([
+const NativeEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("app_thread.created"),
     driver: ProviderDriverKind,
@@ -257,7 +257,14 @@ export const ProviderAdapterV2Event = Schema.Union([
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   }),
 ]);
-export type ProviderAdapterV2Event = typeof ProviderAdapterV2Event.Type;
+type NativeEvent = typeof NativeEvent.Type;
+export const ProviderAdapterV2Event = NativeEvent;
+export type ProviderAdapterV2Event =
+  | Exclude<NativeEvent, { type: "command_output.delta" }>
+  | (Extract<NativeEvent, { type: "command_output.delta" }> & {
+      /** In-process only. Rebuild the output through this delta when the hub has evicted it. */
+      readonly recoverOutput?: () => string;
+    });
 
 export class ProviderAdapterCapabilitiesError extends Schema.TaggedError<ProviderAdapterCapabilitiesError>()(
   "ProviderAdapterCapabilitiesError",

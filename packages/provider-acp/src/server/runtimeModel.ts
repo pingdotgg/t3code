@@ -1,6 +1,7 @@
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -1111,6 +1112,26 @@ export function extendsText(
   );
 }
 
+// A progress message can grow in the same update that replaces a diff or terminal.
+function classifyToolCallAppend(
+  previous: AcpToolCallState,
+  next: AcpToolCallState,
+): "append" | "replace" {
+  const before = previous.data.content;
+  const after = next.data.content;
+  if (before === after) return "append";
+  if (!Array.isArray(before) || !Array.isArray(after) || before.length !== after.length) {
+    return "replace";
+  }
+  const isText = (entry: unknown) =>
+    isRecord(entry) && toolCallContentText(entry as EffectAcpSchema.ToolCallContent) !== undefined;
+  for (let i = 0; i < before.length; i++) {
+    if (before[i] === after[i] || (isText(before[i]) && isText(after[i]))) continue;
+    if (!Equal.equals(before[i], after[i])) return "replace";
+  }
+  return "append";
+}
+
 export function toolCallOutputChange(
   previous: AcpToolCallState,
   next: AcpToolCallState,
@@ -1127,12 +1148,12 @@ export function toolCallOutputChange(
     previous.data.content.length === next.data.content.length &&
     extendsText(before, after)
   )
-    return "append";
+    return classifyToolCallAppend(previous, next);
   if (before !== after || previous.detail !== next.detail) return "replace";
   if (from === to) return "unchanged";
   const fromStart = previous.outputStart ?? 0;
   const toStart = next.outputStart ?? 0;
-  if (extendsText(from, to, fromStart, toStart)) return "append";
+  if (extendsText(from, to, fromStart, toStart)) return classifyToolCallAppend(previous, next);
   if (isRecord(from) && isRecord(to)) {
     const fields = Object.keys(from);
     const changed = fields.filter((field) => from[field] !== to[field]);
@@ -1145,7 +1166,7 @@ export function toolCallOutputChange(
           extendsText(from[field], to[field], fromStart, toStart),
       )
     )
-      return "append";
+      return classifyToolCallAppend(previous, next);
   }
   return JSON.stringify(from) === JSON.stringify(to) ? "unchanged" : "replace";
 }

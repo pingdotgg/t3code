@@ -13,6 +13,7 @@ import {
   parseSessionUpdateEvent,
   sessionUpdateCountsAsLoadReplayActivity,
   syntheticLoadSessionResponseFromInitialize,
+  toolCallOutputChange,
   toolCallProgressLength,
   withTrackedChangedPaths,
   withTrackedPermissionToolCall,
@@ -887,6 +888,23 @@ describe("AcpRuntimeModel", () => {
     expect(emittedBytes).toBeLessThan(2_600_000);
     expect(finalDetail).toBeDefined();
     expect(finalDetail?.endsWith(`frame 999: ${"#".repeat(50)}`)).toBe(true);
+  });
+
+  it("only batches growing text when the accompanying edit stays the same", () => {
+    const edit = (newText: string, progress: string, source: string): AcpToolCallState => {
+      const diff = { type: "diff", path: "/repo/a.txt", oldText: "base", newText };
+      const text = { type: "content", content: { type: "text", text: progress } };
+      const rawOutput = source === "string" ? progress : { type: "Text", text: progress };
+      return {
+        toolCallId: "edit",
+        data: source === "content" ? { content: [diff, text] } : { content: [diff], rawOutput },
+      };
+    };
+    for (const source of ["content", "string", "object"]) {
+      const before = edit("one", "abcd", source);
+      expect(toolCallOutputChange(before, edit("two", "abcde", source))).toBe("replace");
+      expect(toolCallOutputChange(before, edit("one", "abcde", source))).toBe("append");
+    }
   });
 
   describe("decideToolCallUpdateEmission", () => {

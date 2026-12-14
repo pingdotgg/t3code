@@ -1804,6 +1804,8 @@ describe("AcpAdapterV2", () => {
               );
               yield* TestClock.adjust("100 millis");
             }
+            // A quiet tool must show its latest output before it finishes.
+            yield* TestClock.adjust("1 second");
             yield* emit(
               ctrl,
               u.tcu("shell", {
@@ -1848,12 +1850,14 @@ describe("AcpAdapterV2", () => {
       const items = acp.items();
       const full = "abcd".repeat(chunks);
       const output = items.filter((i) => i.nativeItemRef?.nativeId === "stdout");
-      // Running snapshots are stored only when output doubles, so bytes stay near the final size.
+      // Output doubles between snapshots during the stream, with one more when it goes quiet.
       assert.isAtMost(output.length, Math.log2(full.length) + 3);
       assert.isAtMost(
         output.reduce((sum, i) => sum + encodeJson(i).length, 0),
         40 * full.length,
       );
+      assert.equal(output.at(-2)?.status, "running");
+      assert.include(encodeJson(output.at(-2)), full);
       assert.equal(output.at(-1)?.status, "completed");
       assert.include(encodeJson(output.at(-1)), full + "tail");
       const shell = items.filter((i) => i.nativeItemRef?.nativeId === "shell");
@@ -1872,6 +1876,9 @@ describe("AcpAdapterV2", () => {
           .join(""),
         full,
       );
+      // Delayed appends can still recover their exact prefixes after a rewrite.
+      assert.equal(deltas[1]?.recoverOutput?.(), "abcd".repeat(3));
+      assert.equal(deltas.at(-2)?.recoverOutput?.(), full);
       // The live tail wins over stored rows, so a running rewrite must reach it.
       assert.deepInclude(deltas.at(-1), { chunk: "ready", replace: true });
       const terminal = items.filter((i) => i.nativeItemRef?.nativeId?.endsWith("big-term"));
@@ -3423,6 +3430,78 @@ describe("AcpAdapterV2", () => {
       yield* t1.respond({ requestId: req.id, decision: "accept" });
       assert.equal((yield* t1.awaitTerminal()).status, "completed");
       assert.equal(acp.spawnCount(), 1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("publishes root and child output before an RPC error closes the turn", () =>
+    Effect.gen(function* () {
+      const child = { "cognition.ai/subagent_context": { parentAgentId: "worker" } };
+      const acp = yield* openAcpHarness({
+        flavor: devinFlavor,
+        runtime: {
+          onPrompt: Effect.fn("outputBeforeFailure.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.tcu("worker", {
+                status: "in_progress",
+                _meta: {
+                  "cognition.ai/subagent_started": {
+                    agentId: "worker",
+                    title: "Read",
+                    task: "Read.",
+                  },
+                },
+              }),
+              u.tc("child", "Read", "other", "in_progress", { _meta: child }),
+              u.tc("root", "Read", "other", "in_progress"),
+              u.tc("shell", "Print", "execute", "in_progress"),
+            );
+            // The last chunk is below the next growth threshold. No tool sends completion.
+            for (const text of ["a", "ab", "abc"]) {
+              yield* emit(
+                ctrl,
+                u.tcc("root", text.slice(-1)),
+                u.tcc("shell", text.slice(-1)),
+                u.tcu("child", { rawOutput: { type: "Text", text }, _meta: child }),
+              );
+            }
+            return yield* acpRequestError({ code: -32603, message: "RPC failure" });
+          }),
+        },
+      });
+      const { terminal } = yield* acp.thread.turn("read");
+      assert.equal(terminal.status, "failed");
+      const events = acp.harness.events();
+      const end = events.findIndex(
+        (e) => e.type === "turn.terminal" && e.providerTurnId === terminal.providerTurnId,
+      );
+      assert.isAtLeast(end, 0);
+      // Ingestion may stop at turn.terminal. A later snapshot or a live delta cannot count.
+      const last = (id: string) =>
+        events
+          .slice(0, end)
+          .flatMap((e) =>
+            e.type === "turn_item.updated" && e.turnItem.nativeItemRef?.nativeId === id
+              ? [e.turnItem]
+              : [],
+          )
+          .at(-1);
+      assert.deepInclude(last("root"), {
+        type: "dynamic_tool",
+        status: "running",
+        output: [{ type: "content", content: { type: "text", text: "abc" } }],
+      });
+      assert.deepInclude(last("worker:tool:child"), {
+        type: "dynamic_tool",
+        providerTurnId: null,
+        status: "running",
+        output: { type: "Text", text: "abc" },
+      });
+      assert.deepInclude(last("shell"), {
+        type: "command_execution",
+        status: "running",
+        output: "abc",
+      });
     }).pipe(Effect.provide(layerTest)),
   );
 

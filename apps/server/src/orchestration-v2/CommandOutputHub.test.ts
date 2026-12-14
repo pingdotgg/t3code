@@ -309,6 +309,72 @@ layer("CommandOutputHub", (it) => {
     }),
   );
 
+  it.effect("uses an ACP recovery snapshot only after eviction", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      const target = { threadId, itemId: ITEM_ID };
+      const running = yield* writeCommandItem(threadId, { status: "running", output: "a" });
+      yield* hub.append({ ...target, chunk: "ab", replace: true });
+      const existing = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(existing)).text, "ab");
+      for (let i = 0; i < 64; i++) {
+        yield* hub.append({ threadId, itemId: TurnItemId.make(`other:${i}`), chunk: "x" });
+      }
+      yield* hub.append({ ...target, chunk: "c", recoverOutput: () => "abc" });
+      assert.deepInclude(yield* hub.withLiveOutput(running), { output: "abc" });
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* takeFrame(existing), {
+        kind: "replace",
+        text: "abc",
+        running: true,
+        truncated: false,
+      });
+      const late = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(late)).text, "abc");
+      yield* hub.append({
+        ...target,
+        chunk: "d",
+        recoverOutput: () => assert.fail("a retained tail needs no recovery"),
+      });
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* takeFrame(existing), {
+        kind: "append",
+        text: "d",
+        running: true,
+        truncated: false,
+      });
+      assert.equal((yield* takeFrame(late)).text, "d");
+      assert.deepInclude(yield* hub.withLiveOutput(running), { output: "abcd" });
+    }),
+  );
+
+  it.effect("an empty replacement clears the live tail for existing and late subscribers", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      const target = { threadId, itemId: ITEM_ID };
+      const item = yield* writeCommandItem(threadId, { status: "running", output: "a" });
+      yield* hub.append({ ...target, chunk: "ab", replace: true });
+      const existing = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(existing)).text, "ab");
+      yield* hub.append({ ...target, chunk: "" });
+      assert.deepInclude(yield* hub.withLiveOutput(item), { output: "ab" });
+      yield* hub.append({ ...target, chunk: "stale" });
+      yield* hub.append({ ...target, chunk: "", replace: true });
+      assert.deepInclude(yield* hub.withLiveOutput(item), { output: "" });
+      yield* TestClock.adjust("1 second");
+      const cleared = { kind: "replace", text: "", truncated: false, running: true };
+      assert.deepEqual(yield* takeFrame(existing), cleared);
+      const late = yield* subscribeFrames(threadId);
+      assert.deepEqual(yield* takeFrame(late), cleared);
+      yield* hub.append({ ...target, chunk: "Y" });
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* takeFrame(existing)).text, "Y");
+      assert.equal((yield* takeFrame(late)).text, "Y");
+    }),
+  );
+
   it.effect("an item read gets a running command's live tail, not a settled one's", () =>
     Effect.gen(function* () {
       const hub = yield* CommandOutputHub.CommandOutputHub;
