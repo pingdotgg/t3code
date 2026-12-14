@@ -1497,6 +1497,37 @@ function alignListItemWithSiblings(tr: Transaction, itemType: string): void {
   }
 }
 
+function itemContentColumn(
+  item: ProseMirrorNode,
+  indent: string,
+  marker = String(item.attrs.marker),
+): number {
+  return item.type.name === "taskItem"
+    ? contentColumn(indent, 1, String(item.attrs.markerSpace))
+    : contentColumn(indent, marker.length, String(item.attrs.space));
+}
+
+// Shift by columns, not characters, and give each level its own item's content-column change:
+// a tab after a moved marker can absorb or widen the shift its children need.
+function shiftNestedItems(
+  tr: Transaction,
+  item: ProseMirrorNode,
+  itemPos: number,
+  shift: number,
+): void {
+  item.forEach((list, listOffset) => {
+    list.forEach((child, childOffset) => {
+      if (!LIST_ITEM_NODE_NAMES.has(child.type.name)) return;
+      const pos = itemPos + 1 + listOffset + 1 + childOffset;
+      const before = String(child.attrs.indent);
+      const indent = " ".repeat(indentWidth(before) + shift);
+      tr.setNodeMarkup(pos, undefined, { ...child.attrs, indent });
+      const next = itemContentColumn(child, indent) - itemContentColumn(child, before);
+      if (next > 0) shiftNestedItems(tr, child, pos, next);
+    });
+  });
+}
+
 export function renumberFollowingItems(
   tr: Transaction,
   listPos: number,
@@ -1512,19 +1543,9 @@ export function renumberFollowingItems(
       previous = nextOrderedMarkerText(previous);
       if (child.attrs.marker !== previous) {
         tr.setNodeMarkup(pos, undefined, { ...child.attrs, marker: previous });
-        // Shift by columns, not characters: a space spliced before a tab can jump a tab stop.
         const own = String(child.attrs.indent);
-        const space = String(child.attrs.space);
-        const shift =
-          contentColumn(own, previous.length, space) -
-          contentColumn(own, String(child.attrs.marker).length, space);
-        if (shift > 0) {
-          child.descendants((node, offset) => {
-            if (!LIST_ITEM_NODE_NAMES.has(node.type.name)) return;
-            const indent = " ".repeat(indentWidth(String(node.attrs.indent)) + shift);
-            tr.setNodeMarkup(pos + 1 + offset, undefined, { ...node.attrs, indent });
-          });
-        }
+        const shift = itemContentColumn(child, own, previous) - itemContentColumn(child, own);
+        if (shift > 0) shiftNestedItems(tr, child, pos, shift);
       }
     }
     pos += child.nodeSize;
