@@ -1773,7 +1773,13 @@ describe("TeamRelayBots", () => {
           botId: "bot:pal",
           channel: "team-relay",
           conversationKey: groupId,
-          asker: { channel: "team-relay", id: "p-alice", displayName: "Alice", email: "x@x.test" },
+          asker: {
+            channel: "team-relay",
+            id: "p-alice",
+            displayName: "Alice",
+            email: "x@x.test",
+            verifiedOwnerDm: true,
+          },
           text: "what's on today?",
         });
         expect(yield* Queue.size(waker.wakes)).toBe(0);

@@ -9982,6 +9982,7 @@
   "c18513db2af4f78e": "Permitir rutinas programadas y activadas por eventos",
   "8257030da7a4ad4e": "Modelo",
   "e75c2acd016e4987": "Solo los proveedores que aplican los permisos de herramientas del bot pueden ejecutar bots.",
+  "eb0d4fe1a5287d9b": "Este proveedor no puede limitar las herramientas del bot, así que solo tú puedes usarlo.",
   "b6c45742331e7b10": "Carpeta de trabajo",
   "862b3f06510db9b4": [
     "Cada bot tiene su propia carpeta con ",
@@ -10374,7 +10375,7 @@
   "15803be23a4fc975": "Nuevo bot",
   "7aee4945dfaa036d": "Activa Bots en Ajustes para crear un bot en este servidor.",
   "fe135c9c4a70a2bd": "Crear un bot",
-  "ddb92b33ecb3792d": "Un bot es un agente de Claude con nombre, hilo propio, límites de herramientas, rutinas y habilidades.",
+  "62641a752169acbd": "Un bot es un agente con nombre que tiene su propio hilo, rutinas y habilidades.",
   "e91952ce5869d80c": "ahora",
   "bba722410ed8cef3": "Buscar bots",
   "698df94cfb830a1c": "Buscar bots",
@@ -17328,7 +17329,7 @@
     ". Si lo dejas vacío, los bots usan Kev a través de TruSphere en cuanto vuelvas a iniciar sesión en Mensajería."
   ],
   "f4a33626172feb09": "Cómo funcionan los bots",
-  "82180bba3b72d7f0": "Un bot es un agente con nombre que responde mensajes en su propio hilo. De forma predeterminada usa sus herramientas permitidas sin preguntar; cada bot muestra lo que puede hacer. Los bots solo funcionan con modelos Claude.",
+  "d305272a7c33b994": "Los bots personales pueden usar cualquier proveedor. Los bots de equipo necesitan uno que pueda limitar sus herramientas.",
   "5e3d7b7f445500c2": ["Habilidades y comportamientos de ", ["name"]],
   "9ca7bbf581992aac": ["Mensaje para ", ["name"]],
   "115c69de3202f664": "Abrir",
@@ -18872,7 +18873,7 @@
   "8d64869059ad6f90": "Enlaces de invitado",
   "612cd1682e2c6ea7": "Ejecuta flujos de trabajo de varios pasos a partir de archivos en la carpeta workflows del directorio T3 de este servidor. Ábrelos desde la paleta de comandos. Mientras está desactivado, no se ejecuta nada de esa carpeta; las ejecuciones esperan hasta que se vuelva a activar.",
   "b43641ed4dc3539a": "Flujos de trabajo",
-  "a4a94c655d03849f": "Bots con nombre que responden mensajes como hilos en este servidor. De forma predeterminada usan sus herramientas permitidas sin preguntar. Solo funcionan con modelos Claude. Mientras está desactivado, se rechaza cada llamada y activación de bots; los bots se conservan.",
+  "e40ce6d4373fbfc9": "Bots con nombre que responden mensajes como hilos en este servidor. Al desactivar los bots, se detienen todas las llamadas y activaciones, pero se conservan tus bots.",
   "1740c3938dd7faa9": "Cuántas ejecuciones omitidas conserva cada flujo de trabajo en su historial. Las ejecuciones omitidas más antiguas se eliminan; las que hicieron algo se conservan siempre.",
   "a8db80235fa5f820": "Restablecer las ejecuciones omitidas conservadas al valor predeterminado",
   "b02798098387a77e": "Ejecuciones omitidas conservadas",
@@ -18893,8 +18894,8 @@
     },
     ". Al desactivarlo se detienen todos los enlaces de invitado."
   ],
-  "3224a215ed1e98b2": [
-    "Bots con nombre que responden mensajes como hilos en este servidor. Usan sus herramientas permitidas sin preguntar. Solo funcionan con modelos Claude. Abre",
+  "b099023719ee3480": [
+    "Bots con nombre que responden mensajes como hilos en este servidor. Abre",
     " ",
     {
       "t": "Link",
@@ -18910,8 +18911,8 @@
     },
     "."
   ],
-  "6b4312173402edfc": [
-    "Bots con nombre que responden mensajes como hilos en este servidor. De forma predeterminada usan sus herramientas permitidas sin preguntar. Solo funcionan con modelos Claude. Abre el espacio de trabajo",
+  "462ff4ba5d477207": [
+    "Bots con nombre que responden mensajes como hilos en este servidor. Abre el espacio de trabajo",
     " ",
     {
       "t": "Link",

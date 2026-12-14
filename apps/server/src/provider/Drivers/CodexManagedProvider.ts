@@ -16,7 +16,11 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { ProviderDriverError } from "../Errors.ts";
-import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { supportsBotToolPolicy } from "../../bots/toolPolicy.ts";
+import {
+  CodexProviderCapabilitiesV2,
+  createCodexAdapterV2,
+} from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import {
   checkCodexProviderStatus,
   makePendingCodexProvider,
@@ -50,12 +54,16 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     environment: yield* mergeProviderInstanceEnvironment(input.environment),
   });
   const continuationIdentity = codexContinuationIdentity(runtime.homeLayout);
-  const stamp = withInstanceIdentity({
+  const stampInstance = withInstanceIdentity({
     instanceId,
     driverKind: DRIVER,
     displayName,
     accentColor,
     continuationGroupKey: continuationIdentity.continuationKey,
+  });
+  const stamp: typeof stampInstance = (draft) => ({
+    ...stampInstance(draft),
+    supportsBotToolPolicy: supportsBotToolPolicy(CodexProviderCapabilitiesV2),
   });
   const setup = { canAuthenticate: true, canInstall: true };
   const runtimePaths = {

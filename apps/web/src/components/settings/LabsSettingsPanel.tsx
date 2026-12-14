@@ -269,18 +269,17 @@ function BotsRow() {
       description={
         settings.botsEnabled && commsManagesBots ? (
           <T>
-            Named bots that answer messages as threads on this server. They use their allowed tools
-            without asking and run only on Claude models. Open <Link to="/bots">Bots</Link> or
-            manage team approvals in <Link to="/bots/org">Bots → Org team bots</Link>.
+            Named bots that answer messages as threads on this server. Open{" "}
+            <Link to="/bots">Bots</Link> or manage team approvals in{" "}
+            <Link to="/bots/org">Bots → Org team bots</Link>.
           </T>
         ) : settings.botsEnabled ? (
           <T>
-            Named bots that answer messages as threads on this server. By default they use their
-            allowed tools without asking. They run only on Claude models. Open the{" "}
+            Named bots that answer messages as threads on this server. Open the{" "}
             <Link to="/bots">Bots</Link> workspace from the sidebar switcher.
           </T>
         ) : (
-          gt`Named bots that answer messages as threads on this server. By default they use their allowed tools without asking. They run only on Claude models. While off, every bot call and wake is refused; bots are kept.`
+          gt`Named bots that answer messages as threads on this server. Turning bots off stops all calls and wakes but keeps your bots.`
         )
       }
       control={

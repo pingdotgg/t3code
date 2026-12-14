@@ -344,28 +344,25 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
       }
 
       const turn = yield* currentTurn(threadId, callerShell);
-      if (
-        turn !== undefined &&
-        BotThreads.parseBotAskerRoute(turn.asker).hop >= BotThreads.MAX_BOT_HOPS
-      ) {
+      if (turn === undefined) return yield* denied("Could not identify who asked for this turn.");
+      if (BotThreads.parseBotAskerRoute(turn.asker).hop >= BotThreads.MAX_BOT_HOPS) {
         return yield* denied(
           `Bot-to-bot message hop limit (${BotThreads.MAX_BOT_HOPS}) reached. Answer in your own reply instead.`,
         );
       }
 
       const sourceLabel =
-        turn === undefined
-          ? "from background thread"
-          : turn.asker.channel === BotThreads.BOT_CHANNEL
-            ? `from ${turn.asker.displayName}`
-            : turn.messageId.startsWith(`bot-wake:${bot.id}:behaviour:proactive`)
-              ? "from proactive check"
-              : turn.asker.channel === BOT_T3_CHANNEL
-                ? "from background thread"
-                : `from ${turn.asker.displayName} on ${turn.asker.channel}`;
+        turn.asker.channel === BotThreads.BOT_CHANNEL
+          ? `from ${turn.asker.displayName}`
+          : turn.messageId.startsWith(`bot-wake:${bot.id}:behaviour:proactive`)
+            ? "from proactive check"
+            : turn.asker.channel === BOT_T3_CHANNEL
+              ? "from background thread"
+              : `from ${turn.asker.displayName} on ${turn.asker.channel}`;
 
       const woke = yield* bots
         .wakeOwnerThread({
+          asker: turn.asker,
           botId: bot.id,
           text: `[Action requested ${sourceLabel}]:\n\n${params.text}\n\nRespond or take action directly for your owner here.`,
           wakeId: `owner-msg:${yield* random.uuidV4()}`,

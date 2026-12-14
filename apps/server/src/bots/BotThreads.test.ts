@@ -65,6 +65,17 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect("a message from another agent cannot inherit the owner's permission", () =>
+  Effect.gen(function* () {
+    const threads = yield* BotThreads.BotThreads;
+    const threadId = yield* seedBot("bot:external");
+    const messageId = MessageId.make("from-agent");
+    yield* threads.recordContinuation({ threadId, messageId, source: { creationSource: "mcp" } });
+    const asker = yield* threads.askerForMessage(threadId, messageId);
+    assert.isFalse(BotThreads.canRunUnfenced("personal", asker));
+  }).pipe(Effect.provide(layer)),
+);
+
 const startTurn = Effect.fn("startTurn")(function* (threadId: ThreadId) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const { thread } = idleThreadProjection(liveThreadShell(threadId));

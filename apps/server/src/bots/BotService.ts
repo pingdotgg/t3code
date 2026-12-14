@@ -67,7 +67,7 @@ import { recordBotSwitch } from "./BotRoutines.ts";
 import * as BotThreads from "./BotThreads.ts";
 import { pastedSecretNotice, removePastedSecrets } from "./pastedSecrets.ts";
 import * as BotWorkspace from "./BotWorkspace.ts";
-import { BOT_HARD_NO_CODE } from "./toolPolicy.ts";
+import { BOT_HARD_NO_CODE, supportsBotToolPolicy } from "./toolPolicy.ts";
 
 /** No answer from the asker in this long is No. */
 const BOT_APPROVAL_TIMEOUT = Duration.minutes(10);
@@ -152,10 +152,10 @@ export class BotService extends Context.Service<
     /** A wake from T3 Code's own UI, asked by the environment's owner. */
     readonly message: (input: BotMessageInput) => Effect.Effect<BotWakeResult, BotError>;
     /**
-     * Wakes the bot in its main chat with its owner (its newest `t3` conversation), as the owner,
-     * so work done elsewhere can reach them there.
+     * Wakes the main chat for the person who asked for the work in the other thread.
      */
     readonly wakeOwnerThread: (input: {
+      readonly asker: BotAsker;
       readonly botId: BotId;
       readonly text: string;
       readonly wakeId: string;
@@ -471,6 +471,23 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const requireBotProvider = Effect.fnUntraced(function* (
+    bot: Pick<Bot, "id" | "kind" | "modelSelection">,
+    asker?: BotAsker,
+  ) {
+    const capabilities = yield* adapters.get(bot.modelSelection.instanceId).pipe(
+      Effect.flatMap((adapter) => adapter.getCapabilities()),
+      Effect.mapError(failed("Could not read the bot's provider.", bot.id)),
+    );
+    if (!supportsBotToolPolicy(capabilities) && !BotThreads.canRunUnfenced(bot.kind, asker)) {
+      return yield* fail(
+        "provider-cannot-enforce-tool-policy",
+        BotThreads.UNFENCED_BOT_REFUSAL,
+        bot.id,
+      );
+    }
+  });
+
   const upsert: BotService["Service"]["upsert"] = Effect.fn("BotService.upsert")(function* (input) {
     yield* requireEnabledInSettings;
     const now = yield* nowIso;
@@ -482,6 +499,9 @@ const make = Effect.gen(function* () {
       return yield* fail("not-found", "Bot not found.", input.id);
     }
     const id = existing?.id ?? BotId.make(`bot:${yield* uuid}`);
+    if (input.kind === "team") {
+      yield* requireBotProvider({ id, kind: input.kind, modelSelection: input.modelSelection });
+    }
     const { projectId, workspaceStrategy } =
       input.projectId === undefined
         ? yield* provisionBrain(
@@ -684,20 +704,6 @@ const make = Effect.gen(function* () {
     return { id: input.id };
   });
 
-  const requireEnforcingProvider = Effect.fnUntraced(function* (bot: Bot) {
-    const capabilities = yield* adapters.get(bot.modelSelection.instanceId).pipe(
-      Effect.flatMap((adapter) => adapter.getCapabilities()),
-      Effect.mapError(failed("Could not read the bot's provider.", bot.id)),
-    );
-    if (capabilities.toolPolicy.enforcement !== "native") {
-      return yield* fail(
-        "provider-cannot-enforce-tool-policy",
-        "This bot's provider cannot keep tools outside the bot's policy from the model, so the bot does not run on it. Choose a Claude model.",
-        bot.id,
-      );
-    }
-  });
-
   /** The bot's brain folder, with any removed folder or seed file put back. */
   const ensureBrain = Effect.fnUntraced(function* (bot: Bot) {
     if (bot.brainPath === undefined || Option.isNone(workspace)) return undefined;
@@ -782,7 +788,7 @@ const make = Effect.gen(function* () {
     yield* requireEnabledInSettings;
     const bot = yield* getBot(input.botId);
     if (!bot.enabled) return yield* fail("bot-disabled", "This bot is turned off.", bot.id);
-    yield* requireEnforcingProvider(bot);
+    yield* requireBotProvider(bot, input.asker);
     // Puts back a brain folder or seed file someone removed, before the bot runs in it.
     const brain = yield* ensureBrain(bot);
     const projectId = brain?.projectId ?? bot.projectId;
@@ -819,7 +825,7 @@ const make = Effect.gen(function* () {
       : wakeInput.text;
     const now = yield* nowIso;
     const proposedThreadId = ThreadId.make(`thread:bot:${yield* uuid}`);
-    // The conversation is recorded before its thread exists, so the first turn already runs fenced.
+    // Record the bot and asker before the thread exists so policy applies from its first turn.
     const threadId = yield* sql
       .withTransaction(
         Effect.gen(function* () {
@@ -926,7 +932,7 @@ const make = Effect.gen(function* () {
       botId: input.botId,
       channel: BOT_T3_CHANNEL,
       conversationKey: rows[0]?.conversation_key ?? "main",
-      asker: BotThreads.T3_OWNER_ASKER,
+      asker: input.asker,
       text: input.text,
       wakeId: input.wakeId,
     });

@@ -232,9 +232,7 @@ export function BotCreatePage({
               <T>Create a bot</T>
             </h2>
             <p className="text-sm text-muted-foreground">
-              <T>
-                A bot is a named Claude agent with its own thread, tool fence, routines and skills.
-              </T>
+              <T>A bot is a named agent with its own thread, routines and skills.</T>
             </p>
           </div>
           <BotEditorForm

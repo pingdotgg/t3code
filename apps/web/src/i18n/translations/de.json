@@ -10068,6 +10068,7 @@
   "c18513db2af4f78e": "Geplante und ereignisgesteuerte Routinen zulassen",
   "8257030da7a4ad4e": "Modell",
   "e75c2acd016e4987": "Nur Anbieter, die die Werkzeugberechtigungen von Bots durchsetzen, können Bots ausführen.",
+  "eb0d4fe1a5287d9b": "Dieser Anbieter kann die Tools des Bots nicht einschränken. Deshalb kannst nur du diesen Bot verwenden.",
   "b6c45742331e7b10": "Arbeitsordner",
   "862b3f06510db9b4": [
     "Jeder Bot erhält im Bots-Verzeichnis von T3 einen eigenen Ordner mit ",
@@ -10460,7 +10461,7 @@
   "15803be23a4fc975": "Neuer Bot",
   "7aee4945dfaa036d": "Aktiviere Bots in den Einstellungen, um auf diesem Server einen Bot zu erstellen.",
   "fe135c9c4a70a2bd": "Einen Bot erstellen",
-  "ddb92b33ecb3792d": "Ein Bot ist ein benannter Claude-Agent mit eigenem Thread, Tool-Beschränkungen, Routinen und Skills.",
+  "62641a752169acbd": "Ein Bot ist ein benannter Agent mit eigenem Thread, eigenen Routinen und Skills.",
   "e91952ce5869d80c": "jetzt",
   "bba722410ed8cef3": "Bots suchen",
   "698df94cfb830a1c": "Bots suchen",
@@ -17399,7 +17400,7 @@
     ". Bleibt sie leer, nutzen Bots Kev über TruSphere, sobald du dich das nächste Mal bei Nachrichten anmeldest."
   ],
   "f4a33626172feb09": "So funktionieren Bots",
-  "82180bba3b72d7f0": "Ein Bot ist ein benannter Agent, der Nachrichten in seinem eigenen Thread beantwortet. Standardmäßig nutzt er seine erlaubten Tools ohne Nachfrage; jeder Bot zeigt, was er kann. Bots laufen nur mit Claude-Modellen.",
+  "d305272a7c33b994": "Persönliche Bots können jeden Anbieter verwenden. Team-Bots brauchen einen Anbieter, der ihre Tools einschränken kann.",
   "5e3d7b7f445500c2": ["Skills und Verhaltensweisen für ", ["name"]],
   "9ca7bbf581992aac": ["Nachricht an ", ["name"]],
   "115c69de3202f664": "Öffnen",
@@ -18965,7 +18966,7 @@
   "8d64869059ad6f90": "Gastlinks",
   "612cd1682e2c6ea7": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des T3-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
   "b43641ed4dc3539a": "Workflows",
-  "a4a94c655d03849f": "Benannte Bots, die Nachrichten als Threads auf diesem Server beantworten. Standardmäßig nutzen sie ihre erlaubten Tools ohne Nachfrage. Sie laufen nur mit Claude-Modellen. Solange es aus ist, wird jeder Bot-Aufruf und jedes Wecken abgelehnt; die Bots bleiben erhalten.",
+  "e40ce6d4373fbfc9": "Benannte Bots, die Nachrichten als Threads auf diesem Server beantworten. Wenn du Bots deaktivierst, werden alle Aufrufe und Aktivierungen gestoppt. Deine Bots bleiben erhalten.",
   "1740c3938dd7faa9": "Wie viele übersprungene Läufe jeder Workflow in seinem Verlauf behält. Ältere übersprungene Läufe werden gelöscht; Läufe, die etwas getan haben, bleiben immer erhalten.",
   "a8db80235fa5f820": "Behaltene übersprungene Läufe auf Standard zurücksetzen",
   "b02798098387a77e": "Behaltene übersprungene Läufe",
@@ -18986,8 +18987,8 @@
     },
     ". Beim Ausschalten werden alle Gastlinks beendet."
   ],
-  "3224a215ed1e98b2": [
-    "Benannte Bots, die Nachrichten als Threads auf diesem Server beantworten. Sie nutzen ihre erlaubten Tools ohne Nachfrage. Sie laufen nur mit Claude-Modellen. Öffne",
+  "b099023719ee3480": [
+    "Benannte Bots, die Nachrichten als Threads auf diesem Server beantworten. Öffne",
     " ",
     {
       "t": "Link",
@@ -19003,8 +19004,8 @@
     },
     "."
   ],
-  "6b4312173402edfc": [
-    "Benannte Bots, die Nachrichten als Threads auf diesem Server beantworten. Standardmäßig nutzen sie ihre erlaubten Tools ohne Nachfrage. Sie laufen nur mit Claude-Modellen. Öffne den",
+  "462ff4ba5d477207": [
+    "Benannte Bots, die Nachrichten als Threads auf diesem Server beantworten. Öffne den",
     " ",
     {
       "t": "Link",

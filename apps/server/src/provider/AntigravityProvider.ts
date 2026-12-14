@@ -49,6 +49,8 @@ import {
   withUsageAccess,
 } from "@t3tools/provider-core/server/usageLimits";
 
+import { supportsBotToolPolicy } from "../bots/toolPolicy.ts";
+import { AntigravityProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
@@ -310,6 +312,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }),
     setup: { canAuthenticate: true, canInstall: options.canInstall ?? true },
     supportsConversationRollback: true,
+    supportsBotToolPolicy: supportsBotToolPolicy(AntigravityProviderCapabilitiesV2),
     supportsTextGeneration: false,
     workspaceSnapshots: [],
   } satisfies ServerProviderDraft;

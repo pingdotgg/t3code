@@ -71,7 +71,6 @@ import {
   resolveProjectProviderInstanceEnabled,
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
-  BOT_T3_CHANNEL,
   BotAsker,
   type OrchestrationV2AppThread,
   type ProviderInstanceId,
@@ -102,6 +101,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as BotThreads from "../bots/BotThreads.ts";
+import { supportsBotToolPolicy } from "../bots/toolPolicy.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -1518,16 +1518,13 @@ const make = Effect.gen(function* () {
   const botFenceFailure = (cause: { readonly message: string }) =>
     failure("orchestration_error", `Unable to fence the bot's helper task: ${cause.message}`);
 
-  /**
-   * How a bot's helper task runs. A provider that enforces the bot's tool policy runs it as the
-   * bot's own thread; any other runs unfenced, so only the owner may start one.
-   */
+  // A remote helper runs as an ordinary thread without the local bot's tool policy.
   const botDelegation = Effect.fn("OrchestratorMcpService.botDelegation")(function* (input: {
     readonly parent: {
       readonly thread: Pick<OrchestrationV2AppThread, "id" | "lineage">;
     };
     readonly userMessageId: MessageId;
-    readonly targetInstanceId: ProviderInstanceId;
+    readonly targetInstanceId: ProviderInstanceId | null;
   }) {
     if (Option.isNone(botThreads)) return undefined;
     const bot = yield* botThreads.value
@@ -1543,18 +1540,17 @@ const make = Effect.gen(function* () {
     const asker = yield* botThreads.value
       .askerForMessage(input.parent.thread.id, input.userMessageId)
       .pipe(Effect.mapError(botFenceFailure));
-    const capabilities = yield* providerAdapters.get(input.targetInstanceId).pipe(
-      Effect.flatMap((adapter) => adapter.getCapabilities()),
-      Effect.mapError(botFenceFailure),
-    );
-    const native = capabilities.toolPolicy.enforcement === "native";
-    if (!native && asker.channel !== BOT_T3_CHANNEL) {
-      return yield* failure(
-        "capability_denied",
-        `${input.targetInstanceId} cannot enforce this bot's tool policy, so only the bot's owner can delegate to it. Pick a Claude model instead.`,
-      );
+    const native =
+      input.targetInstanceId !== null &&
+      (yield* providerAdapters.get(input.targetInstanceId).pipe(
+        Effect.flatMap((adapter) => adapter.getCapabilities()),
+        Effect.map(supportsBotToolPolicy),
+        Effect.mapError(botFenceFailure),
+      ));
+    if (!native && !BotThreads.canRunUnfenced(bot.kind, asker)) {
+      return yield* failure("capability_denied", BotThreads.UNFENCED_BOT_REFUSAL);
     }
-    return { botId: bot.botId, asker, native, runtimeMode: bot.runtimeMode };
+    return { botId: bot.botId, asker, runtimeMode: bot.runtimeMode };
   });
 
   const recordBotFence = Effect.fn("OrchestratorMcpService.recordBotFence")(function* (input: {
@@ -3219,21 +3215,9 @@ const make = Effect.gen(function* () {
         input.target === undefined
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
-      if (input.target !== undefined && environmentId !== undefined) {
-        yield* requireCapability(callerScope);
-        const scope = yield* requireThreadScope(callerScope, "delegate_task");
-        // The task's child runs as an ordinary thread there; this thread keeps the task.
-        const { taskId } = yield* remoteDelegation.delegate(scope, {
-          ...input,
-          ...(title === undefined ? {} : { title }),
-          target: { ...input.target, environmentId },
-        });
-        return yield* input.mode === "wait"
-          ? awaitTask(scope, taskId, taskId, input.timeoutMs)
-          : readTask(scope, taskId, false, true);
-      }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       if (
+        environmentId === undefined &&
         input.target?.projectId !== undefined &&
         input.target.projectId !== parent.thread.projectId
       ) {
@@ -3254,6 +3238,22 @@ const make = Effect.gen(function* () {
           "parent_not_active",
           "Delegated tasks require an active run owned by this MCP provider session.",
         );
+      }
+      if (input.target !== undefined && environmentId !== undefined) {
+        yield* botDelegation({
+          parent,
+          userMessageId: parentRun.userMessageId,
+          targetInstanceId: null,
+        });
+        // The task's child runs as an ordinary thread there; this thread keeps the task.
+        const { taskId } = yield* remoteDelegation.delegate(scope, {
+          ...input,
+          ...(title === undefined ? {} : { title }),
+          target: { ...input.target, environmentId },
+        });
+        return yield* input.mode === "wait"
+          ? awaitTask(scope, taskId, taskId, input.timeoutMs)
+          : readTask(scope, taskId, false, true);
       }
       const providers = yield* loadProviders;
       const key = yield* requestKey(input.clientRequestId);
@@ -3357,8 +3357,8 @@ const make = Effect.gen(function* () {
         };
       }
       const parentNodeId = parentRun.rootNodeId;
-      // Written before the child exists, so its first turn already runs under the bot's fence.
-      if (bot?.native === true) {
+      // Unfenced helpers also need the bot's MCP server list and the original asker.
+      if (bot !== undefined) {
         yield* recordBotFence({ botId: bot.botId, asker: bot.asker, commandId });
       }
       // The command commits the child's preparing run, which only this call

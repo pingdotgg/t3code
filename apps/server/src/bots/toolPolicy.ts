@@ -1,4 +1,7 @@
-import type { BotToolPolicy } from "@t3tools/contracts";
+import type { BotToolPolicy, OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
+
+export const supportsBotToolPolicy = (capabilities: OrchestrationV2ProviderCapabilities) =>
+  capabilities.toolPolicy.enforcement === "native";
 
 /** The name T3's own MCP server has in every provider session. */
 export const T3_MCP_SERVER_NAME = "t3-code";
