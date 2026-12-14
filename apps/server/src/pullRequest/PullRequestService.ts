@@ -125,8 +125,12 @@ export interface PullRequestMergeEvent extends PullRequestRef {
   readonly url: string;
 }
 
-const isMeituanPullRequestRef = (ref: Pick<PullRequestRef, "target" | "host">) =>
-  ref.target?.provider === "meituan" || ref.host?.trim().toLowerCase() === "git.sankuai.com";
+const isMeituanPullRequestRef = (ref: Pick<PullRequestRef, "target" | "host">) => {
+  const host = ref.host?.trim().toLowerCase();
+  return (
+    ref.target?.provider === "meituan" || host === "git.sankuai.com" || host === "dev.sankuai.com"
+  );
+};
 
 type PullRequestReading = Pick<
   PullRequestSummary,
@@ -4133,8 +4137,9 @@ export const make = Effect.gen(function* () {
       const value = yield* options?.bypassCache === true
         ? summaryUncached(input)
         : persistedRead(input, "summary", summaryCodec, summaryUncached(input));
-      yield* putMeituanSummary(value);
-      if (shouldReplaceHeldSummary(key, value)) yield* lastGoodSummary.record(key, value);
+      const replacesHeld = shouldReplaceHeldSummary(key, value);
+      if (options?.bypassCache === true || replacesHeld) yield* putMeituanSummary(value);
+      if (replacesHeld) yield* lastGoodSummary.record(key, value);
       return value;
     },
   );
@@ -4332,6 +4337,35 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const summaryFromDetail = (
+    detail: PullRequestDetail,
+    previous: PullRequestSummary | undefined,
+  ): PullRequestSummary => ({
+    // Detail does not carry review/check summaries. Keep the last summary observation.
+    ...previous,
+    provider: detail.provider,
+    projectId: detail.projectId,
+    repository: detail.repository,
+    number: detail.number,
+    title: detail.title,
+    url: detail.url,
+    state: detail.state,
+    isDraft: detail.isDraft,
+    author: detail.author,
+    additions: detail.additions,
+    deletions: detail.deletions,
+    changedFiles: detail.changedFiles,
+    mergeability: detail.mergeability,
+    ...(detail.rebaseRequired === undefined ? {} : { rebaseRequired: detail.rebaseRequired }),
+    headBranch: detail.headBranch,
+    baseBranch: detail.baseBranch,
+    closedAt: detail.closedAt,
+    mergedAt: detail.mergedAt,
+    updatedAt: detail.updatedAt,
+    observedAt: detail.observedAt,
+  });
+  const shouldReplaceHeldSummary = (key: string, next: PullRequestSummary) =>
+    supersedesReading(lastGoodSummary.peek(key), next);
   const detailCache = yield* Cache.makeWith(
     (key: string) => {
       const statsKey = statsCacheKey(key);
@@ -4367,6 +4401,14 @@ export const make = Effect.gen(function* () {
             );
           }),
         ),
+        Effect.tap((value: PullRequestDetail) =>
+          Effect.suspend(() => {
+            const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
+            return shouldReplaceHeldSummary(key, summary)
+              ? putMeituanSummary(summary)
+              : Effect.void;
+          }),
+        ),
       );
     },
     {
@@ -4375,35 +4417,6 @@ export const make = Effect.gen(function* () {
         Exit.isSuccess(exit) ? detailTimeToLive(exit.value.state) : Duration.zero,
     },
   );
-  const summaryFromDetail = (
-    detail: PullRequestDetail,
-    previous: PullRequestSummary | undefined,
-  ): PullRequestSummary => ({
-    // Detail does not carry review/check summaries. Keep the last summary observation.
-    ...previous,
-    provider: detail.provider,
-    projectId: detail.projectId,
-    repository: detail.repository,
-    number: detail.number,
-    title: detail.title,
-    url: detail.url,
-    state: detail.state,
-    isDraft: detail.isDraft,
-    author: detail.author,
-    additions: detail.additions,
-    deletions: detail.deletions,
-    changedFiles: detail.changedFiles,
-    mergeability: detail.mergeability,
-    ...(detail.rebaseRequired === undefined ? {} : { rebaseRequired: detail.rebaseRequired }),
-    headBranch: detail.headBranch,
-    baseBranch: detail.baseBranch,
-    closedAt: detail.closedAt,
-    mergedAt: detail.mergedAt,
-    updatedAt: detail.updatedAt,
-    observedAt: detail.observedAt,
-  });
-  const shouldReplaceHeldSummary = (key: string, next: PullRequestSummary) =>
-    supersedesReading(lastGoodSummary.peek(key), next);
   // Keep newest detail states across epochs/credentials; summary reads would mask subsequent detail changes.
   const detailStates = new Map<string, PullRequestReading>();
   const noteDetailReading = (ref: PullRequestRef, next: PullRequestSummary) =>
@@ -4487,7 +4500,6 @@ export const make = Effect.gen(function* () {
               ? lastGoodSummary.record(key, summary)
               : Effect.void,
           ),
-          Effect.andThen(putMeituanSummary(summary)),
         );
       }),
     );

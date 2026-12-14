@@ -65,6 +65,7 @@ describe("V2 preview upgrade", () => {
           [156, "ScheduledTaskGateScript"],
           [157, "RefreshLinkLabelSearchText"],
           [158, "DropUnusedNodeAndTurnItemIndexes"],
+          [159, "MeituanExternalStatusCache"],
         ]);
         assert.deepStrictEqual(
           yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id >= 127 ORDER BY migration_id`,
@@ -101,6 +102,7 @@ describe("V2 preview upgrade", () => {
             { name: "ScheduledTaskGateScript" },
             { name: "RefreshLinkLabelSearchText" },
             { name: "DropUnusedNodeAndTurnItemIndexes" },
+            { name: "MeituanExternalStatusCache" },
           ],
         );
         assert.deepStrictEqual(
@@ -153,6 +155,7 @@ describe("V2 preview upgrade", () => {
                 [156, "ScheduledTaskGateScript"],
                 [157, "RefreshLinkLabelSearchText"],
                 [158, "DropUnusedNodeAndTurnItemIndexes"],
+                [159, "MeituanExternalStatusCache"],
               ]
             : [
                 [141, "WorkflowOpenedRunReceipts"],
@@ -173,6 +176,7 @@ describe("V2 preview upgrade", () => {
                 [156, "ScheduledTaskGateScript"],
                 [157, "RefreshLinkLabelSearchText"],
                 [158, "DropUnusedNodeAndTurnItemIndexes"],
+                [159, "MeituanExternalStatusCache"],
               ],
         );
         assert.deepStrictEqual(
@@ -197,6 +201,7 @@ describe("V2 preview upgrade", () => {
             { name: "ScheduledTaskGateScript" },
             { name: "RefreshLinkLabelSearchText" },
             { name: "DropUnusedNodeAndTurnItemIndexes" },
+            { name: "MeituanExternalStatusCache" },
           ],
         );
         assert.deepStrictEqual(
@@ -322,6 +327,7 @@ describe("V2 preview upgrade", () => {
         [156, "ScheduledTaskGateScript"],
         [157, "RefreshLinkLabelSearchText"],
         [158, "DropUnusedNodeAndTurnItemIndexes"],
+        [159, "MeituanExternalStatusCache"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(
@@ -508,6 +514,7 @@ describe("V2 preview upgrade", () => {
         [156, "ScheduledTaskGateScript"],
         [157, "RefreshLinkLabelSearchText"],
         [158, "DropUnusedNodeAndTurnItemIndexes"],
+        [159, "MeituanExternalStatusCache"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

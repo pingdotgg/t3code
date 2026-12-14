@@ -237,6 +237,25 @@ it("matches branch releases and rejects non-branch or mismatched operations", ()
       [service],
     ),
   ).toEqual(covered);
+  expect(
+    readMcmCoverage(
+      planWith({
+        appKey: service.appkey,
+        env: "prod",
+        status: "SUCCEED",
+        prList: null,
+        repos: "",
+        releaseType: "",
+        releaseValue: "",
+        repoData: {
+          repo: "scm/SA/Web",
+          releaseType: "branch",
+          value: "feature/login",
+        },
+      }),
+      [service],
+    ),
+  ).toEqual(covered);
 });
 
 it("normalizes PR URLs and matches environments directionally", () => {

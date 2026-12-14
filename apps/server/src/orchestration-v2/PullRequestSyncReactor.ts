@@ -493,7 +493,10 @@ function isUnsettled(thread: ProjectionStore.ProjectionThreadPullRequests): bool
 }
 
 function isMeituanPullRequestLink(link: ThreadPullRequestLink): boolean {
-  return link.target?.provider === "meituan" || link.host.toLowerCase() === "git.sankuai.com";
+  const host = link.host.trim().toLowerCase();
+  return (
+    link.target?.provider === "meituan" || host === "git.sankuai.com" || host === "dev.sankuai.com"
+  );
 }
 
 export class PullRequestSyncReactor extends Context.Service<

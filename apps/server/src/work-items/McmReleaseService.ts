@@ -112,17 +112,23 @@ const normalizeMcmRepository = (value: string) =>
     .replace(/\.git$/u, "")
     .trim();
 
+const firstNonEmpty = (primary?: string | null, fallback?: string | null) => {
+  const first = primary?.trim() ?? "";
+  return first.length > 0 ? first : (fallback?.trim() ?? "");
+};
+
 const mcmOperationMatchesBranchRelease = (
   operation: PlanStepOperation,
   service: DeliveryScope["changedServices"][number],
 ) => {
-  const releaseType = (operation.releaseType ?? operation.repoData?.releaseType ?? "")
-    .trim()
-    .toUpperCase();
+  const releaseType = firstNonEmpty(
+    operation.releaseType,
+    operation.repoData?.releaseType,
+  ).toUpperCase();
   if (releaseType !== "BRANCH") return false;
-  const releaseValue = (operation.releaseValue ?? operation.repoData?.value ?? "").trim();
+  const releaseValue = firstNonEmpty(operation.releaseValue, operation.repoData?.value);
   if (releaseValue.length === 0) return false;
-  const rawRepos = operation.repos ?? operation.repoData?.repo ?? "";
+  const rawRepos = firstNonEmpty(operation.repos, operation.repoData?.repo);
   const operationRepos = new Set(
     rawRepos
       .split(",")
@@ -149,11 +155,10 @@ const mcmOperationMatchesRevision = (
 
 const isTerminalMcmPlanStatus = (status: number) => status === 8 || status === 4 || status === 7;
 
-export function readMcmCoverage(
-  input: unknown,
+const readDecodedMcmCoverage = (
+  plan: DecodedPlan,
   services: DeliveryScope["changedServices"],
-): DeliveryEvidence["releases"] {
-  const plan = decodePlan(input);
+): DeliveryEvidence["releases"] => {
   if (plan.status !== 8) return [];
   return services.flatMap((service) =>
     plan.steps.some(
@@ -170,6 +175,13 @@ export function readMcmCoverage(
       ? [{ ...service, planId: String(plan.id), completed: true }]
       : [],
   );
+};
+
+export function readMcmCoverage(
+  input: unknown,
+  services: DeliveryScope["changedServices"],
+): DeliveryEvidence["releases"] {
+  return readDecodedMcmCoverage(decodePlan(input), services);
 }
 
 export class McmReleaseError extends Schema.TaggedError<
@@ -284,7 +296,7 @@ export const layer = Layer.effect(
           });
           if (Option.isSome(cached)) {
             const decoded = yield* decodePlanJson(cached.value.payloadJson).pipe(Effect.option);
-            if (Option.isSome(decoded)) return readMcmCoverage(decoded.value, services);
+            if (Option.isSome(decoded)) return readDecodedMcmCoverage(decoded.value, services);
           }
         }
         const input = {
@@ -320,7 +332,7 @@ export const layer = Layer.effect(
             });
           }
         }
-        return readMcmCoverage(plan, services);
+        return readDecodedMcmCoverage(plan, services);
       },
       Effect.mapError((cause) =>
         isMcmReleaseError(cause) ? cause : new McmReleaseError({ reason: "unavailable", cause }),
