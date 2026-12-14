@@ -6933,6 +6933,41 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "holds the inactivity timeout while a T3 MCP call the agent does not report runs, and restarts it when the call ends",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makePromptInactivityHarness({
+          environment: (runtimeOrdinal) =>
+            runtimeOrdinal === 1 ? { T3_ACP_HANG_PROMPT_FOREVER: "1" } : {},
+        });
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* harness.startTurn(1);
+        const started = yield* Deferred.make<void>();
+        const answered = yield* Deferred.make<void>();
+        const call = yield* mcpSessions
+          .trackActiveCall(
+            ThreadId.make("thread-acp-prompt-inactivity"),
+            Duration.hours(2),
+            Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(answered))),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("1 hour");
+        assert.isTrue(yield* harness.nextTurnRejected(2));
+
+        yield* Deferred.succeed(answered, undefined);
+        yield* Fiber.join(call);
+        yield* TestClock.adjust(Duration.millis(15 * 60_000 - 1));
+        assert.isTrue(yield* harness.nextTurnRejected(2));
+        yield* TestClock.adjust("1 millis");
+        yield* harness.startTurn(2);
+        const [silent, next] = yield* harness.terminals(2);
+        assert.equal(silent?.status, "failed");
+        assert.equal(next?.status, "completed");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("delivers a follow-up the agent rejects while it is still processing", () =>
     Effect.gen(function* () {
       let promptCalls = 0;
