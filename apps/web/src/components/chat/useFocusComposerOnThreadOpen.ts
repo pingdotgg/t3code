@@ -27,6 +27,7 @@ export function useFocusComposerOnThreadOpen(
     if (requested) pendingComposerFocusThreadKey = null;
     return restoreFocusOnThreadEnter(threadRef, {
       root,
+      preferComposer: requested,
       focusComposer: () => {
         if (!autoFocusEnabled && !requested) return;
         // Keep focus on a sidebar rename input or the draft project picker trigger.
