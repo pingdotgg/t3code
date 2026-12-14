@@ -6,7 +6,6 @@ import {
   markdownLinkLabelRanges,
   markdownHtmlTags,
   markdownHtmlFenceRanges,
-  decodeMarkdownDestination,
   markdownReferenceDefinitionUrls,
   markdownReferenceDefinitionsForFragments,
   splitLeadingBom,
@@ -16,6 +15,7 @@ import {
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
+  decodeMarkdownString as decodeMarkdownDestination,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   inlineCodeFileLinkRegexFor,

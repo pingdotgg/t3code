@@ -836,22 +836,40 @@ private constructor(
     private fun withoutQuoteMarkers(lines: List<String>): List<String> = lines.map(::withoutQuoteMarkers)
 
     private fun withoutQuoteMarkers(line: String): String {
-      if (!line.trimStart().startsWith(">")) return line
       var end = 0
       var column = 0
-      var lastQuote = -1
-      var lastColumn = 0
+      var markerColumn = -1
+      var padding = 0
+      var literalStart = -1
       while (end < line.length) {
         val char = line[end]
         if (char == '>') {
-          lastQuote = end
-          lastColumn = column
-        } else if (!char.isWhitespace()) break
-        column += if (char == '\t') 4 - column % 4 else 1
+          markerColumn = column
+          padding = 0
+          literalStart = -1
+          column++
+        } else if (char.isWhitespace()) {
+          val width = if (char == '\t') 4 - column % 4 else 1
+          column += width
+          if (markerColumn >= 0 && literalStart < 0) {
+            if (char != ' ' && char != '\t') {
+              literalStart = end
+              column -= markerColumn + 1 + minOf(padding, 1)
+            } else {
+              padding += width
+              if (padding >= 5) {
+                // quoteBody stops expanding tabs once the remaining indentation is code.
+                literalStart = end + 1
+                column -= markerColumn + 2
+              }
+            }
+          }
+        } else break
         end++
       }
-      if (lastQuote < 0) return line
-      return quoteBody(" ".repeat(lastColumn % 4) + line.substring(lastQuote))
+      if (markerColumn < 0) return line
+      return " ".repeat((padding - 1).coerceAtLeast(0)) +
+        line.substring(if (literalStart >= 0) literalStart else end)
     }
 
     private fun collectReferences(source: List<String>): Map<String, String> {

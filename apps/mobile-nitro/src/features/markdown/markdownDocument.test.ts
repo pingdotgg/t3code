@@ -153,6 +153,14 @@ describe("markdownParts", () => {
     }
   });
 
+  it("preserves an image title with a pipe inside a retained table cell", () => {
+    const source =
+      '- Intro\n  | Plot |\n  | --- |\n  ![Plot](https://example.com/plot.png "before|after")';
+    const document = nativeMarkdownDocument(source);
+    expect(document.text).toContain('"before\\|after"');
+    expect(markdownParts(source)).toEqual([expect.objectContaining({ kind: "markdown" })]);
+  });
+
   it("keeps video rows in tables as playable links while preserving image cells", () => {
     const pipeVideo = "https://example.com/demo.mp4?q=a|b";
     for (const embed of [`![Demo](<${pipeVideo}>)`, `<img src="${pipeVideo}" alt="Demo">`]) {

@@ -121,6 +121,11 @@ describe("tables right under a line of text", () => {
     }
   });
 
+  it("adds one opening pipe to a numbered header with an escaped pipe", () => {
+    const source = "- Intro\n  2. A \\| B\n  | --- |\n  Alice";
+    expect(markdownWithTableBreaks(source)).toContain("  | 2. A \\| B |");
+  });
+
   it("protects bare unordered markers in confirmed table headers", () => {
     for (const marker of ["+", "*"]) {
       const source = `- Intro\n  ${marker}\n  :---:\n  Alice`;
