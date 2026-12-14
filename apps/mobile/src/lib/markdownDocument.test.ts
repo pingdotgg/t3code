@@ -20,6 +20,21 @@ it.each(["# Heading", "> Quote", "- Task", "1. Chapter", "---", "~~~", "/tmp/not
   },
 );
 
+it("checks decoded destinations and preserves the source of supported links", async () => {
+  const guide = "[Guide](https&#58;//example.com/?a=1&amp;b=2)";
+  const url = "https://example.com/?a=1&b=2";
+  const markdown = render(
+    `[A](obsidian&#58;//open) [B](obsidian&colon;//open) [C](obsidian\\://open) [D](obs&#x69;dian://open) ${guide}`,
+  );
+  const result = markdownWithInertLinkLabels(markdown, (href) => href === url);
+  expect(result).toBe(`A B C D ${guide}`);
+  const tree = await parseEnrichedMarkdown(result);
+  expect(tree.children?.[0]?.children).toMatchObject([
+    { type: "Text", content: "A B C D " },
+    { type: "Link", attributes: { url } },
+  ]);
+});
+
 it("keeps math and authored autolinks around inactive URL labels", async () => {
   const markdown = render(
     "$[0,1]()$ $[0,1]() \\text{https://example.com}$ [https://example.com]() [www.example.org $\\text{https://example.com}$](obsidian://open) https://example.net",

@@ -1,3 +1,4 @@
+import { decodeString as decodeMarkdownString } from "micromark-util-decode-string";
 import type { FindMathRanges } from "./composerInlineTokens.ts";
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
@@ -16,7 +17,7 @@ import {
   splitFilePathPosition,
 } from "./fileLinks.ts";
 
-export { decodeString as decodeMarkdownString } from "micromark-util-decode-string";
+export { decodeMarkdownString };
 
 const RELATIVE_PATH_PREFIX_PATTERN = /^(~\/|\.{1,2}\/)/;
 // Escaped currency (`\$0.50`, `~\$235/mo`), not a rooted or home path.
@@ -1120,7 +1121,7 @@ export function markdownWithInertLinkLabels(
   let cursor = 0;
   visitLinkTails(text, (href, from, end, start, image) => {
     if (image) return;
-    const url = normalizeMarkdownLinkDestination(href);
+    const url = normalizeMarkdownLinkDestination(decodeMarkdownString(href));
     if (
       url &&
       (!hasExternalScheme(url) || /^(?:t3-context|t3-citation|data):/i.test(url) || canOpen(url))
