@@ -37,17 +37,17 @@ import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSession
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   ProviderAdapterTurnStartError,
-  type ProviderAdapterV2Error,
-  type ProviderAdapterV2Event,
-  type ProviderAdapterV2TurnInput,
+  type ProviderAdapterError,
+  type ProviderAdapterEvent,
+  type ProviderAdapterTurnInput,
   ProviderCompactionUnsupportedError,
-  ProviderAdapterV2RuntimePolicy,
+  ProviderAdapterRuntimePolicy,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   decodeAcpReplayTranscript,
   makeAcpReplayCompletenessAssertion,
   makeAcpReplayRuntime,
-} from "./AcpAdapterV2.testkit.ts";
+} from "./AcpAdapter.testkit.ts";
 import {
   makeProviderReplayGate,
   type ProviderReplayGate,
@@ -59,7 +59,7 @@ import {
   kiroApprovalOptions,
   kiroAutopilotValue,
   kiroPermissionDisposition,
-  makeKiroAdapterV2,
+  makeKiroAdapter,
 } from "@t3tools/provider-kiro/testing";
 
 const testLayer = AdapterHarness.testLayer();
@@ -279,30 +279,30 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
   readonly runtimeMode?: RuntimeMode;
   /** Holds the script's inbound frames at labels the test releases. */
   readonly replayGate?: ProviderReplayGate;
-  readonly testHooks?: Parameters<typeof makeKiroAdapterV2>[0]["testHooks"];
+  readonly testHooks?: Parameters<typeof makeKiroAdapter>[0]["testHooks"];
   /** Wraps the runtime's `session/cancel` send. */
   readonly wrapCancel?: (
     send: AcpSessionRuntime.AcpSessionRuntime["Service"]["cancel"],
   ) => AcpSessionRuntime.AcpSessionRuntime["Service"]["cancel"];
   readonly drive: (session: {
-    readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
-    readonly startTurn: Effect.Effect<void, ProviderAdapterV2Error>;
+    readonly events: Stream.Stream<ProviderAdapterEvent, ProviderAdapterError>;
+    readonly startTurn: Effect.Effect<void, ProviderAdapterError>;
     /** Starts turn `ordinal` (from 1) on `model`, with `options` if given. */
     readonly startTurnOn: (
       ordinal: number,
       model: string,
       options?: ModelSelection["options"],
-    ) => Effect.Effect<void, ProviderAdapterV2Error>;
+    ) => Effect.Effect<void, ProviderAdapterError>;
     /** Runs T3's compact action as turn `ordinal`. */
-    readonly compact: (ordinal: number) => Effect.Effect<void, ProviderAdapterV2Error>;
+    readonly compact: (ordinal: number) => Effect.Effect<void, ProviderAdapterError>;
     readonly interrupt: (
       providerTurnId: ProviderTurnId,
-    ) => Effect.Effect<void, ProviderAdapterV2Error>;
+    ) => Effect.Effect<void, ProviderAdapterError>;
     readonly respond: (
       requestId: RuntimeRequestId,
       decision: ProviderApprovalDecision,
-    ) => Effect.Effect<void, ProviderAdapterV2Error>;
-  }) => Effect.Effect<void, ProviderAdapterV2Error>;
+    ) => Effect.Effect<void, ProviderAdapterError>;
+  }) => Effect.Effect<void, ProviderAdapterError>;
 }) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -325,7 +325,7 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
   const scriptPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
   );
-  const adapter = yield* makeKiroAdapterV2({
+  const adapter = yield* makeKiroAdapter({
     instanceId,
     settings: ENABLED_KIRO_SETTINGS,
     environment: {},
@@ -355,7 +355,7 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
     model: input.model ?? "default",
     ...(input.options === undefined ? {} : { options: input.options }),
   };
-  const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+  const runtimePolicy = ProviderAdapterRuntimePolicy.make({
     runtimeMode: input.runtimeMode ?? "approval-required",
     interactionMode: "default",
     cwd: replayDir,
@@ -374,7 +374,7 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
       model: string,
       options?: ModelSelection["options"],
       text = "Say hello",
-    ): ProviderAdapterV2TurnInput => {
+    ): ProviderAdapterTurnInput => {
       const suffix = `${threadId}:${ordinal}`;
       const turnSelection = { instanceId, model, ...(options === undefined ? {} : { options }) };
       return {
@@ -435,7 +435,7 @@ const kiroContractDriver = makeAcpContractDriver({
   makeAdapter: ({ attach }) =>
     Effect.gen(function* () {
       const selfInvocation = yield* resolveSelfInvocation();
-      return yield* makeKiroAdapterV2({
+      return yield* makeKiroAdapter({
         instanceId: ProviderInstanceId.make("kiro-contract"),
         settings: ENABLED_KIRO_SETTINGS,
         environment: {},
@@ -445,24 +445,24 @@ const kiroContractDriver = makeAcpContractDriver({
     }),
 });
 
-AdapterContract.suite("KiroAdapterV2", {
+AdapterContract.suite("KiroAdapter", {
   ...kiroContractDriver,
   forkThread: kiroContractDriver.basicTurn,
 });
 
-const collectTurn = (events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>) =>
+const collectTurn = (events: Stream.Stream<ProviderAdapterEvent, ProviderAdapterError>) =>
   events.pipe(
     Stream.takeUntil((event) => event.type === "turn.terminal"),
     Stream.runCollect,
     Effect.map((collected) => Array.from(collected)),
   );
 
-const terminalStatus = (events: ReadonlyArray<ProviderAdapterV2Event>) => {
+const terminalStatus = (events: ReadonlyArray<ProviderAdapterEvent>) => {
   const terminal = events.find((event) => event.type === "turn.terminal");
   return terminal?.type === "turn.terminal" ? terminal.status : undefined;
 };
 
-describe("KiroAdapterV2", () => {
+describe("KiroAdapter", () => {
   it.effect("opens a session and refuses compaction on a deployment with no Kiro extensions", () =>
     runKiroScript({
       scenario: "no-extensions",
@@ -736,7 +736,7 @@ describe("KiroAdapterV2", () => {
   );
 });
 
-describe("KiroAdapterV2 agents", () => {
+describe("KiroAdapter agents", () => {
   // A user agent from `~/.kiro/agents` whose config sets `"model": "claude-sonnet-4.5"`.
   const agentModeOption = (currentValue: string) => ({
     ...modeOption,
@@ -802,7 +802,7 @@ describe("KiroAdapterV2 agents", () => {
   );
 });
 
-describe("KiroAdapterV2 early Stop", () => {
+describe("KiroAdapter early Stop", () => {
   // Stop holds its cancel until Kiro starts the prompt, for at most 2 s.
   // Replay gates hold Kiro's frames until Stop is holding; reaching a gate's
   // label means every frame before it was handled. The test clock moves only
@@ -827,7 +827,7 @@ describe("KiroAdapterV2 early Stop", () => {
     frame: { kind: "notification", method: "session/cancel", params: { sessionId: SESSION_ID } },
   };
   const cancelled = answer("session/prompt", { stopReason: "cancelled" });
-  const runningProviderTurnId = (event: ProviderAdapterV2Event) =>
+  const runningProviderTurnId = (event: ProviderAdapterEvent) =>
     event.type === "provider_turn.updated" && event.providerTurn.status === "running"
       ? event.providerTurn.id
       : undefined;
@@ -845,7 +845,7 @@ describe("KiroAdapterV2 early Stop", () => {
       readonly cancelSent: Deferred.Deferred<void>;
       /** Completed once the cancel was written, right before Stop's acknowledgement wait. */
       readonly cancelWritten: Deferred.Deferred<void>;
-      readonly stopFiber: Fiber.Fiber<Exit.Exit<void, ProviderAdapterV2Error>>;
+      readonly stopFiber: Fiber.Fiber<Exit.Exit<void, ProviderAdapterError>>;
     }) => Effect.Effect<void>;
   }) =>
     Effect.gen(function* () {
@@ -1001,7 +1001,7 @@ describe("KiroAdapterV2 early Stop", () => {
   );
 });
 
-describe("KiroAdapterV2 MCP tools", () => {
+describe("KiroAdapter MCP tools", () => {
   // Probed live on Kiro 2.33.1 against a stdio MCP server named t3-code, without
   // the permission round trip. Kiro titles the call "@t3-code/html_render", names
   // it in `tool_id`, and keeps only the result's text.
@@ -1084,7 +1084,7 @@ describe("KiroAdapterV2 MCP tools", () => {
   );
 });
 
-describe("KiroAdapterV2 unknown model", () => {
+describe("KiroAdapter unknown model", () => {
   // Recorded live from Kiro 2.27.0 with the thread on a model id the account
   // lacks. Kiro has not advertised `model` yet, so T3 sends the id; Kiro
   // accepts it and fails the prompt with its own explanation.
@@ -1148,7 +1148,7 @@ describe("Kiro permission policy", () => {
     readonly approvalPolicy?: unknown;
     readonly sandboxPolicy?: unknown;
   }) =>
-    ProviderAdapterV2RuntimePolicy.make({
+    ProviderAdapterRuntimePolicy.make({
       interactionMode: "default",
       cwd: "/workspace",
       ...input,
