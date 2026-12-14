@@ -1575,7 +1575,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             }),
         ),
       );
-      // An idle thread's cursor sits at its own high-water: nothing was missed, so replay nothing.
+      // A cursor at the stream head needs no replay. Subagent cleanup can still require a snapshot below.
       if (
         input.afterSequence > highWater ||
         (input.afterSequence < highWater && input.afterSequence < prunedThrough)
@@ -1606,7 +1606,8 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       ) {
         return yield* snapshotThenLive();
       }
-      if (stats.hasCreateEvent) {
+      // A cached subagent can still show discarded items at the same event sequence.
+      if (stats.hasCreateEvent || stats.subagentWorkPruned) {
         const shell = yield* threadManagement.getThreadShell(input.threadId).pipe(
           Effect.mapError(
             (cause) =>
@@ -1617,7 +1618,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               }),
           ),
         );
-        // Retained creation events may describe deleted threads; replace replay only if a snapshot exists.
+        // A deleted thread can still have a creation event or a prune mark.
         if (shell !== null) return yield* snapshotThenLive();
       }
       const replayed = yield* loadReplayThrough(input.afterSequence, highWater);

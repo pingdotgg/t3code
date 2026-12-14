@@ -592,6 +592,14 @@ it.effect(
       const child = before.subagents[0]!.childThreadId!;
       const original = yield* store.getThreadProjection(child);
       const answer = original.turnItems.find((item) => item.type === "assistant_message")!;
+      const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const cursor = yield* events.latestAgentSequence(child);
+      const resume = events.getAgentReplayStats({
+        threadId: child,
+        afterSequence: cursor,
+        throughSequence: cursor,
+        maxEvents: 10,
+      });
       // An attachment lookup populates the full timeline cache.
       const timeline = store.getTimelinePage(child, { limit: 10, attachmentId: "missing" });
       const initial = (yield* timeline).totalItems;
@@ -603,9 +611,11 @@ it.effect(
       BEGIN SELECT RAISE(ABORT, 'interrupted'); END`;
       yield* maintenance.pruneEventStore().pipe(Effect.flip);
       assert.deepEqual(yield* store.getThreadProjection(child), original);
+      assert.isUndefined((yield* resume).subagentWorkPruned);
       yield* sql`DROP TRIGGER fail_cleanup`;
 
       assert.isAbove((yield* maintenance.pruneEventStore()).purgedRowCount, 0);
+      assert.isTrue((yield* resume).subagentWorkPruned);
       assert.deepEqual(yield* store.getThreadProjection(parent), before);
       assert.equal((yield* timeline).totalItems, initial - 1);
       const kept = original.turnItems.filter((item) => item.type !== "command_execution");

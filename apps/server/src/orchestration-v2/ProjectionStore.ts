@@ -8970,7 +8970,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND aggregate_kind = 'thread' AND stream_id IN ${sql.in(index.threadIds)}
         ${
           index.records.thread.lineage.relationshipToParent === "subagent"
-            ? sql`HAVING COALESCE((SELECT item_count FROM orchestration_v2_projection_thread_item_counts
+            ? sql`HAVING COALESCE((SELECT SUM(item_count) FROM orchestration_v2_projection_turn_item_counts
             WHERE thread_id = ${threadId}), 0) = ${index.local.length}`
             : sql``
         }`.pipe(

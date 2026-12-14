@@ -3,7 +3,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-import { EVENT_LOG_PRUNED_THROUGH } from "../persistence/OrchestrationEventStore.ts";
+import {
+  EVENT_LOG_PRUNED_THROUGH,
+  subagentPruneMark,
+} from "../persistence/OrchestrationEventStore.ts";
+import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./ProjectionStore.ts";
 
 // A child is one commit. Leave unusually large transcripts intact rather than blocking the
 // foreground writer or letting a restart or a follow-up see half of a transcript.
@@ -17,7 +21,6 @@ export const pruneIdleSubagents = Effect.fn("ProjectionMaintenance.pruneIdleSuba
   betweenPages: Effect.Effect<void>,
 ) {
   const cutoff = DateTime.formatIso(DateTime.subtract(now, { days: 14 }));
-  const work = sql`('command_execution', 'reasoning', 'dynamic_tool', 'file_search', 'web_search')`;
 
   // Both sides must still be idle inside the write transaction. A provider can keep working
   // after its run ends, and a completed task can still owe the parent a wake.
@@ -67,6 +70,8 @@ export const pruneIdleSubagents = Effect.fn("ProjectionMaintenance.pruneIdleSuba
       INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx
       ON card.thread_id = parent.thread_id AND card.node_id = task.subagent_id
     WHERE child.thread_id = ${id}
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_metadata
+        WHERE projection_name = ${subagentPruneMark(id)})
       AND json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
       AND json_extract(child.payload_json, '$.forkedFrom.type') = 'node'
       AND json_extract(child.payload_json, '$.createdBy') = 'agent'
@@ -79,21 +84,14 @@ export const pruneIdleSubagents = Effect.fn("ProjectionMaintenance.pruneIdleSuba
       AND owner.status = 'completed' AND owner.completed_at <= ${cutoff}
       AND task.status = 'completed' AND task.completed_at <= ${cutoff} AND task.updated_at <= ${cutoff}
       AND json_extract(task.payload_json, '$.workflow') IS NULL
-      AND json_extract(task.payload_json, '$.status') = 'completed'
-      AND json_extract(task.payload_json, '$.childThreadId') = child.thread_id
-      AND json_extract(task.payload_json, '$.completionDelivery.state') IS task.completion_delivery_state
       AND card.type = 'subagent' AND card.status = 'completed' AND card.run_id = owner.run_id
       AND card.updated_at <= ${cutoff}
-      AND json_extract(card.payload_json, '$.status') = 'completed'
       AND json_extract(card.payload_json, '$.subagentId') = task.subagent_id
       AND json_extract(card.payload_json, '$.childThreadId') = child.thread_id
       AND json_extract(card.payload_json, '$.prompt') = json_extract(task.payload_json, '$.prompt')
       AND json_extract(card.payload_json, '$.result') = json_extract(task.payload_json, '$.result')
       AND json_type(task.payload_json, '$.result') = 'text'
       AND length(trim(json_extract(task.payload_json, '$.result'))) > 0
-      AND json_extract(task.payload_json, '$.promptOmitted') IS NULL
-      AND json_extract(task.payload_json, '$.resultOmitted') IS NULL
-      AND json_extract(card.payload_json, '$.resultOmitted') IS NULL
       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents
         WHERE thread_id = parent.thread_id AND (status IN ('idle', 'pending', 'running', 'waiting')
           OR completion_delivery_state IN ('pending', 'claimed')))
@@ -152,14 +150,32 @@ export const pruneIdleSubagents = Effect.fn("ProjectionMaintenance.pruneIdleSuba
         WHERE application_event_version = 2 AND aggregate_kind = 'thread' AND stream_id = child.thread_id
           AND sequence > COALESCE((SELECT last_sequence FROM orchestration_v2_projection_metadata
             WHERE projection_name = ${EVENT_LOG_PRUNED_THROUGH}), 0))
-      AND (SELECT item_count FROM orchestration_v2_projection_thread_item_counts
+      AND (SELECT SUM(item_count) FROM orchestration_v2_projection_turn_item_counts
         WHERE thread_id = child.thread_id) <= ${MAX_ITEMS}
       AND (SELECT SUM(octet_length(payload_json)) <= ${MAX_BYTES} AND MAX(updated_at) <= ${cutoff}
         FROM orchestration_v2_projection_turn_items WHERE thread_id = child.thread_id)
   `;
 
-  // The pass owns the span. Keep user-visible tool output, all interactions, and any item
-  // another row still points at. In particular the transfer can name a commentary message.
+  // Keep user-visible output, interactions and referenced items. A result transfer can
+  // point at a commentary message even when a later message exists.
+  const discardable = (id: string) => sql`
+    WHERE thread_id = ${id} AND status = 'completed' AND inline_work_output = 0
+      AND parent_item_id IS NULL
+      AND (type IN ('command_execution', 'reasoning', 'dynamic_tool', 'file_search', 'web_search')
+        OR (type = 'assistant_message' AND json_extract(payload_json, '$.phase') = 'commentary'
+          AND json_extract(payload_json, '$.delivery') IS NULL
+          AND json_extract(payload_json, '$.attachments[0]') IS NULL
+          AND ordinal < (SELECT MAX(ordinal) FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${id} AND type = 'assistant_message')))
+      AND turn_item_id NOT IN (SELECT parent_item_id FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${id} AND parent_item_id IS NOT NULL)
+      AND turn_item_id NOT IN (SELECT item_id FROM mcp_app_model_context WHERE thread_id = ${id})
+      AND turn_item_id NOT IN (SELECT json_extract(payload_json, '$.sourcePoint.turnItemId')
+        FROM orchestration_v2_projection_context_transfers WHERE source_thread_id = ${id}
+          AND json_extract(payload_json, '$.sourcePoint.turnItemId') IS NOT NULL)
+  `;
+
+  // The maintenance pass owns the span for these per-child transactions.
   const prune = Effect.fnUntraced(function* (id: string) {
     if ((yield* eligible(id)).length === 0) return 0;
     const removed = yield* sql<{
@@ -168,20 +184,7 @@ export const pruneIdleSubagents = Effect.fn("ProjectionMaintenance.pruneIdleSuba
       message_id: string | null;
     }>`
       DELETE FROM orchestration_v2_projection_turn_items
-      WHERE thread_id = ${id} AND status = 'completed' AND inline_work_output = 0
-        AND parent_item_id IS NULL
-        AND (type IN ${work}
-          OR (type = 'assistant_message' AND json_extract(payload_json, '$.phase') = 'commentary'
-            AND json_extract(payload_json, '$.delivery') IS NULL
-            AND json_extract(payload_json, '$.attachments[0]') IS NULL
-            AND ordinal < (SELECT MAX(ordinal) FROM orchestration_v2_projection_turn_items
-              WHERE thread_id = ${id} AND type = 'assistant_message')))
-        AND turn_item_id NOT IN (SELECT parent_item_id FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${id} AND parent_item_id IS NOT NULL)
-        AND turn_item_id NOT IN (SELECT item_id FROM mcp_app_model_context WHERE thread_id = ${id})
-        AND turn_item_id NOT IN (SELECT json_extract(payload_json, '$.sourcePoint.turnItemId')
-          FROM orchestration_v2_projection_context_transfers WHERE source_thread_id = ${id}
-            AND json_extract(payload_json, '$.sourcePoint.turnItemId') IS NOT NULL)
+      ${discardable(id)}
       RETURNING turn_item_id, node_id,
         CASE WHEN type = 'assistant_message' THEN json_extract(payload_json, '$.messageId') END AS message_id
     `;
@@ -198,7 +201,8 @@ export const pruneIdleSubagents = Effect.fn("ProjectionMaintenance.pruneIdleSuba
           AND json_extract(payload_json, '$.attachments[0]') IS NULL
           AND message_id NOT IN (SELECT json_extract(payload_json, '$.messageId')
             FROM orchestration_v2_projection_turn_items
-            WHERE thread_id = ${id} AND type IN ('user_message', 'assistant_message'))
+            WHERE thread_id = ${id} AND type IN ('user_message', 'assistant_message')
+              AND json_extract(payload_json, '$.messageId') IS NOT NULL)
         RETURNING 1`;
       purged += deleted.length;
     }
@@ -222,25 +226,23 @@ export const pruneIdleSubagents = Effect.fn("ProjectionMaintenance.pruneIdleSuba
         RETURNING 1`;
       purged += deleted.length;
     }
+    // No event advances the child's cursor. A client at the old head needs a new snapshot.
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_metadata (projection_name, schema_version, last_sequence, updated_at)
+      SELECT ${subagentPruneMark(id)}, ${ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
+        COALESCE(MAX(sequence), 0), ${DateTime.formatIso(now)}
+      FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
+      WHERE application_event_version = 2 AND aggregate_kind = 'thread' AND stream_id = ${id}
+    `;
     return purged;
   });
 
   let after = "";
   let total = 0;
   for (;;) {
-    // Page the partial index from migration 079. After the first sweep most children have
-    // no work left, so check on the reader before taking the writer.
-    const page = yield* sql<{ thread_id: string; candidate: number }>`
-      SELECT thread_id, CASE WHEN deleted_at IS NULL AND updated_at <= ${cutoff}
-        AND (SELECT item_count FROM orchestration_v2_projection_thread_item_counts
-          WHERE thread_id = child.thread_id) <= ${MAX_ITEMS} THEN
-        EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items item
-          WHERE item.thread_id = child.thread_id AND type IN ${work} AND status = 'completed'
-            AND inline_work_output = 0)
-        OR EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items item
-          WHERE item.thread_id = child.thread_id AND type = 'assistant_message'
-          LIMIT 1 OFFSET 1)
-        ELSE 0 END AS candidate
+    // Match the partial index from migration 079 and page by key, including skipped rows.
+    const page = yield* sql<{ thread_id: string; updated_at: string }>`
+      SELECT thread_id, updated_at
       FROM orchestration_v2_projection_threads child
         INDEXED BY orchestration_v2_projection_threads_subagent_result_idx
       WHERE CASE WHEN json_valid(payload_json) THEN
@@ -254,8 +256,15 @@ export const pruneIdleSubagents = Effect.fn("ProjectionMaintenance.pruneIdleSuba
     yield* betweenPages;
     for (const child of page) {
       after = child.thread_id;
-      if (!child.candidate) continue;
-      total += yield* sql.withTransaction(prune(child.thread_id));
+      if (child.updated_at > cutoff) continue;
+      const candidate = yield* sql`
+        ${eligible(after)} AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_turn_items ${discardable(after)}
+        )
+      `.pipe(NodeSqliteClient.readOnly);
+      yield* betweenPages;
+      if (candidate.length === 0) continue;
+      total += yield* sql.withTransaction(prune(after));
       yield* betweenPages;
     }
     if (page.length < PAGE_SIZE) return total;

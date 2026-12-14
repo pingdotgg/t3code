@@ -39,6 +39,7 @@ import {
 /** Projection metadata rows: events at or below the pruned-through sequence may be gone. */
 export const EVENT_LOG_PRUNED_THROUGH = "event-log-pruned-through";
 export const EVENT_LOG_PRUNE_MARK = "event-log-prune-mark";
+export const subagentPruneMark = (threadId: string) => `subagent-pruned:${threadId}`;
 
 export type UnsequencedProjectEvent = ApplicationProjectEvent extends infer Event
   ? Event extends ApplicationProjectEvent
@@ -93,6 +94,7 @@ export class OrchestrationEventStore extends Context.Service<
         readonly eventCount: number;
         readonly rawPayloadBytes: number;
         readonly hasCreateEvent: boolean;
+        readonly subagentWorkPruned?: true;
       },
       OrchestrationEventStoreError
     >;
@@ -683,11 +685,15 @@ const makeEventStore = Effect.gen(function* () {
       readonly eventCount: number;
       readonly rawPayloadBytes: number;
       readonly hasCreateEvent: number;
+      readonly subagentWorkPruned: number;
     }>`
       SELECT
         COUNT(*) AS "eventCount",
         COALESCE(SUM(payload_bytes), 0) AS "rawPayloadBytes",
-        COALESCE(MAX(event_type = 'thread.created'), 0) AS "hasCreateEvent"
+        COALESCE(MAX(event_type = 'thread.created'), 0) AS "hasCreateEvent",
+        EXISTS (SELECT 1 FROM orchestration_v2_projection_metadata
+          WHERE projection_name = ${subagentPruneMark(input.threadId)}
+            AND last_sequence >= ${input.afterSequence}) AS "subagentWorkPruned"
       FROM (
         SELECT octet_length(${restoredPayloadJson}) AS payload_bytes, event_type
         FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
@@ -706,6 +712,7 @@ const makeEventStore = Effect.gen(function* () {
         eventCount: rows[0]?.eventCount ?? 0,
         rawPayloadBytes: rows[0]?.rawPayloadBytes ?? 0,
         hasCreateEvent: (rows[0]?.hasCreateEvent ?? 0) !== 0,
+        ...(rows[0]?.subagentWorkPruned === 1 ? { subagentWorkPruned: true as const } : {}),
       })),
     );
 
