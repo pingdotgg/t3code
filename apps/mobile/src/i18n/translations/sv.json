@@ -4904,6 +4904,8 @@
     " behöver en sökväg under body, headers eller query och ett värde."
   ],
   "56bee13ecd65205d": "Lagras säkert, visas aldrig för agenten",
+  "ae5217891f33d8de": "Agentåtkomst i 24 h",
+  "e2e8254c030c566c": "Dolt för agenten",
   "8e204ff0a93b163a": "Hålls utanför chatten, i en privat fil som den här agentens kommandon kan läsa i 24 timmar",
   "a378af4be3c2c500": "Hålls utanför chatten, i privata filer som den här agentens kommandon kan läsa i 24 timmar",
   "a5d0450a81e31cfa": "Klistra in hemligheten",
@@ -13444,6 +13446,8 @@
   "ed5a32eddd489a9d": "Väntar på att datorn ansluter",
   "60886391b6fa0380": "Nyckeln i begäran matchar inte. Avvisa den.",
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
+  "36cb362e5532a52c": "Stäng av enkelt sidofält",
+  "2538540e3b2f58ed": "Slå på enkelt sidofält",
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
   "e383e5fef833243b": "Byt namn på grupp",
   "016a8894ec3445da": "Dela upp gruppen",
