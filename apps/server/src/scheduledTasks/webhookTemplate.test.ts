@@ -132,6 +132,23 @@ describe("renderWebhookPrompt", () => {
     assert.equal(render('{"id":9007199254740992,"n":1.5e300}'), "9007199254740992 1.5e+300");
   });
 
+  it("keeps a large JSON integer a number inside an object or list placeholder", () => {
+    const rendered = renderWebhookPrompt(
+      "{{body.tweet}} {{body.ids[]}}{{body.tweet.id.rawJSON}}",
+      {
+        ...githubPullRequest,
+        bodyText: '{"tweet":{"id":1869999999999999999},"ids":[9007199254740993,7]}',
+      },
+      "id",
+      true,
+    );
+    assert.equal(
+      rendered.prompt,
+      '{\n  "id": 1869999999999999999\n} [\n  9007199254740993,\n  7\n]',
+    );
+    assert.deepEqual(rendered.missing, ["body.tweet.id.rawJSON"]);
+  });
+
   it("resolves a repeated query or form parameter to its first value everywhere", () => {
     const rendered = renderWebhookPrompt(
       "{{query.event}} | {{query}} | {{body.event}}",

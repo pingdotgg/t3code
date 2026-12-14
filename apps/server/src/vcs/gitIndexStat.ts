@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Pure helpers; the index checksum is SHA-1 over bytes.
+// oxlint-disable effecttsgo/node-builtin-import -- Pure helpers; the index checksum is SHA-1 over bytes.
 import * as NodeCrypto from "node:crypto";
 
 /** What Git compares in an index entry's stat data. Numbers are already truncated to 32 bits. */
@@ -34,7 +34,8 @@ const EXTENDED_SKIP_WORKTREE = 0x4000;
 // Extensions that let Git trust an entry without checking the file, or that point at another index.
 const UNSAFE_EXTENSIONS = new Set(["link", "FSMN", "sdir", "UNTR"]);
 
-const decoder = new TextDecoder();
+// A leading U+FEFF in an index path is part of the filename.
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
 /**
  * Reads a SHA-1 index that T3 wrote itself (versions 2 and 3). Anything else, including

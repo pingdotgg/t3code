@@ -6,6 +6,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -727,9 +728,9 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
   }),
 );
 
-it.effect(
-  "a review guide aimed at a text generator falls back to an agent that can read the checkout",
-  () =>
+it.effect.each(["openrouter", "opencode"] as const)(
+  "a review guide aimed at %s falls back to an agent that can read the checkout",
+  (writer) =>
     Effect.gen(function* () {
       const claude = ProviderInstanceId.make("claudeAgent");
       const driver = ProviderDriverKind.make("claudeAgent");
@@ -756,6 +757,7 @@ it.effect(
           }),
         } as ProviderInstance["snapshot"],
         orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+        investigatesCheckout: true,
         textGeneration: TextGeneration.TextGeneration.of({
           generateCommitMessage: () => Effect.die("unused"),
           generatePrContent: () => Effect.die("unused"),
@@ -768,6 +770,32 @@ it.effect(
               return {} as TextGeneration.ReviewGuideGenerationResult;
             }),
         }),
+      } satisfies ProviderInstance;
+      const writerId = ProviderInstanceId.make(writer);
+      const openCodeDriver = ProviderDriverKind.make("opencode");
+      const openCode = {
+        ...instance,
+        instanceId: writerId,
+        driverKind: openCodeDriver,
+        continuationIdentity: { driverKind: openCodeDriver, continuationKey: writerId },
+        snapshot: {
+          ...instance.snapshot,
+          getSnapshot: instance.snapshot.getSnapshot.pipe(
+            Effect.map((snapshot) => ({
+              ...snapshot,
+              instanceId: writerId,
+              driver: openCodeDriver,
+              supportsTextGeneration: true,
+            })),
+          ),
+        },
+        investigatesCheckout: false,
+        textGeneration: TextGenerationOperations.fromRunner(
+          "OpenCode",
+          TextGenerationOperations.withoutInvestigation("OpenCode", () =>
+            Effect.die("unexpected text-only request"),
+          ),
+        ),
       } satisfies ProviderInstance;
       const serviceWith = (instances: ReadonlyArray<ProviderInstance>) =>
         TextGeneration.make.pipe(
@@ -803,13 +831,14 @@ it.effect(
         baseBranch: "main",
         baseCommit: "abc",
         settledReview: "",
-        modelSelection: { instanceId: ProviderInstanceId.make("openrouter"), model: "some/model" },
+        modelSelection: { instanceId: writerId, model: "some/model" },
       };
-      yield* (yield* serviceWith([instance])).generateReviewGuide(input);
+      const writers = writer === "opencode" ? [openCode] : [];
+      yield* (yield* serviceWith([...writers, instance])).generateReviewGuide(input);
       expect(calls.map((selection) => selection.instanceId)).toEqual([claude]);
 
-      // With no agent ready, it says what is missing instead of looking up a provider by that id.
-      const failure = yield* Effect.flip((yield* serviceWith([])).generateReviewGuide(input));
+      // With no agent ready, it says what is missing instead of calling the selected writer.
+      const failure = yield* Effect.flip((yield* serviceWith(writers)).generateReviewGuide(input));
       expect(failure.detail).toMatch(
         /^Review guides need a coding agent that can read the checkout/,
       );

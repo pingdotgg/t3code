@@ -9,6 +9,8 @@ import {
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2DomainEvent,
+  IssueTrackerKind,
+  type ThreadIssueLink,
   type ThreadLinkedPullRequest,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -81,6 +83,7 @@ const thread = (
     readonly settledAt?: DateTime.Utc;
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
     readonly branchPullRequest?: ThreadLinkedPullRequest;
+    readonly issues?: ReadonlyArray<ThreadIssueLink>;
   } = {},
 ): OrchestrationV2DomainEvent => ({
   id: EventId.make(`created:${threadId}`),
@@ -102,6 +105,7 @@ const thread = (
     worktreePath: null,
     linkedPullRequest: overrides.linkedPullRequest ?? null,
     branchPullRequest: overrides.branchPullRequest ?? null,
+    ...(overrides.issues === undefined ? {} : { issues: overrides.issues }),
     activeProviderThreadId: null,
     ...(overrides.delegatedFrom === undefined ? {} : { delegatedFrom: overrides.delegatedFrom }),
     ...(overrides.departed === true
@@ -215,6 +219,54 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           );
         }
       }
+    }),
+  );
+
+  it.effect("reads only the scoped projects' threads through the project index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_project_updated_idx"),
+        ),
+        plan.map((row) => row.detail).join("\n"),
+      );
+    }),
+  );
+
+  it.effect("reads unscoped eligible threads through the active shell index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        plan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
+        ),
+        plan.map((row) => row.detail).join("\n"),
+      );
+
+      // Older settled title search must reject rows on indexed settled and lineage columns
+      // before SQLite reads the table row and parses payload_json.
+      const olderSettled = yield* sql<{
+        readonly opcode: string;
+        readonly p1: number;
+        readonly p3: number;
+      }>`EXPLAIN ${ThreadSearch.olderSettledTitleCandidatesQuery(sql, { before: "2026-06-01T00:00:00.000Z", projectIds: null })}`;
+      const seekIndex = olderSettled.findIndex((row) => row.opcode === "DeferredSeek");
+      assert.isAtLeast(seekIndex, 0);
+      const seek = olderSettled[seekIndex]!;
+      const tableReadIndex = olderSettled.findIndex(
+        (row, index) => index > seekIndex && row.opcode === "Column" && row.p1 === seek.p3,
+      );
+      const indexReadsBeforeTable = olderSettled
+        .slice(seekIndex + 1, tableReadIndex)
+        .filter((row) => row.opcode === "Column" && row.p1 === seek.p1);
+      assert.isAtLeast(indexReadsBeforeTable.length, 4);
     }),
   );
 
@@ -524,6 +576,13 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "user",
             "See [\\_first\\_ `one](https://example.test/firsthidden).\r\rSee [\\_secondparagraph\\_ `two](https://example.test/secondhidden).",
           ),
+          message(
+            escaped,
+            "heron-nested-tails",
+            "user",
+            String.raw`Inspect [\_\_nested\_\_.py](https://example.test/Foo_(bar_(baz))) and [quoted-plan](https://example.test/double-hidden "say \"v2\"") now`,
+          ),
+          message(escaped, "heron-multiline-tail", "user", "Keep [c](https://x.dev/multi-kept\n)"),
         ],
         projections.apply,
         { discard: true },
@@ -558,6 +617,8 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         ["_caption_", "_caption_"],
         ["literalneedle", "[sample](literalneedle)"],
         ["_secondparagraph_", "_secondparagraph_"],
+        ["__nested__.py", "Inspect __nested__.py and quoted-plan now"],
+        ["multi-kept", "[c](https://x.dev/multi-kept )"],
       ] as const) {
         const hits = (yield* search.search({ query })).matches;
         assert.deepEqual(
@@ -580,6 +641,8 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         "outerneedle",
         "firsthidden",
         "secondhidden",
+        "bar_(baz)",
+        "double-hidden",
       ]) {
         assert.deepEqual((yield* search.search({ query: hidden })).matches, [], hidden);
       }
@@ -677,10 +740,23 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
             [trust, true],
           ],
         );
+        const cyrillic = ThreadId.make("thread:cyrillic");
+        yield* Effect.forEach(
+          [
+            thread(cyrillic, project),
+            message(cyrillic, "cyrillic", "user", "Обновить ПОИСК ΟΔΥΣΣΕΑΣ"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
         // Without the index (an SQLite build without FTS5 trigrams) search scans instead.
         yield* sql`DROP TABLE orchestration_v2_message_search`;
         assert.deepEqual(yield* threadIds("検索"), [threadId]);
         assert.deepEqual(yield* threadIds("fts"), [threadId]);
+        // lower() folds only ASCII, so a scan still matches other scripts in any case.
+        for (const query of ["обновить поиск", "οδυσσεας"]) {
+          assert.deepEqual(yield* threadIds(query), [cyrillic], query);
+        }
       }),
   );
 });
@@ -744,6 +820,36 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
           messageThreadIds: [],
         }),
         id("note"),
+      );
+      // A thread linked to the issue a query names comes before one that only mentions it.
+      yield* Effect.forEach(
+        [
+          thread(id("mentions-issue"), project, { title: "Kestrel 41 notes", settledAt: old }),
+          thread(id("linked-issue"), project, {
+            title: "Weekly notes",
+            settledAt: old,
+            issues: [
+              {
+                tracker: IssueTrackerKind.make("github"),
+                host: "github.com",
+                scope: "pingdotgg/t3code",
+                key: "41",
+                projectId: project,
+                url: "https://github.com/pingdotgg/t3code/issues/41",
+                source: "manual",
+                linkedAt: DateTime.formatIso(old),
+                displayKey: "#41",
+                title: "Crash on start",
+              },
+            ],
+          }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      assert.deepEqual(
+        yield* search.searchOlderSettled({ query: "#41", before, messageThreadIds: [] }),
+        [id("linked-issue"), id("mentions-issue")],
       );
     }),
   );

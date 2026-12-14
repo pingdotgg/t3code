@@ -11,7 +11,9 @@ import android.net.Uri
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableStringBuilder
+import android.text.Layout
 import android.text.Spanned
+import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -48,8 +50,44 @@ private constructor(
     set(value) {
       if (field == value) return
       field = value
-      editor.hint = value
+      applyPlaceholder()
     }
+
+  override var placeholderHint: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      applyPlaceholder()
+    }
+
+  // A hinted placeholder is an offer the user can take: it shows whole, and an empty draft reports
+  // its size, so the composer grows to fit it.
+  private fun applyPlaceholder() {
+    editor.hint =
+      if (placeholderHint.isEmpty()) {
+        placeholder
+      } else {
+        SpannableStringBuilder(placeholder).append("\u2002").append(
+          placeholderHint,
+          HintPillSpan,
+          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+      }
+    reportContentSize()
+  }
+
+  /** The hinted placeholder's layout while it shows; TextView keeps its own hint layout private. */
+  private fun wrappedHintLayout(): Layout? {
+    val hint = editor.hint
+    val availableWidth = editor.width - editor.compoundPaddingLeft - editor.compoundPaddingRight
+    if (placeholderHint.isEmpty() || !editor.text.isNullOrEmpty() || hint == null || availableWidth <= 0) {
+      return null
+    }
+    return StaticLayout.Builder.obtain(hint, 0, hint.length, editor.paint, availableWidth)
+      .setLineSpacing(editor.lineSpacingExtra, editor.lineSpacingMultiplier)
+      .setIncludePad(editor.includeFontPadding)
+      .build()
+  }
 
   override var textColor: String = ""
     set(value) {
@@ -216,7 +254,7 @@ private constructor(
     )
 
   private fun reportContentSize() {
-    val layout = editor.layout ?: return
+    val layout = wrappedHintLayout() ?: editor.layout ?: return
     val density = editor.resources.displayMetrics.density
     val height = layout.height / density.toDouble()
     val singleLineWidth = if (layout.lineCount <= 1) layout.getLineWidth(0) / density.toDouble() else 0.0
@@ -647,5 +685,55 @@ class ComposerEditText(context: Context) : EditText(context) {
     val offset = currentLayout.getOffsetForHorizontal(line, adjX)
     return spanned.getSpans(offset, offset, ComposerChipSpan::class.java).firstOrNull()
       ?: if (offset > 0) spanned.getSpans(offset - 1, offset, ComposerChipSpan::class.java).firstOrNull() else null
+  }
+}
+
+/** An outlined pill around the hint, like web's keyboard hint; one unbreakable span. */
+private object HintPillSpan : ReplacementSpan() {
+  private fun textPaint(paint: Paint) = TextPaint(paint).apply { textSize = paint.textSize * 0.8f }
+
+  private fun padding(paint: Paint) = paint.textSize * 0.4f
+
+  override fun getSize(
+    paint: Paint,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    fm: Paint.FontMetricsInt?,
+  ): Int = ceil(textPaint(paint).measureText(text, start, end) + 2 * padding(paint)).toInt()
+
+  override fun draw(
+    canvas: Canvas,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    x: Float,
+    top: Int,
+    y: Int,
+    bottom: Int,
+    paint: Paint,
+  ) {
+    val label = textPaint(paint)
+    val metrics = label.fontMetrics
+    val stroke = paint.textSize / 16f
+    val height = metrics.descent - metrics.ascent + paint.textSize * 0.12f
+    val center = y + (paint.fontMetrics.ascent + paint.fontMetrics.descent) / 2
+    val width = label.measureText(text, start, end) + 2 * padding(paint)
+    val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = stroke
+      color = paint.color
+      alpha = paint.alpha * 2 / 5
+    }
+    canvas.drawRoundRect(
+      RectF(x + stroke / 2, center - height / 2, x + width - stroke / 2, center + height / 2),
+      height / 2,
+      height / 2,
+      outline,
+    )
+    if (text != null) {
+      val baseline = center - (metrics.ascent + metrics.descent) / 2
+      canvas.drawText(text, start, end, x + padding(paint), baseline, label)
+    }
   }
 }

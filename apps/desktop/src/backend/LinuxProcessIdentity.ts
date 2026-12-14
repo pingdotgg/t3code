@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Recovery reads /proc synchronously inside its helper process.
+// oxlint-disable effecttsgo/node-builtin-import -- Recovery reads /proc synchronously inside its helper process.
 import * as NodeFS from "node:fs";
 import * as NodeProcess from "node:process";
 

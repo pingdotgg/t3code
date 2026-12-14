@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Win32 job objects are reached through ffi-rs.
 import * as NodeModule from "node:module";
 
 // A single-executable server resolves packages on disk only through `require`.

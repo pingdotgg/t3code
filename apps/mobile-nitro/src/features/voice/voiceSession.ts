@@ -6,11 +6,13 @@ import {
   voiceInputBlocksSubmission,
   type PreparedVoiceTranscription,
   type VoiceDraftSnapshot,
+  type VoiceRecordingHandler,
   type VoiceInputPhase,
   type VoiceInputState,
   type VoiceRecorder,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
+import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -18,18 +20,20 @@ import { useSyncExternalStore } from "react";
 
 import { m as mNow } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
-import { readPreferences, savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
   preferredMicrophoneInput,
   rememberMicrophones,
 } from "./microphonePriority.ts";
+import { resolvePendingVoiceSend } from "./voiceInputPresentation.ts";
 
-const LEVEL_COUNT = 24;
+const LEVEL_COUNT = 128;
 const METERING_INTERVAL_MS = 80;
+const NO_SPEECH_NOTE_MS = 2_500;
 const NOISE_FLOOR_DECIBELS = -60;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(LEVEL_COUNT).fill(0);
@@ -122,6 +126,7 @@ export type VoiceInputTarget = {
   readonly label: string;
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
+  readonly recordingHandler: VoiceRecordingHandler | null;
 };
 
 export type VoiceInputSnapshot = {
@@ -131,6 +136,11 @@ export type VoiceInputSnapshot = {
   readonly elapsedSeconds: number;
   readonly levels: ReadonlyArray<number>;
   readonly focusedOwners: ReadonlySet<string>;
+  /** A send tapped during dictation; `committed` once the transcript is in that owner's draft. */
+  readonly pendingSend: { readonly ownerKey: string; readonly committed: boolean } | null;
+  /** The draft already held text when this recording began, so its meter must not cover it. */
+  readonly draftHadText: boolean;
+  readonly rawAudio: boolean;
 };
 
 const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
@@ -140,10 +150,22 @@ const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
   elapsedSeconds: 0,
   levels: SILENT_LEVELS,
   focusedOwners: new Set(),
+  pendingSend: null,
+  draftHadText: false,
+  rawAudio: false,
 };
 
 function capturesAudio(phase: VoiceInputPhase): boolean {
   return phase === "preparing" || phase === "recording";
+}
+
+const rawAudioEnabledAtom = Atom.make((get) => {
+  const preferences = get(preferencesAtom);
+  return preferences.dictationEnabled && preferences.rawAudioEnabled === true;
+});
+
+function canStartVoice(rawAudio: boolean): boolean {
+  return appAtomRegistry.get(rawAudio ? rawAudioEnabledAtom : dictationEnabledAtom);
 }
 
 /**
@@ -157,7 +179,10 @@ class GlobalVoiceSession {
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
+  private silenceTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeRoute: (() => void) | null = null;
+  private unsubscribeRawAudio: (() => void) | null = null;
+  private unsubscribeDictation: (() => void) | null = null;
   private unsubscribeAppState: (() => void) | null = null;
   private readonly recorder: VoiceRecorder & { uri: string | null } = {
     uri: null,
@@ -182,14 +207,27 @@ class GlobalVoiceSession {
     const focusedOwners = new Set(this.snapshot.focusedOwners);
     if (focused) focusedOwners.add(ownerKey);
     else focusedOwners.delete(ownerKey);
-    this.publish({ ...this.snapshot, focusedOwners });
+    // A send never fires into a draft the user has left.
+    const pendingSend =
+      !focused && this.snapshot.pendingSend?.ownerKey === ownerKey
+        ? null
+        : this.snapshot.pendingSend;
+    this.publish({ ...this.snapshot, focusedOwners, pendingSend });
   }
 
   start(target: VoiceInputTarget): Promise<void> {
+    const rawAudio = target.recordingHandler !== null;
+    if (!canStartVoice(rawAudio)) return Promise.resolve();
     const controller = this.ensureController();
     if (voiceInputBlocksSubmission(controller.currentState)) return Promise.resolve();
     this.target = target;
+    this.setPendingSend(null);
     this.startText = target.readDraft()?.text ?? null;
+    this.publish({
+      ...this.snapshot,
+      rawAudio,
+      draftHadText: (this.startText?.trim().length ?? 0) > 0,
+    });
     return controller.start();
   }
 
@@ -197,19 +235,71 @@ class GlobalVoiceSession {
     void this.controller?.stop();
   }
 
+  /** Finishes the owner's recording and holds a send until its transcript reaches the draft. */
+  queueSend(ownerKey: string): boolean {
+    const phase = this.controller?.currentState.phase;
+    if (
+      this.target?.ownerKey !== ownerKey ||
+      this.snapshot.rawAudio ||
+      this.snapshot.pendingSend !== null ||
+      (phase !== "recording" && phase !== "transcribing" && phase !== "post-processing")
+    ) {
+      return false;
+    }
+    this.setPendingSend({ ownerKey, committed: false });
+    if (phase === "recording") void this.controller?.stop();
+    return true;
+  }
+
+  /** Claims the owner's queued send once it may fire; the caller then sends the draft. */
+  takePendingSend(ownerKey: string): boolean {
+    const pending = this.snapshot.pendingSend;
+    if (
+      pending?.ownerKey !== ownerKey ||
+      resolvePendingVoiceSend(this.snapshot.state.phase, pending.committed) !== "fire"
+    ) {
+      return false;
+    }
+    this.setPendingSend(null);
+    return true;
+  }
+
   cancel(ownerKey?: string | null): void {
     if (ownerKey !== undefined && ownerKey !== null && this.target?.ownerKey !== ownerKey) return;
+    this.setPendingSend(null);
     this.controller?.cancel();
   }
 
+  private setPendingSend(pendingSend: VoiceInputSnapshot["pendingSend"]): void {
+    if (pendingSend === this.snapshot.pendingSend) return;
+    this.publish({ ...this.snapshot, pendingSend });
+  }
+
   retry(): Promise<void> {
-    return this.target ? this.start(this.target) : Promise.resolve();
+    // A fresh recording needs the composer's current model and attachment limits.
+    if (!this.target || this.target.recordingHandler || this.snapshot.state.phase !== "error")
+      return Promise.resolve();
+    return this.start(this.target);
   }
 
   private ensureController(): VoiceInputController {
     if (this.controller !== null) return this.controller;
     this.unsubscribeRoute = appAtomRegistry.subscribe(voiceRouteAtom, () => {
-      this.controller?.cancel();
+      if (!this.snapshot.rawAudio) this.controller?.cancel();
+    });
+    this.unsubscribeRawAudio = appAtomRegistry.subscribe(rawAudioEnabledAtom, (enabled) => {
+      const { rawAudio, state } = this.snapshot;
+      if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {
+        this.controller?.cancel();
+      }
+    });
+    this.unsubscribeDictation = appAtomRegistry.subscribe(dictationEnabledAtom, (enabled) => {
+      if (
+        !enabled &&
+        !this.snapshot.rawAudio &&
+        this.controller?.currentState.phase === "preparing"
+      )
+        this.controller.cancel();
     });
     this.unsubscribeAppState = onAppStateChange((state) => {
       if (state === "background") {
@@ -219,6 +309,8 @@ class GlobalVoiceSession {
     this.controller = new VoiceInputController({
       resolve: mNow,
       recorder: this.recorder,
+      canStart: () => canStartVoice(this.snapshot.rawAudio),
+      getRecordingHandler: () => this.target?.recordingHandler ?? null,
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);
         if (route !== null) return route.transcriber;
@@ -252,6 +344,11 @@ class GlobalVoiceSession {
       },
       commitDraft: (text, selection) => {
         this.target?.commitDraft(text, selection);
+        const pending = this.snapshot.pendingSend;
+        // Set before the controller goes idle, so the queued send sees the transcript.
+        if (pending !== null && pending.ownerKey === this.target?.ownerKey) {
+          this.snapshot = { ...this.snapshot, pendingSend: { ...pending, committed: true } };
+        }
       },
       onStateChange: (state) => this.handleStateChange(state),
     });
@@ -259,6 +356,7 @@ class GlobalVoiceSession {
   }
 
   private handleStateChange(state: VoiceInputState): void {
+    if (state.phase === "idle" && this.target?.recordingHandler) this.target = null;
     const previousPhase = this.snapshot.state.phase;
     let elapsedSeconds = this.snapshot.elapsedSeconds;
     let levels = this.snapshot.levels;
@@ -269,9 +367,16 @@ class GlobalVoiceSession {
         elapsedSeconds = 0;
       }
     }
+    const pendingSend =
+      this.snapshot.pendingSend !== null &&
+      resolvePendingVoiceSend(state.phase, this.snapshot.pendingSend.committed) === "clear"
+        ? null
+        : this.snapshot.pendingSend;
     this.publish({
       ...this.snapshot,
       state,
+      rawAudio: Boolean(this.target?.recordingHandler),
+      pendingSend,
       ownerKey: this.target?.ownerKey ?? null,
       label: this.target?.label ?? null,
       elapsedSeconds,
@@ -280,6 +385,14 @@ class GlobalVoiceSession {
     if (state.phase === "recording" && previousPhase !== "recording") {
       this.startRecordingActivity();
     }
+    // Silence is not a failure: its note clears itself.
+    if (this.silenceTimer !== null) clearTimeout(this.silenceTimer);
+    this.silenceTimer =
+      state.errorCode === "no-speech"
+        ? setTimeout(() => {
+            if (this.snapshot.state === state) this.controller?.cancel();
+          }, NO_SPEECH_NOTE_MS)
+        : null;
   }
 
   private startRecordingActivity(): void {
@@ -327,8 +440,14 @@ class GlobalVoiceSession {
   }
 
   dispose(): void {
+    if (this.silenceTimer !== null) clearTimeout(this.silenceTimer);
+    this.silenceTimer = null;
     this.unsubscribeRoute?.();
     this.unsubscribeRoute = null;
+    this.unsubscribeRawAudio?.();
+    this.unsubscribeRawAudio = null;
+    this.unsubscribeDictation?.();
+    this.unsubscribeDictation = null;
     this.unsubscribeAppState?.();
     this.unsubscribeAppState = null;
     this.stopRecordingActivity();
@@ -401,6 +520,7 @@ export function useLocalSpeechAvailable(): boolean {
 }
 
 export function useGlobalVoiceInput() {
+  const enabled = useAtomValue(dictationEnabledAtom);
   const route = useAtomValue(voiceRouteAtom);
   const snapshot = useSyncExternalStore(
     globalVoiceSession.subscribe,
@@ -408,10 +528,11 @@ export function useGlobalVoiceInput() {
     globalVoiceSession.getSnapshot,
   );
   const localSpeech = useLocalSpeechAvailable();
-  const isAvailable = route !== null ? route.transcriber !== null : localSpeech;
+  const isAvailable = enabled && (route !== null ? route.transcriber !== null : localSpeech);
   return {
     ...snapshot,
     isAvailable,
+    canRetry: !snapshot.rawAudio && isAvailable,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session: globalVoiceSession,
     stop: () => globalVoiceSession.stop(),

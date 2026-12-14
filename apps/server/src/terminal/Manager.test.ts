@@ -23,6 +23,7 @@ import {
   TerminalProviderInstanceNotFoundError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as FfiRs from "ffi-rs";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -50,6 +51,7 @@ import { expect, vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as WindowsProcessTable from "../process/windowsProcessTable.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -63,7 +65,7 @@ import {
   makePrepareTerminalLaunch,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
-import { layerNoTaskFolders } from "../orchestration-v2/ProviderTurnStartService.testkit.ts";
+import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
@@ -160,8 +162,9 @@ class FakePtyAdapter {
   private nextPid = 9000;
   exitOnSubscribe: PtyAdapter.PtyExitEvent | undefined;
 
-  constructor(mode: "sync" | "async" = "sync") {
+  constructor(mode: "sync" | "async" = "sync", initialPid = 9000) {
     this.mode = mode;
+    this.nextPid = initialPid;
   }
 
   spawn(
@@ -1388,8 +1391,109 @@ it.layer(
       processKillGraceMs: 0,
     }).pipe(
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
+      Effect.provideService(WindowsProcessTable.NativeBinding, null),
       Effect.provide(layerWithHostPlatform(platform)),
     );
+
+  const nativeWindowsHost =
+    HostProcess.Platform.defaultValue() === "win32" &&
+    ["x64", "arm64"].includes(HostProcess.Architecture.defaultValue());
+
+  it.effect.skipIf(!nativeWindowsHost)(
+    "reads the Windows process table via FFI without spawning PowerShell",
+    () =>
+      Effect.gen(function* () {
+        const processes = yield* WindowsProcessTable.readWindowsProcessTableNative();
+        expect(processes).not.toBeNull();
+        const self = processes!.find((entry) => entry.pid === process.pid);
+        expect(self).toBeDefined();
+        expect(self?.ppid).toBe(process.ppid);
+        expect(self?.name.toLowerCase()).toBe(process.execPath.split(/[\\/]/).pop()!.toLowerCase());
+
+        let runnerCalls = 0;
+        const { manager } = yield* createManager(5, {
+          processTable: null,
+          ptyAdapter: new FakePtyAdapter("sync", process.ppid),
+          subprocessPollIntervalMs: 60_000,
+        }).pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: () =>
+              Effect.sync(() => {
+                runnerCalls += 1;
+                throw new Error("native FFI is available; PowerShell must not run");
+              }),
+          }),
+          Effect.provide(layerWithHostPlatform("win32")),
+        );
+        yield* manager.open(openInput());
+        // `process.pid` is a live child of `process.ppid`, so native enumeration must detect it.
+        expect(yield* manager.hasActiveSubprocess({ threadId: "thread-1" })).toBe(true);
+        expect(runnerCalls).toBe(0);
+        yield* manager.close({ threadId: "thread-1" });
+      }),
+  );
+
+  it.effect("falls back to PowerShell when the native Windows process walk fails midway", () =>
+    Effect.gen(function* () {
+      // The walk yields the shell, then fails with ERROR_ACCESS_DENIED before reaching its child.
+      const binding = {
+        DataType: FfiRs.DataType,
+        load: (call: {
+          readonly funcName: string;
+          readonly paramsValue: Array<unknown>;
+          readonly errno?: boolean;
+        }) => {
+          const result = (value: number, errnoCode: number) =>
+            call.errno ? { value, errnoCode } : value;
+          if (call.funcName === "CreateToolhelp32Snapshot") return 1n;
+          if (call.funcName === "Process32FirstW") {
+            const entry = call.paramsValue[1] as Buffer;
+            entry.writeUInt32LE(9000, 8);
+            entry.writeUInt32LE(1, 32);
+            entry.write("pwsh.exe\0", 44, "utf16le");
+            return result(1, 0);
+          }
+          if (call.funcName === "Process32NextW") return result(0, 5);
+          return 1;
+        },
+      } as unknown as typeof FfiRs;
+      let runnerCalls = 0;
+      const { manager } = yield* createManager(5, {
+        processTable: null,
+        subprocessPollIntervalMs: 60_000,
+      }).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: () =>
+            Effect.sync(() => {
+              runnerCalls += 1;
+              return {
+                stdout: "100|9000|node.exe\n",
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              };
+            }),
+        }),
+        Effect.provide(layerWithHostPlatform("win32")),
+      );
+      yield* manager.open(openInput());
+      // The process table is read in the caller's context, as in production.
+      const busy = yield* manager
+        .hasActiveSubprocess({ threadId: "thread-1" })
+        .pipe(
+          Effect.provideService(WindowsProcessTable.NativeBinding, binding),
+          Effect.provideService(HostProcess.Architecture, "x64"),
+          Effect.provide(layerWithHostPlatform("win32")),
+        );
+      expect(busy).toBe(true);
+      expect(runnerCalls).toBe(1);
+      yield* manager.close({ threadId: "thread-1" });
+    }),
+  );
 
   it.effect.each([["linux", 1_000]] as const)(
     "bounds closeIdle's %s query so other operations on the thread still run",
@@ -1488,7 +1592,11 @@ it.layer(
           return yield* Effect.die("setup did not start an observed run");
         }
         const shell = ptyAdapter.processes[0]!;
-        shell.onKill = () => shell.emitExit({ exitCode: 0, signal: 0 });
+        const killed = yield* Deferred.make<void>();
+        shell.onKill = () => {
+          shell.emitExit({ exitCode: 0, signal: 0 });
+          Deferred.doneUnsafe(killed, Effect.void);
+        };
         shell.emitData(`${firstWrite}${lastWrite}`);
         yield* Deferred.await(written);
         const sentinel = String(shell.writes[0]).match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
@@ -1505,11 +1613,9 @@ it.layer(
         const done = yield* result.completion.pipe(Effect.forkChild({ startImmediately: true }));
         yield* TestClock.adjust("500 millis");
         yield* endRedraw;
-        // Closing flushes history, which waits out its debounce; this stays inside the 1 s prompt wait.
-        yield* TestClock.adjust("250 millis");
 
         expect(yield* Fiber.join(done)).toMatchObject({ exitCode: 0 });
-        expect(shell.killed).toBe(true);
+        yield* Deferred.await(killed);
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
@@ -1872,7 +1978,6 @@ it.layer(
       const charCodeAt = String.prototype.charCodeAt;
       let largeStringReads = 0;
       yield* Effect.gen(function* () {
-        // eslint-disable-next-line no-extend-native -- Count reads without retaining millions of spy call records.
         String.prototype.charCodeAt = function (this: string, index: number) {
           if (this.length > 4_096) largeStringReads += 1;
           return charCodeAt.call(this, index);
@@ -1888,7 +1993,6 @@ it.layer(
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {
-            // eslint-disable-next-line no-extend-native -- Restore the counting hook even when the test fails.
             String.prototype.charCodeAt = charCodeAt;
           }),
         ),
@@ -2182,14 +2286,12 @@ it.layer(
       expect(spawnInput).toBeDefined();
       if (!spawnInput) return;
 
-      expect(spawnInput.env.APPIMAGE).toBeUndefined();
-      expect(spawnInput.env.APPDIR).toBeUndefined();
-      expect(spawnInput.env.ARGV0).toBeUndefined();
-      expect(spawnInput.env.OWD).toBeUndefined();
+      for (const key of ["APPIMAGE", "APPDIR", "ARGV0", "OWD", "GSETTINGS_SCHEMA_DIR"]) {
+        expect(spawnInput.env).not.toHaveProperty(key);
+      }
       expect(spawnInput.env.PATH).toBe("/usr/local/bin:/usr/bin:/bin");
       expect(spawnInput.env.LD_LIBRARY_PATH).toBe("/home/user/.local/lib");
       expect(spawnInput.env.XDG_DATA_DIRS).toBe("/usr/local/share:/usr/share");
-      expect(spawnInput.env.GSETTINGS_SCHEMA_DIR).toBeUndefined();
       expect(spawnInput.env.TEST_TERMINAL_KEEP).toBe("keep-me");
     }),
   );
@@ -2742,7 +2844,7 @@ it.layer(
       yield* Deferred.await(exited);
       unsubExit();
 
-      // Opening another thread's terminal evicts the exited session while its debounced save is pending.
+      // The exited session was evicted. Its last save may still be in flight.
       yield* manager.open(openInput({ threadId: "thread-other", terminalId: "term-other" }));
 
       // Close thread-1 with deleteHistory; the evicted terminal's pending save must drain before erase.
