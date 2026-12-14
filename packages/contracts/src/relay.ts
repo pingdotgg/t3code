@@ -260,6 +260,7 @@ export const RelayManagedEndpointRecoveryProofPayload = Schema.Union([
     environmentId: EnvironmentId,
     cloudUserId: TrimmedNonEmptyString,
     tunnelId: TrimmedNonEmptyString,
+    missingDnsHostname: Schema.optionalKey(TrimmedNonEmptyString),
     origin: RelayManagedEndpointOrigin,
   }),
   Schema.Struct({

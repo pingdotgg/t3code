@@ -887,6 +887,54 @@ describe("ManagedEndpointProvider", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("restores a missing DNS record for the same ready tunnel, once", () => {
+    const tunnelCalls: TunnelCall[] = [];
+    const dnsCalls: DnsCall[] = [];
+    const dns = makeDnsClient(dnsCalls, [{ id: "old-record" }]);
+    const allocations = makeAllocations();
+    const layer = layerProvider(makePersistentTunnelClient(tunnelCalls), dns, allocations);
+
+    return Effect.gen(function* () {
+      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+      const key = { userId: "user_ABC", environmentId: "env_ABC" };
+      const origin = { localHttpHost: "127.0.0.1", localHttpPort: 3773 };
+      const { runtime, endpoint } = yield* provider.provision({ ...key, origin });
+      const hostname = expectedManagedHostname(key.environmentId);
+      const registration = { ...key, tunnelId: runtime.tunnelId!, origin, endpoint };
+      yield* dns.deleteRecord("old-record");
+      dnsCalls.length = 0;
+      tunnelCalls.length = 0;
+
+      const repair = provider.reconcileOrigin({
+        ...registration,
+        dnsRepair: { hostname, environmentPublicKey: "public-key" },
+      });
+      expect(yield* repair).toBe("ready");
+      expect(yield* allocations.get(key)).toMatchObject({
+        hostname,
+        tunnelId: runtime.tunnelId,
+        dnsRecordId: "created-record-id",
+      });
+      // Negative answers can stay cached after the record is back.
+      expect(yield* repair).toBe("ready");
+      expect(dnsCalls).toEqual([
+        { operation: "listRecords", input: hostname },
+        {
+          operation: "createRecord",
+          input: {
+            name: hostname,
+            type: "CNAME",
+            content: "tunnel-id.cfargotunnel.com",
+            proxied: true,
+            ttl: 1,
+          },
+        },
+        { operation: "listRecords", input: hostname },
+      ]);
+      expect(tunnelCalls.map((call) => call.operation)).toEqual(["get", "get"]);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("updates Cloudflare ingress once when the registered port changes", () => {
     const tunnelCalls: TunnelCall[] = [];
     const layer = layerProvider(makePersistentTunnelClient(tunnelCalls));

@@ -56,6 +56,7 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpServer from "effect/http/HttpServer";
@@ -377,6 +378,7 @@ type ManagedTunnelRecoveryProofInput = {
 } & (
   | {
       readonly action: "register";
+      readonly missingDnsHostname?: string;
       readonly tunnelId: string;
       readonly origin: RelayManagedEndpointOrigin;
     }
@@ -503,6 +505,7 @@ export class CloudLink extends Context.Service<
       | EnvironmentAuth.ServerAuthInternalError
       | ManagedLimits.ManagedPolicyRefusedError
     >;
+    readonly watchManagedTunnelDns: (localOrigin: string) => Effect.Effect<void>;
     readonly registerManagedTunnelRecovery: (
       localOrigin: string,
       options?: { readonly retryRuntimeFailures?: boolean },
@@ -1056,6 +1059,9 @@ const make = Effect.gen(function* () {
         ? {
             ...claims,
             action: "register" as const,
+            ...(input.missingDnsHostname === undefined
+              ? {}
+              : { missingDnsHostname: input.missingDnsHostname }),
             tunnelId: input.tunnelId,
             origin: input.origin,
           }
@@ -1090,9 +1096,10 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const registerManagedTunnelRecovery = Effect.fn(
-    "environment.cloud.registerManagedCloudTunnelRecovery",
-  )(function* (localOrigin: string, options?: { readonly retryRuntimeFailures?: boolean }) {
+  const prepareRegistration = Effect.fn("environment.cloud.prepareRegistration")(function* (
+    localOrigin: string,
+    missingDnsHostname?: string,
+  ) {
     const [runtimeConfig, relayUrl, cloudUserId, environmentCredential] = yield* Effect.all([
       secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
       secrets.get(RELAY_URL_SECRET),
@@ -1126,6 +1133,7 @@ const make = Effect.gen(function* () {
     const cloudUserIdValue = bytesToString(cloudUserId.value);
     const proof = yield* makeManagedTunnelRecoveryProof({
       action: "register",
+      ...(missingDnsHostname === undefined ? {} : { missingDnsHostname }),
       environmentId,
       cloudUserId: cloudUserIdValue,
       relayUrl: relayUrlValue,
@@ -1133,7 +1141,7 @@ const make = Effect.gen(function* () {
       origin,
     });
     const credential = bytesToString(environmentCredential.value);
-    const registered = yield* relayClientRequest({
+    const request = relayClientRequest({
       url: `${relayUrlValue}/v1/environments/${encodeURIComponent(environmentId)}/tunnel/recovery`,
       token: credential,
       payload: {
@@ -1143,7 +1151,59 @@ const make = Effect.gen(function* () {
         proof,
       },
       schema: RelayManagedEndpointRecoveryRegistrationResponse,
-    }).pipe(
+    });
+    return {
+      status: "prepared" as const,
+      request,
+      credential,
+      config,
+      configJson: bytesToString(runtimeConfig.value),
+      origin,
+    };
+  });
+
+  const watchManagedTunnelDns = Effect.fn("environment.cloud.watchManagedTunnelDns")(function* (
+    localOrigin: string,
+  ) {
+    yield* reachability.dnsRepairRequests.pipe(
+      Stream.runForEach(({ pid, hostname }) =>
+        Effect.gen(function* () {
+          if (
+            (yield* readCliDesiredLinkMode.pipe(withSecrets)) === "publish_only" ||
+            Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED))
+          ) {
+            return;
+          }
+          const registration = yield* prepareRegistration(localOrigin, hostname);
+          if (registration.status !== "prepared") return;
+          const current = yield* endpointRuntime.inspectConnector;
+          if (
+            current?.pid !== pid ||
+            current.hostname !== hostname ||
+            (current.readyConnections ?? 0) === 0
+          ) {
+            return;
+          }
+          // A DNS check must never activate a connector or escalate to provisioning.
+          yield* registration.request;
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("T3 Connect could not check the missing DNS record", {
+              error: error._tag,
+            }),
+          ),
+        ),
+      ),
+    );
+  });
+
+  const registerManagedTunnelRecovery = Effect.fn(
+    "environment.cloud.registerManagedCloudTunnelRecovery",
+  )(function* (localOrigin: string, options?: { readonly retryRuntimeFailures?: boolean }) {
+    const registration = yield* prepareRegistration(localOrigin);
+    if (registration.status !== "prepared") return registration;
+    const { request, config, configJson, origin, credential } = registration;
+    const registered = yield* request.pipe(
       Effect.catchTags({
         RelayRequestError: (error) =>
           error.rejection === "unauthorized"
@@ -1163,7 +1223,7 @@ const make = Effect.gen(function* () {
     const endpointRuntimeStatus = yield* activateManagedTunnelWithRetry(
       {
         config,
-        configJson: bytesToString(runtimeConfig.value),
+        configJson,
         origin,
       },
       options?.retryRuntimeFailures === true,
@@ -1821,6 +1881,7 @@ const make = Effect.gen(function* () {
       mintCredential: refused,
       reconcileDesiredLinkIfStillDesired: notDesired,
       linkFromHostRequest: refused,
+      watchManagedTunnelDns: Effect.fn("CloudLink.skipDnsRepairByPolicy")(() => Effect.void),
       registerManagedTunnelRecovery: notLinked,
       recoverManagedTunnel: notStarted,
       startManagedTunnelIfOriginConfirmed: notStarted,
@@ -1839,6 +1900,7 @@ const make = Effect.gen(function* () {
     mintCredential,
     reconcileDesiredLinkIfStillDesired,
     linkFromHostRequest,
+    watchManagedTunnelDns,
     registerManagedTunnelRecovery,
     recoverManagedTunnel,
     startManagedTunnelIfOriginConfirmed,
