@@ -2326,13 +2326,10 @@ function pullRequestRows(
   const others = relations?.others ?? [];
   if (others.length === 0) return linkRow(current);
   const expanded = model.pullRequestsExpanded;
+  // Open, the toggle stays where it was pressed, above the rows it revealed, so it folds them
+  // without a scroll past the list.
   return h.div.class("contents").children(
     linkRow(current),
-    expanded &&
-      h.div
-        .attr("data-thread-details-pr-list", "")
-        .class("flex flex-col")
-        .children(others.map(linkRow)),
     PlainButton(h, { onPress: ThreadDetailsCardMessage.ToggledPullRequests() })
       .attr("aria-expanded", expanded ? "true" : "false")
       .class(ROW, TONE_MUTED, "w-full active:scale-100")
@@ -2344,6 +2341,11 @@ function pullRequestRows(
               msg`${plural({ count: others.length }, { one: gtPart`Show ${{ count: others.length }} more`, other: gtPart`Show ${{ count: others.length }} more` })}`,
             ),
       ),
+    expanded &&
+      h.div
+        .attr("data-thread-details-pr-list", "")
+        .class("flex flex-col")
+        .children(others.map(linkRow)),
   );
 }
 
