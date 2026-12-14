@@ -371,11 +371,14 @@ function McpServerRows({
       </>
     );
   }
-  // Project transports can add or replace a server. They never share the environment row's sign-in.
+  // These are the environment's rows. A project replacing a transport must not borrow its sign-in.
   const gatewayServers = query.data.servers.filter(
     (server) => !projectServers.get(server.name)?.projectTransport,
   );
-  const projectRows = [...projectServers].filter(([, server]) => server.projectTransport);
+  const projectRows = query.data.servers.flatMap(({ name }) => {
+    const server = projectServers.get(name);
+    return server?.projectTransport ? [{ name, server }] : [];
+  });
   if (gatewayServers.length === 0 && projectRows.length === 0) {
     return (
       <>
@@ -424,7 +427,7 @@ function McpServerRows({
             <span />
             {canManage ? <span /> : null}
           </div>
-          {projectRows.map(([name, server], index) => (
+          {projectRows.map(({ name, server }, index) => (
             <div
               key={name}
               className={cn(
