@@ -65,14 +65,30 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     // is installed: one that is pulled or marked broken in that time never is.
     if (now - release.seenAt < DAY_MS) continue;
     const state = next.updateState;
-    if (state?.status === "failed" || state?.status === "unchanged") {
-      // One retry a day after a failure; after that, the next release.
-      if (release.retried || Date.parse(state.finishedAt ?? "") > now - DAY_MS) continue;
-      release.retried = true;
+    const retrying = state?.status === "failed" || state?.status === "unchanged";
+    // One retry a day after a failure; after that, the next release.
+    if (retrying && (release.retried || Date.parse(state?.finishedAt ?? "") > now - DAY_MS)) {
+      continue;
     }
     if (!(yield* isEligible)) return;
+    const waited = release;
     yield* runner
-      .updateProvider({ provider: next.driver, instanceId, canStart: isEligible })
+      .updateProvider({
+        provider: next.driver,
+        instanceId,
+        // Only the release that waited out its day; a retry is spent once its install starts. An
+        // installer that names no version before installing is trusted with the one checked here.
+        canStart: (version) =>
+          version === null || version.replace(/^v/, "") === latest.replace(/^v/, "")
+            ? isEligible.pipe(
+                Effect.tap((start) =>
+                  Effect.sync(() => {
+                    if (start && retrying) waited.retried = true;
+                  }),
+                ),
+              )
+            : Effect.succeed(false),
+      })
       .pipe(Effect.ignore);
   }
 });

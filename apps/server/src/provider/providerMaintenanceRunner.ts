@@ -67,8 +67,13 @@ export interface ProviderMaintenanceRunnerShape {
           readonly provider: ProviderDriverKind;
           readonly instanceId?: ProviderInstanceId | undefined;
           readonly targetVersion?: string | undefined;
-          /** Read once the update holds its lock; false drops it without installing. */
-          readonly canStart?: Effect.Effect<boolean> | undefined;
+          /**
+           * Read once the update holds its lock, with the version it would install; false drops it
+           * without installing and puts back the update state it replaced.
+           */
+          readonly canStart?:
+            | ((candidateVersion: string | null) => Effect.Effect<boolean>)
+            | undefined;
         },
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
 }
@@ -508,6 +513,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         { enabledOnly: true },
       );
     const stateRecipientsRef = yield* Ref.make(yield* siblingsOnInstallation(targetKey));
+    const previousUpdateState =
+      (yield* providerRegistry.getProviders).find(
+        (candidate) => candidate.instanceId === instanceId,
+      )?.updateState ?? null;
 
     const startedAtRef = yield* Ref.make<string | null>(null);
     const settled = yield* Ref.make(false);
@@ -641,6 +650,15 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         : "The latest provider version is incompatible with this T3 Code release. Review provider settings.",
                 }),
               );
+            }
+            // The wait for another installer can outlast the reason an automatic update was
+            // started, and a newer release can land after it was chosen.
+            if (
+              typeof target !== "string" &&
+              target.canStart &&
+              !(yield* target.canStart(candidateVersion))
+            ) {
+              return yield* finish(previousUpdateState);
             }
 
             if (targetVersion === undefined) {
@@ -840,10 +858,6 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
           },
         );
 
-        // The wait for another installer can outlast the reason an automatic update was started.
-        if (typeof target !== "string" && target.canStart && !(yield* target.canStart)) {
-          return yield* finish(null);
-        }
         return yield* runCommandAndVerify().pipe(Effect.catchCause(recordFailedUpdate));
       },
     );

@@ -373,7 +373,15 @@ describe("providerMaintenanceRunner", () => {
       ]);
       const runner = yield* makeTestRunner(registry);
       const otherServerBusy = yield* Ref.make(false);
-      const sweep = ProviderAutoUpdate.sweep(Ref.get(otherServerBusy), new Map()).pipe(
+      // Counts eligibility reads, so work can start at an exact point inside a sweep.
+      const eligibilityReads = yield* Ref.make(0);
+      const busyFromRead = yield* Ref.make(Number.POSITIVE_INFINITY);
+      const machineBusy = Effect.all([
+        Ref.get(otherServerBusy),
+        Ref.getAndUpdate(eligibilityReads, (reads) => reads + 1),
+        Ref.get(busyFromRead),
+      ]).pipe(Effect.map(([busy, read, busyFrom]) => busy || read >= busyFrom));
+      const sweep = ProviderAutoUpdate.sweep(machineBusy, new Map()).pipe(
         Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
         Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
       );
@@ -401,6 +409,13 @@ describe("providerMaintenanceRunner", () => {
       assert.strictEqual((yield* registry.getProviders)[1]?.updateState?.status, "failed");
 
       yield* TestClock.adjust("1 day");
+      // Work starts elsewhere as the retry takes its lock (the third read): the retry is not spent.
+      yield* Ref.set(eligibilityReads, 0);
+      yield* Ref.set(busyFromRead, 2);
+      yield* sweep;
+      assert.deepStrictEqual(installed, ["native-agent"]);
+      assert.strictEqual((yield* registry.getProviders)[0]?.updateState?.status, "failed");
+      yield* Ref.set(busyFromRead, Number.POSITIVE_INFINITY);
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent", "native-agent"]);
       yield* TestClock.adjust("1 day");
@@ -408,9 +423,17 @@ describe("providerMaintenanceRunner", () => {
       assert.deepStrictEqual(installed, ["native-agent", "native-agent"]);
 
       const target = { provider: NATIVE_CLI_DRIVER, instanceId: candidate.instanceId };
-      yield* runner.updateProvider({ ...target, canStart: Effect.succeed(false) });
+      // The installer's version reaches `canStart`, which can refuse a newer release.
+      const offered: Array<string | null> = [];
+      yield* runner.updateProvider({
+        provider: baseProvider.driver,
+        instanceId: baseProvider.instanceId,
+        canStart: (version) => Effect.sync(() => offered.push(version)).pipe(Effect.as(false)),
+      });
+      assert.deepStrictEqual(offered, ["1.0.0"]);
+      yield* runner.updateProvider({ ...target, canStart: () => Effect.succeed(false) });
       assert.strictEqual(installed.length, 2);
-      assert.isUndefined((yield* registry.getProviders)[0]?.updateState);
+      assert.strictEqual((yield* registry.getProviders)[0]?.updateState?.status, "failed");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
