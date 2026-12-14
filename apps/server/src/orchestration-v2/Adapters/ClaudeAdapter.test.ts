@@ -5614,6 +5614,25 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       sdkResetSeconds: 60,
     },
     {
+      name: "429 short retry after",
+      status: 429,
+      cooldown: "short retry after",
+      seconds: 256,
+      proxy: true,
+      modelScoped: false,
+      result:
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (retry after 4m16s)",
+    },
+    {
+      name: "429 short retry after without duration",
+      status: 429,
+      cooldown: "short retry after without duration",
+      seconds: 0,
+      proxy: true,
+      result:
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (retry after unknown)",
+    },
+    {
       name: "429 proxy retry after last error",
       status: 429,
       cooldown: "retry after last error",
@@ -5712,7 +5731,9 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         const modelReset = DateTime.formatIso(
           DateTime.makeUnsafe(DateTime.toEpochMillis(now) + row.seconds * 1_000),
         );
-        if (row.proxy) {
+        if ("modelScoped" in row && !row.modelScoped) {
+          assert.equal(terminal.modelCooldown, undefined);
+        } else if (row.proxy) {
           assert.equal(terminal.modelCooldown?.resetAt, modelReset);
           assert.equal(
             terminal.modelCooldown?.accountResetAt,
