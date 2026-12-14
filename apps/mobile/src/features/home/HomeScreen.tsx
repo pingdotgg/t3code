@@ -541,6 +541,10 @@ export function HomeScreen(props: HomeScreenProps) {
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: listTab.projectRefs,
+    settledProjectRefs: listTab.settledProjectRefs,
+    ...(listTab.excludedProjectKeys === undefined
+      ? {}
+      : { excludedProjectKeys: listTab.excludedProjectKeys }),
     excludeAgentCreated: listTab.excludeAgentCreated,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,

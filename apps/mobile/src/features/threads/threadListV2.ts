@@ -696,6 +696,7 @@ export function buildThreadListV2Items(input: {
     readonly projectId: ProjectId;
   }> | null;
   readonly delegatedUnderParent?: ReadonlySet<string>;
+  readonly excludedProjectKeys?: ReadonlySet<string>;
   readonly excludeAgentCreated?: boolean;
   readonly searchQuery: string;
   readonly matchedThreadKeys?: ReadonlySet<string>;
@@ -744,6 +745,7 @@ export function buildThreadListV2Items(input: {
     environmentId: input.environmentId,
     scopedProjectKeys,
     delegatedUnderParent: input.delegatedUnderParent,
+    excludedProjectKeys: input.excludedProjectKeys,
     excludeAgentCreated: input.excludeAgentCreated,
     settlementEnvironmentIds: input.settlementEnvironmentIds,
     snoozeEnvironmentIds: input.snoozeEnvironmentIds,

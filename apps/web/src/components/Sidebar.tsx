@@ -438,6 +438,7 @@ interface SidebarThreadPartitionInput {
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   /** Tasks linked environments run for a listed thread; they show under it. */
   readonly delegatedUnderParent: ReadonlySet<string>;
+  readonly excludedProjectKeys: ReadonlySet<string>;
   readonly excludeAgentCreated: boolean;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
@@ -475,6 +476,7 @@ function resolveDraggedSettledOrder(
 
 // The settled shelf's page count resets per list; the No project tab is its own list.
 const NO_PROJECT_TAB_SCOPE_KEY = "\0no-project-tab";
+const EMPTY_KEYS: ReadonlySet<string> = new Set();
 
 function routeThreadOnly(
   threads: readonly EnvironmentThreadShell[],
@@ -489,6 +491,8 @@ function routeThreadOnly(
 function useSidebarThreads(input: {
   readonly projectScopeKey: string | null;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
+  readonly excludedProjectKeys: ReadonlySet<string>;
+  readonly settledScopeProjectKeys: ReadonlySet<string>;
   readonly excludeAgentCreated: boolean;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
@@ -505,6 +509,8 @@ function useSidebarThreads(input: {
   const {
     projectScopeKey,
     scopedProjectKeys,
+    excludedProjectKeys,
+    settledScopeProjectKeys,
     excludeAgentCreated,
     serverConfigs,
     connectedEnvironmentIds,
@@ -562,6 +568,7 @@ function useSidebarThreads(input: {
     threads,
     scopedProjectKeys,
     delegatedUnderParent,
+    excludedProjectKeys,
     excludeAgentCreated,
     serverConfigs,
     connectedEnvironmentIds,
@@ -577,7 +584,7 @@ function useSidebarThreads(input: {
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
       environmentIds: [...serverConfigs.keys()],
-      scopedProjectKeys,
+      scopedProjectKeys: settledScopeProjectKeys,
       excludeAgentCreated,
     }),
     expanded: settledShelfExpanded,
@@ -717,6 +724,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     threads,
     scopedProjectKeys,
     delegatedUnderParent,
+    excludedProjectKeys,
     excludeAgentCreated,
     serverConfigs,
     optimisticDrop,
@@ -731,6 +739,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     now: preciseNow,
     scopedProjectKeys,
     delegatedUnderParent,
+    excludedProjectKeys,
     excludeAgentCreated,
     snoozeEnvironmentIds: serverConfigs,
     settlementEnvironmentIds: serverConfigs,
@@ -1244,15 +1253,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // already lists the row; the active row's ref callback scrolls to it.
   const noProjectTabKeys = threadListTabProjectKeys(projects, "no-project");
   const projectsTabKeys = threadListTabProjectKeys(projects, "projects");
+  const projectsResolved = allProjectSnapshotsReady && allProjectConfigsReady;
   const { widensScope: revealWidensScope, thread: revealThread } = resolveSidebarRouteReveal({
     reveal: routeReveal,
     routeKey: routeRevealKey,
     routeKeyInPlace,
     isSearching: isSearchingThreads,
     scopedProjectKeys:
-      persistedThreadTab === "no-project"
-        ? noProjectTabKeys
-        : (chosenScopeProjectKeys ?? projectsTabKeys),
+      persistedThreadTab === "no-project" ? noProjectTabKeys : chosenScopeProjectKeys,
+    excludedProjectKeys: persistedThreadTab === "no-project" ? EMPTY_KEYS : noProjectTabKeys,
     excludeAgentCreated: persistedThreadTab === "no-project" && !persistedShowAgentStartedThreads,
     delegatedUnderParent,
     // An unsent draft's key names no thread, so it never scans the list.
@@ -1262,8 +1271,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : undefined,
   });
   // A revealed thread opens the tab that lists it, and in Projects the scope widens to every project.
+  // Until every project's config loads, a scratch project can read as a regular one.
   const revealTab: ThreadListTab | null =
-    revealWidensScope && revealThread !== undefined
+    revealWidensScope && revealThread !== undefined && projectsResolved
       ? noProjectTabKeys.has(`${revealThread.environmentId}:${revealThread.projectId}`)
         ? "no-project"
         : "projects"
@@ -1327,8 +1337,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const scopedProjectKeys = inNoProjectTab
     ? noProjectTabKeys
     : revealTab === "projects"
-      ? projectsTabKeys
-      : (chosenScopeProjectKeys ?? projectsTabKeys);
+      ? null
+      : chosenScopeProjectKeys;
+  const excludedProjectKeys = inNoProjectTab ? EMPTY_KEYS : noProjectTabKeys;
+  // Older settled rows load per project, so Projects asks for every known project but scratch.
+  const settledScopeProjectKeys = scopedProjectKeys ?? projectsTabKeys;
   const excludeAgentCreated = inNoProjectTab && !showAgentStartedThreads;
   const setThreadTab = useStableCallback((tab: ThreadListTab) => {
     if (tab === threadTab) return;
@@ -1338,7 +1351,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const awaitingUserCount = (tab: ThreadListTab) =>
     countThreadsAwaitingUser(threads, {
-      scopedProjectKeys: tab === "no-project" ? noProjectTabKeys : projectsTabKeys,
+      scopedProjectKeys: tab === "no-project" ? noProjectTabKeys : null,
+      excludedProjectKeys: tab === "no-project" ? EMPTY_KEYS : noProjectTabKeys,
       excludeAgentCreated: tab === "no-project" && !showAgentStartedThreads,
       delegatedUnderParent,
     });
@@ -1494,6 +1508,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } = useSidebarThreads({
     projectScopeKey,
     scopedProjectKeys,
+    excludedProjectKeys,
+    settledScopeProjectKeys,
     excludeAgentCreated,
     serverConfigs,
     connectedEnvironmentIds,
@@ -2423,6 +2439,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           session.promotedTo == null &&
           (scopedProjectKeys === null ||
             scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)) &&
+          !excludedProjectKeys.has(`${session.environmentId}:${session.projectId}`) &&
           (draftTerminalLabel(session, draftTerminalLabels) !== null ||
             composerDraftHasUserContent(store.draftsByThreadKey[draftKey])),
       ),

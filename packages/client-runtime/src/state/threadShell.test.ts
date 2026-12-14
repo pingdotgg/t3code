@@ -1150,6 +1150,13 @@ describe("filterVisibleThreadListThreads", () => {
     expect(ids("no-project", true)).toEqual(["typed", "imported"]);
     expect(ids("no-project", false)).toEqual(["typed", "imported", "bot"]);
     expect(ids("projects", true)).toEqual(["repo-work"]);
+    // Projects lists everything but scratch, so a thread whose project has not loaded stays listed.
+    const unloaded = thread("unloaded", "not-loaded-yet", "user");
+    expect(
+      filterVisibleThreadListThreads([...threads, unloaded], {
+        excludedProjectKeys: threadListTabProjectKeys(projects, "no-project"),
+      }).map((entry) => entry.id),
+    ).toEqual(["repo-work", "unloaded"]);
   });
 
   it("lists a moved thread once, where it continues", () => {

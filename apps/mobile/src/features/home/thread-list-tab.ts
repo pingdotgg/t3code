@@ -54,7 +54,7 @@ export function useThreadListTab(input: {
     () => ({
       projects: countThreadsAwaitingUser(threads, {
         environmentId,
-        scopedProjectKeys: tabProjectKeys.projects,
+        excludedProjectKeys: tabProjectKeys["no-project"],
       }),
       "no-project": countThreadsAwaitingUser(threads, {
         environmentId,
@@ -70,7 +70,10 @@ export function useThreadListTab(input: {
     showAgentStartedThreads,
     excludeAgentCreated: tab === "no-project" && !showAgentStartedThreads,
     filterScope,
-    projectRefs: filterScope?.projectRefs ?? tabProjectRefs,
+    // Projects lists everything but scratch, so threads of projects not loaded yet stay listed.
+    projectRefs: filterScope?.projectRefs ?? (tab === "no-project" ? tabProjectRefs : null),
+    excludedProjectKeys: tab === "no-project" ? undefined : tabProjectKeys["no-project"],
+    settledProjectRefs: filterScope?.projectRefs ?? tabProjectRefs,
     awaitingUser,
     setTab: (next: ThreadListTab) => void savePreferences({ threadListTab: next }),
     toggleShowAgentStartedThreads: () =>

@@ -406,6 +406,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     pendingTasks,
     environmentId: options.selectedEnvironmentId,
     projectRefs: listTab.projectRefs,
+    settledProjectRefs: listTab.settledProjectRefs,
+    ...(listTab.excludedProjectKeys === undefined
+      ? {}
+      : { excludedProjectKeys: listTab.excludedProjectKeys }),
     excludeAgentCreated: listTab.excludeAgentCreated,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,

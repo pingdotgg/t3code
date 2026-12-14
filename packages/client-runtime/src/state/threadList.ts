@@ -47,6 +47,8 @@ export type VisibleThreadListThread = Pick<
 export interface FilterVisibleThreadListOptions {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly scopedProjectKeys?: ReadonlySet<string> | null | undefined;
+  /** Leaves out these projects' threads; threads of projects not loaded yet stay listed. */
+  readonly excludedProjectKeys?: ReadonlySet<string> | undefined;
   readonly delegatedUnderParent?: ReadonlySet<string> | undefined;
   /** Leaves out threads an agent created, such as ones a bot opened over MCP. */
   readonly excludeAgentCreated?: boolean | undefined;
@@ -111,6 +113,7 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
   const delegatedUnderParent = options.delegatedUnderParent ?? EMPTY_KEYS;
   const environmentId = options.environmentId ?? null;
   const scopedProjectKeys = options.scopedProjectKeys ?? null;
+  const excludedProjectKeys = options.excludedProjectKeys ?? EMPTY_KEYS;
   const excludeAgentCreated = options.excludeAgentCreated === true;
   const listed = threads.filter(
     (thread) =>
@@ -123,6 +126,7 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
       (environmentId === null || thread.environmentId === environmentId) &&
       (scopedProjectKeys === null ||
         scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)) &&
+      !excludedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`) &&
       !(excludeAgentCreated && thread.source?.createdBy === "agent"),
   );
   // Only a continuation the list shows hides its source; otherwise both would vanish.
@@ -223,6 +227,7 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly scopedProjectKeys?: ReadonlySet<string> | null | undefined;
   readonly delegatedUnderParent?: ReadonlySet<string> | undefined;
+  readonly excludedProjectKeys?: ReadonlySet<string> | undefined;
   readonly excludeAgentCreated?: boolean | undefined;
   readonly snoozeEnvironmentIds?: EnvironmentLookup | undefined;
   readonly settlementEnvironmentIds?: EnvironmentLookup | undefined;
@@ -260,6 +265,7 @@ export function partitionThreadList<T extends PartitionableThread>(
     environmentId: input.environmentId,
     scopedProjectKeys: input.scopedProjectKeys,
     delegatedUnderParent: input.delegatedUnderParent,
+    excludedProjectKeys: input.excludedProjectKeys,
     excludeAgentCreated: input.excludeAgentCreated,
   });
   const workingShelfEnabled = input.workingShelfEnabled === true;
