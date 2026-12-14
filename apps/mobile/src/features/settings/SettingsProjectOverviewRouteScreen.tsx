@@ -6,7 +6,10 @@ import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import {
+  countListedProjectThreads,
+  planProjectRemoval,
+} from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -251,6 +254,10 @@ function ProjectOverviewContent(props: {
       },
       m,
     );
+    const expectedThreadCounts = members.map(
+      (member) =>
+        countListedProjectThreads(threads, member) + readUnloadedThreadCount([member], threads),
+    );
     Dialog.confirm({
       title: plan.targetKind === "checkout" ? gt`Remove checkout` : gt`Remove project`,
       message: plan.confirmationMessage,
@@ -261,11 +268,15 @@ function ProjectOverviewContent(props: {
         void (async () => {
           setIsRemoving(true);
           if (!checkRemovalAccess(members)) return;
-          for (const member of members) {
+          for (const [index, member] of members.entries()) {
             if (!checkRemovalAccess([member])) return;
             const result = await deleteProject({
               environmentId: member.environmentId,
-              input: { projectId: member.id, force: true },
+              input: {
+                projectId: member.id,
+                force: true,
+                expectedThreadCount: expectedThreadCounts[index]!,
+              },
             });
             if (result._tag === "Failure") {
               if (!isAtomCommandInterrupted(result)) {

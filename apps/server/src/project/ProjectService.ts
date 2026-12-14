@@ -1,5 +1,6 @@
 import {
   CommandId,
+  isListedThreadLineage,
   type OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectId,
@@ -75,6 +76,7 @@ export interface ProjectDeleteInput {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   readonly force?: boolean;
+  readonly expectedThreadCount?: number;
 }
 
 export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundError>()(
@@ -105,6 +107,16 @@ export class ProjectNotEmptyError extends Schema.TaggedError<ProjectNotEmptyErro
 ) {
   override get message(): string {
     return `Project ${this.projectId} is not empty.`;
+  }
+}
+
+/** Threads were added after the user confirmed how many a forced delete removes. */
+export class ProjectThreadsChangedError extends Schema.TaggedError<ProjectThreadsChangedError>()(
+  "ProjectThreadsChangedError",
+  { projectId: ProjectId, expectedThreadCount: Schema.Number, threadCount: Schema.Number },
+) {
+  override get message(): string {
+    return `Threads were added to this project since you confirmed. It now has ${this.threadCount}; nothing was deleted. Remove it again to review them.`;
   }
 }
 
@@ -143,6 +155,7 @@ export type ProjectServiceError =
   | ProjectNotFoundError
   | ProjectConflictError
   | ProjectNotEmptyError
+  | ProjectThreadsChangedError
   | ProjectInvalidError
   | ProjectOperationError;
 
@@ -883,6 +896,18 @@ export const make = Effect.gen(function* () {
     );
     if (projectThreads.length > 0 && input.force !== true) {
       return yield* new ProjectNotEmptyError({ projectId });
+    }
+    if (input.expectedThreadCount !== undefined) {
+      const threadCount = snapshot.threads.filter((thread) =>
+        isListedThreadLineage(thread.lineage),
+      ).length;
+      if (threadCount > input.expectedThreadCount) {
+        return yield* new ProjectThreadsChangedError({
+          projectId,
+          expectedThreadCount: input.expectedThreadCount,
+          threadCount,
+        });
+      }
     }
     // Delete children durably before the project so a failed cascade can be retried.
     yield* Effect.forEach(

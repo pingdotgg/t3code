@@ -6,7 +6,10 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import {
+  countListedProjectThreads,
+  planProjectRemoval,
+} from "@t3tools/client-runtime/state/projects";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import {
   checkProjectAccess,
@@ -357,10 +360,7 @@ function ProjectDetail({
     group.memberProjects.every((member) => member.isScratch) &&
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
 
-  const removeMembers = async (
-    members: ReadonlyArray<SidebarProjectGroupMember>,
-    confirmedMessage?: string,
-  ) => {
+  const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
     if (checkProjectAccess(members, gt`Failed to remove project`)) return;
     const api = readLocalApi();
     if (!api) return;
@@ -377,14 +377,15 @@ function ProjectDetail({
       },
       resolveMessage,
     );
-    if (confirmationMessage !== confirmedMessage) {
-      const confirmed = await settlePromise(() =>
-        api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
-      );
-      if (confirmed._tag === "Failure" || !confirmed.value) return;
-      // Deletion is forced, so recount: threads added while the dialog was open re-ask.
-      return removeMembers(members, confirmationMessage);
-    }
+    const expectedThreadCounts = members.map(
+      (member) =>
+        countListedProjectThreads(threads, member) + readUnloadedThreadCount([member], threads),
+    );
+    const confirmed = await settlePromise(() =>
+      api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
+    );
+    if (confirmed._tag === "Failure" || !confirmed.value) return;
+    if (checkProjectAccess(members, gt`Failed to remove project`)) return;
 
     const draftStore = useComposerDraftStore.getState();
     const remainingMember = allMembers.find(
@@ -394,7 +395,7 @@ function ProjectDetail({
             member.environmentId === candidate.environmentId && member.id === candidate.id,
         ),
     );
-    for (const member of members) {
+    for (const [index, member] of members.entries()) {
       if (checkProjectAccess([member], gt`Failed to remove project`)) return;
       const memberThreads = projectThreads.filter(
         (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
@@ -405,6 +406,7 @@ function ProjectDetail({
           input: {
             projectId: member.id,
             force: true,
+            expectedThreadCount: expectedThreadCounts[index]!,
           },
         }),
         () => undefined,

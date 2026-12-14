@@ -88,3 +88,16 @@ export function planProjectRemoval<
 
   return { projectThreads, isWholeGroup, targetKind, confirmationMessage };
 }
+
+/** The listed threads of one checkout this client holds, as counted in its removal confirm. */
+export function countListedProjectThreads(
+  threads: ReadonlyArray<Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "lineage">>,
+  member: Pick<EnvironmentProject, "environmentId" | "id">,
+): number {
+  return threads.filter(
+    (thread) =>
+      thread.environmentId === member.environmentId &&
+      thread.projectId === member.id &&
+      isListedThreadLineage(thread.lineage),
+  ).length;
+}
