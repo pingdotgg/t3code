@@ -71,7 +71,7 @@ it("tells apart same-named files cited in a footnote's continuation paragraph", 
 it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),
-  ).toEqual(["important description. inline-example.ts · L42"]);
+  ).toEqual(["important description. /tmp/inline-example.ts:42"]);
   expect(assistantSegments("[important\ndescription](/tmp/actual.ts)")).toEqual([
     "important description",
   ]);
@@ -90,7 +90,7 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
     " second",
   ]);
   expect(assistantSegments("See <code>./src/index.ts:42</code>.", "/work")).toEqual([
-    "See index.ts · L42.",
+    "See ./src/index.ts:42.",
   ]);
   expect(
     assistantSegments(
@@ -175,7 +175,7 @@ it.each([
     source: "assistant",
     cwd: "/workspace/repo",
     text: "[src/notes.ts](src/notes.ts:42-64) and `test/notes.ts:42-64`",
-    expected: ["notes.ts · repo/src · L42–64 and notes.ts · repo/test · L42–64"],
+    expected: ["notes.ts · L42–64 and test/notes.ts:42-64"],
   },
   {
     source: "assistant",

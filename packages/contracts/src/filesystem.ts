@@ -16,6 +16,7 @@ export type FilesystemGetMetadataInput = typeof FilesystemGetMetadataInput.Type;
 
 export const FilesystemEntryMetadata = Schema.Struct({
   kind: Schema.Literals(["file", "directory", "other"]),
+  resolvedPath: Schema.optionalKey(NonBlankString),
   byteLength: Schema.optionalKey(NonNegativeInt),
   mimeType: Schema.optionalKey(TrimmedNonEmptyString),
 });

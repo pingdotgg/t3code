@@ -1,13 +1,16 @@
 import { isLocalEditorFileUrl } from "@t3tools/contracts";
 import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import {
-  inlineCodeFilePathCandidate,
-  isRelativeFilePath,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
+  resolveInlineCodeFilePath,
   resolveMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
-import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
+import {
+  type FilePathPosition,
+  formatFilePathPosition,
+  parseFileUrlHref,
+} from "@t3tools/shared/fileLinks";
 
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
 import { isTerminalLinkActivation } from "./terminal-links";
@@ -19,6 +22,7 @@ export interface MarkdownFileLinkMeta {
   displayPath: string;
   workspaceRelativePath: string | null;
   basename: string;
+  entryKind?: "file" | "directory";
   line?: number;
   column?: number;
   endLine?: number;
@@ -63,14 +67,10 @@ export function isLocalEditorFileHref(href: string): boolean {
 
 // Every message resolves its links and code spans more than once while rendering.
 const MAX_MEMOIZED = 4_000;
-const inlineCodeMetas = new Map<string, MarkdownFileLinkMeta | null>();
+const inlineCodePositions = new Map<string, FilePathPosition | null>();
 const linkMetas = new Map<string, MarkdownFileLinkMeta | null>();
 
-function memoized(
-  cache: Map<string, MarkdownFileLinkMeta | null>,
-  key: string,
-  resolve: () => MarkdownFileLinkMeta | null,
-): MarkdownFileLinkMeta | null {
+function memoized<A>(cache: Map<string, A>, key: string, resolve: () => A): A {
   const cached = cache.get(key);
   if (cached !== undefined) return cached;
   if (cache.size >= MAX_MEMOIZED) cache.clear();
@@ -79,40 +79,14 @@ function memoized(
   return meta;
 }
 
-export function resolveInlineCodeFileLinkMeta(
+export function resolveInlineCodeFilePosition(
   codeText: string,
   cwd?: string,
   baseDir: string | undefined = cwd,
-): MarkdownFileLinkMeta | null {
-  return memoized(inlineCodeMetas, `${cwd ?? ""}\u0000${baseDir ?? ""}\u0000${codeText}`, () =>
-    resolveInlineCodeFileLinkMetaUncached(codeText, cwd, baseDir),
+): FilePathPosition | null {
+  return memoized(inlineCodePositions, `${cwd ?? ""}\u0000${baseDir ?? ""}\u0000${codeText}`, () =>
+    resolveInlineCodeFilePath(codeText, cwd, baseDir),
   );
-}
-
-function resolveInlineCodeFileLinkMetaUncached(
-  codeText: string,
-  cwd: string | undefined,
-  baseDir: string | undefined,
-): MarkdownFileLinkMeta | null {
-  const candidate = inlineCodeFilePathCandidate(codeText);
-  if (candidate === null) return null;
-
-  return resolveMarkdownFileLinkMeta(
-    candidate,
-    cwd,
-    inlineCodePathNamesFromWorkspaceRoot(candidate, cwd, baseDir) ? cwd : baseDir,
-  );
-}
-
-function inlineCodePathNamesFromWorkspaceRoot(
-  candidate: string,
-  cwd: string | undefined,
-  baseDir: string | undefined,
-): boolean {
-  if (!cwd || !baseDir || !isRelativeFilePath(candidate)) return false;
-  if (/^(?:~|\.{1,2})\//.test(candidate)) return false;
-  if (!splitFilePathPosition(candidate).path.includes("/")) return false;
-  return workspaceRelativeFilePath(baseDir, cwd) !== null;
 }
 
 export function resolveMarkdownFileLinkMeta(
@@ -133,23 +107,32 @@ function resolveMarkdownFileLinkMetaUncached(
 ): MarkdownFileLinkMeta | null {
   const resolved = resolveMarkdownFileLink(href, cwd, baseDir);
   if (!resolved) return null;
-  const {
-    sourcePath,
-    targetPath,
-    position: { path, ...lines },
-  } = resolved;
+  const { sourcePath, position } = resolved;
+  const workspaceLookupPath =
+    !isAbsolutePath(sourcePath) &&
+    baseDir !== undefined &&
+    workspaceRelativeFilePath(baseDir, cwd) === "."
+      ? sourcePath
+      : null;
+  return fileLinkMeta(position, cwd, workspaceLookupPath);
+}
+
+export function fileLinkMeta(
+  position: FilePathPosition,
+  cwd: string | undefined,
+  workspaceLookupPath: string | null,
+  entryKind?: MarkdownFileLinkMeta["entryKind"],
+): MarkdownFileLinkMeta {
+  const { path, ...lines } = position;
+  const targetPath = formatFilePathPosition(position);
   return {
     filePath: path,
     targetPath,
     displayPath: formatWorkspaceRelativePath(targetPath, cwd),
     workspaceRelativePath: workspaceRelativeFilePath(path, cwd),
     basename: fileBasename(path),
+    ...(entryKind === undefined ? {} : { entryKind }),
     ...lines,
-    workspaceLookupPath:
-      !isAbsolutePath(sourcePath) &&
-      baseDir !== undefined &&
-      workspaceRelativeFilePath(baseDir, cwd) === "."
-        ? sourcePath
-        : null,
+    workspaceLookupPath,
   };
 }

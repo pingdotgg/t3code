@@ -15,7 +15,6 @@ import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
 import {
   type MarkdownFileLinkMeta,
   normalizeMarkdownLinkHrefKey,
-  resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
 } from "~/markdown-links";
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
@@ -69,15 +68,12 @@ function plainText(node: Nodes): string {
   return node.children.map(plainText).join("");
 }
 
-/** The file a link, image or inline code span links to, as ChatMarkdown renders it as a chip. */
+/** The file a link or image links to, as ChatMarkdown renders it as a chip. */
 function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null {
   if (node.type !== "element") return null;
   if (node.tagName === "a" && typeof node.properties.href === "string") {
     const href = normalizeMarkdownLinkHrefKey(node.properties.href);
     return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir) : null;
-  }
-  if (node.tagName === "code" && node.properties.dataInlineCode != null) {
-    return resolveInlineCodeFileLinkMeta(plainText(node), base.cwd, base.dir);
   }
   if (node.tagName === "img") {
     const source = chatMarkdownImageSource(node.properties);
@@ -160,7 +156,7 @@ export function renderedMarkdownText(
         text += String(node.properties.alt ?? "") || meta.basename;
         return;
       }
-      if (tag === "code" || tag === "img") {
+      if (tag === "img") {
         text += chipLabel(meta);
         return;
       }

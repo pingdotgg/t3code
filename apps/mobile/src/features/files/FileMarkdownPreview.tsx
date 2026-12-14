@@ -26,6 +26,7 @@ import {
 } from "../threads/ThreadMarkdownImage";
 import { ThreadMarkdownVideo } from "../threads/ThreadMarkdownVideo";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "../../lib/markdownMedia";
+import { inlineCodeFileLinkKind } from "@t3tools/shared/markdownLinks";
 import {
   normalizeNativeMarkdownUrl,
   resolveMarkdownLinkPresentation,
@@ -202,13 +203,16 @@ export function FileMarkdownPreview(props: {
     captured: props.captured,
   });
   const openMedia = (href: string, imageEmbed = false) => {
-    const media = resolveMarkdownMediaPreview(href, {
-      environmentId: props.environmentId,
-      threadId: props.threadId ?? undefined,
-      workspaceRoot: markdownDirectory,
-      captured: props.captured,
-      imageEmbed,
-    });
+    const media =
+      inlineCodeFileLinkKind(href) === "directory"
+        ? null
+        : resolveMarkdownMediaPreview(href, {
+            environmentId: props.environmentId,
+            threadId: props.threadId ?? undefined,
+            workspaceRoot: markdownDirectory,
+            captured: props.captured,
+            imageEmbed,
+          });
     if (!media || media.kind === "file") {
       const fileLink = resolveMarkdownLinkPresentation(href);
       if (props.captured || fileLink.kind !== "file") return false;
@@ -243,6 +247,15 @@ export function FileMarkdownPreview(props: {
   const renderMarkdown = (markdown: string) => (
     <SelectableMarkdownText
       markdown={markdown}
+      fileLinkContext={
+        props.captured
+          ? undefined
+          : {
+              environmentId: props.environmentId,
+              threadId: props.threadId ?? undefined,
+              cwd: markdownDirectory,
+            }
+      }
       fileEmbedLabel={(href) =>
         markdownFileEmbedLabel(
           href,

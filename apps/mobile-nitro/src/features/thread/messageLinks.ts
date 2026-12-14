@@ -1,8 +1,10 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
+  inlineCodeFileLinkKind,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
+import { isAbsolutePath, isNetworkPath } from "@t3tools/shared/path";
 import {
   guessThreadLinkRef,
   parseThreadLinkHref,
@@ -27,6 +29,7 @@ export type MessageLinkTarget =
   | { readonly kind: "web"; readonly url: string }
   | { readonly kind: "external"; readonly url: string }
   | { readonly kind: "file"; readonly path: string; readonly line?: number }
+  | { readonly kind: "directory"; readonly path: string }
   | { readonly kind: "none" };
 
 /**
@@ -52,6 +55,11 @@ export function messageLinkTarget(
   if (EXTERNAL_URL.test(url)) return { kind: "external", url };
   const file = parseMarkdownFileLink(url);
   if (file === null) return { kind: "none" };
+  if (inlineCodeFileLinkKind(url) === "directory") {
+    return isAbsolutePath(file.path) && !isNetworkPath(file.path)
+      ? { kind: "directory", path: file.path }
+      : { kind: "none" };
+  }
   return file.line === undefined
     ? { kind: "file", path: file.path }
     : { kind: "file", path: file.path, line: file.line };
@@ -125,13 +133,14 @@ export function messageLinkMenuItems(
     case "loopback":
       return ["open-on-device", "copy-link"];
     case "file":
+    case "directory":
       // A path that does not resolve has nothing to open or copy, so it keeps the default menu.
       if (file === null) return [];
       return [
         ...(file?.fullPath ? (["copy-full-path"] as const) : []),
         ...(file?.relativePath ? (["copy-relative-path"] as const) : []),
         "open-file",
-        ...(file?.shareable ? (["save"] as const) : []),
+        ...(target.kind === "file" && file.shareable ? (["save"] as const) : []),
       ];
     default:
       return [];

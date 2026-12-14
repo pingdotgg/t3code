@@ -1,7 +1,12 @@
 import { msg } from "gt-i18n";
 import type { EnvironmentId, ProjectEntry, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import { fileBasename } from "@t3tools/shared/path";
+import {
+  fileBasename,
+  isAbsolutePath,
+  isNetworkPath,
+  resolveWorkspaceFilePath,
+} from "@t3tools/shared/path";
 import { AsyncResult } from "effect/reactivity";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -221,7 +226,11 @@ function ThreadFilesBrowser(props: {
     environmentId: props.environmentId,
     threadId: props.threadId,
   }));
-  const { cwd, projectName } = useThreadWorkspace(threadRef);
+  const { cwd: workspaceRoot, projectName } = useThreadWorkspace(threadRef);
+  const initialDirectory = isNetworkPath(props.initialDirectory) ? "" : props.initialDirectory;
+  const hostRoot = isAbsolutePath(initialDirectory) ? initialDirectory : null;
+  const initialBranch = hostRoot === null ? initialDirectory : "";
+  const cwd = hostRoot ?? workspaceRoot;
   const m = useMessages();
   const access = useFilesystemReadAccess(props.environmentId);
   const [query, setQuery] = useState("");
@@ -232,7 +241,7 @@ function ThreadFilesBrowser(props: {
   const [treeState, setTreeState] = useState(() => ({
     workspaceKey,
     revealedSelectedPath: props.selectedPath ?? null,
-    expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
+    expandedPaths: initialExpandedSet(initialBranch, props.selectedPath),
     directoryEntries: new Map<string, ReadonlyArray<ProjectEntry>>() as ReadonlyMap<
       string,
       ReadonlyArray<ProjectEntry>
@@ -243,7 +252,7 @@ function ThreadFilesBrowser(props: {
     setTreeState({
       workspaceKey,
       revealedSelectedPath: props.selectedPath ?? null,
-      expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
+      expandedPaths: initialExpandedSet(initialBranch, props.selectedPath),
       directoryEntries: new Map(),
       loadingDirectories: new Set(),
     });
@@ -351,7 +360,8 @@ function ThreadFilesBrowser(props: {
         return { ...current, expandedPaths: next };
       });
     },
-    onOpenFile: props.onOpenFile,
+    onOpenFile: (path) =>
+      props.onOpenFile(hostRoot === null ? path : resolveWorkspaceFilePath(path, hostRoot)),
   };
 
   // The native List owns its rows outside React.
@@ -478,13 +488,14 @@ function ThreadFilesBrowser(props: {
   };
 
   const title =
-    props.initialDirectory !== "" && inspectorPane === null
-      ? fileBasename(props.initialDirectory)
+    initialDirectory !== "" && inspectorPane === null
+      ? fileBasename(initialDirectory)
       : m(msg({ context: "screen title, workspace files" })`Files`);
   const subtitle =
-    props.initialDirectory !== "" && inspectorPane === null
-      ? `${projectName} · ${props.initialDirectory}`
-      : projectName;
+    hostRoot ??
+    (initialDirectory !== "" && inspectorPane === null
+      ? `${projectName} · ${initialDirectory}`
+      : projectName);
 
   return (
     <FileTreeHandlersContext.Provider value={handlers}>

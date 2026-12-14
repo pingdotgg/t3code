@@ -432,10 +432,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
     "windows";
-  const windowsDrivePaths = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.windowsDrivePaths,
-  );
   const {
     hasMoreHistory,
     loading: historyLoading,
@@ -1465,14 +1461,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           prewarmMarkdown(entry.message.text, theme, m, {
             splitImages: true,
             width: embedWidth,
-            windowsDrivePaths,
           });
           prewarmed += 1;
         } else if (entry.type === "sent-message" && entry.text.trim().length > 0) {
           prewarmMarkdown(entry.text, theme, m, {
             splitImages: true,
             width: embedWidth,
-            windowsDrivePaths,
           });
           prewarmed += 1;
         }
@@ -1511,7 +1505,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     theme,
     threadId,
     toolCallVisibility,
-    windowsDrivePaths,
     windowsHost,
     worktreeSetupProps,
   ]);

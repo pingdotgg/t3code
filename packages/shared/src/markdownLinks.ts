@@ -138,42 +138,6 @@ const EXTENSIONLESS_FILE_NAMES: ReadonlySet<string> = new Set([
   "CODEOWNERS",
 ]);
 
-const EXTENSIONLESS_FILE_NAME_PATTERN = [...EXTENSIONLESS_FILE_NAMES]
-  .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-  .join("|");
-
-const INLINE_FILE_POSITION_PATTERN = String.raw`(?::\d+(?::\d+|-\d+)?|#[Ll]\d+(?:[Cc]\d+|-[Ll]?\d+)?)`;
-
-/**
- * An inline code span that is a file path, matched whole. Native renderers link such spans;
- * the source also compiles as an ICU pattern, so iOS's parser can match it itself.
- * Folder and file names take the shared parser's routing punctuation (`(group)/[id]/+page.svelte`).
- */
-const inlineCodeFileLinkRegex = (drives: string) =>
-  new RegExp(
-    String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+|-[Ll]?\d+)?)?|(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+[\\/])+(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+\.[A-Za-z0-9_-]+|(?:${EXTENSIONLESS_FILE_NAME_PATTERN}))${INLINE_FILE_POSITION_PATTERN}?|[\p{L}\p{M}\p{N}._$+()\[\]-]+\.[A-Za-z0-9_-]+${INLINE_FILE_POSITION_PATTERN})$`,
-    "u",
-  );
-
-export const INLINE_CODE_FILE_LINK_REGEX = inlineCodeFileLinkRegex(String.raw`|[A-Za-z]:[\\/]`);
-const INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX = inlineCodeFileLinkRegex("");
-
-/** The inline code file pattern for a host. Only a host that says it cannot open drive paths
- * (`windowsDrivePaths: false`) drops `C:\x`, which there names a file on another machine. */
-export function inlineCodeFileLinkRegexFor(windowsDrivePaths: boolean | undefined): RegExp {
-  return windowsDrivePaths === false
-    ? INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX
-    : INLINE_CODE_FILE_LINK_REGEX;
-}
-
-/** Whether inline code renders as a file link under `fileLink`. That pattern stops at whitespace,
- * so the shared classifier decides paths with spaces. */
-export function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
-  if (fileLink.test(code)) return true;
-  if (!/\s/.test(code) || inlineCodeFilePathCandidate(code) === null) return false;
-  return fileLink !== INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX || !isWindowsDrivePath(code);
-}
-
 const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);
 
 const GENERIC_HOSTNAME_TLDS = new Set([
@@ -263,8 +227,6 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   const position = INLINE_CODE_POSITION_PATTERN.exec(candidate)?.[0];
   const hasPosition = position !== undefined;
   const withoutPosition = candidate.replace(INLINE_CODE_POSITION_PATTERN, "");
-  // Resolvers cut a path at its first `#` or `?`, so a name holding one would open a cut-off file.
-  if (/[#?]/.test(withoutPosition)) return null;
   if (!hasPosition && !PATH_SEPARATOR_PATTERN.test(candidate)) return null;
   if (ELIDED_PATH_SEGMENT_PATTERN.test(withoutPosition)) return null;
   if (ROOT_ONLY_PATH_PATTERN.test(withoutPosition)) return null;
@@ -277,12 +239,8 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     // Markdown destinations accept `patches/`. Inline code still needs a
     // file-shaped final segment, so a trailing slash stays plain code.
     if (withoutPosition.endsWith("/")) return null;
-    // Link destinations allow these in a name; in code they are `!dist/a.js`, `a.ts,b.ts`,
-    // `make&&./run.sh`. Tested decoded, so `docs/My%20File.md` is still a file.
-    const decodedPath = safeDecodeURIComponent(
-      splitMarkdownLinkSearchAndHash(withoutPosition).path,
-    );
-    if (/[&',!#%?]/.test(decodedPath)) return null;
+    // Bare candidates can be command syntax such as `!dist/a.js`, `a.ts,b.ts` and `make&&./run.sh`.
+    if (/[&',!]/.test(withoutPosition)) return null;
     const firstSegment = withoutPosition.split("/")[0] ?? withoutPosition;
     if (looksLikeHostname(firstSegment, hasPosition)) return null;
     const basename =
@@ -476,7 +434,7 @@ export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
   );
 }
 
-export function isRelativeFilePath(path: string): boolean {
+function isRelativeFilePath(path: string): boolean {
   return (
     RELATIVE_PATH_PREFIX_PATTERN.test(path) ||
     (!path.startsWith("/") && !isWindowsAbsolutePath(path))
@@ -1130,6 +1088,81 @@ export function resolveMarkdownFileLinkTarget(
   baseDir: string | undefined = cwd,
 ): string | null {
   return resolveMarkdownFileLink(href, cwd, baseDir)?.targetPath ?? null;
+}
+
+export function parseInlineCodeFilePath(code: string, baseDir?: string): FilePathPosition | null {
+  const candidate = inlineCodeFilePathCandidate(code);
+  if (!candidate || isNetworkPath(candidate)) return null;
+  if (hasExternalScheme(candidate)) return parseMarkdownSandboxFileLink(candidate);
+
+  const suffix = INLINE_CODE_POSITION_PATTERN.exec(candidate)?.[0];
+  const hash = suffix?.startsWith("#") ? suffix : "";
+  const position = parseFilePathLink(hash ? candidate.slice(0, -hash.length) : candidate, hash);
+  if (!position) return null;
+
+  const spelled = code.trim();
+  // The classifier recognizes Windows separators, but POSIX names can contain backslashes.
+  const windowsSeparators =
+    isWindowsAbsolutePath(position.path) ||
+    spelled.startsWith("~\\") ||
+    (!position.path.startsWith("/") && baseDir !== undefined && isWindowsAbsolutePath(baseDir));
+  const path = stripSlashPrefixedWindowsDrive(
+    windowsSeparators ? position.path : spelled.slice(0, position.path.length),
+  );
+  return { ...position, path };
+}
+
+export function resolveInlineCodeFilePath(
+  code: string,
+  cwd?: string,
+  baseDir: string | undefined = cwd,
+): FilePathPosition | null {
+  const position = parseInlineCodeFilePath(code, baseDir);
+  if (!position) return null;
+  const { path } = position;
+  if (isHostPath(path)) return position;
+  if (!baseDir) return null;
+
+  const base =
+    cwd &&
+    !/^\.{1,2}\//.test(path) &&
+    path.includes("/") &&
+    workspaceRelativeFilePath(baseDir, cwd) !== null
+      ? cwd
+      : baseDir;
+  const resolved = resolveMarkdownLinkPath(path, base);
+  return isHostPath(resolved) && !isNetworkPath(resolved) ? { ...position, path: resolved } : null;
+}
+
+const INLINE_CODE_LINK_FRAGMENTS = {
+  file: "#t3-inline-code",
+  directory: "#t3-inline-directory",
+} as const;
+
+export function inlineCodeFileLinkKind(
+  href: string,
+): keyof typeof INLINE_CODE_LINK_FRAGMENTS | null {
+  if (href.endsWith(INLINE_CODE_LINK_FRAGMENTS.file)) return "file";
+  if (href.endsWith(INLINE_CODE_LINK_FRAGMENTS.directory)) return "directory";
+  return null;
+}
+
+export function formatInlineCodeFileLink(
+  code: string,
+  position: FilePathPosition,
+  kind: keyof typeof INLINE_CODE_LINK_FRAGMENTS,
+): string {
+  const path = isWindowsDrivePath(position.path)
+    ? `/${position.path.replaceAll("\\", "/")}`
+    : position.path;
+  const target = kind === "directory" ? path : formatFilePathPosition({ ...position, path });
+  const href = encodeURI(target.toWellFormed())
+    .replaceAll("#", "%23")
+    .replaceAll("?", "%3F")
+    .replaceAll("&", "%26");
+  const label = code.replace(/[\\[\]&|*_~<>$]/g, "\\$&");
+  const destination = parseMarkdownFileLink(href) === null ? `file://${href}` : href;
+  return `[${label}](<${destination}${INLINE_CODE_LINK_FRAGMENTS[kind]}>)`;
 }
 
 /** Resolves the displayed position and the editor target, which opens at the start line. */

@@ -1,5 +1,7 @@
+import { markdownInlineCodeSpans } from "@t3tools/shared/markdownPipeline";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
@@ -34,8 +36,9 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
+import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentSession, serverEnvironment } from "../../state/server.ts";
+import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -316,6 +319,15 @@ function openMessageLink(
     case "external":
       openUrl(target.url);
       return;
+    case "directory": {
+      const folder =
+        workspaceRelativeFilePath(target.path, threadWorkspaceRoot(threadRef)) ?? target.path;
+      navigation.push("ThreadFiles", {
+        ...threadRef,
+        ...(folder === "." ? {} : { directory: folder }),
+      });
+      return;
+    }
     case "file": {
       // A markdown file's own links are relative to its folder, like apps/mobile's file preview.
       const path =
@@ -389,7 +401,7 @@ function fileLinkPaths(
   directory: string | null,
   workspaceRoot: string | null,
 ) {
-  if (target.kind !== "file") return null;
+  if (target.kind !== "file" && target.kind !== "directory") return null;
   return threadFilePaths(
     directory === null ? target.path : resolveMarkdownLinkPath(target.path, directory),
     workspaceRoot,
@@ -431,7 +443,14 @@ function threadLinkMenusJson(
     if (ids.length === 0) continue;
     menus.push({
       url,
-      items: ids.map((id) => ({ id, label: menuItemLabel(id, resolve), icon: MENU_ICONS[id] })),
+      items: ids.map((id) => ({
+        id,
+        label:
+          id === "open-file" && target.kind === "directory"
+            ? resolve(msg({ context: "verb, opens a link" })`Open`)
+            : menuItemLabel(id, resolve),
+        icon: MENU_ICONS[id],
+      })),
     });
   }
   return menus.length === 0 ? "" : JSON.stringify(menus);
@@ -510,6 +529,8 @@ function runLinkMenuAction(
     }
   }
 }
+
+const markdownFileLinks = projectEnvironment.createMarkdownFileLinks(markdownInlineCodeSpans);
 
 function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
   const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
@@ -593,7 +614,6 @@ function InlineResolvedMarkdown(props: {
   readonly onLinkMenuAction: (url: string, id: string) => void;
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
-  readonly windowsDrivePaths: boolean | undefined;
   readonly onImagePress: (url: string) => void;
   readonly renderImage: (image: MarkdownImage, index: number) => React.ReactNode;
 }) {
@@ -638,7 +658,6 @@ function InlineResolvedMarkdown(props: {
         onLinkMenuAction={props.onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
-        windowsDrivePaths={props.windowsDrivePaths}
         onImagePress={props.onImagePress}
         renderImage={props.renderImage}
       />
@@ -711,7 +730,16 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     },
     [mentionTarget, openLink, navigation, threadRef],
   );
-  const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
+  const source = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
+  const canReadFiles = useEnvironmentScope(threadRef.environmentId, AuthFilesystemReadScope);
+  const text = useAtomValue(
+    markdownFileLinks(
+      source,
+      canReadFiles && !props.streaming
+        ? { ...threadRef, cwd: directory ?? workspaceRoot, windowsDrivePaths }
+        : null,
+    ),
+  );
 
   const mediaContext = useMemo<MessageImageContext>(
     () => ({
@@ -872,7 +900,6 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         onLinkMenuAction={onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
-        windowsDrivePaths={windowsDrivePaths}
         onImagePress={onImagePress}
         renderImage={renderImage}
       />
@@ -888,7 +915,6 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       onLinkMenuAction={onLinkMenuAction}
       linksJson={props.linksJson}
       variant={props.variant}
-      windowsDrivePaths={windowsDrivePaths}
       onImagePress={onImagePress}
       renderImage={renderImage}
     />

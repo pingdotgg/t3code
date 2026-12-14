@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { markdownInlineCodeSpans } from "@t3tools/shared/markdownPipeline";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import {
   markdownForNativeParsing,
@@ -12,7 +13,6 @@ import {
 import { markdownImageSources } from "./markdownImageSources";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "./markdownMedia";
 import { resolveMarkdownLinkPresentation } from "./markdownLinks";
-import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { parseEnrichedMarkdown as parseMarkdown } from "./parseEnrichedMarkdown.test-support";
 
@@ -28,7 +28,7 @@ describe("HTML in native Markdown", () => {
     const source = `${directive}{prompt="Draft it"}`;
     const markdown = renderCodexInlineDirectivesAsMarkdown(source);
     for (const native of [
-      markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
+      markdownForNativeRendering(markdownForNativeParsing(markdown)),
       markdownForNativeParsing(markdown),
     ]) {
       const tree = await parseMarkdown(native);
@@ -80,7 +80,7 @@ describe("HTML in native Markdown", () => {
     const markdown =
       "| Status | Preview URL |\n| - | - |\n| Done | <a href='https://commit.example.com'>Commit</a><br><a href='https://branch.example.com'>Branch</a> |\n| • One<br/>• Two<BR />**Three** | `<br>` |";
     // md4c decodes the reference to a newline in the cell's text, as remark does.
-    expect(markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX)).toContain(
+    expect(markdownForNativeRendering(markdownForNativeParsing(markdown))).toContain(
       "| • One&#10;• Two&#10;**Three** | `<br>` |",
     );
     const table = parseMarkdownDocument(markdown).children[0];
@@ -101,6 +101,13 @@ describe("HTML in native Markdown", () => {
 
   it("keeps anchor text unlinked for unsafe hrefs", () => {
     expect(markdownWithHtml('Run <a href="javascript:alert(1)">this</a> now')).toBe("Run this now");
+  });
+
+  it("keeps code inside an authored HTML link and checks code outside it", () => {
+    const source = 'See <a href="https://example.com">`src/main.ts`</a> or `src/other.ts`.';
+    const markdown = markdownForNativeParsing(source);
+    expect(markdown).toContain("[`src/main.ts`](<https://example.com>)");
+    expect(markdownInlineCodeSpans(markdown).map((span) => span.code)).toEqual(["src/other.ts"]);
   });
 });
 
@@ -167,7 +174,7 @@ describe("file embeds in native thread and file Markdown", () => {
       "![before](./before.png)\n![after light](./after-light.png) \\\n![after dark][dark]";
     const source = `Shots:\n\n${images}\n\n![a](./a.svg) ![b](./b.svg)\n![c](./c.svg)\n\nNext\n\n[dark]: ./after-dark.png`;
     const paragraphs = (
-      await parseMarkdown(markdownForNativeRendering(source, ENRICHED_INLINE_FILE_LINK_REGEX))
+      await parseMarkdown(markdownForNativeRendering(markdownForNativeParsing(source)))
     ).children?.map((block) => block.children?.map((child) => child.type).join(" "));
     expect(paragraphs).toEqual([
       "Text",
@@ -228,7 +235,7 @@ describe("Windows paths in native Markdown", () => {
     ].join("\n\n");
 
     const native = await parseMarkdown(
-      markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
+      markdownForNativeRendering(markdownForNativeParsing(markdown)),
     );
     const urls: string[] = [];
     const collect = (node: { attributes?: { url?: string }; children?: unknown[] }) => {

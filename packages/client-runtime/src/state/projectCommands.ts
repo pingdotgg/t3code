@@ -134,6 +134,8 @@ export function createProjectEnvironmentAtoms<R, E>(
   };
   return {
     fileMetadata: fileMetadata.metadata,
+    confirmedFileEntry: fileMetadata.confirmedFileEntry,
+    createMarkdownFileLinks: fileMetadata.createMarkdownFileLinks,
     fileMetadataThread: fileMetadata.retainThread,
     invalidateFileMetadata: createEnvironmentCommand(runtime, {
       label: "environment-data:filesystem:invalidate-metadata",
