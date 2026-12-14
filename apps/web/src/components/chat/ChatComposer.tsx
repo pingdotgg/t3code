@@ -4476,6 +4476,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             available: speechInput.available,
             idle: speechInput.state.phase === "idle",
             start: speechInput.start,
+            cancelStart: speechInput.cancel,
             bindRecording: speechInput.bindRecording,
           }}
           onAttach={(files) => stageComposerAttachments(files, { focus: false })}

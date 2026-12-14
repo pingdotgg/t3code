@@ -59,8 +59,8 @@ type BoundDictation = { readonly stop: () => Promise<void>; readonly cancel: () 
 interface RecordingRun {
   readonly draftKey: string;
   active: ActiveScreenRecording | null;
-  /** Present only when this recording started the dictation; `started` settles once it records. */
-  dictation: { readonly bound: BoundDictation; readonly started: Promise<void> } | null;
+  /** Present only when this recording started the dictation; `settled` turns true once its start returns. */
+  dictation: { readonly bound: BoundDictation; settled: boolean } | null;
   transcription: AbortController | null;
   /** The destination, consent grant and options at the start; buffered audio never follows a later choice. */
   readonly systemTranscript: {
@@ -83,6 +83,8 @@ export interface ComposerScreenRecorderProps {
     /** False while a dictation started by the user is running; the recorder then leaves it alone. */
     readonly idle: boolean;
     readonly start: () => Promise<void>;
+    /** Invalidates a start that is still preparing, such as a model status refresh. */
+    readonly cancelStart: () => void;
     /** Keeps control of this draft's recording even if the editor moves to another draft. */
     readonly bindRecording: () => BoundDictation;
   };
@@ -184,6 +186,12 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
   const ids = order[kind];
   const current = sources?.get(ids[0] ?? "");
 
+  const dictationIdleRef = useRef(props.dictation.idle);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture finishes asynchronously and must see whether dictation is idle now, not at the click
+  useEffect(() => {
+    dictationIdleRef.current = props.dictation.idle;
+  }, [props.dictation.idle]);
+
   const changePhase = (next: Phase) => {
     setPhase(next);
     props.onActiveChange(next !== "idle");
@@ -198,9 +206,9 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
     const dictation = run.dictation;
     run.dictation = null;
     if (dictation) {
+      // A start still preparing would open the microphone later; invalidate it, then end the session.
+      if (!dictation.settled) props.dictation.cancelStart();
       dictation.bound.cancel();
-      // A dictation still preparing ignores cancel until it records.
-      void dictation.started.then(() => dictation.bound.cancel());
     }
     if (runRef.current === run) runRef.current = null;
     finishRef.current = null;
@@ -376,10 +384,9 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
     pendingDraftWork.begin(run.draftKey);
     const dictation = run.dictation;
     run.dictation = null;
-    // A dictation still preparing ignores stop, so stop it once it records.
-    const dictationStopped = dictation
-      ? dictation.started.then(() => dictation.bound.stop())
-      : null;
+    // A dictation that has not started recording holds no words, so its start is cancelled instead.
+    if (dictation && !dictation.settled) props.dictation.cancelStart();
+    const dictationStopped = dictation?.settled ? dictation.bound.stop() : null;
     const abort = new AbortController();
     run.transcription = abort;
     void active
@@ -472,9 +479,16 @@ export function ComposerScreenRecorder(props: ComposerScreenRecorderProps) {
         }
         run.active = recording;
         finishRef.current = finish;
-        if (microphone && props.dictation.available && props.dictation.idle) {
-          const started = props.dictation.start().catch(() => undefined);
-          run.dictation = { bound: props.dictation.bindRecording(), started };
+        // Read at this moment: the user may have started dictation while capture was starting.
+        if (microphone && props.dictation.available && dictationIdleRef.current) {
+          const dictation = { bound: props.dictation.bindRecording(), settled: false };
+          run.dictation = dictation;
+          void props.dictation
+            .start()
+            .catch(() => undefined)
+            .then(() => {
+              dictation.settled = true;
+            });
         }
         setStartedAt(recording.startedAt);
         setNow(Date.now());
