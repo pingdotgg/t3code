@@ -4741,12 +4741,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const supportsPathspecFromFile = (cwd: string) => gitAtLeast(cwd, 25);
 
   // Commit dialogs send every file they listed. While that is still every change, staging all of
-  // them is the same commit, and Git need not match each pathspec against the whole index.
+  // them is quicker: Git need not match each pathspec against the whole index.
   const coversEveryChange = Effect.fnUntraced(function* (
     cwd: string,
-    filePaths: readonly string[],
+    selected: ReadonlySet<string>,
   ) {
-    const selected = new Set(filePaths);
     const status = yield* readStatusDetailsLocal(cwd, {
       includeDivergence: false,
       includeNumstat: false,
@@ -4762,7 +4761,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const config = env
       ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
       : [];
-    if (filePaths && filePaths.length > 0 && !(yield* coversEveryChange(cwd, filePaths))) {
+    const selected = filePaths && filePaths.length > 0 ? new Set(filePaths) : undefined;
+    // Status lists an untracked directory as "dir/"; the index lists the files inside it.
+    const isSelected = (file: string) =>
+      selected === undefined ||
+      selected.has(file) ||
+      [...gitPathParents(file)].some(
+        (parent) => selected.has(parent) || selected.has(`${parent}/`),
+      );
+    if (filePaths && selected && !(yield* coversEveryChange(cwd, selected))) {
+      // Check before read-tree or reset discards the unmerged entries that show the conflict.
+      yield* rejectConflictMarkers(cwd, env, isSelected);
       const fromStdin = yield* supportsPathspecFromFile(cwd);
       const selection = commitPathspecs(filePaths, fromStdin);
       if (env) {
@@ -4854,105 +4863,137 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { env, stdin: selection.stdin },
       );
       return { ...selection, filePaths, fromStdin };
-    } else {
-      // add -A marks unmerged paths resolved, so refuse while one still has conflict markers.
-      const unmergedPaths = (yield* runGitStdoutWithOptions(
-        "GitVcsDriver.commit.unmergedPaths",
+    }
+    yield* rejectConflictMarkers(cwd, env, isSelected);
+    yield* runGit("GitVcsDriver.commit.addAll", cwd, [...config, "add", "-A"], env ? { env } : {});
+    if (selected === undefined) return undefined;
+    // A change made since the status read was staged too. The list stays binding: unstage it.
+    const unlisted = (yield* runGitStdoutWithOptions(
+      "GitVcsDriver.commit.stagedPaths",
+      cwd,
+      [
+        "-c",
+        "diff.relative=false",
+        "diff",
+        "--cached",
+        "--name-only",
+        "--no-renames",
+        "--ignore-submodules=none",
+        "-z",
+      ],
+      { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
+    ))
+      .split("\0")
+      .filter((file) => file.length > 0 && !isSelected(file));
+    if (unlisted.length > 0) {
+      const pathspecs = commitPathspecs(unlisted, yield* supportsPathspecFromFile(cwd));
+      // With pathspecs, reset leaves a merge, cherry-pick or revert in progress.
+      yield* runGit(
+        "GitVcsDriver.commit.unstageUnlisted",
         cwd,
-        ["-c", "diff.relative=false", "diff", "--name-only", "--diff-filter=U", "-z"],
-        env ? { env } : {},
-      ))
-        .split("\0")
-        .filter((file) => file.length > 0);
-      if (unmergedPaths.length > 0) {
-        const check = yield* executeGit(
+        [...config, "reset", "--quiet", ...pathspecs.args],
+        { env, stdin: pathspecs.stdin },
+      );
+    }
+    return undefined;
+  });
+
+  // Staging marks unmerged paths resolved, so refuse while one still has conflict markers.
+  const rejectConflictMarkers = Effect.fnUntraced(function* (
+    cwd: string,
+    env: NodeJS.ProcessEnv | undefined,
+    isSelected: (file: string) => boolean,
+  ) {
+    const unmergedPaths = (yield* runGitStdoutWithOptions(
+      "GitVcsDriver.commit.unmergedPaths",
+      cwd,
+      ["-c", "diff.relative=false", "diff", "--name-only", "--diff-filter=U", "-z"],
+      env ? { env } : {},
+    ))
+      .split("\0")
+      .filter((file) => file.length > 0 && isSelected(file));
+    if (unmergedPaths.length > 0) {
+      const check = yield* executeGit(
+        "GitVcsDriver.commit.conflictMarkers",
+        cwd,
+        [
+          "-c",
+          "diff.relative=false",
+          "diff",
+          "--check",
+          "--no-color",
+          "--",
+          ...unmergedPaths.map((file) => `:(top,literal)${file}`),
+        ],
+        {
+          ...(env ? { env } : {}),
+          allowNonZeroExit: true,
+          maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+          appendTruncationMarker: true,
+        },
+      );
+      const reports = check.stdout.split("\n");
+      const conflicted: string[] = [];
+      let emptyTree: string | undefined;
+      for (const file of unmergedPaths) {
+        const markerLines = new Set(
+          reports.flatMap((line) => {
+            const match = line.startsWith(`${file}:`)
+              ? /^(\d+): leftover conflict marker$/.exec(line.slice(file.length + 1))
+              : null;
+            return match ? [Number(match[1]) - 1] : [];
+          }),
+        );
+        if (markerLines.size === 0) continue;
+        emptyTree ??= yield* readEmptyTreeHash(cwd);
+        // --check numbers lines after working-tree-encoding and clean filters; a diff from the
+        // empty tree prints that view. Read it in full so large resolved files can still commit.
+        const fileDiff = yield* runGitStdoutWithOptions(
           "GitVcsDriver.commit.conflictMarkers",
           cwd,
           [
             "-c",
             "diff.relative=false",
             "diff",
-            "--check",
             "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--text",
+            emptyTree,
             "--",
-            ...unmergedPaths.map((file) => `:(top,literal)${file}`),
+            `:(top,literal)${file}`,
           ],
-          {
-            ...(env ? { env } : {}),
-            allowNonZeroExit: true,
-            maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-            appendTruncationMarker: true,
-          },
+          { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new GitCommandError({
+                operation: "GitVcsDriver.commit.conflictMarkers",
+                command: "git commit",
+                cwd,
+                detail: `Could not check ${file} for conflict markers.`,
+                cause,
+              }),
+          ),
         );
-        const reports = check.stdout.split("\n");
-        const conflicted: string[] = [];
-        let emptyTree: string | undefined;
-        for (const file of unmergedPaths) {
-          const markerLines = new Set(
-            reports.flatMap((line) => {
-              const match = line.startsWith(`${file}:`)
-                ? /^(\d+): leftover conflict marker$/.exec(line.slice(file.length + 1))
-                : null;
-              return match ? [Number(match[1]) - 1] : [];
-            }),
-          );
-          if (markerLines.size === 0) continue;
-          emptyTree ??= yield* readEmptyTreeHash(cwd);
-          // --check numbers lines after working-tree-encoding and clean filters; a diff from the
-          // empty tree prints that view. Read it in full so large resolved files can still commit.
-          const fileDiff = yield* runGitStdoutWithOptions(
-            "GitVcsDriver.commit.conflictMarkers",
-            cwd,
-            [
-              "-c",
-              "diff.relative=false",
-              "diff",
-              "--no-color",
-              "--no-ext-diff",
-              "--no-textconv",
-              "--text",
-              emptyTree,
-              "--",
-              `:(top,literal)${file}`,
-            ],
-            { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
-          ).pipe(
-            Effect.mapError(
-              (cause) =>
-                new GitCommandError({
-                  operation: "GitVcsDriver.commit.conflictMarkers",
-                  command: "git commit",
-                  cwd,
-                  detail: `Could not check ${file} for conflict markers.`,
-                  cause,
-                }),
-            ),
-          );
-          const diffLines = fileDiff.split("\n");
-          const lines = diffLines
-            .slice(diffLines.findIndex((line) => line.startsWith("@@")) + 1)
-            .filter((line) => line.startsWith("+"))
-            .map((line) => line.slice(1));
-          // Git also reports a lone "=======", which is valid content such as a heading underline.
-          const reported = (marker: string) =>
-            lines.some((line, index) => markerLines.has(index) && line.startsWith(marker));
-          if (reported("<") && reported(">")) conflicted.push(file);
-        }
-        if (conflicted.length > 0) {
-          return yield* new GitCommandError({
-            operation: "GitVcsDriver.commit",
-            command: "git commit",
-            cwd,
-            detail: `Cannot commit with unresolved merge conflicts in ${conflicted.join(", ")}. Resolve them, then commit.`,
-          });
-        }
+        const diffLines = fileDiff.split("\n");
+        const lines = diffLines
+          .slice(diffLines.findIndex((line) => line.startsWith("@@")) + 1)
+          .filter((line) => line.startsWith("+"))
+          .map((line) => line.slice(1));
+        // Git also reports a lone "=======", which is valid content such as a heading underline.
+        const reported = (marker: string) =>
+          lines.some((line, index) => markerLines.has(index) && line.startsWith(marker));
+        if (reported("<") && reported(">")) conflicted.push(file);
       }
-      yield* runGit(
-        "GitVcsDriver.commit.addAll",
-        cwd,
-        [...config, "add", "-A"],
-        env ? { env } : {},
-      );
+      if (conflicted.length > 0) {
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.commit",
+          command: "git commit",
+          cwd,
+          detail: `Cannot commit with unresolved merge conflicts in ${conflicted.join(", ")}. Resolve them, then commit.`,
+        });
+      }
     }
   });
 

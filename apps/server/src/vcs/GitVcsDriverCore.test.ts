@@ -8901,6 +8901,39 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("leaves a file created during staging out of a commit that listed every change", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "listed.txt", "listed\n");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let lateFileWritten = false;
+        // The file appears after the status read, just before git add runs.
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.suspend(() => {
+            if (
+              !lateFileWritten &&
+              ChildProcess.isStandardCommand(command) &&
+              command.args.map(String).includes("add")
+            ) {
+              lateFileWritten = true;
+              NodeFS.writeFileSync(NodePath.join(cwd, "late.txt"), "late\n");
+            }
+            return delegate.spawn(command);
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        yield* driver.commit(cwd, "Listed", "", { stage: { filePaths: ["listed.txt"] } });
+
+        assert.isTrue(lateFileWritten);
+        assert.equal(yield* git(cwd, ["show", "--name-only", "--format=", "HEAD"]), "listed.txt");
+        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "?? late.txt");
+      }),
+    );
+
     it.effect("keeps other files conflicted through a selected-file commit", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -8922,6 +8955,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         });
         assert.equal(pop.exitCode, 1);
         const unmerged = yield* git(cwd, ["ls-files", "--unmerged"]);
+
+        // An unlisted change sends the list down the selected-file path, which resets README.md.
+        yield* writeTextFile(cwd, "unlisted.txt", "unlisted\n");
+        const conflicted = yield* driver
+          .commit(cwd, "Conflicted", "", { stage: { filePaths: ["README.md"] } })
+          .pipe(Effect.flip);
+        assert.include(conflicted.detail, "unresolved merge conflicts in README.md");
+        assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), unmerged);
+        NodeFS.rmSync(NodePath.join(cwd, "unlisted.txt"));
 
         // A selected file staged and then reverted has nothing to commit despite the conflict.
         const unchangedHead = yield* git(cwd, ["rev-parse", "HEAD"]);
