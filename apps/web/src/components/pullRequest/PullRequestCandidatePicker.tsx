@@ -25,6 +25,7 @@ export function PullRequestCandidatePicker<T>({
   searchLabel,
   isPending,
   error,
+  retry,
   candidates,
   emptyLabel,
   noMatchLabel,
@@ -46,6 +47,7 @@ export function PullRequestCandidatePicker<T>({
   searchLabel: string;
   isPending: boolean;
   error: string | null;
+  retry?: { readonly label: string; readonly onPress: () => void };
   candidates: ReadonlyArray<T>;
   emptyLabel: string;
   noMatchLabel: string;
@@ -108,17 +110,27 @@ export function PullRequestCandidatePicker<T>({
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
         />
+        {error !== null && (retry || !isPending) ? (
+          <div className="flex items-center gap-2 p-2">
+            <p role="status" className="min-w-0 flex-1 text-xs text-muted-foreground">
+              {errorLabel} {error}
+            </p>
+            {retry ? (
+              <Button size="xs" variant="ghost" onClick={retry.onPress}>
+                {retry.label}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
         <ComboboxList scrollAreaClassName="max-h-72">
           {isPending ? (
             <PullRequestPeopleGhost rows={4} />
-          ) : error !== null ? (
-            <p className="p-2 text-xs text-muted-foreground">
-              {errorLabel} {error}
-            </p>
           ) : candidates.length === 0 ? (
-            <p className="p-2 text-xs text-muted-foreground">
-              {query.length > 0 ? noMatchLabel : emptyLabel}
-            </p>
+            error === null ? (
+              <p className="p-2 text-xs text-muted-foreground">
+                {query.length > 0 ? noMatchLabel : emptyLabel}
+              </p>
+            ) : null
           ) : (
             candidates.map((candidate, index) => (
               <ComboboxItem key={keys[index]} hideIndicator index={index} value={keys[index]}>

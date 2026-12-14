@@ -16,6 +16,7 @@ import { labelColor } from "../forge/ForgeUI.tsx";
 import { IssueCandidatesScreen } from "./IssueCandidatesScreen.tsx";
 import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { LabelDot } from "./IssuePickerScreens.tsx";
+import { useIssueLabelSearch } from "./useIssueLabelSearch.ts";
 
 const matches = (needle: string, ...fields: ReadonlyArray<string | null | undefined>) =>
   needle.length === 0 ||
@@ -33,19 +34,23 @@ export function IssueFilterSearchScreen() {
   const needle = foldSearchText(query.trim());
   const labels = kind === "labels";
   const unoffered = unofferedIssueFilters(filters, known);
+  const search = useIssueLabelSearch({
+    query: labels ? query : "",
+    labels: labels ? known.labels : [],
+    retained: labels
+      ? unoffered.labels.map((name) => ({ name, description: null, color: null }))
+      : [],
+    scopes: labels ? known.labelSearch : [],
+    localOnlyLabelsTruncated: known.localOnlyLabelsTruncated,
+  });
   const candidates = labels
-    ? [
-        ...unoffered.labels.map((name) => ({ name, description: null, color: null })),
-        ...known.labels,
-      ]
-        .filter((label) => matches(needle, label.name, label.description))
-        .map((label) => ({
-          key: label.name,
-          title: label.name,
-          ...(label.description ? { subtitle: label.description } : {}),
-          leading: <LabelDot color={labelColor(label.color)} />,
-          selected: filters.labels.includes(label.name),
-        }))
+    ? search.candidates.map((label) => ({
+        key: label.name,
+        title: label.name,
+        ...(label.description ? { subtitle: label.description } : {}),
+        leading: <LabelDot color={labelColor(label.color)} />,
+        selected: filters.labels.includes(label.name),
+      }))
     : [
         ...(unoffered.assignee ? [{ ...unoffered.assignee, avatarUrl: null }] : []),
         ...known.assignees,
@@ -63,6 +68,7 @@ export function IssueFilterSearchScreen() {
           selected: filters.assignee?.login === actor.login,
         }));
   const loaded = labels ? known.labels.length > 0 : known.assignees.length > 0;
+  const error = search.error ?? known.error;
   return (
     <IssueCandidatesScreen
       title={labels ? m(msg("Filter by label")) : m(msg("Filter by assignee"))}
@@ -71,11 +77,14 @@ export function IssueFilterSearchScreen() {
       onQueryChange={setQuery}
       candidates={candidates}
       allowed
-      notice={candidates.length > 0 ? known.error : null}
-      pending={known.isPending && !loaded}
-      loadError={known.error}
-      onRetry={() => mergedIssueCandidates.retry(appAtomRegistry, scopes)}
-      truncated={known.truncated}
+      notice={candidates.length > 0 ? error : null}
+      pending={(known.isPending && !loaded) || search.pending}
+      loadError={error}
+      onRetry={() => {
+        if (search.error) search.retry();
+        if (known.error) mergedIssueCandidates.retry(appAtomRegistry, scopes);
+      }}
+      truncated={labels ? search.truncated : known.truncated}
       onToggle={(key) => {
         if (labels) {
           setFilters({
