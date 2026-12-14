@@ -171,22 +171,23 @@ export const resolveClaudeAutoMemoryDirectory = Effect.fn("resolveClaudeAutoMemo
   function* (input: { readonly configDir: string; readonly cwd: string; readonly home: string }) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const readSetting = (filePath: string) =>
+    const readSettings = (filePath: string) =>
       fileSystem.readFileString(filePath).pipe(
         Effect.flatMap(decodeClaudeAutoMemorySettings),
-        Effect.map((settings) => settings.autoMemoryDirectory),
         Effect.orElseSucceed(() => undefined),
       );
+    const readSetting = (filePath: string) =>
+      readSettings(filePath).pipe(Effect.map((settings) => settings?.autoMemoryDirectory));
     // resolveSettings reads the policy tier but not the remote-settings cache, so pass that in.
+    // Pass it whole: a remote tier without this key still shadows lower managed sources, and the
+    // SDK reads managedSourcesBehavior from it.
     // Its user source is the host's home and its local source is cwd only, so those are read here.
-    const remote = yield* readSetting(path.join(input.configDir, "remote-settings.json"));
+    const remote = yield* readSettings(path.join(input.configDir, "remote-settings.json"));
     const managed = yield* Effect.tryPromise({
       try: () =>
         resolveClaudeSettings({
           settingSources: [],
-          ...(remote === undefined
-            ? {}
-            : { serverManagedSettings: { autoMemoryDirectory: remote } }),
+          ...(remote === undefined ? {} : { serverManagedSettings: remote }),
         }),
       catch: () => null,
     }).pipe(
