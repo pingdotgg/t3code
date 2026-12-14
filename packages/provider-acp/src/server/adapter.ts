@@ -3068,6 +3068,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           activeSteering !== undefined &&
           !followsAgentWorkState &&
           acpIsProviderContinuationMessage(context.input.message);
+        const holdsAgentRequests = (context: ActiveAcpTurn | null) =>
+          flavor.wakeOnDetachedRequest || (context !== null && isSteeringContinuation(context));
         let refreshSteeringCapability: Effect.Effect<void> = Effect.void;
         const supportsActiveSteering = () =>
           flavor.capabilities.turns.supportsActiveSteering ||
@@ -6384,7 +6386,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           ignoreTool?: (tool: AcpToolCallState) => boolean,
         ): boolean => {
-          if (flavor.wakeOnDetachedRequest && agentRequests.size > 0) return true;
+          if (agentRequests.size > 0 && holdsAgentRequests(context)) return true;
           // A v1 steering continuation has no prompt response to signal completion.
           // Silence while a foreground tool runs is not the end of the reply.
           const steeringContinuation = isSteeringContinuation(context);
@@ -8194,7 +8196,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Effect.suspend(() =>
               !followsAgentWorkState &&
-              !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
+              !(postSettleContinuationEnabled && holdsAgentRequests(Ref.getUnsafe(activeTurn)))
                 ? effect
                 : Effect.acquireUseRelease(
                     runRuntimeCallbackAtGeneration(
@@ -8213,7 +8215,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           if (Option.isSome(token)) agentRequests.delete(token.value);
                           const context = yield* Ref.get(activeTurn);
                           if (context !== null) yield* settleIdleWork(context);
-                          if (context !== null && flavor.wakeOnDetachedRequest) {
+                          if (context !== null && holdsAgentRequests(context)) {
                             // The agent goes on with its reply once the request is answered.
                             if (flavor.replyEndsWithUsageUpdate === true) {
                               context.replyOpen = true;
@@ -9911,7 +9913,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               handlerGeneration,
               () => Effect.succeed(request),
               requestContext.requestId,
-            );
+            ).pipe(holdingAgentRequest(handlerGeneration));
           const clientFileSystem = flavor.clientFileSystem;
           if (clientFileSystem !== undefined) {
             yield* targetRuntime.handleReadTextFile((request) =>

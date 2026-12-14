@@ -65,7 +65,10 @@ import { assertClaudeMessageSteeringOutput } from "./message_steering/claude_out
 import { assertMessageSteeringOutput } from "./message_steering/codex_output.ts";
 import { assertCursorMessageSteeringOutput } from "./message_steering/cursor_output.ts";
 import { assertFxMessageSteeringOutput } from "./message_steering/fx_output.ts";
-import { assertSteeredMessageOutput } from "./message_steering/shared_output.ts";
+import {
+  assertSteeredMessageOutput,
+  assertNativeSteeringOutput,
+} from "./message_steering/shared_output.ts";
 import { messageSteeringInput } from "./message_steering/input.ts";
 import { assertPiMessageSteeringOutput } from "./message_steering/pi_output.ts";
 import { MUSE_PERMISSION_DECLINED_FILE, musePermissionInput } from "./muse_permission/input.ts";
@@ -1654,6 +1657,21 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         modelSelection: CURSOR_MODEL_SELECTION,
         runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
         assertOutput: assertProposedPlanCursorOutput,
+      },
+    ],
+  },
+  {
+    name: "registry_native_steering",
+    buildInput: messageSteeringInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("acpRegistry"),
+        transcriptFile: new URL(
+          "./message_steering/registry_native_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: ACP_REGISTRY_MODEL_SELECTION,
+        assertOutput: assertNativeSteeringOutput,
       },
     ],
   },

@@ -15,7 +15,7 @@ import {
   projectionFor,
 } from "../shared.ts";
 
-export function assertSteeredMessageOutput(
+function assertSteeringProjection(
   result: OrchestratorV2ScenarioResult,
   transcript: ProviderReplayTranscript,
 ) {
@@ -33,6 +33,26 @@ export function assertSteeredMessageOutput(
   assertAssistantTextIncludes(projection, "steering fixture observed");
 
   assert.lengthOf(projection.runs, 1, "steering must preserve the app run");
+  return projection;
+}
+
+export function assertNativeSteeringOutput(
+  result: OrchestratorV2ScenarioResult,
+  transcript: ProviderReplayTranscript,
+) {
+  const projection = assertSteeringProjection(result, transcript);
+  assert.lengthOf(projection.attempts, 1);
+  assert.deepEqual(
+    projection.providerTurns.map((turn) => turn.status),
+    ["completed"],
+  );
+}
+
+export function assertSteeredMessageOutput(
+  result: OrchestratorV2ScenarioResult,
+  transcript: ProviderReplayTranscript,
+) {
+  const projection = assertSteeringProjection(result, transcript);
   assert.deepEqual(
     projection.attempts.map((attempt) => [attempt.reason, attempt.status]),
     [

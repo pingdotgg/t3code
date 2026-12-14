@@ -928,25 +928,13 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("steers a Registry agent that advertises support without restarting its prompt", () =>
+  it.effect("declines retryable mailbox wakes before sending a Registry steer", () =>
     Effect.gen(function* () {
-      const started = yield* Deferred.make<void>();
-      const finish = yield* Deferred.make<void>();
       const reg = yield* openRegistryHarness({
         settings: "example-agent",
-        runtime: {
-          initializeResult: STEERING_INIT,
-          onPrompt: () =>
-            Deferred.succeed(started, undefined).pipe(
-              Effect.andThen(Deferred.await(finish)),
-              Effect.as(END_TURN),
-            ),
-          onRequest: () => Effect.succeed({ outcome: "injected" }),
-        },
+        runtime: { initializeResult: STEERING_INIT, onPrompt: () => Effect.never },
       });
-      assert.isTrue(reg.harness.capabilities.turns.supportsActiveSteering);
       const turn = yield* reg.thread.startTurn("Run the tests");
-      yield* Deferred.await(started);
       // Mailbox deliveries must stay queued: an ambiguous receipt would allow a second send.
       const wake = yield* reg.harness.session
         .steerTurn({
@@ -956,26 +944,13 @@ describe("AcpRegistryAdapter", () => {
         })
         .pipe(Effect.flip);
       assert.equal(wake._tag, "ProviderAdapterSteerDeclinedError");
-      yield* turn.steer("Skip the build");
-      yield* Deferred.succeed(finish, undefined);
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.deepEqual(reg.controller().requests(), [
-        {
-          method: "_session/steering",
-          payload: {
-            sessionId: ROOT,
-            prompt: [{ type: "text", text: "Skip the build" }],
-            _meta: { steering: { idleBehavior: "promptRequired" } },
-          },
-        },
-      ]);
-      assert.equal(reg.controller().prompts().length, 1);
-      assert.equal(reg.controller().cancels(), 0);
+      assert.isEmpty(reg.controller().requests());
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each(["completion", "process exit"] as const)(
-    "settles a v1 steering continuation on tool %s without another prompt",
+  // Current agents honor promptRequired. Simulate a legacy agent ignoring it at the turn boundary.
+  it.effect.each(["completion", "process exit", "question"] as const)(
+    "settles a late v1 steering continuation without another prompt: %s",
     (end) =>
       Effect.gen(function* () {
         const finish = yield* Deferred.make<void>();
@@ -1002,6 +977,32 @@ describe("AcpRegistryAdapter", () => {
         assert.lengthOf(reg.offers, 1);
         yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
         const cont = yield* reg.thread.startTurn("continue", reg.continuation);
+        if (end === "question") {
+          const answer = yield* reg
+            .controller()
+            .requestElicitation({
+              sessionId: ROOT,
+              mode: "form",
+              message: "Which file?",
+              requestedSchema: {
+                type: "object",
+                properties: { file: { type: "string", title: "File", enum: ["a.ts", "b.ts"] } },
+                required: ["file"],
+              },
+            })
+            .pipe(Effect.forkScoped);
+          const request = yield* cont.awaitRequest();
+          yield* TestClock.adjust("4 seconds");
+          assert.lengthOf(reg.harness.terminals(), 1, "the agent is waiting for an answer");
+          yield* cont.respond({ requestId: request.id, answers: { file: "a.ts" } });
+          assert.deepEqual(yield* Fiber.join(answer), {
+            action: "accept",
+            content: { file: "a.ts" },
+          });
+          yield* TestClock.adjust("3 seconds");
+          assert.equal((yield* cont.awaitTerminal()).status, "completed");
+          return;
+        }
         yield* emit(reg.controller(), u.bash("late-tool", "sleep 5"));
         yield* reg.awaitMarker("late tool running");
         yield* TestClock.adjust("4 seconds");
