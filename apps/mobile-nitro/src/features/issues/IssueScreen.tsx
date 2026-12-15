@@ -169,7 +169,8 @@ function StateControl(props: {
       }}
     >
       <IssueStateGlyph state={props.state} size={14} />
-      <Text fontSize={12} fontWeight="medium" color={color}>
+      {/* A Linear state's colour is its glyph's; the name stays neutral beside it. */}
+      <Text fontSize={12} fontWeight="medium" color={props.state.type ? theme.foreground : color}>
         {status.label}
       </Text>
       {moves.length > 0 ? <Icon name="chevron.down" size={9} color={theme.iconMuted} /> : null}

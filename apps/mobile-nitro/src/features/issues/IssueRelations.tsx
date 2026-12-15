@@ -1,4 +1,4 @@
-import { isGitHostTracker } from "@t3tools/client-runtime/issue-launch";
+import { relatedIssueScope } from "@t3tools/client-runtime/issue-launch";
 import {
   EnvironmentId,
   IssueTrackerKind,
@@ -18,15 +18,6 @@ import { useTheme } from "../../ui/theme.ts";
 import { copyText } from "../../ui/uikit.ts";
 import type { IssueParams } from "./issueAccess.ts";
 import { IssueStateGlyph } from "./IssueStateGlyph.tsx";
-
-/**
- * A Linear or Jira sub-issue or blocker can sit in another team or project, named by its
- * `PREFIX-123` key; a git host's sits in the same repository.
- */
-function relatedIssueScope(params: Pick<IssueParams, "tracker" | "scope">, key: string): string {
-  if (isGitHostTracker(params.tracker)) return params.scope;
-  return /^[A-Za-z][A-Za-z0-9_]*-\d+$/u.test(key) ? key.replace(/-\d+$/u, "") : params.scope;
-}
 
 function RelatedIssueRow(props: {
   readonly issue: IssueRelatedRef;

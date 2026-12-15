@@ -6,9 +6,10 @@ import {
   resolveIssueLaunchProject,
 } from "@t3tools/client-runtime/issue-launch";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import type { IssueDetail } from "@t3tools/contracts";
+import type { IssueDetail, ServerConfig } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
+import type { ReactNode } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -21,7 +22,6 @@ import { environmentProjects } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import type { IssueParams } from "./issueAccess.ts";
 import { IssueStartChat } from "./IssueStartChat.tsx";
@@ -36,25 +36,37 @@ export function IssueLaunchBar(props: {
   readonly detail: IssueDetail;
 }) {
   const { params, detail } = props;
+  const canStartPipelines = useAtomValue(
+    serverEnvironment.startPipelineRun.permissionAtom(params.environmentId),
+  );
+  const config = useAtomValue(serverEnvironment.configValueAtom(params.environmentId));
+  const canRunPipeline =
+    canStartPipelines &&
+    config?.environment.capabilities.pipelines === true &&
+    canLaunchFromIssue(detail, issueLaunchSupport(config));
+  const startChat = <IssueStartChat environmentId={params.environmentId} detail={detail} />;
+  if (!canRunPipeline) return startChat;
+  return <RunPipelineBar params={params} detail={detail} config={config} startChat={startChat} />;
+}
+
+// Apart from the checks above, so a screen that cannot run a pipeline never probes tracker credentials.
+function RunPipelineBar(props: {
+  readonly params: IssueParams;
+  readonly detail: IssueDetail;
+  readonly config: ServerConfig | null;
+  readonly startChat: ReactNode;
+}) {
+  const { params, detail, config, startChat } = props;
   const { environmentId } = params;
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const canStartPipelines = useAtomValue(
-    serverEnvironment.startPipelineRun.permissionAtom(environmentId),
-  );
-  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const connections = AsyncResult.getOrElse(
     useAtomValue(issueTrackerEnvironment.connections({ environmentId, input: {} })),
     () => null,
   );
   const choices = useAtomValue(preferencesAtom, (p) => p.issueLaunchProjects);
-  const support = issueLaunchSupport(config);
-  const canRunPipeline =
-    canStartPipelines &&
-    config?.environment.capabilities.pipelines === true &&
-    canLaunchFromIssue(detail, support);
   const projects = allProjects.filter(
     (project) =>
       project.environmentId === environmentId &&
@@ -73,9 +85,8 @@ export function IssueLaunchBar(props: {
 
   return (
     <View layout={{ gap: 8 }}>
-      {canRunPipeline && !target.bound ? (
-        <Pressable
-          onPress={() => undefined}
+      {!target.bound ? (
+        <View
           layout={{
             minHeight: 44,
             flexDirection: "row",
@@ -102,25 +113,21 @@ export function IssueLaunchBar(props: {
             }))}
             onSelect={pick}
           />
-        </Pressable>
+        </View>
       ) : null}
       <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-        <View layout={{ flex: 1 }}>
-          <IssueStartChat environmentId={environmentId} detail={detail} />
-        </View>
-        {canRunPipeline ? (
-          <Button
-            label={m(msg("Run pipeline"))}
-            icon="point.3.connected.trianglepath.dotted"
-            tone="secondary"
-            compact
-            disabled={launchProjectId === null}
-            onPress={() => {
-              if (launchProjectId === null) return;
-              navigation.push("IssuePipeline", { ...params, launchProjectId });
-            }}
-          />
-        ) : null}
+        <View layout={{ flex: 1 }}>{startChat}</View>
+        <Button
+          label={m(msg("Run pipeline"))}
+          icon="point.3.connected.trianglepath.dotted"
+          tone="secondary"
+          compact
+          disabled={launchProjectId === null}
+          onPress={() => {
+            if (launchProjectId === null) return;
+            navigation.push("IssuePipeline", { ...params, launchProjectId });
+          }}
+        />
       </View>
     </View>
   );
