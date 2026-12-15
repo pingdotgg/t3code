@@ -345,7 +345,7 @@ import {
 } from "../../state/session";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import {
-  agentWorkingDirectories,
+  agentReplyDirectories,
   findAgentDirectoryMatch,
   needsWorkspaceBasenameLookup,
   pickProjectLinkMatch,
@@ -374,6 +374,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   threadEnvironment,
+  threadFamilies,
 } from "../../state/threads";
 import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-opening";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -3775,7 +3776,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
       if (match === null && reply !== undefined && !signal.aborted) {
         // An unresolved project lookup falls back to the agent's working directories.
-        const agentRoots = agentWorkingDirectories(
+        const environmentThreads = await threadFamilies.readWithFamily(
+          appAtomRegistry,
+          props.environmentId,
+          reply.sourceThreadId,
+          () =>
+            appAtomRegistry.get(
+              environmentThreadShells.environmentThreadsAtom(props.environmentId),
+            ),
+          5_000,
+          signal,
+        );
+        if (signal.aborted) return relativePath;
+        const agentRoots = agentReplyDirectories(
           appAtomRegistry.get(
             environmentThreadDetails.quietThreadAtom(
               scopeThreadRef(props.environmentId, props.threadId),
@@ -3783,7 +3796,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           )?.projection.visibleTurnItems ?? [],
           reply,
           workspaceRoot,
-        ).filter((root) => root !== workspaceRoot);
+          environmentThreads,
+        );
         const agentPaths = agentRoots.map((root) => resolveWorkspaceFilePath(root, relativePath));
         if (agentPaths.length === 0) return relativePath;
         const [original, ...found] = await Promise.all(

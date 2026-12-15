@@ -267,7 +267,7 @@ interface ChatMarkdownProps {
   text: string;
   cwd: string | undefined;
   /** Folders the agent worked in before writing `text`, the latest first; read when a link opens. */
-  agentDirectories?: (() => ReadonlyArray<string>) | undefined;
+  agentDirectories?: (() => ReadonlyArray<string> | Promise<ReadonlyArray<string>>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
   environmentId?: EnvironmentId | undefined;
@@ -990,8 +990,7 @@ function useChatMarkdownState(
         ? [project.workspaceRoot]
         : [],
     );
-    const agentRoots = (agentDirectories?.() ?? []).filter((root) => root !== cwd);
-    if (otherRoots.length === 0 && agentRoots.length === 0) return null;
+    if (otherRoots.length === 0 && !agentDirectories) return null;
     // Another project's file never replaces a thread-local file the search missed.
     if (basenameLookup) {
       const metadata = await getFilesystemMetadata({
@@ -1000,10 +999,19 @@ function useChatMarkdownState(
       });
       if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
     }
-    const projectSearches = await Promise.all(otherRoots.map(searchRoot));
-    const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]);
-    if (projectMatch !== null || agentRoots.length === 0) return projectMatch;
+    if (otherRoots.length > 0) {
+      const projectSearches = await Promise.all(otherRoots.map(searchRoot));
+      const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]);
+      if (projectMatch !== null) return projectMatch;
+    }
+    if (!agentDirectories) return null;
     // An unresolved project lookup falls back to the agent's working directories.
+    const agentRoots = (
+      await Promise.resolve()
+        .then(() => agentDirectories())
+        .catch(() => [])
+    ).filter((root) => root !== cwd);
+    if (agentRoots.length === 0) return null;
     const agentPaths = agentRoots.map((root) =>
       resolveWorkspaceFilePath(workspaceRelativePath, root),
     );

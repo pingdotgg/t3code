@@ -1,6 +1,9 @@
+import { ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  agentReplyDirectories,
   agentWorkingDirectories,
   findAgentDirectoryMatch,
   pickProjectLinkMatch,
@@ -117,6 +120,46 @@ describe("agentWorkingDirectories", () => {
         "C:\\Users\\me\\project",
       ),
     ).toEqual(["C:\\Users\\me\\repo", "C:\\Users\\me"]);
+  });
+});
+
+// regression: #56754 a path the agent cited inside a worktree its delegate wrote
+describe("agentReplyDirectories", () => {
+  const at = (day: number) => DateTime.makeUnsafe(Date.UTC(2026, 0, day));
+  const row = (sourceItemId: string, type: string, day: number, input?: string) => ({
+    sourceThreadId: "source",
+    sourceItemId,
+    item: { type, input, completedAt: at(day) },
+  });
+  const child = (worktreePath: string, day: number, parentThreadId = "source") => ({
+    worktreePath,
+    createdAt: at(day),
+    lineage: {
+      parentThreadId: ThreadId.make(parentThreadId),
+      relationshipToParent: "subagent" as const,
+      rootThreadId: ThreadId.make("source"),
+    },
+  });
+
+  it("adds the worktrees the reply's source thread delegated before it, the latest first", () => {
+    expect(
+      agentReplyDirectories(
+        [
+          row("cd", "command_execution", 1, "cd C:\\wt\\again\\"),
+          row("reply", "assistant_message", 9),
+        ],
+        { sourceThreadId: "source", sourceItemId: "reply" },
+        "C:\\project",
+        [
+          child("C:\\wt\\older", 2),
+          child("C:/wt/again", 3),
+          child("C:\\wt\\latest", 4),
+          child("C:/project/", 5),
+          child("C:\\wt\\fork-own", 6, "fork"),
+          child("C:\\wt\\after-reply", 10),
+        ],
+      ),
+    ).toEqual(["C:\\wt\\again\\", "C:\\wt\\latest", "C:\\wt\\older"]);
   });
 });
 
