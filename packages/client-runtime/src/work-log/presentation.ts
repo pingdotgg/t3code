@@ -1075,7 +1075,9 @@ function stripBoldMarkers(text: string): string {
 
 const THOUGHT_HEADING = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/;
 // A fence or `**Heading**` line. The last line may still be streaming, so it must have ended.
-const THOUGHT_SECTION_LINE = /^ {0,3}(?:(`{3,}|~{3,})([^\n]*)|\*\*[^*\r\n]+\*\*[ \t]*\r?)(?=\n)/gm;
+// The marker takes its whole run, or an unfinished run is retried at every length.
+const THOUGHT_SECTION_LINE =
+  /^ {0,3}(?:(`{3,}(?!`)|~{3,}(?!~))([^\n]*)|\*\*[^*\r\n]+\*\*[ \t]*\r?)(?=\n)/gm;
 
 /**
  * Some providers stream every `**Heading**` section of a thought into one item. Returns the

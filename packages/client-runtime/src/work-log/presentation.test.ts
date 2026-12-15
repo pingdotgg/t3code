@@ -85,6 +85,11 @@ describe("liveThoughtLine", () => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
 
+  it.each(["`", "~"])("scans an unfinished run of %j once", (char) => {
+    // Without a bound on the fence marker this backtracks quadratically and times out.
+    expect(liveThoughtLine(`**First**\n${char.repeat(200_000)}`)).toBe("First");
+  });
+
   it("keeps a later heading whole when its link destination is very long", () => {
     const url = `https://example.org/${"q".repeat(8_200)}`;
     expect(
