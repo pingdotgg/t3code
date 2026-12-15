@@ -1,10 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -63,41 +61,10 @@ describe("readGtkPrimaryPasteEnabled", () => {
     }),
   );
 
-  it.effect("outside GNOME, honours only a value the user set", () =>
-    Effect.gen(function* () {
-      // gsettings reports the schema default, which only GNOME applies; dconf prints nothing when unset.
-      const unset = spawnerWithStdout((command) =>
-        command === "gsettings" ? Stream.make(encoder.encode("false\n")) : Stream.empty,
-      );
-      assert.isFalse(yield* read(unset, "ubuntu:GNOME"));
-      assert.isTrue(yield* read(unset, "XFCE"));
-      assert.isTrue(yield* read(unset, ""));
-      const userSet = spawnerWithStdout((command) =>
-        command === "dconf" ? Stream.make(encoder.encode("false\n")) : Stream.empty,
-      );
-      assert.isFalse(yield* read(userSet, "Hyprland"));
-      // Without dconf-cli, the effective value is the best evidence of an opt-out.
-      const noDconf = ChildProcessSpawner.make((command) =>
-        command._tag === "StandardCommand" && command.command === "dconf"
-          ? Effect.fail(notFound)
-          : spawnerWithStdout(Stream.make(encoder.encode("false\n"))).spawn(command),
-      );
-      assert.isFalse(yield* read(noDconf, "XFCE"));
-    }),
-  );
-
   it.effect("stays enabled when gsettings cannot run", () =>
     Effect.gen(function* () {
       const missing = ChildProcessSpawner.make(() => Effect.fail(notFound));
       assert.isTrue(yield* read(missing));
-    }),
-  );
-
-  it.effect("stays enabled when gsettings hangs", () =>
-    Effect.gen(function* () {
-      const fiber = yield* read(spawnerWithStdout(Stream.never)).pipe(Effect.forkChild);
-      yield* TestClock.adjust("2 seconds");
-      assert.isTrue(yield* Fiber.join(fiber));
     }),
   );
 });

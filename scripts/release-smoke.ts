@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- copies the repo to a temp dir and runs release commands with execFileSync
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -21,10 +21,20 @@ const workspaceFiles = [
   "apps/mobile/modules/t3-source-text/package.json",
   "apps/mobile/modules/t3-review-diff/package.json",
   "apps/mobile/modules/t3-terminal/package.json",
+  "apps/mobile-nitro/package.json",
+  "apps/mobile-nitro/Modules/T3Clerk/package.json",
+  "apps/mobile-nitro/Modules/T3Highlights/package.json",
+  "apps/mobile-nitro/Modules/T3Markdown/package.json",
+  "apps/mobile-nitro/Modules/T3Platform/package.json",
+  "apps/mobile-nitro/Modules/T3ReviewDiff/package.json",
+  "apps/mobile-nitro/Modules/T3Terminal/package.json",
+  "apps/mobile-nitro/Modules/T3UIKit/package.json",
+  "apps/mobile-nitro/Modules/T3Voice/package.json",
   "apps/docs/package.json",
   "apps/marketing/package.json",
   "infra/relay/package.json",
   "oxlint-plugin-t3code/package.json",
+  "packages/audio-cpp/package.json",
   "packages/client-runtime/package.json",
   "packages/contracts/package.json",
   "packages/shared/package.json",

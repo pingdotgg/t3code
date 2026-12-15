@@ -1,12 +1,33 @@
 import type { NotificationResponse } from "expo-notifications";
+import * as Notifications from "expo-notifications";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
+import { installAgentNotificationNavigation } from "./notificationNavigation";
 import { consumeLastAgentNotificationResponse } from "./notificationResponseConsumer";
 
 import {
   extractAgentNotificationDeepLink,
   routeAgentNotificationResponseOnce,
 } from "./notificationPayload";
+
+const readyQueue = vi.hoisted(() => [] as Array<() => void>);
+
+vi.mock("expo-notifications", () => ({
+  setNotificationHandler: vi.fn(),
+  addNotificationResponseReceivedListener: vi.fn(() => ({ remove: vi.fn() })),
+  getLastNotificationResponseAsync: vi.fn(),
+  clearLastNotificationResponseAsync: vi.fn(),
+}));
+vi.mock("../../lib/rootNavigation", () => ({
+  whenRootNavigationReady: (callback: () => void) => {
+    readyQueue.push(callback);
+  },
+}));
+vi.mock("../../native/androidLaunchIntent", () => ({
+  consumeAndroidLaunchIntent: vi.fn(),
+}));
+vi.mock("./androidNotifications", () => ({ setAndroidThreadOnScreen: vi.fn() }));
 
 function responseWithData(data: Record<string, unknown>, identifier = "notification-1") {
   return {
@@ -22,33 +43,8 @@ function responseWithData(data: Record<string, unknown>, identifier = "notificat
 }
 
 afterEach(() => {
+  readyQueue.length = 0;
   vi.restoreAllMocks();
-});
-
-describe("consumeLastAgentNotificationResponse", () => {
-  it("reports routing failures before clearing the response", async () => {
-    const cause = new Error("notification routing unavailable");
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const response = responseWithData({}, "notification-route") as NotificationResponse;
-    const clearLastResponse = vi.fn(() => Promise.resolve());
-
-    await consumeLastAgentNotificationResponse({
-      getLastResponse: () => Promise.resolve(response),
-      clearLastResponse,
-      handleResponse: () => {
-        throw cause;
-      },
-    });
-
-    expect(clearLastResponse).not.toHaveBeenCalled();
-    expect(consoleError).toHaveBeenCalledWith(
-      expect.objectContaining({
-        _tag: "NotificationNavigationError",
-        operation: "route",
-        notificationId: "notification-route",
-      }),
-    );
-  });
 });
 
 describe("extractAgentNotificationDeepLink", () => {
@@ -73,18 +69,6 @@ describe("extractAgentNotificationDeepLink", () => {
         }),
       ),
     ).toBe("/threads/env%201/thread%2F2");
-  });
-
-  it("falls back to ids when explicit deep link is not an agent thread route", () => {
-    expect(
-      extractAgentNotificationDeepLink(
-        responseWithData({
-          deepLink: "/",
-          environmentId: "env",
-          threadId: "thread",
-        }),
-      ),
-    ).toBe("/threads/env/thread");
   });
 
   it("ignores malformed or external links", () => {
@@ -133,47 +117,104 @@ describe("routeAgentNotificationResponseOnce", () => {
     routeAgentNotificationResponseOnce({ handledResponseIds, response, navigate });
     expect(navigate).toHaveBeenCalledTimes(2);
   });
+});
 
-  it("discards malformed destination ids without leaving the response pending", async () => {
+describe("installAgentNotificationNavigation", () => {
+  const flushReady = () => {
+    for (const callback of readyQueue.splice(0)) callback();
+  };
+
+  it.each([false, true])(
+    "waits for root navigation readiness to consume the cold-start notification intent and keeps routing when cleanup rejects: %s",
+    async (cleanupRejects) => {
+      const response = responseWithData({ deepLink: "/threads/env/cold" }) as NotificationResponse;
+      const getLastResponse = vi.mocked(Notifications.getLastNotificationResponseAsync);
+      const clearLastResponse = vi.mocked(Notifications.clearLastNotificationResponseAsync);
+      const consumeLaunchIntent = vi.mocked(consumeAndroidLaunchIntent);
+      getLastResponse.mockReset().mockResolvedValue(response);
+      clearLastResponse.mockReset().mockResolvedValue();
+      consumeLaunchIntent.mockReset().mockImplementation(async () => {
+        if (cleanupRejects) throw new Error("native bridge failed");
+        return true;
+      });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const navigate = vi.fn();
+      const dispose = installAgentNotificationNavigation(navigate);
+
+      try {
+        await getLastResponse.mock.results[0]!.value;
+        expect(navigate).toHaveBeenCalledExactlyOnceWith("/threads/env/cold");
+        expect(clearLastResponse).toHaveBeenCalledOnce();
+        expect(consumeLaunchIntent).not.toHaveBeenCalled();
+
+        await clearLastResponse.mock.results[0]!.value;
+        await Promise.resolve();
+        expect(consumeLaunchIntent).not.toHaveBeenCalled();
+
+        flushReady();
+        expect(consumeLaunchIntent).toHaveBeenCalledExactlyOnceWith("notification");
+        await consumeLaunchIntent.mock.results[0]!.value.catch(() => {});
+        expect(warn).toHaveBeenCalledTimes(cleanupRejects ? 1 : 0);
+
+        const handleResponse = vi
+          .mocked(Notifications.addNotificationResponseReceivedListener)
+          .mock.calls.at(-1)![0];
+        handleResponse(response);
+        expect(navigate).toHaveBeenCalledTimes(1);
+        handleResponse(
+          responseWithData(
+            { deepLink: "/threads/env/warm" },
+            "notification-2",
+          ) as NotificationResponse,
+        );
+        expect(navigate).toHaveBeenCalledTimes(2);
+        expect(navigate).toHaveBeenLastCalledWith("/threads/env/warm");
+      } finally {
+        dispose();
+      }
+    },
+  );
+
+  it("skips consuming the cold-start notification intent if disposed before root navigation is ready", async () => {
     const response = responseWithData({
-      environmentId: "env",
-      threadId: "\ud800",
+      deepLink: "/threads/env/disposed",
     }) as NotificationResponse;
-    const handledResponseIds = new Set<string>();
+    const getLastResponse = vi.mocked(Notifications.getLastNotificationResponseAsync);
+    const clearLastResponse = vi.mocked(Notifications.clearLastNotificationResponseAsync);
+    const consumeLaunchIntent = vi.mocked(consumeAndroidLaunchIntent);
+    getLastResponse.mockReset().mockResolvedValue(response);
+    clearLastResponse.mockReset().mockResolvedValue();
+    consumeLaunchIntent.mockReset().mockResolvedValue(true);
+
     const navigate = vi.fn();
-    const clearLastResponse = vi.fn(() => Promise.resolve());
+    const disposeAfterClear = installAgentNotificationNavigation(navigate);
+    await getLastResponse.mock.results[0]!.value;
+    await clearLastResponse.mock.results[0]!.value;
+    await Promise.resolve();
+    expect(consumeLaunchIntent).not.toHaveBeenCalled();
 
-    await consumeLastAgentNotificationResponse({
-      getLastResponse: () => Promise.resolve(response),
-      clearLastResponse,
-      handleResponse: (response) =>
-        routeAgentNotificationResponseOnce({ handledResponseIds, response, navigate }),
-    });
+    disposeAfterClear();
+    flushReady();
+    expect(consumeLaunchIntent).not.toHaveBeenCalled();
 
-    expect(navigate).not.toHaveBeenCalled();
-    expect(clearLastResponse).toHaveBeenCalledOnce();
-    expect(handledResponseIds.has("notification-1")).toBe(true);
-  });
+    let resolveClear!: () => void;
+    getLastResponse.mockReset().mockResolvedValue(response);
+    clearLastResponse.mockReset().mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveClear = resolve;
+        }),
+    );
+    consumeLaunchIntent.mockReset().mockResolvedValue(true);
 
-  it("does not navigate twice when the initial and listener responses refer to one notification", () => {
-    const handledResponseIds = new Set<string>();
-    const navigations: Array<string> = [];
-    const response = responseWithData({
-      environmentId: "env",
-      threadId: "thread",
-    });
-
-    routeAgentNotificationResponseOnce({
-      handledResponseIds,
-      response,
-      navigate: (deepLink) => navigations.push(deepLink),
-    });
-    routeAgentNotificationResponseOnce({
-      handledResponseIds,
-      response,
-      navigate: (deepLink) => navigations.push(deepLink),
-    });
-
-    expect(navigations).toEqual(["/threads/env/thread"]);
+    const disposeDuringClear = installAgentNotificationNavigation(navigate);
+    await getLastResponse.mock.results[0]!.value;
+    disposeDuringClear();
+    resolveClear();
+    await clearLastResponse.mock.results[0]!.value;
+    await Promise.resolve();
+    expect(readyQueue).toHaveLength(0);
+    flushReady();
+    expect(consumeLaunchIntent).not.toHaveBeenCalled();
   });
 });

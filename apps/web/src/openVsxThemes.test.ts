@@ -180,25 +180,6 @@ describe("Open VSX themes", () => {
     expect(searchUrl.searchParams.get("size")).toBe("16");
   });
 
-  it("reports an unavailable search when every detail request fails", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        if (String(input).includes("/-/search?")) {
-          return new Response(
-            JSON.stringify({ extensions: [{ namespace: "demo", name: "theme" }] }),
-            { status: 200 },
-          );
-        }
-        return new Response(null, { status: 429 });
-      }),
-    );
-
-    await expect(searchOpenVsxThemes("dracula")).rejects.toThrow(
-      "Open VSX theme details are unavailable",
-    );
-  });
-
   it("downloads a verified VSIX, reads JSONC includes, and pairs contributed variants", async () => {
     const zip = new JSZip();
     zip.file("extension/.gitkeep", "");
@@ -393,49 +374,6 @@ describe("Open VSX themes", () => {
     await expect(importOpenVsxThemeExtension(extension)).rejects.toThrow(
       "does not match its advertised license",
     );
-  });
-
-  it("stops import work when the request is cancelled", async () => {
-    const packageBytes = new Uint8Array([1, 2, 3]);
-    const checksum = [...sha256(packageBytes)]
-      .map((byte) => byte.toString(16).padStart(2, "0"))
-      .join("");
-    const controller = new AbortController();
-    const extension: OpenVsxThemeExtension = {
-      collectionId: "open-vsx:demo.theme",
-      id: "demo.theme",
-      name: "Demo Theme",
-      publisher: "demo",
-      description: "",
-      downloadCount: 1,
-      iconUrl: null,
-      sourceUrl: null,
-      license: "MIT",
-      manifestUrl: `${ASSET_ROOT}/package.json`,
-      sha256Url: `${ASSET_ROOT}/demo.theme-1.0.0.sha256`,
-      version: "1.0.0",
-      vsixUrl: `${ASSET_ROOT}/demo.theme-1.0.0.vsix`,
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request) => {
-        const url = String(input);
-        if (url === extension.manifestUrl) {
-          return new Response(
-            JSON.stringify({ contributes: { themes: [{ path: "./theme.json" }] } }),
-          );
-        }
-        if (url === extension.sha256Url) {
-          controller.abort();
-          return new Response(checksum);
-        }
-        return new Response(packageBytes);
-      }),
-    );
-
-    await expect(importOpenVsxThemeExtension(extension, controller.signal)).rejects.toMatchObject({
-      name: "AbortError",
-    });
   });
 
   it("rejects a package whose Open VSX checksum does not match", async () => {

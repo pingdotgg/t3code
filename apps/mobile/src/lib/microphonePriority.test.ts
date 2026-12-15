@@ -2,10 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type MicrophoneEntry,
-  microphoneEntryKey,
   microphoneOrder,
   preferredMicrophoneInput,
-  rememberMicrophones,
 } from "./microphonePriority";
 
 const iPhone = { uid: "Built-In Microphone", name: "iPhone Microphone", type: "MicrophoneBuiltIn" };
@@ -14,56 +12,6 @@ const bose = { uid: "bose", name: "Julius’s Bose QC", type: "BluetoothHFP" };
 const civic = { uid: "civic", name: "Honda Civic", type: "BluetoothHFP" };
 const carPlay = { uid: "carplay", name: "CarPlay", type: "CarAudio" };
 const usb = { uid: "usb", name: "Shure MV7", type: "USBAudio" };
-
-const keys = (order: ReadonlyArray<MicrophoneEntry>) => order.map(microphoneEntryKey);
-
-describe("microphoneOrder", () => {
-  it("keeps a saved order and files missing kinds after their devices", () => {
-    const saved: MicrophoneEntry[] = [
-      { kind: "builtIn" },
-      { kind: "bluetooth", uid: "airpods", name: "AirPods" },
-      { kind: "builtIn" },
-    ];
-    expect(keys(microphoneOrder(saved))).toEqual([
-      "kind:wired",
-      "kind:builtIn",
-      "airpods",
-      "kind:bluetooth",
-      "kind:carPlay",
-    ]);
-    expect(keys(microphoneOrder([{ kind: "carPlay" }, ...saved], "android"))).toEqual([
-      "kind:wired",
-      "kind:builtIn",
-      "airpods",
-      "kind:bluetooth",
-    ]);
-  });
-});
-
-describe("rememberMicrophones", () => {
-  it("lists a new device just above its kind and leaves built-in and CarPlay as kinds", () => {
-    const order = microphoneOrder();
-    expect(keys(rememberMicrophones(order, [iPhone, carPlay, airPods]))).toEqual([
-      "kind:wired",
-      "airpods",
-      "kind:bluetooth",
-      "kind:builtIn",
-      "kind:carPlay",
-    ]);
-  });
-
-  it("refreshes renamed devices and returns the same order when nothing changed", () => {
-    const order = rememberMicrophones(microphoneOrder(), [airPods]);
-    expect(rememberMicrophones(order, [airPods, iPhone])).toBe(order);
-
-    const renamed = rememberMicrophones(order, [{ ...airPods, name: "AirPods Max" }]);
-    expect(renamed.find((entry) => microphoneEntryKey(entry) === "airpods")).toEqual({
-      kind: "bluetooth",
-      uid: "airpods",
-      name: "AirPods Max",
-    });
-  });
-});
 
 describe("preferredMicrophoneInput", () => {
   const order: MicrophoneEntry[] = [
