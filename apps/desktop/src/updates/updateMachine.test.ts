@@ -6,8 +6,10 @@ import {
   reduceDesktopUpdateStateOnCheckStart,
   reduceDesktopUpdateStateOnDownloadComplete,
   reduceDesktopUpdateStateOnDownloadFailure,
+  reduceDesktopUpdateStateOnDownloadStart,
   reduceDesktopUpdateStateOnInstallFailure,
   reduceDesktopUpdateStateOnNoUpdate,
+  reduceDesktopUpdateStateOnUpdateAvailable,
 } from "./updateMachine.ts";
 
 const runtimeInfo = {
@@ -17,6 +19,25 @@ const runtimeInfo = {
 } as const;
 
 describe("updateMachine", () => {
+  it("keeps notes through a pre-download refresh only for the same offer", () => {
+    const checkedAt = "2026-03-04T00:00:00.000Z";
+    const notes = [{ version: "1.1.0", items: ["Faster startup"], totalItems: 1 }];
+    const offer = reduceDesktopUpdateStateOnUpdateAvailable(
+      createInitialDesktopUpdateState("1.0.0", runtimeInfo, "latest"),
+      "1.1.0",
+      checkedAt,
+      notes,
+      2,
+    );
+    const refreshed = reduceDesktopUpdateStateOnUpdateAvailable(offer, "1.1.0", checkedAt);
+    const downloading = reduceDesktopUpdateStateOnDownloadStart(refreshed);
+    expect(downloading.releaseNotes).toEqual(notes);
+    expect(downloading.omittedReleaseCount).toBe(2);
+    const newer = reduceDesktopUpdateStateOnUpdateAvailable(offer, "1.2.0", checkedAt);
+    expect(newer.releaseNotes).toEqual([]);
+    expect(newer.omittedReleaseCount).toBe(0);
+  });
+
   it("preserves an already-downloaded update while checking the feed", () => {
     const downloadedState = {
       ...createInitialDesktopUpdateState("1.0.0", runtimeInfo, "latest"),

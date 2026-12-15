@@ -104,7 +104,9 @@ export function reduceDesktopUpdateStateOnUpdateAvailable(
   omittedReleaseCount = 0,
 ): DesktopUpdateState {
   const isDownloadedVersion = state.downloadedVersion === version;
-  const preserveReleaseNotes = isDownloadedVersion && releaseNotes.length === 0;
+  // The pre-download feed refresh may repeat the offer without its notes.
+  const preserveReleaseNotes =
+    (isDownloadedVersion || state.availableVersion === version) && releaseNotes.length === 0;
   return {
     ...withoutTrackMismatch(state),
     status: isDownloadedVersion ? "downloaded" : "available",
