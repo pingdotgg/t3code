@@ -61,7 +61,10 @@ type InboxThreadInput = Pick<
   "id" | "environmentId" | "createdAt" | "unsettledAt" | "latestRun"
 > &
   Partial<
-    Pick<EnvironmentThreadShell, "activeOrderKey" | "activeOrderAt" | "archivedAt" | "group">
+    Pick<
+      EnvironmentThreadShell,
+      "activeOrderKey" | "activeOrderAt" | "archivedAt" | "group" | "settledOverride"
+    >
   >;
 
 const ORDER_CLOCK_SKEW_MS = 60_000;

@@ -319,6 +319,7 @@ interface GroupedOrderRow {
   readonly createdAt: string;
   readonly archivedAt?: string | null | undefined;
   readonly group?: { readonly id: string } | null | undefined;
+  readonly settledOverride?: "settled" | "active" | null | undefined;
 }
 
 /**
@@ -331,7 +332,7 @@ function groupMemberKeys<T extends GroupedOrderRow>(
   context: readonly T[],
   /** `formedAt` is set for a group's first member: when its second member was created. */
   ownKey: (thread: T, formedAt?: number) => string | null,
-  firstKey: (thread: T, formedAt: number) => string | null = ownKey,
+  firstKey: (thread: T, formedAt: number, members: readonly T[]) => string | null = ownKey,
   ownKeyAt: (thread: T) => number = () => -Infinity,
 ): Map<T, string | null> {
   const keys = new Map<T, string | null>();
@@ -367,10 +368,18 @@ function groupMemberKeys<T extends GroupedOrderRow>(
       const key = thread === first ? ownKey(thread, formedAt) : ownKey(thread);
       return key === null ? [] : [{ thread, key, at: ownKeyAt(thread) }];
     });
-    const firstPlace = firstKey(first, formedAt);
-    let floor = own.some((row) => row.thread === first)
-      ? own.reduce((min, row) => (row.key < min ? row.key : min), firstPlace!)
-      : firstPlace;
+    const firstPlace = firstKey(first, formedAt, members);
+    // Settling clears the first member's manual order key; keep an arranged floor held by the
+    // earliest remaining non-settled member when it sits above the stale fallback.
+    const anchor =
+      first.settledOverride === "settled"
+        ? (members.find((thread) => thread.settledOverride !== "settled") ?? first)
+        : first;
+    const anchorOwn = own.find((row) => row.thread === anchor);
+    let floor =
+      anchorOwn && (anchor === first || firstPlace === null || anchorOwn.key < firstPlace)
+        ? own.reduce((min, row) => (row.key < min ? row.key : min), anchorOwn.key)
+        : firstPlace;
     for (const thread of members) {
       let key = thread === first ? firstPlace : ownKey(thread);
       // A first member with no place of its own lists like the rest: below the keyed members.
@@ -447,11 +456,24 @@ export function activeSortKeys<T extends ActiveOrderRow>(
   order: ActiveOrder<T> = ACTIVE_ORDER,
   context: readonly T[] = threads,
 ): Map<T, string> {
+  // Settling on older servers clears `unsettledAt` on the oldest member; fall back to any
+  // remaining non-settled member's `unsettledAt` so the group does not drop to `formedAt`.
+  const fallbackUnsettledAt = (thread: T, members: readonly T[]) => {
+    if (thread.settledOverride !== "settled" || thread.unsettledAt != null) return 0;
+    let latest = 0;
+    for (const member of members) {
+      if (member.settledOverride === "settled") continue;
+      const timestamp = toSortableTimestamp(member.unsettledAt ?? undefined);
+      if (timestamp !== null && timestamp > latest) latest = timestamp;
+    }
+    return latest;
+  };
   // A first thread's return before its group formed supersedes a move saved before that return.
-  const placedAt = (thread: T, formedAt?: number) =>
+  const placedAt = (thread: T, formedAt?: number, members?: readonly T[]) =>
     Math.max(
       activeThreadAnchorTimestampMs(thread),
       formedAt === undefined ? 0 : (order.originAt?.(thread, formedAt) ?? 0),
+      members === undefined ? 0 : fallbackUnsettledAt(thread, members),
     );
   const arranged = (thread: T, formedAt?: number) =>
     order.arrangedKey(thread, placedAt(thread, formedAt));
@@ -459,8 +481,8 @@ export function activeSortKeys<T extends ActiveOrderRow>(
     threads,
     context,
     arranged,
-    (thread, formedAt) =>
-      arranged(thread, formedAt) ?? activeOrderKeyAt(placedAt(thread, formedAt)),
+    (thread, formedAt, members) =>
+      arranged(thread, formedAt) ?? activeOrderKeyAt(placedAt(thread, formedAt, members)),
     // A key saved without a time came from before stamps; treat it as older than every member.
     (thread) => toSortableTimestamp(thread.activeOrderAt ?? undefined) ?? -Infinity,
   );

@@ -5705,7 +5705,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? { ...thread.limitRecovery, autoResume: false, snooze: false }
               : thread.limitRecovery,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
-            unsettledAt: null,
+            // Keep unsettledAt so a settled group origin still anchors its remaining Active members.
             pinnedAt: null,
             pinOrderKey: null,
             activeOrderKey: null,

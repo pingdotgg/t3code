@@ -106,7 +106,6 @@ function applySettle(
         pendingRuntimeRequest: null,
         settledOverride: "settled",
         settledAt: thread.settledOverride === "settled" ? (thread.settledAt ?? now) : now,
-        unsettledAt: null,
         activeOrderKey: null,
         activeOrderAt: null,
         pinnedAt: null,
