@@ -46,6 +46,10 @@ describe("appendTerminalOutput", () => {
     expect(feed(frames).text).toBe("layer a: done\nlayer b: done\n");
   });
 
+  it("erases only the requested columns without moving the cursor", () => {
+    expect(feed(["22 errors | done\rOK\u001b[7", "X!"]).text).toBe("OK!       | done");
+  });
+
   it("moves to an absolute row without changing the column", () => {
     expect(feed(["first\nabcd\nXY\u001b[2d!"]).text).toBe("first\nab!d\nXY");
   });
