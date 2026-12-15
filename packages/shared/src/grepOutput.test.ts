@@ -88,6 +88,9 @@ describe("parseGrepOutput", () => {
     expect(parseGrepOutput("2026:3:needle", ".")).toEqual([
       { fileName: "2026", line: 3, preview: "needle" },
     ]);
+    expect(parseGrepOutput("2026-2-before\n2026:3:needle", ".")).toBeUndefined();
+    expect(parseGrepOutput("app.log-1-12:34:56 start\napp.log:2:needle", ".")).toBeUndefined();
+    expect(parseGrepOutput("app.log:2:needle\napp.log-3-done", ".")).toBeUndefined();
     const searchedFile = { searchedFile: true };
     expect(parseGrepOutput("12:const foo = 1;\n13:foo();\n", "src/a.ts", searchedFile)).toEqual([
       { fileName: "src/a.ts", line: 12, preview: "const foo = 1;" },
@@ -99,6 +102,16 @@ describe("parseGrepOutput", () => {
     ]);
     expect(parseGrepOutput("2026:notes.md\n3:needle", "2026:notes.md", searchedFile)).toEqual([
       { fileName: "2026:notes.md", line: 3, preview: "needle" },
+    ]);
+    const log = "build-2026-12-13T10:30:00.log";
+    expect(parseGrepOutput(`${log}:7:failed\n`, log, searchedFile)).toEqual([
+      { fileName: log, line: 7, preview: "failed" },
+    ]);
+    const grouped = `${log}\n2:12:34:56 failed\n3:12:35:00 failed again\n`;
+    expect(parseGrepOutput(grouped, log)).toBeUndefined();
+    expect(parseGrepOutput(grouped, log, searchedFile)).toEqual([
+      { fileName: log, line: 2, preview: "12:34:56 failed" },
+      { fileName: log, line: 3, preview: "12:35:00 failed again" },
     ]);
   });
 
