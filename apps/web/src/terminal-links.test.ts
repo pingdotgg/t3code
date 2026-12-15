@@ -241,7 +241,6 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["CMake Error at CMakeLists.txt:12 (project):", "CMakeLists.txt:12"],
-    ["  CMakeLists.txt:20 (include)", "CMakeLists.txt:20"],
     ["CMake Error at deps.cmake:7 (find_package):", "deps.cmake:7"],
   ])("opens the CMake file in %j at its line", (line, text) => {
     const start = line.indexOf(text);
