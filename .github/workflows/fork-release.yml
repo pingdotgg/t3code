@@ -46,7 +46,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: fork-release-${{ github.ref }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'warmup' || inputs.publish_nightly && 'nightly' || contains(github.ref_name, '-nightly.') && 'nightly' || inputs.rollback_android_ota && 'ota-rollback' || inputs.verify_cache && 'verify-cache' || inputs.android_only && 'android-only' || 'release' }}
+  group: ${{ (inputs.publish_nightly || (github.ref_type == 'tag' && contains(github.ref_name, '-nightly.'))) && 'fork-release-nightly' || format('fork-release-{0}-{1}', github.ref, github.event_name == 'push' && github.ref == 'refs/heads/main' && 'warmup' || inputs.rollback_android_ota && 'ota-rollback' || inputs.verify_cache && 'verify-cache' || inputs.android_only && 'android-only' || 'release') }}
   cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || inputs.verify_cache == true || inputs.android_only == true }}
 
 jobs:
@@ -116,9 +116,11 @@ jobs:
             package_version="$(jq -r .version apps/desktop/package.json)"
             package_version="${package_version%%-*}"
             release_tags="$(gh release list --repo "$GH_REPO" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName)"
-            next_stable="$(RELEASE_TAGS="$release_tags" PACKAGE_VERSION="$package_version" node -e '
+            latest_stable_tag="$(gh release view --repo "$GH_REPO" --json tagName --jq .tagName 2>/dev/null || true)"
+            next_stable="$(RELEASE_TAGS="$release_tags" LATEST_STABLE_TAG="$latest_stable_tag" PACKAGE_VERSION="$package_version" node -e '
               const tags = JSON.parse(process.env.RELEASE_TAGS ?? "[]");
               const candidates = [
+                process.env.LATEST_STABLE_TAG ?? "",
                 ...tags.map((entry) => String(entry?.tagName ?? "")),
                 process.env.PACKAGE_VERSION ?? "",
               ]

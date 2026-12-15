@@ -149,6 +149,7 @@ const runVersionStep = (options: {
   readonly runStartedAt?: string;
   readonly runNumber?: string;
   readonly releases?: ReadonlyArray<{ readonly tagName: string }>;
+  readonly latestStableTag?: string;
 }) => {
   const step = readWorkflow().jobs.prepare.steps.find((candidate) => candidate.id === "version");
   if (!step?.run) throw new Error("Expected the release version step.");
@@ -160,7 +161,19 @@ const runVersionStep = (options: {
   try {
     const result = NodeChildProcess.spawnSync(
       "bash",
-      ["-c", `gh() { printf '%s\\n' "$FAKE_RELEASES"; }\n${step.run}`],
+      [
+        "-c",
+        `gh() {
+  if [[ "$1" == "release" && "$2" == "view" ]]; then
+    if [[ -n "\${FAKE_LATEST_STABLE_TAG:-}" ]]; then
+      printf '%s\\n' "$FAKE_LATEST_STABLE_TAG"
+    fi
+    return 0
+  fi
+  printf '%s\\n' "$FAKE_RELEASES"
+}
+${step.run}`,
+      ],
       {
         cwd: repoRoot,
         encoding: "utf8",
@@ -179,6 +192,7 @@ const runVersionStep = (options: {
           ROLLBACK_OTA: String(options.rollbackOta ?? false),
           RUN_STARTED_AT: options.runStartedAt ?? "2026-12-15T08:30:00Z",
           FAKE_RELEASES: JSON.stringify(options.releases ?? []),
+          FAKE_LATEST_STABLE_TAG: options.latestStableTag ?? "",
         },
       },
     );
@@ -359,7 +373,7 @@ it("routes nightly releases to an isolated concurrency group that is never cance
   ];
   for (const input of nightlyInputs) {
     const nightlyGroup = group(input);
-    assert.match(nightlyGroup, /-nightly$/u);
+    assert.equal(nightlyGroup, "fork-release-nightly");
     assert.notEqual(nightlyGroup, warmup);
     assert.notEqual(nightlyGroup, release);
     assert.notEqual(nightlyGroup, manual);
@@ -368,6 +382,28 @@ it("routes nightly releases to an isolated concurrency group that is never cance
     assert.notEqual(nightlyGroup, rollback);
     assert.equal(evaluate(concurrency["cancel-in-progress"], input), false);
   }
+
+  const firstBranchNightly = context("workflow_dispatch", "refs/heads/feature-a", {
+    publish_nightly: true,
+  });
+  const secondBranchNightly = context("workflow_dispatch", "refs/heads/feature-b", {
+    publish_nightly: true,
+  });
+  assert.equal(group(firstBranchNightly), "fork-release-nightly");
+  assert.equal(group(secondBranchNightly), "fork-release-nightly");
+  assert.equal(evaluate(concurrency["cancel-in-progress"], firstBranchNightly), false);
+  assert.equal(evaluate(concurrency["cancel-in-progress"], secondBranchNightly), false);
+
+  const nightlyNamedBranch = context(
+    "workflow_dispatch",
+    "refs/heads/feature-nightly.20261215",
+    {},
+  );
+  assert.notEqual(group(nightlyNamedBranch), "fork-release-nightly");
+  assert.match(
+    group(nightlyNamedBranch),
+    /^fork-release-refs\/heads\/feature-nightly\.20261215-release$/u,
+  );
 });
 
 it("resolves stable, nightly, and private fork versions with channel isolation", () => {
@@ -425,6 +461,20 @@ it("resolves stable, nightly, and private fork versions with channel isolation",
   });
   assert.equal(sortedReleases.status, 0, sortedReleases.stderr);
   assert.equal(sortedReleases.outputs.version, "0.2.11-nightly.20261215.77");
+
+  const overflowedReleases = runVersionStep({
+    refName: "main",
+    isTag: false,
+    publishNightly: true,
+    releases: [],
+    latestStableTag: "v0.2.7",
+  });
+  assert.equal(overflowedReleases.status, 0, overflowedReleases.stderr);
+  assert.equal(overflowedReleases.outputs.version, "0.2.8-nightly.20261215.77");
+  assert.equal(overflowedReleases.outputs.version_code, "101002008");
+  assert.equal(overflowedReleases.outputs.release_channel, "nightly");
+  assert.equal(overflowedReleases.outputs.release_tag, "v0.2.8-nightly.20261215.77");
+  assert.equal(overflowedReleases.outputs.should_publish, "true");
 });
 
 it("rejects invalid tags and conflicting nightly dispatch inputs", () => {

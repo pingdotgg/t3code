@@ -29,7 +29,6 @@ import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
-import { getDesktopUpdateReleaseUrl } from "../desktopUpdate.logic";
 import {
   isDefaultBotDetailsOrder,
   isDefaultBotDetailsVisibility,
@@ -632,17 +631,20 @@ export function resolveManualAppUpdateAction(input: {
   readonly repositoryUrl: string;
 }): ManualAppUpdateAction {
   const { appVersion, channel, releaseVersion, macArm64, repositoryUrl } = input;
+  const normalizedVersion = releaseVersion?.trim() || undefined;
   const differentTrack =
-    releaseVersion !== undefined && desktopUpdateChannelOf(appVersion) !== channel;
+    normalizedVersion !== undefined && desktopUpdateChannelOf(appVersion) !== channel;
   const newer =
-    releaseVersion !== undefined && compareSemverVersions(releaseVersion, appVersion) > 0;
-  const offerDownload = releaseVersion !== undefined && (newer || differentTrack);
+    normalizedVersion !== undefined && compareSemverVersions(normalizedVersion, appVersion) > 0;
+  const offerDownload = normalizedVersion !== undefined && (newer || differentTrack);
   const fallbackUrl = channel === "nightly" ? repositoryUrl : `${repositoryUrl}/latest`;
-  const downloadUrl =
-    offerDownload && macArm64
-      ? `${repositoryUrl}/download/v${releaseVersion}/T3-Code-${releaseVersion}-arm64.dmg`
-      : releaseVersion
-        ? (getDesktopUpdateReleaseUrl(releaseVersion) ?? fallbackUrl)
-        : fallbackUrl;
+  let downloadUrl = fallbackUrl;
+  if (normalizedVersion !== undefined) {
+    const encodedVersion = encodeURIComponent(normalizedVersion);
+    downloadUrl =
+      offerDownload && macArm64
+        ? `${repositoryUrl}/download/v${encodedVersion}/T3-Code-${encodedVersion}-arm64.dmg`
+        : `${repositoryUrl}/tag/v${encodedVersion}`;
+  }
   return { offerDownload, downloadUrl };
 }

@@ -281,6 +281,34 @@ describe("resolveManualAppUpdateAction", () => {
     });
   });
 
+  it("builds non-DMG links strictly from the provided repository URL", () => {
+    const customRepositoryUrl = "https://github.com/custom-org/t3code/releases";
+    expect(
+      resolveManualAppUpdateAction({
+        appVersion: "0.2.7",
+        channel: "nightly",
+        releaseVersion: "0.2.8-nightly.20261215.12",
+        macArm64: false,
+        repositoryUrl: customRepositoryUrl,
+      }),
+    ).toEqual({
+      offerDownload: true,
+      downloadUrl: `${customRepositoryUrl}/tag/v0.2.8-nightly.20261215.12`,
+    });
+    expect(
+      resolveManualAppUpdateAction({
+        appVersion: "0.2.8-nightly.20261215.12",
+        channel: "nightly",
+        releaseVersion: "0.2.8-nightly.20261215.12",
+        macArm64: true,
+        repositoryUrl: customRepositoryUrl,
+      }),
+    ).toEqual({
+      offerDownload: false,
+      downloadUrl: `${customRepositoryUrl}/tag/v0.2.8-nightly.20261215.12`,
+    });
+  });
+
   it("falls back to the nightly releases page when no nightly has been published yet", () => {
     expect(
       resolveManualAppUpdateAction({
