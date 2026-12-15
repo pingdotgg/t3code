@@ -4671,10 +4671,13 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     Effect.gen(function* () {
       const authorizationUrl = "https://linear.example/authorize";
       const authenticated: Array<string> = [];
+      let statusReply: ClaudeAdapter.ClaudeAgentSdkQuerySession["mcpServerStatus"] = Effect.succeed(
+        [{ name: "linear", status: "needs-auth" }],
+      );
       const h = yield* makeClaudeHarness({
         query: {
           mcp: {
-            mcpServerStatus: Effect.succeed([{ name: "linear", status: "needs-auth" }]),
+            mcpServerStatus: Effect.suspend(() => statusReply),
             mcpAuthenticate: (server) =>
               Effect.sync(() => {
                 authenticated.push(server);
@@ -4701,6 +4704,19 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         authorizationUrl,
       });
 
+      // Claude never answers mcp_status.
+      statusReply = Effect.never;
+      const stalled = yield* mcpSignIn
+        .start({ providerThread, server: "linear" })
+        .pipe(Effect.flip, Effect.forkScoped);
+      yield* TestClock.adjust("2 seconds");
+      assert.deepEqual(
+        yield* Fiber.join(stalled),
+        new ProviderMcpSignInError({
+          server: "linear",
+          detail: "Claude couldn't start the sign-in to linear.",
+        }),
+      );
       assert.deepEqual(authenticated, ["linear"]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

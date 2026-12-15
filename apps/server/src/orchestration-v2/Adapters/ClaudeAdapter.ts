@@ -1272,6 +1272,8 @@ const CLAUDE_MCP_APP_CAPABILITIES = [
 ] as const;
 // Captured inline, unlike Codex's shared app-server: a slow read delays only this session's stream, and only this long.
 const CLAUDE_MCP_APP_CAPTURE_TIMEOUT = "20 seconds";
+// Claude answers mcp_status only with a control response; a missing one would wait forever.
+const CLAUDE_MCP_STATUS_TIMEOUT = "2 seconds";
 
 function claudeSupportsMcpApps(capabilities: ReadonlySet<string>): boolean {
   return CLAUDE_MCP_APP_CAPABILITIES.every((capability) => capabilities.has(capability));
@@ -10559,7 +10561,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (!liveQuery.checkMcpStartup) return;
             const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
               Effect.timeoutOrElse({
-                duration: "2 seconds",
+                duration: CLAUDE_MCP_STATUS_TIMEOUT,
                 orElse: () => Effect.succeed<ReadonlyArray<ClaudeMcpServerStatus>>([]),
               }),
               Effect.orElseSucceed((): ReadonlyArray<ClaudeMcpServerStatus> => []),
@@ -17763,6 +17765,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // Claude answers "Server not found" for a server saved after this session opened.
               // An attached thread keeps its MCP snapshot across turns; only a new session reads it.
               const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
+                Effect.timeout(CLAUDE_MCP_STATUS_TIMEOUT),
                 Effect.mapError(couldNotStart),
               );
               if (!statuses.some((status) => status.name === server)) {
