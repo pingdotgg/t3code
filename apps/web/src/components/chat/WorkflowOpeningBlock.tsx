@@ -19,6 +19,7 @@ import { ChevronRightIcon, WorkflowIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { textDirection } from "../../textDirection";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import ChatMarkdown from "../ChatMarkdown";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
@@ -73,7 +74,11 @@ export function WorkflowOpeningBlock(props: {
           <p className="text-2xs font-medium text-muted-foreground">
             <T>Workflow started</T>
           </p>
-          <h3 className="truncate text-sm font-medium text-foreground" data-thread-find-text="true">
+          <h3
+            className="truncate text-sm font-medium text-foreground"
+            data-thread-find-text="true"
+            dir={textDirection(headline.title)}
+          >
             {headline.title}
           </h3>
           {headline.description ? (
@@ -91,7 +96,11 @@ export function WorkflowOpeningBlock(props: {
       {phases.map((phase) => (
         <section key={phase.index} aria-label={gt`${{ title: phase.title }} phase`}>
           <h4 className="flex items-baseline gap-2 px-2 pb-0.5 text-2xs font-medium text-muted-foreground">
-            <span className="min-w-0 truncate" data-thread-find-text="true">
+            <span
+              className="min-w-0 truncate"
+              data-thread-find-text="true"
+              dir={textDirection(phase.title)}
+            >
               {phase.title}
             </span>
             <span className="shrink-0 font-normal tabular-nums">
@@ -161,7 +170,10 @@ function WorkflowMemberRow(props: {
             status={member.status}
           />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-xs font-medium text-foreground">
+            <span
+              className="block truncate text-xs font-medium text-foreground"
+              dir={textDirection(member.title)}
+            >
               {member.title}
             </span>
             {detail ? (
