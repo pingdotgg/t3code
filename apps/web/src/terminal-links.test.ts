@@ -321,6 +321,8 @@ describe("extractTerminalLinks", () => {
     ["./src/a.js:function inner() {", "./src/a.js:function", "./src/a.js"],
     ["/repo/src/a.js:function inner() {", "/repo/src/a.js:function", "/repo/src/a.js"],
     ["C:\\repo\\a.js:const x = 1", "C:\\repo\\a.js:const", "C:\\repo\\a.js"],
+    ["./src/a.js:// TODO: fix", "./src/a.js://", "./src/a.js"],
+    ["/repo/src/a.css:/* TODO */", "/repo/src/a.css:/*", "/repo/src/a.css"],
   ])(
     "offers the file name of the grep match %s without a line as the fallback",
     (line, text, fallback) => {
