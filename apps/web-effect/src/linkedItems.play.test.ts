@@ -1,6 +1,7 @@
 import { ProjectId, ThreadId } from "@t3tools/contracts";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -88,5 +89,9 @@ it.effect("opens the branch's pull request and its linked items in the panel", (
     yield* play.click(HtmlLocator.role("button", { name: "Add panel surface" }));
     yield* play.click(HtmlLocator.role("menuitem", { name: /^Linked items/ }));
     yield* play.expect(HtmlLocator.role("button", { name: "Actions for #142" })).toExist();
+    // Linked, open and synced each read on their own, as in apps/web.
+    const summary = Locator.attr("data-linked-items-summary", "");
+    yield* play.expect(Locator.inside(summary, Locator.text("1 linked"))).toExist();
+    yield* play.expect(Locator.inside(summary, Locator.text("1 open"))).toExist();
   }).pipe(Effect.provide(testLayer)),
 );

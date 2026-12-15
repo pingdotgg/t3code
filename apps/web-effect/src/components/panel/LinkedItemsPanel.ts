@@ -455,16 +455,28 @@ export const LinkedItemsPanelNoDeps = Html.component({
           "flex items-center justify-between border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground",
         )
         .children(
-          h.span.children(
-            links.length > 0
-              ? m(
-                  msg`${plural({ openCount }, { one: part`${{ openCount }} open`, other: part`${{ openCount }} open` })} · ${plural({ linkCount: links.length }, { one: part`${{ linkCount: links.length }} linked`, other: part`${{ linkCount: links.length }} linked` })}`,
-                )
-              : null,
-            synced === undefined
-              ? null
-              : ` · ${m(msg`synced ${{ time: formatRelativeTimeLabel(synced, undefined, m) }}`)}`,
-          ),
+          // apps/web: linked, open and synced each in their own span, wrapping as a group.
+          h.span
+            .attr("data-linked-items-summary", "")
+            .class("flex min-w-0 flex-wrap gap-x-2")
+            .children(
+              links.length > 0 &&
+                h.span.children(
+                  m(
+                    msg`${plural({ count: links.length }, { one: part`${{ count: links.length }} linked`, other: part`${{ count: links.length }} linked` })}`,
+                  ),
+                ),
+              links.length > 0 &&
+                h.span.children(
+                  m(
+                    msg`${plural({ count: openCount }, { one: part`${{ count: openCount }} open`, other: part`${{ count: openCount }} open` })}`,
+                  ),
+                ),
+              synced !== undefined &&
+                h.span.children(
+                  m(msg`synced ${{ time: formatRelativeTimeLabel(synced, undefined, m) }}`),
+                ),
+            ),
           linkButton("ghost"),
         ),
     );
