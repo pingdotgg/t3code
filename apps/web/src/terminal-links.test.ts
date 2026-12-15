@@ -82,7 +82,7 @@ describe("extractTerminalLinks", () => {
     ).toEqual(["/Users/jane/My", "Apps/a.ts"]);
   });
 
-  it.each(["see README.md, Node.js v22 on 127.0.0.1:3000"])(
+  it.each(["see README.md, Node.js v22 on 127.0.0.1:3000", "  notes.txt 3:10  saved"])(
     "does not treat prose or unsupported locations as a path: %s",
     (line) => {
       expect(extractTerminalLinks(line)).toEqual([]);
@@ -178,6 +178,23 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text, start, end: start + path.length },
     ]);
   });
+
+  it.each([
+    ["Makefile:2: *** missing separator.  Stop.", "Makefile:2"],
+    ["GNUmakefile:14: *** recipe commences before first target.  Stop.", "GNUmakefile:14"],
+    ["rules.mk:7: *** unterminated variable reference.  Stop.", "rules.mk:7"],
+  ])("opens the makefile of the GNU Make error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each(["Makefile:2: warning: overriding recipe", "see Makefile:2: *** missing separator"])(
+    "leaves the makefile in %j unlinked",
+    (line) => {
+      expect(extractTerminalLinks(line)).toEqual([]);
+    },
+  );
 
   it.each([
     "│   on my main.tf line 5, in resource",
@@ -395,15 +412,18 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it.each([['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"]])(
-    "opens the quoted path at the line that follows it in %s",
-    (line, path) => {
-      const start = line.indexOf(path);
-      expect(extractTerminalLinks(line)).toEqual([
-        { kind: "path", text: `${path}:12`, start, end: start + path.length },
-      ]);
-    },
-  );
+  it.each([
+    ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
+    [
+      "The error appears to be in '/home/dev/my play/site.yml': line 12, column 8, but may",
+      "/home/dev/my play/site.yml",
+    ],
+  ])("opens the quoted path at the line that follows it in %s", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:12`, start, end: start + path.length },
+    ]);
+  });
 
   it.each([
     ["./deploy.sh: 3: nosuchcmd: not found", "./deploy.sh:3"],
@@ -428,10 +448,30 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["  src/styles/partials/_mix.scss 1:19  m()", "src/styles/partials/_mix.scss", "1:19"],
     ["  /repo/src/styles/main.scss 2:6  root stylesheet", "/repo/src/styles/main.scss", "2:6"],
+    ["  styles.scss 13:10  root stylesheet", "styles.scss", "13:10"],
+    ["  _mix.sass 1:19  m()", "_mix.sass", "1:19"],
   ])("opens the path in the Sass stack frame %j at its line and column", (line, path, position) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: `${path}:${position}`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["ERROR in ./src/index.js 5:0-30", "./src/index.js", "5"],
+    ["WARNING in ./src/a.js 3:0-14", "./src/a.js", "3"],
+    ["ERROR in /repo/src/App.tsx 12:4-14:2", "/repo/src/App.tsx", "12"],
+    ["ERROR in ./src/index.js 5:0-30 later", "./src/index.js", null],
+  ])("opens the module in the webpack error %j at its line", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: row ? `${path}:${row}` : path, start, end: start + path.length },
+    ]);
+  });
+
+  it("reads no webpack position from a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("ERROR in ./src/index.js 5:0-30", undefined, true)).toEqual([
+      { kind: "path", text: "./src/index.js", start: 9, end: 23 },
     ]);
   });
 
