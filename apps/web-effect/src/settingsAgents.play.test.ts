@@ -313,6 +313,42 @@ it.effect("tools: sign in to a server, and add one an agent uses", () =>
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+it.effect(
+  "tools: an agent's server T3 turned off, listed or not, turns back on, as apps/web (#54291)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* mount("tools", { ...props, environmentId: memoryEnvironmentId });
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Turn Linear back on for agents in T3 Code" }))
+        .toExist();
+      yield* play
+        .expect(
+          HtmlLocator.role("button", { name: "Turn plugin-docs back on for agents in T3 Code" }),
+        )
+        .toExist();
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Add Linear to T3 Code" }))
+        .toHaveCount(0);
+      yield* play.click(
+        HtmlLocator.role("button", { name: "Turn Linear back on for agents in T3 Code" }),
+      );
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          {},
+          Layer.merge(
+            SettingsAgentsApiFixtures.makeMemory(),
+            ServerConfigFixtures.makeMemory(
+              ServerConfigFixtures.serverConfig({
+                settings: { disabledAgentMcpServers: ["Linear", "plugin-docs"] },
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+);
+
 it.effect("secrets: add, validate and remove a 1Password provider", () =>
   Effect.gen(function* () {
     const play = yield* mount("secrets");

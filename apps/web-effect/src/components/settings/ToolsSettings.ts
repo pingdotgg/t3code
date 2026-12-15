@@ -14,7 +14,9 @@ import {
   type AgentMcpServers,
   type AgentMcpServerSource,
   type McpGatewayServer,
+  type ServerSettings,
 } from "@t3tools/contracts";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -161,6 +163,8 @@ const ToolsSettingsMessage = UiSchema.TaggedEnum({
   PressedRecheck: {},
   PressedRetryAgents: {},
   PressedEdit: { server: Schema.String },
+  PressedTurnOnAgentServer: { server: Schema.String },
+  CompletedTurnOnAgentServer: { server: Schema.String, error: Schema.NullOr(Schema.String) },
   PressedRemove: { server: Schema.String, source: RemoveSource },
   ClosedRemove: {},
   ConfirmedRemove: {},
@@ -209,15 +213,33 @@ class RemoveServer extends Command.Service<RemoveServer>()("settings/ToolsSettin
       // The sign-in goes first: a removed server's grant would outlive it, unreachable. It stays
       // while another config uses it.
       return ({ name, source }) => {
-        if (source.kind === "agent") return api.removeMcpServer(name, "agent");
+        if (source.kind === "agent") return api.setAgentMcpServerOff(name, true);
         const { projectId } = source;
         return Effect.andThen(
           source.http ? api.mcpSignOut(name, projectId) : Effect.void,
           projectId === null
             ? api.saveMcpServer(name, null)
-            : api.removeMcpServer(name, { projectId }),
+            : api.removeProjectMcpServer(name, projectId),
         );
       };
+    }),
+  );
+}
+
+class TurnOnAgentServer extends Command.Service<TurnOnAgentServer>()(
+  "settings/ToolsSettings/TurnOnAgentServer",
+  {
+    args: { name: Schema.String },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+    invalidates: () => [McpToolsTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ name }) => api.setAgentMcpServerOff(name, false);
     }),
   );
 }
@@ -1410,6 +1432,31 @@ export const ToolsSettings = Html.component({
       },
       PressedRecheck: ($) => $.run(Recheck.make({})),
       PressedRetryAgents: ($) => $.run(RereadAgents.make({})),
+      PressedTurnOnAgentServer: ($, { server }) =>
+        $.run(
+          TurnOnAgentServer.make({ name: server }).pipe(
+            Command.match({
+              onSuccess: () =>
+                ToolsSettingsMessage.CompletedTurnOnAgentServer({ server, error: null }),
+              onFailure: (error) =>
+                ToolsSettingsMessage.CompletedTurnOnAgentServer({
+                  server,
+                  error: errorText(error),
+                }),
+            }),
+          ),
+        ),
+      CompletedTurnOnAgentServer: ($, { server, error }) =>
+        error === null
+          ? $.model
+          : $.send(
+              Toast.Owner,
+              toast(
+                messagesFor($.reads.i18n.locale)(msg`Couldn't turn ${{ server }} back on`),
+                "error",
+                error,
+              ),
+            ),
       PressedRemove: ($, { server, source }) =>
         $.evolve({ removing: { server, source, busy: false } }),
       PressedEdit: ($, { server }) => {
@@ -1868,6 +1915,11 @@ export const ToolsSettings = Html.component({
               configs,
               canEdit && !addLocked,
               addReason,
+              {
+                settings: config?.settings ?? null,
+                canSwitch: canWriteSettings && settings !== null && !projectScoped,
+                reason: editDisabledReason,
+              },
               m,
             )
           : null,
@@ -1887,6 +1939,7 @@ export const ToolsSettings = Html.component({
       GetSessionGrants.layer,
       SaveServer.layer,
       RemoveServer.layer,
+      TurnOnAgentServer.layer,
       SignOutServer.layer,
       StartSignIn.layer,
       CompleteSignIn.layer,
@@ -1913,8 +1966,34 @@ const AgentServersSection = (
   configs: McpServerSettings["configs"],
   canAdd: boolean,
   addLockedReason: string | undefined,
+  /** The agents' own servers T3 turned off, and whether this connection can turn them back on. */
+  off: {
+    readonly settings: Pick<
+      ServerSettings,
+      "disabledAgentMcpServers" | "mcpServers" | "projectSettingsOverrides"
+    > | null;
+    readonly canSwitch: boolean;
+    readonly reason: string | undefined;
+  },
   m: M,
 ) => {
+  const isOff = (name: string) => off.settings !== null && isAgentMcpServerOff(off.settings, name);
+  // The dimmed row and "Turn on" carry the off state; status text would widen the action column.
+  const turnOn = (name: string, key: string) =>
+    EditControl(
+      h,
+      `turn-on-reason:${key}`,
+      off.reason,
+      Button(h, {
+        size: "sm",
+        variant: "outline",
+        disabled: !off.canSwitch,
+        focusableWhenDisabled: off.reason !== undefined,
+        onPress: ToolsSettingsMessage.PressedTurnOnAgentServer({ server: name }),
+      })
+        .attr("aria-label", m(msg`Turn ${{ server: name }} back on for agents in T3 Code`))
+        .children(m(msg({ context: "lets agents load an MCP server again" })`Turn on`)),
+    );
   const section = (children: View.Children<Msg, never>, headerAction: View.Input<Msg>) =>
     Settings.Section(h, {
       id: "agent-mcp-servers",
@@ -1964,7 +2043,15 @@ const AgentServersSection = (
     ),
     configs,
   );
-  if (servers.length === 0) {
+  // A disabled server may come from a file T3 doesn't read, such as a plugin's.
+  const foundNames = new Set(found.map((server) => server.name));
+  const unlisted =
+    shown === ALL_AGENTS
+      ? (off.settings?.disabledAgentMcpServers ?? []).filter(
+          (name) => isOff(name) && !foundNames.has(name),
+        )
+      : [];
+  if (servers.length === 0 && unlisted.length === 0) {
     return section(
       [
         Settings.Row(h, {
@@ -2034,7 +2121,8 @@ const AgentServersSection = (
   const rows = servers.map((server, index) => {
     const added = isAgentMcpServerInT3(server, configs);
     const unsupported = server.transport === undefined;
-    const quiet = added || unsupported;
+    const serverOff = isOff(server.name);
+    const quiet = added || unsupported || serverOff;
     const key = agentServerKey(server);
     return h.div
       .key(key)
@@ -2093,53 +2181,55 @@ const AgentServersSection = (
             "col-start-2 row-span-3 row-start-1 flex items-center justify-end @min-[42rem]/tools-table:col-start-4 @min-[42rem]/tools-table:row-span-1",
           )
           .children(
-            added
-              ? TipText(h, {
-                  key: `added:${key}`,
-                  label: m(msg("Already in T3 Code.")),
-                  class: "inline-flex items-center gap-1 text-xs leading-5 text-muted-foreground",
-                  children: [
-                    h.span
-                      .attr("aria-hidden", "true")
-                      .class("inline-flex shrink-0")
-                      .children(LucideIcon(h, Check, { size: 14 })),
-                    m(msg({ context: "agent MCP server already added to T3 Code" })`Added`),
-                  ],
-                })
-              : unsupported
+            serverOff
+              ? turnOn(server.name, key)
+              : added
                 ? TipText(h, {
-                    key: `unsupported:${key}`,
-                    label: m(msg("Uses SSE, which T3 Code doesn't support.")),
-                    focusable: true,
-                    class:
-                      "inline-flex items-center gap-1.5 text-xs leading-5 text-muted-foreground",
+                    key: `added:${key}`,
+                    label: m(msg("Already in T3 Code.")),
+                    class: "inline-flex items-center gap-1 text-xs leading-5 text-muted-foreground",
                     children: [
                       h.span
                         .attr("aria-hidden", "true")
-                        .class("size-2 shrink-0 rounded-full bg-warning"),
-                      m(
-                        msg({
-                          context: "agent MCP server uses unsupported transport",
-                        })`Unsupported`,
-                      ),
+                        .class("inline-flex shrink-0")
+                        .children(LucideIcon(h, Check, { size: 14 })),
+                      m(msg({ context: "agent MCP server already added to T3 Code" })`Added`),
                     ],
                   })
-                : EditControl(
-                    h,
-                    `add-reason:${key}`,
-                    addLockedReason,
-                    Button(h, {
-                      size: "sm",
-                      variant: "outline",
-                      disabled: !canAdd,
-                      focusableWhenDisabled: addLockedReason !== undefined,
-                      onPress: ToolsSettingsMessage.PressedImport({ server: server.name, key }),
+                : unsupported
+                  ? TipText(h, {
+                      key: `unsupported:${key}`,
+                      label: m(msg("Uses SSE, which T3 Code doesn't support.")),
+                      focusable: true,
+                      class:
+                        "inline-flex items-center gap-1.5 text-xs leading-5 text-muted-foreground",
+                      children: [
+                        h.span
+                          .attr("aria-hidden", "true")
+                          .class("size-2 shrink-0 rounded-full bg-warning"),
+                        m(
+                          msg({
+                            context: "agent MCP server uses unsupported transport",
+                          })`Unsupported`,
+                        ),
+                      ],
                     })
-                      .attr("aria-label", m(msg`Add ${{ server: server.name }} to T3 Code`))
-                      .children(
-                        m(msg({ context: "verb, adds an agent's MCP server to T3 Code" })`Add`),
-                      ),
-                  ),
+                  : EditControl(
+                      h,
+                      `add-reason:${key}`,
+                      addLockedReason,
+                      Button(h, {
+                        size: "sm",
+                        variant: "outline",
+                        disabled: !canAdd,
+                        focusableWhenDisabled: addLockedReason !== undefined,
+                        onPress: ToolsSettingsMessage.PressedImport({ server: server.name, key }),
+                      })
+                        .attr("aria-label", m(msg`Add ${{ server: server.name }} to T3 Code`))
+                        .children(
+                          m(msg({ context: "verb, adds an agent's MCP server to T3 Code" })`Add`),
+                        ),
+                    ),
           ),
       );
   });
@@ -2166,6 +2256,28 @@ const AgentServersSection = (
             true,
           ),
           ...rows,
+          ...unlisted.map((name, index) =>
+            h.div
+              .key(`off:${name}`)
+              .class(
+                ROW,
+                "grid-cols-[minmax(0,1fr)_auto] gap-x-3",
+                SUBGRID_ROW,
+                rows.length + index > 0
+                  ? "border-t border-border/50"
+                  : "@max-[42rem]/tools-table:rounded-t-xl",
+              )
+              .children(
+                h.div
+                  .class("min-w-0")
+                  .children(ServerTitle(h, `off:${name}`, name, undefined, false, true)),
+                h.div
+                  .class(
+                    "col-start-2 row-start-1 flex items-center justify-end @min-[42rem]/tools-table:col-start-4",
+                  )
+                  .children(turnOn(name, `off:${name}`)),
+              ),
+          ),
         ),
       ),
     ],

@@ -42,6 +42,7 @@ export class AgentsMcpToolsRequestError extends Schema.TaggedError<AgentsMcpTool
       "mcpSignInComplete",
       "mcpSignOut",
       "removeMcpServer",
+      "setAgentMcpServerOff",
     ]),
     server: Schema.optional(Schema.String),
     cause: Schema.Defect(),
@@ -88,11 +89,13 @@ export interface AgentsMcpToolsApi {
     server: string,
     removingFrom?: ProjectId | null,
   ) => Effect.Effect<void, McpToolsError>;
-  /** Removes one project's server, or turns an agent's own off for agents in T3 Code. */
-  readonly removeMcpServer: (
+  /** Removes one project's server. */
+  readonly removeProjectMcpServer: (
     name: string,
-    from: { readonly projectId: ProjectId } | "agent",
+    projectId: ProjectId,
   ) => Effect.Effect<void, McpToolsError>;
+  /** Turns an agent's own server off, or back on, for agents in T3 Code. */
+  readonly setAgentMcpServerOff: (name: string, off: boolean) => Effect.Effect<void, McpToolsError>;
 }
 
 export const make = Effect.gen(function* () {
@@ -166,17 +169,26 @@ export const make = Effect.gen(function* () {
         ...(removingFrom === undefined ? {} : { removingFrom }),
       }).pipe(Effect.mapError(fail("mcpSignOut", server)));
     }),
-    removeMcpServer: Effect.fn("SettingsAgentsApi.removeMcpServer")(function* (name, from) {
-      const client = yield* getClient;
-      yield* serverConfig.saved(
-        client[WS_METHODS.serverUpdateSettings]({
-          patch:
-            from === "agent"
-              ? { setAgentMcpServerOff: { name, off: true } }
-              : { removeProjectMcpServer: { projectId: from.projectId, name } },
-        }).pipe(Effect.mapError(fail("removeMcpServer", name))),
-      );
-    }),
+    removeProjectMcpServer: Effect.fn("SettingsAgentsApi.removeProjectMcpServer")(
+      function* (name, projectId) {
+        const client = yield* getClient;
+        yield* serverConfig.saved(
+          client[WS_METHODS.serverUpdateSettings]({
+            patch: { removeProjectMcpServer: { projectId, name } },
+          }).pipe(Effect.mapError(fail("removeMcpServer", name))),
+        );
+      },
+    ),
+    setAgentMcpServerOff: Effect.fn("SettingsAgentsApi.setAgentMcpServerOff")(
+      function* (name, off) {
+        const client = yield* getClient;
+        yield* serverConfig.saved(
+          client[WS_METHODS.serverUpdateSettings]({
+            patch: { setAgentMcpServerOff: { name, off } },
+          }).pipe(Effect.mapError(fail("setAgentMcpServerOff", name))),
+        );
+      },
+    ),
   };
   return api;
 });
