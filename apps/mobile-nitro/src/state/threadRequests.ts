@@ -9,6 +9,7 @@ import {
   declinePendingApprovals,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
+  questionAnswerModel,
   sendApprovalFeedback,
   seedUserInputDraftAnswers,
   type ThreadPendingApproval,
@@ -25,7 +26,12 @@ import type {
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "./registry.ts";
-import { environmentThreadDetails, threadEnvironment } from "./threads.ts";
+import {
+  composerSettingsAtom,
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "./threads.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -160,10 +166,17 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
   if (answers === null || request.responseCapability === "not_resumable") {
     return Promise.resolve(undefined);
   }
+  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  const pick = appAtomRegistry.get(composerSettingsAtom(ref)).modelSelection;
   return whileResponding(request.requestId, () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, {
       environmentId: ref.environmentId,
-      input: { threadId: ref.threadId, requestId: request.requestId, answers },
+      input: {
+        threadId: ref.threadId,
+        requestId: request.requestId,
+        answers,
+        ...questionAnswerModel(request, shell?.modelSelection, pick),
+      },
     }),
   );
 }

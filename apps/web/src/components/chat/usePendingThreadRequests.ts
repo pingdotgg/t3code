@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import {
   derivePendingThreadRequests,
+  questionAnswerModel,
   seedUserInputDraftAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -33,6 +34,7 @@ import {
   refreshExpiredAttachmentUploads,
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
+import { hasExplicitComposerModelSelection } from "../../lib/chatThreadActions";
 import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   buildPendingUserInputAnswers,
@@ -419,6 +421,10 @@ export function usePendingThreadRequests(input: {
       const attachmentsByQuestionId = new Map<string, UserInputAttachments[string]>();
       const providerAnswers = { ...answers };
       const threadDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+      const pick =
+        typeof composerDraftTarget !== "string" && hasExplicitComposerModelSelection(threadDraft)
+          ? composerRef.current?.getSendContext().selectedModelSelection
+          : undefined;
       const questionDrafts = pendingInput.questions.map((question) => {
         const target = questionAttachmentDraftId(
           environmentId,
@@ -490,6 +496,7 @@ export function usePendingThreadRequests(input: {
           threadId: activeThreadId,
           requestId,
           answers: providerAnswers,
+          ...questionAnswerModel(pendingInput, serverProjection?.thread.modelSelection, pick),
           ...(attachmentsByQuestionId.size > 0
             ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
             : {}),

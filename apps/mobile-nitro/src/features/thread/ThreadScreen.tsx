@@ -106,6 +106,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  releaseSavedModelPick,
   threadEnvironment,
   threadStateAtom,
   unconfirmedEnvironmentAtom,
@@ -455,6 +456,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const savedModel = shell?.modelSelection;
+  useEffect(() => {
+    // An answer can be accepted before the handoff reaches the shell.
+    if (savedModel) releaseSavedModelPick(threadRef, savedModel);
+  }, [threadRef, savedModel]);
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const windowsHost =
