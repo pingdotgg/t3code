@@ -390,6 +390,16 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it("reads no context line from a dashed folder or a name before a colon", () => {
+    expect(
+      extractTerminalLinks("/repo/build.v1-2-debug/src/a.cs:12:3")[0]?.fallback,
+    ).toBeUndefined();
+    expect(extractTerminalLinks("/repo/a.ts-12-backup:hello")[0]?.fallback).toEqual({
+      text: "/repo/a.ts-12-backup",
+      end: 20,
+    });
+  });
+
   it.each([
     "PATH=/usr/local/bin:/usr/bin",
     "-v /tmp/app.sock:/run/app.sock:ro",
