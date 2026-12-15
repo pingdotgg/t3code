@@ -1,3 +1,4 @@
+import * as NodeEvents from "node:events";
 import * as NodeVM from "node:vm";
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -73,7 +74,11 @@ describe("preview guest input", () => {
         isDestroyed: () => false,
         executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
       };
-      const guest = { id: 7, focusedFrame: null, hostWebContents: host };
+      const guest = Object.assign(new NodeEvents.EventEmitter(), {
+        id: 7,
+        focusedFrame: null,
+        hostWebContents: host,
+      });
       const debuggee = {
         sendCommand: async () => {
           document.activeElement = outcome === "other-field" ? otherField : preview;
@@ -98,6 +103,63 @@ describe("preview guest input", () => {
     },
   );
 
+  it("hands keys the user types while a press holds focus back to the app, not the page", async () => {
+    const document = { activeElement: {} as object };
+    const composer = {
+      isConnected: true,
+      focus: () => {
+        document.activeElement = composer;
+      },
+    };
+    document.activeElement = composer;
+    const context = NodeVM.createContext({ document });
+    const host = {
+      isDestroyed: () => false,
+      executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
+      sendInputEvent: vi.fn(),
+    };
+    const guest = Object.assign(new NodeEvents.EventEmitter(), {
+      id: 7,
+      focusedFrame: null,
+      hostWebContents: host,
+    });
+    const reachedPage: Array<string> = [];
+    const userKey = (key: string, shift = false) => {
+      const event = {
+        defaultPrevented: false,
+        preventDefault: () => {
+          event.defaultPrevented = true;
+        },
+      };
+      const input = { type: "keyDown", key, shift, control: false, alt: false, meta: false };
+      guest.emit("before-input-event", event, input);
+      if (!event.defaultPrevented) reachedPage.push(key);
+    };
+    const debuggee = {
+      sendCommand: async () => {
+        document.activeElement = { tagName: "WEBVIEW", getWebContentsId: () => 7 };
+        userKey("A", true);
+        userKey("Enter");
+        return {};
+      },
+    };
+    await sendPageCommand(
+      guest as unknown as Electron.WebContents,
+      debuggee as unknown as Electron.Debugger,
+      "Input.dispatchMouseEvent",
+      { type: "mousePressed", x: 10, y: 10, button: "left" },
+    );
+    userKey("b");
+    expect(document.activeElement).toBe(composer);
+    expect(reachedPage).toEqual(["b"]);
+    expect(host.sendInputEvent.mock.calls.map(([event]) => event)).toEqual([
+      { type: "rawKeyDown", keyCode: "A", modifiers: ["shift"] },
+      { type: "char", keyCode: "A", modifiers: ["shift"] },
+      { type: "rawKeyDown", keyCode: "Enter", modifiers: [] },
+      { type: "char", keyCode: "\r", modifiers: [] },
+    ]);
+  });
+
   it.each([
     {
       method: "Input.dispatchMouseEvent",
@@ -111,7 +173,7 @@ describe("preview guest input", () => {
       const captureStarted = Promise.withResolvers<void>();
       const finishCapture = Promise.withResolvers<void>();
       const events: Array<unknown> = [];
-      const guest = {
+      const guest = Object.assign(new NodeEvents.EventEmitter(), {
         id: 7,
         focusedFrame: null,
         hostWebContents: {
@@ -121,7 +183,7 @@ describe("preview guest input", () => {
             await finishCapture.promise;
           },
         },
-      };
+      });
       const debuggee = {
         sendCommand: async (_method: string, params: Record<string, unknown>) => {
           events.push(params["type"]);
