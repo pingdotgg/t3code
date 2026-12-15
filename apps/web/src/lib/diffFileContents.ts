@@ -60,7 +60,7 @@ function sameLine(patchLine: string | undefined, fileLine: string | undefined): 
   return (
     patchLine !== undefined &&
     fileLine !== undefined &&
-    patchLine.replace(/\s/g, "") === fileLine.replace(/\s/g, "")
+    (patchLine === fileLine || patchLine.replace(/\s/g, "") === fileLine.replace(/\s/g, ""))
   );
 }
 
