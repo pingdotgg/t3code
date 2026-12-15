@@ -13,7 +13,6 @@ import type {
   PullRequestReviewCapabilities,
   PullRequestReviewerCapabilities,
 } from "@t3tools/contracts";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { ProjectId, PullRequestOperationError } from "@t3tools/contracts";
 
 import {
@@ -861,7 +860,7 @@ it.effect(
         });
       for (const rewrites of [true, false]) {
         const service = yield* makeService({
-          settings: { ...DEFAULT_SERVER_SETTINGS, removeAgentCreditsOnMerge: true },
+          settings: { removeAgentCreditsOnMerge: true },
           projects: [
             project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
           ],

@@ -2318,47 +2318,51 @@ it.layer(
     }),
   );
 
-  it.effect("keeps an inherited value out of a provider secret that did not resolve", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const serverSettings = yield* ServerSettings.ServerSettingsService;
-      const { manager, ptyAdapter } = yield* createManager(5, {
-        env: { OPENAI_API_KEY: "host-value", TEST_TERMINAL_KEEP: "keep-me" },
-        resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
-          TerminalManager.resolveProviderInstanceTerminalEnvironment({
-            deriveProviderInstanceConfigMap,
-            serverSettings,
-            path,
-            rawProviderInstanceId,
-            env,
-          }),
-      });
+  it.effect(
+    "fails the launch instead of spawning with an inherited value for an unresolved secret",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          env: { OPENAI_API_KEY: "host-value", TEST_TERMINAL_KEEP: "keep-me" },
+          resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
+            TerminalManager.resolveProviderInstanceTerminalEnvironment({
+              deriveProviderInstanceConfigMap,
+              serverSettings,
+              path,
+              rawProviderInstanceId,
+              env,
+            }),
+        });
 
-      yield* manager.open(openInput({ providerInstanceId: ProviderInstanceId.make("codex_work") }));
+        const error = yield* manager
+          .open(openInput({ providerInstanceId: ProviderInstanceId.make("codex_work") }))
+          .pipe(Effect.flip);
 
-      expect(ptyAdapter.spawnInputs[0]?.env).not.toHaveProperty("OPENAI_API_KEY");
-      expect(ptyAdapter.spawnInputs[0]?.env.TEST_TERMINAL_KEEP).toBe("keep-me");
-    }).pipe(
-      Effect.provide(
-        ServerSettings.layerTest({
-          providerInstances: {
-            [ProviderInstanceId.make("codex_work")]: {
-              driver: ProviderDriverKind.make("codex"),
-              environment: [
-                {
-                  name: "OPENAI_API_KEY",
-                  value: {
-                    provider: SecretProviderId.make("personal"),
-                    reference: "op://Private/OpenAI/credential",
+        expect(error).toMatchObject({ _tag: "TerminalProviderEnvironmentError" });
+        expect(ptyAdapter.spawnInputs).toHaveLength(0);
+      }).pipe(
+        Effect.provide(
+          ServerSettings.layerTest({
+            providerInstances: {
+              [ProviderInstanceId.make("codex_work")]: {
+                driver: ProviderDriverKind.make("codex"),
+                environment: [
+                  {
+                    name: "OPENAI_API_KEY",
+                    value: {
+                      provider: SecretProviderId.make("personal"),
+                      reference: "op://Private/OpenAI/credential",
+                    },
+                    sensitive: true,
                   },
-                  sensitive: true,
-                },
-              ],
+                ],
+              },
             },
-          },
-        }),
+          }),
+        ),
       ),
-    ),
   );
 
   it.effect.each([

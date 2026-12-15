@@ -1,3 +1,4 @@
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -309,9 +310,41 @@ export const runForkMigrations = Effect.fn("runForkMigrations")(function* () {
   });
 });
 
+/**
+ * Upstream's history check rejects legacy fork ids sitting in its ledger, so every check made
+ * before `repairStaleForkMigrations` goes through here. Stale rows report "nothing recorded",
+ * which makes callers migrate, and the repair runs first in `runAllMigrations`.
+ */
+export const checkForkAwareMigrations = Effect.fn("checkForkAwareMigrations")(function* (
+  throughId?: number,
+) {
+  if ((yield* findStaleRows()).length > 0) return { latest: 0, preview: false };
+  return yield* checkMigrations(throughId);
+});
+
+export const checkForkAwareDatabaseFile = Effect.fn("checkForkAwareDatabaseFile")(function* (
+  filename: string,
+  options?: {
+    readonly writerWorker?: boolean;
+    readonly sqliteClientLayer?: typeof NodeSqliteClient.layer;
+  },
+) {
+  const clientLayer = options?.sqliteClientLayer ?? NodeSqliteClient.layer;
+  yield* checkForkAwareMigrations().pipe(
+    Effect.provide(
+      clientLayer({
+        ...(options?.writerWorker === undefined ? {} : { writerWorker: options.writerWorker }),
+        filename,
+        readonly: true,
+      }),
+    ),
+  );
+});
+
 export const hasPendingAnyMigrations = Effect.fn("hasPendingAnyMigrations")(function* () {
   return (
-    (yield* checkMigrations()).latest < BUILD_MIGRATION_HEAD || (yield* hasPendingForkMigrations())
+    (yield* checkForkAwareMigrations()).latest < BUILD_MIGRATION_HEAD ||
+    (yield* hasPendingForkMigrations())
   );
 });
 

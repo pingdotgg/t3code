@@ -5,7 +5,6 @@ import {
   EventId,
   type OrchestrationProjectShell,
   type RepositoryIdentity,
-  type ServerSettings,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -49,7 +48,7 @@ import * as VcsProcess from "../src/vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 
 export interface PullRequestServiceHarnessOptions {
-  readonly settings?: ServerSettings;
+  readonly settings?: Parameters<typeof ServerSettingsService.layerTest>[0];
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly providers: ReadonlyArray<PullRequestProviderApi>;
   readonly sourceControlRegistrations?: ReadonlyArray<SourceControlProviderRegistry.SourceControlProviderRegistration>;

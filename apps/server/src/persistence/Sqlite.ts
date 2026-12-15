@@ -9,13 +9,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
-import { hasPendingAnyMigrations, runAllMigrations } from "./ForkMigrations.ts";
 import {
-  BUILD_MIGRATION_HEAD,
-  checkMigrations,
-  checkDatabaseFile,
-  isDatabaseBusy,
-} from "./Migrations.ts";
+  checkForkAwareDatabaseFile,
+  checkForkAwareMigrations,
+  hasPendingAnyMigrations,
+  runAllMigrations,
+} from "./ForkMigrations.ts";
+import { BUILD_MIGRATION_HEAD, isDatabaseBusy } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
@@ -81,7 +81,7 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       const sql = yield* SqlClient.SqlClient;
       // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
       yield* sql`PRAGMA busy_timeout = 5000;`;
-      const { latest } = yield* checkMigrations();
+      const { latest } = yield* checkForkAwareMigrations();
       yield* sql`PRAGMA foreign_keys = ON;`;
       // Existing databases need doctor's offline VACUUM to add pointer maps for this mode.
       const tables = yield* sql<{
@@ -133,10 +133,10 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
       const error = missingDatabaseError(dbPath);
       if (error) return yield* error;
     } else if (yield* fs.exists(`${resolved}-wal`)) {
-      yield* checkDatabaseFile(dbPath, { sqliteClientLayer }).pipe(
+      yield* checkForkAwareDatabaseFile(dbPath, { sqliteClientLayer }).pipe(
         // On contention the worker waits up to five seconds without blocking the event loop.
         Effect.catchIf(isDatabaseBusy, () =>
-          checkDatabaseFile(dbPath, { writerWorker: true, sqliteClientLayer }),
+          checkForkAwareDatabaseFile(dbPath, { writerWorker: true, sqliteClientLayer }),
         ),
         Effect.mapError(openError),
       );
