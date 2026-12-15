@@ -167,7 +167,25 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
     };
   },
 }));
-vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
+vi.mock("./diffs/DiffFileTree", () => ({
+  DiffFileTree: ({
+    entries,
+    onSelectFile,
+    ariaLabel,
+  }: {
+    entries: readonly { path: string }[];
+    onSelectFile: (path: string) => void;
+    ariaLabel: string;
+  }) => (
+    <div role="tree" aria-label={ariaLabel}>
+      {entries.map(({ path }) => (
+        <button key={path} onClick={() => onSelectFile(path)}>
+          {path}
+        </button>
+      ))}
+    </div>
+  ),
+}));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
 import DiffPanel from "./DiffPanel";
@@ -218,6 +236,7 @@ function setup(failedBaseRef: string | null) {
     });
   };
   reset();
+  window.localStorage.removeItem("t3code.diffFileTreeOpen");
   state.diffFilesCollapsed = false;
   state.project = { workspaceRoot: "/project", repositoryIdentity: null };
   state.statusByCwd.clear();
@@ -458,6 +477,75 @@ it.each([false])(
     await expect.element(screen.getByText("after", { exact: true })).toBeVisible();
     await userEvent.click(loadedToggle);
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  },
+);
+
+it.each([false, true])(
+  "switches between a full-width tree and the diff with collapsed files %s",
+  async (collapsed) => {
+    using context = setup("origin/orphan");
+    state.diffFilesCollapsed = collapsed;
+    state.checkpoints = [
+      {
+        runId: "run",
+        checkpointTurnCount: 1,
+        checkpointRef: "ref",
+        status: "ready",
+        files: [],
+        assistantMessageId: null,
+        completedAt: "2026-01-01T00:00:00Z",
+      },
+    ];
+    state.checkpointDiff = {
+      diff: ["src/first.txt", "src/target.txt"]
+        .map((path, index) => {
+          const lines =
+            index === 0 ? Array.from({ length: 200 }, (_, i) => `+first ${i}`) : ["+target change"];
+          return `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${lines.join("\n")}\n`;
+        })
+        .join("\n"),
+    };
+    useDiffPanelStore.getState().selectTurn(context.threadRef, RunId.make("run"));
+    await using screen = await render(
+      <RegistryContext.Provider value={context.registry}>
+        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+          <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+        </div>
+      </RegistryContext.Provider>,
+    );
+    await expect.element(screen.getByText("src/first.txt", { exact: true })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Show file tree", exact: true }));
+    await expect.element(screen.getByRole("tree")).toBeVisible();
+    await vi.waitFor(() => {
+      const button = screen
+        .getByRole("button", {
+          name: `${collapsed ? "Expand" : "Collapse"} src/first.txt`,
+          exact: true,
+        })
+        .query();
+      expect(button?.checkVisibility() ?? false).toBe(false);
+    });
+    const pane = screen.getByRole("complementary", { name: "File explorer" }).query()!;
+    expect(pane.clientWidth).toBe(pane.parentElement!.clientWidth);
+    await userEvent.click(
+      screen.getByRole("tree").getByRole("button", { name: "src/target.txt", exact: true }),
+    );
+    await expect.element(screen.getByRole("tree")).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Collapse src/target.txt", exact: true }))
+      .toBeVisible();
+    await expect.element(screen.getByText("target change", { exact: true })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Show file tree", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Show diffs", exact: true }));
+    await expect.element(screen.getByText("target change", { exact: true })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Show file tree", exact: true }));
+    await act(() =>
+      useDiffPanelStore
+        .getState()
+        .selectTurn(context.threadRef, RunId.make("run"), "src/target.txt"),
+    );
+    await expect.element(screen.getByRole("tree")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("target change", { exact: true })).toBeVisible();
   },
 );
 
