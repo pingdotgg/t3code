@@ -8,18 +8,16 @@ import type { ComposerDraftContent } from "../../state/use-composer-drafts";
 
 type UserMessageItem = Extract<OrchestrationV2ProjectedTurnItem["item"], { type: "user_message" }>;
 
-/** Offered only for a steer the agent has not read, on a provider that can act on it. */
+/** Offered only for a steer the agent has not read, on a provider that can act on it; the screen checks permission. */
 export function canControlUnreadSteer(input: {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
   readonly threadId: string;
   readonly capabilities:
     | { readonly turns: Pick<OrchestrationV2TurnCapabilities, "canControlUnreadSteer"> }
     | undefined;
-  readonly permitted: boolean;
 }): boolean {
   const { item, sourceThreadId } = input.projectedItem;
   return (
-    input.permitted &&
     sourceThreadId === input.threadId &&
     item.type === "user_message" &&
     item.status === "pending" &&

@@ -1522,6 +1522,9 @@ function ThreadDetailBody(
   };
 
   const controlUnreadSteer = useAtomCommand(orchestrationEnvironment.controlUnreadSteer);
+  const canControlSteers = useAtomValue(
+    orchestrationEnvironment.controlUnreadSteer.permissionAtom(props.environmentId),
+  );
   const [unreadSteerBusyMessageId, setUnreadSteerBusyMessageId] = useState<MessageId | null>(null);
   const handleUnreadSteerAction = async (
     projectedItem: OrchestrationV2ProjectedTurnItem,
@@ -1820,7 +1823,7 @@ function ThreadDetailBody(
                     }
                     // The composer shows a queued message's draft while one is edited.
                     onUnreadSteerAction={
-                      isProviderSubagent || props.queuedRunEdit !== null
+                      isProviderSubagent || props.queuedRunEdit !== null || !canControlSteers
                         ? null
                         : handleUnreadSteerAction
                     }

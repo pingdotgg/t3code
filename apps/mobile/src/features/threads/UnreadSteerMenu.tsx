@@ -1,11 +1,9 @@
-import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, OrchestrationV2ProjectedTurnItem, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { Pressable, type ColorValue } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
-import { orchestrationEnvironment } from "../../state/orchestration";
 import { useV2ItemSupport } from "../../state/v2-item-support";
 import { canControlUnreadSteer } from "./unreadSteer";
 
@@ -29,15 +27,11 @@ export function UnreadSteerMenu(props: {
     sourceThreadId: props.projectedItem.sourceThreadId,
     sourceItemId: props.projectedItem.sourceItemId,
   });
-  const permitted = useAtomValue(
-    orchestrationEnvironment.controlUnreadSteer.permissionAtom(props.environmentId),
-  );
   if (
     !canControlUnreadSteer({
       projectedItem: props.projectedItem,
       threadId: props.threadId,
       capabilities: support.providerSession?.capabilities,
-      permitted,
     })
   ) {
     return null;
