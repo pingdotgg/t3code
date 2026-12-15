@@ -907,6 +907,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // \fontfile encodes the font's file name instead.
   const fontCharsets = new Map<number, TextDecoder>();
   const fontCodePages = new Map<number, TextDecoder>();
+  // Word writes its Symbol and Wingdings list bullets as bytes in a symbol font (\fcharset2).
+  const symbolFonts = new Set<number>();
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
   let html = "";
@@ -985,7 +987,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       throw new PreviewError({ code: "rtf-too-much-content" });
   };
   const emitByte = (value: number) => {
-    if (fallback > 0) fallback--;
+    const bullet =
+      state.listText && symbolFonts.has(state.font) && RTF_LIST_BULLETS.get(0xf000 + value);
+    if (bullet) emit(bullet);
+    else if (fallback > 0) fallback--;
     else if (!hidden()) {
       startParagraph();
       encoded[encodedLength++] = value;
@@ -996,6 +1001,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
   const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
   const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
+  // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
+  const macroButtonHeader =
+    /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
   const unicodeBody = (start: number) => {
     let depth = 0;
     rtfToken.lastIndex = start;
@@ -1094,6 +1102,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         if (state.fontTable) {
           fontCharsets.delete(arg);
           fontCodePages.delete(arg);
+          symbolFonts.delete(arg);
         }
       } else if (word === "fcharset" && state.fontTable) {
         const label = (
@@ -1119,6 +1128,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         )[arg];
         if (label) fontCharsets.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
         else if (arg === 1) fontCharsets.delete(state.font);
+        else if (arg === 2) symbolFonts.add(state.font);
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
@@ -1136,6 +1146,17 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         } catch {
           // An unknown font code page leaves the font on its \fcharset.
         }
+      } else if (word === "fldinst") {
+        state.skip = true;
+        // LibreOffice saves a placeholder as a MACROBUTTON field with no result; Word and LibreOffice show its text.
+        const button = macroButtonHeader.exec(source.slice(i, i + 4096));
+        const field = stack.at(-1);
+        if (button && field && !field.skip && !field.deleted && !field.hiddenText) {
+          startParagraph();
+          decodeBytes();
+          state.skip = false;
+          i += button[0].length;
+        }
       } else if (
         [
           "colortbl",
@@ -1143,7 +1164,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           "info",
           "pict",
           "object",
-          "fldinst",
           // Shape properties, and the drawing that repeats a shape for older readers.
           "sp",
           "shprslt",
@@ -1199,7 +1219,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           font: defaultFont,
         };
       else if (word === "uc") state.uc = Math.max(0, arg);
-      else if (word === "listtext") state.listText = true;
+      // WordPad and older Word versions write list markers as \pntext.
+      else if (word === "listtext" || word === "pntext") state.listText = true;
       else if (word === "u") {
         fallback = 0;
         const code = arg < 0 ? arg + 65536 : arg;
