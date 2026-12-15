@@ -170,6 +170,16 @@ export class SourceControlProvider extends Context.Service<
         readonly context: SourceControlProviderContext;
       }) => Effect.Effect<SourceControlProviderContext | null, SourceControlProviderError>;
     }) => Effect.Effect<string | null, SourceControlProviderError>;
+    /**
+     * The web host a checkout reads a remote through when Git rewrites its URL
+     * (`url.<base>.insteadOf`) to a proxy that serves the host's API. Null, or absent, means the
+     * remote is read where it is configured. The rewrite is Git configuration, so the answer
+     * belongs to one checkout.
+     */
+    readonly resolveRewrittenRemoteHost?: (input: {
+      readonly cwd: string;
+      readonly context: SourceControlProviderContext;
+    }) => Effect.Effect<string | null, SourceControlProviderError>;
     readonly resolveLink?: ResolveSourceControlLink;
     /**
      * Whether `createChangeRequest` from `cwd` targets `repository`, the `owner/name` of the

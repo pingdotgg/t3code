@@ -165,6 +165,8 @@ function harness(input: {
   readonly resolved?: string;
   readonly gitFailure?: unknown;
   readonly originUrls?: string;
+  /** What `git remote get-url` prints: the remote's URL after `url.<base>.insteadOf`. */
+  readonly fetchedUrl?: string;
 }) {
   const git: Array<readonly [string, unknown]> = [];
   const graphqlCalls: Array<GraphQlCall> = [];
@@ -180,7 +182,11 @@ function harness(input: {
       Effect.sync(() => {
         git.push(["execute", args.args]);
         return processOutput(
-          args.args[0] === "config" ? (input.originUrls ?? "git@github.com:acme/web.git\n") : "",
+          args.args[0] === "config"
+            ? (input.originUrls ?? "git@github.com:acme/web.git\n")
+            : args.args[1] === "get-url"
+              ? (input.fetchedUrl ?? "")
+              : "",
         );
       }),
     resolvePrimaryRemoteName: () => Effect.succeed("origin"),
@@ -359,6 +365,55 @@ describe("GitHubSourceControlProvider repository resolution", () => {
         assert.deepStrictEqual(hosts, ["github.com repos/acme/web", "github.com repos/acme/web"]);
       }).pipe(Effect.provide(layer));
     },
+  );
+});
+
+describe("GitHubSourceControlProvider rewritten remote host", () => {
+  const resolve = (remoteUrl: string, fetchedUrl: string) => {
+    const { layer } = harness({
+      remotes: remotesOutput(["origin", remoteUrl]),
+      fetchedUrl,
+      // Signed in to the two proxies, not to the mirrors.
+      api: {
+        credential: (host) =>
+          ["github.proxy.example", "git.acme.test:8443"].includes(host)
+            ? Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:token` })
+            : Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host })),
+      },
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      assert.ok(gh.resolveRewrittenRemoteHost);
+      return yield* gh.resolveRewrittenRemoteHost({
+        cwd: "/repo",
+        context: { ...githubContext("github.com"), remoteUrl },
+      });
+    }).pipe(Effect.provide(layer));
+  };
+
+  it.effect("names the HTTP(S) host an insteadOf rewrite fetches from, if signed in to it", () =>
+    Effect.gen(function* () {
+      for (const [remoteUrl, fetchedUrl, host] of [
+        [
+          "https://github.com/acme/web.git",
+          "https://github.proxy.example/acme/web.git\n",
+          "github.proxy.example",
+        ],
+        [
+          "git@github.com:acme/web.git",
+          "https://git.acme.test:8443/acme/web.git\n",
+          "git.acme.test:8443",
+        ],
+        // A fetch-only mirror serves no pull requests, whatever its name.
+        ["https://github.com/acme/web.git", "https://github.mirror.example/acme/web.git\n", null],
+        // Not rewritten, or rewritten to another transport of the same host.
+        ["https://github.com/acme/web.git", "https://github.com/acme/web.git\n", null],
+        ["https://github.com/acme/web.git", "ssh://git@ssh.github.com:443/acme/web.git\n", null],
+        ["git@github.com:acme/web.git", "https://github.com/acme/web.git\n", null],
+      ] as const) {
+        assert.strictEqual(yield* resolve(remoteUrl, fetchedUrl), host, fetchedUrl);
+      }
+    }),
   );
 });
 

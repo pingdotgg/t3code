@@ -542,6 +542,7 @@ const GRAPHQL_STATES: Record<
 };
 const REPOSITORY_ID_TTL = Duration.minutes(10);
 const REPOSITORY_ID_FAILURE_TTL = Duration.seconds(30);
+const FETCHED_REMOTE_URL_TTL = Duration.minutes(1);
 
 /** 50 lookups keeps responses near 0.5s at the same one-point cost as 100. */
 const HEAD_LOOKUPS_PER_DOCUMENT = 50;
@@ -844,6 +845,24 @@ export const make = Effect.gen(function* () {
     return decoded.success;
   });
 
+  // Project reads ask on every request; a rewrite changes only with Git configuration.
+  const fetchedRemoteUrls = yield* Cache.makeWith(
+    (key: string) => {
+      const [cwd = "", remoteName = ""] = key.split("\u0000");
+      return git
+        .execute({
+          operation: "GitHubSourceControlProvider.fetchedRemoteUrl",
+          cwd,
+          args: ["remote", "get-url", "--", remoteName],
+        })
+        .pipe(
+          Effect.map((result) => result.stdout.split("\n")[0]?.trim() ?? ""),
+          Effect.orElseSucceed(() => ""),
+        );
+    },
+    { capacity: 256, timeToLive: () => FETCHED_REMOTE_URL_TTL },
+  );
+
   // GitHub serves a renamed repository under its old name too, with the same id.
   const repositoryIds = yield* Cache.makeWith(
     (key: string) => {
@@ -1106,6 +1125,32 @@ export const make = Effect.gen(function* () {
     refineRepositoryIdentity,
     resolveRemoteWebHost: Effect.fn("GitHubSourceControlProvider.resolveRemoteWebHost")(
       ({ context }) => Effect.succeed(gitHubApiHostForRemote(context.remoteUrl)),
+    ),
+    // The context keeps the remote's configured URL, while Git fetches from its rewrite. Only an
+    // HTTP(S) rewrite names an API host; an SSH one (ssh.github.com:443) changes the transport.
+    resolveRewrittenRemoteHost: Effect.fn("GitHubSourceControlProvider.resolveRewrittenRemoteHost")(
+      function* ({ cwd, context }) {
+        const fetched = yield* Cache.get(fetchedRemoteUrls, `${cwd}\u0000${context.remoteName}`);
+        const host = /^https?:\/\//iu.test(fetched)
+          ? URL.parse(fetched)?.host.toLowerCase()
+          : undefined;
+        const configured = gitHubApiHostForRemote(context.remoteUrl);
+        if (!host || configured === null || host === configured) return null;
+        // A fetch-only mirror serves no pull requests, whatever its name says: the rewritten host
+        // is an API host only when the user holds a credential for it.
+        const known = yield* api.credential(host).pipe(
+          Effect.as(true),
+          Effect.catchTags({
+            GitHubCliMissingError: () => Effect.succeed(false),
+            GitHubHostDisabledError: () => Effect.succeed(true),
+            GitHubNotSignedInError: () => Effect.succeed(false),
+          }),
+          Effect.mapError((error) =>
+            providerError("resolveRewrittenRemoteHost", cwd)(fromGitHubApiError(error)),
+          ),
+        );
+        return known ? host : null;
+      },
     ),
     // GitHub matches bare heads; read a full page to disambiguate forks by owner. A default branch
     // collides with most forks, so its owner-qualified lookup has GitHub filter by owner instead.

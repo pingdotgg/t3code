@@ -372,6 +372,18 @@ const ACTION_ACCESS_REFUSALS: Record<PullRequestAction, string> = {
 const REVIEWER_REQUEST_REFUSAL = "You need write access on this repository to ask for a review.";
 const LABEL_CHANGE_REFUSAL = "You need triage access on this repository to change its labels.";
 
+/** The checkouts a reference's host names: those served from it, then those a rewrite aliases to it. */
+function servingReferenceHost<Project extends Pick<SupportedProject, "host" | "aliasHost">>(
+  projects: ReadonlyArray<Project>,
+  host: string | undefined,
+): ReadonlyArray<Project> {
+  if (host === undefined) return projects;
+  return [
+    ...projects.filter((project) => project.host === host),
+    ...projects.filter((project) => project.host !== host && project.aliasHost === host),
+  ];
+}
+
 export interface SupportedProject {
   readonly cursorKey: string;
   readonly project: OrchestrationProjectShell;
@@ -379,6 +391,11 @@ export interface SupportedProject {
   readonly kind: SourceControlProviderKind;
   readonly repository: string;
   readonly host: string;
+  /**
+   * The host the remote is configured with when Git rewrites it (`url.<base>.insteadOf`) to the
+   * proxy in `host`. Links built from the web URLs that proxy returns still name this host.
+   */
+  readonly aliasHost?: string;
   /** Unlike Azure repository names, remotes are unique across an organization. */
   readonly remote: string;
   readonly repositoryKey: string | null;
@@ -812,6 +829,9 @@ function rankFilterOptions<A>(
 const remoteHostKey = (recognized: SourceControlProviderInfo, remoteUrl: string) =>
   `${recognized.baseUrl}\n${isSshRemoteUrl(remoteUrl) ? "ssh" : "web"}`;
 
+const checkoutRemoteKey = (project: OrchestrationProjectShell, remoteName: string) =>
+  `${project.workspaceRoot}\n${remoteName}`;
+
 /** An HTTP remote names its server's web host, port included. */
 function httpRemoteHost(remoteUrl: string): string | null {
   try {
@@ -915,15 +935,19 @@ const make = Effect.gen(function* () {
         sourceControlDefinitions.repositorySelector(identity) === null
       )
         continue;
+      let rewritable = false;
       if (identity.provider !== "unknown") {
         const provider = yield* sourceControlProviders
           .get(identity.provider)
           .pipe(Effect.orElseSucceed(() => null));
         if (provider?.resolveRemoteWebHost === undefined) continue;
+        rewritable = provider.resolveRewrittenRemoteHost !== undefined;
       }
       const host = sourceControlDefinitions.changeRequestHost(identity, "unknown");
+      // A rewritten checkout is listed under its proxy and still needs its configured host.
       if (
         filter.host !== undefined &&
+        !rewritable &&
         host !== "unknown" &&
         host !== filter.host.toLowerCase() &&
         httpRemoteHost(identity.locator.remoteUrl) !== filter.host.toLowerCase() &&
@@ -1015,6 +1039,42 @@ const make = Effect.gen(function* () {
         resolveKey(candidates).pipe(Effect.map((resolved) => [key, resolved] as const)),
       { concurrency: REPOSITORY_CONCURRENCY },
     ).pipe(Effect.map((resolved) => new Map(resolved)));
+  });
+
+  /**
+   * The proxy each checkout reads its remote through, for the checkouts whose Git configuration
+   * rewrites the remote to one. Unlike the web host above, this is asked of every checkout.
+   */
+  const resolveRewrittenHosts = Effect.fn("PullRequestService.resolveRewrittenHosts")(function* (
+    projects: ReadonlyArray<OrchestrationProjectShell>,
+    filter: Pick<PullRequestListInput, "projectId" | "projectIds">,
+  ) {
+    const resolved = yield* Effect.forEach(
+      projects,
+      Effect.fnUntraced(function* (project) {
+        if (filter.projectId !== undefined && project.id !== filter.projectId) return null;
+        if (filter.projectIds !== undefined && !filter.projectIds.includes(project.id)) return null;
+        const identity = project.repositoryIdentity;
+        const kind = identity?.provider;
+        if (!identity || kind === undefined || kind === "unknown") return null;
+        const { remoteName, remoteUrl } = identity.locator;
+        const recognized = sourceControlDefinitions.recognizeRemote(remoteUrl);
+        if (recognized === null) return null;
+        const provider = yield* sourceControlProviders
+          .get(kind)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (provider?.resolveRewrittenRemoteHost === undefined) return null;
+        const host = yield* provider
+          .resolveRewrittenRemoteHost({
+            cwd: project.workspaceRoot,
+            context: { provider: { ...recognized, kind }, remoteName, remoteUrl },
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        return host === null ? null : ([checkoutRemoteKey(project, remoteName), host] as const);
+      }),
+      { concurrency: REPOSITORY_CONCURRENCY },
+    );
+    return new Map(resolved.filter((entry) => entry !== null));
   });
 
   const listWorkspaceProjects = (
@@ -1164,6 +1224,7 @@ const make = Effect.gen(function* () {
       { concurrency: REPOSITORY_CONCURRENCY },
     )).flat();
     const remoteHosts = yield* resolveRemoteHosts(expanded, filter);
+    const rewrittenHosts = yield* resolveRewrittenHosts(expanded, filter);
     const supported: SupportedProject[] = [];
     const unimplemented = new Map<
       string,
@@ -1187,7 +1248,11 @@ const make = Effect.gen(function* () {
           ? undefined
           : remoteHosts.get(remoteHostKey(recognized, identity.locator.remoteUrl));
       kind = remote?.kind ?? kind;
-      const host = remote?.host ?? sourceControlDefinitions.changeRequestHost(identity, kind);
+      const configuredHost =
+        remote?.host ?? sourceControlDefinitions.changeRequestHost(identity, kind);
+      const host =
+        rewrittenHosts.get(checkoutRemoteKey(project, identity.locator.remoteName)) ??
+        configuredHost;
       if (filter.host !== undefined && host !== filter.host.toLowerCase()) {
         continue;
       }
@@ -1235,6 +1300,7 @@ const make = Effect.gen(function* () {
         kind,
         repository,
         host,
+        ...(host === configuredHost ? {} : { aliasHost: configuredHost }),
         remote:
           repositoryKey ??
           sourceControlDefinitions.repositoryKeyFromRemote(`https://${host}/${repository}`),
@@ -1315,10 +1381,8 @@ const make = Effect.gen(function* () {
         const own = supported[0];
         const repository = ref.repository.trim();
         const host = ref.host?.trim().toLowerCase();
-        const match = supported.find(
-          (candidate) =>
-            candidate.repository.toLowerCase() === repository.toLowerCase() &&
-            (host === undefined || host === candidate.host),
+        const match = servingReferenceHost(supported, host).find(
+          (candidate) => candidate.repository.toLowerCase() === repository.toLowerCase(),
         );
         if (match !== undefined) return Effect.succeed(match);
         if (host === undefined) {
@@ -2065,9 +2129,11 @@ const make = Effect.gen(function* () {
       });
     const project = yield* requireProject(input).pipe(Effect.mapError(rejected));
     const api = yield* registry.get(project.api.kind);
+    const host = input.host?.toLowerCase();
     if (
       api?.withVerifiedCredential === undefined ||
-      input.host?.toLowerCase() !== project.host.toLowerCase()
+      host === undefined ||
+      (host !== project.host.toLowerCase() && host !== project.aliasHost)
     ) {
       return yield* rejected();
     }
@@ -3227,11 +3293,10 @@ const make = Effect.gen(function* () {
     for (const ref of input.refs) {
       const repository = ref.repository.trim().toLowerCase();
       const host = ref.host?.trim().toLowerCase();
-      const project = supported.find(
+      const project = servingReferenceHost(supported, host).find(
         (candidate) =>
           candidate.project.id === ref.projectId &&
-          candidate.repository.toLowerCase() === repository &&
-          (host === undefined || candidate.host === host),
+          candidate.repository.toLowerCase() === repository,
       );
       if (project === undefined || project.api.listChangeRequestStats === undefined) continue;
       wanted.set(`${ref.projectId} ${project.host} ${repository} ${ref.number}`, {

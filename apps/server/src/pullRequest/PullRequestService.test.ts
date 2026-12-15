@@ -17,6 +17,7 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { ProjectId, PullRequestOperationError } from "@t3tools/contracts";
 
 import {
+  fakeDiscovery,
   fakePullRequestProvider,
   fakeSourceControlProvider,
 } from "@t3tools/source-control-testing/fakeSourceControlDriver";
@@ -1374,6 +1375,143 @@ it.effect("routes a hosted reference to another repository through a project on 
     yield* read(11);
     assert.strictEqual(projectReads, readsPerReference * 2 + 2);
   }),
+);
+
+// As GitHub does: the web host is the remote's authority, and a rewrite is one checkout's.
+const rewritingGitHub = (proxied: string) => ({
+  kind: SourceControlProviderKind.make("github"),
+  provider: fakeSourceControlProvider("github", {
+    resolveRemoteWebHost: ({ context }) => Effect.succeed(new URL(context.remoteUrl).host),
+    resolveRewrittenRemoteHost: ({ cwd }) =>
+      Effect.succeed(cwd === proxied ? "github.proxy.example" : null),
+  }),
+  discovery: fakeDiscovery("github"),
+});
+
+it.effect("reads a checkout whose remote is rewritten to a proxy there, by either host", () =>
+  Effect.gen(function* () {
+    const seen: string[] = [];
+    const listed: string[] = [];
+    const service = yield* makeService({
+      sourceControlRegistrations: [rewritingGitHub("/app")],
+      projects: [
+        project({ id: "app", title: "app", workspaceRoot: "/app", repository: "acme/app" }),
+        project({ id: "lib", title: "lib", workspaceRoot: "/lib", repository: "acme/lib" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestSummary: (input) =>
+            Effect.sync(() => {
+              seen.push(`${input.cwd} ${input.host} ${input.repository}`);
+              return changeRequest(input.number, "2026-07-02T00:00:00Z");
+            }),
+          listChangeRequests: (input) =>
+            Effect.sync(() => {
+              listed.push(`${input.host} ${input.repository}`);
+              return { items: [], truncated: false, continues: true };
+            }),
+        }),
+      ],
+    });
+    const read = (number: number, projectId: string, repository: string, host?: string) =>
+      service.summary(
+        {
+          projectId: projectId as ProjectId,
+          ...(host === undefined ? {} : { host }),
+          repository,
+          number,
+        },
+        { recoverTransientFailure: false },
+      );
+
+    // The proxy's web URLs still name github.com, and so do the links built from them.
+    yield* read(1, "app", "acme/app", "github.com");
+    yield* read(2, "app", "acme/app", "github.proxy.example");
+    yield* read(3, "app", "acme/app");
+    yield* read(4, "lib", "acme/lib", "github.com");
+    // A link opened from another project routes to the rewritten checkout too.
+    yield* read(5, "lib", "acme/app", "github.proxy.example");
+
+    assert.deepStrictEqual(seen, [
+      "/app github.proxy.example acme/app",
+      "/app github.proxy.example acme/app",
+      "/app github.proxy.example acme/app",
+      "/lib github.com acme/lib",
+      "/app github.proxy.example acme/app",
+    ]);
+
+    yield* service.list({ state: "open", host: "github.proxy.example" });
+    assert.deepStrictEqual(listed, ["github.proxy.example acme/app"]);
+  }),
+);
+
+it.effect(
+  "reads a reference from the checkout on its host before one a rewrite aliases to it",
+  () =>
+    Effect.gen(function* () {
+      const identityOf = (remoteUrl: string) =>
+        project({
+          id: "x",
+          title: "x",
+          workspaceRoot: "/x",
+          repository: "acme/web",
+          host: "github.acme.test",
+          remoteUrl,
+        }).repositoryIdentity!;
+      // One identity for all three: the canonical key drops the port.
+      const identities: Record<string, ReturnType<typeof identityOf>> = {
+        "/ws/proxied": identityOf("https://github.acme.test/acme/web.git"),
+        "/ws/ported": identityOf("https://github.acme.test:8443/acme/web.git"),
+        "/ws/plain": identityOf("https://github.acme.test/acme/web.git"),
+      };
+      const seen: string[] = [];
+      const service = yield* makeService({
+        sourceControlRegistrations: [rewritingGitHub("/ws/proxied")],
+        projects: [
+          {
+            ...project({ id: "p1", title: "workspace", workspaceRoot: "/ws" }),
+            trackedFolders: Object.keys(identities).map((path) => ({
+              name: path.slice("/ws/".length),
+              path,
+              discovered: true,
+            })),
+          },
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getChangeRequestSummary: (input) =>
+              Effect.sync(() => {
+                seen.push(`${input.cwd} ${input.host}`);
+                return changeRequest(input.number, "2026-07-02T00:00:00Z");
+              }),
+            listChangeRequestStats: ({ cwd, host, changeRequests }) =>
+              Effect.sync(() => {
+                seen.push(`stats ${cwd} ${host}`);
+                return changeRequests.map((ref) => ({ ...ref, additions: 1, deletions: 0 }));
+              }),
+          }),
+        ],
+        resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
+      });
+      const ref = (host: string) => ({
+        projectId: "p1" as ProjectId,
+        host,
+        repository: "acme/web",
+        number: 7,
+      });
+
+      for (const host of ["github.acme.test", "github.acme.test:8443", "github.proxy.example"]) {
+        yield* service.summary(ref(host), { recoverTransientFailure: false });
+      }
+      yield* service.listStats({ refs: [ref("github.acme.test")] });
+
+      assert.deepStrictEqual(seen, [
+        "/ws/plain github.acme.test",
+        "/ws/ported github.acme.test:8443",
+        "/ws/proxied github.proxy.example",
+        "stats /ws/plain github.acme.test",
+      ]);
+    }),
 );
 
 it.effect("routes Azure reads and writes through the requested organization's checkout", () =>
