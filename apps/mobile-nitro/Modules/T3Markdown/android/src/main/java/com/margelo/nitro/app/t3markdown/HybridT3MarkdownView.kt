@@ -1491,8 +1491,6 @@ private constructor(
       val color = variant?.color ?: style.linkColor
       val icon = loadIcon(variant?.icon)
       val pill = variant?.pill
-      // As on iOS, a variant (an icon link, a chip or a pill) has a cue of its own and no underline.
-      val underline = style.linkUnderline && variant == null
       if (variant != null && pill != null) {
         val shown = pill.label.ifEmpty { label }
         sb.append(shown)
@@ -1514,7 +1512,10 @@ private constructor(
       sb.append(label)
       val iconStart = label.indexOfFirst { !it.isWhitespace() }
       // A replacement reads as a neutral character, so right-to-left text keeps its words in order without one.
-      if (icon != null && iconStart >= 0 && !hasRightToLeft(label)) {
+      val drawIcon = icon != null && iconStart >= 0 && !hasRightToLeft(label)
+      // Keep underline off only when an icon span provides the non-color cue (pills returned above).
+      val underline = style.linkUnderline && !drawIcon
+      if (drawIcon && icon != null) {
         sb.setSpan(
           MarkdownLinkIconSpan(icon, variant?.iconTint, color, underline),
           start + iconStart,
