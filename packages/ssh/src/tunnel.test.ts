@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs the generated runner in a real shell.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -203,6 +204,41 @@ describe("ssh tunnel scripts", () => {
       }
     },
   );
+
+  it("retries when a readiness reply is cut off mid-body", async () => {
+    const launch = SshTunnel.buildRemoteLaunchScript({ nodeScriptPath: "/fake/server.ts" });
+    const waitReady = /node - "\$REMOTE_PORT"[^\n]*<<'NODE'\n([\s\S]*?)\nNODE\n/.exec(launch)?.[1];
+    assert.isDefined(waitReady);
+    let requests = 0;
+    const server = NodeHttp.createServer((_request, response) => {
+      requests += 1;
+      if (requests === 1) {
+        response.writeHead(200);
+        response.write("partial", () => response.socket?.destroy());
+        return;
+      }
+      response.end("ok");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as NodeNet.AddressInfo;
+      const exitCode = await new Promise<number | null>((resolve, reject) => {
+        const child = NodeChildProcess.spawn(
+          process.execPath,
+          ["-", String(port), "5000", "500", "127.0.0.1"],
+          { stdio: ["pipe", "ignore", "ignore"] },
+        );
+        child.once("error", reject);
+        child.once("exit", resolve);
+        child.stdin.end(waitReady);
+      });
+      // Ready only after a second probe gets a complete reply.
+      assert.strictEqual(exitCode, 0);
+      assert.strictEqual(requests, 2);
+    } finally {
+      server.close();
+    }
+  });
 
   it.effect("accepts launch JSON after remote shell startup noise", () => {
     const target = {
@@ -650,6 +686,51 @@ describe("ssh tunnel scripts", () => {
           assert.strictEqual(resolutions, resolves);
         }).pipe(Effect.provide(layer), Effect.scoped);
       }),
+  );
+
+  it.effect("reuses the local port when an idle tunnel is rebuilt", () =>
+    Effect.gen(function* () {
+      let reservations = 0;
+      const spawner = ChildProcessSpawner.make((command) => {
+        const args = commandArgs(command);
+        if (args.includes("-G")) {
+          return Effect.succeed(
+            makeSuccessfulProcess(`hostname 127.0.0.1\nuser developer\nport 22\n`),
+          );
+        }
+        if (args.includes("-N")) {
+          return Effect.succeed(makeRunningProcess(() => undefined));
+        }
+        return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
+      });
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, testHttpClient),
+        Layer.succeed(
+          NetService.NetService,
+          NetService.NetService.of({
+            ...testNetService,
+            reserveLoopbackPort: () => Effect.sync(() => 41_773 + reservations++),
+          }),
+        ),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+        const first = yield* manager.ensureEnvironment(target, { claimTunnel: true });
+        assert(first.tunnelClaim !== undefined);
+        yield* manager.finishTunnelClaim(first.tunnelClaim, false);
+        const second = yield* manager.ensureEnvironment(target, { claimTunnel: true });
+        assert(second.tunnelClaim !== undefined);
+        assert.strictEqual(second.httpBaseUrl, "http://127.0.0.1:41773/");
+        assert.strictEqual(reservations, 1);
+        yield* manager.finishTunnelClaim(second.tunnelClaim, false);
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
   );
 
   it.effect("fails with a readiness error when ssh never connects", () =>

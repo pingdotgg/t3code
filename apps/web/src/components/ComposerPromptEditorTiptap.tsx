@@ -20,6 +20,7 @@ import { useGT } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
 import {
+  AllSelection,
   EditorState,
   NodeSelection,
   Plugin,
@@ -100,6 +101,7 @@ import {
   flatToPm,
   markdownToFlat,
   pmToFlat,
+  renumberFollowingItems,
   serializeEditorDoc,
   serializedMarkdownOffset,
   serializeSelection,
@@ -129,6 +131,7 @@ import {
 } from "~/composer-undo-grouping";
 import { collectInlineContextIds } from "~/lib/composerContextReferences";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { isRichTextFormattingShortcut } from "~/keybindings";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { isThreadNavigationShortcut } from "~/keybindings";
@@ -143,12 +146,16 @@ import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationCommentEditor";
 import { HiddenThreadContext } from "./chat/backgroundThread";
 import {
-  type ComposerEditorMode,
   restoreComposerDraftEditorState,
   saveComposerDraftEditorState,
 } from "./chat/composerDraftHistory";
+import type { ComposerEditorMode } from "./chat/composerDraftHistoryCache";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
-import { getTimelinePageScrollKey } from "./chat/pageScrollController";
+import {
+  getTimelinePageScrollKey,
+  isTimelineScrollKey,
+  type TimelineScrollKey,
+} from "./chat/pageScrollController";
 import { ContextChip } from "./ContextChip";
 import {
   ComposerContextActionsContext,
@@ -237,7 +244,7 @@ export interface ComposerPromptEditorProps {
   ) => void;
   onVisibleSelectionChange?: () => void;
   onCommandKeyDown?: (key: string, event: KeyboardEvent, isTaskItem?: boolean) => boolean;
-  onPageScrollKeyDown?: (key: "PageUp" | "PageDown") => void;
+  onPageScrollKeyDown?: (key: TimelineScrollKey, repeat: boolean) => boolean;
   onPageScrollKeyUp?: (key: string) => void;
   onPageScrollRelease?: () => void;
   onCitationSubmitAndSend?: () => boolean;
@@ -758,7 +765,7 @@ const ComposerContextReferenceExtension = Node.create({
   },
 });
 
-function ComposerContextReferenceNodeView({ node, editor, getPos }: NodeViewProps) {
+function ComposerContextReferenceNodeView({ node, editor, getPos, deleteNode }: NodeViewProps) {
   return (
     <NodeViewWrapper
       as="span"
@@ -780,6 +787,7 @@ function ComposerContextReferenceNodeView({ node, editor, getPos }: NodeViewProp
       }}
     >
       <ComposerContextReferenceChip
+        onRemove={deleteNode}
         kind={(node.attrs.kind as string) ?? ""}
         contextId={(node.attrs.contextId as string) ?? ""}
         label={(node.attrs.label as string) ?? ""}
@@ -935,6 +943,78 @@ function isInCode(view: EditorView): boolean {
   const at = caret - region.from;
   return Boolean(units[at - 1]?.includes("code") || units[at]?.includes("code"));
 }
+
+function isComposingSelectAll(view: EditorView, event: KeyboardEvent) {
+  if (!view.editable || !view.composing || event.defaultPrevented || event.repeat) return false;
+  if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
+  const key = event.key.toLowerCase();
+  if (key === "a") return true;
+  if (event.code !== "KeyA") return false;
+  return event.key === "Process" || (event.key.length === 1 && !/^[a-z]$/.test(key));
+}
+
+// macOS can consume Cmd+A to commit marked text while ProseMirror skips its keymap.
+const ComposerImeSelectAll = Extension.create({
+  name: "composer-ime-select-all",
+  addProseMirrorPlugins() {
+    if (!isMacPlatform(navigator.platform)) return [];
+    let preserveAllSelection = false;
+    return [
+      new Plugin({
+        appendTransaction(transactions, { selection: before }, state) {
+          if (!preserveAllSelection) return null;
+          if (
+            !(before instanceof AllSelection) ||
+            transactions.some((tr) => tr.docChanged || tr.getMeta("pointer"))
+          ) {
+            preserveAllSelection = false;
+            return null;
+          }
+          const { selection: next } = state;
+          if (!(next instanceof TextSelection)) return null;
+          preserveAllSelection = false;
+          // Delayed IME cleanup reads back only text, omitting leading rules included by atStart.
+          const range = TextSelection.between(before.$from, before.$to);
+          if (next.empty || next.from !== range.from || next.to !== range.to) return null;
+          return state.tr.setSelection(new AllSelection(state.doc));
+        },
+        view(view) {
+          const controller = new AbortController();
+          const { signal } = controller;
+          let generation = 0;
+          let pending = false;
+          const cancel = ({ type }: Event) => {
+            generation++;
+            pending = false;
+            if (type !== "keyup") preserveAllSelection = false;
+          };
+          const onKeyDown = (event: KeyboardEvent) => {
+            cancel(event);
+            pending = isComposingSelectAll(view, event);
+          };
+          const onCompositionEnd = () => {
+            if (!pending) return;
+            pending = false;
+            const current = generation;
+            // ProseMirror queues the final DOM flush in its own compositionend listener.
+            queueMicrotask(() => {
+              if (current !== generation || signal.aborted || view.isDestroyed) return;
+              if (!view.editable || view.composing || !view.hasFocus()) return;
+              view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
+              preserveAllSelection = view.state.selection instanceof AllSelection;
+            });
+          };
+          for (const type of ["keyup", "blur", "pointerdown", "mousedown", "compositionstart"]) {
+            view.dom.addEventListener(type, cancel, { signal });
+          }
+          view.dom.addEventListener("keydown", onKeyDown, { signal });
+          view.dom.addEventListener("compositionend", onCompositionEnd, { signal });
+          return { destroy: () => controller.abort() };
+        },
+      }),
+    ];
+  },
+});
 
 const ChipSelectionPluginKey = new PluginKey<DecorationSet>("composer-chip-range-selection");
 
@@ -1153,6 +1233,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
+    ComposerImeSelectAll,
     ...(richText
       ? [
           ComposerMarkdownSourceExtension,
@@ -1283,11 +1364,13 @@ function ComposerPromptEditorTiptapInner(
 
   const latestValueRef = useRef(value);
   // The editor config is built once, so its handlers reach the current callbacks through here.
-  const lastKeydownCodeRef = useRef("");
+  const lastKeydownRef = useRef({ code: "", shiftKey: false });
   const readCallbacks = useStableCallback(() => ({
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
+    onPageScrollKeyDown,
+    onPageScrollRelease,
     isPathQueryActive,
     importContextFragment,
   }));
@@ -1510,6 +1593,18 @@ function ComposerPromptEditorTiptapInner(
       const nested = ["listItem", "taskItem", "blockquote"].some((name) =>
         hasAncestor($paste, name),
       );
+      const options = { styling: richText, literalText, literalLength, isKnownModel };
+      const pastedList =
+        !onNewLine &&
+        $paste.parentOffset === 0 &&
+        $paste.depth >= 3 &&
+        ["listItem", "taskItem"].includes($paste.node(-1).type.name)
+          ? listToPaste(
+              buildTiptapContent(text, skillLabelFor, options) as JSONContent[],
+              $paste.node(-2),
+              $paste.node(-1),
+            )
+          : undefined;
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
@@ -1528,6 +1623,19 @@ function ComposerPromptEditorTiptapInner(
             // Pasted chips and lines would split shown Markdown, so parse it first.
             .command(collapseShownMarkdownSource)
             .command(({ tr, commands }) => {
+              if (pastedList) {
+                // Open edges join the first item to the caret's item and the last to the rest of it.
+                const $at = tr.selection.$from;
+                const listPos = $at.before(-2);
+                const list = tr.doc.type.schema.nodeFromJSON(pastedList);
+                tr.replaceSelection(Slice.maxOpen(Fragment.from(list)));
+                if (list.type.name === "orderedList") {
+                  // Number pasted items too: a wider marker (`10.`) moves their nested items.
+                  const marker = String($at.node(-1).attrs.marker);
+                  renumberFollowingItems(tr, listPos, $at.index(-2), marker);
+                }
+                return true;
+              }
               const nodes = Array.isArray(content)
                 ? content.map((json) => tr.doc.type.schema.nodeFromJSON(json))
                 : [];
@@ -1571,10 +1679,25 @@ function ComposerPromptEditorTiptapInner(
       editorProps: {
         attributes: editorAttributes,
         handleDOMEvents: {
+          // Chromium shares one document undo stack across inputs, so undoing past another field's
+          // edits can fire historyUndo/historyRedo on an unfocused composer.
+          beforeinput: (view, event) => {
+            if (
+              (event.inputType === "historyUndo" || event.inputType === "historyRedo") &&
+              !view.hasFocus()
+            ) {
+              event.preventDefault();
+              return true;
+            }
+            return false;
+          },
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
           // preventDefault, so a bound app command still runs.
           keydown: (_view, event) => {
-            lastKeydownCodeRef.current = event.code;
+            lastKeydownRef.current = {
+              code: event.code,
+              shiftKey: event.key === "Enter" && event.shiftKey,
+            };
             if (!isRichTextFormattingShortcut(event)) return false;
             if (readCallbacks().onCommandKeyDown?.(event.key, event)) {
               event.preventDefault();
@@ -1585,6 +1708,34 @@ function ComposerPromptEditorTiptapInner(
           },
         },
         handleKeyDown: (view, event) => {
+          if (isTimelineScrollKey(event.key)) {
+            const { onPageScrollKeyDown, onPageScrollRelease } = readCallbacks();
+            const { selection, doc } = view.state;
+            const key = getTimelinePageScrollKey({
+              caretAtBoundary:
+                selection.empty &&
+                (event.key === "Home"
+                  ? selection.from === Selection.findFrom(doc.resolve(0), 1, true)?.from
+                  : event.key === "End" &&
+                    selection.to ===
+                      Selection.findFrom(doc.resolve(doc.content.size), -1, true)?.to),
+              altKey: event.altKey,
+              clientHeight: view.dom.clientHeight,
+              ctrlKey: event.ctrlKey,
+              defaultPrevented: event.defaultPrevented,
+              isComposing: event.isComposing,
+              key: event.key,
+              keyCode: event.keyCode,
+              metaKey: event.metaKey,
+              scrollHeight: view.dom.scrollHeight,
+              scrollTop: view.dom.scrollTop,
+              shiftKey: event.shiftKey,
+            });
+            if (key && !hasCommandForKeyDown(event) && onPageScrollKeyDown?.(key, event.repeat)) {
+              return true;
+            }
+            onPageScrollRelease?.();
+          }
           // In a right-to-left line the start is on the right.
           const backArrow = caretLineDirection(view.state) === "rtl" ? "ArrowRight" : "ArrowLeft";
           const boundary = event.metaKey
@@ -1610,7 +1761,7 @@ function ComposerPromptEditorTiptapInner(
             ) {
               return false;
             }
-            const selection = window.getSelection();
+            const selection = view.dom.ownerDocument.getSelection();
             if (
               selection?.anchorNode &&
               view.dom.contains(selection.anchorNode) &&
@@ -1763,12 +1914,13 @@ function ComposerPromptEditorTiptapInner(
           }
           const handler = readCallbacks().onCommandKeyDown;
           if (event.key === "Enter") {
-            // On Android and iOS ProseMirror replays Enter as a made-up event whose `code` is
-            // always "Enter". Restore the real keydown's code: empty for a software keyboard.
+            // On Android and iOS (iPadOS Safari included) ProseMirror replays Enter as a made-up
+            // event whose `code` is always "Enter" and that has no modifiers. Restore the real
+            // keydown's code (empty for a software keyboard) and Shift, so Shift+Enter stays a newline.
             // A thread pop-out's keys are `KeyboardEvent`s of its own window.
             const editorWindow = view.dom.ownerDocument.defaultView ?? window;
             if (!(event instanceof editorWindow.KeyboardEvent)) {
-              Object.assign(event, { code: lastKeydownCodeRef.current });
+              Object.assign(event, lastKeydownRef.current);
             }
             const instance = (view.dom as TiptapEditorHTMLElement).editor;
             const isTaskItem = richText && (instance?.isActive("taskItem") ?? false);
@@ -2409,7 +2561,7 @@ function ComposerPromptEditorTiptapInner(
           return false;
         }
         const rootElement = editor?.view.dom;
-        const selection = window.getSelection();
+        const selection = rootElement?.ownerDocument.getSelection();
         if (
           !rootElement ||
           !selection ||
@@ -2484,31 +2636,6 @@ function ComposerPromptEditorTiptapInner(
                 ) {
                   onPageScrollRelease?.();
                 }
-                if (event.key !== "PageUp" && event.key !== "PageDown") return;
-                const target = event.currentTarget.querySelector(
-                  '[data-testid="composer-editor"]',
-                ) as HTMLElement | null;
-                if (!target) return;
-                const pageScrollKey = getTimelinePageScrollKey({
-                  altKey: event.altKey,
-                  clientHeight: target.clientHeight,
-                  ctrlKey: event.ctrlKey,
-                  defaultPrevented: event.defaultPrevented,
-                  isComposing: event.nativeEvent.isComposing,
-                  key: event.key,
-                  keyCode: event.keyCode,
-                  metaKey: event.metaKey,
-                  scrollHeight: target.scrollHeight,
-                  scrollTop: target.scrollTop,
-                  shiftKey: event.shiftKey,
-                });
-                if (!pageScrollKey) {
-                  onPageScrollRelease?.();
-                  return;
-                }
-                if (!onPageScrollKeyDown) return;
-                event.preventDefault();
-                onPageScrollKeyDown(pageScrollKey);
               }}
               onKeyUp={(event) => onPageScrollKeyUp?.(event.key)}
               onBlur={onPageScrollRelease}
@@ -2558,6 +2685,56 @@ function insertMarkdownParagraphs(
   insertContent(blocks as JSONContent[]);
 }
 
+/**
+ * Several lines pasted at the start of a list item continue its list: a pasted list of the same
+ * kind gives its items, and plain lines become one item each. Single lines stay inline edits.
+ */
+function listToPaste(
+  blocks: JSONContent[],
+  list: ProseMirrorNode,
+  item: ProseMirrorNode,
+): JSONContent | undefined {
+  const lineItem = (paragraph: JSONContent, index: number): JSONContent => ({
+    type: item.type.name,
+    attrs:
+      index > 0 && item.type.name === "taskItem" ? { ...item.attrs, checked: false } : item.attrs,
+    content: [paragraph],
+  });
+  const [first, ...lines] = blocks;
+  let pasted: JSONContent | undefined;
+  // Final newlines parse as empty lines after the list; each becomes an item, as after plain lines.
+  if (
+    first?.type === list.type.name &&
+    lines.every((line) => line.type === "paragraph" && !line.content?.length)
+  ) {
+    const items = indentListItems(first, String(item.attrs.indent ?? "")).content ?? [];
+    pasted = { ...first, content: [...items, ...lines.map((line, i) => lineItem(line, i + 1))] };
+  } else if (blocks.every((block) => block.type === "paragraph")) {
+    pasted = { type: list.type.name, content: blocks.map(lineItem) };
+  }
+  if (!pasted?.content || pasted.content.length < 2) return undefined;
+  if (list.type.name !== "orderedList") return pasted;
+  // The first item joins the caret's item; the paste numbers the rest and moves their nested items.
+  const [head, ...rest] = pasted.content;
+  return {
+    ...pasted,
+    content: [{ ...head, attrs: { ...head?.attrs, marker: item.attrs.marker } }, ...rest],
+  };
+}
+
+/** Item indents are absolute source whitespace, so items pasted into a nested list take its indent. */
+function indentListItems(node: JSONContent, indent: string): JSONContent {
+  if (!indent) return node;
+  const isItem = node.type === "listItem" || node.type === "taskItem";
+  return {
+    ...node,
+    ...(isItem ? { attrs: { ...node.attrs, indent: `${indent}${node.attrs?.indent ?? ""}` } } : {}),
+    ...(node.content
+      ? { content: node.content.map((child) => indentListItems(child, indent)) }
+      : {}),
+  };
+}
+
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */
 function selectMarkdownOffset(editor: TiptapEditor, source: string, offset: number): void {
   for (let pass = 0; pass < 2; pass += 1) {
@@ -2590,12 +2767,17 @@ function revealCaretInEditor(editor: TiptapEditor): void {
   else if (caret.top < top) scroller.scrollTop -= top - caret.top;
 }
 
+function isTextNode(node: ChildNode | null): node is Text {
+  return node?.nodeType === 3;
+}
+
 function caretLineRect(range: Range, edge: "start" | "end"): DOMRect | null {
   const collapsedRects = Array.from(range.getClientRects()).filter((rect) => rect.height > 0);
   const collapsedRect = edge === "start" ? collapsedRects.at(-1) : collapsedRects[0];
   if (collapsedRect) return collapsedRect;
 
   const container = range.startContainer;
+  const ownerDocument = container.ownerDocument ?? document;
   if (container.nodeType === 3) {
     const textNode = container as Text;
     if (textNode.data.length === 0) return null;
@@ -2606,7 +2788,7 @@ function caretLineRect(range: Range, edge: "start" | "end"): DOMRect | null {
         textNode.data.length - 1,
       ),
     );
-    const probeRange = document.createRange();
+    const probeRange = ownerDocument.createRange();
     probeRange.setStart(textNode, probeStart);
     probeRange.setEnd(textNode, probeStart + 1);
     const probeRect = Array.from(probeRange.getClientRects()).find((rect) => rect.height > 0);
@@ -2615,17 +2797,18 @@ function caretLineRect(range: Range, edge: "start" | "end"): DOMRect | null {
     return boundingRect.height > 0 ? boundingRect : null;
   }
 
-  if (!(container instanceof HTMLElement)) return null;
+  if (!isElementOfAnyWindow(container)) return null;
   const neighbour =
     container.childNodes[Math.max(0, range.startOffset - 1)] ??
-    container.childNodes[range.startOffset];
-  if (neighbour instanceof HTMLElement) {
+    container.childNodes[range.startOffset] ??
+    null;
+  if (isElementOfAnyWindow(neighbour)) {
     const neighbourRect = neighbour.getBoundingClientRect();
     if (neighbourRect.height > 0) return neighbourRect;
-  } else if (neighbour instanceof Text && neighbour.data.length > 0) {
+  } else if (isTextNode(neighbour) && neighbour.data.length > 0) {
     const isBeforeCaret = neighbour === container.childNodes[range.startOffset - 1];
     const probeStart = isBeforeCaret ? neighbour.data.length - 1 : 0;
-    const probeRange = document.createRange();
+    const probeRange = ownerDocument.createRange();
     probeRange.setStart(neighbour, probeStart);
     probeRange.setEnd(neighbour, probeStart + 1);
     const probeRect = Array.from(probeRange.getClientRects()).find((rect) => rect.height > 0);

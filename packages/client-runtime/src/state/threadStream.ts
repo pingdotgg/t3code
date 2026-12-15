@@ -30,6 +30,9 @@ export interface ThreadStreamState {
   readonly historyCursor: string | null;
 }
 
+export const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
+export const MAX_TEXT_DELTA_RESYNCS = 2;
+
 export const initialThreadStreamState: ThreadStreamState = {
   projection: null,
   sequence: 0,

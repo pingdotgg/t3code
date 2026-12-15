@@ -4,6 +4,7 @@ import { notebookStreamText } from "./notebookOutput.ts";
 
 it.each([
   ["Processing…\r\u001b[2KDone", "Done"],
+  ["12 failed | done\rOK\u001b[7X!", "OK!       | done"],
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
   ["10%\b\b\b20%\b\b\b30%", "30%"],
   ["10%\u001b[3D20%", "20%"],
@@ -15,6 +16,17 @@ it.each([
     expect(notebookStreamText(input)).toBe(expected);
   },
 );
+
+it.each([
+  ["\u001b7", "\u001b8"],
+  ["\u001b[s", "\u001b[u"],
+  ["\u009bs", "\u009bu"],
+])("replays a cursor restore within the same saved notebook line (%#)", (save, restore) => {
+  expect(notebookStreamText(`Status: ${save}10%${restore}20%\nReady\n`)).toBe(
+    "Status: 20%\nReady\n",
+  );
+  expect(notebookStreamText(`Status: ${save}10%\n${restore}20%\n`)).toBe("Status: 10%\n20%\n");
+});
 
 it("bounds cursor padding across many short notebook lines", () => {
   const input = "\u001b[999999999C\u001b[Kb\n\u009b999999999G\u009bKc\n".repeat(200);

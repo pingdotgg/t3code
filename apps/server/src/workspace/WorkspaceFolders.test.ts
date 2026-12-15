@@ -4,7 +4,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, type ProjectTrackedFolder } from "@t3tools/contracts";
+import { EventId, ProjectId, type ProjectTrackedFolder } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -23,33 +23,39 @@ const projectId = ProjectId.make("project:workspace-folders");
 const layerFor = (project?: {
   readonly workspaceRoot: string;
   readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
-}) =>
-  WorkspaceFolders.layer.pipe(
-    Layer.provide(
-      Layer.mock(ProjectStore.ProjectStoreV2)({
-        get: () =>
-          project === undefined
-            ? Effect.succeedNone
-            : Effect.succeedSome({
-                projectId,
-                title: "Project",
-                hasCustomTitle: false,
-                defaultModelSelection: null,
-                defaultThreadEnvMode: null,
-                autoPull: false,
-                faviconPath: null,
-                projectIcon: null,
-                scripts: [],
-                pinnedAt: null,
-                archivedAt: null,
-                createdAt: "2026-06-21T00:00:00.000Z",
-                updatedAt: "2026-06-21T00:00:00.000Z",
-                deletedAt: null,
-                ...project,
-              }),
-      }),
-    ),
-    Layer.provideMerge(TaskFolderStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
+}) => {
+  const sqlite = SqlitePersistence.layerMemory;
+  const projectStore = Layer.effectDiscard(
+    Effect.gen(function* () {
+      if (project === undefined) return;
+      const projects = yield* ProjectStore.ProjectStoreV2;
+      yield* projects.apply({
+        aggregateKind: "project",
+        aggregateId: projectId,
+        sequence: 1,
+        eventId: EventId.make("event-workspace-folders-project"),
+        type: "project.created",
+        occurredAt: "2026-06-21T00:00:00.000Z",
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        payload: {
+          projectId,
+          title: "Project",
+          workspaceRoot: project.workspaceRoot,
+          defaultModelSelection: null,
+          scripts: [],
+          trackedFolders: project.trackedFolders,
+          createdAt: "2026-06-21T00:00:00.000Z",
+          updatedAt: "2026-06-21T00:00:00.000Z",
+        },
+      });
+    }),
+  ).pipe(Layer.provideMerge(ProjectStore.layer), Layer.provide(sqlite));
+  return WorkspaceFolders.layer.pipe(
+    Layer.provide(projectStore),
+    Layer.provideMerge(TaskFolderStore.layer.pipe(Layer.provide(sqlite))),
     Layer.provideMerge(
       GitVcsDriver.layer.pipe(
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-workspace-folders-" })),
@@ -57,16 +63,16 @@ const layerFor = (project?: {
       ),
     ),
   );
+};
 
-/** A real repository at `folder`, with one commit unless `unborn`. */
-const gitRepository = Effect.fnUntraced(function* (folder: string, unborn = false) {
+/** A real repository at `folder` with one initial commit. */
+const gitRepository = Effect.fnUntraced(function* (folder: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const run = (...args: ReadonlyArray<string>) =>
     git.execute({ operation: "workspace-folders-test", cwd: folder, args });
   yield* fileSystem.makeDirectory(folder, { recursive: true });
   yield* run("init", "-b", "main");
-  if (unborn) return;
   yield* run(
     "-c",
     "user.name=Workspace folders",
@@ -88,6 +94,59 @@ const makeTempDir = Effect.gen(function* () {
 });
 
 it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
+  it.effect("keeps sibling repositories when an entry vanishes during a directory listing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* makeTempDir;
+      const wrapper = path.join(root, "src");
+      const repo = path.join(wrapper, "api");
+      yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
+      for (const folder of [root, wrapper]) {
+        const found = yield* WorkspaceFolders.discoverFolders(root).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            readDirectoryEntries: (directory) =>
+              directory === folder
+                ? fs.lstat(path.join(directory, "vanished")).pipe(Effect.as([]))
+                : fs.readDirectoryEntries(directory),
+          }),
+        );
+        assert.deepEqual(
+          found.map((entry) => entry.path),
+          [repo],
+        );
+      }
+    }),
+  );
+
+  it.effect("skips Git probes under regular files at both discovery depths", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* makeTempDir;
+      const repo = path.join(root, "src", "api");
+      yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
+      const files = [path.join(root, "README"), path.join(root, "src", "main.ts")];
+      for (const file of files) yield* fs.writeFileString(file, "");
+      const probes = new Set<string>();
+      const found = yield* WorkspaceFolders.discoverFolders(root).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          stat: (target) => {
+            probes.add(target);
+            return fs.stat(target);
+          },
+        }),
+      );
+      assert.deepEqual(
+        found.map((folder) => folder.path),
+        [repo],
+      );
+      for (const file of files) assert.isFalse(probes.has(path.join(file, ".git")));
+    }),
+  );
+
   it.effect("scans child repositories and the folders a code-workspace file lists", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

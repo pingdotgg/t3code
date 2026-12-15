@@ -22,6 +22,7 @@ import rootPackageJson from "../package.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
 import {
+  assertStagedPathWithinStageDir,
   createStagePatchedDependencies,
   createStageWorkspaceConfig,
   pruneOnnxBindings,
@@ -48,6 +49,7 @@ const WorkspaceConfig = Schema.Struct({
 const decodeWorkspaceConfig = Schema.decodeEffect(fromYaml(WorkspaceConfig));
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const StageWorkspaceConfig = Schema.Struct({
+  enableGlobalVirtualStore: Schema.optional(Schema.Boolean),
   supportedArchitectures: Schema.Struct({
     os: Schema.Array(Schema.String),
     cpu: Schema.Array(Schema.String),
@@ -213,6 +215,9 @@ const stageRuntimeExternals = Effect.fn("stageRuntimeExternals")(function* (inpu
     .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))).filter(
     (entry) => entry !== platformKey,
   );
+  if (foreignPrebuilds.length > 0) {
+    yield* assertStagedPathWithinStageDir(input.stageDir, prebuildsDir, "prune node-pty prebuilds");
+  }
   for (const entry of [
     "package.json",
     "pnpm-workspace.yaml",
@@ -236,15 +241,21 @@ const removeNestedBinDirectories = Effect.fn("build-cli-archive.removeNestedBinD
     path: Path.Path,
     root: string,
   ): Effect.fn.Return<void, PlatformError.PlatformError> {
-    const entries = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []));
-    for (const entry of entries) {
+    const entries = yield* fs.readDirectoryEntries(root).pipe(Effect.orElseSucceed(() => []));
+    for (const { name: entry, type } of entries) {
       const child = path.join(root, entry);
       if (entry === ".bin") {
         yield* fs.remove(child, { recursive: true, force: true });
         continue;
       }
-      const info = yield* fs.stat(child).pipe(Effect.option);
-      if (Option.isSome(info) && info.value.type === "Directory") {
+      const kind =
+        type === "Unknown"
+          ? yield* fs.lstat(child).pipe(
+              Effect.map((info) => info.type),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : type;
+      if (kind === "Directory") {
         yield* removeNestedBinDirectories(fs, path, child);
       }
     }

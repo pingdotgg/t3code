@@ -107,22 +107,25 @@ internal object AttachmentImporter {
       val ext = extensionFor(displayName, mime, "mp4")
       val fileName = "${UUID.randomUUID()}.$ext"
       val dest = File(outDir, fileName)
-      copyUriToFile(context, uri, dest)
-      if (dest.length() <= 0L) {
-        dest.delete()
-        return null
+      var attachment: PickedAttachment? = null
+      try {
+        copyUriToFile(context, uri, dest)
+        if (dest.length() <= 0L) return null
+        val (w, h, thumbRel) = extractVideoMetadata(dest, outDir)
+        attachment = PickedAttachment(
+          path = "$ATTACHMENTS_REL_DIR/$fileName",
+          name = displayName,
+          mimeType = mime,
+          sizeBytes = dest.length().toDouble(),
+          kind = "video",
+          width = w.toDouble(),
+          height = h.toDouble(),
+          thumbnailPath = thumbRel,
+        )
+        return attachment
+      } finally {
+        if (attachment == null) dest.delete()
       }
-      val (w, h, thumbRel) = extractVideoMetadata(dest, outDir)
-      return PickedAttachment(
-        path = "$ATTACHMENTS_REL_DIR/$fileName",
-        name = displayName,
-        mimeType = mime,
-        sizeBytes = dest.length().toDouble(),
-        kind = "video",
-        width = w.toDouble(),
-        height = h.toDouble(),
-        thumbnailPath = thumbRel,
-      )
     }
 
     val ext = extensionFor(displayName, mime, "bin")
@@ -316,8 +319,17 @@ internal object AttachmentImporter {
     }
     val thumbName = "thumb-${UUID.randomUUID()}.jpg"
     val dest = File(outDir, thumbName)
-    FileOutputStream(dest).use { out -> thumb.compress(Bitmap.CompressFormat.JPEG, 78, out) }
-    if (thumb !== bitmap) thumb.recycle()
+    val written = try {
+      FileOutputStream(dest).use { out -> thumb.compress(Bitmap.CompressFormat.JPEG, 78, out) }
+    } catch (_: Exception) {
+      false
+    } finally {
+      if (thumb !== bitmap) thumb.recycle()
+    }
+    if (!written) {
+      dest.delete()
+      return ""
+    }
     return "$ATTACHMENTS_REL_DIR/$thumbName"
   }
 
@@ -450,7 +462,8 @@ internal object CacheFilePreviewer {
     var currentIndex = startIndex.coerceIn(0, files.lastIndex)
     val initialFile = files[currentIndex]
     val initialExt = initialFile.extension.lowercase(Locale.ROOT)
-    val isMedia = initialExt in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "mp4", "mov", "webm", "mkv")
+    val playable = setOf("mp4", "mov", "webm", "mkv", "wav")
+    val isMedia = initialExt in playable || initialExt in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
 
     if (!isMedia) {
       openExternally(activity, initialFile)
@@ -518,13 +531,17 @@ internal object CacheFilePreviewer {
       shareBtn.setOnClickListener { shareExistingFile(activity, file) }
 
       val ext = file.extension.lowercase(Locale.ROOT)
-      if (ext in setOf("mp4", "mov", "webm", "mkv")) {
+      if (ext in playable) {
         val video = VideoView(activity).apply {
           setVideoURI(Uri.fromFile(file))
           val controller = MediaController(activity)
           controller.setAnchorView(this)
           setMediaController(controller)
-          setOnPreparedListener { it.isLooping = false; start() }
+          setOnPreparedListener {
+            it.isLooping = false
+            start()
+            if (ext == "wav") controller.show(0)
+          }
         }
         stage.addView(
           video,

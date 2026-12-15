@@ -2,6 +2,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import {
+  findStepFromShortcut,
   resolveChatShortcutCommand,
   resolveShortcutCommand,
   type ShortcutMatchContext,
@@ -37,10 +38,11 @@ const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "rightPanel.close",
   "rightPanel.toggleMaximized",
 ]);
-/** A side chat's own commands, run from anywhere in its pane: its find, copy, and queue. */
+/** A side chat's own commands, run from anywhere in its pane. */
 const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "chat.find",
   "thread.copyReference",
+  "thread.toggleRead",
   "thread.steerQueuedMessage",
   "thread.editQueuedMessage",
 ]);
@@ -150,6 +152,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   };
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (isElementOfAnyWindow(event.target) && event.target.closest("[data-keybinding-capture]")) {
+      return;
+    }
+    // The find input steps matches on Mod+(Shift+)G, which can collide with chat bindings.
+    if (
+      isElementOfAnyWindow(event.target) &&
+      event.target.matches("[data-thread-find-bar] input") &&
+      findStepFromShortcut(event) !== null
+    ) {
       return;
     }
     const doc = eventDocument(event);

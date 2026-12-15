@@ -1,4 +1,4 @@
-import type { PhrasingContent } from "mdast";
+import type { Nodes, PhrasingContent } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
@@ -26,7 +26,17 @@ function decodedHeading(node: PhrasingContent, source: string): string {
 }
 
 function* planHeadings(lines: readonly string[]) {
-  for (const node of planParser.parse(lines.join("\n")).children) {
+  const first = lines[0] ?? "";
+  // Only link references can need later definitions in an ATX title. The body
+  // handles ATX summaries itself, but an underlined Summary needs the parser.
+  const titleOnly =
+    headingText(first) &&
+    !first.includes("[") &&
+    lines
+      .find((line, index) => index > 0 && line.trim())
+      ?.trim()
+      .toLowerCase() !== "summary";
+  for (const node of planParser.parse(titleOnly ? first : lines.join("\n")).children) {
     if (node.type !== "heading" || !node.position) continue;
     const index = node.position.start.line - 1;
     const end = node.position.end.line - 1;
@@ -130,4 +140,30 @@ export function displayedPlanMarkdown(planMarkdown: string): {
 
 export function stripDisplayedPlanMarkdown(planMarkdown: string): string {
   return displayedPlanMarkdown(planMarkdown).markdown;
+}
+
+/**
+ * The fence that closes the code block still open after `line` (a zero-based index into
+ * `markdown`, which uses "\n" line endings), or null when a cut there is outside fenced code.
+ */
+export function planCodeFenceOpenAfterLine(markdown: string, line: number): string | null {
+  const lines = markdown.split("\n");
+  const find = (node: Nodes): string | null => {
+    const start = node.position?.start;
+    const end = node.position?.end;
+    if (!start || !end || start.line - 1 > line || end.line - 1 <= line) return null;
+    if (node.type === "code") {
+      // Container markers before the opener become the indent that keeps the closer inside them.
+      const opener = lines[start.line - 1] ?? "";
+      const marker = /^(?:`{3,}|~{3,})/.exec(opener.slice(start.column - 1))?.[0];
+      return marker ? opener.slice(0, start.column - 1).replace(/[^\s>]/g, " ") + marker : null;
+    }
+    if (!("children" in node)) return null;
+    for (const child of node.children) {
+      const fence = find(child);
+      if (fence !== null) return fence;
+    }
+    return null;
+  };
+  return find(planParser.parse(markdown));
 }

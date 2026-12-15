@@ -30,6 +30,8 @@ import {
   ASSET_URL_MAX_IN_FLIGHT,
   createAssetEnvironmentAtoms,
   makeRevisionedAssetUrlFamily,
+  isAssetUrlRefused,
+  retainShownAssetUrl,
 } from "./assets.ts";
 
 /**
@@ -402,5 +404,45 @@ describe("makeRevisionedAssetUrlFamily", () => {
 
     expect(requested).toEqual([resource]);
     expect(result._tag).toBe("Failure");
+  });
+});
+
+describe("retainShownAssetUrl", () => {
+  const state = { _tag: "Success", url: "https://host.example/image.png", expiresAt: 1 } as const;
+  const shown = { key: "image", state };
+
+  // regression: #54948 a dropped connection clears the route and fails the query
+  it("keeps the shown URL while the connection is down or the URL is minted again", () => {
+    expect(retainShownAssetUrl(null, "image", state, false)).toEqual(shown);
+    expect(retainShownAssetUrl(shown, "image", { ...state }, false)).toBe(shown);
+    for (const phase of ["offline", "reconnecting", "connecting", "available", "error"] as const) {
+      // The route is cleared before the query settles, then the query fails.
+      for (const lost of [{ _tag: "Loading" }, { _tag: "Failure" }] as const) {
+        expect(
+          retainShownAssetUrl(shown, "image", lost, isAssetUrlRefused(lost, phase, false)),
+        ).toBe(shown);
+      }
+    }
+    // Connected again, with the failed query running once more.
+    expect(
+      retainShownAssetUrl(
+        shown,
+        "image",
+        { _tag: "Failure" },
+        isAssetUrlRefused({ _tag: "Failure" }, "connected", true),
+      ),
+    ).toBe(shown);
+  });
+
+  it("drops the shown URL when the host refuses it or the image changes", () => {
+    const failure = { _tag: "Failure" } as const;
+    expect(
+      retainShownAssetUrl(shown, "image", failure, isAssetUrlRefused(failure, "connected", false)),
+    ).toBeNull();
+    const denied = { _tag: "Failure", reason: "missing-file-access" } as const;
+    expect(
+      retainShownAssetUrl(shown, "image", denied, isAssetUrlRefused(denied, "offline", false)),
+    ).toBeNull();
+    expect(retainShownAssetUrl(shown, "other", { _tag: "Loading" }, false)).toBeNull();
   });
 });

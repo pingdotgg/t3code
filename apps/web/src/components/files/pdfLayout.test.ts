@@ -57,4 +57,23 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes("ΟΣ", "οσ")).toBe(true);
     expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
   });
+
+  it("finds a Turkish dotted capital I typed as a plain i", () => {
+    expect(pdfFindIncludes("İSTANBUL Şubesi", "istanbul")).toBe(true);
+    expect(pdfFindMatchRuns(["Merkez: ", "İzmir"], "izmir")).toEqual([false, true]);
+    expect(pdfFindIncludes("İzmir", "İZMİR")).toBe(true);
+    expect(pdfFindMatchRuns(["I", "\u0307STANBUL"], "İSTANBUL")).toEqual([true, true]);
+  });
+
+  it("joins Chinese and Japanese words wrapped across lines without a space", () => {
+    expect(pdfFindIncludes("季度\n报告", "季度报告")).toBe(true);
+    expect(pdfFindIncludes("四半期\nレポート", "四半期レポート")).toBe(true);
+    expect(pdfFindIncludes("季度 报告", "季度报告")).toBe(false);
+    expect(pdfFindMatchRuns(["前文", "季度", "\n", "报告"], "季度报告")).toEqual([
+      false,
+      true,
+      false,
+      true,
+    ]);
+  });
 });
