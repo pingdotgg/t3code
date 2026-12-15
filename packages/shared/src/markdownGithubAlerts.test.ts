@@ -49,4 +49,12 @@ describe("remarkGithubAlerts", () => {
     expect(html).not.toContain("data-alert");
     expect(html).toContain("[!NOTE] an ordinary quote");
   });
+
+  it("tags an alert whose marker line ends with a hard break", () => {
+    const html = renderMarkdown("> [!NOTE]  \n> Trailing spaces.");
+
+    expect(html).toContain('data-alert="note"');
+    expect(html).not.toContain("[!NOTE]");
+    expect(html).not.toContain("<br>");
+  });
 });
