@@ -23,6 +23,7 @@ import {
 } from "../observability/Metrics.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
+import type { LaunchSlot } from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -85,7 +86,7 @@ const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
 export interface OrchestrationEffectExecutorV2Shape {
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
-    options?: { readonly willRetry: boolean },
+    options?: { readonly willRetry: boolean; readonly launchSlot?: LaunchSlot },
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
 }
 
@@ -128,8 +129,9 @@ export const layerExecutor: Layer.Layer<
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
       willRetry: boolean,
+      launchSlot?: LaunchSlot,
     ) =>
-      providerTurnStart.start({ threadId: effect.threadId, runId, willRetry }).pipe(
+      providerTurnStart.start({ threadId: effect.threadId, runId, willRetry, launchSlot }).pipe(
         Effect.catchCauseIf(
           (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
           (cause) =>
@@ -276,7 +278,7 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           case "provider-turn.start":
-            return startRun(effect, effect.request.runId, willRetry).pipe(
+            return startRun(effect, effect.request.runId, willRetry, options?.launchSlot).pipe(
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({
@@ -809,7 +811,9 @@ const retryWhileLocked = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOut
     Effect.retry(settlement, { schedule: lockRetrySchedule, while: isLockTimeout }),
   );
 
-type ClaimFilter = Omit<Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0], "workerId">;
+type ClaimFilter = Omit<Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0], "workerId"> & {
+  readonly launchSlot?: LaunchSlot;
+};
 
 export interface OrchestrationEffectWorkerV2Shape {
   readonly awaitWork: (lane: EffectOutbox.EffectLane) => Effect.Effect<void>;
@@ -941,7 +945,7 @@ export const layerWithOptions = (
 
       // The worker probes for work repeatedly, including when the outbox is empty.
       const runOnce = Effect.fnUntraced(
-        function* (filter: ClaimFilter = {}) {
+        function* ({ launchSlot, ...filter }: ClaimFilter = {}) {
           const claimExit = yield* Effect.exit(outbox.claimNext({ workerId, ...filter }));
           yield* increment(orchestrationEffectClaimsTotal, {
             result: Exit.isFailure(claimExit)
@@ -983,7 +987,10 @@ export const layerWithOptions = (
           if (cancelledBeforeExecution) return true;
 
           const execution = executor
-            .execute(effect, { willRetry: effect.attemptCount < maxAttempts })
+            .execute(effect, {
+              willRetry: effect.attemptCount < maxAttempts,
+              ...(launchSlot && { launchSlot }),
+            })
             .pipe(boundExecution(effect), Effect.as("executed" as const));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
             Effect.ensuring(outbox.clearCancellation(effect.id)),
@@ -1148,7 +1155,13 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                 yield* restore(hardSemaphore.take(1));
                 const slot = yield* Deferred.make<"worked" | "idle" | "failed">();
                 yield* restore(
-                  worker.runOnce(claimFilter).pipe(
+                  worker.runOnce({
+                    lane,
+                    launchSlot: lane === "turns" ? {
+                      capacity: Math.max(1, Math.min(config.concurrency, config.hardCap) - 1),
+                      release: Deferred.succeed(slot, "worked"),
+                    } : undefined,
+                  }).pipe(
                     Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
                     Effect.catchCause((cause) =>
                       Effect.logWarning("Orchestration effect worker failed", cause).pipe(

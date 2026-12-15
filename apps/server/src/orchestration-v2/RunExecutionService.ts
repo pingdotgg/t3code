@@ -49,6 +49,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import { ThreadViewers } from "./ThreadViewers.ts";
 import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -779,6 +780,7 @@ export class RunExecutionServiceV2 extends Context.Service<
 export const layer: Layer.Layer<
   RunExecutionServiceV2,
   never,
+  | DelegateLaunches.DelegateLaunches
   | CheckpointService.CheckpointServiceV2
   | ThreadViewers
   | EventSink.EventSinkV2
@@ -796,6 +798,7 @@ export const layer: Layer.Layer<
   RunExecutionServiceV2,
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
+    const launches = yield* DelegateLaunches.DelegateLaunches;
     const checkpointService = yield* CheckpointService.CheckpointServiceV2;
     const viewers = yield* ThreadViewers;
     const eventSink = yield* EventSink.EventSinkV2;
@@ -2022,6 +2025,16 @@ export const layer: Layer.Layer<
                   }
               : {}),
           });
+          if (
+            event.type === "turn.terminal" ||
+            (event.type === "turn_item.updated" && event.turnItem.type === "error")
+          ) {
+            for (const { event: stored } of storedEvents) {
+              if (stored.type === "turn-item.updated" && stored.payload.type === "error") {
+                yield* launches.observe(input.run.providerInstanceId, stored.payload);
+              }
+            }
+          }
           if (isRootProviderThreadUpdate && rootTerminalAlreadySeen && storedEvents.length === 0) {
             yield* Ref.set(providerThreadOwnerLost, true);
           }
@@ -2241,6 +2254,7 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
+            yield* launches.finish(input.attempt.id, event.status === "completed");
             yield* finalizeRootRun(event);
           }
           if (event.type === "background_work.updated") {

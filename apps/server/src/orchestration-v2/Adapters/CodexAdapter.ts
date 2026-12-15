@@ -126,6 +126,7 @@ import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -8493,7 +8494,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if ((yield* Ref.get(activeTurns)).get(terminal.nativeTurnId) !== context) return true;
               if (context.turnRetryPending !== undefined) return true;
               const attempt = (context.turnRetryAttempts?.[reason] ?? 0) + 1;
-              const retryDelayMs = Math.min(2_000 * 2 ** (attempt - 1), 30_000);
+              const backoff = Math.min(2_000 * 2 ** (attempt - 1), 30_000);
+              const retryDelayMs =
+                reason === "capacity" && isDelegatedAppThread(context.input.appThread)
+                  ? Math.min(30_000, backoff + (yield* Random.nextIntBetween(0, 1_000)))
+                  : backoff;
               const now = yield* DateTime.now;
               const previous = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
               if (
