@@ -320,7 +320,7 @@ function pendingMessageEntry(pending: PendingThreadMessage): TimelineRow["entry"
     id: pending.messageId,
     createdAt: pending.createdAt,
     pendingRecordings: recordings.filter((file) => "path" in file),
-    pendingMediaLabel: pending.text.trim() ? "" : media.join(", "),
+    pendingMediaLabel: media.join(", "),
     pendingFileLabel: recordings.length > 0 ? files.join(", ") : "",
     message: {
       id: pending.messageId,
