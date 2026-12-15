@@ -29,6 +29,14 @@ model.
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
   proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
   and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
+- **Mobile direct DPoP upgrade headers.** The iOS and Android apps send a saved direct DPoP
+  credential and a proof for the upgrade in the `/ws` headers, and skip both the descriptor read
+  and the ticket. Only a fresh credential qualifies, over `https:`/`wss:` or loopback, with the
+  socket on the HTTP address's own origin; a renewal, a route check, or a preflight still reads
+  the descriptor first. The socket's first `ServerConfig` must name the expected environment and
+  protocol before anything uses the connection over HTTP or applies its rows. A refused upgrade
+  retries once with a descriptor read and a ticket, since a proxy can strip headers. T3 Connect
+  tokens and every other credential or client keep their own flow.
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only

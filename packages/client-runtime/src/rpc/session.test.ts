@@ -1,6 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ORCHESTRATION_PROTOCOL_VERSION,
   ProviderDriverKind,
   ProviderInstanceId,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
@@ -26,6 +27,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
+import { toServerClock } from "../clock.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -2212,5 +2214,50 @@ describe("RpcSessionFactory", () => {
         ]);
         expect(received.map((event) => event.type)).toEqual(["snapshot", "snapshot"]);
       }),
+  );
+  // A header socket that skipped the descriptor read has only its first config to vouch for
+  // the host, so another protocol or environment fails it.
+  it.effect.each([
+    { label: "accepts", version: ORCHESTRATION_PROTOCOL_VERSION, otherHost: false },
+    { label: "fails on", version: ORCHESTRATION_PROTOCOL_VERSION + 1, otherHost: false },
+    { label: "fails on", version: ORCHESTRATION_PROTOCOL_VERSION, otherHost: true },
+  ])(
+    "$label a skipped-descriptor socket's first config (protocol $version, other host $otherHost)",
+    ({ version, otherHost }) =>
+      Effect.gen(function* () {
+        // The clock store is global, so each case expects its own environment.
+        const expected = EnvironmentId.make(`skipped-descriptor-${version}-${otherHost}`);
+        const { factory, sockets } = yield* makeFactory();
+        const session = yield* factory.connect({
+          ...PREPARED,
+          environmentId: expected,
+          socketUrl: "wss://environment.example.test/ws",
+          socketHeaders: { authorization: "DPoP tok", dpop: "proof" },
+          httpAuthorization: {
+            _tag: "Dpop" as const,
+            accessToken: "tok",
+            expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+          },
+        });
+        const initialConfig = yield* Effect.forkChild(Effect.result(session.initialConfig));
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* completeInitialConfig(socket, {
+          ...ENCODED_SERVER_CONFIG,
+          serverTime: "2000-01-01T00:00:00.000Z",
+          environment: {
+            ...ENCODED_SERVER_CONFIG.environment,
+            orchestrationProtocolVersion: version,
+            environmentId: otherHost ? "environment-2" : expected,
+          },
+        });
+
+        const result = yield* Fiber.join(initialConfig);
+        const accepted = version === ORCHESTRATION_PROTOCOL_VERSION && !otherHost;
+        expect(result._tag).toBe(accepted ? "Success" : "Failure");
+        // The other host's clock lands under no id; this host's is recorded even when its
+        // protocol is refused, as on any socket.
+        expect(toServerClock(expected, 0) !== 0).toBe(!otherHost);
+      }).pipe(Effect.scoped),
   );
 });

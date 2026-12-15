@@ -8,12 +8,14 @@ import {
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
 import { RelayEnvironmentConnectScope } from "@t3tools/contracts/relay";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
   exchangeRemoteDpopAccessToken,
   type RemoteEnvironmentAuthError,
   resolveDirectBearerWebSocketConnection,
+  resolveDirectDpopWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
@@ -32,8 +34,10 @@ import {
   type ConnectionAttemptError,
   type DirectDpopConnection,
 } from "../connection/model.ts";
-import { isNearbyAddress } from "../connection/routes.ts";
-import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import {
+  directDescriptorTimeoutMs,
+  fetchRemoteEnvironmentDescriptor,
+} from "../environment/descriptor.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
@@ -70,6 +74,12 @@ export interface RemoteEnvironmentAuthorizationOptions {
    * Only enable when the runtime `Socket.WebSocketConstructor` accepts a `{ headers }` options object.
    */
   readonly directWebSocketHeaders?: boolean;
+  /**
+   * Lets a saved direct DPoP credential ride in the upgrade headers of a socket that opens right
+   * away, with no descriptor or ticket request first. Only enable when the runtime socket sends
+   * `{ headers }` and reports a refused upgrade's status (`WebSocketWithUpgradeStatus`).
+   */
+  readonly directDpopWebSocketHeaders?: boolean;
 }
 
 export interface AuthorizedRemoteHttpEnvironment {
@@ -104,6 +114,12 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly connectionId: string;
       readonly httpBaseUrl: string;
       readonly wsBaseUrl: string;
+      /**
+       * Set when the caller opens the socket right away and checks its first `ServerConfig`.
+       * A fresh credential may then skip the descriptor and ticket requests, and the result has
+       * no `descriptor`. `label` names the host until that config does.
+       */
+      readonly connecting?: { readonly label: string };
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     readonly authorizeDirectDpopHttp: (
       connection: DirectDpopConnection,
@@ -140,8 +156,6 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
 const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
-// A loopback or LAN host answers well inside this, so a dead one frees its attempt sooner.
-const NEARBY_DESCRIPTOR_TIMEOUT_MS = 3_000;
 
 /** A token with the descriptor its mint read. A cached token has none. */
 interface IssuedDpopToken {
@@ -171,6 +185,28 @@ function approvalPendingError(hostLabel: string, thumbprint: string, traceId: st
     via: "relay",
     failureCause: "approval_pending",
   });
+}
+
+/**
+ * A key-bound token may reach a host before its descriptor names it only over TLS or loopback,
+ * and only on the HTTP address's own origin: saved profiles store the two addresses separately.
+ */
+function socketKeepsHttpHost(httpBaseUrl: string, wsBaseUrl: string): boolean {
+  try {
+    const http = new URL(httpBaseUrl);
+    const ws = new URL(wsBaseUrl);
+    const secure = http.protocol === "https:" && ws.protocol === "wss:";
+    const loopback =
+      http.protocol === "http:" && ws.protocol === "ws:" && isLocalLoopbackHost(http.hostname);
+    // URL drops default ports, so `host` compares the effective port too.
+    return (
+      (secure || loopback) &&
+      ws.host === http.host &&
+      `${http.username}${http.password}${ws.username}${ws.password}` === ""
+    );
+  } catch {
+    return false;
+  }
 }
 
 const fetchDescriptor = Effect.fn("clientRuntime.connection.remote.fetchDescriptor")(function* (
@@ -242,8 +278,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
               input.httpBaseUrl,
               input.connectionMethod,
               // An SSH forward listens on loopback but reaches a remote host.
-              input.connectionMethod === "direct" && isNearbyAddress(input.httpBaseUrl)
-                ? NEARBY_DESCRIPTOR_TIMEOUT_MS
+              input.connectionMethod === "direct"
+                ? directDescriptorTimeoutMs(input.httpBaseUrl)
                 : undefined,
             ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
@@ -577,6 +613,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   const proofError = (detail: string) => () =>
     new ConnectionBlockedError({ reason: "configuration", ...translatableDetail(detail) });
+  const createSocketProof = (proof: Parameters<typeof signer.createProof>[0]) =>
+    signer
+      .createProof(proof)
+      .pipe(
+        Effect.mapError(proofError(msg("Could not create the websocket authorization proof."))),
+      );
 
   // Requests for the same credential share a renewal without waiting on other hosts.
   const directDpopToken = Effect.fn("clientRuntime.connection.remote.directDpopToken")(function* (
@@ -643,25 +685,47 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     function* (
       input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDirectDpop"]>[0],
     ) {
+      const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
+      // A renewal or a ticket would need the host checked first, so only a fresh credential
+      // skips the descriptor read. The caller checks the socket's first config instead.
+      if (
+        input.connecting !== undefined &&
+        options.directDpopWebSocketHeaders === true &&
+        socketKeepsHttpHost(input.httpBaseUrl, input.wsBaseUrl)
+      ) {
+        const stored = yield* credentials.get(input.connectionId);
+        const now = yield* Clock.currentTimeMillis;
+        if (
+          Option.isSome(stored) &&
+          stored.value._tag === "DpopConnectionCredential" &&
+          stored.value.expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS > now
+        ) {
+          const socket = yield* resolveDirectDpopWebSocketConnection({
+            wsBaseUrl: input.wsBaseUrl,
+            accessToken: stored.value.accessToken,
+            createProof: createSocketProof,
+            clientMetadata: presentation.metadata,
+          });
+          return {
+            environmentId: input.expectedEnvironmentId,
+            label: input.connecting.label,
+            httpBaseUrl: input.httpBaseUrl,
+            ...socket,
+            httpAuthorization: directHttpAuthorization(connection, stored.value),
+          };
+        }
+      }
       const descriptor = yield* verifyDirectEndpoint({
         expectedEnvironmentId: input.expectedEnvironmentId,
         httpBaseUrl: input.httpBaseUrl,
         connectionMethod: "direct",
       });
-      const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
       const openSocket = (credential: DpopConnectionCredential) =>
         resolveRemoteDpopWebSocketConnectionUrl({
           wsBaseUrl: input.wsBaseUrl,
           httpBaseUrl: input.httpBaseUrl,
           accessToken: credential.accessToken,
-          createProof: (proof) =>
-            signer
-              .createProof(proof)
-              .pipe(
-                Effect.mapError(
-                  proofError(msg("Could not create the websocket authorization proof.")),
-                ),
-              ),
+          createProof: createSocketProof,
           clientMetadata: presentation.metadata,
           connectionMethod: "direct",
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
@@ -867,5 +931,3 @@ export const make = makeWithOptions();
 
 export const layerWithOptions = (options: RemoteEnvironmentAuthorizationOptions = {}) =>
   Layer.effect(RemoteEnvironmentAuthorization, makeWithOptions(options));
-
-export const layer = layerWithOptions();

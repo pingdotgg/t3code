@@ -54,6 +54,7 @@ import type {
 import {
   ConnectionBlockedError,
   ConnectionTransientError as ConnectionTransientErrorClass,
+  skippedDescriptorRead,
 } from "../connection/model.ts";
 import {
   applyServerConfigProjection,
@@ -61,8 +62,10 @@ import {
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
+import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import { environmentMismatchError } from "../connection/errors.ts";
 import { recordServerClock } from "../clock.ts";
+import { directDescriptorTimeoutMs } from "../environment/descriptor.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 const DEFAULT_PING_INTERVAL = Duration.seconds(5);
@@ -165,6 +168,11 @@ function withIdleOnlyClientPings(
     }),
     writer: socket.writer,
   });
+}
+
+/** A platform socket that keeps the HTTP status of a refused upgrade, which a browser's hides. */
+export interface WebSocketWithUpgradeStatus extends Socket.WebSocketLike {
+  readonly upgradeStatus?: number | undefined;
 }
 
 export interface RpcSession {
@@ -381,6 +389,15 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const connected = yield* Deferred.make<void>();
     const disconnected = yield* Deferred.make<never, ConnectionTransientError>();
     let pingTimedOut = false;
+    let socket: WebSocketWithUpgradeStatus | undefined;
+    // Only a header upgrade reports its status: the driver retries a refused one with a ticket.
+    const refusedUpgrade = () => {
+      const httpStatus =
+        connection.socketHeaders === undefined || Deferred.isDoneUnsafe(connected)
+          ? undefined
+          : socket?.upgradeStatus;
+      return httpStatus === undefined ? {} : { httpStatus };
+    };
     const socketFailure = () =>
       new ConnectionTransientErrorClass({
         reason: "transport",
@@ -399,6 +416,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               )
             : translatableDetail(msg`${{ host: connection.label }} disconnected.`)),
         ...socketFailureLocation(via),
+        ...refusedUpgrade(),
       });
     const mapRpcError = (error: Parameters<typeof mapSessionRpcError>[0]) =>
       mapSessionRpcError(error, via, socketFailure);
@@ -418,12 +436,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     let inboundFrames = 0;
     const awaitingReply = yield* Latch.make();
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
-      const socket = webSocketConstructor(url, options);
-      socket.addEventListener("message", () => {
+      const opened = webSocketConstructor(url, options);
+      socket = opened;
+      opened.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply.closeUnsafe();
       });
-      return socket;
+      return opened;
     };
     const socketUrl = new URL(connection.socketUrl);
     socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
@@ -444,7 +463,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     ).pipe(
       Layer.provide(
         Socket.layerWebSocket(socketUrl.toString(), {
-          openTimeout: SOCKET_OPEN_TIMEOUT,
+          // This open is the host's first answer, so it keeps the descriptor read's deadline.
+          openTimeout: skippedDescriptorRead(connection)
+            ? Duration.millis(directDescriptorTimeoutMs(connection.httpBaseUrl))
+            : SOCKET_OPEN_TIMEOUT,
           ...(connection.socketHeaders ? { headers: connection.socketHeaders } : {}),
         }),
       ),
@@ -740,7 +762,11 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           if (event.type === "snapshot") {
             // Later snapshots may repeat the first one's serverTime. Record
             // before readiness so the first timers already use its clock.
-            if (isInitialConfig) {
+            // Another environment's clock must not be recorded under this one's id.
+            if (
+              isInitialConfig &&
+              event.config.environment.environmentId === connection.environmentId
+            ) {
               const { serverTime } = event.config;
               recordServerClock(connection.environmentId, {
                 serverTimeMs: serverTime === undefined ? undefined : Date.parse(serverTime),
@@ -823,6 +849,14 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             actual: config.environment.environmentId,
           }),
       ),
+      // A socket that skipped the descriptor read has only this config to say the host speaks
+      // this client's protocol, so it is checked before any subscriber sees it.
+      Effect.tap((config) => {
+        const incompatible = skippedDescriptorRead(connection)
+          ? orchestrationProtocolCompatibilityError(config.environment)
+          : null;
+        return incompatible === null ? Effect.void : Effect.fail(incompatible);
+      }),
       Effect.withSpan("environment.initialSync"),
     );
     const serverConfigEvents = Stream.unwrap(

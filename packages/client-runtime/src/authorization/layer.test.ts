@@ -129,6 +129,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
   readonly clerkToken?: ClientCapabilities.CloudSession["Service"]["clerkToken"];
   readonly credentials?: ReadonlyArray<readonly [string, ConnectionCredential]>;
   readonly directWebSocketHeaders?: boolean;
+  readonly directDpopWebSocketHeaders?: boolean;
 }) {
   const tokens = yield* Ref.make(
     new Map(
@@ -213,10 +214,10 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
     getAgentActivitySnapshot: unexpected,
     resetTokenCache: Effect.void,
   });
-  const authLayer =
-    input.directWebSocketHeaders === true
-      ? RemoteEnvironmentAuthorization.layerWithOptions({ directWebSocketHeaders: true })
-      : RemoteEnvironmentAuthorization.layer;
+  const authLayer = RemoteEnvironmentAuthorization.layerWithOptions({
+    ...(input.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {}),
+    ...(input.directDpopWebSocketHeaders === true ? { directDpopWebSocketHeaders: true } : {}),
+  });
   const layer = authLayer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -1337,6 +1338,79 @@ describe("RemoteEnvironmentAuthorization", () => {
         expect(cached).toEqual(authorized);
       }).pipe(Effect.provide(harness.layer));
       expect(yield* Ref.get(harness.bootstrapCalls)).toBe(1);
+    }),
+  );
+  // A key-bound credential goes to an unchecked host only over TLS or loopback on the HTTP
+  // address's own origin, and only when it needs no renewal first.
+  it.effect.each([
+    { label: "an HTTPS address", endpoint: ENDPOINT, fresh: true, skips: true },
+    {
+      label: "a loopback address",
+      endpoint: { httpBaseUrl: "http://127.0.0.1:3773", wsBaseUrl: "ws://127.0.0.1:3773" },
+      fresh: true,
+      skips: true,
+    },
+    {
+      label: "a plain LAN address",
+      endpoint: { httpBaseUrl: "http://192.168.1.2:3773", wsBaseUrl: "ws://192.168.1.2:3773" },
+      fresh: true,
+      skips: false,
+    },
+    {
+      label: "a socket on another host",
+      endpoint: { httpBaseUrl: ENDPOINT.httpBaseUrl, wsBaseUrl: "wss://elsewhere.example.test" },
+      fresh: true,
+      skips: false,
+    },
+    { label: "a credential due for renewal", endpoint: ENDPOINT, fresh: false, skips: false },
+  ])("a connecting direct DPoP socket on $label skips the descriptor: $skips", (testCase) =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        directDpopWebSocketHeaders: true,
+        credentials: [
+          [
+            "direct",
+            new DpopConnectionCredential({
+              accessToken: "direct-token",
+              expiresAtEpochMs: testCase.fresh ? Number.MAX_SAFE_INTEGER : 0,
+            }),
+          ],
+        ],
+        responses: [
+          Response.json(DESCRIPTOR),
+          ...(testCase.fresh ? [] : [accessToken("renewed-token")]),
+          websocketTicket("ticket"),
+        ],
+      });
+
+      const authorized = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.pipe(
+        Effect.flatMap((remote) =>
+          remote.authorizeDirectDpop({
+            expectedEnvironmentId: ENVIRONMENT_ID,
+            connectionId: "direct",
+            httpBaseUrl: testCase.endpoint.httpBaseUrl,
+            wsBaseUrl: testCase.endpoint.wsBaseUrl,
+            connecting: { label: "Saved label" },
+          }),
+        ),
+        Effect.provide(harness.layer),
+      );
+
+      const paths = harness.fetch.calls.map(([url]) => new URL(String(url)).pathname);
+      if (testCase.skips) {
+        expect(paths).toEqual([]);
+        expect(authorized.descriptor).toBeUndefined();
+        const socketUrl = new URL(authorized.socketUrl);
+        expect(authorized.socketHeaders).toEqual({
+          authorization: "DPoP direct-token",
+          dpop: `proof:${socketUrl.protocol === "wss:" ? "https:" : "http:"}//${socketUrl.host}/ws`,
+        });
+      } else {
+        expect(paths[0]).toBe("/.well-known/t3/environment");
+        expect(paths.at(-1)).toMatch(/^\/api\/auth\/websocket-ticket/);
+        expect(authorized.descriptor).toMatchObject({ environmentId: ENVIRONMENT_ID });
+        expect(authorized.socketHeaders).toBeUndefined();
+      }
     }),
   );
 });
