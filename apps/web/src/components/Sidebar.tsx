@@ -1010,6 +1010,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
   const [searchHighlightKey, setSearchHighlightKey] = useState<string | null>(null);
+  const [isKeyboardSearchHighlight, setIsKeyboardSearchHighlight] = useState(false);
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
@@ -1385,6 +1386,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
   const moveSearchHighlight = (step: 1 | -1) => {
     const count = threadSearchResults.length;
+    setIsKeyboardSearchHighlight(true);
     setActiveSearchResultIndex((activeSearchResultIndex + step + count) % count);
   };
 
@@ -1476,6 +1478,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const clearThreadSearch = () => {
     setThreadSearchQuery("");
+    setIsKeyboardSearchHighlight(false);
     setSearchHighlightKey(null);
   };
   const selectThreadSearchResult = (thread: EnvironmentThreadShell) => {
@@ -3106,6 +3109,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchQuery={threadSearchQuery}
               onSearchQueryChange={(value) => {
                 setThreadSearchQuery(value);
+                setIsKeyboardSearchHighlight(false);
                 setSearchHighlightKey(null);
               }}
               onSearchKeyDown={handleThreadSearchKeyDown}
@@ -3160,6 +3164,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           EMPTY_PROVIDER_ENTRIES
                         }
                         isHighlighted={activeSearchResultIndex === index}
+                        isKeyboardHighlighted={
+                          activeSearchResultIndex === index && isKeyboardSearchHighlight
+                        }
                         isRouteActive={routeRowThreadKey === threadKey}
                         resultId={threadSearchResultId(index)}
                         searchMatch={
@@ -3172,7 +3179,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         }
                         searchQuery={threadSearchQuery}
                         searchMatchQuery={threadSearch.query}
-                        onHighlight={() => setActiveSearchResultIndex(index)}
+                        onHighlight={() => {
+                          if (activeSearchResultIndex === index) return;
+                          setIsKeyboardSearchHighlight(false);
+                          setActiveSearchResultIndex(index);
+                        }}
                         onSelect={() => selectThreadSearchResult(thread)}
                         onContextMenu={handleSearchResultContextMenu}
                         onFileDropThreads={handleThreadFileDrop}
