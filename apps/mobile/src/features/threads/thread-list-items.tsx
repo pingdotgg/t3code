@@ -3014,6 +3014,12 @@ export function ThreadRowLines(props: {
   const titleLine =
     VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
   const titleLineIndex = VISIBLE_ROW_LINES.indexOf(titleLine);
+  // Same height reserves a wrapping title's second line, as the web sidebar does.
+  const titleLineHeight =
+    layout.keepLines.length > 0 &&
+    layout[titleLine].some((token) => token.id === "title" && token.form === "wrap")
+      ? metrics.titleLineHeight * 2
+      : metrics.titleLineHeight;
   const nodes = new Map<SidebarRowToken, ReactNode>();
   const itemNode = (token: SidebarRowToken) => {
     if (nodes.has(token)) return nodes.get(token);
@@ -3102,7 +3108,7 @@ export function ThreadRowLines(props: {
               )}
               style={{
                 // A kept line holds its height even when it has nothing to show.
-                minHeight: isTitleLine ? metrics.titleLineHeight : metrics.metadataLineHeight,
+                minHeight: isTitleLine ? titleLineHeight : metrics.metadataLineHeight,
                 paddingLeft: lineIndex > titleLineIndex ? titleTextInset : 0,
               }}
             >
