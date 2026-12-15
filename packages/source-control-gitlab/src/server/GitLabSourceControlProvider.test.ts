@@ -323,3 +323,27 @@ it.effect(
       assert.isNull(yield* provider.publishHost!({ cwd }));
     }),
 );
+
+it.effect.each([
+  ["https://gitlab.example.test\n", "gitlab.example.test"],
+  ["https://gitlab.example.test/\r\n", "gitlab.example.test"],
+  ["HTTPS://GitLab.Example.test:8443", "gitlab.example.test:8443"],
+  ["http://gitlab.example.test\n", null],
+  ["https://gitlab.example.test/gitlab\n", null],
+] as const)(
+  "shows the configured host %j for a checkout without remotes",
+  ([configured, expected]) =>
+    Effect.gen(function* () {
+      const layer = TestSourceControlHost.layer({
+        process: {
+          run: ({ command }) => Effect.succeed(processOutput(command === "git" ? "" : configured)),
+        },
+      });
+      const provider = yield* GitLabSourceControlProvider.make.pipe(
+        Effect.provide(
+          GitLabCli.layer.pipe(Layer.provideMerge(layer), Layer.provide(NodeServices.layer)),
+        ),
+      );
+      assert.strictEqual(yield* provider.publishHost!({ cwd: "/repo" }), expected);
+    }),
+);

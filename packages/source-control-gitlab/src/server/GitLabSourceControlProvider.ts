@@ -228,7 +228,9 @@ export const make = Effect.gen(function* () {
         return hosts.has(host) ? host : null;
       }
       const config = yield* gitlab.execute({ cwd, args: ["config", "get", "host"] });
-      const host = config.stdout.trim() || "gitlab.com";
+      // glab prints the host as set, often as an https URL, and keys its logins lowercase.
+      const configured = config.stdout.trim().toLowerCase() || "gitlab.com";
+      const host = configured.replace(/^https:\/\/([^/]*)\/?$/u, "$1");
       return HOST_LINE_PATTERN.test(host) ? host : null;
     },
     Effect.orElseSucceed(() => null),
