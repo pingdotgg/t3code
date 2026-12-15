@@ -14,6 +14,7 @@ import { FilesystemBrowseError, SourceControlProviderKind } from "@t3tools/contr
 import {
   cloneUrlProtocol,
   cloneUrlRepositoryPath,
+  isGitRemoteHelperUrl,
   isScpLikeCloneUrl,
   withoutScpQuery,
 } from "@t3tools/shared/cloneUrl";
@@ -290,10 +291,11 @@ export function projectSubdirectory(repositoryRoot: string | undefined, workspac
 
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {
   const trimmed = (repositoryOrRemoteUrl ?? "").trim();
-  // Local paths keep both delimiters. SSH remotes keep a literal # in the repository path.
-  const isLocalPath =
-    !trimmed.includes("://") && (isHostPath(trimmed) || isExplicitRelativePath(trimmed));
-  const withoutQuery = isLocalPath
+  // Local paths and opaque Git helper addresses keep both delimiters. SSH remotes keep a literal # in the repository path.
+  const keepDelimiters =
+    !trimmed.includes("://") &&
+    (isHostPath(trimmed) || isExplicitRelativePath(trimmed) || isGitRemoteHelperUrl(trimmed));
+  const withoutQuery = keepDelimiters
     ? trimmed
     : isScpLikeCloneUrl(trimmed)
       ? withoutScpQuery(trimmed)

@@ -47,13 +47,15 @@ describe("withoutRemoteUrlCredentials", () => {
 });
 
 describe("cloneUrlForProtocol", () => {
-  it("does not offer SSH or HTTPS for a Git remote helper address", () => {
-    const remote = "demo::team/repo.git";
-    expect(isScpLikeCloneUrl(remote)).toBe(false);
-    expect(cloneUrlProtocol(remote)).toBeNull();
-    expect(cloneUrlForProtocol(remote, "https")).toBeNull();
-    expect(cloneUrlForProtocol(remote, "ssh")).toBeNull();
-  });
+  it.each(["demo::team/repo.git", "1x::team/repo.git"])(
+    "does not offer SSH or HTTPS for %s",
+    (remote) => {
+      expect(isScpLikeCloneUrl(remote)).toBe(false);
+      expect(cloneUrlProtocol(remote)).toBeNull();
+      expect(cloneUrlForProtocol(remote, "https")).toBeNull();
+      expect(cloneUrlForProtocol(remote, "ssh")).toBeNull();
+    },
+  );
 
   it.each(["git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo"])(
     "uses Azure's HTTPS host and repository path for %s",
