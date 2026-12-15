@@ -85,9 +85,14 @@ describe("liveThoughtLine", () => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
 
-  it.each(["`", "~"])("scans an unfinished run of %j once", (char) => {
-    // Without a bound on the fence marker this backtracks quadratically and times out.
-    expect(liveThoughtLine(`**First**\n${char.repeat(200_000)}`)).toBe("First");
+  it.each([
+    ["backticks", "`"],
+    ["tildes", "~"],
+    ["fences split by bare carriage returns", "```\r"],
+    ["headings split by bare carriage returns", "**a**\r"],
+  ])("scans an unfinished last line of %s once", (_name, unit) => {
+    // A scan that retries inside the line is quadratic here and times out.
+    expect(liveThoughtLine(`**First**\n${unit.repeat(200_000)}`)).toBe("First");
   });
 
   it("keeps a later heading whole when its link destination is very long", () => {

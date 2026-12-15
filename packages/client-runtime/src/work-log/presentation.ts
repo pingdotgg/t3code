@@ -1077,7 +1077,7 @@ const THOUGHT_HEADING = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/;
 // A fence or `**Heading**` line. The last line may still be streaming, so it must have ended.
 // The marker takes its whole run, or an unfinished run is retried at every length.
 const THOUGHT_SECTION_LINE =
-  /^ {0,3}(?:(`{3,}(?!`)|~{3,}(?!~))([^\n]*)|\*\*[^*\r\n]+\*\*[ \t]*\r?)(?=\n)/gm;
+  / {0,3}(?:(`{3,}(?!`)|~{3,}(?!~))([^\n]*)|\*\*[^*\r\n]+\*\*[ \t]*\r?)(?=\n)/y;
 
 /**
  * Some providers stream every `**Heading**` section of a thought into one item. Returns the
@@ -1087,11 +1087,16 @@ export function latestThoughtSection(markdown: string): string {
   if (!THOUGHT_HEADING.test(markdown)) return markdown;
   let start = 0;
   let fence = "";
-  for (const match of markdown.matchAll(THOUGHT_SECTION_LINE)) {
+  // One anchored try per LF line: a multiline `^` also restarts after a bare CR, inside a line
+  // the pattern has already read to its end.
+  for (let line = 0; line >= 0; line = markdown.indexOf("\n", line) + 1 || -1) {
+    THOUGHT_SECTION_LINE.lastIndex = line;
+    const match = THOUGHT_SECTION_LINE.exec(markdown);
+    if (!match) continue;
     const marker = match[1];
     const info = match[2] ?? "";
     if (marker === undefined) {
-      if (!fence) start = match.index;
+      if (!fence) start = line;
     } else if (!fence) {
       // Backticks after a backtick run make it inline code, not a fence.
       if (marker[0] !== "`" || !info.includes("`")) fence = marker;
