@@ -66,6 +66,26 @@ export function useThreadWorkspaceMenu(
         id: "thread-worktrees",
         title: "Worktree",
         items: [
+          ...(project
+            ? [
+                {
+                  id: "project-checkout",
+                  title: `${fileBasename(project.workspaceRoot)} · Project folder`,
+                  subtitle: project.workspaceRoot,
+                  selected:
+                    (thread?.worktreePath ?? project.workspaceRoot) === project.workspaceRoot,
+                  disabled,
+                  onPress: () =>
+                    apply({
+                      threadId,
+                      branch:
+                        data?.worktrees.find((worktree) => worktree.path === project.workspaceRoot)
+                          ?.refName ?? null,
+                      worktreePath: null,
+                    }),
+                },
+              ]
+            : []),
           {
             id: "load-worktrees",
             title: requested ? "Refresh worktrees" : "Load worktrees",
@@ -76,19 +96,21 @@ export function useThreadWorkspaceMenu(
               if (requested) refresh();
             },
           },
-          ...(data?.worktrees ?? []).map((worktree) => ({
-            id: worktree.path,
-            title: `${fileBasename(worktree.path)} · ${worktree.refName ?? "Detached HEAD"}`,
-            subtitle: worktree.path,
-            selected: worktree.path === (thread?.worktreePath ?? project?.workspaceRoot),
-            disabled,
-            onPress: () =>
-              apply({
-                threadId,
-                branch: worktree.refName,
-                worktreePath: worktree.path === project?.workspaceRoot ? null : worktree.path,
-              }),
-          })),
+          ...(data?.worktrees ?? [])
+            .filter((worktree) => worktree.path !== project?.workspaceRoot)
+            .map((worktree) => ({
+              id: worktree.path,
+              title: `${fileBasename(worktree.path)} · ${worktree.refName ?? "Detached HEAD"}`,
+              subtitle: worktree.path,
+              selected: worktree.path === (thread?.worktreePath ?? project?.workspaceRoot),
+              disabled,
+              onPress: () =>
+                apply({
+                  threadId,
+                  branch: worktree.refName,
+                  worktreePath: worktree.path === project?.workspaceRoot ? null : worktree.path,
+                }),
+            })),
         ],
       },
     ],

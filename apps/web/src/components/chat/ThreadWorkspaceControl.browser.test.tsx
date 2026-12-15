@@ -12,6 +12,8 @@ const state = vi.hoisted(() => ({
   update: vi.fn().mockResolvedValue({ _tag: "Success" }),
   refName: undefined as string | null | undefined,
   worktreePath: null as string | null,
+  workspaceRoot: "/repo",
+  worktrees: null as null | { worktrees: { path: string; refName: string | null }[] },
 }));
 
 vi.mock("../../state/entities", () => ({
@@ -27,7 +29,7 @@ vi.mock("../../state/entities", () => ({
         id: "project",
         environmentId: "environment",
         title: "Project",
-        workspaceRoot: "/repo",
+        workspaceRoot: state.workspaceRoot,
         archivedAt: state.projectArchived ? "2026-03-01T00:00:00.000Z" : null,
       },
     ].filter((project) => project.id === "scratch" || state.projectVisible),
@@ -43,7 +45,12 @@ vi.mock("../../hooks/useSidebarProjectScope", () => ({
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.update }));
 vi.mock("../../state/query", () => ({
-  useEnvironmentQuery: () => ({ data: null, error: null, isPending: false, refresh: vi.fn() }),
+  useEnvironmentQuery: () => ({
+    data: state.worktrees,
+    error: null,
+    isPending: false,
+    refresh: vi.fn(),
+  }),
   useEnvironmentQuerySelector: (_atom: unknown, select: (result: unknown) => unknown) =>
     select(
       state.refName === undefined
@@ -58,6 +65,56 @@ vi.mock("../../state/threads", () => ({ threadEnvironment: { updateMetadata: nul
 
 import { ThreadWorkspaceControl } from "./ThreadWorkspaceControl";
 
+it("keeps a nested project checkout selected when worktree options refresh", async () => {
+  state.scopedProjectKeys = null;
+  state.scratch = false;
+  state.projectVisible = true;
+  state.projectArchived = false;
+  state.refName = "main";
+  state.worktreePath = null;
+  state.workspaceRoot = "/repo";
+  state.worktrees = { worktrees: [{ path: "/repo", refName: "main" }] };
+  state.update.mockClear();
+  const control = () => (
+    <ThreadWorkspaceControl
+      environmentId={EnvironmentId.make("environment")}
+      threadId={ThreadId.make("thread")}
+    />
+  );
+  await using screen = await render(control());
+  await screen.getByRole("combobox", { name: "Thread worktree" }).click();
+  await expect
+    .element(page.getByRole("option", { name: "repo · Project folder", exact: true }))
+    .toBeVisible();
+
+  state.workspaceRoot = "/repo/plugin";
+  state.worktrees = null;
+  await screen.rerender(control());
+  state.worktrees = { worktrees: [{ path: "/repo", refName: "main" }] };
+  await screen.rerender(control());
+  await expect
+    .element(page.getByRole("option", { name: "repo · main", exact: true }))
+    .toBeVisible();
+  expect(state.update).not.toHaveBeenCalled();
+  await expect
+    .element(page.getByRole("option", { name: "plugin · Project folder", exact: true }))
+    .toBeVisible();
+  await page.getByRole("option", { name: "repo · main", exact: true }).click();
+  expect(state.update).toHaveBeenCalledExactlyOnceWith({
+    environmentId: "environment",
+    input: { threadId: "thread", expectedIdle: true, branch: "main", worktreePath: "/repo" },
+  });
+  state.worktreePath = "/repo";
+  state.update.mockClear();
+  await screen.rerender(control());
+  await screen.getByRole("combobox", { name: "Thread worktree" }).click();
+  await page.getByRole("option", { name: "plugin · Project folder", exact: true }).click();
+  expect(state.update).toHaveBeenCalledExactlyOnceWith({
+    environmentId: "environment",
+    input: { threadId: "thread", expectedIdle: true, branch: null, worktreePath: null },
+  });
+});
+
 it.each([null, "/repo/worktrees/atlas"])(
   "tracks the live branch for checkout %s without waiting for thread metadata",
   async (worktreePath) => {
@@ -68,6 +125,8 @@ it.each([null, "/repo/worktrees/atlas"])(
     state.update.mockClear();
     state.worktreePath = worktreePath;
     state.refName = undefined;
+    state.workspaceRoot = "/repo";
+    state.worktrees = null;
     const control = () => (
       <ThreadWorkspaceControl
         environmentId={EnvironmentId.make("environment")}
@@ -97,6 +156,8 @@ it("ignores project-list reconciliation after navigation but saves an explicit s
   state.projectArchived = false;
   state.refName = undefined;
   state.worktreePath = null;
+  state.workspaceRoot = "/repo";
+  state.worktrees = null;
   state.update.mockClear();
   const control = (id: string) => (
     <ThreadWorkspaceControl

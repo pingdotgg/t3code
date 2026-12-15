@@ -99,17 +99,20 @@ export function ThreadWorkspaceControl({
             if (loadWorktrees) refresh();
           }
         }}
-        onValueChange={(value) => {
+        onValueChange={(value, details) => {
+          // Option reconciliation must never change the working directory.
+          if (details.reason !== "item-press" || !project) return;
           const worktree = data?.worktrees.find((candidate) => candidate.path === value);
-          if (!worktree || !project) return;
+          const worktreePath = value === project.workspaceRoot ? null : worktree?.path;
+          if (worktreePath === undefined) return;
           setPending(true);
           void updateMetadata({
             environmentId,
             input: {
               threadId,
               expectedIdle: true,
-              branch: worktree.refName,
-              worktreePath: worktree.path === project.workspaceRoot ? null : worktree.path,
+              branch: worktree?.refName ?? null,
+              worktreePath,
             },
           }).finally(() => setPending(false));
         }}
@@ -122,12 +125,19 @@ export function ThreadWorkspaceControl({
           </SelectValue>
         </SelectTrigger>
         <SelectContent>
-          {data?.worktrees.map((worktree) => (
-            <SelectItem key={worktree.path} value={worktree.path}>
-              {fileBasename(worktree.path)} ·{" "}
-              {(worktree.path === cwd ? currentBranch : worktree.refName) ?? "Detached HEAD"}
+          {project ? (
+            <SelectItem value={project.workspaceRoot}>
+              {fileBasename(project.workspaceRoot)} · Project folder
             </SelectItem>
-          ))}
+          ) : null}
+          {data?.worktrees
+            .filter((worktree) => worktree.path !== project?.workspaceRoot)
+            .map((worktree) => (
+              <SelectItem key={worktree.path} value={worktree.path}>
+                {fileBasename(worktree.path)} ·{" "}
+                {(worktree.path === cwd ? currentBranch : worktree.refName) ?? "Detached HEAD"}
+              </SelectItem>
+            ))}
           {!data ? (
             <SelectItem value="loading" disabled>
               {error
