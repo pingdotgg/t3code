@@ -221,9 +221,19 @@ const Mac = Schema.Struct({
   label: Text,
   snapshotAt: NullOr(Instant),
   kitCommit: NullOr(Text),
-  installDone: Schema.Boolean,
-  crewsSignedIn: Schema.Array(Text),
+  installDone: NullOr(Schema.Boolean),
+  installVersion: optionalKey(NullOr(Text)),
+  crewsSignedIn: NullOr(Schema.Array(Text)),
   orcaVersion: NullOr(Text),
+  errorCategories: optionalKey(
+    Schema.Struct({
+      kitCommit: NullOr(ErrorCategory),
+      installDone: NullOr(ErrorCategory),
+      installVersion: NullOr(ErrorCategory),
+      crewsSignedIn: NullOr(ErrorCategory),
+      orcaVersion: NullOr(ErrorCategory),
+    }),
+  ),
 });
 
 /** Another Mac's last snapshot. A fact the snapshot did not report is null, never false or empty. */
@@ -253,7 +263,13 @@ const FactoryStatus = Schema.Struct({
     pullRequests: SourceHealth,
   }),
   /** Rows left out to keep the file small, so a count is never shown as the whole. */
-  omitted: Schema.Struct({ agents: Count, workers: Count, runs: Count, pullRequests: Count }),
+  omitted: Schema.Struct({
+    agents: Count,
+    workers: Count,
+    runs: Count,
+    pullRequests: Count,
+    macs: optionalKey(Count),
+  }),
   agents: Schema.Array(Agent),
   workers: Schema.Array(Worker),
   runs: Schema.Array(Run),

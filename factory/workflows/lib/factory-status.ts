@@ -11,6 +11,7 @@ import { collectOtherMacs } from "./macs-wire.ts";
 import { deriveSeats } from "./seats.ts";
 import { readWorkerList, workerFlag, type WorkerRow } from "./worker-health.ts";
 import { deriveJobCrew, deriveJobProject, deriveJobRunKey, deriveJobSeat } from "./job-facts.ts";
+import { collectParity, readInstall, type InstallReader, type ParitySnapshot } from "./parity.ts";
 
 export const MAX_STATUS_BYTES = 64 * 1024;
 export const PROBE_EVERY_MS = 15 * 60_000;
@@ -18,6 +19,7 @@ export const PROBE_EVERY_MS = 15 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const MERGED_FOR_MS = 14 * DAY_MS;
 const MAX_PROJECTS = 12;
+const MAX_MACS = 3;
 const MAX_MESSAGE = 280;
 
 const ERROR_CATEGORIES = [
@@ -443,6 +445,7 @@ export interface StatusInput {
   readonly runs: Reading<ReadonlyArray<Row>>;
   readonly crews: Crews;
   readonly pullRequests: ReadonlyMap<string, Reading<ReadonlyArray<RawPullRequest>>>;
+  readonly macs?: ReadonlyArray<ParitySnapshot>;
 }
 
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -508,7 +511,13 @@ const assemble = (input: StatusInput) => {
         ? (unread?.source ?? { ok: true, at: now, errorCategory: null })
         : health(input.projects, now),
     },
-    omitted: { agents: 0, workers: input.workerOmitted ?? 0, runs: 0, pullRequests: 0 },
+    omitted: {
+      agents: 0,
+      workers: input.workerOmitted ?? 0,
+      runs: 0,
+      pullRequests: 0,
+      macs: Math.max(0, (input.macs?.length ?? 0) - MAX_MACS),
+    },
     agents,
     workers,
     seats: deriveSeats(agents, workers),
@@ -520,6 +529,7 @@ const assemble = (input: StatusInput) => {
       ),
     projects,
     mergeQueue: deriveMergeQueue(openPullRequests),
+    ...(input.macs === undefined ? {} : { macs: input.macs.slice(0, MAX_MACS) }),
   };
 };
 
@@ -529,6 +539,9 @@ const fit = (status: ReturnType<typeof assemble>) => {
     { name: "agents" as const, rows: status.agents as Array<unknown> },
     { name: "workers" as const, rows: status.workers as Array<unknown> },
     { name: "runs" as const, rows: status.runs as Array<unknown> },
+    ...(status.macs === undefined
+      ? []
+      : [{ name: "macs" as const, rows: status.macs as Array<unknown> }]),
     ...status.projects.map((project) => ({
       name: "pullRequests" as const,
       rows: project.pullRequests as Array<unknown>,
@@ -573,7 +586,7 @@ export const buildStatus = (input: StatusInput): Status => fit(assemble(input));
 // Reading the sources
 
 /** What to run. Each is one fixed program, so no source can name another. */
-export type Program = "orca" | "gh" | "probe";
+export type Program = "orca" | "gh" | "probe" | "git";
 type Output = { readonly ok: true; readonly stdout: string } | Failed;
 export type Run = (program: Program, args: ReadonlyArray<string>) => Promise<Output>;
 
@@ -588,6 +601,7 @@ const PROGRAMS: Readonly<
     paths: () => ["/usr/local/bin/orca", "/Applications/Orca.app/Contents/Resources/bin/orca"],
   },
   gh: { timeout: 20_000, paths: () => ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"] },
+  git: { timeout: 20_000, paths: () => ["/usr/bin/git"] },
   probe: {
     // The probe gives each crew 50 seconds and asks them side by side.
     timeout: 75_000,
@@ -741,6 +755,7 @@ export const collectStatus = async (options: {
   readonly previous: unknown;
   readonly probeDue: boolean;
   readonly run: Run;
+  readonly installReader?: InstallReader;
 }): Promise<Status> => {
   const { home, now, previous, probeDue, run } = options;
   const config = await readConfig(home);
@@ -773,6 +788,19 @@ export const collectStatus = async (options: {
     readCrews(),
     readAllPullRequests(),
   ]);
+  const parity = await collectParity({
+    label: mac,
+    now,
+    home,
+    runGit: (args) => run("git", args),
+    runOrca: (args) => run("orca", args),
+    installReader: options.installReader ?? readInstall,
+    crews: {
+      ok: crews.source.ok,
+      errorCategory: crews.source.errorCategory,
+      rows: crews.rows,
+    },
+  });
   const base = buildStatus({
     now,
     mac,
@@ -785,6 +813,7 @@ export const collectStatus = async (options: {
     runs,
     crews,
     pullRequests,
+    macs: [parity],
   });
   // Last, and counted against the same limit, so the Macs can never push the document past it.
   const otherMacs = await collectOtherMacs({
