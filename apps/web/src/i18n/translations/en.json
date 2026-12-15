@@ -1,4 +1,7 @@
 {
+  "072e8356ae46fedc": "Send while recording",
+  "51b7db33726c4cfc": "Send stops the recording and sends the transcript. Off: Send only stops it, so you can edit the text first.",
+  "96622307a0a2abea": "Or hold Space in the draft",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "86e2b95d33827ca8": "Voice settings",
   "fb3692e31c480e22": "Record audio",

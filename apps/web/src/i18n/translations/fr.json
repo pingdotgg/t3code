@@ -1,4 +1,7 @@
 {
+  "072e8356ae46fedc": "Envoyer pendant l’enregistrement",
+  "51b7db33726c4cfc": "Envoyer arrête l’enregistrement et envoie la transcription. Désactivé : Envoyer l’arrête seulement, pour modifier le texte d’abord.",
+  "96622307a0a2abea": "Ou maintenez la barre d’espace enfoncée dans le brouillon",
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
   "86e2b95d33827ca8": "Paramètres vocaux",
   "fb3692e31c480e22": "Enregistrer un son",

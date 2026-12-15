@@ -1,4 +1,7 @@
 {
+  "072e8356ae46fedc": "Enviar mientras se graba",
+  "51b7db33726c4cfc": "Enviar detiene la grabación y envía la transcripción. Desactivado: Enviar solo la detiene, para que puedas editar el texto antes.",
+  "96622307a0a2abea": "O mantén pulsada la barra espaciadora en el borrador",
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",
   "86e2b95d33827ca8": "Ajustes de voz",
   "fb3692e31c480e22": "Grabar audio",

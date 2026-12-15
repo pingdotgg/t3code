@@ -2397,6 +2397,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     terminalOpen,
     modelPickerOpen: isComposerModelPickerOpen,
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
+    spaceTarget: composerFormRef,
   });
   const dictationLevelFloats =
     speechInput.state.phase === "recording" || speechInput.state.phase === "transcribing";
@@ -2450,6 +2451,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             download={speechDownload}
             state={speechInput.state}
             shortcutLabel={dictationShortcutLabel}
+            holdsSpace
             rawAudio={speechInput.rawAudio}
             disabled={dictationDisabled || speechInput.busyElsewhere}
             onStart={() => void speechInput.start()}

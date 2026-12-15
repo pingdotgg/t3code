@@ -10,6 +10,8 @@ import { getTerminalFocusOwner } from "../lib/terminalFocus";
 import { backgroundVoiceInput } from "./voiceInputSession";
 
 const HOLD_THRESHOLD_MS = 300;
+// A tap of Space stays a tap; only a held Space opens the microphone.
+const SPACE_HOLD_MS = 250;
 
 function shouldFinishDictationOnRelease(mode: "auto" | "hold" | "toggle", elapsedMs: number) {
   return mode === "hold" || (mode === "auto" && elapsedMs >= HOLD_THRESHOLD_MS);
@@ -45,18 +47,22 @@ type ShortcutInput = {
   ownsFocus?: () => boolean;
   /** Receives handlers that replay keys an outside editor relayed, as if typed here. */
   subscribeKeys?: (handlers: DictationKeyHandlers) => () => void;
+  /** Space held in this form's editor records until release; a tap still types. */
+  spaceTarget?: RefObject<HTMLElement | null> | undefined;
 };
 
 // Several editors can bind the chord; the busy one, then the focused one, then the untargeted one wins.
 type ShortcutTargets = Map<symbol, () => ShortcutInput>;
 const targetsByWindow = new WeakMap<Window, ShortcutTargets>();
 
+const isBusy = (read: () => ShortcutInput) => {
+  const phase = read().speech.state.phase;
+  return phase !== "idle" && phase !== "error";
+};
+
 function ownsShortcut(targets: ShortcutTargets, id: symbol, view: Window) {
   const entries = [...targets];
-  const busy = entries.find(([, read]) => {
-    const phase = read().speech.state.phase;
-    return phase !== "idle" && phase !== "error";
-  });
+  const busy = entries.find(([, read]) => isBusy(read));
   if (busy) return busy[0] === id;
   const focused =
     entries.find(([, read]) => read().ownsFocus?.()) ??
@@ -135,6 +141,14 @@ function cancelHold() {
   endHold();
   holdGeneration += 1;
   press?.recording.cancel();
+}
+
+function spaceHoldEditor(event: KeyboardEvent) {
+  if (event.code !== "Space" || event.defaultPrevented || event.isComposing) return null;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null;
+  return isElementOfAnyWindow(event.target)
+    ? event.target.closest('[data-testid="composer-editor"]')
+    : null;
 }
 
 function beginHold(press: HoldPress) {
@@ -241,6 +255,78 @@ export function useDictationShortcut(input: ShortcutInput) {
       view.removeEventListener("keydown", onKeyDown, true);
     };
   }, [mode, subscribeKeys, view]);
+
+  const spaceTarget = input.spaceTarget;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the composer form's Space listener and drops a pending hold on unmount
+  useEffect(() => {
+    const form = spaceTarget?.current;
+    if (!form) return;
+    let timer: number | undefined;
+    // A press over a selection is held back; a tap then replaces it as typing would, in that editor only.
+    let typeOnReleaseIn: Element | undefined;
+    const clearTimer = () => {
+      view.clearTimeout(timer);
+      timer = undefined;
+      typeOnReleaseIn = undefined;
+      view.removeEventListener("keyup", clearTimerOnRelease, true);
+      view.removeEventListener("blur", clearTimer);
+    };
+    const typeHeldBackSpace = () => {
+      if (timer !== undefined && typeOnReleaseIn?.contains(form.ownerDocument.activeElement)) {
+        form.ownerDocument.execCommand("insertText", false, " ");
+      }
+      clearTimer();
+    };
+    const clearTimerOnRelease = (event: KeyboardEvent) => {
+      if (event.code === "Space") typeHeldBackSpace();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      const editor = spaceHoldEditor(event);
+      if (!editor) {
+        // Another key while Space is down is typing, not a hold.
+        if (event.code !== "Space") typeHeldBackSpace();
+        return;
+      }
+      const { speech, disabled } = current.current;
+      const idle = speech.state.phase === "idle" || speech.state.phase === "error";
+      if (idle && (!speech.available || disabled)) return;
+      const pending = timer !== undefined;
+      // A filled draft keeps the first space as the gap before the transcript; an empty one stays
+      // empty, and a selection is never replaced before the hold is known. Repeats are swallowed.
+      const selected = !view.getSelection()?.isCollapsed;
+      if (event.repeat || pending || held !== null || !idle || !editor.textContent || selected) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      if (event.repeat || !idle || held !== null || pending) return;
+      view.addEventListener("keyup", clearTimerOnRelease, true);
+      view.addEventListener("blur", clearTimer);
+      typeOnReleaseIn = selected ? editor : undefined;
+      timer = view.setTimeout(() => {
+        clearTimer();
+        const latest = current.current;
+        if (latest.disabled || !latest.speech.available) return;
+        if ([...(targetsByWindow.get(view)?.values() ?? [])].some(isBusy)) return;
+        if (!editor.contains(form.ownerDocument.activeElement)) return;
+        holdGeneration += 1;
+        beginHold({
+          view,
+          generation: holdGeneration,
+          code: "Space",
+          modifiers: [],
+          startedAt: performance.now(),
+          mode: "hold",
+          starting: latest.speech.start(),
+          recording: latest.speech.bindRecording(),
+        });
+      }, SPACE_HOLD_MS);
+    };
+    form.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      form.removeEventListener("keydown", onKeyDown, true);
+      clearTimer();
+    };
+  }, [spaceTarget, view]);
 
   return shortcutLabelForCommand(input.keybindings, "composer.dictation", {
     context: { terminalFocus: false, terminalOpen: input.terminalOpen },

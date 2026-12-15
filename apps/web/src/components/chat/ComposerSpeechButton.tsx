@@ -2,12 +2,13 @@ import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { mSource, msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
-import { useEffect, useEffectEvent, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, useState, type PointerEvent } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 import { VoiceInputPill } from "./VoiceInputPill";
 import type { MessageResolver } from "~/i18n/messages";
+import { tickTextContent } from "~/lib/tickTextContent";
 import { cn } from "~/lib/utils";
 import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
 import {
@@ -81,6 +82,8 @@ type SpeechControlsProps = {
   state: VoiceInputState;
   rawAudio?: boolean | undefined;
   shortcutLabel?: string | null | undefined;
+  /** Space held in the empty draft records too, so the idle tooltip teaches it. */
+  holdsSpace?: boolean | undefined;
   disabled?: boolean | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
   size?: "default" | "compact" | undefined;
@@ -158,6 +161,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             {label}
             {showsShortcut ? ` (${props.shortcutLabel})` : ""}
           </div>
+          {idle && props.holdsSpace ? <div>{gt`Or hold Space in the draft`}</div> : null}
           {recording ? <div>{gt`Esc discards the recording`}</div> : null}
         </>
       }
@@ -258,7 +262,16 @@ function ComposerSpeechDownload(props: {
   );
 }
 
-/** Subscribe here so microphone levels never re-render the editor. */
+const formatRecordingClock = (elapsedMs: number) => {
+  const seconds = Math.max(0, Math.floor(elapsedMs / 1_000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+};
+
+/**
+ * While a draft records, a full row of level bars stands in for its text, led by a red dot and the
+ * elapsed time. It subscribes to the level and the clock itself, so the editor around it does not
+ * re-render many times a second.
+ */
 export function ComposerDictationLevel(props: {
   ownerKey: string;
   live: boolean;
@@ -266,24 +279,55 @@ export function ComposerDictationLevel(props: {
   size?: "row" | "pill" | "compact";
 }) {
   const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
-  const { target } = useVoiceInputSessionSnapshot(session);
+  const { target, recordingStartedAt } = useVoiceInputSessionSnapshot(session);
   const owns = session !== null && target?.ownerKey === props.ownerKey;
-  // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
+  // After Stop the session forgets the start, but the clock holds the length that was recorded.
+  const [startedAt, setStartedAt] = useState(recordingStartedAt);
+  if (recordingStartedAt !== null && recordingStartedAt !== startedAt) {
+    setStartedAt(recordingStartedAt);
+  }
+  const ticking = props.live && recordingStartedAt !== null;
+  const row = (props.size ?? "row") === "row";
+  // After Stop the bars and the time hold still, dimmed, until the transcript takes their place.
   return (
-    <VoiceLevelLine
-      subscribe={owns ? session.subscribeLevel : undefined}
-      history={session?.getLevelHistory() ?? SILENT_LEVEL_HISTORY}
-      fadeEdges
+    <div
       className={cn(
-        "text-foreground",
-        props.size === "pill"
-          ? "h-5 w-40 shrink-0"
-          : props.size === "compact"
-            ? "h-5 min-w-6 flex-1"
-            : "h-8 w-full",
+        "flex items-center gap-2",
+        row ? "w-full" : props.size === "compact" ? "min-w-6 flex-1" : "shrink-0",
         !props.live && "opacity-50",
       )}
-    />
+    >
+      {owns && startedAt !== null ? (
+        <span
+          aria-hidden
+          className={cn(
+            "flex shrink-0 items-center gap-1.5 text-foreground tabular-nums",
+            row ? "text-sm" : "text-xs",
+          )}
+        >
+          <span
+            className={cn(
+              "size-1.5 rounded-full",
+              ticking ? "bg-destructive" : "bg-muted-foreground",
+            )}
+          />
+          <span ref={tickTextContent((now) => formatRecordingClock(now - startedAt), ticking)} />
+        </span>
+      ) : null}
+      <VoiceLevelLine
+        subscribe={owns ? session.subscribeLevel : undefined}
+        history={session?.getLevelHistory() ?? SILENT_LEVEL_HISTORY}
+        fadeEdges
+        className={cn(
+          "text-foreground",
+          props.size === "pill"
+            ? "h-5 w-40 shrink-0"
+            : props.size === "compact"
+              ? "h-5 min-w-6 flex-1"
+              : "h-8 min-w-0 flex-1",
+        )}
+      />
+    </div>
   );
 }
 

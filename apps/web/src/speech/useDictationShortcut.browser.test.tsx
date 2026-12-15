@@ -1,7 +1,7 @@
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { createRef, type RefObject } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { render } from "../../test/render";
+import { fakeTimers, render } from "../../test/render";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
 import { useDictationShortcut } from "./useDictationShortcut";
@@ -16,11 +16,13 @@ function Probe({
   targetRef,
   subscribeKeys,
   onSubmitKey,
+  spaceTarget,
 }: {
   speech: ShortcutInput["speech"];
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
   onSubmitKey?: (event: KeyboardEvent) => void;
+  spaceTarget?: RefObject<HTMLElement | null>;
 }) {
   useDictationSubmissionShortcut({
     enabled: !!onSubmitKey,
@@ -34,6 +36,7 @@ function Probe({
     modelPickerOpen: false,
     ...(targetRef ? { targetRef } : {}),
     ...(subscribeKeys ? { subscribeKeys, ownsFocus: () => true } : {}),
+    spaceTarget,
   });
   return null;
 }
@@ -204,4 +207,61 @@ it("routes pop-out Escape to dictation and leaves Enter to the focused editor", 
   const cancel = new Key("keydown", { key: "Escape", bubbles: true, cancelable: true });
   expect(field.dispatchEvent(cancel)).toBe(false);
   expect(speech.cancel).toHaveBeenCalledOnce();
+});
+
+it("records while Space is held in the draft, and a tap or a focus change records nothing", async () => {
+  using _timers = fakeTimers();
+  const speech = actions(true, "toggle");
+  const formRef = createRef<HTMLFormElement>();
+  await using screen = await render(
+    <form ref={formRef}>
+      <Probe speech={speech} spaceTarget={formRef} />
+      <div data-testid="composer-editor" contentEditable role="textbox" aria-label="Message" />
+    </form>,
+  );
+  const editor = screen.getByRole("textbox", { name: "Message" }).element();
+  const space = (type: "keydown" | "keyup", repeat = false) =>
+    editor.dispatchEvent(
+      new KeyboardEvent(type, { key: " ", code: "Space", bubbles: true, cancelable: true, repeat }),
+    );
+  editor.focus();
+  expect(space("keydown")).toBe(false);
+  space("keyup");
+  vi.runAllTimers();
+  expect(speech.start).not.toHaveBeenCalled();
+
+  space("keydown");
+  editor.blur();
+  vi.runAllTimers();
+  expect(speech.start).not.toHaveBeenCalled();
+  space("keyup");
+
+  editor.focus();
+
+  space("keydown");
+  vi.runAllTimers();
+  expect(speech.start).toHaveBeenCalledOnce();
+  expect(space("keydown", true)).toBe(false);
+  space("keyup");
+  await speech.start.mock.results[0]?.value;
+  expect(speech.stop).toHaveBeenCalledOnce();
+
+  // A filled draft types the first space, then a hold records after it.
+  editor.textContent = "Fix the build";
+  expect(space("keydown")).toBe(true);
+  expect(space("keydown", true)).toBe(false);
+  vi.runAllTimers();
+  expect(speech.start).toHaveBeenCalledTimes(2);
+  space("keyup");
+
+  // A selection survives a hold, so a cancelled hold never loses it; a tap still replaces it.
+  getSelection()?.selectAllChildren(editor);
+  expect(space("keydown")).toBe(false);
+  vi.runAllTimers();
+  space("keyup");
+  expect(editor.textContent).toBe("Fix the build");
+  getSelection()?.selectAllChildren(editor);
+  space("keydown");
+  space("keyup");
+  expect(editor.textContent).toMatch(/^\s$/);
 });

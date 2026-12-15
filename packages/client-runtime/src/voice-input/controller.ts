@@ -198,7 +198,8 @@ export function resolveTranscriptCommit(
     return { kind: "stale" };
   }
 
-  const replacement = transcript.trim();
+  // Only the transcript is tidied; the draft around it keeps its own spacing and layout.
+  const replacement = transcript.trim().replace(/[ \t]{2,}/g, " ");
   if (replacement.length === 0) {
     return { kind: "empty" };
   }

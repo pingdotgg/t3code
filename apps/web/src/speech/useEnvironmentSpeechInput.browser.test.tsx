@@ -748,8 +748,20 @@ it("retries the saved dictation after switching to an audio model", async () => 
   }
 });
 
+it("stops instead of sending while recording unless send while recording is on", async () => {
+  setup({ destination: "env-a" });
+  const submit = vi.fn();
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  await act(async () => mocks.voice.submitAfterDictation(submit));
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+  expect(mocks.committed).toHaveBeenCalledWith("dictated", expect.anything());
+  expect(submit).not.toHaveBeenCalled();
+});
+
 it("delivers a queued submission for a persistent draft after switching owners", async () => {
   setup({ destination: "env-a" });
+  mocks.settings = { speechSendWhileRecording: true };
   const staleSubmit = vi.fn();
   const submit = vi.fn();
   await using screen = await render(<Probe ownerKey="thread-a" persistent />);

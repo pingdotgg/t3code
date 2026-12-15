@@ -1887,6 +1887,19 @@ export function VoiceSettingsPanel() {
                 </Select>
               }
             />
+            <SettingsRow
+              title={gt`Send while recording`}
+              description={gt`Send stops the recording and sends the transcript. Off: Send only stops it, so you can edit the text first.`}
+              control={
+                <Switch
+                  aria-label={gt`Send while recording`}
+                  checked={settings.speechSendWhileRecording}
+                  onCheckedChange={(checked) =>
+                    void updateClientSettings({ speechSendWhileRecording: checked })
+                  }
+                />
+              }
+            />
           </AdvancedGroup>
           <AdvancedGroup title={gt`Recognition`}>
             {model?.supportsTranslation ? (
