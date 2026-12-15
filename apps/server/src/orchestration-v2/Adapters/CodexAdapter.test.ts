@@ -2940,6 +2940,15 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                   });
                 }
                 const beforeGoal = mode === "progress-before-goal" && index === 1;
+                if (mode === "no-progress" && index === 1) {
+                  yield* controller.emitAgentText({ threadId, turnId, text: "" });
+                  yield* controller.emitNotification("item/plan/delta", {
+                    threadId,
+                    turnId,
+                    itemId: "empty-plan",
+                    delta: "",
+                  });
+                }
                 if (beforeGoal || (mode === "no-progress" && index === 0)) {
                   yield* controller.emitAgentText({ threadId, turnId, text: "Progress" });
                 }
@@ -3002,6 +3011,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           assert.isEmpty(harness.terminals());
           yield* TestClock.adjust(Math.min(2_000 * 2 ** (attempt - 1), 30_000));
         }
+        if (mode === "no-progress") yield* TestClock.adjust("4 seconds");
         if (mode === "stop-preparing") {
           yield* Deferred.await(preparing);
           const stop = yield* turn.interrupt().pipe(Effect.forkScoped);

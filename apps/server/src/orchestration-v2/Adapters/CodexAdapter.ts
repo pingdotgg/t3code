@@ -5839,6 +5839,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("item/agentMessage/delta", (payload) =>
           Effect.gen(function* () {
+            if (payload.delta.length === 0) return;
             const context = (yield* Ref.get(activeTurns)).get(payload.turnId);
             if (context !== undefined) {
               yield* completeProviderRetry(context, yield* DateTime.now);
@@ -5880,6 +5881,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("item/plan/delta", (payload) =>
           Effect.gen(function* () {
+            if (payload.delta.length === 0) return;
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return;
@@ -5899,13 +5901,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (context === undefined) {
               return;
             }
-            yield* completeProviderRetry(context, yield* DateTime.now);
+            const explanation = trimText(payload.explanation);
+            if (payload.plan.length > 0 || explanation !== undefined) {
+              yield* completeProviderRetry(context, yield* DateTime.now);
+            }
             const steps = payload.plan.map((step, index) => ({
               id: `step-${index + 1}`,
               text: nonEmptyText(step.step, `Step ${index + 1}`),
               status: codexPlanStepStatus(step.status),
             }));
-            const explanation = trimText(payload.explanation);
             const artifacts = yield* buildTodoListArtifacts({
               context,
               nativeItemId: `turn-plan:${payload.turnId}`,
@@ -6499,7 +6503,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return;
             }
 
-            yield* completeProviderRetry(context, yield* DateTime.now);
+            // Codex opens text streams with an empty item before the first delta.
+            const { item } = payload;
+            if (
+              item.type === "commandExecution" ||
+              item.type === "fileChange" ||
+              item.type === "mcpToolCall" ||
+              item.type === "dynamicToolCall" ||
+              item.type === "collabAgentToolCall" ||
+              item.type === "webSearch" ||
+              item.type === "imageView" ||
+              item.type === "imageGeneration" ||
+              item.type === "sleep" ||
+              ((item.type === "agentMessage" || item.type === "plan") && item.text.length > 0) ||
+              (item.type === "reasoning" &&
+                (item.summary?.some(Boolean) || item.content?.some(Boolean)))
+            ) {
+              yield* completeProviderRetry(context, yield* DateTime.now);
+            }
             if (payload.item.type !== "reasoning") {
               yield* resolveItemPosition(
                 context,
@@ -6653,6 +6674,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return;
             }
             const { context, settled } = resolved;
+
+            // A non-streaming reply may carry its first text only on completion.
+            if (
+              !settled &&
+              (payload.item.type === "agentMessage" || payload.item.type === "plan") &&
+              payload.item.text.length > 0
+            ) {
+              yield* completeProviderRetry(context, yield* DateTime.now);
+            }
 
             if (payload.item.type === "reasoning") {
               yield* completeReasoning(payload.turnId, payload.item);
