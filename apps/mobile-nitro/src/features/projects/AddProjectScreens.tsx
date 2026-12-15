@@ -12,7 +12,6 @@ import {
   getCloneDestinationBrowsePath,
   getCloneDestinationPath,
   getCloneDirectoryName,
-  getCloneDirectoryPath,
   getDefaultCloneUrl,
   getNewProjectPathPreview,
   getNewProjectPublishTarget,
@@ -45,6 +44,7 @@ import {
   ProjectId,
   type SourceControlProviderKind,
 } from "@t3tools/contracts";
+import { cloneUrlRepositoryPath } from "@t3tools/shared/cloneUrl";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -707,9 +707,7 @@ export function AddProjectDestinationScreen() {
   const canClone = canCreate && canWriteSourceControl;
   const { remoteUrl } = params;
   const repositoryName = params.repositoryName.trim();
-  const ghqDirectoryPath = environment?.ghqCloneLayout
-    ? getCloneDirectoryPath(remoteUrl, true, repositoryName)
-    : null;
+  const ghqDirectoryPath = environment?.ghqCloneLayout ? cloneUrlRepositoryPath(remoteUrl) : null;
   const cloneDirectoryName = ghqDirectoryPath?.split("/").at(-1) ?? repositoryName;
   const { path, seed, browseTo, onTextChanged, inputRef, resolveHomePath } = usePathInput(
     environment,

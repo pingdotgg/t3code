@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   cloneUrlForProtocol,
+  cloneUrlProtocol,
   cloneUrlRepositoryPath,
   withoutRemoteUrlCredentials,
 } from "./cloneUrl.ts";
@@ -45,6 +46,15 @@ describe("withoutRemoteUrlCredentials", () => {
 });
 
 describe("cloneUrlForProtocol", () => {
+  it.each(["demo::team/repo.git", "1x::team/repo.git"])(
+    "offers neither SSH nor HTTPS for the Git remote helper URL %s",
+    (remote) => {
+      expect(cloneUrlProtocol(remote)).toBeNull();
+      expect(cloneUrlForProtocol(remote, "https")).toBeNull();
+      expect(cloneUrlForProtocol(remote, "ssh")).toBeNull();
+    },
+  );
+
   it.each(["git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo"])(
     "uses Azure's HTTPS host and repository path for %s",
     (url) => {
