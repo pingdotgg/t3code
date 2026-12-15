@@ -1451,7 +1451,7 @@ function remarkText(remark: string, review: ReadonlyArray<string>): string {
     if (units > room) break;
   }
   end = graphemeCutIndex(characters, end);
-  const kept = characters.slice(0, end).join("");
+  const kept = trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
   const omitted = remark.length - kept.length;
   return `${kept}\n… ${omitted} more characters of the review summary are omitted; read it at the review link.\n\n${after}`;
 }
