@@ -346,6 +346,16 @@ async function odfHtml(
       )
     : inherited;
   const inline = paragraph || node.name === "text:span";
+  // Impress counts a shape's or table cell's numbered lists as one run until a paragraph, a bullet list or
+  // another number format or start value breaks it.
+  const odpRun = "\nodp";
+  const endOdpRun = () =>
+    listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
+  if (
+    odfSlide &&
+    (node.name.startsWith("draw:") || node.name === "table:table-cell" || (paragraph && !list[1]))
+  )
+    endOdpRun();
   // Links render as their contents, so a frame inside one is still split out of these marks.
   for (const child of inline
     ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
@@ -420,9 +430,16 @@ async function odfHtml(
         : 1;
   // A list split by a paragraph continues the one it names, or the last one in its style and level.
   const styleKey = `${nextList[0]}\n${nextList[1]}`;
+  const odpList = odfSlide > 0 && node.name === "text:list" && nextList[1] === 1;
+  const odpKey = `${odpRun}${["style:num-format", "style:num-prefix", "style:num-suffix"].map((name) => numberStyle?.attrs[name]).join("\n")}\n${odfListStart(numberStyle) ?? 1}`;
+  const continueNumbering = node.attrs["text:continue-numbering"];
   const continueKey =
     node.attrs["text:continue-list"] ??
-    (node.attrs["text:continue-numbering"] === "true" ? styleKey : undefined);
+    (continueNumbering === "true"
+      ? styleKey
+      : odpList && continueNumbering === undefined
+        ? odpKey
+        : undefined);
   const continuedFrom = numberingLevel && continueKey ? listEnds.get(continueKey) : undefined;
   let start =
     continuedFrom === undefined
@@ -438,8 +455,13 @@ async function odfHtml(
       seen = true;
     }
     listEnds.set(styleKey, last);
+    if (odpList) {
+      endOdpRun();
+      listEnds.set(odpKey, last);
+    }
     if (node.attrs["xml:id"]) listEnds.set(node.attrs["xml:id"], last);
   }
+  if (odpList && !numberingLevel) endOdpRun();
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   if (normalWeight) attributes += " data-odf-normal-weight";
   if (normalStyle) attributes += " data-odf-normal-style";
@@ -811,6 +833,13 @@ const RTF_CHARACTERS = new Map([
   ["rtlmark", "\u200f"],
 ]);
 
+// LibreOffice writes Word's Symbol and Wingdings list bullets as private-use characters, which no
+// system font draws. It does not always name the font in the marker, so the marker decides.
+const RTF_LIST_BULLETS = new Map([
+  [0xf0b7, "\u2022"],
+  [0xf0a7, "\u25aa"],
+]);
+
 const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
 
@@ -871,6 +900,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     font: 0,
     fontTable: false,
     fontFile: false,
+    listText: false,
     decoder: new TextDecoder("windows-1252"),
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
@@ -1169,11 +1199,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           font: defaultFont,
         };
       else if (word === "uc") state.uc = Math.max(0, arg);
+      else if (word === "listtext") state.listText = true;
       else if (word === "u") {
         fallback = 0;
+        const code = arg < 0 ? arg + 65536 : arg;
         // Chromium does not break lines at Unicode line and paragraph separators.
-        if (arg !== 0x2028 && arg !== 0x2029)
-          emit(String.fromCharCode(arg < 0 ? arg + 65536 : arg));
+        if (code !== 0x2028 && code !== 0x2029)
+          emit((state.listText && RTF_LIST_BULLETS.get(code)) || String.fromCharCode(code));
         else if (!hidden()) {
           flush();
           startParagraph();
