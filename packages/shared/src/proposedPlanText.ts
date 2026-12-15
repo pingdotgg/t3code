@@ -1,4 +1,4 @@
-import type { PhrasingContent } from "mdast";
+import type { Nodes, PhrasingContent } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
@@ -140,4 +140,30 @@ export function displayedPlanMarkdown(planMarkdown: string): {
 
 export function stripDisplayedPlanMarkdown(planMarkdown: string): string {
   return displayedPlanMarkdown(planMarkdown).markdown;
+}
+
+/**
+ * The fence that closes the code block still open after `line` (a zero-based index into
+ * `markdown`, which uses "\n" line endings), or null when a cut there is outside fenced code.
+ */
+export function planCodeFenceOpenAfterLine(markdown: string, line: number): string | null {
+  const lines = markdown.split("\n");
+  const find = (node: Nodes): string | null => {
+    const start = node.position?.start;
+    const end = node.position?.end;
+    if (!start || !end || start.line - 1 > line || end.line - 1 <= line) return null;
+    if (node.type === "code") {
+      // Container markers before the opener become the indent that keeps the closer inside them.
+      const opener = lines[start.line - 1] ?? "";
+      const marker = /^(?:`{3,}|~{3,})/.exec(opener.slice(start.column - 1))?.[0];
+      return marker ? opener.slice(0, start.column - 1).replace(/[^\s>]/g, " ") + marker : null;
+    }
+    if (!("children" in node)) return null;
+    for (const child of node.children) {
+      const fence = find(child);
+      if (fence !== null) return fence;
+    }
+    return null;
+  };
+  return find(planParser.parse(markdown));
 }
