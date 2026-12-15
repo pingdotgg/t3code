@@ -18,8 +18,15 @@ import {
 } from "@t3tools/contracts";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
-import { useState } from "react";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
+import { useEffect, useRef, useState } from "react";
+import {
+  ScrollView,
+  ScrollViewContent,
+  Text,
+  TextInput,
+  type TextInputRef,
+  View,
+} from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
@@ -33,6 +40,7 @@ import {
   userInputDrafts,
   userInputDraftsAtom,
 } from "../../state/threadRequests.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -41,8 +49,10 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { useDictation } from "./dictation.ts";
 import { useScreenSize } from "./embedWidth.ts";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
+import { useGlobalVoiceInput } from "../voice/voiceSession.ts";
 
 const NOOP_SELECT = () => {};
 
@@ -321,6 +331,149 @@ export function StopOverlay(props: { readonly onStop: () => void }) {
   );
 }
 
+function questionAnswerOwnerKey(
+  threadRef: ScopedThreadRef,
+  requestId: string,
+  questionId: string,
+): string {
+  return `question-answer:${threadRef.environmentId}:${encodeURIComponent(threadRef.threadId)}:${encodeURIComponent(requestId)}:${encodeURIComponent(questionId)}`;
+}
+
+function QuestionCustomAnswerInput(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly requestId: string;
+  readonly questionId: string;
+  readonly value: string;
+  readonly disabled: boolean;
+  readonly onChange: (text: string) => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const ownerKey = questionAnswerOwnerKey(props.threadRef, props.requestId, props.questionId);
+  const inputRef = useRef<TextInputRef | null>(null);
+  const textRef = useRef(props.value);
+  const selectionRef = useRef<{ readonly start: number; readonly end: number }>({
+    start: props.value.length,
+    end: props.value.length,
+  });
+  const dictation = useDictation({
+    disabled: props.disabled,
+    ownerKey,
+    label: m(msg("Thread")),
+    recordingHandler: null,
+    readDraft: () => ({ ownerKey, text: textRef.current, selection: selectionRef.current }),
+    commitDraft: (text, selection) => {
+      textRef.current = text;
+      selectionRef.current = selection;
+      inputRef.current?.setText(text);
+      props.onChange(text);
+    },
+  });
+  useEffect(() => {
+    if (props.value === textRef.current) return;
+    textRef.current = props.value;
+    const end = props.value.length;
+    selectionRef.current = { start: end, end };
+    inputRef.current?.setText(props.value);
+  }, [props.value]);
+  const phase = dictation.state.phase;
+  const recording = phase === "recording";
+  const transcribing = phase === "transcribing" || phase === "post-processing";
+  const dictating = phase === "preparing" || recording || transcribing;
+  const dictationBusy = phase === "preparing" || transcribing;
+
+  return (
+    <View layout={{ gap: 4 }}>
+      <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 4 }}>
+        <View layout={{ flex: 1 }}>
+          <TextInput
+            ref={inputRef}
+            multiline
+            defaultValue={props.value}
+            placeholder={m(msg("Or type a custom answer"))}
+            onTextChanged={(change) => {
+              textRef.current = change.text;
+              if (change.selectedTextRange !== undefined) {
+                selectionRef.current = change.selectedTextRange;
+              }
+              props.onChange(change.text);
+            }}
+            onSelectionChanged={(change) => {
+              if (change.selectedTextRange !== undefined) {
+                selectionRef.current = change.selectedTextRange;
+              }
+            }}
+            onBeforeTextChange={(edit) =>
+              props.disabled || dictating ? edit.text : edit.proposedText
+            }
+            layout={{
+              minHeight: 48,
+              maxHeight: 140,
+              height: undefined,
+              paddingLeft: 14,
+              paddingRight: 14,
+              paddingTop: 12,
+              paddingBottom: 12,
+              borderWidth: 1,
+            }}
+            style={{
+              background: theme.inputBackground,
+              cornerRadius: 16,
+              borderColor: theme.inputBorder,
+            }}
+          />
+        </View>
+        {dictation.isAvailable || dictating ? (
+          <Pressable
+            disabled={dictationBusy}
+            onPress={() => {
+              if (dictationBusy) return;
+              if (recording) dictation.stop();
+              else dictation.start();
+            }}
+            layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+          >
+            {dictationBusy ? (
+              <ActivityIndicator layout={{ width: 18, height: 18 }} />
+            ) : (
+              <Icon
+                name={recording ? "stop.fill" : "mic"}
+                size={18}
+                color={props.disabled ? theme.tertiary : theme.foreground}
+              />
+            )}
+          </Pressable>
+        ) : null}
+      </View>
+      {dictation.state.error === null ? null : dictation.state.errorCode === "no-speech" ? (
+        <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 2, paddingRight: 2 }}>
+          {dictation.state.error}
+        </Text>
+      ) : (
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 2,
+            paddingRight: 2,
+          }}
+        >
+          <Text fontSize={12} color={theme.danger} layout={{ flex: 1 }}>
+            {dictation.state.error}
+          </Text>
+          <Pressable
+            onPress={dictation.cancel}
+            layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
+          >
+            <Icon name="xmark" size={11} color={theme.secondary} />
+          </Pressable>
+        </View>
+      )}
+    </View>
+  );
+}
+
 /**
  * apps/mobile's PendingUserInputCard: the agent's questions with their options and a written
  * answer, collapsible to a bar so the thread stays readable while the user thinks.
@@ -334,13 +487,23 @@ export function PendingUserInputCard(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const voice = useGlobalVoiceInput();
   const { request } = props;
   const [collapsed, setCollapsed] = useState(false);
   const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
+  const voiceOwnerKey = voice.ownerKey;
+  const dictatingQuestion =
+    voice.isBusy &&
+    voiceOwnerKey !== null &&
+    request.questions.some(
+      (question) =>
+        question.allowCustomAnswer !== false &&
+        questionAnswerOwnerKey(props.threadRef, request.requestId, question.id) === voiceOwnerKey,
+    );
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
-  const disabled = !canRespond || responding;
+  const disabled = !canRespond || responding || dictatingQuestion;
   const stop = props.onStop ? (
     <View
       layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
@@ -496,28 +659,15 @@ export function PendingUserInputCard(props: {
                   })}
                 </GroupedSection>
                 {question.allowCustomAnswer !== false ? (
-                  <TextInput
-                    multiline
-                    defaultValue={draft?.customAnswer ?? ""}
-                    placeholder={m(msg("Or type a custom answer"))}
-                    onTextChanged={(change) =>
-                      setUserInputCustomAnswer(props.threadRef, request, question, change.text)
+                  <QuestionCustomAnswerInput
+                    threadRef={props.threadRef}
+                    requestId={request.requestId}
+                    questionId={question.id}
+                    value={draft?.customAnswer ?? ""}
+                    disabled={disabled}
+                    onChange={(text) =>
+                      setUserInputCustomAnswer(props.threadRef, request, question, text)
                     }
-                    layout={{
-                      minHeight: 48,
-                      maxHeight: 140,
-                      height: undefined,
-                      paddingLeft: 14,
-                      paddingRight: 14,
-                      paddingTop: 12,
-                      paddingBottom: 12,
-                      borderWidth: 1,
-                    }}
-                    style={{
-                      background: theme.inputBackground,
-                      cornerRadius: 16,
-                      borderColor: theme.inputBorder,
-                    }}
                   />
                 ) : null}
               </View>
