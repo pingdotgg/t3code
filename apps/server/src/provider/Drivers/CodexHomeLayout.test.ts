@@ -200,6 +200,154 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
+    const makeAccountHomes = Effect.fn("CodexHomeLayout.test.makeAccountHomes")(function* () {
+      const path = yield* Path.Path;
+      const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+      const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+      const setUp = (name: string) =>
+        resolveCodexHomeLayout(
+          decodeCodexSettings({
+            homePath: sharedHome,
+            shadowHomePath: path.join(shadowRoot, name),
+          }),
+        ).pipe(Effect.flatMap(materializeCodexShadowHome));
+      const plugin = (home: string, marketplace: string, name: string) =>
+        path.join(home, "plugins", "cache", marketplace, name, "plugin.json");
+      return {
+        sharedHome,
+        homeA: path.join(shadowRoot, "a"),
+        homeB: path.join(shadowRoot, "b"),
+        setUp,
+        plugin,
+      };
+    });
+
+    it.effect.skipIf(!symlinksSupported)(
+      "gives a shadow that linked all of plugins its own account plugin caches",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const { sharedHome, homeA, setUp, plugin } = yield* makeAccountHomes();
+          yield* writeTextFile(plugin(sharedHome, "openai-curated-remote", "figma"), "shared");
+          yield* writeTextFile(plugin(sharedHome, "localtest", "sample"), "sample");
+          yield* writeTextFile(path.join(sharedHome, "plugins", "data", "sample", "state"), "1");
+          yield* fileSystem.makeDirectory(homeA, { recursive: true });
+          yield* fileSystem.symlink(path.join(sharedHome, "plugins"), path.join(homeA, "plugins"));
+
+          yield* setUp("a");
+          // What Codex does at startup for an account that has no remote plugins installed.
+          yield* fileSystem.remove(path.join(homeA, "plugins", "cache", "openai-curated-remote"), {
+            recursive: true,
+            force: true,
+          });
+          yield* writeTextFile(plugin(homeA, "openai-curated-remote", "linear"), "a");
+
+          expect(
+            yield* fileSystem.readFileString(plugin(sharedHome, "openai-curated-remote", "figma")),
+          ).toBe("shared");
+          expect(
+            yield* fileSystem.exists(plugin(sharedHome, "openai-curated-remote", "linear")),
+          ).toBe(false);
+          expect(yield* fileSystem.readFileString(plugin(homeA, "localtest", "sample"))).toBe(
+            "sample",
+          );
+          expect(yield* fileSystem.readLink(path.join(homeA, "plugins", "data"))).toBe(
+            path.join(sharedHome, "plugins", "data"),
+          );
+          expect(
+            yield* fileSystem.readLink(path.join(homeA, "plugins", "cache", "openai-bundled")),
+          ).toBe(path.join(sharedHome, "plugins", "cache", "openai-bundled"));
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "shares local plugins installed through different homes before the next setup",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const { sharedHome, homeA, homeB, setUp, plugin } = yield* makeAccountHomes();
+          yield* setUp("a");
+          yield* setUp("b");
+          yield* writeTextFile(plugin(homeA, "localtest", "sample"), "sample");
+          yield* setUp("b");
+          yield* writeTextFile(plugin(sharedHome, "localtest", "second"), "second");
+          yield* writeTextFile(plugin(homeB, "other", "third"), "third");
+
+          yield* setUp("a");
+          yield* setUp("b");
+          yield* setUp("a");
+
+          for (const home of [sharedHome, homeA, homeB]) {
+            expect(yield* fileSystem.readFileString(plugin(home, "localtest", "sample"))).toBe(
+              "sample",
+            );
+            expect(yield* fileSystem.readFileString(plugin(home, "localtest", "second"))).toBe(
+              "second",
+            );
+            expect(yield* fileSystem.readFileString(plugin(home, "other", "third"))).toBe("third");
+          }
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "keeps a shadow's plugin when the shared home has a different copy of it",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const { sharedHome, homeA, setUp, plugin } = yield* makeAccountHomes();
+          yield* setUp("a");
+          yield* writeTextFile(plugin(homeA, "localtest", "sample"), "from a");
+          yield* writeTextFile(plugin(sharedHome, "localtest", "sample"), "from shared");
+          yield* writeTextFile(plugin(sharedHome, "localtest", "second"), "second");
+
+          yield* setUp("a");
+          yield* setUp("a");
+
+          expect(yield* fileSystem.readFileString(plugin(homeA, "localtest", "sample"))).toBe(
+            "from a",
+          );
+          expect(yield* fileSystem.readFileString(plugin(sharedHome, "localtest", "sample"))).toBe(
+            "from shared",
+          );
+          expect(yield* fileSystem.readFileString(plugin(homeA, "localtest", "second"))).toBe(
+            "second",
+          );
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "keeps a plugin written to the shadow while its marketplace is being moved",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const { sharedHome, homeA, setUp, plugin } = yield* makeAccountHomes();
+          yield* setUp("a");
+          yield* writeTextFile(plugin(homeA, "localtest", "sample"), "sample");
+          yield* writeTextFile(plugin(sharedHome, "localtest", "second"), "second");
+
+          // A second writer lands after setup listed the directory and before it removes it.
+          const path = yield* Path.Path;
+          const latePlugin = plugin(homeA, "localtest", "late");
+          const writeLate = fileSystem
+            .makeDirectory(path.dirname(latePlugin))
+            .pipe(Effect.andThen(fileSystem.writeFileString(latePlugin, "late")), Effect.orDie);
+          const lateWriter: FileSystem.FileSystem = {
+            ...fileSystem,
+            rename: (from, to) => fileSystem.rename(from, to).pipe(Effect.tap(() => writeLate)),
+          };
+          yield* setUp("a").pipe(Effect.provideService(FileSystem.FileSystem, lateWriter));
+          expect(yield* fileSystem.readFileString(plugin(homeA, "localtest", "late"))).toBe("late");
+          yield* setUp("a");
+
+          for (const home of [sharedHome, homeA]) {
+            for (const name of ["sample", "second", "late"]) {
+              expect(yield* fileSystem.readFileString(plugin(home, "localtest", name))).toBe(name);
+            }
+          }
+        }),
+    );
+
     it.effect("rejects shadow homes that point at the shared home", () =>
       Effect.gen(function* () {
         const sharedHome = yield* makeTempDir("t3code-codex-shared-");

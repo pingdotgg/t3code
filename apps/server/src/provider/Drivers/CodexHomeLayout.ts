@@ -7,6 +7,8 @@ import * as PlatformError from "effect/PlatformError";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { removeEmptyDirectory } from "../../vcs/removeEmptyDirectory.ts";
+import { withWorkspaceLease } from "../../workspace/workspaceLease.ts";
 
 export interface CodexHomeLayout {
   readonly mode: "direct" | "authOverlay";
@@ -22,12 +24,24 @@ const KNOWN_SHARED_DIRECTORIES = [
   "shell_snapshots",
   "worktrees",
   "skills",
-  "plugins",
   "cache",
   "logs",
   "mcp-oauth-locks",
   "thread-writer-locks",
 ] as const;
+
+// Codex prunes these plugin caches at startup down to what the signed-in account has
+// installed, so a shadow that shared them would delete the other accounts' plugins.
+const ACCOUNT_PLUGIN_MARKETPLACES = new Set([
+  "openai-curated-remote",
+  "created-by-me-remote",
+  "workspace-directory",
+  "workspace-shared-with-me",
+  "workspace-shared-with-me-private",
+  "workspace-shared-with-me-unlisted",
+]);
+// Codex moves a staged download into the account's cache, so staging stays beside it.
+const SHADOW_PRIVATE_PLUGIN_ENTRIES = new Set(["cache", ".remote-plugin-install-staging"]);
 
 // auth.lock guards the shadow home's private auth.json.
 const PRIVATE_ENTRY_NAMES = new Set(["auth.json", "auth.lock", "models_cache.json"]);
@@ -370,6 +384,143 @@ const ensureShadowAuthIsPrivate = Effect.fn("CodexHomeLayout.ensureShadowAuthIsP
   },
 );
 
+interface ShadowPluginContext {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly sharedHomePath: string;
+  readonly effectiveHomePath: string;
+}
+
+const readShadowDirectory = (
+  input: ShadowPluginContext,
+  directoryPath: string,
+): Effect.Effect<ReadonlyArray<string>, CodexShadowHomeFileSystemError> =>
+  input.fileSystem.readDirectory(directoryPath).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        new CodexShadowHomeFileSystemError({
+          sharedHomePath: input.sharedHomePath,
+          effectiveHomePath: input.effectiveHomePath,
+          operation: "readDirectory",
+          path: directoryPath,
+          cause,
+        }),
+    }),
+  );
+
+// Codex creates a plugin directory inside the shadow when the shared home has none yet to
+// link to. Renaming a directory never replaces a populated one, and rmdir never removes one,
+// so nothing written by another home in the meantime can be lost. Returns true once the
+// shadow's directory is gone and the caller may link the shared one in its place.
+const moveShadowPluginDirectory = Effect.fn("CodexHomeLayout.moveShadowPluginDirectory")(function* (
+  input: ShadowPluginContext & { readonly entryName: string },
+): Effect.fn.Return<boolean, CodexShadowHomeError, Path.Path> {
+  const path = yield* Path.Path;
+  const { fileSystem } = input;
+  const sharedDirectory = path.join(input.sharedHomePath, input.entryName);
+  const shadowDirectory = path.join(input.effectiveHomePath, input.entryName);
+  const moveDirectory = (name: string) =>
+    fileSystem.stat(path.join(input.effectiveHomePath, name)).pipe(
+      Effect.filterOrFail((info) => info.type === "Directory"),
+      Effect.flatMap(() =>
+        fileSystem.rename(
+          path.join(input.effectiveHomePath, name),
+          path.join(input.sharedHomePath, name),
+        ),
+      ),
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+
+  if (yield* moveDirectory(input.entryName)) return true;
+  const sharedIsDirectory = yield* fileSystem.stat(sharedDirectory).pipe(
+    Effect.map((info) => info.type === "Directory"),
+    Effect.orElseSucceed(() => false),
+  );
+  const shadowIsDirectory = yield* fileSystem.stat(shadowDirectory).pipe(
+    Effect.map((info) => info.type === "Directory"),
+    Effect.orElseSucceed(() => false),
+  );
+  if (!sharedIsDirectory || !shadowIsDirectory) return false;
+
+  // The shared directory already has entries of its own: merge one level down, and keep
+  // local whatever both sides have.
+  const childStates = yield* Effect.forEach(
+    yield* readShadowDirectory(input, shadowDirectory),
+    Effect.fnUntraced(function* (name) {
+      const entryName = path.join(input.entryName, name);
+      const linkPath = path.join(input.effectiveHomePath, entryName);
+      const state = yield* readLinkState({ ...input, entryName, linkPath });
+      const shared = state._tag === "NotSymlink" ? yield* moveDirectory(entryName) : true;
+      return { linkPath, entryName, shared };
+    }),
+  );
+  if (childStates.every((child) => child.shared)) {
+    yield* Effect.forEach(
+      childStates,
+      (child) => fileSystem.remove(child.linkPath).pipe(Effect.ignore),
+      { discard: true },
+    );
+    const removed = yield* removeEmptyDirectory(shadowDirectory).pipe(
+      Effect.orElseSucceed(() => false),
+    );
+    if (removed) return true;
+  }
+  yield* Effect.forEach(
+    yield* readShadowDirectory(input, sharedDirectory),
+    Effect.fnUntraced(function* (name) {
+      const entryName = path.join(input.entryName, name);
+      const linkPath = path.join(input.effectiveHomePath, entryName);
+      const state = yield* readLinkState({ ...input, entryName, linkPath });
+      if (state._tag !== "NotSymlink") yield* ensureSymlink({ ...input, entryName });
+    }),
+    { discard: true },
+  );
+  return false;
+});
+
+const sharePluginEntries = Effect.fn("CodexHomeLayout.sharePluginEntries")(function* (
+  input: ShadowPluginContext & {
+    readonly directory: string;
+    readonly privateNames: ReadonlySet<string>;
+  },
+): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+  const path = yield* Path.Path;
+  const shadowDirectory = path.join(input.effectiveHomePath, input.directory);
+  yield* input.fileSystem.makeDirectory(shadowDirectory, { recursive: true }).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        new CodexShadowHomeFileSystemError({
+          sharedHomePath: input.sharedHomePath,
+          effectiveHomePath: input.effectiveHomePath,
+          operation: "makeDirectory",
+          path: shadowDirectory,
+          cause,
+        }),
+    }),
+  );
+  yield* Effect.forEach(
+    input.privateNames,
+    (name) => removePrivateSymlink({ ...input, entryName: path.join(input.directory, name) }),
+    { discard: true },
+  );
+
+  const shadowNames = yield* readShadowDirectory(input, shadowDirectory);
+  const sharedNames = new Set(
+    yield* readShadowDirectory(input, path.join(input.sharedHomePath, input.directory)),
+  );
+  for (const name of new Set([...shadowNames, ...sharedNames])) {
+    if (input.privateNames.has(name.toLowerCase()) || name === ".DS_Store") continue;
+    const entryName = path.join(input.directory, name);
+    const linkPath = path.join(input.effectiveHomePath, entryName);
+    const state = yield* readLinkState({ ...input, entryName, linkPath });
+    const linkable =
+      state._tag === "NotSymlink"
+        ? yield* moveShadowPluginDirectory({ ...input, entryName })
+        : sharedNames.has(name);
+    if (linkable) yield* ensureSymlink({ ...input, entryName });
+  }
+});
+
 export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome")(function* (
   layout: CodexHomeLayout,
 ) {
@@ -383,6 +534,17 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     });
   }
 
+  // Setup moves and relinks plugin directories, so two callers must not work on one shadow at once.
+  return yield* withWorkspaceLease(
+    `codex-shadow-home:${effectiveHomePath}`,
+    linkShadowHome(layout, effectiveHomePath),
+  );
+});
+
+const linkShadowHome = Effect.fn("CodexHomeLayout.linkShadowHome")(function* (
+  layout: CodexHomeLayout,
+  effectiveHomePath: string,
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
@@ -404,6 +566,8 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     [
       makeDirectory(layout.sharedHomePath),
       makeDirectory(effectiveHomePath),
+      makeDirectory(path.join(layout.sharedHomePath, "plugins", "cache", BUNDLED_MARKETPLACE)),
+      makeDirectory(path.join(layout.sharedHomePath, "plugins", "data")),
       ...KNOWN_SHARED_DIRECTORIES.map((directory) =>
         makeDirectory(path.join(layout.sharedHomePath, directory)),
       ),
@@ -431,7 +595,11 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   );
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
   for (const entryName of sharedEntryNames) {
-    if (!isPrivateEntryName(entryName) && !SHADOW_LOCAL_ENTRY_NAMES.has(entryName)) {
+    if (
+      entryName.toLowerCase() !== "plugins" &&
+      !isPrivateEntryName(entryName) &&
+      !SHADOW_LOCAL_ENTRY_NAMES.has(entryName)
+    ) {
       entries.add(entryName);
     }
   }
@@ -466,11 +634,21 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     { discard: true },
   );
 
-  yield* ensureShadowAuthIsPrivate({
-    fileSystem,
-    sharedHomePath: layout.sharedHomePath,
-    effectiveHomePath,
+  const context = { fileSystem, sharedHomePath: layout.sharedHomePath, effectiveHomePath };
+  // Older shadows linked all of plugins. Unlinking leaves the shared directory as it is.
+  yield* removePrivateSymlink({ ...context, entryName: "plugins" });
+  yield* sharePluginEntries({
+    ...context,
+    directory: "plugins",
+    privateNames: SHADOW_PRIVATE_PLUGIN_ENTRIES,
   });
+  yield* sharePluginEntries({
+    ...context,
+    directory: path.join("plugins", "cache"),
+    privateNames: ACCOUNT_PLUGIN_MARKETPLACES,
+  });
+
+  yield* ensureShadowAuthIsPrivate(context);
 });
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {
