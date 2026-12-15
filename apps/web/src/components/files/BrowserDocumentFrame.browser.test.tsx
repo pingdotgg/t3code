@@ -16,6 +16,7 @@ import { render } from "../../../test/render";
 
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
+import { PreviewPositionKey } from "./previewPosition";
 
 const links = vi.hoisted(() => ({
   openLink: vi.fn(async () => undefined),
@@ -466,5 +467,58 @@ describe("BrowserDocumentFrame", () => {
       reports.filter((report) => report.source === shown).map((report) => report.y),
       "the next revision was uncovered before it took the reader's position",
     ).toContain(1200);
+  });
+
+  it("reopens where the reader left the page after the preview remounts for a thread switch", async () => {
+    // The first page scrolls itself, as a reader would; the remounted one is served without scrolling.
+    const tall = '<div style="height:5000px">report</div>';
+    using pages = (() => {
+      const urls = [
+        `${tall}<script>addEventListener("load",()=>scrollTo(0,1200))</script>`,
+        tall,
+      ].map((body) =>
+        URL.createObjectURL(new Blob([body + FILE_PREVIEW_SCROLL_SCRIPT], { type: "text/html" })),
+      );
+      return { urls, [Symbol.dispose]: () => urls.forEach((url) => URL.revokeObjectURL(url)) };
+    })();
+    const [first, second] = pages.urls as [string, string];
+    const reports: Array<{ source: MessageEventSource | null; y: number }> = [];
+    const onMessage = (event: MessageEvent) => {
+      const scroll = readFilePreviewScroll(event.data);
+      if (scroll !== undefined) reports.push({ source: event.source, y: scroll.y });
+    };
+    window.addEventListener("message", onMessage);
+    using _listener = { [Symbol.dispose]: () => window.removeEventListener("message", onMessage) };
+    const frame = (src: string) => (
+      <PreviewPositionKey value="thread-a:report.html">
+        <div className="flex h-75 w-100 flex-col">
+          <BrowserDocumentFrame
+            src={src}
+            title="Report"
+            pdf={false}
+            documentKey="report:1"
+            documentId="report"
+          />
+        </div>
+      </PreviewPositionKey>
+    );
+    await using screen = await render(frame(first));
+    const iframes = () => Array.from(screen.container.querySelectorAll("iframe"));
+    await vi.waitFor(() => expect(reports.map((report) => report.y)).toContain(1200));
+
+    // Switching to another thread unmounts the preview; coming back mounts it again.
+    await screen.rerender(<div />);
+    await vi.waitFor(() => expect(iframes()).toEqual([]));
+    await screen.rerender(frame(second));
+    await vi.waitFor(() => expect(iframes().map((element) => element.src)).toEqual([second]));
+    const shown = iframes()[0]!.contentWindow;
+    await vi.waitFor(
+      () =>
+        expect(
+          reports.filter((report) => report.source === shown).map((report) => report.y),
+          "the remounted preview did not return to the reader's position",
+        ).toContain(1200),
+      { timeout: 3000 },
+    );
   });
 });
