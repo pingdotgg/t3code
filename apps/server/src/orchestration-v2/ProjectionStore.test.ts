@@ -335,9 +335,9 @@ it.effect("stops reading side chat activity before discarded command payloads", 
     yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = '{}'
       WHERE turn_item_id = 'item:side-tail:0'`;
     const digest = yield* ContextHandoffService.readSideChatDigest(store, source, [null]);
-    const render = (items: ReadonlyArray<string | OrchestrationV2TurnItem>) =>
-      ContextHandoffService.makeSideChatContext({ parentThreadId: threadId, digest: items });
-    assert.equal(render(digest.map((item) => item.line)), render(expected));
+    const render = (digest: ReadonlyArray<OrchestrationV2TurnItem>) =>
+      ContextHandoffService.makeSideChatContext({ parentThreadId: threadId, digest });
+    assert.equal(render(digest), render(expected));
   }).pipe(Effect.provide(layerTest)),
 );
 

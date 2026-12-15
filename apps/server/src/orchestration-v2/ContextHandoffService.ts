@@ -102,7 +102,7 @@ export interface ContextHandoffServiceV2Shape {
     readonly fromProviderInstanceId: ProviderInstanceId;
     readonly toProviderInstanceId: ProviderInstanceId;
     readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-    readonly parentItems: ReadonlyArray<string | OrchestrationV2TurnItem>;
+    readonly parentItems: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
 }
@@ -271,16 +271,18 @@ function makeForkDeltaSummary(input: {
 
 const SIDE_CHAT_CONTEXT_MAX_CHARS = 8_000;
 
+const SIDE_CHAT_DIGEST_PAGE_SIZE = 32;
+
+/** Visible parent items of `runIds`, oldest first, read newest first only until the context cap is filled. */
 export const readSideChatDigest = Effect.fn("orchestrationV2.contextHandoff.readSideChatDigest")(
   function* (
     store: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
     source: ForkHistorySource,
     runIds: ReadonlyArray<RunId | null>,
   ) {
-    const lines: Array<{ runId: RunId | null; line: string }> = [];
+    const items: Array<OrchestrationV2TurnItem> = [];
     let size = 0;
     let before: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
-    const limit = 32;
     while (runIds.length > 0) {
       const { turnItems } = yield* store.getThreadRecords(source.thread.id, ["turnItems"], {
         turnItemRunIds: runIds,
@@ -292,23 +294,22 @@ export const readSideChatDigest = Effect.fn("orchestrationV2.contextHandoff.read
           "checkpoint",
           "handoff",
         ],
-        turnItemTail: { limit, before },
+        turnItemTail: { limit: SIDE_CHAT_DIGEST_PAGE_SIZE, before },
       });
       const visible = visibleConversationItems(source, turnItems);
       for (let i = visible.length - 1; i >= 0; i--) {
         const item = visible[i]!;
         const line = summarizeDeltaItem(item);
         if (line === null) continue;
-        lines.push({ runId: item.runId, line });
+        items.push(item);
         size += line.length + 1;
-        // Keep the overflow line so the formatter emits its truncation notice.
-        if (size >= SIDE_CHAT_CONTEXT_MAX_CHARS) return lines.reverse();
+        // Keep the overflow item so the formatter emits its truncation notice.
+        if (size >= SIDE_CHAT_CONTEXT_MAX_CHARS) return items.reverse();
       }
-      if (turnItems.length < limit) break;
-      const first = turnItems[0]!;
-      before = { ordinal: first.ordinal, id: first.id };
+      if (turnItems.length < SIDE_CHAT_DIGEST_PAGE_SIZE) break;
+      before = { ordinal: turnItems[0]!.ordinal, id: turnItems[0]!.id };
     }
-    return lines.reverse();
+    return items.reverse();
   },
 );
 

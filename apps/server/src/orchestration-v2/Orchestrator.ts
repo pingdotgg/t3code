@@ -10243,7 +10243,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 pendingForkTransfer.sourceProviderInstanceId ?? modelSelection.instanceId,
               toProviderInstanceId: modelSelection.instanceId,
               coveredRunOrdinals: visibleDeltaRunOrdinals(sourceProjection, sideChatParentItems),
-              parentItems: sideChatParentItems.map((item) => ("line" in item ? item.line : item)),
+              parentItems: sideChatParentItems,
               createdAt: now,
             })
             .pipe(mapDispatchError(command));
