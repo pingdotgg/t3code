@@ -153,6 +153,7 @@ function ComposerCamera({ request }: { request: Capture }) {
   const overSheet = useRoute().name === "ThreadReviewComment";
   const gt = useGT();
   const camera = useRef<CameraView>(null);
+  const requestingMicrophone = useRef(false);
   const previewRatio = useRef(0);
   const [facing, setFacing] = useState<CameraType>("back");
   const [phase, dispatch] = useReducer(transition, "starting");
@@ -162,7 +163,7 @@ function ComposerCamera({ request }: { request: Capture }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the OS can stop the recorder and return a partial movie when the app backgrounds.
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "background") request.resolve(null);
+      if (state === "background" && !requestingMicrophone.current) request.resolve(null);
     });
     return () => subscription.remove();
   }, [request]);
@@ -175,10 +176,14 @@ function ComposerCamera({ request }: { request: Capture }) {
       const permission = await Camera.getMicrophonePermissionsAsync();
       if (!current) return;
       if (permission.granted) return dispatch("granted");
-      // The system sheet interrupts the touch. Always require a fresh hold after it.
-      const result = permission.canAskAgain
-        ? await Camera.requestMicrophonePermissionsAsync()
-        : permission;
+      // Android's permission activity backgrounds the app and interrupts the original hold.
+      let result = permission;
+      if (permission.canAskAgain) {
+        requestingMicrophone.current = true;
+        result = await Camera.requestMicrophonePermissionsAsync().finally(() => {
+          requestingMicrophone.current = false;
+        });
+      }
       if (!current) return;
       dispatch("release");
       if (!result.granted && !result.canAskAgain && request.resolve(null)) {
