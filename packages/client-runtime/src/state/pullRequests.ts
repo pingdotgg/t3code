@@ -1709,10 +1709,12 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         onAnswer: onAnswer.detail,
         concerns: samePullRequest,
         rereadWithoutReply: true,
-        // Reopening or a new head changes branch data and permissions the reply lacks.
+        // Closing, reopening or a new head changes branch data and permissions the reply lacks:
+        // GitHub only grants reopening once a pull request is closed.
         rereads: (value, reply) =>
           !isStalePullRequestReply(value, reply) &&
-          ((value.state === "closed" && reply.state === "open") ||
+          ((reply.state !== value.state &&
+            (reply.state === "closed" || value.state === "closed")) ||
             (reply.headSha !== undefined && reply.headSha !== value.headSha)),
         patch: (_input, value, _reference, reply) => {
           if (isStalePullRequestReply(value, reply)) return value;

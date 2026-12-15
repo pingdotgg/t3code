@@ -1455,8 +1455,8 @@ it.effect.each([
         expect(summary).not.toHaveProperty("mergeQueue");
         expect(summary).not.toHaveProperty("autoMergeMethod");
       }
-      // Only a reopen re-reads, for the branch data and permissions its reply lacks.
-      expect(reads).toBe(action === "reopen" ? 1 : 0);
+      // Only closing or reopening re-reads, for the branch data and permissions its reply lacks.
+      expect(reads).toBe(action === "reopen" || action === "close" ? 1 : 0);
     }),
   ),
 );
