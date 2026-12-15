@@ -66,6 +66,7 @@ import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { LRUCache } from "~/lib/lruCache";
 import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
 import { holdScrollTop } from "../pullRequest/holdLinkedNodeInView";
@@ -362,7 +363,9 @@ function LinkedPullRequestRow({
   const body = (
     <>
       <PullRequestStateGlyph state={link.state} isDraft={link.isDraft} />
-      <span className="min-w-0 flex-1 truncate text-sm">{link.title}</span>
+      <span className="min-w-0 flex-1 truncate text-sm" dir={textDirection(link.title)}>
+        {link.title}
+      </span>
       <PullRequestMetaLine className="shrink-0 text-xs text-muted-foreground">
         {link.closesIssue ? (
           <span>
@@ -822,6 +825,7 @@ function IssueDetailContent({
               <Input
                 autoFocus
                 aria-label={t("Issue title")}
+                dir={textDirection(titleDraft) ?? "auto"}
                 value={titleDraft}
                 disabled={saving}
                 onChange={(event) => setTitleDraft(event.target.value)}
@@ -850,6 +854,7 @@ function IssueDetailContent({
               <h2
                 data-privacy="title"
                 className="min-w-0 flex-1 text-base font-semibold leading-snug"
+                dir={textDirection(detail.title)}
               >
                 {detail.title}
               </h2>
@@ -892,62 +897,6 @@ function IssueDetailContent({
               issue: { ...reference, host: reference.host ?? detail.host },
             }}
           />
-
-          <div className="mt-4 space-y-2">
-            {detail.capabilities.labels || detail.labels.length > 0 ? (
-              <PullRequestMetaRow icon={<TagIcon className="size-3.5" />} label={t("Labels")}>
-                <span className="flex min-w-0 flex-wrap items-center gap-1">
-                  {detail.labels.length === 0 ? (
-                    <span className="text-muted-foreground">{t("None")}</span>
-                  ) : (
-                    detail.labels.map((label) => (
-                      <PullRequestLabelChip
-                        key={label.name}
-                        label={label}
-                        size="default"
-                        className="max-w-48"
-                      />
-                    ))
-                  )}
-                  {detail.capabilities.labels ? (
-                    <IssueLabelPicker
-                      environmentId={environmentId}
-                      reference={reference}
-                      detail={detail}
-                      allowed={canLabel}
-                      disabledReason={
-                        blocked ?? t("Changing labels needs triage access on this tracker.")
-                      }
-                    />
-                  ) : null}
-                </span>
-              </PullRequestMetaRow>
-            ) : null}
-            {detail.capabilities.assignees || detail.assignees.length > 0 ? (
-              <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={t("Assignees")}>
-                <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  {detail.assignees.length === 0 ? (
-                    <span className="text-muted-foreground">{t("None")}</span>
-                  ) : (
-                    detail.assignees.map((actor) => (
-                      <PullRequestActorLabel key={actor.login} actor={actor} />
-                    ))
-                  )}
-                  {detail.capabilities.assignees ? (
-                    <IssueAssigneePicker
-                      environmentId={environmentId}
-                      reference={reference}
-                      detail={detail}
-                      allowed={canAssign}
-                      disabledReason={
-                        blocked ?? t("Changing assignees needs triage access on this tracker.")
-                      }
-                    />
-                  ) : null}
-                </span>
-              </PullRequestMetaRow>
-            ) : null}
-          </div>
         </div>
 
         <PullRequestSection
@@ -1007,6 +956,66 @@ function IssueDetailContent({
         </PullRequestSection>
 
         {renderSupplement?.(detail)}
+        {detail.capabilities.labels ||
+        detail.labels.length > 0 ||
+        detail.capabilities.assignees ||
+        detail.assignees.length > 0 ? (
+          <div className="space-y-2 px-4 pb-3">
+            {detail.capabilities.labels || detail.labels.length > 0 ? (
+              <PullRequestMetaRow icon={<TagIcon className="size-3.5" />} label={t("Labels")}>
+                <span className="flex min-w-0 flex-wrap items-center gap-1">
+                  {detail.labels.length === 0 ? (
+                    <span className="text-muted-foreground">{t("None")}</span>
+                  ) : (
+                    detail.labels.map((label) => (
+                      <PullRequestLabelChip
+                        key={label.name}
+                        label={label}
+                        size="default"
+                        className="max-w-48"
+                      />
+                    ))
+                  )}
+                  {detail.capabilities.labels ? (
+                    <IssueLabelPicker
+                      environmentId={environmentId}
+                      reference={reference}
+                      detail={detail}
+                      allowed={canLabel}
+                      disabledReason={
+                        blocked ?? t("Changing labels needs triage access on this tracker.")
+                      }
+                    />
+                  ) : null}
+                </span>
+              </PullRequestMetaRow>
+            ) : null}
+            {detail.capabilities.assignees || detail.assignees.length > 0 ? (
+              <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={t("Assignees")}>
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  {detail.assignees.length === 0 ? (
+                    <span className="text-muted-foreground">{t("None")}</span>
+                  ) : (
+                    detail.assignees.map((actor) => (
+                      <PullRequestActorLabel key={actor.login} actor={actor} />
+                    ))
+                  )}
+                  {detail.capabilities.assignees ? (
+                    <IssueAssigneePicker
+                      environmentId={environmentId}
+                      reference={reference}
+                      detail={detail}
+                      allowed={canAssign}
+                      disabledReason={
+                        blocked ?? t("Changing assignees needs triage access on this tracker.")
+                      }
+                    />
+                  ) : null}
+                </span>
+              </PullRequestMetaRow>
+            ) : null}
+          </div>
+        ) : null}
         {detail.linkedPullRequests.length > 0 ? (
           <PullRequestSection
             key={`linked:${detail.url}`}

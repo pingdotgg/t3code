@@ -9,7 +9,9 @@ import { isPreviewFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import type { BranchToolbarHandle } from "../BranchToolbar";
 import type { ChatComposerHandle } from "./ChatComposer";
+import { ThreadFindBar } from "./ThreadFindBar";
 import { useChatShortcuts } from "./useChatShortcuts";
 
 const shortcutContext = {
@@ -28,6 +30,9 @@ const ctrl = (key: string, command: KeybindingCommand, shiftKey = false) => ({
   command,
   shortcut: { key, metaKey: false, ctrlKey: true, shiftKey, altKey: false, modKey: false },
 });
+
+const isMacBrowser = /Mac/i.test(navigator.platform);
+const modKeyName = isMacBrowser ? "Meta" : "Control";
 
 // Stands in for the right panel's launcher, which needs the whole app around it. Like the
 // real one it takes focus, advertises its letters in `data-surface-launcher-keys`, and
@@ -67,6 +72,7 @@ function Chat(props: {
   scriptsRan?: string[];
   queued?: string[];
   contextReads?: string[];
+  copied?: string[];
 }) {
   useChatShortcuts({
     enabled: true,
@@ -75,6 +81,7 @@ function Chat(props: {
       ctrl("m", "modelPicker.toggle", true),
       ctrl("x", "thread.stop", true),
       ctrl("u", "usage.cost"),
+      ctrl("c", "thread.copyReference", true),
       ...compileResolvedKeybindingsConfig([
         { key: "ctrl+shift+enter", command: "thread.steerQueuedMessage" },
         { key: "alt+arrowup", command: "thread.editQueuedMessage" },
@@ -101,6 +108,7 @@ function Chat(props: {
     closeThreadFind: () => void props.findCloses?.push("main"),
     commands: {
       "chat.find": () => void props.finds?.push("main"),
+      "thread.copyReference": () => void props.copied?.push("main"),
       "thread.stop": () => void props.stops?.push("main"),
       "thread.steerQueuedMessage": () => void props.queued?.push("main steer"),
       "thread.editQueuedMessage": () => void props.queued?.push("main edit"),
@@ -158,6 +166,7 @@ it("reads no context for a key bound only to commands it does not run", async ()
 const sideChatKeybindings: ResolvedKeybindingsConfig = [
   ctrl("m", "modelPicker.toggle", true),
   ctrl("x", "thread.stop", true),
+  ctrl("c", "thread.copyReference", true),
   // The default find and queue rules, with ctrl for mod so they match on every platform.
   ...compileResolvedKeybindingsConfig([
     { key: "ctrl+f", command: "chat.find", when: "!terminalFocus && !previewFocus" },
@@ -174,6 +183,7 @@ function SideChat(props: {
   finds?: string[];
   findCloses?: string[];
   queued?: string[];
+  copied?: string[];
 }) {
   const [composerElement, setComposerElement] = useState<HTMLDivElement | null>(null);
   useChatShortcuts({
@@ -198,6 +208,7 @@ function SideChat(props: {
     closeThreadFind: () => void props.findCloses?.push("side"),
     commands: {
       "thread.stop": () => void props.stops.push("stop"),
+      "thread.copyReference": () => void props.copied?.push("side"),
       "chat.find": () => void props.finds?.push("side"),
       "thread.steerQueuedMessage": () => void props.queued?.push("side steer"),
       "thread.editQueuedMessage": () => void props.queued?.push("side edit"),
@@ -342,4 +353,125 @@ it("runs right panel commands from inside a side chat pane, but not thread comma
   await userEvent.keyboard("q");
 
   expect(ran).toEqual(["toggle", "close", "toggle"]);
+});
+
+it("runs thread.copyReference for the side chat when focus is inside the side chat pane", async () => {
+  const copied: string[] = [];
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} copied={copied} />
+      <SideChat toggles={[]} stops={[]} copied={copied} />
+    </>,
+    options,
+  );
+
+  await userEvent.click(screen.getByLabelText("Side chat timeline"));
+  await userEvent.keyboard("{Control>}{Shift>}C{/Shift}{/Control}");
+  await userEvent.click(screen.getByLabelText("Main composer"));
+  await userEvent.keyboard("{Control>}{Shift>}C{/Shift}{/Control}");
+
+  expect(copied).toEqual(["side", "main"]);
+});
+
+it("steps find matches with Mod+G and Mod+Shift+G from the find input", async () => {
+  const steps: number[] = [];
+  await using screen = await render(
+    <ThreadFindBar
+      open
+      query="clamp"
+      matchCount={4}
+      status={null}
+      onRetry={() => {}}
+      activeIndex={0}
+      navigationId={1}
+      settled
+      focusRequestId={0}
+      onQueryChange={() => {}}
+      onNext={() => steps.push(1)}
+      onPrevious={() => steps.push(-1)}
+      onClose={() => {}}
+    />,
+    options,
+  );
+  await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
+
+  await userEvent.keyboard(`{${modKeyName}>}g{/${modKeyName}}`);
+  await userEvent.keyboard(`{${modKeyName}>}{Shift>}G{/Shift}{/${modKeyName}}`);
+
+  expect(steps).toEqual([1, -1]);
+});
+
+function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
+  useChatShortcuts({
+    enabled: true,
+    keybindings: [
+      {
+        command: "composer.branch",
+        shortcut: {
+          key: "g",
+          metaKey: isMacBrowser,
+          ctrlKey: !isMacBrowser,
+          shiftKey: true,
+          altKey: false,
+          modKey: false,
+        },
+      },
+    ],
+    scriptKeybindings: [],
+    getShortcutContext: () => shortcutContext,
+    threadFindActive: true,
+    composerRef: { current: null },
+    branchToolbarRef: {
+      // The stand-in branch toolbar implements only the method this test invokes.
+      current: {
+        openBranchPicker: () => void props.branchOpens.push("open"),
+      } as Partial<BranchToolbarHandle> as BranchToolbarHandle,
+    },
+    closeThreadFind: () => {},
+    commands: {},
+    fallback: () => undefined,
+  });
+  return (
+    <>
+      <textarea aria-label="Composer" />
+      <ThreadFindBar
+        open
+        query="clamp"
+        matchCount={4}
+        status={null}
+        onRetry={() => {}}
+        activeIndex={0}
+        navigationId={1}
+        settled
+        focusRequestId={0}
+        onQueryChange={() => {}}
+        onNext={() => props.steps.push(1)}
+        onPrevious={() => props.steps.push(-1)}
+        onClose={() => {}}
+      />
+    </>
+  );
+}
+
+it("lets the find input take Mod+Shift+G before the branch picker binding", async () => {
+  const branchOpens: string[] = [];
+  const steps: number[] = [];
+  await using screen = await render(
+    <ChatWithFindBar branchOpens={branchOpens} steps={steps} />,
+    options,
+  );
+  await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
+  await userEvent.keyboard(`{${modKeyName}>}{Shift>}G{/Shift}{/${modKeyName}}`);
+  expect(steps).toEqual([-1]);
+  expect(branchOpens).toEqual([]);
+
+  await userEvent.click(screen.getByRole("button", { name: "Previous match" }));
+  steps.length = 0;
+  await userEvent.keyboard(`{${modKeyName}>}{Shift>}G{/Shift}{/${modKeyName}}`);
+  expect(branchOpens).toEqual(["open"]);
+
+  await userEvent.click(screen.getByRole("textbox", { name: "Composer" }));
+  await userEvent.keyboard(`{${modKeyName}>}{Shift>}G{/Shift}{/${modKeyName}}`);
+  expect(steps).toEqual([]);
+  expect(branchOpens).toEqual(["open", "open"]);
 });

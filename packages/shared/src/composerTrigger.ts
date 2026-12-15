@@ -97,7 +97,7 @@ const CURRENCY_AMOUNT_QUERY = new RegExp(
  * (`$5-10`, `$1,000+`, `$5+tax`, `$20/month`, `$3/1M`, `$8/user/month`) and the punctuation after
  * one (`$10k.`, `($5)`). Partial forms (`$5-`, `$20/`) match so the menu doesn't flash.
  */
-export function isCurrencyAmountQuery(query: string): boolean {
+function isCurrencyAmountQuery(query: string): boolean {
   return CURRENCY_AMOUNT_QUERY.test(query);
 }
 
@@ -126,7 +126,7 @@ const SKILL_TRIGGER_PATTERN = new RegExp(
 );
 
 /** The skill trigger in a word, `null` for a money amount, or `undefined` when the word has none. */
-function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
+export function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
   const match = SKILL_TRIGGER_PATTERN.exec(token);
   if (!match) return undefined;
   const query = match[1] ?? "";
@@ -146,7 +146,7 @@ const PATH_TRIGGER_PATTERN = new RegExp(
   "u",
 );
 
-function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
+export function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
   const match = PATH_TRIGGER_PATTERN.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";

@@ -7959,6 +7959,23 @@
   "a47b852425d1385a": "Merged",
   "bcdbd67c1aa33eca": "Closed",
   "5fff69737b24d87d": "Draft",
+  "1957ad8996a70911": [
+    "Queued (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "locked",
+        "mergeable": "ready to merge",
+        "other": "awaiting checks",
+        "queued": "waiting",
+        "unmergeable": "cannot merge"
+      }
+    ],
+    ")"
+  ],
   "bcd1d2e96d012db8": "Resolve conflicts to merge",
   "3a7df0ca9bdb9d71": [
     "Auto-merge pending (",
@@ -7977,6 +7994,7 @@
   ],
   "4ab721c333742f36": "Auto-merge pending",
   "67fec35412208cff": "Checking stack…",
+  "c868b348e6b2f4b0": "Remove from queue",
   "1979bbf40d54e473": [
     "The ",
     [
@@ -8015,6 +8033,7 @@
     "?"
   ],
   "bea462493b01cdc4": "Enable auto-merge?",
+  "a8edc9a3b31cf829": "Remove from queue?",
   "9fa1f2b28f48c18f": "Disable auto-merge?",
   "1f0bc13704e0a537": [
     "Merge ",
@@ -9907,6 +9926,8 @@
   "667cfc8bcb7590ba": "Open sign-in page",
   "22061afc7cad5f74": "Address of the page your browser opened",
   "08ace06c89b1257e": "Finish sign-in",
+  "688280f8a1e75025": "Turn off",
+  "6a8ce5846e51d3bd": ["Turn off ", ["server"], " for agents in T3 Code"],
   "702686f194689cec": "Don't ask again",
   "8aecbd38f1facf71": "Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
   "3b4b7b3a42fdd919": ["Unpin ", ["title"]],
@@ -10786,6 +10807,7 @@
   "8657b4fbc05cc08e": "Verify Google account",
   "5bc8a1e94c73fec7": [["preview"], ", tool call failed"],
   "8c619cae0c6c6a08": [["preview"], ", signed in"],
+  "a10f79215faceff5": [["preview"], ", turned off"],
   "366f45c9a43941f7": "Opens this agent's thread. Long press to copy.",
   "ab6c733017464571": "Opens the sign-in. Long press to copy.",
   "27846e85774afe71": "Double tap to hide full details. Long press to copy.",
@@ -10816,6 +10838,7 @@
   "e51b0cbeb3a47ad6": ["Sent to ", ["name"]],
   "579588d6a5d4e933": "Supervision on · not added to this thread",
   "83be7aade7ff6360": "Signed in",
+  "2f534072153fe558": "Turned off",
   "ec21b232e0eacd4a": "Sign in",
   "fb0dd04bced1d557": "Show less",
   "44ac2acedecb3119": "Show full script",

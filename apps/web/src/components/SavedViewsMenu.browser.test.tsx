@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { page } from "vite-plus/test/browser";
 
 import { act, render, type Screen } from "../../test/render";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
@@ -121,5 +122,30 @@ describe("SavedViewsMenu", () => {
     await openMenu(screen);
     await choose("Delete view");
     expect(storedViews().map((view) => view.id)).toEqual(["authored"]);
+  });
+
+  it("lays a right-to-left view name out right to left in the trigger and item tooltips", async () => {
+    using fixture = setup();
+    const { menu } = fixture;
+    const name = "مراجعات الفريق المفتوحة (الأسبوع 2)";
+    localStorage.setItem(
+      PULL_REQUEST_SAVED_VIEWS_KEY,
+      JSON.stringify([{ id: "team", name, preferences: reviewing }]),
+    );
+    const tooltipDirection = () =>
+      vi.waitFor(() => {
+        const label = [...document.querySelectorAll<HTMLElement>("[data-slot='tooltip-popup'] *")]
+          .filter((element) => element.textContent === name)
+          .at(-1);
+        expect(label).toBeDefined();
+        return label!.closest("[dir]")?.getAttribute("dir");
+      });
+    await using screen = await render(menu());
+    await openMenu(screen);
+    await page.getByRole("menuitem", { name }).hover();
+    expect(await tooltipDirection()).toBe("rtl");
+    await choose(name);
+    await page.getByRole("button", { name: "Saved pull request views" }).hover();
+    expect(await tooltipDirection()).toBe("rtl");
   });
 });

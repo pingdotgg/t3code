@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import {
   threadAwaitsAdoption,
   threadHandoffClosesComposer,
@@ -16,6 +17,7 @@ import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { describeDraftContext } from "@t3tools/shared/composerContextReferences";
 
+import { environmentCatalog } from "~/connection/catalog";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { savePreviewDownload } from "~/browser/savePreviewDownload";
@@ -124,7 +126,7 @@ export function threadHandoffSendBlockReason(
 /**
  * Takes the client to where a moved thread continues, so the conversation reads as one thread:
  * its own connection to that machine when it has one, else a view over the link that pairs
- * with the machine by itself.
+ * with the machine by itself. A machine the user switched off is not followed: this copy stays.
  */
 export function ThreadHandoffFollower({
   shell,
@@ -132,6 +134,7 @@ export function ThreadHandoffFollower({
   readonly shell: HandoffShell | null | undefined;
 }) {
   const connected = useConnectedEnvironmentIds();
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const hasDraft = useComposerDraftStore(
     (state) =>
       shell != null && threadHasUnsentDraft(state, scopeThreadRef(shell.environmentId, shell.id)),
@@ -141,7 +144,8 @@ export function ThreadHandoffFollower({
     shell == null ||
     handoff?.state !== "departed" ||
     handoff.continuationPrompt !== undefined ||
-    hasDraft
+    hasDraft ||
+    environmentTurnedOff(catalog, handoff.environmentId)
   )
     return null;
   const there = scopeThreadRef(handoff.environmentId, handoff.threadId);

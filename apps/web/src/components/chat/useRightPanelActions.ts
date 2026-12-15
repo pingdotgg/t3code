@@ -6,7 +6,7 @@ import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadPreviewState } from "../../previewStateStore";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import {
@@ -128,7 +128,12 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (!activeThreadRef) return false;
     const { byThreadKey, toggle } = useRightPanelStore.getState();
     const { surfaces } = selectThreadRightPanelState(byThreadKey, activeThreadRef);
-    if (!diffAvailable && !surfaces.some((surface) => surface.kind === "diff")) return false;
+    // Without a Git diff, only a retained tool-call diff still has something to show.
+    const retainsToolCallDiff =
+      surfaces.some((surface) => surface.kind === "diff") &&
+      useDiffPanelStore.getState().byThreadKey[scopedThreadKey(activeThreadRef)]?.kind ===
+        "tool-call";
+    if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
     if (!diffOpen) {
       onDiffPanelOpen?.();
     }
@@ -177,7 +182,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const addDiffSurface = () => {
     if (!activeThreadRef || !diffAvailable) return;
     selectDiffRepository();
-    useDiffPanelStore.getState().selectGitScope(activeThreadRef, "branch");
+    useDiffPanelStore.getState().selectDefaultScope(activeThreadRef);
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   };
@@ -327,9 +332,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const moveRightPanelSurfacesStable = useStableCallback(moveRightPanelSurfaces);
   const copyRightPanelFilePath = (relativePath: string) => {
+    const cwd = gitCwd ?? activeProjectCwd;
     const clipboardPath = formatFilePathForClipboard(
-      relativePath,
-      resolvePathLinkTarget(relativePath, gitCwd ?? activeProjectCwd ?? ""),
+      cwd ? resolveWorkspaceFilePath(relativePath, cwd) : relativePath,
     );
     void writeTextToClipboard(clipboardPath).then(undefined, (error) => {
       toastManager.add(

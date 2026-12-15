@@ -49,6 +49,7 @@ import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
 import { useClientSettings } from "../../hooks/useSettings";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
+import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
@@ -259,7 +260,7 @@ function ThreadDetailsPanelContents(props: ThreadDetailsPanelProps) {
               (showTerminalButton && props.gitCwd !== null)),
           scripts: visible.scripts && props.activeProjectScripts !== undefined,
           branch: offersGit && folderIsRepo && visible.branch,
-          // Without a branch selector, linked pull requests still need somewhere to show.
+          // Without a branch selector, linked pull requests and issues still need somewhere to show.
           pullRequests: !(offersGit && folderIsRepo) && visible.branch,
           // A plain folder that tracks repositories is not asked to become one itself.
           git:
@@ -364,11 +365,14 @@ function ThreadDetailsPanelContents(props: ThreadDetailsPanelProps) {
                   />
                 ) : null}
                 {show.pullRequests ? (
-                  <ThreadDetailsThreadPrRows
-                    threadRef={activeThreadRef}
-                    project={project}
-                    composerTarget={props.composerDraftTarget}
-                  />
+                  <>
+                    <ThreadDetailsThreadPrRows
+                      threadRef={activeThreadRef}
+                      project={project}
+                      composerTarget={props.composerDraftTarget}
+                    />
+                    <ThreadDetailsThreadIssueRows threadRef={activeThreadRef} />
+                  </>
                 ) : null}
                 {!workspace && props.gitCwd && showIssues && issuesPlacement === "inline" ? (
                   <div className="space-y-1">

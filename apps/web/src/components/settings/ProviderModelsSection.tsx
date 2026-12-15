@@ -389,6 +389,7 @@ export function ProviderModelsSection({
       <div className="flex flex-wrap items-center justify-between gap-2">
         {showFilter ? (
           <Input
+            dir="auto"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
             onKeyDown={(event) => {
@@ -669,7 +670,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
           }
           label={
             <>
-              <div>{model.name}</div>
+              <div dir="auto">{model.name}</div>
               {model.name !== model.slug ? (
                 <code className="font-mono text-2xs text-muted-foreground">{model.slug}</code>
               ) : null}
@@ -677,7 +678,9 @@ const ProviderModelRow = memo(function ProviderModelRow({
           }
           align="start"
         >
-          <span className={cn(nameClassName, "max-w-full shrink-0 truncate")}>{model.name}</span>
+          <span dir="auto" className={cn(nameClassName, "max-w-full shrink-0 truncate")}>
+            {model.name}
+          </span>
           {model.name !== model.slug ? (
             <code className="truncate font-mono text-2xs text-muted-foreground/70">
               {model.slug}

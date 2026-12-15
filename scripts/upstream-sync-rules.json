@@ -79,7 +79,8 @@
     "447c4291c4": "apps/mobile-nitro 审查器修复：本 fork 已裁剪 mobile-nitro",
     "734197d057": "apps/mobile-nitro 无 Expo 发版构建：本 fork 已裁剪 mobile-nitro",
     "755a820b2f": "Azure DevOps Server PR URL 识别：本 fork 未启用 Azure DevOps",
-    "321ae585f7": "上游 nightly 发布回滚脚本：本 fork 使用 fork-release.yml 发布路径"
+    "321ae585f7": "上游 nightly 发布回滚脚本：本 fork 使用 fork-release.yml 发布路径",
+    "74e7897565": "自定义前端命令面板：本 fork 已裁剪 DesktopCustomFrontend/FrontendServer，不引入无桌面端实现的死入口"
   },
   "optionalCommits": {
     "49f8de130a": "Windows 内联路径解析：本 fork 已退役原生 Windows",

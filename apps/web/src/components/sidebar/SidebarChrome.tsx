@@ -34,6 +34,8 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { useAtomValue } from "@effect/atom-react";
+import { hasMcpFailuresAtom } from "../../state/presentation";
 import { cn } from "../../lib/utils";
 import { setPrivacyModeEnabled, usePrivacyModeEnabled } from "../../privacy/privacyMode";
 import {
@@ -276,6 +278,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const pullRequestsSupported = usePullRequestsSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
   const environmentIds = useConnectedEnvironmentIds();
@@ -331,7 +334,17 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const shortcuts = [
     {
       id: "settings",
-      icon: <SettingsIcon />,
+      icon: (
+        <span className="relative inline-flex">
+          <SettingsIcon />
+          {hasMcpFailures ? (
+            <span
+              aria-hidden
+              className="absolute right-0 top-0 size-2 rounded-full bg-warning ring-2 ring-sidebar"
+            />
+          ) : null}
+        </span>
+      ),
       label: t("Settings"),
       current: pathname.startsWith("/settings"),
       onClick: handleSettingsClick,

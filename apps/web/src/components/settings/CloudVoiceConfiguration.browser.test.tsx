@@ -48,12 +48,13 @@ const id = EnvironmentId.make("voice-host");
 async function withVoicePanel(
   route: (url: URL, request: RequestInfo | URL, init?: RequestInit) => Promise<Response> | null,
   body: (screen: Awaited<ReturnType<typeof render>>) => Promise<void>,
+  httpBaseUrl = window.location.origin,
 ) {
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, uiLanguage: "en" });
   const target = new PrimaryConnectionTarget({
     environmentId: id,
     label: "Laptop",
-    httpBaseUrl: window.location.origin,
+    httpBaseUrl,
     wsBaseUrl: "ws://localhost",
   });
   const prepared = Option.some({

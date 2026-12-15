@@ -28,6 +28,7 @@ import {
   type EnvironmentPresentation,
 } from "../../state/environments";
 import { primaryServerKeybindingsAtom } from "../../state/server";
+import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { ProjectLabel } from "../ProjectLabel";
@@ -313,7 +314,11 @@ function ScopeOptionLabel({
     <>
       <PickerRowContent
         icon={option.icon}
-        title={<span className="truncate">{option.displayLabel ?? option.label}</span>}
+        title={
+          <span className="truncate" dir={textDirection(option.label)}>
+            {option.displayLabel ?? option.label}
+          </span>
+        }
         description={
           option.displaySecondary || option.secondary ? (
             <span className="truncate text-xs text-muted-foreground">
@@ -382,10 +387,14 @@ function ScopeMenu({
     <Trigger
       aria-label={`${ariaLabel}: ${label}`}
       render={<Button variant="outline" size="sm" />}
-      className="min-w-0 max-w-[min(100%,14rem)] shrink"
+      // A percentage max-width is ignored when sizing the wrapping group, so the group would
+      // reserve the full label width. A fixed cap plus shrink keeps narrow rows inside the page.
+      className="min-w-0 max-w-72 shrink"
     >
       {icon}
-      <span className="min-w-0 truncate">{displayLabel ?? label}</span>
+      <span className="min-w-0 truncate" dir={textDirection(label)}>
+        {displayLabel ?? label}
+      </span>
       <ChevronDownIcon
         aria-hidden
         strokeWidth={1.75}

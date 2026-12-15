@@ -4235,7 +4235,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect.each(["before", "during"] as const)(
-    "surfaces MCP startup failures %s the turn in both chat and session startupFailures",
+    "keeps MCP startup failures %s the turn out of chat and routes sign-in to the session",
     (timing) =>
       Effect.gen(function* () {
         const nativeThreadId = "mcp-startup-failed-thread";
@@ -4339,10 +4339,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ? [[event.turnItem.title, event.turnItem.mcpSignIn?.server ?? null]]
             : [],
         );
-        assert.deepEqual(notices, [
-          ["MCP server example_mcp failed to start", null],
-          ["MCP server login_mcp failed to start", "login_mcp"],
-        ]);
+        assert.deepEqual(notices, []);
         const failures = yield* sessions.startupFailures;
         assert.deepEqual(
           failures.map(({ name, signIn }) => [name, signIn]),
@@ -4355,90 +4352,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ],
         );
       }).pipe(Effect.provide(layerAdapterTest)),
-  );
-
-  it.effect("skips both Settings failures and chat notices for disabled agent MCP servers", () =>
-    Effect.gen(function* () {
-      const nativeThreadId = "mcp-disabled-thread";
-      const nativeTurnId = "mcp-disabled-turn";
-      const preamble = codexReplayPreamble({
-        nativeThreadId,
-        nativeTurnId,
-        prompt: "use example_mcp",
-      });
-      const transcript = makeCodexReplayTranscript({
-        scenario: "codex-mcp-startup-disabled",
-        entries: [
-          ...preamble,
-          {
-            type: "emit_inbound",
-            label: "mcp-failed",
-            frame: {
-              method: "mcpServer/startupStatus/updated",
-              params: {
-                threadId: nativeThreadId,
-                name: "example_mcp",
-                status: "failed",
-                error: "MCP client for `example_mcp` failed to start",
-                failureReason: null,
-              },
-            },
-          },
-          {
-            type: "emit_inbound",
-            label: "mcp-not-logged-in",
-            frame: {
-              method: "mcpServer/startupStatus/updated",
-              params: {
-                threadId: nativeThreadId,
-                name: "login_mcp",
-                status: "failed",
-                error:
-                  "The login_mcp MCP server is not logged in. Run `codex mcp login login_mcp`.",
-                failureReason: null,
-              },
-            },
-          },
-          {
-            type: "emit_inbound",
-            label: "complete",
-            frame: {
-              method: "turn/completed",
-              params: {
-                threadId: nativeThreadId,
-                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
-              },
-            },
-          },
-        ],
-      });
-      const harness = yield* makeCodexReplayHarness(transcript);
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      yield* harness.runtime.startTurn(
-        makeCodexTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("mcp-startup-disabled-attempt"),
-          text: "use example_mcp",
-        }),
-      );
-      yield* harness.firstTerminal;
-      const notices = harness.events.flatMap((event) =>
-        event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
-          ? [[event.turnItem.title, event.turnItem.mcpSignIn?.server ?? null]]
-          : [],
-      );
-      assert.deepEqual(notices, []);
-      assert.deepEqual(yield* sessions.startupFailures, []);
-    }).pipe(
-      Effect.provide(
-        Layer.merge(
-          layerAdapterTest,
-          ServerSettings.layerTest({ disabledAgentMcpServers: ["example_mcp", "login_mcp"] }),
-        ),
-      ),
-    ),
   );
 
   it.effect("stops asking for commands the user allowed for the session", () =>

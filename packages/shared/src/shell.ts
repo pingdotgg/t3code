@@ -52,20 +52,22 @@ export type SpawnExecutableResolver = (
   env: NodeJS.ProcessEnv,
 ) => string | undefined | Promise<string | undefined>;
 
+export async function isExecutableFileWithNode(filePath: string): Promise<boolean> {
+  try {
+    if (!(await NodeFS.promises.stat(filePath)).isFile()) return false;
+    await NodeFS.promises.access(filePath, NodeFS.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function resolveSpawnExecutableWithNode(
   command: string,
   _platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
 ): Promise<string | undefined> {
-  const executable = async (candidate: string) => {
-    try {
-      if (!(await NodeFS.promises.stat(candidate)).isFile()) return false;
-      await NodeFS.promises.access(candidate, NodeFS.constants.X_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  };
+  const executable = (candidate: string) => isExecutableFileWithNode(candidate);
 
   if (command.includes("/")) return (await executable(command)) ? command : undefined;
   const pathValue = readEnvPath(env) ?? "";

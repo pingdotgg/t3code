@@ -1936,11 +1936,17 @@ describe("v2 run and attempt history", () => {
     );
   });
 
-  it.each([false])(
-    "folds a stopped turn once a newer turn has run after it (stop requested first: %s)",
-    (requestedFirst) => {
+  it.each([
+    [false, "interrupted", 5, "Stopped after 5s"],
+    // The turn runs until its stop lands; a background command that finished later adds nothing.
+    [false, "completed", 9, "Stopped after 5s"],
+    // A restart cancels the command without a stop event.
+    [false, "cancelled", 7, "Worked for 7s"],
+  ] as const)(
+    "folds a stopped turn once a newer turn has run after it (stop requested first: %s, last work %s)",
+    (requestedFirst, lastWorkStatus, lastWorkEnd, expectedLabel) => {
       const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
-      const work = (id: string, runId: string, second: number) => ({
+      const work = (id: string, runId: string, second: number, endedSecond?: number) => ({
         id,
         kind: "work" as const,
         createdAt: time(second),
@@ -1950,6 +1956,17 @@ describe("v2 run and attempt history", () => {
           runId: runId as never,
           label: "Ran command",
           tone: "tool" as const,
+          ...(endedSecond === undefined
+            ? {}
+            : {
+                projectedItem: {
+                  item: {
+                    type: "command_execution",
+                    status: lastWorkStatus,
+                    completedAt: DateTime.makeUnsafe(time(endedSecond)),
+                  },
+                } as never,
+              }),
         },
       });
       const message = (
@@ -2008,8 +2025,8 @@ describe("v2 run and attempt history", () => {
           message("prompt-1", "user", null, 0),
           ...(requestedFirst ? [interrupt("run_interrupt_request", 1)] : []),
           work("stopped-work-1", "turn-1", 2),
-          work("stopped-work-2", "turn-1", 4),
-          interrupt("run_interrupt_result", 5),
+          work("stopped-work-2", "turn-1", 4, lastWorkEnd),
+          ...(lastWorkStatus === "cancelled" ? [] : [interrupt("run_interrupt_result", 5)]),
           message("prompt-2", "user", null, 10),
           work("next-work", "turn-2", 12),
           message("next-reply", "assistant", "turn-2", 14),
@@ -2030,11 +2047,8 @@ describe("v2 run and attempt history", () => {
       expect(foldedRunIds).toContain("turn-1");
       expect(rows.some((row) => row.id === "stopped-work-1")).toBe(false);
       const stopped = rows.find((row) => row.id === "turn-fold:turn-1");
-      expect(stopped).toMatchObject({ label: { status: "stopped", duration: "4s" } });
       if (stopped?.kind !== "turn-fold") throw new Error("Missing stopped turn fold");
-      expect(formatTurnFoldLabel(stopped.label, translateUi.bind(null, "en"))).toBe(
-        "Stopped after 4s",
-      );
+      expect(formatTurnFoldLabel(stopped.label, translateUi.bind(null, "en"))).toBe(expectedLabel);
     },
   );
 });
@@ -2693,6 +2707,65 @@ describe("linked timeline resources", () => {
       expect(visibleTools.includes("delegate-b")).toBe(status === "running");
     },
   );
+
+  it("counts delegate_task children while their delegation rows trail the run", () => {
+    const child = (id: string): TimelineEntry => ({
+      id,
+      kind: "event",
+      createdAt: "2026-09-08T10:00:02Z",
+      projectedItem: {
+        item: {
+          id,
+          type: "subagent",
+          runId,
+          status: "running",
+          origin: "app_owned",
+          subagentId: id,
+          prompt: id,
+          childThreadId: null,
+        },
+      } as OrchestrationV2ProjectedTurnItem,
+    });
+    const delegation = (id: string, taskId: string): TimelineEntry => ({
+      id,
+      kind: "work",
+      createdAt: "2026-09-08T10:00:03Z",
+      entry: {
+        id,
+        runId,
+        createdAt: "2026-09-08T10:00:03Z",
+        label: "Delegated a child task",
+        tone: "tool",
+        itemType: "dynamic_tool",
+        toolLifecycleStatus: "completed",
+        projectedItem: {
+          item: {
+            id,
+            runId,
+            type: "dynamic_tool",
+            status: "completed",
+            toolName: "t3-code.delegate_task",
+            input: { task: taskId },
+            output: { taskId },
+          },
+        } as OrchestrationV2ProjectedTurnItem,
+      },
+    });
+    const rows = deriveMessagesTimelineRows({
+      ...common,
+      isWorking: true,
+      runningRunId: runId,
+      timelineEntries: [
+        child("a"),
+        child("b"),
+        delegation("delegate-a", "a"),
+        delegation("delegate-b", "b"),
+      ],
+    });
+    expect(rows.find((row) => row.kind === "thinking")).toMatchObject({
+      waitingOnSubagents: 2,
+    });
+  });
 
   it("keeps created-chat summaries after the final answer and folds only their timeline rows", () => {
     const timelineEntries = [

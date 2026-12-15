@@ -474,6 +474,7 @@ export function AddUsageLimitSourceDialog({
               <Label htmlFor="usage-source-label">{t("Label (optional)")}</Label>
               <Input
                 id="usage-source-label"
+                dir="auto"
                 placeholder={
                   openAiCosts
                     ? t("Codex API")

@@ -22,6 +22,7 @@ import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
+import { textDirection } from "~/textDirection";
 import { useClientSettings } from "~/hooks/useSettings";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import { useUiTranslation } from "~/hooks/useUiTranslation";
@@ -529,6 +530,10 @@ export function DraftHeroHeadline({
           render={
             <ComboboxTrigger
               render={<InlineButton tone="picker" />}
+              // A combobox is named only by attributes, never by the project name inside it.
+              aria-label={
+                isScratchDraft ? t("No project") : (displayProjectTitle ?? t("Choose a project"))
+              }
               data-draft-project-trigger=""
               className="pointer-events-auto min-w-0 max-w-full align-baseline"
             />
@@ -541,7 +546,9 @@ export function DraftHeroHeadline({
           />
         </TooltipTrigger>
         {displayProjectTitle && !isScratchDraft ? (
-          <TooltipPopup side="top">{displayProjectTitle}</TooltipPopup>
+          <TooltipPopup side="top" dir={textDirection(displayProjectTitle)}>
+            {displayProjectTitle}
+          </TooltipPopup>
         ) : null}
       </Tooltip>
       <ComboboxPopup

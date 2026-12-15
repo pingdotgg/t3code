@@ -622,7 +622,7 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
 }
 
 const FOOTER_SEGMENT =
-  "flex min-h-6.5 cursor-pointer items-center justify-center gap-1 rounded-md px-2 pointer-coarse:min-h-11 text-muted-foreground text-xs outline-none transition-colors duration-150 hover:text-foreground data-checked:bg-popover dark:data-checked:bg-foreground/[0.14] data-checked:font-medium data-checked:text-foreground not-focus-visible:data-checked:ring-1 not-focus-visible:data-checked:ring-inset not-focus-visible:data-checked:ring-border/60 dark:not-focus-visible:data-checked:ring-white/10 data-checked:shadow-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+  "flex min-h-6.5 cursor-pointer items-center justify-center gap-1 rounded-md px-2 pointer-coarse:min-h-11 text-muted-foreground text-xs outline-none transition-colors duration-150 hover:text-foreground data-checked:bg-popover dark:data-checked:bg-foreground/[0.14] data-checked:font-medium data-checked:text-foreground not-focus-visible:data-checked:ring-1 not-focus-visible:data-checked:ring-inset not-focus-visible:data-checked:ring-border/60 dark:not-focus-visible:data-checked:ring-white/10 data-checked:shadow-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:data-checked:outline-2 forced-colors:data-checked:outline-solid forced-colors:data-checked:-outline-offset-2 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:data-checked:focus-visible:outline-4 forced-colors:data-checked:focus-visible:outline-double forced-colors:data-checked:focus-visible:-outline-offset-4";
 
 function SpeedSegment(props: {
   checked: boolean;

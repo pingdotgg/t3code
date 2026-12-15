@@ -3,14 +3,26 @@ import type {
   EnvironmentId,
   PullRequestAction,
   PullRequestMergeMethod,
+  PullRequestRef,
   PullRequestUpdateMethod,
 } from "@t3tools/contracts";
-import { CheckIcon, ChevronDownIcon, FolderGit2Icon, GitBranchIcon, PlayIcon } from "lucide-react";
-import { Select, T } from "gt-react";
-import type { ReactNode } from "react";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  FolderGit2Icon,
+  GitBranchIcon,
+  MessageSquareIcon,
+  PlayIcon,
+} from "lucide-react";
+import { msg, Select, T, useGT } from "gt-react";
+import { useId, useState, type ReactNode } from "react";
 
 import { AnimatedWidth } from "~/components/AnimatedWidth";
+import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { pullRequestEnvironment } from "~/state/pullRequests";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -24,10 +36,16 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import type { resolvePullRequestPrimaryControl } from "./pullRequestDetail.logic";
+import { toastManager } from "../ui/toast";
+import { readableFailure, type resolvePullRequestPrimaryControl } from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import type { resolvePullRequestState } from "./pullRequestPresentation";
+import { ApprovalNote, type resolvePullRequestState } from "./pullRequestPresentation";
 import type { PickableEnvironment } from "./pullRequestProjectAssignment.logic";
+import {
+  pullRequestReviewKey,
+  usePendingReviewComments,
+  usePullRequestReviewStore,
+} from "./pullRequestReviewStore";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import type { ChangeRequestTermKind } from "./changeRequestTerm";
@@ -454,6 +472,185 @@ export function PullRequestApproveWorkflowsButton({
             ? t("Confirm approve?")
             : t("Approve workflows to run")
       }
+    />
+  );
+}
+
+export function PullRequestApproveAction({
+  environmentId,
+  reference,
+  pullRequestKey,
+  headSha,
+  viewerReview,
+  reviewsReadAt,
+  emphasized,
+  approvalAdvisory,
+  onFinishReview,
+  onApproved,
+}: {
+  environmentId: EnvironmentId;
+  reference: PullRequestRef;
+  pullRequestKey: string;
+  headSha: string | undefined;
+  viewerReview: "approve" | "approved";
+  reviewsReadAt: number;
+  emphasized: boolean;
+  approvalAdvisory: boolean;
+  onFinishReview: () => void;
+  onApproved: () => void;
+}) {
+  const gt = useGT();
+  const inlineConfirm = useInlineActionConfirm(pullRequestKey);
+  const approvalNoteId = useId();
+  const [pending, setPending] = useState(false);
+  // Holds the approved state until a subsequent activity read lands or the head moves;
+  // `readAt` latches on the first render after completion so mid-flight refreshes do not clear it.
+  const [approvedHead, setApprovedHead] = useState<{
+    readonly sha: string | undefined;
+    readonly readAt: number | null;
+  } | null>(null);
+  if (approvedHead !== null) {
+    if (approvedHead.sha !== headSha || viewerReview === "approved") {
+      setApprovedHead(null);
+    } else if (approvedHead.readAt === null) {
+      setApprovedHead({ sha: approvedHead.sha, readAt: reviewsReadAt });
+    } else if (approvedHead.readAt !== reviewsReadAt) {
+      setApprovedHead(null);
+    }
+  }
+  const pendingComments = usePendingReviewComments(reference);
+  const reviewKey = pullRequestReviewKey(reference);
+  const summaryStarted = usePullRequestReviewStore(
+    (store) => (store.summaries[reviewKey] ?? "").trim().length > 0,
+  );
+  const submitReview = useAtomCommand(pullRequestEnvironment.submitReview, {
+    reportFailure: false,
+  });
+  const variant = emphasized ? "default" : "outline";
+  const tooltip = (label: string) => {
+    if (!approvalAdvisory) return label;
+    return (
+      <>
+        {label}
+        <span className="mt-0.5 block text-muted-foreground">
+          <ApprovalNote />
+        </span>
+      </>
+    );
+  };
+
+  // A started draft is finished in the composer so one-click approve never leaves it behind.
+  if (pendingComments.length > 0 || summaryStarted) {
+    return (
+      <SharedTooltipTrigger
+        render={
+          <span className="inline-flex shrink-0">
+            <Button size="xs" variant={variant} onClick={onFinishReview}>
+              <MessageSquareIcon aria-hidden className="size-3.5" />
+              <span className="@max-[30rem]/pr-header:sr-only">
+                <T>Finish review</T>
+              </span>
+            </Button>
+          </span>
+        }
+        label={
+          <>
+            <T>Finish review</T>
+          </>
+        }
+      />
+    );
+  }
+
+  if (viewerReview === "approved" || approvedHead !== null) {
+    const approvedLabel = gt`You approved`;
+    return (
+      <SharedTooltipTrigger
+        key="approved"
+        render={
+          <Badge
+            size="control"
+            variant="outline"
+            role="img"
+            aria-label={approvedLabel}
+            tabIndex={approvalAdvisory ? 0 : undefined}
+          >
+            <CheckIcon aria-hidden className="size-3.5" />
+            <span className="@max-[30rem]/pr-header:hidden">{approvedLabel}</span>
+          </Badge>
+        }
+        label={tooltip(approvedLabel)}
+      />
+    );
+  }
+
+  const approve = async () => {
+    if (pending) return;
+    setPending(true);
+    const result = await submitReview({
+      environmentId,
+      input: {
+        ...reference,
+        ...(headSha === undefined ? {} : { expectedHeadSha: headSha }),
+        verdict: "approve",
+        body: "",
+        comments: [],
+      },
+    });
+    setPending(false);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: m(msg("The review could not be submitted")),
+        description: readableFailure(
+          squashAtomCommandFailure(result),
+          m(msg("Something went wrong. Try again.")),
+        ),
+      });
+    } else {
+      setApprovedHead({ sha: headSha, readAt: null });
+      toastManager.add({
+        type: "success",
+        title: m(msg("Review submitted")),
+      });
+    }
+    onApproved();
+  };
+
+  const armed = inlineConfirm.isArmed("approve-review");
+  const approveLabel = gt({ context: "review verdict" })`Approve`;
+  const label = pending ? gt`Approving...` : armed ? gt`Confirm approve?` : approveLabel;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span className="inline-flex shrink-0">
+          <Button
+            size="xs"
+            variant={variant}
+            disabled={pending}
+            {...inlineConfirm.props("approve-review", () => void approve())}
+            aria-label={label}
+            aria-describedby={approvalAdvisory ? approvalNoteId : undefined}
+          >
+            <CheckIcon aria-hidden className="size-3.5" />
+            <AnimatedWidth className={cn(!armed && !pending && "@max-[30rem]/pr-header:hidden")}>
+              <span className="grid">
+                <span aria-hidden className="invisible col-start-1 row-start-1">
+                  {approveLabel}
+                </span>
+                <span className="col-start-1 row-start-1">{label}</span>
+              </span>
+            </AnimatedWidth>
+          </Button>
+          {/* The tooltip anchors to the wrapper for disabled hover, so the button needs its own. */}
+          {approvalAdvisory ? (
+            <span id={approvalNoteId} hidden>
+              <ApprovalNote />
+            </span>
+          ) : null}
+        </span>
+      }
+      label={tooltip(label)}
     />
   );
 }

@@ -6781,6 +6781,18 @@ const zhCN: Readonly<Record<string, string>> = {
   "Could not start Meituan OIDC sign-in.": "无法启动美团 OIDC 授权登录。",
   "Could not cancel Meituan OIDC sign-in.": "无法取消美团 OIDC 授权登录。",
   "Verifying...": "校验中…",
+  "No messages yet": "暂无消息",
+  "This device host no longer exists.": "此设备主机已不存在。",
+  "Default actions": "默认操作",
+  "Inherited by every project on this environment unless overridden.":
+    "此环境中的每个项目都会继承，除非另行覆盖。",
+  "Runs in each project's checkout or worktree, with an optional shortcut.":
+    "在每个项目的工作副本或工作树中运行，可设置快捷键。",
+  "Runs in this checkout or its worktree, with an optional shortcut.":
+    "在此工作副本或其工作树中运行，可设置快捷键。",
+  "Choose a project to manage its name, icon, checkouts and actions.":
+    "选择一个项目，管理其名称、图标、工作副本和操作。",
+  "Your projects": "你的项目",
 };
 
 export function hasUiTranslation(message: string): boolean {

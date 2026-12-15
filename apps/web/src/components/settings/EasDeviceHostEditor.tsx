@@ -64,6 +64,8 @@ export function EasDeviceHostEditor(props: {
   environmentId: EnvironmentId;
   host: EasDeviceHostConfig;
   isNew: boolean;
+  /** Another client or an agent removed the host being edited, and saving would add it back. */
+  removed: boolean;
   busy: boolean;
   onSave: (host: EasDeviceHostConfig) => void;
   onClose: () => void;
@@ -185,7 +187,7 @@ export function EasDeviceHostEditor(props: {
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-            if (valid && !props.busy) props.onSave(next);
+            if (valid && !props.busy && !props.removed) props.onSave(next);
           }}
         >
           <DialogHeader>
@@ -355,12 +357,17 @@ export function EasDeviceHostEditor(props: {
                 {problem}
               </p>
             )}
+            {props.removed ? (
+              <p className="text-xs text-destructive" role="alert">
+                {t("This device host no longer exists.")}
+              </p>
+            ) : null}
           </DialogPanel>
           <DialogFooter>
             <Button type="button" variant="ghost" disabled={props.busy} onClick={props.onClose}>
               {t("Cancel")}
             </Button>
-            <Button type="submit" disabled={props.busy || !valid}>
+            <Button type="submit" disabled={props.busy || !valid || props.removed}>
               {props.busy ? <Spinner size="xs" /> : null}
               {t("Save host")}
             </Button>

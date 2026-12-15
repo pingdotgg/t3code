@@ -77,6 +77,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { textDirection } from "~/textDirection";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
@@ -348,7 +349,11 @@ export function ThreadDetailsPrRow({
           label: (
             <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
               <div className="flex min-w-0 items-baseline gap-1.5 text-xs leading-none">
-                <span data-privacy="title" className="min-w-0 truncate font-medium text-foreground">
+                <span
+                  data-privacy="title"
+                  className="min-w-0 truncate font-medium text-foreground"
+                  dir={textDirection(detail.title)}
+                >
                   {detail.title}
                 </span>
                 <span data-privacy="title" className="shrink-0 text-muted-foreground">

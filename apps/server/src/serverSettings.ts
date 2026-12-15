@@ -2337,25 +2337,6 @@ export const layer = Layer.effect(ServerSettingsService, make).pipe(
   Layer.provide(RepositoryIdentityResolver.layer),
 );
 
-const readServerSettingsFlag = (
-  settings: Option.Option<ServerSettingsService["Service"]>,
-  check: (current: ServerSettings) => boolean,
-) =>
-  Option.isNone(settings)
-    ? Effect.succeed(false)
-    : settings.value.getSettings.pipe(
-        Effect.map(check),
-        Effect.orElseSucceed(() => false),
-      );
-
-/**
- * Whether the user turned off the agent's own MCP server `server` on this environment.
- */
-export const agentMcpServerOff = (
-  settings: Option.Option<ServerSettingsService["Service"]>,
-  server: string,
-) => readServerSettingsFlag(settings, (current) => isAgentMcpServerOff(current, server));
-
 /**
  * Whether the user turned off `server`'s MCP sign-in notice on this environment, or turned the
  * agent's own server of that name off.
@@ -2364,8 +2345,12 @@ export const mcpSignInNoticeDismissed = (
   settings: Option.Option<ServerSettingsService["Service"]>,
   server: string,
 ) =>
-  readServerSettingsFlag(
-    settings,
-    (current) =>
-      current.dismissedMcpSignIns.includes(server) || isAgentMcpServerOff(current, server),
-  );
+  Option.isNone(settings)
+    ? Effect.succeed(false)
+    : settings.value.getSettings.pipe(
+        Effect.map(
+          (current) =>
+            current.dismissedMcpSignIns.includes(server) || isAgentMcpServerOff(current, server),
+        ),
+        Effect.orElseSucceed(() => false),
+      );

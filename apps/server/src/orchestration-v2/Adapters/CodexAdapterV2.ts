@@ -1168,11 +1168,6 @@ function providerSession(input: {
   };
 }
 
-interface CodexMcpStartupFailure {
-  readonly message: string;
-  readonly signIn: boolean;
-}
-
 /** Codex names an expired sign-in, but a missing one only in text that says to run `codex mcp login`. */
 const codexMcpStartupNeedsSignIn = (payload: {
   readonly failureReason?: string | null;
@@ -2508,16 +2503,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const nativeSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const isAgentMcpDisabled = (threadId: ThreadId, server: string) =>
-    mcpSessions
-      .read(threadId)
-      .pipe(
-        Effect.flatMap((session) =>
-          session?.tools?.servers.some((entry) => entry.name === server)
-            ? Effect.succeed(false)
-            : ServerSettings.agentMcpServerOff(nativeSettings, server),
-        ),
-      );
   const subagentDelegationMode = Option.isSome(nativeSettings)
     ? nativeSettings.value.getSettings.pipe(
         Effect.map((settings) => settings.subagentDelegationMode),
@@ -2552,9 +2537,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         )
       : Effect.void;
   };
-  // Codex restarts a thread's MCP servers on each resume, and an idle thread or app-server
-  // is released after minutes, so a server that keeps failing would repeat its notice.
-  const shownMcpStartupFailures = new Map<string, Map<string, string>>();
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
@@ -2777,8 +2759,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         );
         const activeTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
         // Codex reports MCP startup on thread start, usually before the turn context exists.
-        const pendingMcpStartup = new Map<string, Map<string, CodexMcpStartupFailure | null>>();
-        const pendingMcpStartupNotices = new Map<string, Map<string, CodexMcpStartupFailure>>();
+        const pendingMcpStartup = new Map<string, Map<string, boolean | null>>();
         // By server name: the shared app-server signs a server in for every thread at once.
         const mcpSignIns = new Map<string, CodexMcpSignIn>();
         const turnTokenUsageByThread = new Map<string, CodexTurnTokenUsageState>();
@@ -3246,74 +3227,28 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           nativeThreadId: string,
           context?: ActiveCodexTurnContext,
         ) {
+          const failures = pendingMcpStartup.get(nativeThreadId);
+          if (failures === undefined) return;
           // Native children share their owning turn's MCP session and sign-in.
           const root = context
             ? rootCodexTurn(context).owner.providerThread
             : rootProviderThreads.get(nativeThreadId);
           const threadId = root?.appThreadId ?? appThreadByNativeThread.get(nativeThreadId);
-          const failures = pendingMcpStartup.get(nativeThreadId);
-          if (failures !== undefined && threadId !== undefined) {
-            pendingMcpStartup.delete(nativeThreadId);
-            for (const [name, failure] of failures) {
-              if (failure === null) {
-                yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, null);
-                continue;
-              }
-              if (yield* isAgentMcpDisabled(threadId, name)) continue;
-              const signIn = failure.signIn || (yield* gatewaySignInRequired(threadId, name));
-              const providerThreadId =
-                root?.id ??
-                idAllocator.derive.providerThread({ driver: CODEX_PROVIDER, nativeThreadId });
-              yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, {
-                // Codex splits config override keys on every dot.
-                canDisable: !name.includes("."),
-                ...(signIn ? { signIn: { threadId, providerThreadId } } : {}),
-              });
-            }
-          }
-          // Keep chat startup/sign-in notices until the Settings UI consuming mcpStartupFailures lands.
-          if (context === undefined) return;
-          const noticeFailures = pendingMcpStartupNotices.get(nativeThreadId);
-          if (noticeFailures === undefined) return;
-          pendingMcpStartupNotices.delete(nativeThreadId);
-          const sessionThreadId = threadId ?? context.projectionThreadId;
-          const shown = shownMcpStartupFailures.get(nativeThreadId) ?? new Map<string, string>();
-          shownMcpStartupFailures.set(nativeThreadId, shown);
-          for (const [name, failure] of noticeFailures) {
-            if (shown.get(name) === failure.message) continue;
-            if (yield* isAgentMcpDisabled(sessionThreadId, name)) continue;
-            const signIn = failure.signIn || (yield* gatewaySignInRequired(sessionThreadId, name));
-            if (signIn && (yield* ServerSettings.mcpSignInNoticeDismissed(nativeSettings, name))) {
+          if (threadId === undefined) return;
+          pendingMcpStartup.delete(nativeThreadId);
+          for (const [name, needsAuth] of failures) {
+            if (needsAuth === null) {
+              yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, null);
               continue;
             }
-            shown.set(name, failure.message);
-            const nativeItemId = `mcp-startup-failed:${context.providerTurnId}:${name}`;
-            const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: {
-                id: idAllocator.derive.turnItemFromProviderItem({
-                  driver: CODEX_PROVIDER,
-                  nativeItemId,
-                }),
-                threadId: context.projectionThreadId,
-                runId: context.projectionRunId,
-                nodeId: context.providerNodeId,
-                providerThreadId: context.providerThread.id,
-                providerTurnId: context.providerTurnId,
-                nativeItemRef: { ...codexNativeItemRef(nativeItemId), strength: "weak" },
-                parentItemId: null,
-                ordinal,
-                type: "system_notice",
-                status: "completed",
-                title: `MCP server ${name} failed to start`,
-                message: failure.message,
-                ...(signIn ? { mcpSignIn: { server: name } } : {}),
-                startedAt,
-                completedAt: startedAt,
-                updatedAt: startedAt,
-              },
+            const signIn = needsAuth || (yield* gatewaySignInRequired(threadId, name));
+            const providerThreadId =
+              root?.id ??
+              idAllocator.derive.providerThread({ driver: CODEX_PROVIDER, nativeThreadId });
+            yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, {
+              // Codex splits config override keys on every dot.
+              canDisable: !name.includes("."),
+              ...(signIn ? { signIn: { threadId, providerThreadId } } : {}),
             });
           }
         });
@@ -6179,32 +6114,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             yield* reportStartupPhase();
             if (CODEX_T3_MCP_SERVERS.has(payload.name)) return;
             const pending =
-              pendingMcpStartup.get(payload.threadId) ??
-              new Map<string, CodexMcpStartupFailure | null>();
-            const pendingNotices =
-              pendingMcpStartupNotices.get(payload.threadId) ??
-              new Map<string, CodexMcpStartupFailure>();
+              pendingMcpStartup.get(payload.threadId) ?? new Map<string, boolean | null>();
             if (payload.status !== "failed" && payload.status !== "ready") {
               pending.delete(payload.name);
               if (!pending.size) pendingMcpStartup.delete(payload.threadId);
-              pendingNotices.delete(payload.name);
-              if (!pendingNotices.size) pendingMcpStartupNotices.delete(payload.threadId);
               return;
             }
-            if (payload.status === "failed") {
-              const failure: CodexMcpStartupFailure = {
-                message: payload.error?.trim() || `MCP server ${payload.name} failed to start.`,
-                signIn: codexMcpStartupNeedsSignIn(payload),
-              };
-              pending.set(payload.name, failure);
-              pendingNotices.set(payload.name, failure);
-              pendingMcpStartupNotices.set(payload.threadId, pendingNotices);
-            } else {
-              pending.set(payload.name, null);
-              pendingNotices.delete(payload.name);
-              if (!pendingNotices.size) pendingMcpStartupNotices.delete(payload.threadId);
-              shownMcpStartupFailures.get(payload.threadId)?.delete(payload.name);
-            }
+            pending.set(
+              payload.name,
+              payload.status === "failed" ? codexMcpStartupNeedsSignIn(payload) : null,
+            );
             pendingMcpStartup.set(payload.threadId, pending);
             yield* reportMcpStartup(payload.threadId, context);
           }),

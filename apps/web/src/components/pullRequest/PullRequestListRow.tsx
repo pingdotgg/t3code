@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { isSensitiveBranchName } from "~/privacy/privacyMode";
+import { textDirection } from "~/textDirection";
 import { RelativeTime } from "~/components/RelativeTime";
 
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -71,7 +72,7 @@ export function PullRequestRowLines({
   updatedAt,
 }: {
   number: ReactNode;
-  title: ReactNode;
+  title: string;
   status?: ReactNode;
   signals?: ReactNode;
   meta?: ReactNode;
@@ -84,7 +85,7 @@ export function PullRequestRowLines({
         <span data-privacy="title" className="inline-flex shrink-0">
           {number}
         </span>
-        <span data-privacy="title" className="min-w-0 truncate text-sm">
+        <span data-privacy="title" className="min-w-0 truncate text-sm" dir={textDirection(title)}>
           {title}
         </span>
         {signals ? (
