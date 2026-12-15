@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
 import type * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -23,17 +24,73 @@ export interface RetainedLiveItem<A> {
   readonly serializedBytes: number;
 }
 
+function estimateJsonBytes(value: unknown, depth = 0): number {
+  if (value === null || value === undefined) return 4;
+  switch (typeof value) {
+    case "string":
+      return 2 + Buffer.byteLength(value);
+    case "number": {
+      if (!Number.isFinite(value)) return 4;
+      if (Number.isInteger(value)) {
+        const abs = value < 0 ? -value : value;
+        const sign = value < 0 ? 1 : 0;
+        if (abs < 10) return sign + 1;
+        if (abs < 100) return sign + 2;
+        if (abs < 1000) return sign + 3;
+        if (abs < 10_000) return sign + 4;
+        if (abs < 100_000) return sign + 5;
+        if (abs < 1_000_000) return sign + 6;
+      }
+      return String(value).length;
+    }
+    case "boolean":
+      return value ? 4 : 5;
+    case "object": {
+      if (depth > 32) return 16;
+      if (DateTime.isDateTime(value)) return 26;
+      if (Array.isArray(value)) {
+        let total = 2;
+        for (let index = 0; index < value.length; index++) {
+          if (index > 0) total += 1;
+          total += estimateJsonBytes(value[index], depth + 1);
+        }
+        return total;
+      }
+      if (value instanceof Uint8Array) return 2 + value.byteLength * 2;
+      let total = 2;
+      let first = true;
+      const record = value as Record<string, unknown>;
+      for (const key in record) {
+        const entry = record[key];
+        if (entry === undefined || typeof entry === "function" || typeof entry === "symbol") {
+          continue;
+        }
+        if (!first) total += 1;
+        first = false;
+        total += 3 + key.length + estimateJsonBytes(entry, depth + 1);
+      }
+      return total;
+    }
+    default:
+      return 0;
+  }
+}
+
 // Immutable events are shared across subscribers; cache sizes without retaining events or serialized copies.
 const serializedSizes = new WeakMap<object, number>();
 
-function serializedSize(value: object): number {
+export function estimateSerializedBytes(value: object): number {
   const cached = serializedSizes.get(value);
   if (cached !== undefined) {
     return cached;
   }
-  const bytes = Buffer.byteLength(JSON.stringify(value));
+  const bytes = estimateJsonBytes(value);
   serializedSizes.set(value, bytes);
   return bytes;
+}
+
+function serializedSize(value: object): number {
+  return estimateSerializedBytes(value);
 }
 
 export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* (limits?: {

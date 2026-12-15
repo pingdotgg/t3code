@@ -312,9 +312,22 @@ const layerBase: Layer.Layer<
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const liveEvents = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
+    const subscribedThreads = new Set<ThreadId>();
     const liveEventsByThread = yield* RcMap.make({
-      lookup: (_threadId: ThreadId) =>
-        Effect.acquireRelease(PubSub.unbounded<OrchestrationV2StoredEvent>(), PubSub.shutdown),
+      lookup: (threadId: ThreadId) =>
+        Effect.acquireRelease(
+          PubSub.unbounded<OrchestrationV2StoredEvent>().pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                subscribedThreads.add(threadId);
+              }),
+            ),
+          ),
+          (pubsub) =>
+            Effect.sync(() => {
+              subscribedThreads.delete(threadId);
+            }).pipe(Effect.andThen(PubSub.shutdown(pubsub))),
+        ),
     });
     const liveEventsByType = new Map<
       OrchestrationV2DomainEvent["type"],
@@ -323,19 +336,54 @@ const layerBase: Layer.Layer<
     const publishLiveEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
+        if (events.length === 0) return;
         yield* PubSub.publishAll(liveEvents, events);
-        for (const [type, pubsub] of liveEventsByType) {
-          yield* PubSub.publishAll(
-            pubsub,
-            events.filter((stored) => stored.event.type === type),
+        if (liveEventsByType.size > 0) {
+          if (events.length === 1) {
+            const first = events[0]!;
+            const pubsub = liveEventsByType.get(first.event.type);
+            if (pubsub !== undefined) yield* PubSub.publish(pubsub, first);
+          } else {
+            for (const [type, pubsub] of liveEventsByType) {
+              const matched = events.filter((stored) => stored.event.type === type);
+              if (matched.length > 0) yield* PubSub.publishAll(pubsub, matched);
+            }
+          }
+        }
+        if (subscribedThreads.size === 0) return;
+        if (events.length === 1) {
+          const first = events[0]!;
+          if (!subscribedThreads.has(first.event.threadId)) return;
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const channel = yield* RcMap.getOption(liveEventsByThread, first.event.threadId);
+              if (Option.isSome(channel)) yield* PubSub.publish(channel.value, first);
+            }),
           );
+          return;
         }
+        let anySubscribed = false;
+        for (const stored of events) {
+          if (subscribedThreads.has(stored.event.threadId)) {
+            anySubscribed = true;
+            break;
+          }
+        }
+        if (!anySubscribed) return;
         // Only subscribers create a channel. Borrow it for this publication if it exists.
-        for (const [threadId, batch] of Map.groupBy(events, (stored) => stored.event.threadId)) {
-          const channel = yield* RcMap.getOption(liveEventsByThread, threadId);
-          if (Option.isSome(channel)) yield* PubSub.publishAll(channel.value, batch);
-        }
-      }, Effect.scoped);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            for (const [threadId, batch] of Map.groupBy(
+              events,
+              (stored) => stored.event.threadId,
+            )) {
+              if (!subscribedThreads.has(threadId)) continue;
+              const channel = yield* RcMap.getOption(liveEventsByThread, threadId);
+              if (Option.isSome(channel)) yield* PubSub.publishAll(channel.value, batch);
+            }
+          }),
+        );
+      });
     const runOutcomes = makeRunOutcomeRecorder((threadId) =>
       // One payload row; unlike the shell, it still resolves a deleted child thread.
       projectionStore
