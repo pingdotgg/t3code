@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { type M, mSource, msg } from "gt-react";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
   resolveWorkEntryToolPresentation,
@@ -7,7 +7,7 @@ import {
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { type TimelineWorkEntry, type TimelineRow } from "./timelineRowContext";
 import { type WorkEntryIconName } from "./TimelineToolActivityIcon";
 
@@ -98,7 +98,7 @@ export function buildToolCallExpandedBody(
   workspaceRoot: string | undefined,
   visibleLabel: string,
   viewedImagePath: string | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const blocks: string[] = [];
   const seen = new Set<string>([visibleLabel.trim()]);
@@ -155,7 +155,7 @@ ${{ input: JSON.stringify(input, null, 2) }}`),
   return blocks.length > 0 ? blocks.join("\n\n") : null;
 }
 
-export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconName {
+export function workEntryIconName(workEntry: TimelineWorkEntry, m: M): WorkEntryIconName {
   if (workEntry.structuredPayload?.type === "notification") {
     if (workEntry.structuredPayload.outcome === "failed") return "circle-alert";
     const source = workEntry.structuredPayload.source;
