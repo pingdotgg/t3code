@@ -23,8 +23,16 @@ import * as LiveActivities from "./LiveActivities.ts";
 import * as FcmDeliveryQueueSender from "./FcmDeliveryQueueSender.ts";
 import * as FcmClient from "./FcmClient.ts";
 import { androidActivityData, androidRecipientData, fitFcmData } from "./fcmPayloads.ts";
-import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
-import { isExpiredAgentActivityState, notificationForActivity } from "./agentActivityPayloads.ts";
+import {
+  aggregateRowForState,
+  makeAggregateState,
+  statusForPhase,
+} from "./agentActivityAggregate.ts";
+import {
+  isExpiredAgentActivityState,
+  isTerminalPhase,
+  notificationForActivity,
+} from "./agentActivityPayloads.ts";
 import {
   alertForActivityRows,
   attentionTransitionRows,
@@ -239,11 +247,8 @@ const make = Effect.gen(function* () {
           environmentId: job.state.environmentId,
           threadId: job.state.threadId,
         });
-        if (
-          !previousAggregate &&
-          (!state || state.phase !== job.state.phase || state.updatedAt !== job.state.updatedAt)
-        )
-          return;
+        const current = state?.phase === job.state.phase && state.updatedAt === job.state.updatedAt;
+        if (!previousAggregate && !current) return;
         const link = yield* links.getForUser({
           userId: job.userId,
           environmentId: job.state.environmentId,
@@ -280,21 +285,29 @@ const make = Effect.gen(function* () {
               allowedEnvironments.add(environmentId);
             }
           }
+          const activities = aggregate.activities.filter((row) =>
+            allowedEnvironments.has(row.environmentId),
+          );
+          // Active rows can fill the card. Still consider this job's result for the alert.
+          if (
+            deliveryUser.notificationsEnabled &&
+            current &&
+            isTerminalPhase(state) &&
+            !aggregate.activities.some(
+              (row) => row.environmentId === state.environmentId && row.threadId === state.threadId,
+            )
+          ) {
+            activities.push(aggregateRowForState(state));
+          }
           alert = androidAlertForAggregate({
             previousAggregate,
-            nextAggregate: {
-              ...aggregate,
-              activities: aggregate.activities.filter((row) =>
-                allowedEnvironments.has(row.environmentId),
-              ),
-            },
+            nextAggregate: { ...aggregate, activities },
             preferences: preferences.value,
             nowMs: now.epochMilliseconds,
           });
         } else if (
           deliveryUser?.notificationsEnabled &&
-          state?.phase === job.state.phase &&
-          state.updatedAt === job.state.updatedAt &&
+          current &&
           !isExpiredAgentActivityState(state, now.epochMilliseconds)
         ) {
           alert = androidAlertForState(state, preferences.value, now.epochMilliseconds);

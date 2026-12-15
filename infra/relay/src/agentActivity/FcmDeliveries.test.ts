@@ -495,6 +495,25 @@ describe("Android delivery routing", () => {
 });
 
 describe("delivery policy regressions", () => {
+  it.effect("alerts a completion when another environment fills the card", () => {
+    const h = harness();
+    h.current.otherStates = Array.from({ length: 5 }, (_, index) => ({
+      ...state,
+      environmentId: EnvironmentId.make("other-env"),
+      threadId: ThreadId.make(`worker-${index}`),
+    }));
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.process(h.job);
+      h.current.state = { ...state, phase: "completed" };
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(h.sent.at(-1)?.data.alert_path).toBe(state.deepLink);
+      expect(h.marked.at(-1)?.aggregate?.activities.map((row) => row.threadId)).toEqual(
+        h.current.otherStates.map((row) => row.threadId),
+      );
+    }).pipe(Effect.provide(h.layer));
+  });
+
   it.effect("alerts a quick completion even with a previous unrelated card", () => {
     const h = harness();
     const old = { ...state, threadId: ThreadId.make("old"), phase: "completed" as const };
