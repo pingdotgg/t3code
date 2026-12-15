@@ -87,6 +87,8 @@ type Piece = {
   readonly start: number | undefined;
   readonly end: number | undefined;
   readonly order: number | undefined;
+  /** The logical order after the piece's last run. */
+  readonly orderEnd: number | undefined;
 };
 
 function regionText(
@@ -125,7 +127,7 @@ function regionText(
     const next = lines[index + 1]?.[0];
     const last = line.at(-1);
     // A line that wraps inside its paragraph runs on into the next: copied text joins them as one paragraph.
-    const wraps = !!next && last?.end !== undefined && next.start === last.end;
+    const wraps = !!next && !!last && follows(last, next);
 
     return line.map((piece, at) => {
       const following = line[at + 1];
@@ -204,6 +206,7 @@ function common(primitive: GlyphRunPrimitive | TextRunPrimitive) {
     start: primitive.docStart,
     end: primitive.docEnd,
     order: primitive.logicalOrder,
+    orderEnd: primitive.logicalOrder === undefined ? undefined : primitive.logicalOrder + 1,
   };
 }
 
@@ -241,6 +244,7 @@ function mergeLine(line: Piece[]) {
       text: previous.text + piece.text,
       rect: { ...previous.rect, x: left, w: right - left },
       end: piece.end,
+      orderEnd: piece.orderEnd,
     };
 
     return merged;
@@ -260,7 +264,7 @@ function joins(previous: Piece, piece: Piece) {
   )
     return false;
 
-  if (previous.end === undefined || previous.end !== piece.start) return false;
+  if (!follows(previous, piece)) return false;
 
   const gap =
     piece.dir === "rtl"
@@ -268,6 +272,15 @@ function joins(previous: Piece, piece: Piece) {
       : piece.rect.x - (previous.rect.x + previous.rect.w);
 
   return Math.abs(gap) < piece.size * 0.35;
+}
+
+/** Next in reading order: by document position, or, for runs with none such as a text box's, by logical order. */
+function follows(previous: Piece, next: Piece) {
+  if (previous.end !== undefined) return next.start === previous.end;
+
+  return (
+    previous.orderEnd !== undefined && next.start === undefined && next.order === previous.orderEnd
+  );
 }
 
 function toSpan(
