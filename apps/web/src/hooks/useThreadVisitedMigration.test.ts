@@ -99,12 +99,15 @@ function setup(threads: ReadonlyArray<EnvironmentThreadShell>, localVisits = vis
     );
     for (const t of next) {
       environments.add(t.environmentId);
+      const { lastVisitedAt: _, ...rest } = t.source;
       const source = {
-        ...t.source,
+        ...rest,
         title: t.title,
         itemCount: t.itemCount,
         updatedAt: DateTime.makeUnsafe(t.updatedAt),
-        lastVisitedAt: t.lastVisitedAt ? DateTime.makeUnsafe(t.lastVisitedAt) : null,
+        ...(t.lastVisitedAt !== undefined && {
+          lastVisitedAt: t.lastVisitedAt === null ? null : DateTime.makeUnsafe(t.lastVisitedAt),
+        }),
       };
       byEnv.set(t.environmentId, [...(byEnv.get(t.environmentId) ?? []), source]);
     }
@@ -157,6 +160,15 @@ describe("startThreadVisitedMigration", () => {
     ]);
     migration.setThreads([{ ...thread }, { ...remote }]);
     expect(runAtomCommand).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits for a cached shell without a server visit before seeding it", () => {
+    const { lastVisitedAt: _, ...legacy } = makeThreadFixture({ lastVisitedAt: null });
+    using migration = setup([legacy]);
+    expect(runAtomCommand).not.toHaveBeenCalled();
+
+    migration.setThreads([{ ...legacy, lastVisitedAt: null }]);
+    expect(runAtomCommand).toHaveBeenCalledTimes(1);
   });
 
   it("skips re-running on existing shell updates while seeding newly added thread refs", () => {
