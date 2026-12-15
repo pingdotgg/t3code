@@ -573,6 +573,39 @@ describe("composerDraftStore context persistence", () => {
     }
   });
 
+  it("keeps an encoded image for retry when the merge read fails during verification", async () => {
+    const storage = createMemoryStorage();
+    const tab = Object.assign(new EventTarget(), { localStorage: storage });
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal("window", tab);
+    vi.resetModules();
+    try {
+      const { useComposerDraftStore } = await import("./composerDraftStore");
+      const store = useComposerDraftStore.getState();
+      const ref = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("image-retry"));
+      const image = {
+        id: "image",
+        name: "image.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+        dataUrl: "data:image/png;base64,AA==",
+      };
+      store.addImages(ref, hydrateImagesFromPersisted([image]));
+      vi.spyOn(storage, "getItem").mockImplementationOnce(() => {
+        throw new Error("Storage temporarily unavailable");
+      });
+      await store.syncPersistedAttachments(ref, [image]);
+      expect(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBeNull();
+
+      tab.dispatchEvent(new Event("beforeunload"));
+      const saved = JSON.parse(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      expect(saved.state.draftsByThreadKey[scopedThreadKey(ref)]?.attachments).toEqual([image]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   // regression: #35010 typing a draft in one tab erased drafts another tab saved after it loaded
   it("keeps a draft another tab saved after this tab loaded", async () => {
     const sharedStorage = createMemoryStorage();

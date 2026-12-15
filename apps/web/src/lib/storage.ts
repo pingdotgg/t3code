@@ -10,7 +10,8 @@ export interface DeferredStorage<TValue> {
   getItem: (name: string) => string | null | Promise<string | null>;
   setItem: (name: string, value: TValue) => void;
   removeItem: (name: string) => void;
-  flush: () => void;
+  /** False when serialization deferred the pending write. */
+  flush: () => boolean;
 }
 
 export function createMemoryStorage(): StateStorage {
@@ -107,6 +108,7 @@ export function createDeferredStorage<TValue>(
     flush: () => {
       debouncedSetItem.cancel();
       writePending();
+      return pending === undefined;
     },
   };
 }

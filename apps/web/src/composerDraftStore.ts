@@ -2749,7 +2749,8 @@ function verifyPersistedAttachments(
 ): void {
   let saved: ReadonlyArray<PersistedComposerImageAttachment>;
   try {
-    composerDebouncedStorage.flush();
+    // A deferred write leaves storage stale. Keep the encoded bytes for the next flush.
+    if (!composerDebouncedStorage.flush()) return;
     saved = readPersistedAttachmentsFromStorage(threadKey);
   } catch {
     saved = [];
