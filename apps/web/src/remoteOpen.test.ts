@@ -1,6 +1,7 @@
 import {
   BearerConnectionProfile,
   BearerConnectionTarget,
+  connectionRouteId,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
   SshConnectionProfile,
@@ -22,11 +23,14 @@ const primaryTarget = (httpBaseUrl: string) =>
     wsBaseUrl: httpBaseUrl.replace("http", "ws"),
   });
 
-const sshRoute = (target: { readonly alias: string; readonly username: string | null }) => ({
-  target: new SshConnectionTarget({ environmentId, label: "sol", connectionId: "ssh-1" }),
+const sshRoute = (
+  target: { readonly alias: string; readonly username: string | null },
+  connectionId = "ssh-1",
+) => ({
+  target: new SshConnectionTarget({ environmentId, label: "sol", connectionId }),
   profile: Option.some(
     new SshConnectionProfile({
-      connectionId: "ssh-1",
+      connectionId,
       environmentId,
       label: "sol",
       target: { ...target, hostname: "sol.tail1234.ts.net", port: null },
@@ -99,6 +103,31 @@ describe("resolveRemoteOpenState", () => {
         hostEnvironmentId: null,
       }),
     ).toEqual({ mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } });
+  });
+
+  it("uses the SSH alias of the connected route over an earlier saved one", () => {
+    const routes = [
+      relayRoute,
+      sshRoute({ alias: "sol-lan", username: null }),
+      sshRoute({ alias: "sol-vpn", username: null }, "ssh-2"),
+    ];
+    const resolve = (connectedRouteId: string) =>
+      resolveRemoteOpenState({
+        target: relayRoute.target,
+        routes,
+        connectedRouteId,
+        isDesktopRenderer: true,
+        remoteOpenTargets: TAILSCALE_TARGETS,
+        hostEnvironmentId: null,
+      });
+    expect(resolve("ssh-2")).toEqual({
+      mode: "remote-links",
+      host: { kind: "ssh-alias", host: "sol-vpn" },
+    });
+    expect(resolve(connectionRouteId(relayRoute.target))).toEqual({
+      mode: "remote-links",
+      host: { kind: "ssh-alias", host: "sol-lan" },
+    });
   });
 
   it("keeps exec behavior for a loopback primary target", () => {
