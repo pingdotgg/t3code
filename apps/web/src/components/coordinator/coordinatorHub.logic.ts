@@ -12,6 +12,7 @@ import { msg } from "gt-react";
 import { m } from "../../i18n/messages";
 import {
   isOrchestrationV2WorkActive,
+  ThreadId,
   type EnvironmentId,
   type ModelSelection,
   type NodeId,
@@ -22,7 +23,6 @@ import {
   type ScopedThreadRef,
   type ServerProvider,
   type ServerSettings,
-  type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -960,6 +960,130 @@ export function deriveProjectWorkerCards(input: {
     if (priorityDiff !== 0) return priorityDiff;
     return (right.updatedAt ?? "").localeCompare(left.updatedAt ?? "");
   });
+}
+
+export interface CoordinatorFilePreviewTarget {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly projectName: string;
+  readonly workspaceRoot: string;
+  readonly threadRef: ScopedThreadRef;
+  readonly composerDraftTarget: ScopedThreadRef;
+}
+
+export interface CoordinatorFilePreviewProjectLike {
+  readonly id: ProjectId;
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly workspaceRoot: string;
+}
+
+export function resolveCoordinatorLibraryFilePreviewTarget(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId?: ThreadId | null | undefined;
+  readonly threadShell?:
+    | Pick<
+        EnvironmentThreadShell,
+        "environmentId" | "id" | "projectId" | "worktreePath" | "deletedAt"
+      >
+    | null
+    | undefined;
+  readonly connected: boolean;
+  readonly projectGroup: {
+    readonly displayName: string;
+    readonly memberProjects: ReadonlyArray<CoordinatorFilePreviewProjectLike>;
+  } | null;
+  readonly allProjects?: ReadonlyArray<CoordinatorFilePreviewProjectLike> | undefined;
+  readonly allThreadShellByKey: ReadonlyMap<
+    string,
+    Pick<
+      EnvironmentThreadShell,
+      "environmentId" | "id" | "projectId" | "worktreePath" | "deletedAt"
+    >
+  >;
+  readonly projectThreads: ReadonlyArray<
+    Pick<EnvironmentThreadShell, "environmentId" | "id" | "deletedAt" | "archivedAt">
+  >;
+  readonly coordinatorRef: ScopedThreadRef | null;
+}): CoordinatorFilePreviewTarget | null {
+  if (input.projectGroup === null || !input.connected) {
+    return null;
+  }
+
+  const originRef =
+    input.threadId != null ? scopeThreadRef(input.environmentId, input.threadId) : null;
+  const rawOriginShell =
+    input.threadShell !== undefined &&
+    input.threadShell !== null &&
+    input.threadShell.environmentId === input.environmentId &&
+    input.threadShell.id === input.threadId
+      ? input.threadShell
+      : originRef !== null
+        ? (input.allThreadShellByKey.get(scopedThreadKey(originRef)) ?? null)
+        : null;
+  const originShell =
+    rawOriginShell !== null && rawOriginShell.deletedAt === null ? rawOriginShell : null;
+
+  const project =
+    originShell !== null
+      ? (input.projectGroup.memberProjects.find(
+          (candidate) =>
+            candidate.environmentId === input.environmentId &&
+            candidate.id === originShell.projectId,
+        ) ??
+        input.allProjects?.find(
+          (candidate) =>
+            candidate.environmentId === input.environmentId &&
+            candidate.id === originShell.projectId,
+        ) ??
+        input.projectGroup.memberProjects.find(
+          (candidate) => candidate.environmentId === input.environmentId,
+        ))
+      : input.projectGroup.memberProjects.find(
+          (candidate) => candidate.environmentId === input.environmentId,
+        );
+
+  const originWorktree = originShell?.worktreePath?.trim() ?? "";
+  const workspaceRoot =
+    originWorktree.length > 0 ? originWorktree : (project?.workspaceRoot.trim() ?? "");
+  if (workspaceRoot.length === 0) {
+    return null;
+  }
+
+  const projectId = project?.id ?? originShell?.projectId;
+  if (projectId === undefined) {
+    return null;
+  }
+  const projectName = project?.title || input.projectGroup.displayName;
+
+  const threadRef =
+    originShell !== null
+      ? scopeThreadRef(originShell.environmentId, originShell.id)
+      : input.coordinatorRef !== null && input.coordinatorRef.environmentId === input.environmentId
+        ? input.coordinatorRef
+        : (() => {
+            const envThread = input.projectThreads.find(
+              (thread) =>
+                thread.environmentId === input.environmentId &&
+                thread.deletedAt === null &&
+                thread.archivedAt === null,
+            );
+            return envThread !== undefined
+              ? scopeThreadRef(envThread.environmentId, envThread.id)
+              : scopeThreadRef(
+                  input.environmentId,
+                  ThreadId.make(`coordinator-library:${projectId}`),
+                );
+          })();
+
+  return {
+    environmentId: input.environmentId,
+    projectId,
+    projectName,
+    workspaceRoot,
+    threadRef,
+    composerDraftTarget: input.coordinatorRef ?? threadRef,
+  };
 }
 
 export function groupWorkerCardsByColumn(cards: ReadonlyArray<CoordinatorWorkerCardModel>): {

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { deriveWorkspaceMutationId } from "@t3tools/client-runtime/state/threads";
 import type {
   EnvironmentId,
@@ -61,6 +62,7 @@ import { Spinner } from "../ui/spinner";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   groupWorkerCardsByColumn,
+  type CoordinatorFilePreviewTarget,
   type CoordinatorWorkerCardModel,
   type RemoteCoordinatorDestination,
   type WorkerEnvironmentMeta,
@@ -81,16 +83,7 @@ const DiffPanel = lazy(() => import("../DiffPanel"));
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const NO_OP_RUN_SHELL = () => {};
 
-export type { CoordinatorRightPaneMode };
-
-export interface CoordinatorFilePreviewTarget {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-  readonly projectName: string;
-  readonly workspaceRoot: string;
-  readonly threadRef: ScopedThreadRef;
-  readonly composerDraftTarget: ScopedThreadRef;
-}
+export type { CoordinatorFilePreviewTarget, CoordinatorRightPaneMode };
 
 const COLUMN_META: ReadonlyArray<{
   readonly key: WorkerKanbanColumn;
@@ -160,7 +153,7 @@ function EmbeddedLibraryFileView(props: {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const availableEditors = serverConfig?.availableEditors ?? [];
-  const sourceKey = `${props.environmentId}:${props.filePath}`;
+  const sourceKey = `${props.environmentId}:${props.target.workspaceRoot}:${props.filePath}`;
   const [folderState, setFolderState] = useState<{
     readonly sourceKey: string;
     readonly relativePath: string | null;
@@ -353,9 +346,11 @@ export interface CoordinatorKanbanWallProps {
   readonly onCollapse: () => void;
   readonly onOpenMainView: (threadRef: ScopedThreadRef) => void;
   readonly onStopWorker: (card: CoordinatorWorkerCardModel) => void;
-  readonly resolveFilePreviewTarget?: (
-    environmentId: EnvironmentId,
-  ) => CoordinatorFilePreviewTarget | null;
+  readonly resolveFilePreviewTarget?: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId | null;
+    readonly threadShell: EnvironmentThreadShell | null;
+  }) => CoordinatorFilePreviewTarget | null;
   readonly resolveRemoteCoordinator?: (input: {
     readonly workerRef: ScopedThreadRef;
     readonly delegatedFrom: OrchestrationV2DelegatedFrom | null;
@@ -512,8 +507,19 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
     mode.kind === "file"
       ? (activeFileOwnEnv?.label ?? props.linkedEnvironmentLabels.get(mode.environmentId) ?? null)
       : null;
+  const activeFileThreadRef =
+    mode.kind === "file" && mode.threadId !== undefined
+      ? scopeThreadRef(mode.environmentId, mode.threadId)
+      : null;
+  const activeFileThreadShell = useQuietThreadShell(activeFileThreadRef);
   const activeFileTarget =
-    mode.kind === "file" ? (props.resolveFilePreviewTarget?.(mode.environmentId) ?? null) : null;
+    mode.kind === "file"
+      ? (props.resolveFilePreviewTarget?.({
+          environmentId: mode.environmentId,
+          threadId: mode.threadId ?? null,
+          threadShell: activeFileThreadShell,
+        }) ?? null)
+      : null;
 
   const panelTabs = !isDrillIn ? (
     <div className="min-w-0 max-w-full overflow-hidden @max-[24rem]/board:[&_[data-slot=toggle]]:gap-1 @max-[24rem]/board:[&_[data-slot=toggle]]:px-1.5">
@@ -1197,6 +1203,7 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                 props.onModeChange({
                   kind: "file",
                   environmentId: mode.environmentId,
+                  ...(mode.threadId !== undefined ? { threadId: mode.threadId } : {}),
                   filePath: nextRelativePath,
                   title: coordinatorFileBaseName(nextRelativePath),
                   returnPane: mode.returnPane,

@@ -1,16 +1,17 @@
 import { useCreateCoordinator, useCreatingCoordinator } from "./useCreateCoordinator";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
-  ThreadId,
   type EnvironmentId,
   type OrchestrationV2DelegatedFrom,
   type ProjectLibraryItem,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { Link, useMatches, useNavigate, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
@@ -49,7 +50,9 @@ import {
   type ProviderInstanceEntry,
 } from "~/providerInstances";
 import {
+  readThreadShell,
   useDescendantSubagentShells,
+  useProjects,
   useQuietThreadProjection,
   useQuietThreadShells,
   useReopenedRemoteTasks,
@@ -105,10 +108,12 @@ import {
   isCoordinatorThreadTitle,
   isHardReadOnlyCoordinatorProvider,
   isThreadInProjectMembers,
+  resolveCoordinatorLibraryFilePreviewTarget,
   resolveCoordinatorProviderCandidate,
   resolveDelegatedCoordinatorDestination,
   resolveProjectCoordinatorThread,
   stripCoordinatorTitlePrefix,
+  type CoordinatorFilePreviewTarget,
   type CoordinatorWorkerCardModel,
   type RemoteCoordinatorDestination,
 } from "./coordinatorHub.logic";
@@ -117,11 +122,7 @@ import {
   DEFAULT_COORDINATOR_BOARD_WIDTH_PX,
   useCoordinatorHubStore,
 } from "./coordinatorHubStore";
-import {
-  CoordinatorKanbanWall,
-  type CoordinatorFilePreviewTarget,
-  type CoordinatorRightPaneMode,
-} from "./CoordinatorKanbanWall";
+import { CoordinatorKanbanWall, type CoordinatorRightPaneMode } from "./CoordinatorKanbanWall";
 import {
   clearCoordinatorDrillInHistoryState,
   coordinatorDrillInFallbackMode,
@@ -186,6 +187,7 @@ export function ProjectCoordinatorHubPage(props: {
     ) ?? null;
 
   const allThreads = useQuietThreadShells();
+  const allProjects = useProjects();
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProviders();
   const serverConfigs = useServerConfigs();
@@ -579,37 +581,22 @@ export function ProjectCoordinatorHubPage(props: {
     label: env.label,
   }));
 
-  const resolveFilePreviewTarget = (envId: EnvironmentId): CoordinatorFilePreviewTarget | null => {
-    if (projectGroup === null || ownEnvironmentsById.get(envId)?.connected !== true) {
-      return null;
-    }
-    const member = projectGroup.memberProjects.find(
-      (candidate) => candidate.environmentId === envId,
-    );
-    if (!member || member.workspaceRoot.trim().length === 0) return null;
-    const threadRef =
-      coordinatorRef !== null && coordinatorRef.environmentId === envId
-        ? coordinatorRef
-        : (() => {
-            const envThread = projectThreads.find(
-              (thread) =>
-                thread.environmentId === envId &&
-                thread.deletedAt === null &&
-                thread.archivedAt === null,
-            );
-            return envThread !== undefined
-              ? scopeThreadRef(envThread.environmentId, envThread.id)
-              : scopeThreadRef(envId, ThreadId.make(`coordinator-library:${member.id}`));
-          })();
-    return {
-      environmentId: envId,
-      projectId: member.id,
-      projectName: member.title || projectGroup.displayName,
-      workspaceRoot: member.workspaceRoot,
-      threadRef,
-      composerDraftTarget: coordinatorRef ?? threadRef,
-    };
-  };
+  const resolveFilePreviewTarget = (input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId | null;
+    readonly threadShell: EnvironmentThreadShell | null;
+  }): CoordinatorFilePreviewTarget | null =>
+    resolveCoordinatorLibraryFilePreviewTarget({
+      environmentId: input.environmentId,
+      threadId: input.threadId,
+      threadShell: input.threadShell,
+      connected: ownEnvironmentsById.get(input.environmentId)?.connected === true,
+      projectGroup,
+      allProjects,
+      allThreadShellByKey,
+      projectThreads,
+      coordinatorRef,
+    });
 
   const handleOpenLibraryThread = (item: ProjectLibraryItem) => {
     const envId = item.environmentId ?? targetEnvironmentId;
@@ -633,11 +620,28 @@ export function ProjectCoordinatorHubPage(props: {
   const handleOpenLibraryFile = (item: ProjectLibraryItem) => {
     if (item.filePath === null) return;
     const itemEnvId = item.environmentId ?? targetEnvironmentId;
-    if (itemEnvId !== null && resolveFilePreviewTarget(itemEnvId) !== null) {
+    const itemThreadRef =
+      itemEnvId !== null && item.threadId !== null
+        ? scopeThreadRef(itemEnvId, item.threadId)
+        : null;
+    const itemThreadShell =
+      itemThreadRef !== null
+        ? (allThreadShellByKey.get(scopedThreadKey(itemThreadRef)) ??
+          readThreadShell(itemThreadRef))
+        : null;
+    if (
+      itemEnvId !== null &&
+      resolveFilePreviewTarget({
+        environmentId: itemEnvId,
+        threadId: item.threadId,
+        threadShell: itemThreadShell,
+      }) !== null
+    ) {
       openRightBoard();
       setRightPaneMode({
         kind: "file",
         environmentId: itemEnvId,
+        ...(item.threadId !== null ? { threadId: item.threadId } : {}),
         filePath: item.filePath,
         title: item.title.trim() || coordinatorFileBaseName(item.filePath),
         returnPane: rightPaneMode.kind === "library" ? "library" : "board",

@@ -24,6 +24,7 @@ import {
   isHardReadOnlyCoordinatorProvider,
   resolveCoordinatorBindingForEntry,
   resolveCoordinatorHubRouteForThread,
+  resolveCoordinatorLibraryFilePreviewTarget,
   resolveCoordinatorProviderCandidate,
   resolveDelegatedCoordinatorDestination,
   resolveProjectCoordinatorThread,
@@ -976,6 +977,14 @@ describe("coordinatorNavigation right-pane URL and drill-in history", () => {
         title: "Architecture Plan",
         returnPane: "library",
       },
+      {
+        kind: "file",
+        environmentId: ENV,
+        threadId: ThreadId.make("t-worker"),
+        filePath: "docs/report.md",
+        title: "Bench Report",
+        returnPane: "library",
+      },
     ];
     for (const mode of modes) {
       const search = serializeCoordinatorRightPaneMode(mode);
@@ -983,6 +992,25 @@ describe("coordinatorNavigation right-pane URL and drill-in history", () => {
       expect(parseCoordinatorRightPaneMode(validated)).toEqual(mode);
     }
     expect(serializeCoordinatorRightPaneMode({ kind: "board" })).toEqual({});
+    expect(
+      coordinatorRightPaneModeKey({
+        kind: "file",
+        environmentId: ENV,
+        threadId: ThreadId.make("t-worker-a"),
+        filePath: "docs/report.md",
+        title: "Report",
+        returnPane: "library",
+      }),
+    ).not.toBe(
+      coordinatorRightPaneModeKey({
+        kind: "file",
+        environmentId: ENV,
+        threadId: ThreadId.make("t-worker-b"),
+        filePath: "docs/report.md",
+        title: "Report",
+        returnPane: "library",
+      }),
+    );
   });
 
   it("preserves a clean 3-step history stack for board -> thread -> diff -> back -> back", () => {
@@ -1066,5 +1094,231 @@ describe("coordinatorNavigation right-pane URL and drill-in history", () => {
     expect(harness.inPageBack()).toBe("replace");
     expect(harness.mode).toEqual({ kind: "library" });
     expect(harness.length).toBe(1);
+  });
+});
+
+describe("resolveCoordinatorLibraryFilePreviewTarget", () => {
+  const PROJ_SECOND = ProjectId.make("proj-2");
+  const REMOTE_ENV = EnvironmentId.make("env-remote");
+  const REMOTE_PROJ = ProjectId.make("proj-remote");
+  const coordRef = { environmentId: ENV, threadId: ThreadId.make("t-coord") };
+
+  const projectGroup = {
+    displayName: "Demo",
+    memberProjects: [
+      { id: PROJ, environmentId: ENV, title: "Demo Main", workspaceRoot: "/repo/main" },
+      { id: PROJ_SECOND, environmentId: ENV, title: "Demo Mirror", workspaceRoot: "/repo/mirror" },
+    ],
+  };
+
+  it("resolves worktree-scoped Library items against the originating worker's worktree and thread", () => {
+    const worker = makeShell({
+      id: "t-worker-wt",
+      projectId: PROJ,
+      worktreePath: "/repo/main/.t3/worktrees/worker-1",
+    });
+    const archivedWorker = makeShell({
+      id: "t-worker-archived",
+      projectId: PROJ,
+      worktreePath: "/repo/main/.t3/worktrees/worker-archived",
+      archivedAt: "2026-12-15T10:00:00.000Z",
+    });
+    const allThreadShellByKey = new Map([
+      [`${ENV}:${worker.id}`, worker],
+      [`${ENV}:${archivedWorker.id}`, archivedWorker],
+    ]);
+
+    expect(
+      resolveCoordinatorLibraryFilePreviewTarget({
+        environmentId: ENV,
+        threadId: worker.id,
+        connected: true,
+        projectGroup,
+        allThreadShellByKey,
+        projectThreads: [worker],
+        coordinatorRef: coordRef,
+      }),
+    ).toEqual({
+      environmentId: ENV,
+      projectId: PROJ,
+      projectName: "Demo Main",
+      workspaceRoot: "/repo/main/.t3/worktrees/worker-1",
+      threadRef: { environmentId: ENV, threadId: worker.id },
+      composerDraftTarget: coordRef,
+    });
+
+    // Archived threads still retain their worktree on disk; point-read threadShell also works when absent from the list map.
+    expect(
+      resolveCoordinatorLibraryFilePreviewTarget({
+        environmentId: ENV,
+        threadId: archivedWorker.id,
+        threadShell: archivedWorker,
+        connected: true,
+        projectGroup,
+        allThreadShellByKey: new Map(),
+        projectThreads: [],
+        coordinatorRef: coordRef,
+      }),
+    ).toEqual({
+      environmentId: ENV,
+      projectId: PROJ,
+      projectName: "Demo Main",
+      workspaceRoot: "/repo/main/.t3/worktrees/worker-archived",
+      threadRef: { environmentId: ENV, threadId: archivedWorker.id },
+      composerDraftTarget: coordRef,
+    });
+  });
+
+  it("uses the originating thread's matching checkout root when it has no worktree", () => {
+    const mirrorWorker = makeShell({
+      id: "t-worker-mirror",
+      projectId: PROJ_SECOND,
+      worktreePath: null,
+    });
+    const result = resolveCoordinatorLibraryFilePreviewTarget({
+      environmentId: ENV,
+      threadId: mirrorWorker.id,
+      connected: true,
+      projectGroup,
+      allThreadShellByKey: new Map([[`${ENV}:${mirrorWorker.id}`, mirrorWorker]]),
+      projectThreads: [mirrorWorker],
+      coordinatorRef: coordRef,
+    });
+
+    expect(result).toEqual({
+      environmentId: ENV,
+      projectId: PROJ_SECOND,
+      projectName: "Demo Mirror",
+      workspaceRoot: "/repo/mirror",
+      threadRef: { environmentId: ENV, threadId: mirrorWorker.id },
+      composerDraftTarget: coordRef,
+    });
+  });
+
+  it("resolves cross-project connected remote worker files via the worker's worktree or project root", () => {
+    const remoteWorker = makeShell({
+      id: "t-remote-worker",
+      environmentId: REMOTE_ENV,
+      projectId: REMOTE_PROJ,
+      worktreePath: "/srv/repo/.t3/worktrees/bench",
+    });
+    const remoteMainWorker = makeShell({
+      id: "t-remote-main",
+      environmentId: REMOTE_ENV,
+      projectId: REMOTE_PROJ,
+      worktreePath: null,
+    });
+    const allProjects = [
+      ...projectGroup.memberProjects,
+      {
+        id: REMOTE_PROJ,
+        environmentId: REMOTE_ENV,
+        title: "Remote Repo",
+        workspaceRoot: "/srv/repo",
+      },
+    ];
+    const allThreadShellByKey = new Map([
+      [`${REMOTE_ENV}:${remoteWorker.id}`, remoteWorker],
+      [`${REMOTE_ENV}:${remoteMainWorker.id}`, remoteMainWorker],
+    ]);
+
+    expect(
+      resolveCoordinatorLibraryFilePreviewTarget({
+        environmentId: REMOTE_ENV,
+        threadId: remoteWorker.id,
+        connected: true,
+        projectGroup,
+        allProjects,
+        allThreadShellByKey,
+        projectThreads: [],
+        coordinatorRef: coordRef,
+      }),
+    ).toEqual({
+      environmentId: REMOTE_ENV,
+      projectId: REMOTE_PROJ,
+      projectName: "Remote Repo",
+      workspaceRoot: "/srv/repo/.t3/worktrees/bench",
+      threadRef: { environmentId: REMOTE_ENV, threadId: remoteWorker.id },
+      composerDraftTarget: coordRef,
+    });
+
+    expect(
+      resolveCoordinatorLibraryFilePreviewTarget({
+        environmentId: REMOTE_ENV,
+        threadId: remoteMainWorker.id,
+        connected: true,
+        projectGroup,
+        allProjects,
+        allThreadShellByKey,
+        projectThreads: [],
+        coordinatorRef: coordRef,
+      }),
+    ).toEqual({
+      environmentId: REMOTE_ENV,
+      projectId: REMOTE_PROJ,
+      projectName: "Remote Repo",
+      workspaceRoot: "/srv/repo",
+      threadRef: { environmentId: REMOTE_ENV, threadId: remoteMainWorker.id },
+      composerDraftTarget: coordRef,
+    });
+  });
+
+  it("falls back to the project root for project-level items or deleted threads, and returns null offline", () => {
+    const deletedWorker = makeShell({
+      id: "t-worker-deleted",
+      projectId: PROJ,
+      worktreePath: "/repo/main/.t3/worktrees/gone",
+      deletedAt: "2026-12-15T12:00:00.000Z",
+    });
+
+    expect(
+      resolveCoordinatorLibraryFilePreviewTarget({
+        environmentId: ENV,
+        threadId: null,
+        connected: true,
+        projectGroup,
+        allThreadShellByKey: new Map(),
+        projectThreads: [],
+        coordinatorRef: coordRef,
+      }),
+    ).toEqual({
+      environmentId: ENV,
+      projectId: PROJ,
+      projectName: "Demo Main",
+      workspaceRoot: "/repo/main",
+      threadRef: coordRef,
+      composerDraftTarget: coordRef,
+    });
+
+    expect(
+      resolveCoordinatorLibraryFilePreviewTarget({
+        environmentId: ENV,
+        threadId: deletedWorker.id,
+        connected: true,
+        projectGroup,
+        allThreadShellByKey: new Map([[`${ENV}:${deletedWorker.id}`, deletedWorker]]),
+        projectThreads: [],
+        coordinatorRef: coordRef,
+      }),
+    ).toEqual({
+      environmentId: ENV,
+      projectId: PROJ,
+      projectName: "Demo Main",
+      workspaceRoot: "/repo/main",
+      threadRef: coordRef,
+      composerDraftTarget: coordRef,
+    });
+
+    expect(
+      resolveCoordinatorLibraryFilePreviewTarget({
+        environmentId: ENV,
+        threadId: null,
+        connected: false,
+        projectGroup,
+        allThreadShellByKey: new Map(),
+        projectThreads: [],
+        coordinatorRef: coordRef,
+      }),
+    ).toBeNull();
   });
 });

@@ -47,6 +47,7 @@ export interface CoordinatorHubSearch {
   readonly workerId?: string | undefined;
   readonly filePath?: string | undefined;
   readonly fileEnv?: string | undefined;
+  readonly fileThread?: string | undefined;
   readonly fileTitle?: string | undefined;
   readonly returnPane?: CoordinatorHubReturnPaneParam | undefined;
   readonly threadReturnPane?: CoordinatorHubTopReturnPaneParam | undefined;
@@ -70,6 +71,7 @@ export type CoordinatorRightPaneMode =
   | {
       readonly kind: "file";
       readonly environmentId: EnvironmentId;
+      readonly threadId?: ThreadId | undefined;
       readonly filePath: string;
       readonly title: string;
       readonly returnPane: CoordinatorHubTopReturnPaneParam;
@@ -110,6 +112,7 @@ export function validateCoordinatorHubSearch(raw: Record<string, unknown>): Coor
   const workerId = nonEmptySearchString(raw.workerId);
   const filePath = nonEmptySearchString(raw.filePath);
   const fileEnv = nonEmptySearchString(raw.fileEnv);
+  const fileThread = nonEmptySearchString(raw.fileThread);
   const fileTitle = nonEmptySearchString(raw.fileTitle);
   const rawReturnPane = nonEmptySearchString(raw.returnPane);
   const returnPane =
@@ -128,6 +131,7 @@ export function validateCoordinatorHubSearch(raw: Record<string, unknown>): Coor
     ...(workerId !== undefined ? { workerId } : {}),
     ...(filePath !== undefined ? { filePath } : {}),
     ...(fileEnv !== undefined ? { fileEnv } : {}),
+    ...(fileThread !== undefined ? { fileThread } : {}),
     ...(fileTitle !== undefined ? { fileTitle } : {}),
     ...(returnPane !== undefined ? { returnPane } : {}),
     ...(threadReturnPane !== undefined ? { threadReturnPane } : {}),
@@ -174,6 +178,7 @@ export function parseCoordinatorRightPaneMode(
     return {
       kind: "file",
       environmentId: EnvironmentId.make(search.fileEnv),
+      ...(search.fileThread !== undefined ? { threadId: ThreadId.make(search.fileThread) } : {}),
       filePath: search.filePath,
       title: search.fileTitle ?? coordinatorFileBaseName(search.filePath),
       returnPane: fileReturnPane,
@@ -217,6 +222,7 @@ export function serializeCoordinatorRightPaneMode(
       return {
         pane: "file",
         fileEnv: mode.environmentId,
+        ...(mode.threadId !== undefined ? { fileThread: mode.threadId } : {}),
         filePath: mode.filePath,
         ...(mode.title.length > 0 ? { fileTitle: mode.title } : {}),
         returnPane: mode.returnPane,
@@ -237,7 +243,7 @@ export function coordinatorRightPaneModeKey(mode: CoordinatorRightPaneMode): str
     case "thread":
       return `thread:${scopedThreadKey(mode.workerRef)}:${mode.returnPane ?? "board"}`;
     case "file":
-      return `file:${mode.environmentId}:${mode.filePath}:${mode.title}:${mode.returnPane}`;
+      return `file:${mode.environmentId}:${mode.threadId ?? ""}:${mode.filePath}:${mode.title}:${mode.returnPane}`;
   }
 }
 
