@@ -23422,41 +23422,20 @@
       "v": "v"
     }
   ],
-  "422cedc32eb3bd39": "Scanning your",
-  "ce50b05062125720": [
+  "99893256bc171fd8": "Code Wrapped",
+  "074fbcf09a7073b0": [
+    "Pulling data · ",
     {
       "i": 1,
       "v": "v"
     },
-    "."
-  ],
-  "5501f3bb9c587337": [
-    "Gathering orchestration & usage across ",
+    "/",
     {
-      "i": 1,
+      "i": 2,
       "v": "v"
-    },
-    " connected environments."
+    }
   ],
-  "de478c7b510dbc00": "Reading local orchestration history and provider token logs.",
-  "3deef8e1ef09b4a8": [
-    "Continue with ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ready"
-  ],
-  "16728a3fd4420802": "One machine",
-  "224ba0d341d5ae9e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " machines"
-  ],
-  "f823aa586d2e8151": "offline.",
-  "99e904b521058bea": [
+  "32d080d9293a5905": [
     {
       "i": 1,
       "v": "v"
@@ -23466,11 +23445,20 @@
       "i": 2,
       "v": "v"
     },
-    " machines ready."
+    " ready"
   ],
-  "17fe928f5a929f9c": "View available stats",
+  "02cc002e8c58e593": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ready"
+  ],
+  "a697d09d9d25dd04": "Ready",
+  "19d48765ae0fe98a": "Pulling",
+  "c9c21cfe629d90e3": "Pulling data…",
+  "f82c97d018455f9f": "Start Wrapped",
   "28de21c5967a60ff": "No prompts",
   "fe8402d57690f680": "yet.",
-  "f603a12cbb2dadaa": "Start a thread to get going.",
   "aed763efb0a6d555": "New thread"
 }

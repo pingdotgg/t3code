@@ -25415,41 +25415,20 @@
       "v": "v"
     }
   ],
-  "422cedc32eb3bd39": "Skanowanie Twojego",
-  "ce50b05062125720": [
+  "99893256bc171fd8": "Code Wrapped",
+  "074fbcf09a7073b0": [
+    "Pobieranie danych · ",
     {
       "i": 1,
       "v": "v"
     },
-    "."
-  ],
-  "5501f3bb9c587337": [
-    "Zbieranie orkiestracji i użycia z ",
+    "/",
     {
-      "i": 1,
+      "i": 2,
       "v": "v"
-    },
-    " połączonych środowisk."
+    }
   ],
-  "de478c7b510dbc00": "Odczytywanie lokalnej historii orkiestracji i dzienników tokenów.",
-  "3deef8e1ef09b4a8": [
-    "Kontynuuj z ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " gotowymi"
-  ],
-  "16728a3fd4420802": "Jedna maszyna",
-  "224ba0d341d5ae9e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " maszyny"
-  ],
-  "f823aa586d2e8151": "offline.",
-  "99e904b521058bea": [
+  "32d080d9293a5905": [
     {
       "i": 1,
       "v": "v"
@@ -25459,11 +25438,20 @@
       "i": 2,
       "v": "v"
     },
-    " maszyn gotowych."
+    " gotowych"
   ],
-  "17fe928f5a929f9c": "Zobacz dostępne statystyki",
+  "02cc002e8c58e593": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " gotowe"
+  ],
+  "a697d09d9d25dd04": "Gotowe",
+  "19d48765ae0fe98a": "Pobieranie",
+  "c9c21cfe629d90e3": "Pobieranie danych…",
+  "f82c97d018455f9f": "Uruchom Wrapped",
   "28de21c5967a60ff": "Brak promptów",
   "fe8402d57690f680": "jeszcze.",
-  "f603a12cbb2dadaa": "Rozpocznij wątek, aby zacząć.",
   "aed763efb0a6d555": "Nowy wątek"
 }

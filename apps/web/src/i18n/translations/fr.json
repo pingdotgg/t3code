@@ -23832,41 +23832,20 @@
       "v": "v"
     }
   ],
-  "422cedc32eb3bd39": "Analyse de votre",
-  "ce50b05062125720": [
+  "99893256bc171fd8": "Code Wrapped",
+  "074fbcf09a7073b0": [
+    "Chargement des données · ",
     {
       "i": 1,
       "v": "v"
     },
-    "."
-  ],
-  "5501f3bb9c587337": [
-    "Collecte de l'orchestration et de l'utilisation sur ",
+    "/",
     {
-      "i": 1,
+      "i": 2,
       "v": "v"
-    },
-    " environnements connectés."
+    }
   ],
-  "de478c7b510dbc00": "Lecture de l'historique d'orchestration local et des journaux de jetons.",
-  "3deef8e1ef09b4a8": [
-    "Continuer avec ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " prêt(s)"
-  ],
-  "16728a3fd4420802": "Une machine",
-  "224ba0d341d5ae9e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " machines"
-  ],
-  "f823aa586d2e8151": "hors ligne.",
-  "99e904b521058bea": [
+  "32d080d9293a5905": [
     {
       "i": 1,
       "v": "v"
@@ -23876,11 +23855,20 @@
       "i": 2,
       "v": "v"
     },
-    " machines prêtes."
+    " prêts"
   ],
-  "17fe928f5a929f9c": "Voir les statistiques disponibles",
+  "02cc002e8c58e593": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " prêt(s)"
+  ],
+  "a697d09d9d25dd04": "Prêt",
+  "19d48765ae0fe98a": "Chargement",
+  "c9c21cfe629d90e3": "Chargement des données…",
+  "f82c97d018455f9f": "Lancer Wrapped",
   "28de21c5967a60ff": "Aucun prompt",
   "fe8402d57690f680": "pour l'instant.",
-  "f603a12cbb2dadaa": "Démarrez un fil pour commencer.",
   "aed763efb0a6d555": "Nouveau fil"
 }

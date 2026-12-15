@@ -23787,41 +23787,20 @@
       "v": "v"
     }
   ],
-  "422cedc32eb3bd39": "Scanne dein",
-  "ce50b05062125720": [
+  "99893256bc171fd8": "Code Wrapped",
+  "074fbcf09a7073b0": [
+    "Daten werden geladen · ",
     {
       "i": 1,
       "v": "v"
     },
-    "."
-  ],
-  "5501f3bb9c587337": [
-    "Sammle Orchestrierung & Nutzung über ",
+    "/",
     {
-      "i": 1,
+      "i": 2,
       "v": "v"
-    },
-    " verbundene Umgebungen."
+    }
   ],
-  "de478c7b510dbc00": "Lese lokalen Orchestrierungsverlauf und Anbieter-Token-Logs.",
-  "3deef8e1ef09b4a8": [
-    "Mit ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " bereiten fortfahren"
-  ],
-  "16728a3fd4420802": "Ein Gerät",
-  "224ba0d341d5ae9e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " Geräte"
-  ],
-  "f823aa586d2e8151": "offline.",
-  "99e904b521058bea": [
+  "32d080d9293a5905": [
     {
       "i": 1,
       "v": "v"
@@ -23831,11 +23810,20 @@
       "i": 2,
       "v": "v"
     },
-    " Geräten bereit."
+    " bereit"
   ],
-  "17fe928f5a929f9c": "Verfügbare Statistiken ansehen",
+  "02cc002e8c58e593": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bereit"
+  ],
+  "a697d09d9d25dd04": "Bereit",
+  "19d48765ae0fe98a": "Lädt",
+  "c9c21cfe629d90e3": "Daten werden geladen…",
+  "f82c97d018455f9f": "Wrapped starten",
   "28de21c5967a60ff": "Keine Prompts",
   "fe8402d57690f680": "bisher.",
-  "f603a12cbb2dadaa": "Starte einen Thread, um loszulegen.",
   "aed763efb0a6d555": "Neuer Thread"
 }

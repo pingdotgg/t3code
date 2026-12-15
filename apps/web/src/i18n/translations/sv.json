@@ -23561,41 +23561,20 @@
       "v": "v"
     }
   ],
-  "422cedc32eb3bd39": "Skannar ditt",
-  "ce50b05062125720": [
+  "99893256bc171fd8": "Code Wrapped",
+  "074fbcf09a7073b0": [
+    "Hämtar data · ",
     {
       "i": 1,
       "v": "v"
     },
-    "."
-  ],
-  "5501f3bb9c587337": [
-    "Samlar in orkestrering och användning från ",
+    "/",
     {
-      "i": 1,
+      "i": 2,
       "v": "v"
-    },
-    " anslutna miljöer."
+    }
   ],
-  "de478c7b510dbc00": "Läser lokal orkestreringshistorik och leverantörers tokenloggar.",
-  "3deef8e1ef09b4a8": [
-    "Fortsätt med ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " redo"
-  ],
-  "16728a3fd4420802": "En maskin",
-  "224ba0d341d5ae9e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " maskiner"
-  ],
-  "f823aa586d2e8151": "offline.",
-  "99e904b521058bea": [
+  "32d080d9293a5905": [
     {
       "i": 1,
       "v": "v"
@@ -23605,11 +23584,20 @@
       "i": 2,
       "v": "v"
     },
-    " maskiner redo."
+    " redo"
   ],
-  "17fe928f5a929f9c": "Visa tillgänglig statistik",
+  "02cc002e8c58e593": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " redo"
+  ],
+  "a697d09d9d25dd04": "Redo",
+  "19d48765ae0fe98a": "Hämtar",
+  "c9c21cfe629d90e3": "Hämtar data…",
+  "f82c97d018455f9f": "Starta Wrapped",
   "28de21c5967a60ff": "Inga prompter",
   "fe8402d57690f680": "ännu.",
-  "f603a12cbb2dadaa": "Starta en tråd för att komma igång.",
   "aed763efb0a6d555": "Ny tråd"
 }
