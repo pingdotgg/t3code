@@ -2639,14 +2639,15 @@ export const make = Effect.gen(function* () {
           // Discarded turns that pushed messages out of the history window take a second read
           // to tell which messages of the active branch belong in it. A file the scan's byte
           // budget cannot hold twice keeps file order instead.
-          const claudeBranch =
+          let claudeBranch =
             snapshot.droppedMessageCount > 0 && identity.size > bytesRemaining
               ? undefined
               : snapshot.claudeBranch;
           if (claudeBranch !== undefined && snapshot.droppedMessageCount === 0) {
+            const branch = claudeBranch;
             snapshot = {
               ...snapshot,
-              records: snapshot.records.filter((record) => onClaudeBranch(claudeBranch, record)),
+              records: snapshot.records.filter((record) => onClaudeBranch(branch, record)),
             };
           } else if (claudeBranch !== undefined) {
             bytesRemaining -= identity.size;
@@ -2658,10 +2659,23 @@ export const make = Effect.gen(function* () {
               undefined,
               claudeBranch,
             );
-            if (activeBranch === null) {
-              return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            if (activeBranch !== null) {
+              snapshot = activeBranch;
+            } else {
+              // The active branch's window can hold more bytes than the one in file order and
+              // fail on the history limit. The first read stands while the file is unchanged.
+              const current = yield* statOption(transcript.filePath);
+              if (
+                Option.isNone(current) ||
+                !sameTranscriptIdentity(
+                  identity,
+                  transcriptIdentity(transcript.filePath, current.value),
+                )
+              ) {
+                return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+              }
+              claudeBranch = undefined;
             }
-            snapshot = activeBranch;
           }
 
           const inheritedRecords =

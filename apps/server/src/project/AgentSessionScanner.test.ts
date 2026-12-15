@@ -1291,6 +1291,8 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       discardedReplyCount: number,
       // How many times the import's byte budget lets it read the file.
       readsInBudget = 2,
+      // Appended to a reply on each side of the discarded turn.
+      replyPadding = "",
     ) {
       const path = yield* Path.Path;
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1322,7 +1324,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         filePath,
         contents: [
           prompt("u1", null, "Say apple"),
-          reply("a1", "u1", "msg-1", text("apple")),
+          reply("a1", "u1", "msg-1", text(`apple${replyPadding}`)),
           // Compaction starts a new root that names the turn it follows.
           record("c1", null, { type: "system", logicalParentUuid: "a1" }),
           prompt("u2", "c1", "Say pear"),
@@ -1343,7 +1345,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             type: "user",
             message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tool" }] },
           }),
-          reply("a4", "r3", "msg-4", text("done")),
+          reply("a4", "r3", "msg-4", text(`done${replyPadding}`)),
           // A prompt sent mid-turn that no reply has followed yet.
           record("q4", "a4", {
             type: "attachment",
@@ -1407,6 +1409,19 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         expect(thread.messages).toHaveLength(200);
         expect(thread.messages).toContain("pear 199");
       }),
+    );
+
+    it.effect(
+      "imports a rewound Claude session in file order when its active branch is too large",
+      () =>
+        Effect.gen(function* () {
+          // Each reply fits the 32 MiB history limit. Only the active branch holds both at once:
+          // in file order the discarded replies push the first out of the window.
+          const thread = yield* scanRewoundClaudeSession(200, 2, "x".repeat(9 * 1024 * 1024));
+
+          expect(thread.messages).toHaveLength(200);
+          expect(thread.messages).toContain("pear 199");
+        }),
     );
 
     it.effect("keeps the provider instance that owns a custom session home", () =>
