@@ -13,6 +13,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
 import { trimmedString } from "./DesktopConfig.ts";
+import { resolveConfiguredT3Home } from "./DesktopStatePaths.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
   appImageUrlHandlerPath,
@@ -39,11 +40,15 @@ function readCommandLineSwitchValue(
   return value.length > 0 ? value : null;
 }
 
+const earlyEnvironment = (t3Home: Option.Option<string>): NodeJS.ProcessEnv =>
+  Option.isSome(t3Home) ? { ...process.env, T3CODE_HOME: t3Home.value } : process.env;
+
 export const resolveEarlyLinuxElectronOptionsFromProcess = (
   homeDirectory: string,
+  t3Home: Option.Option<string> = Option.none(),
 ): DesktopEarlyElectronStartup.EarlyLinuxElectronOptions =>
   DesktopEarlyElectronStartup.resolveEarlyLinuxElectronOptions({
-    env: process.env,
+    env: earlyEnvironment(t3Home),
     homeDirectory,
     joinPath: NodePath.posix.join,
     readFileString: (path) => NodeFS.readFileSync(path, "utf8"),
@@ -60,7 +65,7 @@ export class DesktopPreReadyElectronOptions extends Context.Service<
 const LinuxDesktopEntryConfig = Config.all({
   xdgDataHome: trimmedString("XDG_DATA_HOME"),
   t3Home: trimmedString("T3CODE_HOME"),
-  launcherPath: trimmedString("T3CODE_DESKTOP_LAUNCHER_PATH"),
+  desktopLauncherPath: trimmedString("T3CODE_DESKTOP_LAUNCHER_PATH"),
   appImagePath: trimmedString("APPIMAGE"),
   // electron-updater sets this on the AppImage it relaunches after installing an update.
   relaunchedByUpdater: trimmedString("APPIMAGE_SILENT_INSTALL"),
@@ -76,12 +81,19 @@ export const make = Effect.gen(function* () {
       platform === "linux"
         ? readCommandLineSwitchValue(Electron.app.commandLine, "password-store")
         : null;
+    const t3Home = resolveConfiguredT3Home(
+      linuxDesktopEntryConfig,
+      { platform, isPackaged: Electron.app.isPackaged, homeDirectory },
+      NodePath.posix.resolve,
+    );
     const linux =
-      platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
+      platform === "linux"
+        ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory, t3Home)
+        : null;
 
     if (linux !== null) {
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
-        env: process.env,
+        env: earlyEnvironment(t3Home),
         homeDirectory,
         joinPath: NodePath.posix.join,
         commandLine: Electron.app.commandLine,
@@ -128,7 +140,7 @@ export const make = Effect.gen(function* () {
         const { appImagePath } = linuxDesktopEntryConfig;
         if (
           Option.isSome(appImagePath) &&
-          Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
+          Option.isNone(linuxDesktopEntryConfig.desktopLauncherPath) &&
           Option.contains(linuxDesktopEntryConfig.relaunchedByUpdater, "true")
         ) {
           try {
@@ -143,8 +155,11 @@ export const make = Effect.gen(function* () {
           } catch {}
         }
         let execTarget =
-          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;
-        if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && Option.isSome(appImagePath)) {
+          Option.getOrUndefined(linuxDesktopEntryConfig.desktopLauncherPath) ?? process.execPath;
+        if (
+          Option.isNone(linuxDesktopEntryConfig.desktopLauncherPath) &&
+          Option.isSome(appImagePath)
+        ) {
           const handlerPath = appImageUrlHandlerPath(
             applicationsDir,
             linux.linuxDesktopEntryName,
@@ -159,7 +174,7 @@ export const make = Effect.gen(function* () {
                 appImagePath: appImagePath.value,
                 executablePath: process.execPath,
                 pid: process.pid,
-                t3Home: Option.map(linuxDesktopEntryConfig.t3Home, NodePath.posix.resolve),
+                t3Home: Option.map(t3Home, NodePath.posix.resolve),
               }),
               { encoding: "utf8", mode: 0o755 },
             );
