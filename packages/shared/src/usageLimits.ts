@@ -60,8 +60,13 @@ export function exhaustedUsageWindow(
       .filter((window) => !window.modelIds && !window.providerIds)
       .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
     switch (provider?.driver) {
-      case "claudeAgent":
-        return limits.find((window) => !window.id.startsWith("seven_day_"));
+      case "claudeAgent": {
+        // Extra spend is a fallback when the subscription includes rolling allowances.
+        const rolling = windows.some(({ id }) => id === "five_hour" || id === "seven_day");
+        return limits.find(
+          ({ id }) => !id.startsWith("seven_day_") && !(rolling && id === "monthly_spend"),
+        );
+      }
       case "opencode":
         return limits.find((window) => !window.id.startsWith("go_"));
       case "cursor":

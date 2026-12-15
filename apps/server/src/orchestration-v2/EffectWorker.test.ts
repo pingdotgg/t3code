@@ -8,6 +8,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
   VcsProcessExitError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -113,7 +114,9 @@ it.effect(
     Effect.gen(function* () {
       const launches = yield* DelegateLaunches.DelegateLaunches;
       const instance = ProviderInstanceId.make("codex");
+      const context = { timedRetries: new Map<TurnItemId, number>() };
       const limit = {
+        id: TurnItemId.make("retry"),
         failure: {
           class: "transport_error",
           code: "responseStreamDisconnected",
@@ -122,11 +125,15 @@ it.effect(
         },
         retry: { attempt: 1, maxAttempts: null, retryDelayMs: 10_000 },
       } as const;
-      yield* launches.observe(instance, {
-        ...limit,
-        status: "running",
-        updatedAt: yield* DateTime.now,
-      });
+      yield* launches.observe(
+        instance,
+        {
+          ...limit,
+          status: "running",
+          updatedAt: yield* DateTime.now,
+        },
+        context,
+      );
       const slot = { capacity: 1, release: Effect.void };
       const started: number[] = [];
       const first = yield* Deferred.make<void>();
@@ -143,11 +150,15 @@ it.effect(
         { concurrency: "unbounded" },
       ).pipe(Effect.forkScoped);
       yield* TestClock.adjust(9_999);
-      yield* launches.observe(instance, {
-        ...limit,
-        status: "failed",
-        updatedAt: yield* DateTime.now,
-      });
+      yield* launches.observe(
+        instance,
+        {
+          ...limit,
+          status: "failed",
+          updatedAt: yield* DateTime.now,
+        },
+        context,
+      );
       yield* launches
         .acquire(ProviderInstanceId.make("other"), threadId, RunAttemptId.make("other"), slot)
         .pipe(Effect.scoped);

@@ -4,6 +4,7 @@ import type {
   RunAttemptId,
   ServerProvider,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -40,7 +41,7 @@ type Pressure =
 
 type FailureItem = Pick<
   Extract<OrchestrationV2TurnItem, { type: "error" }>,
-  "status" | "retry" | "failure" | "updatedAt"
+  "id" | "status" | "retry" | "failure" | "updatedAt"
 >;
 
 const pressureCodes = new Set([
@@ -53,11 +54,13 @@ const pressureCodes = new Set([
 
 type LimitSignal = FailureItem | { readonly resetAt: string; readonly updatedAt: DateTime.Utc };
 
-function retryAt(item: LimitSignal, rateLimited: boolean) {
+function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<TurnItemId, number>) {
   if ("resetAt" in item) {
     const at = DateTime.toEpochMillis(item.updatedAt);
     return { at, reset: Date.parse(item.resetAt), until: at };
   }
+  const previous = timedRetries?.get(item.id);
+  timedRetries?.delete(item.id);
   if (item.status !== "failed" && !(item.status === "running" && item.retry)) return;
   const { failure } = item;
   if (
@@ -71,10 +74,15 @@ function retryAt(item: LimitSignal, rateLimited: boolean) {
     return;
   const at = DateTime.toEpochMillis(item.updatedAt);
   const reset = failure.resetAt == null ? 0 : Date.parse(failure.resetAt);
-  // The running notification already set the deadline. A terminal item
-  // retains that delay for display, and transition keeps any remaining wait.
-  const delay = item.retry?.retryDelayMs;
-  if (delay != null) return { at, reset, until: item.status === "running" ? at + delay : at };
+  // A terminal can retain a retry for an unrelated error. Only suppress the
+  // fallback if this run already applied the same retry's pressure deadline.
+  if (item.retry?.retryDelayMs != null) {
+    if (item.status === "running") {
+      timedRetries?.set(item.id, item.retry.attempt);
+      return { at, reset, until: at + item.retry.retryDelayMs };
+    }
+    if (previous === item.retry.attempt) return { at, reset, until: at };
+  }
   return { at, reset, until: reset > at ? at : at + BACKOFF_MS };
 }
 
@@ -136,24 +144,31 @@ interface QuotaHold {
   readonly reset: number;
 }
 
+function loginChanged(previous: ServerProvider["auth"], auth: ServerProvider["auth"]) {
+  return (
+    auth.status === "authenticated" &&
+    ((auth.type && previous.type && auth.type !== previous.type) ||
+      auth.endpoint !== previous.endpoint ||
+      (auth.email && previous.email && auth.email !== previous.email) ||
+      (auth.profileId && previous.profileId && auth.profileId !== previous.profileId) ||
+      (auth.workspaceId && previous.workspaceId && auth.workspaceId !== previous.workspaceId))
+  );
+}
+
+function checkedAt(provider: ServerProvider) {
+  return Math.max(
+    Date.parse(provider.checkedAt),
+    Date.parse(provider.usageLimits?.checkedAt ?? "") || 0,
+  );
+}
+
 function reconcileQuota(
   hold: QuotaHold,
   provider: ServerProvider,
   now: number,
 ): QuotaHold | undefined {
   const { auth, usageLimits } = provider;
-  if (
-    auth.status === "authenticated" &&
-    (Date.parse(provider.checkedAt) > hold.at ||
-      Date.parse(usageLimits?.checkedAt ?? "") > hold.at) &&
-    hold.auth &&
-    ((auth.type && hold.auth.type && auth.type !== hold.auth.type) ||
-      auth.endpoint !== hold.auth.endpoint ||
-      (auth.email && hold.auth.email && auth.email !== hold.auth.email) ||
-      (auth.profileId && hold.auth.profileId && auth.profileId !== hold.auth.profileId) ||
-      (auth.workspaceId && hold.auth.workspaceId && auth.workspaceId !== hold.auth.workspaceId))
-  )
-    return;
+  if (hold.auth && checkedAt(provider) > hold.at && loginChanged(hold.auth, auth)) return;
   if (!usageLimits || Date.parse(usageLimits.checkedAt) <= hold.at || !usageLimits.windows.length)
     return hold;
   // A failed probe can still have newer, incremental window updates. They can
@@ -241,11 +256,16 @@ export class DelegateLaunches extends Context.Service<
     readonly observe: (
       instanceId: ProviderInstanceId,
       item: LimitSignal,
-      rateLimited?: boolean,
-      modelCooldown?: {
-        model: string;
-        resetAt: string;
-        accountResetAt?: string | null | undefined;
+      context?: {
+        readonly timedRetries: Map<TurnItemId, number>;
+        readonly rateLimited?: boolean;
+        readonly modelCooldown?:
+          | {
+              model: string;
+              resetAt: string;
+              accountResetAt?: string | null | undefined;
+            }
+          | undefined;
       },
     ) => Effect.Effect<void>;
     readonly finish: (attemptId: RunAttemptId, succeeded: boolean) => Effect.Effect<void>;
@@ -315,17 +335,34 @@ const make = Effect.gen(function* () {
   ) {
     const keys = new Map<ProviderInstanceId, string>();
     const latest = new Map<string, ServerProvider>();
+    const logins = new Map<string, ServerProvider>();
     for (const snapshot of snapshots) {
       const key = yield* accountKey(snapshot.instanceId, snapshot);
       keys.set(snapshot.instanceId, key);
-      const previous = latest.get(key);
-      // A cached status without usage cannot supersede an allowance probe.
+      const login = logins.get(key);
       if (
-        !previous ||
-        (snapshot.usageLimits?.checkedAt ?? "") > (previous.usageLimits?.checkedAt ?? "") ||
-        (!previous.usageLimits && snapshot.checkedAt > previous.checkedAt)
+        snapshot.auth.status === "authenticated" &&
+        (!login || checkedAt(snapshot) > checkedAt(login))
+      )
+        logins.set(key, snapshot);
+      const usage = snapshot.usageLimits;
+      if (
+        usage?.windows.length &&
+        usage.checkedAt > (latest.get(key)?.usageLimits?.checkedAt ?? "")
       )
         latest.set(key, snapshot);
+    }
+    // A failed alias probe has no allowance evidence. It can still report
+    // a switch away from the login that owns an existing hold.
+    for (const [key, login] of logins) {
+      const report = latest.get(key);
+      const account = accounts.get(key);
+      const auth = account?.quota?.auth ?? account?.modelResets.values().next().value?.auth;
+      if (
+        !report ||
+        (checkedAt(login) > checkedAt(report) && loginChanged(auth ?? report.auth, login.auth))
+      )
+        latest.set(key, login);
     }
     return { keys, latest };
   });
@@ -411,16 +448,15 @@ const make = Effect.gen(function* () {
     // A slow boot stops occupying a shared worker slot after the outbox
     // escape time, but still counts against its own account until acceptance.
     let occupied = 0;
-    const slow = new Map<Account, number>();
+    const starting = new Map<Account, number>();
     for (const account of accounts.values()) {
       for (const [id, { launchedAt, acceptedAt }] of account.launches) {
         const until = (acceptedAt ?? launchedAt) + OBSERVATION_MS;
-        if (until > now) {
-          deadline = Math.min(deadline, until);
-          if (acceptedAt === undefined) occupied++;
-        } else if (acceptedAt === undefined) {
-          slow.set(account, (slow.get(account) ?? 0) + 1);
-        } else {
+        if (until > now) deadline = Math.min(deadline, until);
+        if (acceptedAt === undefined) {
+          if (until > now) occupied++;
+          starting.set(account, (starting.get(account) ?? 0) + 1);
+        } else if (until <= now) {
           account.launches.delete(id);
           account.pressure = transition(account.pressure, now, { type: "success", launchedAt });
         }
@@ -465,14 +501,17 @@ const make = Effect.gen(function* () {
         continue;
       }
       const selected = nextJob(account);
-      if (!selected || occupied + (slow.get(account) ?? 0) >= selected.job.capacity) continue;
+      if (!selected) continue;
       const { parent, jobs, job } = selected;
+      const local = starting.get(account) ?? 0;
+      if (occupied >= job.capacity || local >= job.capacity) continue;
       jobs.delete(job);
       pending.delete(parent);
       if (jobs.size) pending.set(parent, jobs);
       accounts.delete(key);
       accounts.set(key, account);
       occupied++;
+      starting.set(account, local + 1);
       launches.set(job.attemptId, { launchedAt: now });
       deadline = Math.min(deadline, now + OBSERVATION_MS);
       account.pressure = transition(pressure, now, { type: "launch" });
@@ -524,14 +563,10 @@ const make = Effect.gen(function* () {
         return yield* signal;
       }
     }),
-    observe: Effect.fn("DelegateLaunches.observe")(function* (
-      instanceId,
-      item,
-      rateLimited = false,
-      modelCooldown,
-    ) {
-      const timing = retryAt(item, rateLimited);
+    observe: Effect.fn("DelegateLaunches.observe")(function* (instanceId, item, context) {
+      const timing = retryAt(item, context?.rateLimited === true, context?.timedRetries);
       if (!timing) return;
+      const modelCooldown = context?.modelCooldown;
       const { at, until } = timing;
       const reset = modelCooldown
         ? Date.parse(modelCooldown.accountResetAt ?? "") || 0

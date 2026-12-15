@@ -1965,6 +1965,7 @@ export const layer: Layer.Layer<
           }
           return { event, accepted };
         });
+        const timedRetries = new Map<TurnItemId, number>();
         // Per-event ingestion avoids adding a span for every provider snapshot.
         const ingestDelivered = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
@@ -2031,14 +2032,25 @@ export const layer: Layer.Layer<
           ) {
             for (const { event: stored } of storedEvents) {
               if (stored.type === "turn-item.updated" && stored.payload.type === "error") {
-                yield* launches.observe(
-                  input.run.providerInstanceId,
-                  stored.payload,
-                  "rateLimited" in event && event.rateLimited === true,
-                  "modelCooldown" in event && event.modelCooldown
-                    ? { ...event.modelCooldown, model: input.run.modelSelection.model }
+                const cooldown = "modelCooldown" in event ? event.modelCooldown : undefined;
+                // The ingestor fills a missing reset from the hub's routes for this model.
+                const hubReset =
+                  event.type === "turn.terminal" &&
+                  event.status === "failed" &&
+                  !event.failure.resetAt
+                    ? stored.payload.failure.resetAt
+                    : undefined;
+                const resetAt =
+                  hubReset && (!cooldown || hubReset > cooldown.resetAt)
+                    ? hubReset
+                    : cooldown?.resetAt;
+                yield* launches.observe(input.run.providerInstanceId, stored.payload, {
+                  timedRetries,
+                  rateLimited: "rateLimited" in event && event.rateLimited === true,
+                  modelCooldown: resetAt
+                    ? { ...cooldown, resetAt, model: input.run.modelSelection.model }
                     : undefined,
-                );
+                });
               }
             }
           }
