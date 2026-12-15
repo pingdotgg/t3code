@@ -14,13 +14,11 @@ import { withVisibleControlCharacters } from "@t3tools/client-runtime/work-log/c
 import { keyedLines, wordsOf } from "@t3tools/client-runtime/work-log/syntax-tokens";
 import { EnvironmentId, ProviderDriverKind, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import {
   TERMINAL_PALETTES,
   terminalOutputSpans,
   type TerminalSpanStyle,
 } from "@t3tools/shared/terminalOutput";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -55,6 +53,7 @@ import { LinkedThreadTarget } from "../panel/panelRequest.ts";
 import { threadApiErrorText, ThreadApi } from "../../services/ThreadApi.ts";
 import { Button, Dialog, InlineButton, inlineButtonClass, Popover, Toast } from "../../ui/index.ts";
 import { LucideIcon, type LucideIconNode } from "../../ui/Lucide.ts";
+import { LiveDuration } from "./LiveDuration.ts";
 import { FollowOutputEnd, MarkTextCutOff } from "./mounts.ts";
 import {
   linkedThreadOpenOf,
@@ -116,40 +115,6 @@ function nowLine<Msg, R>(
         h.span.class("ms-1.5 flex shrink-0 items-baseline gap-2.5").children(line.actions),
     );
 }
-
-const ElapsedMessage = UiSchema.TaggedEnum({ Ticked: { now: Schema.Number } });
-
-/** Time since `sinceMs`, as apps/web's tickTextContent; its own component, so the tick repaints only it. */
-const Elapsed = Html.component({
-  name: "ThreadNowElapsed",
-  props: Schema.Struct({ sinceMs: Schema.Number }),
-  model: Schema.Struct({ now: Schema.NullOr(Schema.Number) }),
-  message: ElapsedMessage,
-  reads: { i18n: I18n },
-}).make({
-  init: () => ({ now: null }),
-  update: { Ticked: ($, { now }) => $.evolve({ now }) },
-  subscriptions: ({ props }) => [
-    Subscription.make("tick", String(props.sinceMs), () =>
-      // The first tick is immediate, so the label reads a time from the start.
-      Stream.tick("1 second").pipe(
-        Stream.mapEffect(() => Clock.currentTimeMillis),
-        Stream.map((now) => ElapsedMessage.Ticked({ now })),
-      ),
-    ),
-  ],
-  view: (h, model) =>
-    h.span
-      .class("tabular-nums")
-      .children(
-        model.now === null
-          ? ""
-          : formatDuration(
-              Math.max(1_000, model.now - h.props.sinceMs),
-              messagesFor(h.reads.i18n.locale),
-            ),
-      ),
-});
 
 // apps/web ShellCommandBlock's word class: a long word breaks anywhere instead of overflowing.
 const WORD_CLASS = "[overflow-wrap:anywhere]";
@@ -842,7 +807,7 @@ export const BackgroundWorkLine = Html.component({
                 : undefined,
             actions: [
               startedAtMs !== null &&
-                Elapsed(h, { key: String(startedAtMs), props: { sinceMs: startedAtMs } }),
+                LiveDuration(h, { key: String(startedAtMs), props: { sinceMs: startedAtMs } }),
               details,
               showStop &&
                 InlineButton(h, {
@@ -1048,7 +1013,7 @@ function runStopLine(
       ? m(msg("It may be short on memory. Force stop kills its processes."))
       : undefined,
     actions: [
-      Elapsed(h, { key: `stop:${stop.requestedAt}`, props: { sinceMs: requestedAtMs } }),
+      LiveDuration(h, { key: `stop:${stop.requestedAt}`, props: { sinceMs: requestedAtMs } }),
       unresponsive &&
         options.canForceStop &&
         InlineButton(h, {

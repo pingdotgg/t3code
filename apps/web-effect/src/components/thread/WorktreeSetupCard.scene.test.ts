@@ -1,17 +1,21 @@
 import { Component } from "effect/ui";
 import { Locator } from "effect/ui/testing";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
+import { underI18n } from "../../i18n/I18n.test-fixtures.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
+import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import * as ThreadApiFixtures from "../../services/ThreadApi.test-fixtures.ts";
 import {
   CancelWorktreeSetup,
   WorktreeSetupCard,
   WorktreeSetupCardEvents,
 } from "./WorktreeSetupCard.ts";
+import { LiveDuration } from "./LiveDuration.ts";
 
 const threadId = ThreadId.make("thread-setup");
 
@@ -104,4 +108,14 @@ it.effect("once the agent has started, a finished setup folds to one summary row
       .expect(Locator.text("Install deps"))
       .toBeAbsent();
   }).pipe(Effect.provide(ThreadApiFixtures.layerMemory)),
+);
+
+it.effect("a running clock shows tenths of a second for its first ten seconds, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(LiveDuration), { sinceMs: 0 });
+    yield* TestClock.adjust("2350 millis");
+    yield* play.expect(Locator.text("2.3s")).toExist();
+    yield* TestClock.adjust("10 seconds");
+    yield* play.expect(Locator.text("12s")).toExist();
+  }).pipe(Effect.provide(LayersFixtures.makeTest({}))),
 );

@@ -1,12 +1,10 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { worktreeSetupStageLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadId, WorktreeSetupSnapshot, type WorktreeSetupStage } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { msg, type M } from "gt-i18n";
 import {
   Check,
@@ -27,6 +25,7 @@ import { Button } from "../../ui/Button.ts";
 import { LucideIcon } from "../../ui/Lucide.ts";
 import { Spinner } from "../../ui/Spinner.ts";
 import { shimmerLabel } from "./activityShimmer.ts";
+import { LiveDuration } from "./LiveDuration.ts";
 
 // apps/web WorktreeSetupCard: a new worktree's stages as work-log rows, with the setup script's
 // last output lines, and Cancel / Open terminal while it runs.
@@ -35,7 +34,6 @@ export const WorktreeSetupCardMessage = UiSchema.TaggedEnum({
   ToggledDetails: {},
   PressedCancel: {},
   PressedOpenTerminal: { terminalId: Schema.String },
-  Ticked: { now: Schema.Number },
 });
 type WorktreeSetupCardMessage = typeof WorktreeSetupCardMessage.Type;
 
@@ -122,15 +120,9 @@ function elapsed(m: M, startedAt: string | null, endMs: number | null): string |
   return formatDuration(Math.max(0, endMs - start), m);
 }
 
-/** A finished duration, or a ticking one while setup still runs. */
-function duration(
-  m: M,
-  startedAt: string | null,
-  endedAt: string | null,
-  now: number | null,
-): string | null {
-  if (endedAt !== null) return elapsed(m, startedAt, Date.parse(endedAt));
-  return elapsed(m, startedAt, now);
+/** A finished duration; a running one is a LiveDuration. */
+function duration(m: M, startedAt: string | null, endedAt: string | null): string | null {
+  return endedAt === null ? null : elapsed(m, startedAt, Date.parse(endedAt));
 }
 
 function line(
@@ -140,7 +132,9 @@ function line(
     readonly id: string;
     readonly status: Stage["status"];
     readonly label: string;
-    readonly trailing: ReadonlyArray<string | null>;
+    readonly trailing: ReadonlyArray<
+      string | ReturnType<typeof LiveDuration<WorktreeSetupCardMessage>> | null
+    >;
   },
 ) {
   return h.div
@@ -184,7 +178,7 @@ function line(
     );
 }
 
-function stageRow(h: H, m: M, snapshot: WorktreeSetupSnapshot, stage: Stage, now: number | null) {
+function stageRow(h: H, m: M, snapshot: WorktreeSetupSnapshot, stage: Stage) {
   const label =
     stage.id === "setup-script" && snapshot.setupScript
       ? snapshot.setupScript.name
@@ -197,16 +191,17 @@ function stageRow(h: H, m: M, snapshot: WorktreeSetupSnapshot, stage: Stage, now
         : stage.id === "checkout" && stage.status === "running" && stage.percent !== null
           ? `${stage.percent}%`
           : stage.detail;
+  const end = stage.endedAt ?? snapshot.endedAt;
+  const start = Date.parse(stage.startedAt ?? "");
   const time =
     stage.status === "skipped" || stage.status === "pending"
       ? null
       : // A stage interrupted by the setup ending stops with it.
-        duration(
-          m,
-          stage.startedAt,
-          stage.endedAt ?? snapshot.endedAt,
-          snapshot.phase === "running" ? now : null,
-        );
+        end === null
+        ? snapshot.phase === "running" && Number.isFinite(start)
+          ? LiveDuration(h, { key: `live:${stage.id}:${start}`, props: { sinceMs: start } })
+          : null
+        : elapsed(m, stage.startedAt, Date.parse(end));
   return line(h, m, { id: stage.id, status: stage.status, label, trailing: [detail, time] });
 }
 
@@ -262,7 +257,7 @@ function summaryRow(h: H, m: M, snapshot: WorktreeSetupSnapshot) {
     id: "summary",
     status,
     label: worktreeSetupHeaderLabel(snapshot, m),
-    trailing: [null, duration(m, snapshot.startedAt, snapshot.endedAt, null)],
+    trailing: [null, duration(m, snapshot.startedAt, snapshot.endedAt)],
   });
 }
 
@@ -275,7 +270,7 @@ function headerRow(h: H, m: M, snapshot: WorktreeSetupSnapshot) {
       : finishedWithFailedStage
         ? "text-warning-foreground"
         : "text-muted-foreground";
-  const time = duration(m, snapshot.startedAt, snapshot.endedAt, null);
+  const time = duration(m, snapshot.startedAt, snapshot.endedAt);
   return h.div
     .class("border-b border-border/60 pb-2 pt-1")
     .children(
@@ -300,35 +295,24 @@ function actionButton(h: H, label: string, icon: IconNode, onPress: WorktreeSetu
   );
 }
 
-/** apps/web WorktreeSetupCard. Its own component, so the running clock repaints only the card. */
+/** apps/web WorktreeSetupCard. A running stage's clock is its own component, so only it repaints. */
 export const WorktreeSetupCard = Html.component({
   name: "WorktreeSetupCard",
   props: WorktreeSetupCardProps,
-  model: Schema.Struct({ detailsOpen: Schema.Boolean, now: Schema.NullOr(Schema.Number) }),
+  model: Schema.Struct({ detailsOpen: Schema.Boolean }),
   message: WorktreeSetupCardMessage,
   events: WorktreeSetupCardEvents,
   reads: { i18n: I18n },
   restore: false,
 })
   .make({
-    init: () => ({ detailsOpen: false, now: null }),
+    init: () => ({ detailsOpen: false }),
     update: {
       ToggledDetails: ($) => $.evolve({ detailsOpen: (open) => !open }),
       PressedCancel: ($) => $.run(CancelWorktreeSetup.make({ threadId: $.props.threadId })),
       PressedOpenTerminal: ($, { terminalId }) =>
         $.emit(WorktreeSetupCardEvents.RequestedOpenSetupTerminal({ terminalId })),
-      Ticked: ($, { now }) => $.evolve({ now }),
     },
-    subscriptions: ({ props }) => [
-      // Only a running setup ticks, so a finished card never repaints.
-      props.snapshot.phase === "running" &&
-        Subscription.make("tick", props.snapshot.startedAt, () =>
-          Stream.tick("1 second").pipe(
-            Stream.mapEffect(() => Clock.currentTimeMillis),
-            Stream.map((now) => WorktreeSetupCardMessage.Ticked({ now })),
-          ),
-        ),
-    ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const { snapshot, embedded } = h.props;
@@ -357,7 +341,7 @@ export const WorktreeSetupCard = Html.component({
                     h.div
                       .key(stage.id)
                       .children(
-                        stageRow(h, m, snapshot, stage, model.now),
+                        stageRow(h, m, snapshot, stage),
                         stage.id === "setup-script" && showTail
                           ? outputTail(h, stage.tail, stage.status === "failed")
                           : null,
