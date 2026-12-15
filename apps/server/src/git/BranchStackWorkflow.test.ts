@@ -932,6 +932,94 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
       }).pipe(Effect.scoped),
   );
   it.effect.each([
+    "startup-lock",
+    "clean-pause",
+    "persistent-lock",
+    "persistent-pause",
+    "hook-error",
+  ] as const)("recovers resumable rebase stops and keeps failures retryable: %s", (mode) =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.adopt;
+      yield* f.git(["checkout", "a"]);
+      yield* f.commit("extra.txt", "new parent\n");
+      yield* f.git(["checkout", "b"]);
+      const oldC = yield* f.git(["rev-parse", "c"]);
+      const lock = f.path.join(f.cwd, ".git", "index.lock");
+      const hook = f.path.join(
+        f.cwd,
+        ".git",
+        "hooks",
+        mode === "hook-error" ? "pre-rebase" : "post-checkout",
+      );
+      if (mode === "clean-pause" || mode === "persistent-pause") {
+        yield* f.fs.writeFileString(
+          hook,
+          '#!/bin/sh\ndir="$(git rev-parse --git-dir)"\nif ! git symbolic-ref -q HEAD >/dev/null && ! test -f "$dir/locked-once"; then touch "$dir/locked-once" "$dir/index.lock"; fi\n',
+        );
+        yield* f.fs.chmod(hook, 0o755);
+      } else if (mode === "hook-error") {
+        yield* f.fs.writeFileString(
+          hook,
+          '#!/bin/sh\necho "rebase prerequisite unavailable" >&2\nexit 1\n',
+        );
+        yield* f.fs.chmod(hook, 0o755);
+      }
+      const process = yield* VcsProcess.VcsProcess;
+      let attempts = 0;
+      let observedCleanPause = false;
+      const stacks = yield* make.pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) =>
+            Effect.gen(function* () {
+              if (input.args?.[0] !== "rebase") return yield* process.run(input);
+              attempts++;
+              if (
+                (mode === "startup-lock" && attempts === 1) ||
+                mode === "persistent-lock" ||
+                (mode === "persistent-pause" && attempts > 1)
+              )
+                yield* f.fs.writeFileString(lock, "");
+              const result = yield* process.run(input);
+              if (yield* f.fs.exists(lock)) yield* f.fs.remove(lock);
+              if (mode === "clean-pause" && attempts === 1) {
+                observedCleanPause =
+                  (yield* f.git(["status", "--porcelain"])) === "" &&
+                  (yield* f.fs.exists(f.path.join(f.cwd, ".git", "rebase-merge")));
+              }
+              return result;
+            }).pipe(Effect.catchTags({ PlatformError: Effect.die })),
+        }),
+      );
+      if (mode === "persistent-lock" || mode === "persistent-pause" || mode === "hook-error") {
+        const error = yield* stacks.update(f.cwd).pipe(Effect.flip);
+        expect(error.message).not.toContain("Resolve its conflicts");
+        expect(error.diagnostics).toContain(
+          mode === "hook-error" ? "rebase prerequisite unavailable" : "index.lock",
+        );
+        expect(attempts).toBeLessThanOrEqual(3);
+        expect((yield* stacks.inspect(f.cwd)).operation).toMatchObject({
+          branch: "b",
+          hasConflicts: false,
+        });
+        if (mode === "hook-error") yield* f.fs.remove(hook);
+        expect(yield* f.git(["status", "--porcelain"])).toBe("");
+        const restarted = yield* make;
+        yield* restarted.manage({ cwd: f.cwd, action: "continue" });
+        expect((yield* restarted.inspect(f.cwd)).operation).toBeNull();
+      } else {
+        const result = yield* stacks.update(f.cwd);
+        expect(result.operation).toBeNull();
+        if (mode === "clean-pause") expect(observedCleanPause).toBe(true);
+      }
+      expect(yield* f.git(["status", "--porcelain"])).toBe("");
+      expect(yield* f.git(["branch", "--show-current"])).toBe("b");
+      expect(yield* f.git(["rev-parse", "c"])).not.toBe(oldC);
+      expect(yield* f.git(["show", "c:extra.txt"])).toBe("new parent");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
     "abort",
     "continue",
     "external",
@@ -957,7 +1045,10 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
       const failure = yield* f.stacks.update(f.cwd).pipe(Effect.flip);
       expect(failure.message).toContain("stopped at c");
       const resumed = yield* make;
-      expect((yield* resumed.inspect(f.cwd)).operation?.branch).toBe("c");
+      expect((yield* resumed.inspect(f.cwd)).operation).toMatchObject({
+        branch: "c",
+        hasConflicts: true,
+      });
       if (action === "external-reset" || action === "external-wrong-parent") {
         yield* f.git(["rebase", "--abort"]);
         if (action === "external-reset") yield* f.git(["reset", "--hard", "b"]);

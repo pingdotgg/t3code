@@ -674,6 +674,9 @@ export const make = Effect.gen(function* () {
               cwd: journal.cwd,
               ...(publishThrough ? { publishThrough } : {}),
               phase: journal.phase,
+              ...(journal.phase === "rebase"
+                ? { hasConflicts: yield* hasRebaseConflicts(journal.cwd) }
+                : {}),
             }
           : null,
       };
@@ -748,6 +751,70 @@ export const make = Effect.gen(function* () {
       if (yield* fs.exists(filename)) return true;
     }
     return false;
+  });
+  const hasRebaseConflicts = Effect.fn("BranchStack.hasRebaseConflicts")(function* (cwd: string) {
+    return (yield* text(cwd, ["ls-files", "--unmerged"])).length > 0;
+  });
+  const assertRebaseOwner = Effect.fn("BranchStack.assertRebaseOwner")(function* (
+    cwd: string,
+    branch: string,
+    parent: string,
+  ) {
+    for (const marker of ["rebase-merge", "rebase-apply"]) {
+      const dir = yield* text(cwd, ["rev-parse", "--path-format=absolute", "--git-path", marker]);
+      if (!(yield* fs.exists(dir))) continue;
+      const name = (yield* fs.readFileString(path.join(dir, "head-name"))).trim();
+      const onto = (yield* fs.readFileString(path.join(dir, "onto"))).trim();
+      if (name !== `refs/heads/${branch}` || onto !== parent)
+        return yield* failure(
+          cwd,
+          "The active rebase does not match the saved stack operation. Recovery metadata has been kept.",
+        );
+    }
+  });
+  const runRebase = Effect.fn("BranchStack.runRebase")(function* (
+    cwd: string,
+    branch: string,
+    parent: string,
+    args: readonly string[],
+  ) {
+    if (args[1] === "--continue") yield* assertRebaseOwner(cwd, branch, parent);
+    let next = args;
+    for (let attempt = 0; ; attempt++) {
+      const result = yield* git(cwd, next, true);
+      if (result.exitCode === 0) return;
+      const conflicts = yield* hasRebaseConflicts(cwd);
+      const rebasing = yield* isRebasing(cwd);
+      if (
+        attempt < 2 &&
+        !conflicts &&
+        (yield* text(cwd, ["--no-optional-locks", "status", "--porcelain"])) === ""
+      ) {
+        if (rebasing) {
+          yield* assertRebaseOwner(cwd, branch, parent);
+          next = ["rebase", "--continue"];
+          continue;
+        }
+        if (args[1] !== "--continue" && VcsProcess.isTransientGitExit(result.stderr)) {
+          next = args;
+          continue;
+        }
+      }
+      return yield* new GitManagerError({
+        operation: "stack",
+        cwd,
+        detail: conflicts
+          ? `Stack update stopped at ${branch}. Resolve its conflicts, then Continue or Abort in the sidebar.`
+          : `Rebase stopped at ${branch} without file conflicts. Continue retries the operation; Abort restores the local branches.`,
+        diagnostics:
+          (result.stderr || result.stdout)
+            .split(/[\r\n]+/u)
+            .map((line) => gitCommandFailureDetail(line, ""))
+            .filter(Boolean)
+            .join("\n")
+            .slice(0, 2000) || `Git exited with code ${result.exitCode}.`,
+      });
+    }
   });
   const externallyFinishedRebase = Effect.fn("BranchStack.externallyFinishedRebase")(function* (
     cwd: string,
@@ -883,12 +950,7 @@ export const make = Effect.gen(function* () {
         if (report) yield* report(`Restacking ${layer.branch}...`);
         yield* step(`${layer.branch}:rebase`, "running", `Restacking ${layer.branch}...`);
         yield* git(cwd, ["checkout", "--quiet", layer.branch]);
-        const rebase = yield* git(cwd, ["rebase", "--onto", parent, parentHead], true);
-        if (rebase.exitCode !== 0)
-          return yield* failure(
-            cwd,
-            `Stack update stopped at ${layer.branch}. Resolve its conflicts, then Continue or Abort in the sidebar.`,
-          );
+        yield* runRebase(cwd, layer.branch, parent, ["rebase", "--onto", parent, parentHead]);
       }
       const newHead = yield* head(cwd, layer.branch);
       journal = Object.assign({}, journal, {
@@ -1366,12 +1428,7 @@ export const make = Effect.gen(function* () {
                   step.id === `${branch}:rebase` ? { ...step, state: "running" } : step,
                 ),
               });
-            const continued = yield* git(cwd, ["rebase", "--continue"], true);
-            if (continued.exitCode !== 0)
-              return yield* failure(
-                cwd,
-                "Conflicts remain. Resolve and stage them before continuing.",
-              );
+            yield* runRebase(cwd, branch, parent, ["rebase", "--continue"]);
             completed = true;
           } else {
             yield* assertClean(cwd);

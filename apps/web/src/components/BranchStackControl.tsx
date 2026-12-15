@@ -248,7 +248,9 @@ export function BranchStackControl({
                 ? ` Continue or abort it from ${status.operation.cwd}.`
                 : null}
               {status.operation.phase === "rebase"
-                ? ` Resolve and stage conflicts in ${status.operation.cwd} before continuing.`
+                ? status.operation.hasConflicts
+                  ? ` Resolve and stage conflicts in ${status.operation.cwd} before continuing.`
+                  : " Continue retries the rebase; Abort restores the local branches."
                 : status.operation.phase === "hooks"
                   ? " Continue retries unfinished post-push hooks. The branches are already published."
                   : " Continue retries publishing. Abort restores local branches; completed remote pushes remain."}

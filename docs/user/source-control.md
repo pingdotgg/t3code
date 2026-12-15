@@ -332,8 +332,10 @@ a base update is a no-op. Updating does not push, run post-push hooks, or create
 Deleting a local layer branch removes it from tracking on the next update or push. Commits already
 included in surviving descendants are retained and can be split into new layers through **Edit layers**.
 Use the publishing actions when you are ready to update remote branches and reviews.
-A conflict pauses the operation in the checkout shown in the sidebar;
-resolve and stage its files, then choose **Continue**, or **Abort** to restore local branches.
+Temporary Git lock failures and clean rebase stops are retried automatically. If a persistent error
+stops the update, T3 shows Git’s diagnostic and keeps **Continue** and **Abort** available. For file
+conflicts, resolve and stage the files in the indicated checkout, then choose **Continue**; **Abort**
+restores local branches.
 **Untrack** stops T3 maintenance without deleting branches
 and disables automatic tracking for those branches. Choose **Update stack** or save the hierarchy in **Edit layers** to enable it again.
 

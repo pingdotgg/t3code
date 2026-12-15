@@ -55,6 +55,7 @@ export const GitStackStatusResult = Schema.Struct({
       cwd: Schema.String,
       publishThrough: Schema.optional(Schema.String),
       phase: Schema.Literals(["rebase", "push", "hooks"]),
+      hasConflicts: Schema.optional(Schema.Boolean),
     }),
   ),
 });

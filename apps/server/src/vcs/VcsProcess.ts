@@ -257,7 +257,7 @@ const classifyNonZeroExit = (
 };
 
 // Classify before discarding stderr; keep paths and process output out of errors.
-const isTransientGitExit = (stderr: string) =>
+export const isTransientGitExit = (stderr: string) =>
   /unable to create [^\n]*\.lock['"]?: file exists/i.test(stderr) ||
   /(?:unable to stat|lstat\(|error: open\()[^\n]+: no such file or directory/i.test(stderr);
 
