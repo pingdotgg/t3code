@@ -243,34 +243,7 @@ function Count({
 
 const NIGHT_ACCENT = "#818CF8";
 const NIGHT_HORIZON_RULE =
-  "linear-gradient(90deg, #312E81 0%, #6366F1 32%, #8B5CF6 64%, #1E293B 100%)";
-const NIGHT_BANDS = [
-  "linear-gradient(90deg, #3730A3 0%, #6366F1 38%, #7C3AED 70%, #1E293B 100%)",
-  "linear-gradient(90deg, #312E81 0%, #4F46E5 36%, #6D28D9 68%, #1E293B 100%)",
-  "linear-gradient(90deg, #27256E 0%, #4338CA 34%, #5B21B6 66%, #172033 100%)",
-  "linear-gradient(90deg, #1E1B4B 0%, #3730A3 34%, #4C1D95 66%, #131B2E 100%)",
-  "linear-gradient(90deg, #1A1842 0%, #312E81 36%, #3B1A78 68%, #111827 100%)",
-  "linear-gradient(90deg, #151436 0%, #272566 36%, #2E155C 68%, #0F172A 100%)",
-  "linear-gradient(90deg, #12112B 0%, #1E1B4B 36%, #231247 68%, #0D1322 100%)",
-] as const;
-
-function buildSeaBands(
-  rule: number,
-  depth: number,
-): readonly { readonly y: number; readonly t: number; readonly delay: number }[] {
-  const out: { readonly y: number; readonly t: number; readonly delay: number }[] = [];
-  let y = rule;
-  let t = rule;
-  for (let k = 1; k < 12; k++) {
-    y += 8 + 4 * k;
-    t = Math.max(2, t * 0.8);
-    const thick = Math.round(t * 2) / 2;
-    if (y + thick > depth) break;
-    out.push({ y: Math.round(y), t: thick, delay: 420 + (k - 1) * 70 });
-    y += thick;
-  }
-  return out;
-}
+  "linear-gradient(90deg, rgba(49,46,129,0.5) 0%, #6366F1 28%, #8B5CF6 62%, rgba(30,41,59,0.4) 100%)";
 
 function CoverBeat({ model, vp }: BeatProps) {
   const { w, h, m, portrait, hy } = vp;
@@ -279,12 +252,8 @@ function CoverBeat({ model, vp }: BeatProps) {
   const markW = Math.round(T3_BOX.w * scale);
   const title = portrait ? clamp(24, w * 0.08, 36) : clamp(26, Math.min(w * 0.04, h * 0.066), 70);
   const gap = Math.round(markH * 0.11);
-  const rule = portrait ? 6 : 10;
-  const depth = Math.min(markH * 0.62, h - hy - 112);
+  const depth = Math.min(markH * 0.65, h - hy - 104);
   const rangeStr = formatDateRangeShort(model.firstDay, model.lastDay, model.year);
-
-  const bands = buildSeaBands(rule, depth);
-  const seaBottom = bands.length ? bands[bands.length - 1]!.y + bands[bands.length - 1]!.t : rule;
 
   return (
     <>
@@ -375,35 +344,19 @@ function CoverBeat({ model, vp }: BeatProps) {
         className="hz-abs hz-growx"
         style={{
           left: 0,
-          top: hy - Math.round(rule / 2),
+          top: hy,
           width: w,
-          height: rule,
+          height: 2,
           background: NIGHT_HORIZON_RULE,
           ...d(80),
         }}
       />
 
-      {bands.map(({ y, t, delay }, idx) => (
-        <div
-          key={`band-${y}-${t}`}
-          className="hz-abs hz-growx"
-          style={{
-            left: 0,
-            top: hy + y,
-            width: w,
-            height: Math.max(1.5, t * 0.55),
-            background: NIGHT_BANDS[Math.min(idx, NIGHT_BANDS.length - 1)],
-            opacity: Math.max(0.22, 0.72 - idx * 0.08),
-            ...d(delay),
-          }}
-        />
-      ))}
-
       <div
         className="hz-abs hz-mono hz-fade"
         style={
           portrait
-            ? { left: m, top: Math.min(hy + seaBottom + 20, h - 108), ...d(620) }
+            ? { left: m, top: Math.min(hy + depth + 20, h - 108), ...d(620) }
             : { right: m, bottom: h - hy + 16, ...d(620) }
         }
       >
