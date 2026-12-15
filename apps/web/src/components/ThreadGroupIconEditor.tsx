@@ -1,4 +1,5 @@
 import type { ProjectIconOverride } from "@t3tools/contracts";
+import { textDirection } from "~/textDirection";
 import { T } from "gt-react";
 import { useState } from "react";
 
@@ -69,7 +70,10 @@ export default function ThreadGroupIconEditor(props: {
               {props.icon ? (
                 <ThreadGroupIcon icon={props.icon} className="size-4 shrink-0" />
               ) : null}
-              <span className="min-w-0 flex-1 truncate">
+              <span
+                className="min-w-0 flex-1 truncate"
+                dir={textDirection(props.name.trim() || props.fallbackName)}
+              >
                 {props.name.trim() || props.fallbackName}
               </span>
               <span className="text-xs font-normal text-secondary-label tabular-nums">
