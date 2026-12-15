@@ -95,7 +95,7 @@ function lockBackgroundScroll(anchor: HTMLElement | null) {
 /** What a docked effort column needs from its picker: the model it serves and whether the picker is open. */
 export const DockedPickerContext = createContext<{ modelLabel: string; open: boolean }>({
   modelLabel: "",
-  open: false,
+  open: true,
 });
 
 export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
