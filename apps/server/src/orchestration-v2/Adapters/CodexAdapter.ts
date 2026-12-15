@@ -2357,7 +2357,6 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const serverConfig = yield* ServerConfig;
-  const serverSettings = yield* ServerSettings.ServerSettingsService;
   const homeLayout = yield* resolveCodexHomeLayout(config);
 
   yield* materializeCodexShadowHome(homeLayout).pipe(
@@ -2394,7 +2393,6 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     fileSystem,
     idAllocator,
     serverConfig,
-    serverSettings,
     sampleUsage: yield* CodexSampleUsage.CodexSampleUsage,
     continuationRequests,
     watchCommandStops: portDiscovery.watchAgentCommandStops,
@@ -2421,7 +2419,6 @@ export interface CodexAdapterOptions {
   readonly fileSystem: FileSystem.FileSystem;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
   readonly serverConfig: ServerConfig["Service"];
-  readonly serverSettings?: ServerSettings.ServerSettingsService["Service"];
   /** Omitting this leaves late completions projection-only. */
   readonly continuationRequests?: {
     readonly offer: (
@@ -2436,6 +2433,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   adapterOptions: CodexAdapterOptions,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
@@ -2450,8 +2448,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       );
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
-  const { clientFactory, digest, fileSystem, idAllocator, serverConfig, serverSettings } =
-    adapterOptions;
+  const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
@@ -7273,7 +7270,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const tool = persistableCodexMcpTool(payload);
             const server = payload.serverName;
             const projectApproval: CodexMcpToolApproval | undefined =
-              serverSettings !== undefined &&
               ownRequest === undefined &&
               loadedConfig.get(payload.threadId)?.hasT3Mcp === true &&
               (server === CODEX_T3_MCP_SERVER || server === CODEX_T3_DIRECT_MCP_SERVER) &&
@@ -7286,7 +7282,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     tool,
                   }
                 : undefined;
-            if (projectApproval !== undefined && serverSettings !== undefined) {
+            if (projectApproval !== undefined) {
               const key = codexMcpToolApprovalKey(projectApproval);
               const remembered = yield* serverSettings.getSettings.pipe(
                 Effect.map((settings) =>
@@ -7352,7 +7348,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
             );
-            if (resolved === "acceptAlways" && projectApproval && serverSettings) {
+            if (resolved === "acceptAlways" && projectApproval !== undefined) {
               yield* serverSettings
                 .updateSettings({ rememberCodexMcpToolApproval: projectApproval })
                 .pipe(

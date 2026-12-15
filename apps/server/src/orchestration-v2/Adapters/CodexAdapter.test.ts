@@ -72,7 +72,7 @@ import {
   type FakeCodexClientOptions,
 } from "./CodexFakeClient.ts";
 
-const layerAdapterTest = AdapterHarness.testLayer();
+const layerAdapterTest = Layer.merge(AdapterHarness.testLayer(), ServerSettings.layerTest());
 const isProviderAdapterEventStreamError = Schema.is(
   ProviderAdapter.ProviderAdapterEventStreamError,
 );
@@ -658,7 +658,6 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly attachmentsDir?: string;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly ensureThread?: boolean;
-    readonly serverSettings?: CodexAdapter.CodexAdapterOptions["serverSettings"];
   } = {},
 ) {
   const scenario = options.scenario ?? "codex-test";
@@ -692,7 +691,6 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     fileSystem: yield* FileSystem.FileSystem,
     idAllocator: yield* IdAllocator.IdAllocatorV2,
     serverConfig,
-    ...(options.serverSettings === undefined ? {} : { serverSettings: options.serverSettings }),
     sampleUsage:
       options.sampleUsage ??
       (yield* CodexSampleUsage.CodexSampleUsage.pipe(
@@ -1107,7 +1105,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       const responses: unknown[] = [];
       let toolName = "delegate_task";
-      const open = Effect.fnUntraced(function* (scenario: string, settings = serverSettings) {
+      const open = Effect.fnUntraced(function* (scenario: string) {
         yield* sessions.set({
           environmentId: EnvironmentId.make("test"),
           threadId: ThreadId.make(`thread-${scenario}`),
@@ -1119,7 +1117,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         });
         return yield* openCodexHarness({
           scenario,
-          serverSettings: settings,
           runtimePolicy: { runtimeMode: "approval-required" },
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
@@ -1191,11 +1188,13 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       yield* afterRevoke.awaitTerminal();
       assert.isEmpty((yield* serverSettings.getSettings).codexMcpToolApprovals);
 
-      const readOnly = yield* open("mcp-approval-write-failure", {
-        ...serverSettings,
-        updateSettings: () =>
-          Effect.fail(new ServerSettingsError({ operation: "write-file", settingsPath: "test" })),
-      });
+      const readOnly = yield* open("mcp-approval-write-failure").pipe(
+        Effect.provideService(ServerSettings.ServerSettingsService, {
+          ...serverSettings,
+          updateSettings: () =>
+            Effect.fail(new ServerSettingsError({ operation: "write-file", settingsPath: "test" })),
+        }),
+      );
       const unsaved = yield* readOnly.thread.startTurn("Delegate with read-only settings.");
       const unsavedRequest = yield* unsaved.awaitRequest();
       yield* unsaved.respond({ requestId: unsavedRequest.id, decision: "acceptAlways" });
@@ -1209,10 +1208,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           ),
       );
       assert.isEmpty((yield* serverSettings.getSettings).codexMcpToolApprovals);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.merge(layerAdapterTest, ServerSettings.layerTest())),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([
