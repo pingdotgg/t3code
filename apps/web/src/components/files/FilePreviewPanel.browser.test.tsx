@@ -853,6 +853,44 @@ describe("rendered Markdown select all", () => {
     document.execCommand("copy");
     expect(copied).toBe(contents);
   });
+
+  it("copies every section when the native Select All command runs", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const contents = Array.from(
+      { length: 500 },
+      (_, index) => `## Section ${index}\n\nParagraph ${index}.\n`,
+    ).join("\n");
+    await using _screen = await render(
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, contents, "long.md")}
+      </div>,
+    );
+    const heading = await vi.waitFor(() => {
+      const first = document.querySelector("h2");
+      expect(first).not.toBeNull();
+      return first!;
+    });
+    await userEvent.click(heading);
+    // The context menu's and Edit menu's Select All run this command, not a key event.
+    document.execCommand("selectAll");
+    let copied: string | undefined;
+    const read = (event: ClipboardEvent) => {
+      // Unhandled, the browser copies the selection as the page renders it.
+      copied = event.defaultPrevented
+        ? event.clipboardData?.getData("text/plain")
+        : document.getSelection()?.toString();
+    };
+    window.addEventListener("copy", read);
+    using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
+    document.execCommand("copy");
+    expect(copied).toContain("Section 0");
+    expect(copied).toContain("Section 250");
+    expect(copied).toContain("Section 499");
+  });
 });
 
 describe("rendered Markdown keyboard scrolling", () => {
