@@ -219,7 +219,8 @@ function AboutVersionSection() {
   // A switch that failed part way leaves this app or a server on the other track.
   // With its updater off, a switch cannot move this app, so it is not counted.
   const appOffTrack =
-    updateState?.enabled && desktopUpdateChannelOf(currentVersion) !== selectedUpdateChannel;
+    updateState?.enabled !== false &&
+    desktopUpdateChannelOf(currentVersion) !== selectedUpdateChannel;
   const unswitchedMachines =
     (appOffTrack ? 1 : 0) +
     environments.filter(
