@@ -182,6 +182,10 @@ export function makeScanCacheWriter(): (
   return (cache, extra) => encode([...cache], extra);
 }
 
+/**
+ * Entries changed since the base snapshot, or undefined when the base must be rewritten: file
+ * order carries dedupe precedence, so only appended paths are allowed, and large deltas compact.
+ */
 export function scanCacheBase(id: string, files: ScanCache) {
   const paths = [...files.keys()];
   const entries = new WeakSet(files.values());
