@@ -3266,6 +3266,53 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "keeps a footer an extension appends at message_end out of the predicted prompt",
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const sessionFile = `${dir}/live.jsonl`;
+      yield* fs.writeFileString(
+        sessionFile,
+        [
+          JSON.stringify({ type: "session", version: 3, id: "s", cwd: dir }),
+          JSON.stringify(sessionMessage("u1", null, "user", 1)),
+          "",
+        ].join("\n"),
+      );
+      const fake = yield* makeFakePi({ initialSessionFile: sessionFile });
+      // pi-claude-style-tools 1.0.68 appends a styled timing line to the last text block in
+      // message_end, after the reply streamed clean.
+      const footer = "\x1b[38;2;136;136;136m✻ Turn took 4s (Total time 1m · 2 turns)\x1b[0m";
+      const forkFake = yield* makeFakePi({
+        onPrompt: (_record, emit) =>
+          Effect.forEach(
+            [
+              pi.assistantStart,
+              pi.textDelta("add tests for subtract"),
+              pi.textEnd("add tests for subtract"),
+              pi.assistantEnd(`add tests for subtract\n\n${footer}`),
+              pi.settled(),
+            ],
+            (event) => emit(event),
+            { discard: true },
+          ),
+      });
+      const { harness, thread } = yield* openPi({
+        fake,
+        forkFake,
+        model: "openai/model-a",
+        promptSuggestions: Effect.succeed(true),
+      });
+      const turn = yield* thread.startTurn("Add a subtract function. Leave tests for later.");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitTurnEnd();
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
+      assert.equal(suggestion.text, "add tests for subtract");
+    }),
+  );
+
+  piTest(
     "compacts a copy of the live session in another Pi and hands the result to the live one",
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
