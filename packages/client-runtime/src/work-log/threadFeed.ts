@@ -2608,15 +2608,33 @@ export function deriveThreadFeedPresentation(
   const lastContentRow = result.at(-1);
   if (liveFold !== null && !liveFoldPlaced) result.push(liveFold);
   const latestRow = result.at(-1);
-  const replyIsStreaming =
-    latestRow?.type === "message" &&
-    latestRow.message.role === "assistant" &&
-    latestRow.message.streaming;
+  const latestReply =
+    latestRow?.type === "message" && latestRow.message.role === "assistant"
+      ? latestRow.message
+      : null;
+  const latestReplyItem =
+    latestReply?.projectedItem?.item.type === "assistant_message"
+      ? latestReply.projectedItem.item
+      : undefined;
+  const lastFeedEntry = feed.at(-1);
+  // A reply often lands whole just before its turn ends, so Thinking below it would flash in and out.
+  // Narration between steps and async deliveries still leave Thinking for the work that follows.
+  const replyHoldsLiveSlot =
+    latestReply !== null &&
+    (latestReply.streaming ||
+      (activeRunId !== null &&
+        latestReply.runId === activeRunId &&
+        lastFeedEntry?.type === "message" &&
+        lastFeedEntry.message.id === latestReply.id &&
+        latestReplyItem?.phase !== "commentary" &&
+        latestReplyItem?.phase !== "partial_answer" &&
+        latestReplyItem?.delivery !== "async" &&
+        runningSubagentsAtRunTail(feed, activeRunId) === 0));
   if (
     isWorking &&
     activeWorkStartedAt !== null &&
     latestRun?.turnEnded !== true &&
-    !replyIsStreaming &&
+    !replyHoldsLiveSlot &&
     (activeRunId === null || !compactionCommandRunIds.has(activeRunId)) &&
     !result.some(
       (row) =>

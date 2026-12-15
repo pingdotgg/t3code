@@ -406,6 +406,7 @@ import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
+  THREAD_FEED_MAINTAIN_SCROLL_AT_END_SMOOTH,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
@@ -4291,6 +4292,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const keyboardDismissDragOriginRef = useRef<number | null>(null);
   const reflowScrollPendingRef = useRef(false);
   const reflowSettleFrameRef = useRef<number | null>(null);
+  const listSizeRef = useRef<{ readonly width: number; readonly height: number } | null>(null);
+  const listResizeFrameRef = useRef<number | null>(null);
   const headerSizeRef = useRef(usesNativeAutomaticInsets ? 0 : topContentInset);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the landing fallback timer when the feed unmounts
   useEffect(
@@ -4303,6 +4306,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       if (reflowSettleFrameRef.current !== null) {
         cancelAnimationFrame(reflowSettleFrameRef.current);
         reflowSettleFrameRef.current = null;
+      }
+      if (listResizeFrameRef.current !== null) {
+        cancelAnimationFrame(listResizeFrameRef.current);
+        listResizeFrameRef.current = null;
       }
       reflowScrollPendingRef.current = false;
     },
@@ -4475,6 +4482,45 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     [listRef],
   );
 
+  // A send with the keyboard open scrolls to the end once the keyboard has closed; following
+  // the new row while it closes jumps the feed against the keyboard.
+  const endFollow =
+    jumpReady || props.sendingWithKeyboard
+      ? false
+      : !reduceMotion && !settling && props.syncing !== true
+        ? THREAD_FEED_MAINTAIN_SCROLL_AT_END_SMOOTH
+        : THREAD_FEED_MAINTAIN_SCROLL_AT_END;
+  // Legend animates every end pin of an animated list, so a resize, and rows rewrapping to the
+  // new width in the frame after it, pin instantly instead of trailing behind a glide.
+  const pinEndAfterResize = () => {
+    const list = listRef.current;
+    if (
+      endFollow !== THREAD_FEED_MAINTAIN_SCROLL_AT_END_SMOOTH ||
+      !list ||
+      isDraggingRef.current ||
+      !list.getState().isFollowingEnd
+    ) {
+      return;
+    }
+    void list.scrollToEnd({ animated: false });
+  };
+  const handleListLayout = (event: LayoutChangeEvent) => {
+    handleMetricsChange();
+    const { width, height } = event.nativeEvent.layout;
+    const previous = listSizeRef.current;
+    listSizeRef.current = { width, height };
+    if (
+      previous === null ||
+      (Math.abs(previous.width - width) <= 1 && Math.abs(previous.height - height) <= 1)
+    ) {
+      return;
+    }
+    if (listResizeFrameRef.current !== null) cancelAnimationFrame(listResizeFrameRef.current);
+    listResizeFrameRef.current = requestAnimationFrame(() => {
+      listResizeFrameRef.current = null;
+    });
+    pinEndAfterResize();
+  };
   const handleViewportLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
     const nextHeight = Math.round(event.nativeEvent.layout.height);
@@ -4802,6 +4848,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
 
   const handleItemSizeChanged = (info: { readonly itemKey: string; readonly size: number }) => {
+    if (listResizeFrameRef.current !== null) pinEndAfterResize();
     if (disclosureMotionRef.current && !disclosureMotionRef.current.playing) {
       settleDisclosureAfterLayout();
     }
@@ -5214,11 +5261,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             keyboardOffset={props.keyboardOffset}
             {...(usesNativeAutomaticInsets ? { contentInset: { top: anchorTopInset } } : {})}
             freeze={props.freeze}
-            // A send with the keyboard open scrolls to the end once the keyboard has closed; following
-            // the new row while it closes jumps the feed against the keyboard.
-            maintainScrollAtEnd={
-              jumpReady || props.sendingWithKeyboard ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END
-            }
+            maintainScrollAtEnd={endFollow}
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
             maintainVisibleContentPosition
             data={groupedFeed}
@@ -5265,7 +5308,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               // Never leave the feed hidden if end following stalls short of the end.
               landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
             }}
-            onLayout={handleMetricsChange}
+            onLayout={handleListLayout}
             onMetricsChange={({ headerSize }) => {
               if (Number.isFinite(headerSize)) {
                 headerSizeRef.current = headerSize;
