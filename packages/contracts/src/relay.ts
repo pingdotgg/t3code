@@ -141,6 +141,8 @@ export const RelayAgentActivityState = Schema.Struct({
   detail: Schema.optional(TrimmedNonEmptyString),
   modelTitle: TrimmedNonEmptyString,
   updatedAt: TrimmedNonEmptyString,
+  /** Stable Android alert time for a background wait, independent of row expiry. */
+  backgroundWaitMarkedAt: Schema.optional(TrimmedNonEmptyString),
   deepLink: TrimmedNonEmptyString,
 });
 export type RelayAgentActivityState = typeof RelayAgentActivityState.Type;
@@ -154,6 +156,7 @@ export const RelayAgentActivityAggregateRow = Schema.Struct({
   phase: RelayAgentAwarenessPhase,
   status: TrimmedNonEmptyString,
   updatedAt: TrimmedNonEmptyString,
+  backgroundWaitMarkedAt: Schema.optional(TrimmedNonEmptyString),
   deepLink: TrimmedNonEmptyString,
 });
 export type RelayAgentActivityAggregateRow = typeof RelayAgentActivityAggregateRow.Type;

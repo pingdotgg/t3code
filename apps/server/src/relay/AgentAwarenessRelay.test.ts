@@ -305,7 +305,7 @@ describe("AgentAwarenessRelay", () => {
     (kind) =>
       Effect.gen(function* () {
         const { relay, currentShell, publications } = yield* makeTestRelay();
-        const waitOn = (id: string, at: string) => {
+        const waitOn = (id: string, at: string, markedAt = at) => {
           const time = DateTime.makeUnsafe(at);
           return Ref.set(
             currentShell,
@@ -320,7 +320,7 @@ describe("AgentAwarenessRelay", () => {
                         kind: "command",
                         awaited: true,
                         needsUserAction: true,
-                        needsUserActionAt: at,
+                        needsUserActionAt: markedAt,
                       },
                     ],
                   }
@@ -330,11 +330,19 @@ describe("AgentAwarenessRelay", () => {
             }),
           );
         };
-        yield* waitOn("request-a", NOW);
+        const oldMark = "2026-09-03T11:00:00.000Z";
+        yield* TestClock.setTime(Date.parse(NOW));
+        yield* waitOn("request-a", NOW, oldMark);
         yield* relay.publishThread(THREAD_ID);
         yield* relay.publishThread(THREAD_ID);
         assert.equal(publications.length, 1);
+        if (kind === "background") {
+          // The relay expires rows after 24 hours, even if the wait still needs the user.
+          assert.equal(publications[0]?.state?.updatedAt, NOW);
+          assert.equal(publications[0]?.state?.backgroundWaitMarkedAt, oldMark);
+        }
 
+        yield* TestClock.adjust("1 minute");
         yield* waitOn("request-b", "2026-09-04T12:01:00.000Z");
         yield* relay.publishThread(THREAD_ID);
         assert.equal(publications.length, 2);

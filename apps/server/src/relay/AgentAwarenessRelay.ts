@@ -388,10 +388,10 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     state?.phase === "waiting_for_input" && subagentWait === null && ownRequestId === null
       ? backgroundUserWait(input.thread.value.pendingBackgroundTasks)
       : null;
-  // When a newer task finishes, the older mark still has its original Android alert ID.
+  // An old mark identifies the wait but must not backdate the row past the relay's expiry.
   const activity =
     state !== null && backgroundWait?.markedAt != null
-      ? { ...state, updatedAt: backgroundWait.markedAt }
+      ? { ...state, backgroundWaitMarkedAt: backgroundWait.markedAt }
       : state;
   return {
     projectId: input.thread.value.projectId,
@@ -849,9 +849,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
             publishedWait.identity === waitIdentity(snapshot.state, snapshot.waitRequestId)
           ? { ...snapshot.state, updatedAt: publishedWait.updatedAt }
           : snapshot.state;
-    // A fresh time makes the relay push again, which renews the activity's stale date.
+    // A background mark has its own alert identity, so even an old wait can publish a fresh row.
     const state =
-      heartbeatDue && projectedState !== null
+      projectedState !== null &&
+      (heartbeatDue || projectedState.backgroundWaitMarkedAt !== undefined)
         ? { ...projectedState, updatedAt: DateTime.formatIso(yield* DateTime.now) }
         : projectedState;
     yield* publishState({

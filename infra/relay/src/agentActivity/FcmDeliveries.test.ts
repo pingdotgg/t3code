@@ -221,6 +221,31 @@ function harness() {
 }
 
 describe("Android delivery routing", () => {
+  it("keeps a background wait's alert ID when a fresh row replaces the old one", () => {
+    const original = { ...state, phase: "waiting_for_input" as const };
+    const refreshed = {
+      ...original,
+      updatedAt: "1970-01-02T01:00:00.000Z",
+      backgroundWaitMarkedAt: original.updatedAt,
+    };
+    const nowMs = Date.parse(refreshed.updatedAt);
+    const id = FcmDeliveries.androidAlertForState(original, preferences, 0)!.alert_id;
+    expect(FcmDeliveries.androidAlertForState(refreshed, preferences, nowMs)?.alert_id).toBe(id);
+    const aggregate = makeAggregateState({
+      activeStates: [refreshed],
+      terminalState: null,
+      nowMs,
+    })!;
+    expect(
+      FcmDeliveries.androidAlertForAggregate({
+        previousAggregate: { activities: [] },
+        nextAggregate: aggregate,
+        preferences,
+        nowMs,
+      })?.alert_id,
+    ).toBe(id);
+  });
+
   const secondState: RelayAgentActivityState = {
     ...state,
     threadId: ThreadId.make("second-thread"),
