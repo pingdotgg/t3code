@@ -81,9 +81,9 @@ describe("splitMarkdown", () => {
       "next paragraph",
     ]);
 
-    const htmlBlock = ["<div>", "x".repeat(4100), " \t", "# heading"].join("\r\n");
+    const htmlBlock = ["<div></div>", "x".repeat(4100), " \t", "# heading"].join("\r\n");
     expect(splitLargeMarkdown(htmlBlock).map((chunk) => chunk.text.split("\r\n")[0])).toEqual([
-      "<div>",
+      "<div></div>",
       "# heading",
     ]);
   });
@@ -128,7 +128,7 @@ describe("splitMarkdown", () => {
       "",
       "<!-- one line -->",
       "",
-      "<div>",
+      "<div></div>",
       "# literal",
       "</div>",
       "",

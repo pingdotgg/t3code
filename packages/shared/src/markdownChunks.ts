@@ -154,9 +154,10 @@ function indentationColumn(whitespace: string, column = 0): number {
   return column;
 }
 
-// A <details> or <table> wraps the Markdown between its tags, across the blank lines that end
-// each HTML block, so a cut waits until the ones an HTML block opened are closed.
-const WRAPPER_TAG = /<(\/?)(?:details|table)(?=[\s/>]|$)/gi;
+// A <details>, <table> or <div> (as in a README's centred header) wraps the Markdown between its
+// tags, across the blank lines that end each HTML block, so a cut waits until the ones an HTML
+// block opened are closed.
+const WRAPPER_TAG = /<(\/?)(?:details|table|div)(?=[\s/>]|$)/gi;
 // An end tag that never comes, or back-to-back wrappers, must not make one huge piece.
 const WRAPPED_MAX_CHARS = 32 * 1024;
 
