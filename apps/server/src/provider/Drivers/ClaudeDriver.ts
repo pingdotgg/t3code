@@ -24,11 +24,11 @@ import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
-  ClaudeProviderCapabilitiesV2,
-  createClaudeAdapterV2,
+  ClaudeProviderCapabilities,
+  createClaudeAdapter,
   resolveClaudeModeAvailability,
-  type ClaudeAdapterV2DriverEnv,
-} from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+  type ClaudeAdapterDriverEnv,
+} from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
@@ -85,7 +85,7 @@ const withoutUsage = (capabilities: ClaudeCapabilitiesProbe): ClaudeCapabilities
 };
 
 export type ClaudeDriverEnv =
-  | ClaudeAdapterV2DriverEnv
+  | ClaudeAdapterDriverEnv
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | ResetCreditCoordinator.ResetCreditCoordinator
@@ -173,7 +173,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const canInstall = ["", "claude"].includes(config.binaryPath.trim());
     const stampIdentity = (provider: Parameters<typeof stampInstanceIdentity>[0]) => ({
       ...stampInstanceIdentity(provider),
-      supportsBotToolPolicy: supportsBotToolPolicy(ClaudeProviderCapabilitiesV2),
+      supportsBotToolPolicy: supportsBotToolPolicy(ClaudeProviderCapabilities),
       setup: { canAuthenticate: true, canInstall },
     });
 
@@ -198,7 +198,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // Retain reports until the registry subscribes; end its listener on teardown.
     const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
-    const orchestrationAdapter = yield* createClaudeAdapterV2(
+    const orchestrationAdapter = yield* createClaudeAdapter(
       {
         instanceId,
         displayName,

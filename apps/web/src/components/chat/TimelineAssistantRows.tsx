@@ -15,7 +15,7 @@ import { type ChatMessage } from "../../types";
 import { botAvatarProps } from "../bots/botConversation";
 import { BotAvatar } from "../bots/botPresentation";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -120,8 +120,12 @@ export function AssistantTimelineRow({
               previewMarkdownFences
               cwd={ctx.markdownCwd}
               agentDirectories={() =>
-                ctx.threadRef && row.projectedItem
-                  ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
+                ctx.threadRef && row.projectedItem && ctx.markdownCwd
+                  ? agentWorkingDirectories(
+                      readThreadTurnItems(ctx.threadRef),
+                      row.projectedItem,
+                      ctx.markdownCwd,
+                    )
                   : []
               }
               threadRef={ctx.threadRef ?? undefined}
@@ -133,6 +137,7 @@ export function AssistantTimelineRow({
               onUseArtifactTemplate={ctx.onUseArtifactTemplate}
               onRunShellCommand={ctx.onRunShellCommand}
               onImageExpand={ctx.onImageExpand}
+              mediaSizes={row.message.mediaSizes}
             />
           </AssistantCitationSource>
         </div>
@@ -153,6 +158,26 @@ export function AssistantTimelineRow({
           copyStreaming={row.assistantCopyStreaming}
         />
       ) : null}
+    </div>
+  );
+}
+
+/** A phone Home Screen widget an agent saved; only the mobile app can place it. */
+export function HomeWidgetTimelineRow() {
+  return (
+    <div className="mx-1 flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 text-sm">
+      <LayoutGridIcon className="size-4 shrink-0 text-muted-foreground" />
+      <div className="min-w-0">
+        <p className="font-medium">
+          <T>Home Screen widget</T>
+        </p>
+        <p className="text-muted-foreground text-xs">
+          <T>
+            Home Screen widgets aren't supported on this platform. The next version of the T3 Code
+            phone app can add this widget.
+          </T>
+        </p>
+      </div>
     </div>
   );
 }

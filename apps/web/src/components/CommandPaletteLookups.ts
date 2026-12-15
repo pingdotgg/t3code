@@ -9,7 +9,7 @@ import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useClientSettings } from "../hooks/useSettings";
 import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
 import { isBotsProject, isBotThreadId } from "@t3tools/client-runtime/state/projects";
-import { useProjects, useServerConfigs, useVisibleThreadShells } from "../state/entities";
+import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
@@ -67,7 +67,7 @@ export function useSortedProjectGroups(environmentLabelById: ReadonlyMap<Environ
     (project) =>
       !isBotsProject(project, serverConfigs.get(project.environmentId)?.botsWorkspaceRoot),
   );
-  const threads = useVisibleThreadShells().filter((thread) => !isBotThreadId(thread.id));
+  const threads = useQuietThreadShells().filter((thread) => !isBotThreadId(thread.id));
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
