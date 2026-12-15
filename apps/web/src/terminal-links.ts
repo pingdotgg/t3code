@@ -264,7 +264,9 @@ function toContextLineLocation(text: string): string {
   const drive = /^[A-Za-z]:/u.test(text) ? 2 : 0;
   if (text.includes(":", drive)) return text;
   const comment = text.search(/\/[/*]/u);
-  const head = (comment === -1 ? text : text.slice(0, comment)).replace(/[\\/]+$/u, "");
+  let end = comment === -1 ? text.length : comment;
+  while (end > 0 && (text[end - 1] === "/" || text[end - 1] === "\\")) end -= 1;
+  const head = text.slice(0, end);
   const segment = Math.max(head.lastIndexOf("/"), head.lastIndexOf("\\")) + 1;
   const match = CONTEXT_LINE_POSITION_PATTERN.exec(head.slice(segment));
   return match ? `${head.slice(0, segment)}${match[1]}:${match[2]}` : text;
