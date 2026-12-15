@@ -82,10 +82,23 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       ? selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, threadRef) === "preview"
       : false;
   };
-  const readThreadContext = () => {
+  // `withoutScratch` keeps a No project thread from naming the project a new Projects thread starts in.
+  const readThreadContext = (options?: { readonly withoutScratch: boolean }) => {
     const lastUsedProjectKey = readLastUsedProjectKey();
     const target = readRouteTarget();
     const drafts = useComposerDraftStore.getState();
+    const allProjects = readProjects();
+    const isScratch = (
+      owner: { readonly environmentId: string; readonly projectId: string } | null | undefined,
+    ) =>
+      options?.withoutScratch === true &&
+      owner != null &&
+      allProjects.some(
+        (project) =>
+          project.isScratch === true &&
+          project.environmentId === owner.environmentId &&
+          project.id === owner.projectId,
+      );
     const activeThread = target?.kind === "server" ? readThreadShell(target.threadRef) : null;
     const activeDraftThread = target
       ? target.kind === "server"
@@ -93,10 +106,12 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         : drafts.getDraftSession(target.draftId)
       : null;
     return {
-      activeDraftThread,
-      activeThread: activeThread ?? undefined,
+      activeDraftThread: isScratch(activeDraftThread) ? null : activeDraftThread,
+      activeThread: activeThread === null || isScratch(activeThread) ? undefined : activeThread,
       defaultProjectRef: resolveDefaultProjectRef(
-        readProjects(),
+        options?.withoutScratch === true
+          ? allProjects.filter((project) => project.isScratch !== true)
+          : allProjects,
         useUiStateStore.getState().projectOrder,
         lastUsedProjectKey,
         appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
@@ -122,13 +137,14 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     event.stopPropagation();
   };
 
-  const startNewLocal: CommandHandler = (event) => {
+  const startNewThread = (event: KeyboardEvent, context: ReturnType<typeof readThreadContext>) => {
     claim(event);
     // With no current or open project, such as when every project is archived, pick one.
-    void startNewThreadFromContext(readThreadContext()).then((started) => {
+    void startNewThreadFromContext(context).then((started) => {
       if (!started) openCommandPalette({ open: "new-thread-in" });
     });
   };
+  const startNewLocal: CommandHandler = (event) => startNewThread(event, readThreadContext());
 
   const previewCommand =
     (action: PreviewAction): CommandHandler =>
@@ -152,10 +168,6 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       "chat.newLocal": startNewLocal,
       "chat.newWithoutProject": startWithoutProject,
       "chat.new": (event) => {
-        if (useUiStateStore.getState().sidebarThreadTab === "no-project") {
-          startWithoutProject(event);
-          return;
-        }
         // The No project tab holds scratch threads, so the Projects scope never names them.
         const groups = readProjectGroups().filter((group) => !group.isScratch);
         const settings = getClientSettings();
@@ -164,14 +176,14 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
           keys: useUiStateStore.getState().sidebarProjectScopeKeys,
           settings: selectProjectGroupingSettings(settings),
         });
-        const { activeThread, activeDraftThread } = readThreadContext();
+        const context = readThreadContext({ withoutScratch: true });
         const scopedProjectRef = resolveScopedNewThreadProjectRef({
           shiftKey: false,
           // The folder sidebar's header button always opens the picker.
           scopedProjectGroups: settings.boringSidebarEnabled
             ? []
             : pickableProjectGroups(groups).filter((group) => scopeKeys.includes(group.projectKey)),
-          viewed: activeThread ?? activeDraftThread,
+          viewed: context.activeThread ?? context.activeDraftThread,
         });
         if (scopedProjectRef) {
           claim(event);
@@ -189,7 +201,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
           openCommandPalette({ open: "new-thread-in" });
           return;
         }
-        startNewLocal(event);
+        startNewThread(event, context);
       },
       "preview.toggle": (event) => {
         claim(event);

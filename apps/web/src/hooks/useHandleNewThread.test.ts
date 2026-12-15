@@ -274,7 +274,9 @@ vi.mock("../threadRoutes", () => ({
 }));
 vi.mock("../uiStateStore", () => ({
   legacyProjectCwdPreferenceKey: () => "remote-project",
-  useUiStateStore: () => [],
+  useUiStateStore: Object.assign(() => [], {
+    getState: () => ({ setSidebarThreadTab: () => {} }),
+  }),
 }));
 vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
 

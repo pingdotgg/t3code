@@ -14,6 +14,8 @@ const TAB_LABELS = {
 export function SidebarThreadTabs(props: {
   readonly tab: ThreadListTab;
   readonly awaitingUserCount: (tab: ThreadListTab) => number;
+  /** The shortcut that starts a thread in each tab, from any tab. */
+  readonly newThreadShortcutLabels: Record<ThreadListTab, string | null>;
   readonly onTabChange: (tab: ThreadListTab) => void;
 }) {
   const gt = useGT();
@@ -32,17 +34,31 @@ export function SidebarThreadTabs(props: {
     >
       {(["projects", "no-project"] as const).map((tab) => {
         const awaiting = props.awaitingUserCount(tab);
+        const shortcutLabel = props.newThreadShortcutLabels[tab];
         return (
           <Toggle key={tab} value={tab} className="flex-1">
-            {m(TAB_LABELS[tab])}
-            {awaiting > 0 ? (
-              <span
-                className="min-w-4 rounded-full bg-warning/16 px-1 text-3xs leading-4 text-warning-foreground tabular-nums"
-                aria-label={gt`${{ count: awaiting }} waiting on you`}
-              >
-                {awaiting}
+            {/* One visible line: a shortcut that does not fit wraps onto the clipped second line. */}
+            <span className="flex h-5 flex-wrap items-center justify-center gap-x-2 overflow-y-clip">
+              <span className="flex items-center gap-2">
+                {m(TAB_LABELS[tab])}
+                {awaiting > 0 ? (
+                  <span
+                    className="min-w-4 rounded-full bg-warning/16 px-1 text-3xs leading-4 text-warning-foreground tabular-nums"
+                    aria-label={gt`${{ count: awaiting }} waiting on you`}
+                  >
+                    {awaiting}
+                  </span>
+                ) : null}
               </span>
-            ) : null}
+              {shortcutLabel === null ? null : (
+                <span
+                  aria-hidden
+                  className="font-normal text-muted-foreground/55 tabular-nums pointer-coarse:hidden"
+                >
+                  {shortcutLabel}
+                </span>
+              )}
+            </span>
           </Toggle>
         );
       })}

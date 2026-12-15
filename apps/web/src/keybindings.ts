@@ -407,6 +407,25 @@ export function shortcutLabelForCommand(
   return shortcut ? formatShortcutLabel(shortcut, platform) : null;
 }
 
+/** The command's effective shortcut with the fewest modifiers, as `⌘N` rather than `⌘⇧O`. */
+export function simplestShortcutLabelForCommand(
+  keybindings: ResolvedKeybindingsConfig,
+  command: KeybindingCommand,
+): string | null {
+  const modifierCount = (shortcut: KeybindingShortcut) =>
+    [
+      shortcut.metaKey,
+      shortcut.ctrlKey,
+      shortcut.altKey,
+      shortcut.shiftKey,
+      shortcut.modKey,
+    ].filter(Boolean).length;
+  const [simplest] = effectiveShortcutsForCommand(keybindings, command).toSorted(
+    (left, right) => modifierCount(left) - modifierCount(right),
+  );
+  return simplest ? formatShortcutLabel(simplest) : null;
+}
+
 export function threadJumpCommandForIndex(index: number): ThreadJumpKeybindingCommand | null {
   return THREAD_JUMP_KEYBINDING_COMMANDS[index] ?? null;
 }
