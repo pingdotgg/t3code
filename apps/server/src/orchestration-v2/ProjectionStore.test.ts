@@ -341,6 +341,68 @@ it.effect("stops reading side chat activity before discarded command payloads", 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("reads a short side chat tail without walking older history", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("side-short-tail");
+    const source = yield* store.getThreadRecords(threadId, ["runs", "attempts", "turnItems"]);
+    const command = source.turnItems[0]!;
+    if (command.type !== "command_execution") return assert.fail("Expected a command");
+    const tailRunId = RunId.make("run:side-short-tail:tail");
+    yield* sql`
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+      INSERT INTO orchestration_v2_projection_turn_items (
+        turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+        parent_item_id, ordinal, type, status, updated_at, payload_json
+      )
+      SELECT 'item:side-short-tail:old:' || i, ${threadId}, 'run:side-short-tail:old', NULL,
+        NULL, NULL, NULL, 1 + i, 'command_execution', 'completed', updated_at, '{}'
+      FROM n, orchestration_v2_projection_turn_items WHERE turn_item_id = ${command.id}`;
+    for (let i = 0; i < 3; i++) {
+      yield* store.apply({
+        id: EventId.make(`event:side-short-tail:${i}`),
+        type: "turn-item.updated",
+        threadId,
+        driver,
+        occurredAt: command.updatedAt,
+        payload: {
+          ...command,
+          id: TurnItemId.make(`item:side-short-tail:${i}`),
+          runId: tailRunId,
+          ordinal: 5000 + i,
+          input: `command-${i}`,
+        },
+      });
+    }
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const digest = yield* ContextHandoffService.readSideChatDigest(store, source, [tailRunId]).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile());
+        return Effect.succeed(statement);
+      }),
+    );
+    assert.deepEqual(
+      digest.map((item) => item.id),
+      [0, 1, 2].map((i) => `item:side-short-tail:${i}`),
+    );
+    const path = "file:/side-short-tail-steps?vfs=memdb";
+    using copy = new NodeSqlite.DatabaseSync(path);
+    yield* sql`VACUUM INTO ${path}`;
+    const steps = () =>
+      statements.reduce((total, [query, params]) => {
+        const statement = copy.prepare(query);
+        statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
+        return total + statement.stat("vmStep");
+      }, 0);
+    const withHistory = steps();
+    copy.exec(
+      `DELETE FROM orchestration_v2_projection_turn_items WHERE run_id = 'run:side-short-tail:old'`,
+    );
+    assert.isAtMost(withHistory, steps() * 1.1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("loads a shell snapshot while the writer connection is occupied", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

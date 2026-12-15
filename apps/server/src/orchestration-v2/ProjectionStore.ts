@@ -5116,6 +5116,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx
                     WHERE ${turnItemMatch(threadId, filter)}
                     ${filter.turnItemTail.before === undefined ? sql`` : sql`AND (ordinal, turn_item_id) < (${filter.turnItemTail.before.ordinal}, ${filter.turnItemTail.before.id})`}
+                    ${
+                      // Stops a short tail at the selected runs instead of walking older history.
+                      // `+ordinal` keeps MIN off the ordinal index, which walks from the thread's start.
+                      filter.turnItemRunIds === undefined
+                        ? sql``
+                        : sql`AND ordinal >= (
+                          SELECT MIN(+ordinal) FROM orchestration_v2_projection_turn_items
+                          WHERE thread_id = ${threadId}
+                            ${turnItemRunIdsMatch(threadId, filter.turnItemRunIds)}
+                        )`
+                    }
                     ORDER BY ordinal DESC, turn_item_id DESC
                     LIMIT ${filter.turnItemTail.limit}
                   )
