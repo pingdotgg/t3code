@@ -661,7 +661,7 @@
   "0cf13c0cce4c25bc": "Ertelenmiş",
   "f8d9f7cd7fdae259": "Sonuçlanmış",
   "0a85b907cb9dc873": "Tamamlandı",
-  "e708e26a76b0d6d4": "Drag to reorder, pin, or settle. Changes save when you drop.",
+  "e708e26a76b0d6d4": "Sıralamak, sabitlemek veya sonuçlandırmak için sürükleyin. Değişiklikler bıraktığınızda kaydedilir.",
   "d01cbbcbbb3545c6": "Yukarı taşı",
   "020d18c320e5dd3f": "Aşağı taşı",
   "3869625fab56d674": [
@@ -3063,7 +3063,7 @@
   "e05efae41456075d": "Yalnızca etkinlik yayınlama",
   "899d14ca4313cbfc": "Sunucunun kaydı silinemedi.",
   "c99e8d1021a90ea8": "Sunucu kaydı silinemedi",
-  "6f56ff5d7cff7b06": [["message"], "\\n\\nİzleme kimliği: ", ["traceId"]],
+  "6f56ff5d7cff7b06": [["message"], "\n\nİzleme kimliği: ", ["traceId"]],
   "69ab232e17f6e4b2": "Kaydı sil",
   "9c8411f7f834de25": "Sunucunun kaydı silinsin mi?",
   "b6156f7ff674672f": [

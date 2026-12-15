@@ -12736,12 +12736,14 @@
   "5bcb1854d06fdb27": [["hidden"], " gizli"],
   "e339f34bb2e4ad66": "Herhangi",
   "2b234896c0ffea22": [
-    "count",
-    "plural",
-    {
-      "one": [["count"], " etiket"],
-      "other": [["count"], " etiket"]
-    }
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " etiket"],
+        "other": [["count"], " etiket"]
+      }
+    ]
   ],
   "c6cd4fa0f73cfbee": "Herhangi biri",
   "74f2a3cac928b01b": "Tümünü göster",
@@ -12758,12 +12760,14 @@
   "8b025c5face1b204": "Sorun bağlanamadı",
   "6d96e652810e6b8d": "Sunucu reddetti.",
   "ce21db997b2c55f4": [
-    "count",
-    "plural",
-    {
-      "one": [["count"], " konuşmadan bağlandı"],
-      "other": [["count"], " konuşmadan bağlandı"]
-    }
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " konuşmadan bağlandı"],
+        "other": [["count"], " konuşmadan bağlandı"]
+      }
+    ]
   ],
   "7f77eca3a806c5db": "Bağlı konuşmalar",
   "06c4e05725e70fdf": [["label"], ". Komut paletinde ara."],
@@ -12781,12 +12785,14 @@
   "b09ad1ea73a1d76c": "En yeni",
   "ee07a37a7d4fa36f": "Sonraki sayfa yüklenemedi.",
   "2efc3a752cd1f1d3": [
-    "count",
-    "plural",
-    {
-      "one": [["count"], " proje"],
-      "other": [["count"], " proje"]
-    }
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " proje"],
+        "other": [["count"], " proje"]
+      }
+    ]
   ],
   "66f919cd9fe92841": "Bu izleyici şu anda okunamıyor.",
   "487e4bdd845ad99f": "Sorunlar gezinme yolu",
@@ -17674,8 +17680,8 @@
   "86e96d05466345ab": "Sunucu OAuth ile oturum açtığında ve buna izin verdiğinde T3 Code istemciyi kendisi kaydeder.",
   "43c1f0f9ff920a00": "İstemci Kimliği",
   "c684ff9c409fc8c0": "İstemci gizli anahtarı",
-  "2645be659a9140fb": "Sunucunun kendi düzenleyicisi değilse düzenleyici",
-  "7cdd2d273988c65d": "Düzenleyicinin adresinde değilse belirteç uç noktası",
+  "2645be659a9140fb": "Sunucunun kendi sağlayıcısı değilse belirteç sağlayıcı (issuer)",
+  "7cdd2d273988c65d": "Sağlayıcının adresinde değilse belirteç uç noktası",
   "ef9d2fa913e924e7": "Bu MCP sunucusu artık mevcut değil.",
   "27b44316eab62b46": "Sunucu ekle",
   "47ad995f980033f7": "T3 Code içinde bu ada sahip bir sunucu zaten var.",
