@@ -53,6 +53,8 @@ export interface ExtensionMode {
 export interface ExtensionNavigation {
   readonly navigate: (path: string) => void;
   readonly openInPane: (path: string) => void;
+  /** Opens the app's own account sign-in, the one that binds this server's signed HTTP client. */
+  readonly openSignIn: () => void;
 }
 
 export interface ExtensionCommand {
