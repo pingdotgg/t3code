@@ -386,11 +386,9 @@ function rebrandNitro() {
   }
 }
 
-// T3 Connect needs upstream's Clerk instance, relay and APNs key. Without it, J4 Code Nitro pairs
-// by link over LAN or Tailscale, like J4 Code. Sign-in is cut at its two chokepoints (Clerk never
-// starts, the account sheet never opens), its entry points are hidden, and the hosted config is
-// blanked so it never reaches the bundle (nitro-rebrand-bundler.ts fails the build if it does).
-// Agent notifications and Live Activity updates come through the relay, so they go too.
+// T3 Connect needs upstream's Clerk instance, relay and APNs key, so Nitro pairs by link instead.
+// Sign-in is cut at its two chokepoints, its entry points are hidden and the hosted config is
+// blanked; nitro-rebrand-bundler.ts fails the build if it still reaches the bundle.
 function stripNitroConnect() {
   edit(`${NITRO}/src/cloud/config.ts`, (text) => {
     let next = replaceOnce(

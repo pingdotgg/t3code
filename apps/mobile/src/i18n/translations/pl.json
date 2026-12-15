@@ -16024,5 +16024,38 @@
   "b3c69b7a1a376de3": "Starting prompt",
   "bd180bd46abc4b4b": "Waiting for your input in this step",
   "c167a7c4d01eda3f": "Feedback",
-  "90240d1fab329295": "possibly stuck"
+  "90240d1fab329295": "możliwe, że utknęło",
+  "7d9e72ac5718b0e7": "Wybierz projekt, w którym uruchomić",
+  "cbbdd7655522d390": "Uruchom w projekcie",
+  "f7ef377976e09fdd": "Wczytywanie zgłoszenia…",
+  "b2ea03ff7b1fb413": "Nie udało się wczytać pipeline’ów.",
+  "4b7e4233a0d8b0b8": ["Brak pipeline’ów na ", ["machine"], ". Wybierz inną maszynę."],
+  "65e40f4f760dc26c": "Brak pipeline’ów. Utwórz go w T3 Code na swoim komputerze.",
+  "b6551d916ede3732": [
+    "„",
+    ["unmatched"],
+    "” nie ma na ",
+    ["machine"],
+    ", więc wybrano ",
+    ["pipeline"],
+    "."
+  ],
+  "4a0418389ec97d5d": [
+    "„",
+    ["unmatched"],
+    "” nie ma na tej maszynie, więc wybrano ",
+    ["pipeline"],
+    "."
+  ],
+  "fb184d5ab1603ad0": "Cofnij zmiany",
+  "79c079135398427e": [
+    "Żadna połączona maszyna nie może uruchamiać pipeline’ów dla ",
+    ["project"],
+    "."
+  ],
+  "6a394994e8c69ea5": "Kroki używają własnych modeli. Uruchomienie przyjmuje tylko tekst.",
+  "7974314a8f53c841": "Nadrzędne",
+  "027aed91f4bf7e21": "Podzgłoszenia",
+  "9a6712f830b49d1e": "Blokuje",
+  "a4627c1533e29c7d": "Priorytet"
 }

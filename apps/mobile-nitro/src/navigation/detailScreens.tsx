@@ -49,6 +49,7 @@ import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundW
 import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
 import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScreen.tsx";
 import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
+import { IssuePipelineSheet } from "../features/issues/IssuePipelineSheet.tsx";
 import { PipelineFeedbackSheet } from "../features/thread/PipelineFeedbackSheet.tsx";
 import { PipelineRunSheet } from "../features/thread/PipelineRunSheet.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
@@ -314,6 +315,11 @@ export function detailScreens(m: MessageResolver) {
         name="PipelineRun"
         component={PipelineRunSheet}
         options={{ title: m(msg("Pipeline")) }}
+      />
+      <DetailStack.Screen
+        name="IssuePipeline"
+        component={IssuePipelineSheet}
+        options={{ title: m(msg("Run pipeline from issue")) }}
       />
       <DetailStack.Screen
         name="PipelineFeedback"

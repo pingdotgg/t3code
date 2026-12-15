@@ -14990,5 +14990,38 @@
   "b3c69b7a1a376de3": "Starting prompt",
   "bd180bd46abc4b4b": "Waiting for your input in this step",
   "c167a7c4d01eda3f": "Feedback",
-  "90240d1fab329295": "possibly stuck"
+  "90240d1fab329295": "peut-être bloqué",
+  "7d9e72ac5718b0e7": "Choisir un projet où exécuter",
+  "cbbdd7655522d390": "Exécuter dans le projet",
+  "f7ef377976e09fdd": "Chargement de l’issue…",
+  "b2ea03ff7b1fb413": "Impossible de charger les pipelines.",
+  "4b7e4233a0d8b0b8": ["Aucun pipeline sur ", ["machine"], ". Choisissez une autre machine."],
+  "65e40f4f760dc26c": "Aucun pipeline pour l’instant. Créez-en un dans T3 Code sur votre ordinateur.",
+  "b6551d916ede3732": [
+    "« ",
+    ["unmatched"],
+    " » n’existe pas sur ",
+    ["machine"],
+    ", donc ",
+    ["pipeline"],
+    " est sélectionné."
+  ],
+  "4a0418389ec97d5d": [
+    "« ",
+    ["unmatched"],
+    " » n’existe pas sur cette machine, donc ",
+    ["pipeline"],
+    " est sélectionné."
+  ],
+  "fb184d5ab1603ad0": "Annuler les modifications",
+  "79c079135398427e": [
+    "Aucune machine connectée ne peut exécuter de pipelines pour ",
+    ["project"],
+    "."
+  ],
+  "6a394994e8c69ea5": "Les étapes utilisent leurs propres modèles. L’exécution ne prend que du texte.",
+  "7974314a8f53c841": "Parent",
+  "027aed91f4bf7e21": "Sous-issues",
+  "9a6712f830b49d1e": "Bloque",
+  "a4627c1533e29c7d": "Priorité"
 }

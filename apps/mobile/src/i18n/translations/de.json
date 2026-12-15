@@ -14975,5 +14975,34 @@
   "b3c69b7a1a376de3": "Starting prompt",
   "bd180bd46abc4b4b": "Waiting for your input in this step",
   "c167a7c4d01eda3f": "Feedback",
-  "90240d1fab329295": "possibly stuck"
+  "90240d1fab329295": "möglicherweise festgefahren",
+  "7d9e72ac5718b0e7": "Projekt zum Ausführen wählen",
+  "cbbdd7655522d390": "Im Projekt ausführen",
+  "f7ef377976e09fdd": "Issue wird geladen…",
+  "b2ea03ff7b1fb413": "Pipelines konnten nicht geladen werden.",
+  "4b7e4233a0d8b0b8": ["Keine Pipelines auf ", ["machine"], ". Wähle eine andere Maschine."],
+  "65e40f4f760dc26c": "Noch keine Pipelines. Erstelle eine in T3 Code auf deinem Computer.",
+  "b6551d916ede3732": [
+    "„",
+    ["unmatched"],
+    "“ gibt es auf ",
+    ["machine"],
+    " nicht, daher ist ",
+    ["pipeline"],
+    " ausgewählt."
+  ],
+  "4a0418389ec97d5d": [
+    "„",
+    ["unmatched"],
+    "“ gibt es auf dieser Maschine nicht, daher ist ",
+    ["pipeline"],
+    " ausgewählt."
+  ],
+  "fb184d5ab1603ad0": "Änderungen zurücksetzen",
+  "79c079135398427e": ["Keine verbundene Maschine kann Pipelines für ", ["project"], " ausführen."],
+  "6a394994e8c69ea5": "Die Schritte verwenden ihre eigenen Modelle. Der Lauf nimmt nur Text.",
+  "7974314a8f53c841": "Übergeordnet",
+  "027aed91f4bf7e21": "Unter-Issues",
+  "9a6712f830b49d1e": "Blockiert",
+  "a4627c1533e29c7d": "Priorität"
 }

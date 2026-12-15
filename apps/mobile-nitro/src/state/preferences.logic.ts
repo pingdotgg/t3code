@@ -302,9 +302,7 @@ const Preferences = Schema.Struct({
   /** Pipeline parents, as `environmentId:threadId`, that list all their steps. */
   threadListExpandedPipelines: Schema.Array(Schema.String),
   /** The pipeline last started from an issue, by name: ids differ per machine. */
-  linearLastPipelineName: Schema.NullOr(Schema.String),
-  /** The project picked for launches from an unbound team's issues, by `launchProjectChoiceKey`. */
-  linearLaunchProjects: Schema.Record(Schema.String, Schema.String),
+  issueLastPipelineName: Schema.NullOr(Schema.String),
   /** Accounts that chose "Don't show this again" on the post-sign-in T3 Connect sheet. */
   connectOnboardingOptOutAccounts: Schema.Array(Schema.String),
   /** The chosen question kind filter on the Workflows Needs-you tab. */
@@ -374,8 +372,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadListSettledShelfExpanded: false,
   threadListStuckShelfExpanded: false,
   threadListExpandedPipelines: [],
-  linearLastPipelineName: null,
-  linearLaunchProjects: {},
+  issueLastPipelineName: null,
   connectOnboardingOptOutAccounts: [],
   workflowQuestionKind: null,
   hostPressureDismissals: [],
@@ -572,15 +569,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.threadListExpandedPipelines,
       DEFAULT_PREFERENCES.threadListExpandedPipelines,
     ),
-    linearLastPipelineName: fieldOr(
+    issueLastPipelineName: fieldOr(
       Schema.NullOr(Schema.String),
-      record.linearLastPipelineName,
-      DEFAULT_PREFERENCES.linearLastPipelineName,
-    ),
-    linearLaunchProjects: fieldOr(
-      Schema.Record(Schema.String, Schema.String),
-      record.linearLaunchProjects,
-      DEFAULT_PREFERENCES.linearLaunchProjects,
+      record.issueLastPipelineName,
+      DEFAULT_PREFERENCES.issueLastPipelineName,
     ),
     connectOnboardingOptOutAccounts: fieldOr(
       Schema.Array(Schema.String),

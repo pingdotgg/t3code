@@ -14917,5 +14917,34 @@
   "b3c69b7a1a376de3": "Starting prompt",
   "bd180bd46abc4b4b": "Waiting for your input in this step",
   "c167a7c4d01eda3f": "Feedback",
-  "90240d1fab329295": "possibly stuck"
+  "90240d1fab329295": "possivelmente travado",
+  "7d9e72ac5718b0e7": "Escolha um projeto para executar",
+  "cbbdd7655522d390": "Executar no projeto",
+  "f7ef377976e09fdd": "Carregando a issue…",
+  "b2ea03ff7b1fb413": "Não foi possível carregar os pipelines.",
+  "4b7e4233a0d8b0b8": ["Nenhum pipeline em ", ["machine"], ". Escolha outra máquina."],
+  "65e40f4f760dc26c": "Ainda não há pipelines. Crie um no T3 Code no seu computador.",
+  "b6551d916ede3732": [
+    "“",
+    ["unmatched"],
+    "” não está em ",
+    ["machine"],
+    ", então ",
+    ["pipeline"],
+    " foi selecionado."
+  ],
+  "4a0418389ec97d5d": [
+    "“",
+    ["unmatched"],
+    "” não está nesta máquina, então ",
+    ["pipeline"],
+    " foi selecionado."
+  ],
+  "fb184d5ab1603ad0": "Redefinir edições",
+  "79c079135398427e": ["Nenhuma máquina conectada pode executar pipelines para ", ["project"], "."],
+  "6a394994e8c69ea5": "As etapas usam seus próprios modelos. A execução aceita apenas texto.",
+  "7974314a8f53c841": "Pai",
+  "027aed91f4bf7e21": "Sub-issues",
+  "9a6712f830b49d1e": "Bloqueia",
+  "a4627c1533e29c7d": "Prioridade"
 }

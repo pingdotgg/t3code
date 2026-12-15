@@ -14702,5 +14702,34 @@
   "b3c69b7a1a376de3": "Starting prompt",
   "bd180bd46abc4b4b": "Waiting for your input in this step",
   "c167a7c4d01eda3f": "Feedback",
-  "90240d1fab329295": "possibly stuck"
+  "90240d1fab329295": "possibly stuck",
+  "7d9e72ac5718b0e7": "Choose a project to run in",
+  "cbbdd7655522d390": "Run in project",
+  "f7ef377976e09fdd": "Loading the issue…",
+  "b2ea03ff7b1fb413": "Couldn't load pipelines.",
+  "4b7e4233a0d8b0b8": ["No pipelines on ", ["machine"], ". Choose another machine."],
+  "65e40f4f760dc26c": "No pipelines yet. Create one in T3 Code on your computer.",
+  "b6551d916ede3732": [
+    "\"",
+    ["unmatched"],
+    "\" isn't on ",
+    ["machine"],
+    ", so ",
+    ["pipeline"],
+    " is selected."
+  ],
+  "4a0418389ec97d5d": [
+    "\"",
+    ["unmatched"],
+    "\" isn't on this machine, so ",
+    ["pipeline"],
+    " is selected."
+  ],
+  "fb184d5ab1603ad0": "Reset edits",
+  "79c079135398427e": ["No connected machine can run pipelines for ", ["project"], "."],
+  "6a394994e8c69ea5": "Steps use their own models. The run takes text only.",
+  "7974314a8f53c841": "Parent",
+  "027aed91f4bf7e21": "Sub-issues",
+  "9a6712f830b49d1e": "Blocking",
+  "a4627c1533e29c7d": "Priority"
 }

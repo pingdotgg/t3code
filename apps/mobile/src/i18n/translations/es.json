@@ -14933,5 +14933,38 @@
   "b3c69b7a1a376de3": "Starting prompt",
   "bd180bd46abc4b4b": "Waiting for your input in this step",
   "c167a7c4d01eda3f": "Feedback",
-  "90240d1fab329295": "possibly stuck"
+  "90240d1fab329295": "posiblemente atascado",
+  "7d9e72ac5718b0e7": "Elige un proyecto donde ejecutar",
+  "cbbdd7655522d390": "Ejecutar en el proyecto",
+  "f7ef377976e09fdd": "Cargando la incidencia…",
+  "b2ea03ff7b1fb413": "No se pudieron cargar los pipelines.",
+  "4b7e4233a0d8b0b8": ["No hay pipelines en ", ["machine"], ". Elige otra máquina."],
+  "65e40f4f760dc26c": "Aún no hay pipelines. Crea uno en T3 Code en tu ordenador.",
+  "b6551d916ede3732": [
+    "«",
+    ["unmatched"],
+    "» no está en ",
+    ["machine"],
+    ", así que se selecciona ",
+    ["pipeline"],
+    "."
+  ],
+  "4a0418389ec97d5d": [
+    "«",
+    ["unmatched"],
+    "» no está en esta máquina, así que se selecciona ",
+    ["pipeline"],
+    "."
+  ],
+  "fb184d5ab1603ad0": "Restablecer cambios",
+  "79c079135398427e": [
+    "Ninguna máquina conectada puede ejecutar pipelines para ",
+    ["project"],
+    "."
+  ],
+  "6a394994e8c69ea5": "Los pasos usan sus propios modelos. La ejecución solo admite texto.",
+  "7974314a8f53c841": "Principal",
+  "027aed91f4bf7e21": "Subincidencias",
+  "9a6712f830b49d1e": "Bloquea",
+  "a4627c1533e29c7d": "Prioridad"
 }

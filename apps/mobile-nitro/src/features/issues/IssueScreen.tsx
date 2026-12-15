@@ -57,7 +57,9 @@ import {
   useIssueConnected,
 } from "./issueAccess.ts";
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
-import { IssueStartChat } from "./IssueStartChat.tsx";
+import { IssueLaunchBar } from "./IssueLaunchBar.tsx";
+import { IssueRelations } from "./IssueRelations.tsx";
+import { IssueStateGlyph } from "./IssueStateGlyph.tsx";
 import { IssueThreadUnlinkMenu } from "./IssueThreadUnlink.tsx";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -74,6 +76,7 @@ type Rows = {
   error: { readonly message: string };
   loading: Record<string, never>;
   launch: { readonly detail: IssueDetail };
+  relations: { readonly detail: IssueDetail };
   description: { readonly detail: IssueDetail; readonly canReact: boolean };
   linkedPullRequests: { readonly detail: IssueDetail };
   linkedThreads: { readonly detail: IssueDetail };
@@ -165,7 +168,7 @@ function StateControl(props: {
         minHeight: 32,
       }}
     >
-      <Icon name={status.icon} size={14} color={color} />
+      <IssueStateGlyph state={props.state} size={14} />
       <Text fontSize={12} fontWeight="medium" color={color}>
         {status.label}
       </Text>
@@ -531,7 +534,12 @@ function LinkedThreads(props: Rows["linkedThreads"]) {
 
 function LaunchRow(props: Rows["launch"]) {
   const { params } = useIssueContext();
-  return <IssueStartChat environmentId={params.environmentId} detail={props.detail} />;
+  return <IssueLaunchBar params={params} detail={props.detail} />;
+}
+
+function RelationsRow(props: Rows["relations"]) {
+  const { params } = useIssueContext();
+  return <IssueRelations params={params} detail={props.detail} />;
 }
 
 /** Rendered only for issues whose host lists linked threads. */
@@ -705,6 +713,7 @@ const renderers: ListRenderers<Rows> = {
   ),
   error: ({ item }) => <ErrorRow message={item.data.message} />,
   launch: ({ item }) => <LaunchRow detail={item.data.detail} />,
+  relations: ({ item }) => <RelationsRow detail={item.data.detail} />,
   loading: () => <IssueSkeleton />,
   description: ({ item }) => (
     <Description detail={item.data.detail} canReact={item.data.canReact} />
@@ -856,6 +865,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
         ? []
         : [{ type: "error" as const, key: "error", data: { message: shownError } }]),
       { type: "launch", key: "launch", data: { detail } },
+      { type: "relations", key: "relations", data: { detail } },
       { type: "description", key: "description", data: { detail, canReact } },
       ...(detail.linkedPullRequests.length > 0
         ? [{ type: "linkedPullRequests" as const, key: "linked-prs", data: { detail } }]

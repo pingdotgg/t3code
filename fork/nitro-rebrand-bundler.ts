@@ -1,9 +1,6 @@
-// J4 Code Nitro's bundler plugin, which `rebrand.ts source` adds to apps/mobile-nitro/app.json.
-// It renames the product in every bundled module (app, workspace packages and apps/mobile's
-// translation catalogs), and fails the build if a T3 mark or T3 Connect's hosted config would ship.
-//
-// Nitro's gt-i18n hashes `msg("…")` text at runtime, so a message whose own text names the product
-// falls back to English; `${{ product: "T3 Code" }}` values keep their translations.
+// Bundler plugin that `rebrand.ts source` adds to apps/mobile-nitro/app.json: renames the product
+// in bundled modules and fails the build if a T3 mark or T3 Connect config would ship. gt-i18n
+// hashes `msg("…")` text at runtime, so a message naming the product falls back to English.
 
 const PRODUCT_NAME = /(?<!Written by )T3 Code/g;
 const NEW_NAME = "J4 Code";

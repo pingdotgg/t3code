@@ -288,6 +288,8 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly issueKey: string;
     readonly title: string;
   };
+  /** apps/mobile's IssuePipeline sheet: runs a pipeline with the issue as its first step's input. */
+  IssuePipeline: Omit<DetailRoutes["Issue"], "title"> & { readonly launchProjectId?: ProjectId };
   IssueEdit: Omit<DetailRoutes["Issue"], "title"> & { readonly field: "title" | "body" };
   IssueLabels: Omit<DetailRoutes["Issue"], "title">;
   IssueAssignees: Omit<DetailRoutes["Issue"], "title">;
