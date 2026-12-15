@@ -92,6 +92,11 @@ export const WorkflowStep = Schema.Struct({
   environmentId: Schema.NullOr(Schema.String),
   /** What it produced: a step's value, an agent's data or reply, the answer to a question. */
   result: Schema.NullOr(Schema.Json),
+  /**
+   * True when `result` is an older clipped string preview whose full structured value was not
+   * stored. Absent when `result` is complete.
+   */
+  resultTruncated: Schema.optional(Schema.Boolean),
   /** What an agent said in closing, when its result is data and not that reply. */
   said: Schema.NullOr(Schema.String),
   /** For a `queue` step still waiting, how many asked for a place in its pool before it. */
