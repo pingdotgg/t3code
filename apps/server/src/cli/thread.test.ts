@@ -258,6 +258,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       { pending: [{ id: "color", options: [blue], multiSelect: true }], answer: "blue" },
       { pending: [{ id: "color", ...fixed }], answer: "blue" },
       { pending: [{ id: "color", ...fixed, multiSelect: true }], answer: ["blue"] },
+      { pending: [{ id: "color", ...fixed, multiSelect: true, required: true }], answer: ["blue"] },
     ]) {
       questions = pending;
       yield* send;
@@ -268,6 +269,12 @@ it.effect("send answers the question a thread waits on instead of queuing behind
         answers: { color: answer },
       });
     }
+    questions = [{ id: "__proto__", options: [] }];
+    yield* send;
+    assert.strictEqual(
+      JSON.stringify(calls.at(-1)?.args),
+      `{"action":"respond","threadId":"${threadId}","requestId":"request-1","answers":{"__proto__":"blue"}}`,
+    );
     assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
 
     const unanswerable = `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`;
@@ -281,10 +288,6 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       },
       {
         pending: [{ id: "color", allowCustomAnswer: false, options: [{ label: "Red" }] }],
-        detail: unanswerable,
-      },
-      {
-        pending: [{ id: "color", ...fixed, multiSelect: true, required: true }],
         detail: unanswerable,
       },
     ]) {

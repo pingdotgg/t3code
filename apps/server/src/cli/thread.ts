@@ -1127,7 +1127,6 @@ const PendingQuestions = Schema.Struct({
       ),
       multiSelect: Schema.optional(Schema.Boolean),
       allowCustomAnswer: Schema.optional(Schema.Boolean),
-      required: Schema.optional(Schema.Boolean),
     }),
   ),
 });
@@ -1143,9 +1142,7 @@ function messageAnswer(question: PendingQuestion, message: string) {
   );
   if (option === undefined || others.length > 0) return null;
   const value = option.value ?? option.label;
-  if (question.multiSelect !== true) return value;
-  // A required selection may need more than one option, which the read does not say.
-  return question.required === true ? null : [value];
+  return question.multiSelect === true ? [value] : value;
 }
 
 /**
@@ -1179,19 +1176,15 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
       detail: `Thread ${threadId} is waiting on ${questions.length} questions. Answer them in T3 Code.`,
     });
   }
-  const answers: Record<string, string | ReadonlyArray<string>> = {};
-  for (const question of questions) {
-    const answer = messageAnswer(question, message);
-    if (answer === null) {
-      return yield* new ThreadUsageError({
-        detail: `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`,
-      });
-    }
-    answers[question.id] = answer;
+  const answers = questions.map((question) => [question.id, messageAnswer(question, message)]);
+  if (answers.some(([, answer]) => answer === null)) {
+    return yield* new ThreadUsageError({
+      detail: `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`,
+    });
   }
   yield* tools.call(
     "t3_pending_request",
-    { action: "respond", threadId, requestId, answers },
+    { action: "respond", threadId, requestId, answers: Object.fromEntries(answers) },
     PendingRequestAnswered,
   );
   return requestId;
