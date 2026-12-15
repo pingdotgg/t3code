@@ -238,29 +238,20 @@ export function HostedBrowserWebview(props: {
     const guestPointerDown = (event: Event) => {
       // Mirrors POINTER_DOWN_HOST_CHANNEL in apps/desktop/src/preview/GuestProtocol.ts.
       if ((event as Event & { channel?: string }).channel !== "preview:pointer-down") return;
-      if (isAgentPointerPressInFlight()) return;
-      let dismissedByFocus = false;
+      const ownerDocument = webview.ownerDocument;
       if (
+        ownerDocument.activeElement !== webview &&
         isWebviewActive() &&
         !isThumbPointerDown(event) &&
-        webview.ownerDocument.activeElement !== webview
+        !isAgentPointerPressInFlight()
       ) {
-        // Electron does not always move embedder DOM focus to a clicked <webview>. Focusing
-        // before dismissing host popups also stops Base UI's FloatingFocusManager from returning
-        // focus back to the popup's trigger button when it closes on the replayed pointerdown.
-        const onFocus = () => {
-          dismissedByFocus = true;
-        };
-        webview.addEventListener("focus", onFocus, { once: true });
-        try {
-          webview.focus({ preventScroll: true });
-        } finally {
-          webview.removeEventListener("focus", onFocus);
-        }
+        // Electron does not always move embedder focus to a clicked <webview>. Focusing first also
+        // keeps Base UI from returning focus to a dismissed popup's trigger.
+        webview.focus({ preventScroll: true });
+        // The webview's own focus listener already dismissed host popups.
+        if (ownerDocument.activeElement === webview) return;
       }
-      if (!dismissedByFocus) {
-        dismissHostPopups();
-      }
+      dismissHostPopups();
     };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
     const unsubscribeState = bridge.onStateChange((changedTabId, state) => {

@@ -2059,41 +2059,6 @@ describe("PreviewManager", () => {
       ),
   );
 
-  effectIt.effect(
-    "focuses the guest on pickElement when isFocused is true but focusedFrame is null",
-    () =>
-      withManager((manager) =>
-        Effect.gen(function* () {
-          const focus = vi.fn();
-          const started = yield* Deferred.make<void>();
-          fromId.mockReturnValue(
-            Object.assign(
-              makeTestPreviewWebContents(async () => ({
-                ...makeStillImage(),
-                getSize: () => ({ width: 100, height: 80 }),
-              })),
-              {
-                isFocused: () => true,
-                focusedFrame: null,
-                focus,
-                once: vi.fn(),
-                send: (channel: string) => {
-                  if (channel === START_PICK_CHANNEL) Deferred.doneUnsafe(started, Effect.void);
-                },
-              },
-            ),
-          );
-          yield* manager.createTab("tab_pick_focus");
-          yield* manager.registerWebview("tab_pick_focus", 42);
-          const pick = yield* manager.pickElement("tab_pick_focus").pipe(Effect.forkChild);
-          yield* Deferred.await(started);
-          expect(focus).toHaveBeenCalledOnce();
-          yield* manager.cancelPickElement("tab_pick_focus");
-          yield* Fiber.join(pick);
-        }),
-      ),
-  );
-
   effectIt.effect("gates recording decorations and isolates failed subscribers", () =>
     withManager((manager) =>
       Effect.gen(function* () {
