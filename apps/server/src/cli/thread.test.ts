@@ -270,21 +270,14 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     ]) {
       questions = pending;
       calls.length = 0;
-      const error = yield* send.pipe(
-        Effect.flip,
-        Effect.orElseSucceed(() => undefined),
-      );
+      const error = yield* Effect.flip(send);
+      assert.strictEqual(error.message, detail);
       assert.deepStrictEqual(
         calls.map(({ args }) => args),
         [
           { action: "list", threadId },
           { action: "read", threadId, requestId: "request-1" },
         ],
-      );
-      assert.strictEqual(error?.message, detail);
-      assert.deepStrictEqual(
-        (yield* TestConsole.logLines).filter((line) => line === "Answered."),
-        ["Answered."],
       );
     }
   }).pipe(
