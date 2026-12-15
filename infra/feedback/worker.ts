@@ -1,7 +1,11 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-fetch -- Durable Object alarms and outbound webhooks use the Workers runtime.
 import { DurableObject } from "cloudflare:workers";
 import * as Schema from "effect/Schema";
-import { FEEDBACK_ORIGIN, FeedbackFixInput } from "@t3tools/contracts/feedbackFix";
+import {
+  FEEDBACK_ORIGIN,
+  FeedbackFixInput,
+  isFeedbackUsername,
+} from "@t3tools/contracts/feedbackFix";
 import {
   account,
   isSha,
@@ -33,6 +37,7 @@ import {
 
 interface Bindings {
   FEEDBACK: DurableObjectNamespace<Feedback>;
+  CONNECT: { feedbackUsername(account: string): Promise<string | null> };
   SBX_RUN_KEY: string;
   SESSION_KEY: string;
   GROK_HOOK?: string;
@@ -211,6 +216,34 @@ export class Feedback extends DurableObject<Bindings> {
         next INTEGER NOT NULL, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS deliveries (id TEXT PRIMARY KEY, status INTEGER NOT NULL, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS claims (id TEXT PRIMARY KEY, created INTEGER NOT NULL);`);
+
+    // The queue rewrites data from snapshots across awaits. Store names separately so
+    // an in-flight status change cannot undo a lookup, or vice versa.
+    if (
+      !this.sql
+        .exec("PRAGMA table_info(jobs)")
+        .toArray()
+        .some((row) => row.name === "username")
+    )
+      this.sql.exec("ALTER TABLE jobs ADD COLUMN username TEXT");
+    const missing = this.sql
+      .exec<{ account: string }>(
+        "SELECT DISTINCT account FROM jobs WHERE username IS NULL AND account<>? AND created>? LIMIT 10",
+        smokeAccount,
+        Date.now() - 7 * day,
+      )
+      .toArray();
+    for (const row of missing) this.ctx.waitUntil(this.recordUsername(row.account));
+  }
+
+  private async recordUsername(account: string) {
+    const username = await this.env.CONNECT.feedbackUsername(account).catch(() => null);
+    if (isFeedbackUsername(username))
+      this.sql.exec(
+        "UPDATE jobs SET username=? WHERE account=? AND username IS NULL",
+        username,
+        account,
+      );
   }
 
   private find(column: "id" | "run" | "lease", value: string) {
@@ -287,6 +320,7 @@ export class Feedback extends DurableObject<Bindings> {
           if (count.own >= 3 || count.total >= 30)
             throw refused(429, "Daily feedback limit reached.");
           this.save(proposed, Date.now());
+          if (user !== smokeAccount) this.ctx.waitUntil(this.recordUsername(user));
         }
         await this.wake();
       } else if (input.action === "cancel") {
@@ -327,19 +361,24 @@ export class Feedback extends DurableObject<Bindings> {
 
   async view(run: string, csrf: string, panel: boolean, summary: string) {
     const job = run ? (this.find("run", run) ?? this.find("id", run)) : null;
+    const username = job
+      ? this.sql
+          .exec<{ username: string | null }>("SELECT username FROM jobs WHERE id=?", job.id)
+          .one().username
+      : null;
     const rows =
       panel && job
         ? []
         : this.sql
             .exec<InboxRow>(
-              `SELECT coalesce(run,id) AS ref, state AS status, account=? AS smoke, lease IS NOT NULL AS claimed, created,
+              `SELECT coalesce(run,id) AS ref, state AS status, account=? AS smoke, lease IS NOT NULL AS claimed, created, username,
         json_extract(data,'$.updated') AS updated, json_extract(data,'$.platform') AS platform,
         json_extract(data,'$.text') AS text, json_extract(data,'$.commitId') AS commitId
       FROM jobs ORDER BY created DESC`,
               smokeAccount,
             )
             .toArray();
-    return inboxPage(rows, job, csrf, { panel, summary, missing: !!run && !job });
+    return inboxPage(rows, job, csrf, { panel, username, summary, missing: !!run && !job });
   }
 
   async decision(

@@ -7,6 +7,7 @@ export type InboxRow = Pick<
   "text" | "platform" | "status" | "created" | "updated" | "commitId"
 > & {
   ref: string;
+  username: string | null;
   smoke: number;
   claimed: number;
 };
@@ -76,6 +77,9 @@ function badge(state: Status, test: boolean, claimed: boolean) {
 const feedbackText = (text: string, test: boolean) =>
   escape(test ? text.replace(/^Deployment check\. /, "") : text);
 
+const submitter = (username: string) =>
+  `<span class="submitter">@<bdi>${escape(username)}</bdi></span>`;
+
 const pageHeaders = {
   "content-type": "text/html; charset=utf-8",
   "cache-control": "private, no-store",
@@ -144,7 +148,7 @@ function group(row: InboxRow) {
 function tableRow(row: InboxRow) {
   return `<tr data-group="${group(row)}" data-platform="${row.platform}" data-updated="${row.updated}" data-commit="${row.commitId ?? ""}">
     <td class="subject"><a href="/review/${row.ref}" aria-haspopup="dialog"><span dir="auto">${feedbackText(row.text, !!row.smoke)}</span></a>
-      <code>${row.ref.slice(0, 8)}</code></td>
+      <div class="byline">${row.smoke ? "" : row.username ? submitter(row.username) : "<span>Name unavailable</span>"}<code>${row.ref.slice(0, 8)}</code></div></td>
     <td>${badge(row.status, !!row.smoke, !!row.claimed)}</td><td>${platform(row.platform)}</td>
     <td class="date">${time(row.updated)}</td><td class="chevron">${icon("next")}</td>
   </tr>`;
@@ -173,7 +177,7 @@ function table(rows: InboxRow[], selected: string) {
         )
         .join("")}</nav>
       <div class="tools">
-        <label class="search">${icon("search")}<input type="search" aria-label="Search feedback" placeholder="Search feedback" title="Search requests, run IDs, or commits" autocomplete="off"></label>
+        <label class="search">${icon("search")}<input type="search" aria-label="Search feedback" placeholder="Search feedback" title="Search requests, usernames, run IDs, or commits" autocomplete="off"></label>
         <label class="filter"><select aria-label="Filter by platform"><option value="">All platforms</option>
         ${Object.entries(platforms)
           .map(([name, label]) => `<option value="${name}">${label}</option>`)
@@ -247,7 +251,7 @@ function decisions(job: Job, csrf: string, test: boolean) {
     </dialog>`;
 }
 
-function panelContent(job: Job, csrf: string, summary: string) {
+function panelContent(job: Job, csrf: string, summary: string, username: string | null) {
   const test = job.account === smokeAccount;
   const waiting = job.status === "verifying" || job.status === "publishing";
   const pending = waiting && !job.lease;
@@ -260,7 +264,10 @@ function panelContent(job: Job, csrf: string, summary: string) {
      <a class="button ghost" href="/review" data-close aria-label="Close request">${icon("close")}</a></div>
     <div class="scroll">
       <div class="meta">${badge(job.status, test, !!job.lease)}${platform(job.platform)}${time(job.created)}</div>
-      <h3 class="request" dir="auto">${feedbackText(job.text, test)}</h3>
+      <div class="submission">
+        <h3 class="request" dir="auto">${feedbackText(job.text, test)}</h3>
+        ${test ? "" : `<p class="author">${username ? "Submitted by " + submitter(username) : "Submitter name unavailable"}</p>`}
+      </div>
       ${test ? `<p class="notice">${icon("test")}Deployment check. This change cannot be published.</p>` : ""}
       ${summary ? `<div class="writeup"><h4>Sandbox summary</h4><p dir="auto">${writeup}</p></div>` : ""}
       <div class="progress"><p>${escape(job.note)}</p>
@@ -290,9 +297,11 @@ export function inboxPage(
   rows: InboxRow[],
   job: Job | null,
   csrf: string,
-  options: { panel?: boolean; missing?: boolean; summary?: string } = {},
+  options: { panel?: boolean; missing?: boolean; summary?: string; username?: string | null } = {},
 ) {
-  const content = job ? panelContent(job, csrf, options.summary ?? "") : "";
+  const content = job
+    ? panelContent(job, csrf, options.summary ?? "", options.username ?? null)
+    : "";
   if (options.panel && job)
     return new Response(content, { headers: { ...pageHeaders, "x-feedback-panel": "1" } });
   const missing = options.missing

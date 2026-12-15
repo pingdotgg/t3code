@@ -41,7 +41,12 @@ if (inbox) {
       const link = row.querySelector("a");
       return [
         row,
-        [link.textContent, link.pathname.split("/").pop(), row.dataset.commit]
+        [
+          link.textContent,
+          row.querySelector(".submitter")?.textContent,
+          link.pathname.split("/").pop(),
+          row.dataset.commit,
+        ]
           .join(" ")
           .toLowerCase(),
       ];

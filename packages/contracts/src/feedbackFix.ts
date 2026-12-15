@@ -2,6 +2,10 @@ import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import * as Schema from "effect/Schema";
 
 export const FeedbackFixId = Schema.String.check(Schema.isUUID());
+// Private Connect-to-inbox metadata. A client can never supply its own attribution.
+export const isFeedbackUsername = Schema.is(
+  Schema.String.check(Schema.isPattern(/^[^@\s\p{C}]{1,64}$/u)),
+);
 export const FeedbackFixStatus = Schema.Literals([
   "queued",
   "working",

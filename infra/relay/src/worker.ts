@@ -80,6 +80,7 @@ import * as ManagedTunnelBinding from "./environments/ManagedTunnelBinding.ts";
 import * as DatabaseHealth from "./databaseHealth.ts";
 import * as AccountDeletion from "./accounts/AccountDeletion.ts";
 import * as AccountEmails from "./accounts/AccountEmails.ts";
+import { feedbackUsername } from "./accounts/FeedbackUsername.ts";
 import * as HeldHooks from "./hooks/HeldHooks.ts";
 import * as HookInbox from "./hooks/HookInbox.ts";
 import * as HookInboxObject from "./hooks/HookInboxObject.ts";
@@ -710,7 +711,10 @@ export const layer = Api.make(
       ),
     );
 
-    return { fetch };
+    return {
+      fetch,
+      feedbackUsername: feedbackUsername(clerkSecretKey, clerkPublishableKey),
+    };
   }).pipe(
     Effect.provide(
       Layer.empty.pipe(

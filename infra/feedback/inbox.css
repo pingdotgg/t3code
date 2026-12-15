@@ -393,7 +393,7 @@
   .subject a {
     display: block;
   }
-  .subject span {
+  .subject a span {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -402,11 +402,25 @@
     line-height: 1.45;
     font-weight: 500;
   }
-  .subject code {
+  .byline {
     color: var(--muted);
-    font-size: 11px;
-    display: block;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin-top: 4px;
+  }
+  .byline .submitter {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .byline code {
+    font-size: 11px;
+  }
+  .byline code:not(:first-child)::before {
+    content: "·";
+    margin-right: 8px;
   }
   .badge {
     --color: var(--muted);
@@ -548,18 +562,29 @@
     flex-wrap: wrap;
     column-gap: 16px;
   }
+  .submission {
+    margin: 17px 0;
+  }
   .request {
     font-size: 17px;
     font-weight: 550;
     letter-spacing: -0.015em;
     line-height: 1.5;
-    margin: 17px 0;
   }
   .request,
   .writeup p {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     unicode-bidi: plaintext;
+  }
+  .author {
+    margin-top: 5px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .author .submitter {
+    color: var(--fg);
+    font-weight: 500;
   }
   .writeup,
   .progress,
@@ -769,7 +794,7 @@
     th {
       padding-inline: 8px;
     }
-    .subject span {
+    .subject a span {
       font-size: 13px;
     }
   }
@@ -866,7 +891,8 @@
     th:nth-child(3),
     th:nth-child(5),
     .chevron,
-    .subject code {
+    .byline code,
+    [data-group="tests"] .byline {
       display: none;
     }
     tbody tr {
@@ -881,7 +907,7 @@
       grid-column: 1/-1;
       min-width: 0;
     }
-    .subject span {
+    .subject a span {
       font-size: 14px;
     }
     .platform,

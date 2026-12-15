@@ -95,7 +95,11 @@ describe("feedback publication", () => {
       "actions/workflows/feedback.yml",
     );
     expect(await inboxPage([], candidate, "csrf").text()).toContain("actions/runs/34");
-    const page = await inboxPage([], checked, "csrf").text();
+    const username = "alice<admin>";
+    const page = await inboxPage([], checked, "csrf", { username }).text();
+    expect(page).toContain("Submitted by");
+    expect(page).toContain("alice&lt;admin&gt;");
+    expect(page).not.toContain(username);
     expect(page).not.toContain("<script>");
     expect(page).toContain("&lt;script&gt;");
     expect(page).toContain(commit);
@@ -104,15 +108,18 @@ describe("feedback publication", () => {
     expect(() => decide(smoke, commit, "publish", base)).toThrow();
     const panel = await inboxPage([], smoke, "csrf", {
       panel: true,
+      username,
       summary: "</dialog><script>alert(1)</script>",
     }).text();
     expect(panel).not.toContain('value="publish"');
     expect(panel).not.toContain("<script>");
+    expect(panel).not.toContain("Submitted by");
     expect(panel).toContain("Preview approval");
     const list = await inboxPage(
       [
         {
           ref: run,
+          username,
           text: checked.text,
           created: checked.created,
           updated: checked.updated,
@@ -127,6 +134,8 @@ describe("feedback publication", () => {
       "csrf",
     ).text();
     expect(list).toContain(run);
+    expect(list).toContain("alice&lt;admin&gt;");
+    expect(list).not.toContain(username);
     expect(list).not.toContain("not a script");
     expect(list).not.toContain('name="csrf"');
     expect(list).not.toContain("<script>");
