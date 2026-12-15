@@ -1,8 +1,8 @@
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import type { PullRequestChangeBreakdown } from "@t3tools/contracts";
 import { Html } from "effect/ui/html";
 import { msg, type M } from "gt-i18n";
 
+import { localeOf } from "../../i18n/messages.ts";
 import { diffCountsLabel, type DiffLineCounts } from "../../lib/diffStats.ts";
 
 type Breakdown = NonNullable<PullRequestChangeBreakdown>;
@@ -24,6 +24,7 @@ export const ChangeBreakdownGrid = <Msg>(
   breakdown: Breakdown,
   total?: DiffLineCounts,
 ) => {
+  const formatCount = new Intl.NumberFormat(localeOf(m)).format;
   const row = (label: string, counts: DiffLineCounts) => [
     h.span
       .class("font-sans")
@@ -31,11 +32,11 @@ export const ChangeBreakdownGrid = <Msg>(
     h.span
       .attr("aria-hidden", "true")
       .class("text-right text-diff-addition-foreground")
-      .children(`+${formatDiffCount(counts.additions)}`),
+      .children(`+${formatCount(counts.additions)}`),
     h.span
       .attr("aria-hidden", "true")
       .class("text-right text-diff-deletion")
-      .children(`-${formatDiffCount(counts.deletions)}`),
+      .children(`-${formatCount(counts.deletions)}`),
   ];
   return h.div
     .attr("data-change-breakdown", "")

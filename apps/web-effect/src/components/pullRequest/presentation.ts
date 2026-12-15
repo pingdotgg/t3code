@@ -50,7 +50,7 @@ import {
   Tooltip,
   type LucideIconNode,
 } from "../../ui/index.ts";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { localeOf } from "../../i18n/messages.ts";
 import { diffCountsLabel } from "../../lib/diffStats.ts";
 import { focusedClipboard } from "../../lib/ownerWindow.ts";
 
@@ -327,6 +327,7 @@ export function DiffStat<M>(
   className = "font-mono",
 ) {
   if (input.additions === 0 && input.deletions === 0) return null;
+  const formatCount = new Intl.NumberFormat(localeOf(m)).format;
   return h.span
     .attr("role", "group")
     .attr("aria-label", diffCountsLabel(m, input))
@@ -335,11 +336,11 @@ export function DiffStat<M>(
       h.span
         .attr("aria-hidden", "true")
         .class("text-success-foreground")
-        .children(`+${formatDiffCount(input.additions)}`),
+        .children(`+${formatCount(input.additions)}`),
       h.span
         .attr("aria-hidden", "true")
         .class("text-destructive")
-        .children(`-${formatDiffCount(input.deletions)}`),
+        .children(`-${formatCount(input.deletions)}`),
     );
 }
 

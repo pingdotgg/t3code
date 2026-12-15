@@ -5,6 +5,7 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { loadLocale } from "../../i18n/messages.ts";
 import { SourceControlApi } from "../../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
@@ -63,4 +64,28 @@ it.effect(
       });
       s.shared(I18n, { locale: "en" }).expect(Locator.text(title)).toHaveAttribute("dir", "rtl");
     }),
+);
+
+it.effect("the card's line counts follow the app language, as apps/web (#56007)", () =>
+  Effect.gen(function* () {
+    const detail = yield* memoryDetail;
+    yield* loadLocale("de");
+    const s = yield* HtmlScene.make(DetailsPullRequestCard, {
+      environmentId: memoryEnvironmentId,
+      reference,
+      detail: { ...detail, additions: 1240, deletions: 84 },
+    });
+    s.shared(I18n, { locale: "de" })
+      .loaded("breakdown", {
+        code: { additions: 1000, deletions: 80 },
+        tests: { additions: 240, deletions: 4 },
+        mocks: { additions: 0, deletions: 0 },
+        generated: { additions: 0, deletions: 0 },
+        docs: { additions: 0, deletions: 0 },
+      })
+      .expect(Locator.text("+1.000"))
+      .toExist()
+      .expect(Locator.text("+1.240"))
+      .toExist();
+  }),
 );

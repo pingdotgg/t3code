@@ -45,6 +45,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide";
+import { localeOf } from "../../i18n/messages.ts";
 import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import { readUiState, UpdateUiState } from "../../lib/appsWebUiState.ts";
 
