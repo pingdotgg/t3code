@@ -125,9 +125,9 @@ const HTML_CSS_SOURCE = new RegExp(
 // A quote opens a value only right after `=`; an unquoted value such as `it's` or `a="b` runs to a space.
 const TAG_STYLE =
   /\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/gi;
-// Preserve quotes and `<` in attribute names so malformed names like `'hidden` never match `hidden`.
+// Preserve quotes, `<`, and non-ASCII whitespace in attribute names per HTML5 tokenization.
 const TAG_ATTRIBUTE =
-  /([^\s/>=]+)(?:\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]*)))?|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/g;
+  /([^\t\n\f\r />=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\t\n\f\r >]*)))?|=[\t\n\f\r ]*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\t\n\f\r >]*)/g;
 // A script is not markup, so take any style block or attribute it spells out.
 const SCRIPT_STYLE =
   /<!--[\s\S]*?(?:-->|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi;
@@ -455,7 +455,11 @@ const compoundSubsumes = (broader: CompoundSel, narrower: CompoundSel) =>
     ),
   );
 
-const parseStylesheet = (css: string, rules: Array<StyleRule>): string | undefined => {
+const parseStylesheet = (
+  css: string,
+  rules: Array<StyleRule>,
+  state: { hasExternalStylesheet: boolean },
+): string | undefined => {
   type Frame = {
     readonly selectors: ReadonlyArray<string> | null;
     readonly allowExemptions: boolean;
@@ -470,6 +474,9 @@ const parseStylesheet = (css: string, rules: Array<StyleRule>): string | undefin
     if (top.selectors !== null) {
       if (seg.trim()) top.decls.push(seg);
       return undefined;
+    }
+    if (/^@import(?![\w-])/i.test(stripCssComments(seg).trim())) {
+      state.hasExternalStylesheet = true;
     }
     return findInCss(seg);
   };
@@ -553,7 +560,7 @@ const parseTagAttributes = (tagAttrs: string) => {
     const raw = dq ?? sq ?? uq;
     const value = raw === undefined ? "" : decodeHtmlAttribute(raw, true);
     if (!attrs.has(name)) attrs.set(name, value);
-    if (name === "style" && raw !== undefined) styles.push(value);
+    if (name === "style") styles.push(value);
   }
   return { attrs, styles };
 };
@@ -570,6 +577,7 @@ type Breaker = { readonly sel: ParsedSel; readonly important: boolean };
 const verifyBoundedViewportHeights = (html: string): string | undefined => {
   const rules: Array<StyleRule> = [];
   const elements: Array<ElementInfo> = [];
+  const state = { hasExternalStylesheet: false };
   let templateDepth = 0;
 
   for (const [full, scriptTag, script, styleTag, sheet, tagName, tagAttrs] of html.matchAll(
@@ -595,7 +603,7 @@ const verifyBoundedViewportHeights = (html: string): string | undefined => {
         const found = findInCss(sheet);
         if (found !== undefined) return found;
       } else {
-        const err = parseStylesheet(sheet, rules);
+        const err = parseStylesheet(sheet, rules, state);
         if (err !== undefined) return err;
       }
     } else if (tagName !== undefined) {
@@ -615,16 +623,36 @@ const verifyBoundedViewportHeights = (html: string): string | undefined => {
         continue;
       }
       if (templateDepth > 0) continue;
+      if (
+        lowerTag === "link" &&
+        (attrs.get("rel") ?? "")
+          .toLowerCase()
+          .split(/[\t\n\f\r ]+/)
+          .includes("stylesheet")
+      ) {
+        state.hasExternalStylesheet = true;
+      }
       const hiddenAttr = attrs.get("hidden");
       elements.push({
         tag: lowerTag,
         id: attrs.get("id"),
-        classes: new Set((attrs.get("class") ?? "").split(/\s+/).filter(Boolean)),
+        classes: new Set((attrs.get("class") ?? "").split(/[\t\n\f\r ]+/).filter(Boolean)),
         attrs,
         hasHiddenAttr: hiddenAttr !== undefined && hiddenAttr.toLowerCase() !== "until-found",
         inlineStyle,
       });
     }
+  }
+
+  // External stylesheets cannot be inspected statically, so fail closed on any viewport-height exemption.
+  if (state.hasExternalStylesheet) {
+    const inlineFound = elements.find((el) => el.inlineStyle?.boundedMaxHeight !== undefined)
+      ?.inlineStyle?.boundedMaxHeight;
+    if (inlineFound !== undefined) return inlineFound;
+    const ruleFound = rules.find((rule) => rule.decls.boundedMaxHeight !== undefined)?.decls
+      .boundedMaxHeight;
+    if (ruleFound !== undefined) return ruleFound;
+    return undefined;
   }
 
   const collectBreakers = (
