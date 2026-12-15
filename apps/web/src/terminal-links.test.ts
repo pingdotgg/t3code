@@ -410,6 +410,15 @@ describe("extractTerminalLinks", () => {
     ['./deploy: 12: Syntax error: "fi" unexpected (expecting "then")', "./deploy:12"],
     ["./app.log: 3: not found in cache", "./app.log"],
     ["./app.log: 3: started", "./app.log"],
+    ["./build.log: 3: compiler: Illegal option --verbose", "./build.log"],
+    ["./deploy.sh: 2: set: Illegal option -o pipefail", "./deploy.sh:2"],
+    ["./deploy.sh: 4: cd: can't cd to build", "./deploy.sh:4"],
+    ["./deploy.sh: 5: exit: Illegal number: abc", "./deploy.sh:5"],
+    ["./deploy.sh: 6: shift: can't shift that many", "./deploy.sh:6"],
+    ['./deploy.sh: 7: arithmetic expression: expecting primary: "1+"', "./deploy.sh:7"],
+    ["./deploy.sh: 8: local: not in a function", "./deploy.sh:8"],
+    ["./deploy.sh: 9: r: is read only", "./deploy.sh:9"],
+    ["./deploy.sh: 10: read: arg count", "./deploy.sh:10"],
   ])("reads a line from the number after a path only in a dash error: %j", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: line.indexOf(":") },
