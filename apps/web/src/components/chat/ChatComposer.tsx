@@ -4947,7 +4947,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
-                {vimMode ? (
+                {vimMode && !speechInput.freezesEditor ? (
                   <Badge className="me-2" variant="secondary" size="sm" role="status">
                     {vimMode === "normal" ? "NORMAL" : "INSERT"}
                   </Badge>

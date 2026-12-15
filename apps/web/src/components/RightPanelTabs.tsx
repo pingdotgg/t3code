@@ -1462,6 +1462,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     event.stopPropagation();
     if (!event.repeat && !addSurfaceMenuOpen) openAddSurfaceMenu();
   });
+  const runNewSurfaceCommand = useEffectEvent((command: string) => {
+    if (command !== "rightPanel.new" || addSurfaceMenuBlocked()) return false;
+    if (!addSurfaceMenuOpen) openAddSurfaceMenu();
+    return true;
+  });
   // Forwarded from a focused browser page. Focusing the trigger here would let ChatView's
   // window-focus handler see a plain button and refocus the composer, closing the menu.
   const onMenuAction = useEffectEvent((action: string) => {
@@ -1474,12 +1479,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     // The browser page that forwards the action is in the main window.
     const unsubscribe =
       view === window ? window.desktopBridge?.onMenuAction(onMenuAction) : undefined;
-    const unregisterRunner = registerCommandRunner((command) => {
-      if (command !== "rightPanel.new" || document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS))
-        return false;
-      openAddSurfaceMenu();
-      return true;
-    }, view);
+    const unregisterRunner = registerCommandRunner(runNewSurfaceCommand, view);
     return () => {
       view.document.removeEventListener("keydown", onNewSurfaceKeyDown, true);
       unsubscribe?.();

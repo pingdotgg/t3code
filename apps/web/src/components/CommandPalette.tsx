@@ -137,6 +137,7 @@ import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
+import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "~/state/threadWorkspace";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useRestartAgentSession } from "../hooks/useRestartAgentSession";
@@ -1877,7 +1878,20 @@ function OpenCommandPaletteDialog(props: {
     activeThreadServerConfig?.environment.capabilities.threadMoveToProject === true
       ? threadMoveTargets(projects, activeThread, activeThreadServerConfig.scratchWorkspaceRoot)
       : [];
-  if (activeThread !== null && moveTargets.length > 0) {
+  if (activeThread && canMoveThreadWorkspace(activeThread)) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:move-thread-to-project",
+      searchTerms: ["move", "project", "folder", "relocate", "wrong project"],
+      title: gt`Move thread to...`,
+      icon: <FolderInputIcon className={ITEM_ICON_CLASS} />,
+      disabled: !threadRuntimeCanArchive(activeThread.runtime),
+      run: async () => {
+        openThreadWorkspaceDialog(threadRef, "project");
+      },
+    });
+  } else if (activeThread !== null && moveTargets.length > 0) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
       kind: "submenu",
