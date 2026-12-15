@@ -704,6 +704,23 @@ function gitFailureDetail(reason: GitCommandFailureReason | null): string {
   );
 }
 
+function classifyGitCommandFailure(
+  stderr: string,
+  failedHook?: GitVcsDriver.FailedGitHook,
+): { readonly reason: GitCommandFailureReason | null; readonly detail: string } {
+  if (failedHook?.hookName === "pre-push") {
+    return {
+      reason: "push_hook_failed",
+      detail: `The ${failedHook.hookName} hook exited with status ${failedHook.exitCode}. Push from a terminal to see its output.`,
+    };
+  }
+  const reason = classifyGitFailure(stderr);
+  return {
+    reason,
+    detail: gitFailureDetail(reason),
+  };
+}
+
 // Existing non-commit objects share the missing-ref fatal diagnostic; Git
 // distinguishes them with a separate error line.
 const GIT_NOT_A_COMMIT_PATTERN = /^error: .+(?:, not a commit|expected commit type)/im;
@@ -860,6 +877,7 @@ function isRefLockFailure(stderr: string): boolean {
 interface Trace2Monitor {
   readonly env: NodeJS.ProcessEnv;
   readonly flush: Effect.Effect<void, never>;
+  readonly getFailedHook: Effect.Effect<GitVcsDriver.FailedGitHook | undefined, never>;
 }
 
 const nowUnixNano = DateTime.now.pipe(
@@ -895,17 +913,20 @@ const Trace2Record = Schema.Record(Schema.String, Schema.Unknown);
 const decodeTrace2Record = decodeJsonResult(Trace2Record);
 
 const createTrace2Monitor = Effect.fnUntraced(function* (
-  input: Pick<GitVcsDriver.ExecuteGitInput, "operation" | "cwd" | "args">,
+  input: Pick<GitVcsDriver.ExecuteGitInput, "operation" | "cwd" | "args" | "pushes">,
   progress: GitVcsDriver.ExecuteGitProgress | undefined,
 ): Effect.fn.Return<
   Trace2Monitor,
   PlatformError.PlatformError,
   Scope.Scope | FileSystem.FileSystem | Path.Path
 > {
-  if (!progress?.onHookStarted && !progress?.onHookFinished) {
+  const hasHookProgress = Boolean(progress?.onHookStarted || progress?.onHookFinished);
+  const trackPushHook = input.pushes === true;
+  if (!hasHookProgress && !trackPushHook) {
     return {
       env: {},
       flush: Effect.void,
+      getFailedHook: Effect.undefined,
     };
   }
 
@@ -916,6 +937,8 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
     suffix: ".json",
   });
   const hookStartByChildKey = new Map<string, { hookName: string; startedAtMs: number }>();
+  let rootSid: string | null = null;
+  let failedHook: GitVcsDriver.FailedGitHook | undefined;
   const traceTailState = yield* Ref.make<TraceTailState>({
     processedChars: 0,
     remainder: "",
@@ -934,6 +957,11 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
         traceRecord.failure,
       );
       return;
+    }
+
+    const recordSid = typeof traceRecord.success.sid === "string" ? traceRecord.success.sid : null;
+    if (rootSid === null && recordSid !== null) {
+      rootSid = recordSid;
     }
 
     const event = traceRecord.success.event;
@@ -958,7 +986,7 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
       yield* addCurrentSpanEvent("git.hook.started", {
         hookName,
       });
-      if (progress.onHookStarted) {
+      if (progress?.onHookStarted) {
         yield* progress.onHookStarted(hookName);
       }
       return;
@@ -968,6 +996,16 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
       hookStartByChildKey.delete(childKey);
       const code = traceRecord.success.code;
       const exitCode = typeof code === "number" && Number.isInteger(code) ? code : null;
+      if (
+        trackPushHook &&
+        started.hookName === "pre-push" &&
+        (rootSid === null || recordSid === rootSid)
+      ) {
+        failedHook =
+          exitCode !== null && exitCode !== 0
+            ? { hookName: started.hookName, exitCode }
+            : undefined;
+      }
       const now = yield* DateTime.now;
       const durationMs = Math.max(0, DateTime.toEpochMillis(now) - started.startedAtMs);
       yield* addCurrentSpanEvent("git.hook.finished", {
@@ -975,7 +1013,7 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
         exitCode,
         durationMs,
       });
-      if (progress.onHookFinished) {
+      if (progress?.onHookFinished) {
         yield* progress.onHookFinished({
           hookName: started.hookName,
           exitCode,
@@ -1015,16 +1053,18 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
       Effect.ignore({ log: true }),
     ),
   );
-  const traceFileName = path.basename(traceFilePath);
-  yield* Stream.runForEach(fs.watch(traceFilePath), (event) => {
-    const eventPath = event.path;
-    const isTargetTraceEvent =
-      eventPath === traceFilePath ||
-      eventPath === traceFileName ||
-      path.basename(eventPath) === traceFileName;
-    if (!isTargetTraceEvent) return Effect.void;
-    return readTraceDelta;
-  }).pipe(Effect.ignoreCause({ log: true }), Effect.forkScoped);
+  if (hasHookProgress) {
+    const traceFileName = path.basename(traceFilePath);
+    yield* Stream.runForEach(fs.watch(traceFilePath), (event) => {
+      const eventPath = event.path;
+      const isTargetTraceEvent =
+        eventPath === traceFilePath ||
+        eventPath === traceFileName ||
+        path.basename(eventPath) === traceFileName;
+      if (!isTargetTraceEvent) return Effect.void;
+      return readTraceDelta;
+    }).pipe(Effect.ignoreCause({ log: true }), Effect.forkScoped);
+  }
 
   const finalizeTrace2Monitor = Effect.fn("finalizeTrace2Monitor")(function* () {
     yield* readTraceDelta;
@@ -1046,7 +1086,8 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
     env: {
       GIT_TRACE2_EVENT: traceFilePath,
     },
-    flush: readTraceDelta,
+    flush: finalizeTrace2Monitor(),
+    getFailedHook: Effect.sync(() => failedHook),
   };
 });
 
@@ -1732,13 +1773,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           { concurrency: "unbounded" },
         ).pipe(Effect.map(([stdout, stderr, exitCode]) => [stdout, stderr, exitCode] as const));
         yield* trace2Monitor.flush;
+        const failedHook = yield* trace2Monitor.getFailedHook;
 
         if (!input.allowNonZeroExit && exitCode !== 0) {
-          const reason = classifyGitFailure(stderr.text);
+          const { reason, detail } = classifyGitCommandFailure(stderr.text, failedHook);
           return yield* new GitCommandError({
             ...gitCommandContext(commandInput),
             ...(reason === null ? {} : { reason }),
-            detail: gitFailureDetail(reason),
+            detail,
             exitCode,
             stdoutLength: stdout.text.length,
             stderrLength: stderr.text.length,
@@ -1751,6 +1793,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           stderr: stderr.text,
           stdoutTruncated: stdout.truncated,
           stderrTruncated: stderr.truncated,
+          ...(failedHook === undefined ? {} : { failedHook }),
         } satisfies GitVcsDriver.ExecuteGitResult;
       });
 
@@ -1866,12 +1909,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (options.allowNonZeroExit || result.exitCode === 0) {
           return Effect.succeed(result);
         }
-        const reason = classifyGitFailure(result.stderr);
+        const { reason, detail } = classifyGitCommandFailure(result.stderr, result.failedHook);
         return Effect.fail(
           new GitCommandError({
             ...gitCommandContext({ operation, cwd, args }),
             ...(reason === null ? {} : { reason }),
-            detail: options.fallbackErrorDetail ?? gitFailureDetail(reason),
+            detail: options.fallbackErrorDetail ?? detail,
             ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
             stdoutLength: result.stdout.length,
             stderrLength: result.stderr.length,

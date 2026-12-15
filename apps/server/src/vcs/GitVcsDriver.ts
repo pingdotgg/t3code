@@ -76,12 +76,18 @@ export interface ExecuteGitInput {
   readonly pushes?: boolean;
 }
 
+export interface FailedGitHook {
+  readonly hookName: string;
+  readonly exitCode: number;
+}
+
 export interface ExecuteGitResult {
   readonly exitCode: ChildProcessSpawner.ExitCode;
   readonly stdout: string;
   readonly stderr: string;
   readonly stdoutTruncated: boolean;
   readonly stderrTruncated: boolean;
+  readonly failedHook?: FailedGitHook;
 }
 
 export class GitNothingToCommitError extends Schema.TaggedError<GitNothingToCommitError>()(

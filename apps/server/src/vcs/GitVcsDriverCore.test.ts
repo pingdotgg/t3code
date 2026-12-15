@@ -9966,7 +9966,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "approved-push", digest }),
           );
       const hooksRun = () => (NodeFS.existsSync(ran) ? NodeFS.readFileSync(ran, "utf8") : "");
-      return { cwd: NodeFS.realpathSync(cwd), driver, ran, push, hooksRun };
+      return { cwd: NodeFS.realpathSync(cwd), remote, driver, ran, push, hooksRun };
     });
 
     it.effect("turns hooks off for a Git that reads no configuration from the environment", () =>
@@ -10165,6 +10165,73 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.notEqual(current?.digest, approved?.digest);
         assert.deepInclude(yield* push(current!.digest), { status: "pushed" });
         assert.equal(repo.hooksRun(), "edited first origin\n");
+      }),
+    );
+
+    // regression: #56332 a failing pre-push hook reported a generic push error with no reason
+    it.effect("classifies a failing pre-push hook without echoing its stderr", () =>
+      Effect.gen(function* () {
+        const repo = yield* repoToPush();
+        const hook = NodePath.join(repo.cwd, ".git", "hooks", "pre-push");
+        NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
+        NodeFS.writeFileSync(
+          hook,
+          "#!/bin/sh\necho 'secret-hook-output' >&2\necho 'fatal: Authentication failed' >&2\nexit 2\n",
+          { mode: 0o755 },
+        );
+
+        const approved = yield* repo.driver.pushHooks(repo.cwd);
+        assert.isNotNull(approved);
+        const error = yield* repo.push(approved!.digest).pipe(Effect.flip);
+
+        assert.equal(error.reason, "push_hook_failed");
+        assert.equal(
+          error.detail,
+          "The pre-push hook exited with status 2. Push from a terminal to see its output.",
+        );
+        assert.notInclude(error.message, "secret-hook-output");
+      }),
+    );
+
+    it.effect("classifies a failing pre-push hook on direct push execute calls", () =>
+      Effect.gen(function* () {
+        const repo = yield* repoToPush();
+        const hook = NodePath.join(repo.cwd, ".git", "hooks", "pre-push");
+        NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
+        NodeFS.writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+
+        const error = yield* repo.driver
+          .execute({
+            operation: "GitVcsDriver.test.directPushHookFailure",
+            cwd: repo.cwd,
+            args: ["push", "--", "origin", "refs/heads/topic:refs/heads/topic"],
+            pushes: true,
+          })
+          .pipe(Effect.flip);
+
+        assert.equal(error.reason, "push_hook_failed");
+        assert.equal(
+          error.detail,
+          "The pre-push hook exited with status 1. Push from a terminal to see its output.",
+        );
+      }),
+    );
+
+    it.effect("keeps remote rejection classification when pre-push succeeds", () =>
+      Effect.gen(function* () {
+        const repo = yield* repoToPush();
+        const prePush = NodePath.join(repo.cwd, ".git", "hooks", "pre-push");
+        NodeFS.mkdirSync(NodePath.dirname(prePush), { recursive: true });
+        NodeFS.writeFileSync(prePush, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        const preReceive = NodePath.join(repo.remote, "hooks", "pre-receive");
+        NodeFS.mkdirSync(NodePath.dirname(preReceive), { recursive: true });
+        NodeFS.writeFileSync(preReceive, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+
+        const approved = yield* repo.driver.pushHooks(repo.cwd);
+        assert.isNotNull(approved);
+        const error = yield* repo.push(approved!.digest).pipe(Effect.flip);
+
+        assert.equal(error.reason, "push_rejected_by_remote");
       }),
     );
 

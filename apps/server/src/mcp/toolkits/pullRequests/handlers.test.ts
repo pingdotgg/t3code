@@ -1,6 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
+  GitCommandError,
+  GitManagerError,
   GitRefName,
   ProjectId,
   ProviderInstanceId,
@@ -54,6 +56,7 @@ import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import * as ToolFailures from "../../ToolFailures.ts";
 import * as PullRequestsHandlers from "./handlers.ts";
 import { PullRequestsToolkit } from "./tools.ts";
 
@@ -1533,6 +1536,47 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           expect(result).not.toHaveProperty("note");
           expect(git.attempts).toEqual([{ approvedDigest: "digest-1" }]);
           expect(Ref.getUnsafe(client.request)).toBeUndefined();
+        }),
+      );
+
+      it.effect("reports push_hook_failed when an approved pre-push hook fails", () =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({
+            thread: lowerThread(),
+            git: {
+              createPullRequest: () =>
+                Effect.fail(
+                  new GitManagerError({
+                    operation: "createPullRequest",
+                    cwd: "/repo",
+                    reason: "push-failed",
+                    detail:
+                      "Could not push tools: The pre-push hook exited with status 1. Push from a terminal to see its output. (push_hook_failed)",
+                    cause: new GitCommandError({
+                      operation: "GitVcsDriver.pushCurrentBranch.pushWithUpstream",
+                      command: "git",
+                      cwd: "/repo",
+                      reason: "push_hook_failed",
+                      detail:
+                        "The pre-push hook exited with status 1. Push from a terminal to see its output.",
+                      exitCode: 1,
+                    }),
+                  }),
+                ),
+            },
+          });
+          const client = asClient(true, { action: "accept", state: "digest-1 1" });
+          const error = yield* harness
+            .call("pull_request_create", args)
+            .pipe(client.provide, Effect.flip);
+          expect(error).toMatchObject({
+            _tag: "PullRequestForgeError",
+            local: "push_hook_failed",
+          });
+          expect(error.message).toContain(
+            "The pre-push hook exited with status 1. Push from a terminal to see its output. (push_hook_failed)",
+          );
+          expect(ToolFailures.declaredFailureCode(error)).toBe("PullRequestGitPushHookFailed");
         }),
       );
 
