@@ -60,6 +60,7 @@ import {
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
+  isAntigravityNoBrowserError,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
@@ -738,6 +739,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterRuntimeInput,
+      purpose: "session" | "setup" = "session",
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
       AcpErrors.AcpError | ProviderSetupError,
@@ -760,7 +762,7 @@ export const AntigravityDriver: ProviderDriver<
         spawn,
         profileMcpNames,
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
-      const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
+      const checkRuntime = Effect.fn("AntigravityDriver.checkRuntime")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
         const observeVersion = executable.version === null && threadEnvironment === undefined;
         const attempt = observeVersion ? ++nextExternalAttempt : 0;
@@ -777,10 +779,16 @@ export const AntigravityDriver: ProviderDriver<
         if (refused) {
           return yield* new AcpErrors.AcpTransportError({ detail: refused.detail, cause: refused });
         }
-        return yield* runtime.start();
       });
+      const { authenticate } = runtime;
       return {
         ...runtime,
+        ...(authenticate
+          ? {
+              authenticate: (methodId: string) =>
+                checkRuntime().pipe(Effect.andThen(() => authenticate(methodId))),
+            }
+          : {}),
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>
@@ -788,13 +796,16 @@ export const AntigravityDriver: ProviderDriver<
             ),
           ),
         start: () =>
-          startCompatible().pipe(
-            Effect.tapError((cause): Effect.Effect<void> =>
-              runtimeInput.onAuthorizationUrl === undefined &&
-              isAntigravitySignInRequiredError(cause)
-                ? provider.onAuthRequired
-                : Effect.void,
-            ),
+          checkRuntime().pipe(
+            Effect.andThen(() => runtime.start()),
+            Effect.tapError((cause): Effect.Effect<void> => {
+              if (runtimeInput.onAuthorizationUrl || !isAntigravitySignInRequiredError(cause)) {
+                return Effect.void;
+              }
+              return purpose === "session" && isAntigravityNoBrowserError(cause)
+                ? confirmSessionSignOut
+                : provider.onAuthRequired;
+            }),
           ),
       };
     });
@@ -826,11 +837,14 @@ export const AntigravityDriver: ProviderDriver<
           Effect.provideService(Path.Path, path),
         ),
       );
-      const runtime = yield* makeRuntime({
-        cwd,
-        mcpServers: [],
-        ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
-      });
+      const runtime = yield* makeRuntime(
+        {
+          cwd,
+          mcpServers: [],
+          ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
+        },
+        "setup",
+      );
       return {
         ...runtime,
         start: () =>
@@ -1164,6 +1178,30 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
+    // A single headless launch can ask for a browser while other sessions still work.
+    // Check the instance profile without thread overrides or opening another session.
+    // Overlapping failures share the check, but a later failure gets a fresh answer.
+    const requiresSignIn = Effect.gen(function* () {
+      const processScope = yield* Scope.fork(yield* Effect.scope);
+      yield* authFlow
+        .withProcess(
+          Scope.close(processScope, Exit.void),
+          Effect.gen(function* () {
+            const runtime = yield* makeDisposableRuntime({});
+            if (runtime.authenticate) yield* runtime.authenticate(auth.authMethod);
+          }),
+        )
+        .pipe(Effect.provideService(Scope.Scope, processScope));
+    }).pipe(
+      Effect.scoped,
+      Effect.timeoutOption("15 seconds"),
+      Effect.match({ onFailure: isAntigravitySignInRequiredError, onSuccess: () => false }),
+    );
+    const confirmSessionSignOut: Effect.Effect<void> = yield* Effect.cachedWithTTL(
+      provider.confirmSessionSignOut(requiresSignIn),
+      0,
+    );
+
     // The alias requests the model the picker shows as the default. The manifest default covers a
     // snapshot that has no default yet.
     const defaultModel = Effect.all([provider.snapshot.getSnapshot, currentCatalog]).pipe(

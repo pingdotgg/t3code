@@ -20,6 +20,7 @@ const requestLogPath = process.env.T3_ACP_REQUEST_LOG_PATH;
 const sessionListNextCursor = process.env.T3_ACP_SESSION_LIST_NEXT_CURSOR;
 const listedAdditionalDirectory = process.env.T3_ACP_LIST_ADDITIONAL_DIRECTORY;
 const antigravityProfile = process.env.T3_ACP_ANTIGRAVITY === "1";
+const antigravityNoBrowser = process.env.T3_ACP_ANTIGRAVITY_NO_BROWSER === "1";
 const antigravityThoughtLevel = process.env.T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL === "1";
 const antigravityDefaultWithoutThoughtLevel =
   process.env.T3_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL === "1";
@@ -568,6 +569,9 @@ const program = Effect.gen(function* () {
   yield* agent.handleAuthenticate((request) =>
     Effect.gen(function* () {
       if (antigravityProfile) {
+        if (antigravityNoBrowser) {
+          return yield* AcpError.AcpRequestError.internalError("No browser is available here");
+        }
         if (
           request.methodId !== "oauth-personal" &&
           !(request.methodId === "gemini-api-key" && geminiApiKey)

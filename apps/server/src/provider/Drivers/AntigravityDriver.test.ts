@@ -168,6 +168,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     name: string,
     options: {
       readonly loginRequired?: boolean;
+      readonly noBrowser?: boolean;
       /** `data` of the agent's "Internal error" response to `session/new`. */
       readonly newSessionErrorData?: unknown;
       readonly initialMode?: string;
@@ -186,6 +187,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         usageStdout === undefined
           ? `if [ "$3" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`
           : `if [ "$3" = "usage" ]; then printf '%s\\n' ${shellQuote(usageStdout)}; exit 0; fi`,
+        ...(options.noBrowser ? ["export T3_ACP_ANTIGRAVITY_NO_BROWSER=1"] : []),
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
@@ -217,6 +219,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const signedOut = yield* makeExecutable("runtime signed-out", { loginRequired: true });
   const controls: {
     selected: AntigravityInstallation.AntigravityExecutable;
+    next?: AntigravityInstallation.AntigravityExecutable;
     failResolution: boolean;
   } = {
     selected: first,
@@ -280,7 +283,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
             detail: "Fixture resolution failed.",
           });
         }
-        const selected = controls.selected;
+        const selected = controls.next ?? controls.selected;
+        delete controls.next;
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             releases.push(selected.version);
@@ -704,6 +708,72 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         }),
     );
   }
+
+  it.effect.skipIf(windowsHost)(
+    "checks a headless session failure against the provider profile before signing out (#55911)",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.refresh();
+        const before = yield* h.instance.snapshot.getSnapshot;
+        const noBrowser = yield* h.makeExecutable("no browser", { noBrowser: true });
+        const open = (id: string) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const threadId = ThreadId.make(id);
+              const modelSelection = {
+                instanceId: h.instance.instanceId,
+                model: "gemini-test-low",
+              };
+              const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-headless-" }),
+              });
+              const session = yield* h.instance.orchestrationAdapter.openSession({
+                threadId,
+                providerSessionId: ProviderSessionId.make(id),
+                modelSelection,
+                runtimePolicy,
+              });
+              yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+            }),
+          );
+
+        h.controls.next = noBrowser;
+        yield* open("one-failed-session").pipe(Effect.flip);
+        const kept = yield* h.instance.snapshot.getSnapshot;
+        expect(kept.auth.status).toBe("authenticated");
+        expect(kept.models).toEqual(before.models);
+        expect((yield* h.readRequests).slice(-2).map((request) => request.method)).toEqual([
+          "initialize",
+          "auth/login",
+        ]);
+
+        const old = yield* h.makeExecutable("old profile", {
+          agentVersion: "1.4.5",
+          noBrowser: true,
+        });
+        h.controls.next = noBrowser;
+        h.controls.selected = { ...old, source: "path", version: null };
+        const offset = (yield* h.readRequests).length;
+        yield* open("incompatible-profile").pipe(Effect.flip);
+        expect((yield* h.readRequests).slice(offset).map((request) => request.method)).toEqual([
+          "initialize",
+          "auth/login",
+          "initialize",
+        ]);
+        expect((yield* h.instance.snapshot.getSnapshot).auth.status).toBe("authenticated");
+
+        h.controls.selected = noBrowser;
+        yield* open("confirmed-sign-out").pipe(Effect.flip);
+        const cleared = yield* h.instance.snapshot.getSnapshot;
+        expect(cleared.auth.status).toBe("unauthenticated");
+        expect(cleared.models).toEqual([]);
+        expect(h.acquisitions).toHaveLength(7);
+        yield* h.assertClosed;
+      }),
+  );
 
   it.effect.skipIf(windowsHost)(
     "closes refresh processes and clears account metadata when Google sign-in is required",
