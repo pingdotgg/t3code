@@ -164,15 +164,16 @@ export function TextButton(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (props.busy !== true) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.busy === true}
       layout={{ alignItems: "center", paddingTop: 14, paddingBottom: 14 }}
     >
       <Text
         fontSize={15}
         fontWeight="semibold"
-        color={props.busy === true ? theme.tertiary : (props.color ?? theme.primary)}
+        color={
+          props.busy === true ? theme.tertiary : (props.color ?? theme.secondaryButtonForeground)
+        }
       >
         {props.busy === true ? m(msg("Loading…")) : props.label}
       </Text>
