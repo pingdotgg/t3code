@@ -10,6 +10,10 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import androidx.activity.ComponentDialog
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnNextLayout
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentContainerView
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -139,7 +143,7 @@ class SheetModalFragment : BottomSheetDialogFragment() {
     val palette = AndroidNavigationChrome.paletteFor(context)
     val root = LinearLayout(context).apply {
       orientation = LinearLayout.VERTICAL
-      setBackgroundColor(palette.headerBg)
+      setBackgroundColor(palette.screenBg)
       layoutParams = ViewGroup.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -151,10 +155,16 @@ class SheetModalFragment : BottomSheetDialogFragment() {
       LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.WRAP_CONTENT,
         ViewGroup.LayoutParams.WRAP_CONTENT,
-      ).apply { gravity = Gravity.CENTER_HORIZONTAL },
+      ).apply {
+        gravity = Gravity.CENTER_HORIZONTAL
+        // The handle keeps its 48dp touch target, but the screen's header sits just under its pill.
+        bottomMargin = -(AndroidNavigationChrome.SHEET_HANDLE_OVERLAP_DP * context.resources.displayMetrics.density).toInt()
+      },
     )
     contentContainer = FragmentContainerView(context).apply {
       id = View.generateViewId()
+      // Screens inside draw as part of the sheet: flat, without a page card or the status bar inset.
+      tag = AndroidNavigationChrome.SHEET_CONTENT_TAG
       setBackgroundColor(palette.screenBg)
     }
     root.addView(
@@ -177,14 +187,19 @@ class SheetModalFragment : BottomSheetDialogFragment() {
     val modal = owner ?: return
     val sheetDialog = dialog as? BottomSheetDialog ?: return
     val sheet = sheetDialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet) ?: return
-    val screenHeight = requireActivity().window.decorView.height
+    // Material keeps an expanded sheet below the status bar, so heights are fractions of the space
+    // under it; measured from the whole window, the sheet's bottom would hang off the screen.
+    val decor = requireActivity().window.decorView
+    val statusBar = ViewCompat.getRootWindowInsets(decor)?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+    val screenHeight = decor.height - statusBar
     val detents = modal.detents
-    val maxFraction = detents.maxOrNull()?.coerceIn(0.45, 0.96) ?: 0.92
+    val maxFraction = detents.maxOrNull()?.coerceIn(0.45, 1.0) ?: 1.0
     val initialFraction = detents.minOrNull()?.coerceIn(0.45, maxFraction) ?: maxFraction
     val maxHeight = (screenHeight * maxFraction).toInt()
     val peekHeight = (screenHeight * initialFraction).toInt()
     sheet.layoutParams.height = maxHeight
     sheet.requestLayout()
+    sheet.doOnNextLayout(AndroidNavigationChrome::styleSheetSurface)
     sheetDialog.behavior.peekHeight = peekHeight
     sheetDialog.behavior.state = if (detents.size > 1 && initialFraction < maxFraction) {
       BottomSheetBehavior.STATE_COLLAPSED
@@ -209,7 +224,12 @@ class FullScreenModalFragment : DialogFragment() {
   private lateinit var contentContainer: FragmentContainerView
 
   override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-    return Dialog(requireContext(), android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen)
+    // A navigation stack inside the modal takes Back from the dialog's dispatcher, which a plain
+    // Dialog does not have.
+    return ComponentDialog(
+      requireContext(),
+      android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen,
+    )
   }
 
   override fun onCreateView(

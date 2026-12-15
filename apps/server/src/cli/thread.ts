@@ -1,4 +1,5 @@
 import {
+  ModelSelection,
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
@@ -18,6 +19,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -102,6 +104,7 @@ class ThreadToolMissingError extends Schema.TaggedError<ThreadToolMissingError>(
 
 export class ThreadUsageError extends Schema.TaggedError<ThreadUsageError>()("ThreadUsageError", {
   detail: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
@@ -248,6 +251,13 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
 };
 export type ThreadTools = ReturnType<typeof makeThreadTools>;
 
+export const ThreadToolSessionConnector = Context.Reference<typeof mcpToolSession>(
+  "@t3tools/server/cli/thread/ThreadToolSessionConnector",
+  {
+    defaultValue: () => mcpToolSession,
+  },
+);
+
 /**
  * Signs in as a short-lived MCP client of the running server, the same way an
  * outside agent does, and revokes that session when the command ends.
@@ -282,7 +292,8 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
       (session) =>
         environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
     );
-    const session = yield* mcpToolSession({
+    const connectSession = yield* ThreadToolSessionConnector;
+    const session = yield* connectSession({
       endpoint: new URL("/mcp", origin).href,
       authorization: `Bearer ${issued.token}`,
       clientName: "t3-thread-cli",
@@ -517,6 +528,10 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
   return { thread: page.thread, items };
 });
 
+// After a reconnect, the provider's withdrawn draft can sort after the reply that replaced it.
+const isWithdrawnReply = (item: OrchestratorMcpThreadTimelineItem) =>
+  item.type === "assistant_message" && item.status === "cancelled" && item.text === "";
+
 /**
  * The latest `count` user and assistant messages, oldest first. Positions
  * count every timeline item, so the read starts near the end and widens
@@ -532,6 +547,7 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
     { threadId, limit: 1, runLimit: 1 },
     OrchestratorMcpThreadReadResult,
   );
+  if (count === 0) return { thread, messages: [] };
   let messages: Array<OrchestratorMcpThreadTimelineItem> = [];
   // The newest window has no upper bound, so items added since the first
   // read are still shown.
@@ -561,6 +577,7 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
         ...page.items.filter(
           (item) =>
             (item.type === "user_message" || item.type === "assistant_message") &&
+            !isWithdrawnReply(item) &&
             (end === undefined || item.position < end),
         ),
       );
@@ -616,7 +633,10 @@ const runResultText = Effect.fn("cli.thread.runResultText")(function* (
     threadId,
     type === "assistant_message" ? "messages" : "activity",
   );
-  const item = items.findLast((candidate) => candidate.runId === runId && candidate.type === type);
+  const item = items.findLast(
+    (candidate) =>
+      candidate.runId === runId && candidate.type === type && !isWithdrawnReply(candidate),
+  );
   return item === undefined ? null : yield* readFullText(tools, threadId, item);
 });
 
@@ -957,11 +977,24 @@ const messageArgument = Argument.String("message").pipe(
 );
 const threadArgument = Argument.String("thread").pipe(Argument.withDescription("Thread id."));
 
+const providerFlag = Flag.String("provider").pipe(
+  Flag.withDescription("Provider instance id. Pass with --model."),
+  Flag.optional,
+);
+const modelOptionFlag = Flag.String("option").pipe(
+  Flag.withDescription(
+    "Model option as id=value (Codex: reasoningEffort=high; Claude: effort=high). Ids depend on the model. Repeat for more. Needs --provider and --model.",
+  ),
+  Flag.atLeast(0),
+);
+
 const decodeThreadIdValue = Schema.decodeUnknownEffect(ThreadId);
 const decodeTitle = Schema.decodeUnknownEffect(TrimmedNonEmptyString);
 const decodeThreadId = (value: string) =>
   decodeThreadIdValue(value.trim()).pipe(
-    Effect.mapError(() => new ThreadUsageError({ detail: `'${value}' is not a thread id.` })),
+    Effect.mapError(
+      (cause) => new ThreadUsageError({ detail: `'${value}' is not a thread id.`, cause }),
+    ),
   );
 
 const threadListCommand = Command.make("list", {
@@ -1019,20 +1052,12 @@ const threadStartCommand = Command.make("start", {
     ),
     Flag.withDefault(false),
   ),
-  provider: Flag.String("provider").pipe(
-    Flag.withDescription("Provider instance id. Pass with --model."),
-    Flag.optional,
-  ),
+  provider: providerFlag,
   model: Flag.String("model").pipe(
     Flag.withDescription("Model slug. Defaults to the project's default model."),
     Flag.optional,
   ),
-  option: Flag.String("option").pipe(
-    Flag.withDescription(
-      "Model option as id=value (Codex: reasoningEffort=high; Claude: effort=high). Ids depend on the model. Repeat for more. Needs --provider and --model.",
-    ),
-    Flag.atLeast(0),
-  ),
+  option: modelOptionFlag,
   worktree: Flag.String("worktree").pipe(
     Flag.withDescription(
       "Run in a new git worktree based on this branch, tag, or commit, instead of the project folder.",
@@ -1056,7 +1081,7 @@ const threadStartCommand = Command.make("start", {
       const modelSelection = yield* launchModelSelection(flags);
       const launch = launchTitle(flags.title, message);
       const title = yield* decodeTitle(launch.title).pipe(
-        Effect.mapError(() => new ThreadUsageError({ detail: "The title is empty." })),
+        Effect.mapError((cause) => new ThreadUsageError({ detail: "The title is empty.", cause })),
       );
       yield* withThreadTools(
         flags,
@@ -1094,9 +1119,47 @@ const threadStartCommand = Command.make("start", {
 const PendingRequestList = Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) });
 const PendingQuestions = Schema.Struct({
   requestId: RuntimeRequestId,
-  questions: Schema.Array(Schema.Struct({ id: Schema.String })),
+  questions: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      options: Schema.Array(
+        Schema.Struct({ label: Schema.String, value: Schema.optional(Schema.String) }),
+      ),
+      multiSelect: Schema.optional(Schema.Boolean),
+      minSelections: Schema.optional(Schema.Number),
+      allowCustomAnswer: Schema.optional(Schema.Boolean),
+    }),
+  ),
 });
 const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
+
+/**
+ * The message as the question's answer, or null when it is not one. A question that takes typed
+ * text gets the message as sent; a fixed choice gets the one option the message names.
+ */
+function messageAnswer(
+  question: (typeof PendingQuestions.Type)["questions"][number],
+  message: string,
+) {
+  if (question.multiSelect === true && (question.minSelections ?? 1) > 1) return null;
+  if (question.allowCustomAnswer !== false) return message;
+  const options = question.options.map(({ label, value }) => ({ label, value: value ?? label }));
+  // Provider values are exact: two options can differ only in whitespace.
+  const exact = options.some(({ value }) => value === message);
+  const text = message.trim();
+  const named = exact
+    ? [message]
+    : [
+        ...new Set(
+          options
+            .filter(({ label, value }) => label.trim() === text || value.trim() === text)
+            .map(({ value }) => value),
+        ),
+      ];
+  const [value, ...others] = named;
+  if (value === undefined || others.length > 0) return null;
+  return question.multiSelect === true ? [value] : value;
+}
 
 /**
  * A run waiting on a question never reaches a message queued behind it, so the
@@ -1129,14 +1192,15 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
       detail: `Thread ${threadId} is waiting on ${questions.length} questions. Answer them in T3 Code.`,
     });
   }
+  const answers = questions.map((question) => [question.id, messageAnswer(question, message)]);
+  if (answers.some(([, answer]) => answer === null)) {
+    return yield* new ThreadUsageError({
+      detail: `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`,
+    });
+  }
   yield* tools.call(
     "t3_pending_request",
-    {
-      action: "respond",
-      threadId,
-      requestId,
-      answers: Object.fromEntries(questions.map((question) => [question.id, message])),
-    },
+    { action: "respond", threadId, requestId, answers: Object.fromEntries(answers) },
     PendingRequestAnswered,
   );
   return requestId;
@@ -1266,6 +1330,58 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
+const ThreadConfiguration = Schema.Struct({ threadId: ThreadId, modelSelection: ModelSelection });
+const ThreadConfigured = Schema.Struct({ sequence: NonNegativeInt });
+
+const threadConfigureCommand = Command.make("configure", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  provider: providerFlag,
+  model: Flag.String("model").pipe(
+    Flag.withDescription("Model slug. Pass with --provider."),
+    Flag.optional,
+  ),
+  option: modelOptionFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Show a thread's provider, model, and options, or change them with --provider and --model.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      const modelSelection = yield* launchModelSelection(flags);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.configure")(function* (tools) {
+          if (modelSelection !== undefined) {
+            yield* tools.call(
+              "t3_thread_configure",
+              { threadId, modelSelection },
+              ThreadConfigured,
+            );
+          }
+          const configuration = yield* tools.call(
+            "t3_thread_configure",
+            { threadId },
+            ThreadConfiguration,
+          );
+          if (flags.json) {
+            return yield* printJson(configuration.modelSelection);
+          }
+          const { instanceId, model, options = [] } = configuration.modelSelection;
+          yield* Console.log(
+            [
+              `${instanceId}/${model}`,
+              ...options.map((option) => `${option.id}=${option.value}`),
+            ].join("  "),
+          );
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1273,5 +1389,6 @@ export const threadCommand = Command.make("thread").pipe(
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadConfigureCommand,
   ]),
 );

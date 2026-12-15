@@ -232,6 +232,7 @@ const VcsStatusLocalShape = {
   hasPrimaryRemote: Schema.Boolean,
   isDefaultRef: Schema.Boolean,
   refName: Schema.NullOr(GitRefName),
+  headSha: Schema.optional(TrimmedNonEmptyString),
   hasWorkingTreeChanges: Schema.Boolean,
   workingTree: Schema.Struct({
     // Absolute worktree root on the environment that every files[].path is
@@ -394,6 +395,7 @@ export const GitCommandFailureReason = Schema.Literals([
   "host_key_unverified",
   "not_a_repository",
   "path_already_exists",
+  "push_hook_failed",
   "push_rejected_by_remote",
   "push_rejected_non_fast_forward",
   "ref_name_conflict",
@@ -435,9 +437,28 @@ export class TextGenerationError extends Schema.TaggedError<TextGenerationError>
   }
 }
 
+/** Why GitManager, not the host, refused to open a pull request. Reported in analytics. */
+export const GitManagerFailureReason = Schema.Literals([
+  "branch-missing",
+  "branch-not-checked-out",
+  "worktree-stale",
+  "head-moved",
+  "detached-head",
+  "head-is-base",
+  "not-pushed",
+  "unpushed-commits",
+  "push-failed",
+  "upstream-not-recorded",
+  "push-hooks-unreadable",
+  "private-unsupported",
+  "body-not-written",
+]);
+export type GitManagerFailureReason = typeof GitManagerFailureReason.Type;
+
 export class GitManagerError extends Schema.TaggedError<GitManagerError>()("GitManagerError", {
   operation: Schema.String,
   cwd: Schema.String,
+  reason: ForwardCompatibleOptional(GitManagerFailureReason),
   detail: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {

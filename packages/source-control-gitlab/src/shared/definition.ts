@@ -69,7 +69,7 @@ export const definition = defineSourceControl({
   repositoryPathHint: "group/project",
   publicHost: "gitlab.com",
   publishDescription: "gitlab.com",
-  publishHost: () => "gitlab.com",
+  publishHost: () => null,
   newRepositoryOwner: (account) => ({ owner: account }),
   defaultCloneTransport: "ssh",
   changeRequestUrl: ({ host, repository, number, remoteUrl, webUrl }) =>
@@ -106,6 +106,8 @@ export const definition = defineSourceControl({
     new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
   referenceAutolinks: gitLabReferenceAutolinks,
   reviewSummaryRequired: () => false,
+  // Approvals arrive as system notes, which activity leaves out.
+  omitsReviewVerdicts: true,
   checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
   checkoutChangeRequestHost: () => null,

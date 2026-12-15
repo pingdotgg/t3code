@@ -1,12 +1,19 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
 import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import {
   type DiffExcerptLine,
   diffChangeMarker,
   findDiffExcerpt,
   formatDiffExcerpt,
 } from "@t3tools/shared/diffExcerpt";
+import {
+  FILE_COMMENT_SECTION_TITLE,
+  inferReviewCommentFenceLanguage,
+  isFileReviewSectionId,
+  resolveReviewCommentSectionTitle,
+} from "@t3tools/shared/reviewCommentFormat";
 
 import { isLineInFileDiff } from "./components/pullRequest/pullRequestDiff.logic";
 
@@ -57,6 +64,8 @@ export function formatReviewCommentFence(language: string, contents: string): st
   return [`${fence}${language}`, contents.trimEnd(), fence].join("\n");
 }
 
+export { inferReviewCommentFenceLanguage };
+
 export function buildFileReviewComment(input: {
   id: string;
   filePath: string;
@@ -69,33 +78,25 @@ export function buildFileReviewComment(input: {
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
   // Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`.
   const selectedLines = input.contents.split(/\r\n|\r|\n/).slice(startLine - 1, endLine);
+  const trimmedText = input.text.trim();
+  const sectionId = `file:${input.filePath}`;
   return {
     id: input.id,
-    sectionId: `file:${input.filePath}`,
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the review comment record sent to the agent
-    sectionTitle: "File comment",
+    sectionId,
+    sectionTitle: resolveReviewCommentSectionTitle({
+      sectionId,
+      sectionTitle: FILE_COMMENT_SECTION_TITLE,
+      text: trimmedText,
+    }),
     filePath: input.filePath,
     startIndex: startLine - 1,
     endIndex: endLine - 1,
     // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the review comment record sent to the agent
     rangeLabel: startLine === endLine ? `L${startLine}` : `L${startLine} to L${endLine}`,
-    text: input.text.trim(),
+    text: trimmedText,
     diff: selectedLines.join("\n"),
     fenceLanguage: inferReviewCommentFenceLanguage(input.filePath),
   };
-}
-
-export function inferReviewCommentFenceLanguage(filePath: string): string {
-  const normalizedPath = filePath.replaceAll("\\", "/");
-  const fileName = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1).toLowerCase();
-  const extensionIndex = fileName.lastIndexOf(".");
-  if (extensionIndex > 0 && extensionIndex < fileName.length - 1) {
-    return fileName.slice(extensionIndex + 1);
-  }
-  if (fileName.startsWith(".") && fileName.length > 1) {
-    return fileName.slice(1);
-  }
-  return "text";
 }
 
 function stripTrailingNewline(value: string): string {
@@ -449,6 +450,19 @@ function formatDiffReviewRangeLabel(lines: ReadonlyArray<DiffExcerptLine>): stri
     : `${marker}${firstNumber} to ${marker}${lastNumber}`;
 }
 
+/** The endpoint drawn lower in stacked view, where Pierre pins the comment button. */
+export function diffSelectionBottom(
+  fileDiff: FileDiffMetadata,
+  range: SelectedLineRange,
+): { lineNumber: number; side: SelectionSide | undefined } {
+  const start = { lineNumber: range.start, side: range.side };
+  const end = { lineNumber: range.end, side: range.endSide ?? range.side };
+  return findDiffReviewLineIndex(fileDiff, start.lineNumber, start.side) >
+    findDiffReviewLineIndex(fileDiff, end.lineNumber, end.side)
+    ? start
+    : end;
+}
+
 export function diffReviewSelectionId(fileKey: string, range: SelectedLineRange): string {
   return `${fileKey}:${range.side ?? "additions"}:${range.start}:${range.endSide ?? range.side ?? "additions"}:${range.end}`;
 }
@@ -534,7 +548,7 @@ export function relocateDiffReviewComment(
 
 export function buildReviewCommentRenderablePatch(comment: ReviewCommentContext): string {
   // A Files panel comment quotes file lines, not hunks, even when the file is a `.diff`.
-  if ((comment.fenceLanguage ?? "diff") !== "diff" || comment.sectionId.startsWith("file:")) {
+  if ((comment.fenceLanguage ?? "diff") !== "diff" || isFileReviewSectionId(comment.sectionId)) {
     return "";
   }
   if (comment.diff.trim().length === 0) {
@@ -546,10 +560,7 @@ export function buildReviewCommentRenderablePatch(comment: ReviewCommentContext)
   }
 
   const normalizedPath = comment.filePath.replaceAll("\\", "/");
-  return [
-    `diff --git a/${normalizedPath} b/${normalizedPath}`,
-    `--- a/${normalizedPath}`,
-    `+++ b/${normalizedPath}`,
-    diff,
-  ].join("\n");
+  const oldPath = quoteGitPatchPath(`a/${normalizedPath}`);
+  const newPath = quoteGitPatchPath(`b/${normalizedPath}`);
+  return [`diff --git ${oldPath} ${newPath}`, `--- ${oldPath}`, `+++ ${newPath}`, diff].join("\n");
 }

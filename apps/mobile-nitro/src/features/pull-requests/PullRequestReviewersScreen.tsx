@@ -183,7 +183,7 @@ export function PullRequestReviewersScreen() {
       {pr !== null && !listCandidates ? (
         <ReviewerById params={params} allowed={allowed} />
       ) : (
-        <ScrollPage gap={12} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+        <ScrollPage lazy gap={12} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
           <Text key="hint" fontSize={12} color={theme.secondary} numberOfLines={0}>
             {m(
               msg(
@@ -218,10 +218,10 @@ export function PullRequestReviewersScreen() {
                     trailing={
                       requested ? (
                         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                          <Text fontSize={12} color={theme.secondary}>
+                          <Text fontSize={12} color={theme.muted}>
                             {m(msg({ context: "reviewer state" })`Requested`)}
                           </Text>
-                          <Icon name="checkmark" size={14} color={theme.foreground} />
+                          <Icon name="checkmark" size={14} color={theme.icon} />
                         </View>
                       ) : (
                         <Icon name="plus" size={16} color={theme.iconMuted} />
@@ -314,7 +314,7 @@ function ReviewerById(props: {
   };
   const enabled = props.allowed && id.trim() !== "" && !busy;
   return (
-    <ScrollPage gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+    <ScrollPage lazy gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
       <Text key="hint" fontSize={14} color={theme.secondary} numberOfLines={0}>
         {m(msg("This provider accepts a reviewer ID but cannot list candidates."))}
       </Text>
@@ -333,13 +333,14 @@ function ReviewerById(props: {
       <PrimaryButton
         key="request"
         label={m(msg("Request review"))}
+        tone="secondary"
         enabled={enabled}
         onPress={() => update(true)}
       />
       <TextButton
         key="remove"
         label={m(msg("Remove review request"))}
-        {...(enabled ? {} : { color: theme.tertiary })}
+        color={enabled ? theme.primaryText : theme.tertiary}
         onPress={() => update(false)}
       />
       <ErrorText key="error" message={error} />

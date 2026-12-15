@@ -340,6 +340,7 @@ export class GitLabCli extends Context.Service<
       readonly cwd: string;
       readonly repository: string;
       readonly visibility: SourceControlRepositoryVisibility;
+      readonly expectedHost?: string;
     }) => Effect.Effect<GitLabRepositoryCloneUrls, GitLabCliError>;
 
     readonly createMergeRequest: (input: {
@@ -402,7 +403,7 @@ const decodeGitLabDefaultBranch = Schema.decodeEffect(
 const decodeGitLabNamespace = Schema.decodeEffect(Schema.fromJsonString(RawGitLabNamespaceSchema));
 
 function normalizeRepositoryCloneUrls(
-  raw: Schema.Schema.Type<typeof RawGitLabRepositoryCloneUrlsSchema>,
+  raw: typeof RawGitLabRepositoryCloneUrlsSchema.Type,
 ): GitLabRepositoryCloneUrls {
   return {
     nameWithOwner: raw.path_with_namespace,
@@ -786,10 +787,20 @@ export const make = Effect.gen(function* () {
     }),
     createRepository: Effect.fn("GitLabCli.createRepository")(function (input) {
       const { namespacePath, projectPath } = parseRepositoryPath(input.repository);
+      // glab rejects ports and IPv6 in --hostname but accepts them in GITLAB_HOST.
+      const useEnvironment = input.expectedHost?.includes(":");
+      const api =
+        input.expectedHost && !useEnvironment ? ["api", "--hostname", input.expectedHost] : ["api"];
+      // Pinning the default must not relax the checkout's environment-token precautions.
+      const target = {
+        cwd: input.cwd,
+        host: useEnvironment ? input.expectedHost : undefined,
+        callerNamedHost: input.expectedHost === defaultGitLabHost ? undefined : input.expectedHost,
+      };
       const namespaceId: Effect.Effect<number | null, GitLabCliError> = namespacePath
         ? execute({
-            cwd: input.cwd,
-            args: ["api", `namespaces/${encodeURIComponent(namespacePath)}`],
+            ...target,
+            args: [...api, `namespaces/${encodeURIComponent(namespacePath)}`],
           }).pipe(
             Effect.map((result) => result.stdout.trim()),
             Effect.flatMap((raw) =>
@@ -813,9 +824,9 @@ export const make = Effect.gen(function* () {
       return namespaceId.pipe(
         Effect.flatMap((resolvedNamespaceId) =>
           execute({
-            cwd: input.cwd,
+            ...target,
             args: [
-              "api",
+              ...api,
               "--method",
               "POST",
               "projects",

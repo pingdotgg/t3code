@@ -11,7 +11,9 @@
     "packages/effect/src/StandardSchema.ts",
     "packages/**/src/*Generated.ts",
     "packages/**/src/internal/**",
-    "packages/**/src/**/internal/**"
+    "packages/**/src/**/internal/**",
+    "packages/**/benchmark/**",
+    "packages/**/test/**"
   ],
   "output": ".data/jsdocs.json"
 }

@@ -1,5 +1,6 @@
 import {
   AuthSettingsWriteScope,
+  codexMcpToolApprovalKey,
   isManagedSettingPath,
   mcpServerTransportSummary,
   suggestMcpServerName,
@@ -8,19 +9,31 @@ import {
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
+  type ProjectId,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { Link } from "@tanstack/react-router";
+import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
+import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { BuildingIcon, CheckIcon, EllipsisIcon, PlusIcon } from "lucide-react";
+import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import { readThreadShell } from "../../state/entities";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
+import { McpSessionSignIn } from "../chat/McpSignInAction";
 import { useMcpSignInDialog } from "../chat/McpSignInDialog";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ManagedControl } from "../ManagedPolicy";
@@ -34,8 +47,7 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
-import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Button, InlineButton } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
@@ -90,12 +102,46 @@ export function ToolsSettingsPanel() {
 
 function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
-  const { scope } = useSettingsScope();
+  const m = useMessages();
+  const { scope, groups } = useSettingsScope();
+  const navigate = useNavigate();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   // Changing servers and reading other agents' configs both need the providers permission.
   const canManage = useAtomValue(
     serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId),
   );
+  const projectScoped = scope.kind === "project" || scope.kind === "checkout";
+  const failures =
+    useAtomValue(mcpFailuresByEnvironmentAtom)
+      .find((entry) => entry.environmentId === environmentId)
+      ?.failures.filter(
+        ({ projectId }) =>
+          !projectScoped ||
+          projectId === null ||
+          scope.members.some(
+            (member) => member.environmentId === environmentId && member.id === projectId,
+          ),
+      ) ?? [];
+  const rememberedApprovals =
+    settings?.codexMcpToolApprovals.filter(
+      ({ projectId }) =>
+        !projectScoped ||
+        scope.members.some(
+          (member) => member.environmentId === environmentId && member.id === projectId,
+        ),
+    ) ?? [];
+  const checkouts = new Map<ProjectId, { label: string; workspaceRoot: string }>();
+  if (failures.length || rememberedApprovals.length) {
+    for (const group of groups) {
+      const local = group.memberProjects.filter((member) => member.environmentId === environmentId);
+      for (const { id, workspaceRoot } of local) {
+        checkouts.set(id, {
+          label: local.length > 1 ? workspaceRoot : group.displayName,
+          workspaceRoot,
+        });
+      }
+    }
+  }
   const configs = settings?.mcpServers ?? {};
   const names = new Set(Object.keys(configs));
   // A server just added at an address signs in as soon as its row shows it offers one.
@@ -108,8 +154,8 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     },
   });
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const projectScoped = scope.kind === "project" || scope.kind === "checkout";
-  // Servers are environment-wide, like the other settings a project scope can't change.
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  // Environment servers can only be edited under All projects.
   const canEdit = canManage && canWriteSettings && settings !== null && !projectScoped;
   const editDisabledReason = !canManage
     ? undefined
@@ -127,6 +173,104 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
 
   return (
     <SettingsPageContainer>
+      {canManage && settings && failures.length > 0 ? (
+        <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
+          {failures.map(
+            ({ name, instanceId, provider, signIn, canDisable, definedBy, projectId }) => {
+              const checkout = projectId ? checkouts.get(projectId) : undefined;
+              const projectTransport = projectId
+                ? settings.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport
+                : undefined;
+              const config = definedBy === "settings" ? configOf(configs, name) : undefined;
+              const source = config
+                ? { transport: config.transport }
+                : definedBy === "project" && projectId && projectTransport
+                  ? {
+                      projectId,
+                      projectLabel: checkout?.workspaceRoot ?? projectId,
+                      transport: projectTransport,
+                    }
+                  : definedBy === "agent" && canDisable && !isT3McpServer(settings, name)
+                    ? ("agent" as const)
+                    : null;
+              const path =
+                definedBy === "agent"
+                  ? "disabledAgentMcpServers"
+                  : definedBy === "project"
+                    ? `projectSettingsOverrides.${projectId}.mcpServers.${name}`
+                    : `mcpServers.${name}`;
+              const locked = isManagedSettingPath(policy, path) ? managed : undefined;
+              return (
+                <SettingsRow
+                  key={JSON.stringify([instanceId, name, definedBy, projectId])}
+                  title={
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+                        <span className="min-w-0 break-all">{name}</span>
+                      </span>
+                      {projectId ? (
+                        <span className="min-w-0 break-all text-xs text-muted-foreground">
+                          {checkout?.label ?? projectId}
+                        </span>
+                      ) : null}
+                    </span>
+                  }
+                  description={
+                    signIn ? (
+                      <span className="flex flex-wrap gap-x-2">
+                        {gt`${{ provider }} needs a sign-in`}
+                        <InlineButton
+                          onClick={() => {
+                            const ref = scopeThreadRef(environmentId, signIn.threadId);
+                            void navigate({
+                              to: "/$environmentId/$threadId",
+                              params: buildThreadRouteParams(
+                                resolveThreadOpenRoute(ref, readThreadShell(ref), false),
+                              ),
+                            });
+                          }}
+                        >{gt`Open thread`}</InlineButton>
+                      </span>
+                    ) : (
+                      gt`Failed to start in ${{ provider }}`
+                    )
+                  }
+                  control={
+                    <div className="flex items-center gap-3">
+                      <McpSessionSignIn
+                        environmentId={environmentId}
+                        server={name}
+                        target={signIn}
+                      />
+                      {source ? (
+                        <EditControl
+                          lockedReason={locked}
+                          disabledReason={
+                            definedBy === "project" && canWriteSettings
+                              ? undefined
+                              : editDisabledReason
+                          }
+                        >
+                          <RemoveMcpServer
+                            environmentId={environmentId}
+                            name={name}
+                            source={source}
+                            disabled={
+                              locked !== undefined ||
+                              (definedBy === "project" ? !canWriteSettings : !canEdit)
+                            }
+                          />
+                        </EditControl>
+                      ) : null}
+                    </div>
+                  }
+                />
+              );
+            },
+          )}
+        </SettingsSection>
+      ) : null}
       <SettingsSection
         id="mcp-servers"
         title={gt`MCP servers`}
@@ -157,11 +301,67 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         <AgentMcpServerRows
           environmentId={environmentId}
           configs={configs}
+          serversOff={settings?.disabledAgentMcpServers ?? []}
+          projectOverrides={settings?.projectSettingsOverrides ?? {}}
+          canSwitch={canWriteSettings && settings !== null && !projectScoped}
           canAdd={canEdit}
           addLockedReason={addLockedReason}
           editDisabledReason={editDisabledReason}
           onImport={servers.importServer}
         />
+      ) : null}
+      {rememberedApprovals.length > 0 ? (
+        <FoldedSettingsSection
+          id="remembered-tool-approvals"
+          title={m(T3_TOOLS_TITLE)}
+          summary={m(alwaysAllowedCount(rememberedApprovals.length))}
+        >
+          {rememberedApprovals.map((approval) => {
+            const checkout = checkouts.get(approval.projectId)?.label ?? approval.projectId;
+            const provider =
+              settings?.providerInstances[approval.instanceId]?.displayName ??
+              (approval.instanceId === "codex" ? "Codex" : approval.instanceId);
+            const detail = [checkout, provider].join(" · ");
+            return (
+              <SettingsRow
+                key={codexMcpToolApprovalKey(approval)}
+                title={approval.tool}
+                description={detail}
+                control={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!canWriteSettings}
+                    aria-label={`${gt`Revoke approval for ${{ tool: approval.tool }}`} · ${detail}`}
+                    onClick={() =>
+                      void updateSettings({
+                        environmentId,
+                        input: { patch: { revokeCodexMcpToolApprovals: [approval] } },
+                      })
+                    }
+                  >
+                    <T>Revoke</T>
+                  </Button>
+                }
+              />
+            );
+          })}
+          <div className="flex justify-end px-3 py-2 sm:px-4">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!canWriteSettings}
+              onClick={() =>
+                void updateSettings({
+                  environmentId,
+                  input: { patch: { revokeCodexMcpToolApprovals: rememberedApprovals } },
+                })
+              }
+            >
+              <T>Reset all</T>
+            </Button>
+          </div>
+        </FoldedSettingsSection>
       ) : null}
       {servers.dialog}
     </SettingsPageContainer>
@@ -362,6 +562,123 @@ function ServerGroupLabel({ group }: { readonly group: McpServerGroup }) {
   }
 }
 
+function RemoveMcpServer({
+  environmentId,
+  name,
+  source,
+  disabled,
+  compact,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly name: string;
+  readonly source:
+    | "agent"
+    | {
+        readonly transport: McpServerConfig["transport"];
+        readonly projectId?: ProjectId;
+        readonly projectLabel?: string;
+      };
+  readonly disabled: boolean;
+  readonly compact?: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
+  const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
+  const removeServer = async () => {
+    if (source === "agent") {
+      return save({
+        environmentId,
+        input: { patch: { setAgentMcpServerOff: { name, off: true } } },
+      });
+    }
+    if (source.transport.type === "http") {
+      const result = await signOut({
+        environmentId,
+        input: { server: name, removingFrom: source.projectId ?? null },
+      });
+      if (result._tag === "Failure") return result;
+    }
+    const patch = source.projectId
+      ? { removeProjectMcpServer: { projectId: source.projectId, name } }
+      : { mcpServers: { [name]: null } };
+    return save({ environmentId, input: { patch } });
+  };
+  const remove = async () => {
+    setRemoving("busy");
+    const result = await removeServer();
+    setRemoving(null);
+    toastManager.add(
+      result._tag === "Failure"
+        ? {
+            type: "error",
+            title: gt`Couldn't remove ${{ server: name }}`,
+            description: formatEnvironmentQueryError(result.cause, m),
+          }
+        : { type: "success", title: gt`Removed ${{ server: name }}` },
+    );
+  };
+
+  return (
+    <>
+      <Button
+        variant={compact ? "ghost" : "outline"}
+        size={compact ? "icon-sm" : "sm"}
+        disabled={disabled}
+        aria-label={gt`Remove ${{ server: name }} from T3 Code`}
+        onClick={() => setRemoving("confirm")}
+      >
+        <Trash2Icon aria-hidden />
+        {compact ? null : <T>Remove</T>}
+      </Button>
+      <AlertDialog
+        open={removing !== null}
+        onOpenChange={(open) => {
+          if (!open && removing !== "busy") setRemoving(null);
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{gt`Remove ${{ server: name }}?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {source !== "agent" && source.projectLabel ? (
+                <span className="block break-all">{source.projectLabel}</span>
+              ) : null}
+              {source === "agent" ? (
+                <T>
+                  Agents in T3 Code will stop loading this server. The original config stays in
+                  place. You can turn it back on under Found in your agents.
+                </T>
+              ) : source.transport.type === "http" ? (
+                <T>T3 Code signs out unless another configuration uses this sign-in.</T>
+              ) : (
+                <T>Agents stop getting it from T3 Code.</T>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose
+              disabled={removing === "busy"}
+              render={<Button variant="outline" disabled={removing === "busy"} />}
+            >
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              variant="destructive"
+              disabled={removing === "busy"}
+              onClick={() => void remove()}
+            >
+              {removing === "busy" && <Spinner size="sm" />}
+              <T>Remove</T>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </>
+  );
+}
+
 function McpGatewayServerRow({
   environmentId,
   server,
@@ -403,9 +720,7 @@ function McpGatewayServerRow({
     reportFailure: false,
   });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
-  const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [signingOut, setSigningOut] = useState(false);
-  const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
   const input = { server: server.name };
   const { begin, dialog } = useMcpSignInDialog({
     server: server.name,
@@ -436,31 +751,6 @@ function McpGatewayServerRow({
         : { type: "success", title: gt`Signed out of ${{ server: server.name }}` },
     );
   };
-  const remove = async () => {
-    setRemoving("busy");
-    // The sign-in goes first: a removed server's grant would outlive it, unreachable. Any HTTP
-    // server, since another client may have signed it in after this list was read.
-    const signedOut =
-      config?.transport.type === "http" ? await signOut({ environmentId, input }) : undefined;
-    const result =
-      signedOut?._tag === "Failure"
-        ? signedOut
-        : await save({
-            environmentId,
-            input: { patch: { mcpServers: { [server.name]: null } } },
-          });
-    setRemoving(null);
-    toastManager.add(
-      result._tag === "Failure"
-        ? {
-            type: "error",
-            title: gt`Couldn't remove ${{ server: server.name }}`,
-            description: formatEnvironmentQueryError(result.cause, m),
-          }
-        : { type: "success", title: gt`Removed ${{ server: server.name }}` },
-    );
-  };
-
   const group = classifyMcpServerGroup(server);
   const offersSignIn = server.signIn === "signed-out" && server.unavailable === undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the sign-in a save asked for starts once the environment reports the new server's status
@@ -514,30 +804,24 @@ function McpGatewayServerRow({
       {config === undefined ? (
         <span aria-hidden className="inline-block size-8 shrink-0 sm:size-7" />
       ) : (
-        <Menu>
-          <EditControl lockedReason={lockedReason} disabledReason={editDisabledReason}>
-            <MenuTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  disabled={!canEdit}
-                  aria-label={gt`More for ${{ server: server.name }}`}
-                />
-              }
-            >
-              <EllipsisIcon aria-hidden />
-            </MenuTrigger>
-          </EditControl>
-          <MenuPopup align="end">
-            <MenuItem onClick={() => onEdit(server.name, config)}>
-              <T>Edit</T>
-            </MenuItem>
-            <MenuItem variant="destructive" onClick={() => setRemoving("confirm")}>
-              <T>Remove</T>
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
+        <EditControl lockedReason={lockedReason} disabledReason={editDisabledReason}>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            disabled={!canEdit}
+            aria-label={gt`Edit ${{ server: server.name }}`}
+            onClick={() => onEdit(server.name, config)}
+          >
+            <PencilIcon aria-hidden />
+          </Button>
+          <RemoveMcpServer
+            environmentId={environmentId}
+            name={server.name}
+            source={{ transport: config.transport }}
+            disabled={!canEdit || lockedReason !== undefined}
+            compact
+          />
+        </EditControl>
       )}
     </div>
   );
@@ -604,41 +888,6 @@ function McpGatewayServerRow({
         ) : null}
       </div>
       {dialog}
-      <AlertDialog
-        open={removing !== null}
-        onOpenChange={(open) => {
-          if (!open && removing !== "busy") setRemoving(null);
-        }}
-      >
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{gt`Remove ${{ server: server.name }}?`}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {server.signIn === "signed-in" ? (
-                <T>Agents stop getting it from T3 Code, and T3 Code signs out of it.</T>
-              ) : (
-                <T>Agents stop getting it from T3 Code.</T>
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose
-              disabled={removing === "busy"}
-              render={<Button variant="outline" disabled={removing === "busy"} />}
-            >
-              <T>Cancel</T>
-            </AlertDialogClose>
-            <Button
-              variant="destructive"
-              disabled={removing === "busy"}
-              onClick={() => void remove()}
-            >
-              {removing === "busy" && <Spinner size="sm" />}
-              <T>Remove</T>
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
     </>
   );
 }
@@ -778,6 +1027,9 @@ function EditControl({
 function AgentMcpServerRows({
   environmentId,
   configs,
+  serversOff,
+  projectOverrides,
+  canSwitch,
   canAdd,
   addLockedReason,
   editDisabledReason,
@@ -785,6 +1037,10 @@ function AgentMcpServerRows({
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
+  /** The agents' own servers T3's agent sessions skip, by name. */
+  readonly serversOff: ReadonlyArray<string>;
+  readonly projectOverrides: ServerSettings["projectSettingsOverrides"];
+  readonly canSwitch: boolean;
   readonly canAdd: boolean;
   readonly addLockedReason: string | undefined;
   readonly editDisabledReason: string | undefined;
@@ -796,6 +1052,49 @@ function AgentMcpServerRows({
     useMessages(),
   );
   const [agentFilter, setAgentFilter] = useState<string>("all");
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const perServerUpdates = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.agentMcpServerUpdates === true,
+  );
+  const isOff = (name: string) =>
+    isAgentMcpServerOff(
+      {
+        disabledAgentMcpServers: serversOff,
+        mcpServers: configs,
+        projectSettingsOverrides: projectOverrides,
+      },
+      name,
+    );
+  // The dimmed row and "Turn on" carry the off state; status text would widen the action column.
+  const turnedOff = (name: string) => (
+    <EditControl lockedReason={undefined} disabledReason={editDisabledReason}>
+      <Button
+        size="sm"
+        variant="outline"
+        aria-label={gt`Turn ${{ server: name }} back on for agents in T3 Code`}
+        disabled={!canSwitch}
+        onClick={() => {
+          if (perServerUpdates) {
+            void updateSettings({
+              environmentId,
+              input: { patch: { setAgentMcpServerOff: { name, off: false } } },
+            });
+            return;
+          }
+          void writeAgentMcpServerOff(
+            environmentId,
+            serversOff,
+            { server: name, off: false },
+            (disabledAgentMcpServers) =>
+              updateSettings({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
+          );
+        }}
+      >
+        <T context="lets agents load an MCP server again">Turn on</T>
+      </Button>
+    </EditControl>
+  );
   const section = (children: ReactNode, filter?: ReactNode) => (
     <SettingsSection
       id="agent-mcp-servers"
@@ -854,7 +1153,11 @@ function AgentMcpServerRows({
     ),
     configs,
   );
-  if (servers.length === 0) {
+  // A disabled server may come from a file T3 doesn't read, such as a plugin's.
+  const found = new Set(query.data.servers.map((server) => server.name));
+  const unlisted =
+    shown === "all" ? serversOff.filter((name) => isOff(name) && !found.has(name)) : [];
+  if (servers.length === 0 && unlisted.length === 0) {
     return section(
       <SettingsRow
         title={<T>No MCP servers found</T>}
@@ -918,7 +1221,8 @@ function AgentMcpServerRows({
         {servers.map((server, index) => {
           const added = isAgentMcpServerInT3(server, configs);
           const unsupported = server.transport === undefined;
-          const quiet = added || unsupported;
+          const off = isOff(server.name);
+          const quiet = added || unsupported || off;
           const compactSources = formatAgentSourcesCompact(server.sources);
           const detailSources = formatAgentSourcesDetail(server.sources);
           const summary =
@@ -970,7 +1274,9 @@ function AgentMcpServerRows({
               </div>
 
               <div className="col-start-2 row-span-3 row-start-1 flex items-center justify-end @min-[42rem]/tools-table:col-start-4 @min-[42rem]/tools-table:row-span-1">
-                {added ? (
+                {off ? (
+                  turnedOff(server.name)
+                ) : added ? (
                   <SharedTooltipTrigger
                     render={
                       <span className="inline-flex cursor-default items-center gap-1 text-xs leading-5 text-muted-foreground" />
@@ -1010,6 +1316,25 @@ function AgentMcpServerRows({
             </div>
           );
         })}
+        {unlisted.map((name, index) => (
+          <div
+            key={`off:${name}`}
+            className={cn(
+              "grid min-h-10.5 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-2 last:rounded-b-xl @min-[42rem]/tools-table:py-1.5",
+              SUBGRID_ROW,
+              servers.length + index > 0
+                ? "border-t border-border/50"
+                : "@max-[42rem]/tools-table:rounded-t-xl",
+            )}
+          >
+            <div className="min-w-0">
+              <McpServerTitle name={name} icon={undefined} command={false} dimmed />
+            </div>
+            <div className="col-start-2 row-start-1 flex items-center justify-end @min-[42rem]/tools-table:col-start-4">
+              {turnedOff(name)}
+            </div>
+          </div>
+        ))}
       </div>
     </div>,
     filter,

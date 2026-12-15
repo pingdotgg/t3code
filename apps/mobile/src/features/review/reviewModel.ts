@@ -7,9 +7,9 @@ import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import * as Order from "effect/Order";
-import { msg, plural, part } from "gt-react-native";
+import { mSource, msg, plural, part } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export type ReviewSectionKind = "turn" | "working-tree" | "branch-range";
 export type ReviewGitSectionKind = Exclude<ReviewSectionKind, "turn">;
@@ -325,7 +325,7 @@ function countReviewRenderableCharacters(file: ReviewRenderableFile): number {
 
 export function getReviewFilePreviewState(
   file: ReviewRenderableFile,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReviewFilePreviewState {
   const extension = getFileExtension(file.path);
   if (extension && NON_TEXT_FILE_EXTENSIONS.has(extension)) {
@@ -484,8 +484,15 @@ function completePatchSource(file: FileDiffMetadata, rawPatch: string | null | u
       return undefined;
     }
   }
-  if (lines[index++] !== `--- ${added ? "/dev/null" : a}`) return undefined;
-  if (lines[index++] !== `+++ ${added ? b : "/dev/null"}`) return undefined;
+  // Git ends the path header with a tab when the path contains a space.
+  const pathHeader = (line: string | undefined, expected: string) =>
+    line === expected || line === `${expected}\t`;
+  if (added ? lines[index++] !== "--- /dev/null" : !pathHeader(lines[index++], `--- ${a}`)) {
+    return undefined;
+  }
+  if (added ? !pathHeader(lines[index++], `+++ ${b}`) : lines[index++] !== "+++ /dev/null") {
+    return undefined;
+  }
   // Pierre repairs both underfull and overfull hunks. Its resulting counts cannot
   // prove that patch lines cover the whole file; read the original header instead.
   const header = lines[index++] ?? "";
@@ -593,7 +600,7 @@ export function buildReviewSectionItems(input: {
   readonly rootName?: string;
   readonly resolve?: MessageResolver;
 }): ReadonlyArray<ReviewSectionItem> {
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mSource;
   const turnItems = getReadyReviewCheckpoints(input.checkpoints).map<ReviewSectionItem>(
     (checkpoint) => {
       const id = getReviewSectionIdForCheckpoint(checkpoint);
@@ -651,10 +658,33 @@ export function buildReviewSectionItems(input: {
   return [...turnItems, ...gitItems];
 }
 
+/** The section kind picked last; a thread without its own pick opens on it. */
+export type ReviewDefaultSection = "branch-range" | "working-tree" | "latest-turn";
+
 export function getDefaultReviewSectionId(
   sections: ReadonlyArray<ReviewSectionItem>,
+  preferred: ReviewDefaultSection = "branch-range",
 ): string | null {
-  return (sections.find((section) => section.id === CHANGES_SECTION_ID) ?? sections[0])?.id ?? null;
+  const kind = preferred === "latest-turn" ? "turn" : preferred;
+  return (
+    (
+      sections.find((section) => section.kind === kind) ??
+      sections.find((section) => section.id === CHANGES_SECTION_ID) ??
+      sections[0]
+    )?.id ?? null
+  );
+}
+
+/** Sections are newest turn first, so the first turn is the latest one. */
+export function reviewDefaultSectionFor(
+  sections: ReadonlyArray<ReviewSectionItem>,
+  sectionId: string,
+): ReviewDefaultSection | null {
+  const section = sections.find((item) => item.id === sectionId);
+  if (section?.kind === "branch-range" || section?.kind === "working-tree") return section.kind;
+  return section !== undefined && section === sections.find((item) => item.kind === "turn")
+    ? "latest-turn"
+    : null;
 }
 
 /**
@@ -665,16 +695,17 @@ export function getDefaultReviewSectionId(
 export function resolveReviewSelectedSectionId(
   sections: ReadonlyArray<ReviewSectionItem>,
   storedSectionId: string | null,
+  preferred?: ReviewDefaultSection,
 ): string | null {
   return storedSectionId !== null && sections.some((section) => section.id === storedSectionId)
     ? storedSectionId
-    : getDefaultReviewSectionId(sections);
+    : getDefaultReviewSectionId(sections, preferred);
 }
 
 export function buildReviewParsedDiff(
   diff: string | null | undefined,
   cacheScope: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReviewParsedDiff {
   if (!diff?.trim()) {
     return { kind: "empty" };
@@ -758,7 +789,7 @@ export function buildReviewParsedDiff(
 export function applyReviewDiffMetadata(
   previewDiff: ReviewParsedDiff,
   selectedSection: Pick<ReviewSectionItem, "files" | "truncated"> | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReviewParsedDiff {
   if (previewDiff.kind === "empty") return previewDiff;
   const notice = selectedSection?.truncated

@@ -28,6 +28,7 @@ const namespacePrefixes: Record<string, string> = {
   "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0": "svg",
   "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0": "presentation",
   "http://openoffice.org/2010/draw": "drawooo",
+  "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0": "loext",
   "http://www.w3.org/1999/xlink": "xlink",
   "http://www.w3.org/1999/xhtml": "",
   "http://www.idpf.org/2007/opf": "",
@@ -134,22 +135,31 @@ export function parseXml(source: string): XmlNode {
   };
 }
 export function find(node: XmlNode, name: string, skip?: string): XmlNode[] {
-  return node.children.flatMap((child) =>
-    child.name === skip
-      ? []
-      : child.name === name || (!name.includes(":") && child.name.endsWith(`:${name}`))
-        ? [child]
-        : find(child, name, skip),
-  );
+  const matches: XmlNode[] = [];
+  const suffix = name.includes(":") ? null : `:${name}`;
+  function visit(parent: XmlNode) {
+    for (const child of parent.children) {
+      if (child.name === skip) continue;
+      if (child.name === name || (suffix !== null && child.name.endsWith(suffix)))
+        matches.push(child);
+      else if (child.children.length) visit(child);
+    }
+  }
+  visit(node);
+  return matches;
 }
 export function text(node: XmlNode): string {
   if (node.name === "office:annotation") return "";
-  if (node.name === "text:s") return " ".repeat(repeat(node.attrs["text:c"], 100));
+  if (node.name === "text:s") return " ".repeat(repeat(node.attrs["text:c"], 100, 0));
   if (node.name === "text:tab") return "\t";
   if (node.name === "text:line-break") return "\n";
   // An XHTML line break, as in an EPUB heading or contents label, also separates words.
   if (node.name === "br") return "\n";
   if (node.name === "ruby") return rubyText(node, text);
+  if (node.name === "text:ruby-text") {
+    const reading = node.children.map(text).join("");
+    return reading.trim() ? `(${reading})` : "";
+  }
   return node.name === "#text" ? node.text : node.children.map(text).join("");
 }
 // A plain-text title cannot place an XHTML ruby reading above its base, so keep it in
@@ -159,9 +169,14 @@ export function rubyText(node: XmlNode, part: (node: XmlNode) => string): string
   return node.children
     .map((child) => {
       const value = part(child);
-      if (child.name !== "rt" || !value.trim()) return value;
+      const rtc = child.name === "rtc";
+      if ((child.name !== "rt" && !rtc) || !value.trim()) return value;
+      if (rtc && child.children.some((c) => c.name === "rp")) return value;
       const at = parts.indexOf(child);
-      return parts[at - 1]?.name === "rp" || parts[at + 1]?.name === "rp" ? value : `(${value})`;
+      const before = parts[at - 1]?.name === "rp";
+      const after = parts[at + 1]?.name === "rp";
+      // A lone <rp> beside an <rtc> closes or opens the <rt> brackets next to it.
+      return (rtc ? before && after : before || after) ? value : `(${value})`;
     })
     .join("");
 }
@@ -191,9 +206,9 @@ export function imageFits(bytes: Uint8Array) {
   return previewImageSize(bytes) !== null;
 }
 
-export function repeat(value: string | undefined, max: number) {
-  const count = Number(value ?? 1);
-  if (!Number.isSafeInteger(count) || count < 1)
+export function repeat(value: string | undefined, max: number, min = 1) {
+  const count = value === undefined ? 1 : value.trim() ? Number(value) : Number.NaN;
+  if (!Number.isSafeInteger(count) || count < min)
     throw new PreviewError({ code: "repeated-content-invalid" });
   return Math.min(count, max);
 }

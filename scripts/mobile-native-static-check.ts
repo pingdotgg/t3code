@@ -4,6 +4,7 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { isCommandAvailable, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Console from "effect/Console";
+import { resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
@@ -206,7 +207,7 @@ export const collectSources = Effect.fn("mobile-native-static-check.collectSourc
 > {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const entries = yield* fs.readDirectory(directory).pipe(
+  const entries = yield* fs.readDirectoryEntries(directory).pipe(
     Effect.mapError(
       (cause) =>
         new NativeStaticCheckSourceDiscoveryError({
@@ -218,9 +219,9 @@ export const collectSources = Effect.fn("mobile-native-static-check.collectSourc
   );
   const sources: Array<string> = [];
 
-  for (const entry of entries) {
+  for (const { name: entry, type } of entries) {
     const entryPath = path.join(directory, entry);
-    const stat = yield* fs.stat(entryPath).pipe(
+    const kind = yield* resolveEntryType(fs, entryPath, type).pipe(
       Effect.mapError(
         (cause) =>
           new NativeStaticCheckSourceDiscoveryError({
@@ -231,7 +232,7 @@ export const collectSources = Effect.fn("mobile-native-static-check.collectSourc
       ),
     );
 
-    if (stat.type === "Directory") {
+    if (kind === "Directory") {
       const isGeneratedNativeProjectDirectory =
         directory === root && generatedNativeProjectDirectories.has(entry);
 
@@ -243,7 +244,7 @@ export const collectSources = Effect.fn("mobile-native-static-check.collectSourc
       continue;
     }
 
-    if (stat.type === "File" && sourceExtensions.has(path.extname(entry))) {
+    if (kind === "File" && sourceExtensions.has(path.extname(entry))) {
       sources.push(entryPath);
     }
   }

@@ -9,7 +9,13 @@ import {
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import {
+  SCHEDULED_TASK_SEND_MODE_COPY,
+  SCHEDULED_TASK_SEND_MODES,
+} from "@t3tools/client-runtime/scheduled-task-send-mode";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -65,6 +71,7 @@ import {
   createDraft,
   editDraft,
   readScheduledTaskEditorSession,
+  rebaseScheduledTaskEditorSession,
   resolveWorktreeBranchLabel,
   scheduledTaskDefaultModel,
   scheduledTaskEditorAtom,
@@ -80,12 +87,10 @@ import {
   formatNextScheduledTaskRun,
   formatRunAtDate,
   formatRunAtTime,
-  nextWholeHour,
   parseIntervalMinutes,
   scheduleFromDraft,
   type ScheduleDraft,
   toggleWeekday,
-  weekdayLabel,
 } from "./scheduledTaskForm.ts";
 import {
   useScheduledTaskBranches,
@@ -120,7 +125,7 @@ export function ScheduledTasksScreen() {
     return () => clearInterval(timer);
   }, []);
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {targets.length === 0 ? (
         <Note>{m(msg("Connect an environment to view and create scheduled tasks."))}</Note>
       ) : null}
@@ -284,7 +289,7 @@ export function ScheduledTaskScreen() {
   const data = AsyncResult.getOrElse(result, () => null);
   if (data === null) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <Note>
           {result._tag === "Failure"
             ? m(msg("Could not load scheduled tasks."))
@@ -296,7 +301,7 @@ export function ScheduledTaskScreen() {
   const task = taskId === null ? null : (data.tasks.find((entry) => entry.id === taskId) ?? null);
   if (taskId !== null && task === null) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <Note tone="danger">{m(msg("This task no longer exists."))}</Note>
       </SettingsPage>
     );
@@ -426,11 +431,17 @@ function ScheduledTaskEditor(props: {
   const sessionKey = `${props.initialEnvironmentId}:${props.task?.id ?? "new"}`;
 
   // Initialize the shared editor session once per task so sub-pickers (branch, thread, model)
-  // read and update the same draft across navigation pushes.
+  // read and update the same draft across navigation pushes. A live update of the task is merged
+  // into the open draft instead of replacing it.
   const session = useAtomValue(scheduledTaskEditorAtom);
   useEffect(() => {
     const existing = readScheduledTaskEditorSession();
-    if (existing !== null && existing.key === sessionKey) return;
+    if (existing !== null && existing.key === sessionKey) {
+      if (props.task !== null && existing.draft.task !== props.task) {
+        setScheduledTaskEditorSession(rebaseScheduledTaskEditorSession(existing, props.task));
+      }
+      return;
+    }
     const config = appAtomRegistry.get(
       serverEnvironment.configValueAtom(props.initialEnvironmentId),
     );
@@ -448,13 +459,17 @@ function ScheduledTaskEditor(props: {
       key: sessionKey,
       environmentId: props.initialEnvironmentId,
       draft: initialDraft,
+      base: initialDraft,
     });
-    return () => {
+  }, [props.initialEnvironmentId, props.task, sessionKey]);
+  useEffect(
+    () => () => {
       if (readScheduledTaskEditorSession()?.key === sessionKey) {
         setScheduledTaskEditorSession(null);
       }
-    };
-  }, [props.initialEnvironmentId, props.task, sessionKey]);
+    },
+    [sessionKey],
+  );
 
   const activeSession = session !== null && session.key === sessionKey ? session : null;
   const environmentId = activeSession?.environmentId ?? props.initialEnvironmentId;
@@ -469,9 +484,12 @@ function ScheduledTaskEditor(props: {
           scheduledTaskDefaultModel(config, fallbackProject),
         ));
 
+  // Inputs are uncontrolled: one remounts when its untouched field takes a value saved elsewhere.
+  const base = activeSession?.base ?? draft;
   const task = props.task;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const environmentUnavailable = !targets.some((target) => target.environmentId === environmentId);
+  const canMoveDraft = targets.length > (environmentUnavailable ? 0 : 1);
   const environmentLabel =
     targets.find((target) => target.environmentId === environmentId)?.label ?? environmentId;
 
@@ -495,6 +513,8 @@ function ScheduledTaskEditor(props: {
   const automaticBaseRefLoading =
     automaticBaseRefCwd !== null && !automaticBaseRefs.loaded && automaticBaseRefs.error === null;
 
+  const deliveryLabel = m(msg({ context: "how a scheduled task sends its prompt" })`Delivery`);
+  const deliveryMode = m(SCHEDULED_TASK_SEND_MODE_COPY[draft.sendMode].label);
   const destinationLabel = useScheduledTaskDestinationLabel(environmentId, draft.threadId);
   const boundThread = useScheduledTaskThread(environmentId, draft.threadId);
   // Bound runs use the thread's current model, so the locked row shows that one.
@@ -528,6 +548,7 @@ function ScheduledTaskEditor(props: {
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true || task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
 
   const updateDraft = (update: (current: ScheduledTaskDraft) => ScheduledTaskDraft) =>
     updateScheduledTaskEditorDraft(update);
@@ -539,18 +560,20 @@ function ScheduledTaskEditor(props: {
     const nextConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(nextEnvironmentId));
     const nextProject = defaultProjectForEnvironment(allProjects, nextEnvironmentId);
     const nextModel = scheduledTaskDefaultModel(nextConfig, nextProject);
+    const nextDraft = {
+      ...draft,
+      projectId: nextProject?.id ?? null,
+      threadId: null,
+      modelSelection: nextModel,
+      modelSelectionIsExplicit: false,
+      baseRef: "",
+      checkoutPath: "",
+    };
     setScheduledTaskEditorSession({
       key: sessionKey,
       environmentId: nextEnvironmentId,
-      draft: {
-        ...draft,
-        projectId: nextProject?.id ?? null,
-        threadId: null,
-        modelSelection: nextModel,
-        modelSelectionIsExplicit: false,
-        baseRef: "",
-        checkoutPath: "",
-      },
+      draft: nextDraft,
+      base: nextDraft,
     });
     setCheckoutPathRevision((revision) => revision + 1);
   };
@@ -560,6 +583,9 @@ function ScheduledTaskEditor(props: {
     const currentDraft = currentSession?.key === sessionKey ? currentSession.draft : draft;
     const currentEnvId =
       currentSession?.key === sessionKey ? currentSession.environmentId : environmentId;
+    // A thread bound elsewhere during the edit is not the user's to drop.
+    const savedThreadId =
+      currentSession?.key === sessionKey ? currentSession.base.threadId : (task?.threadId ?? null);
     if (
       !canOperate ||
       submissionPending.current ||
@@ -644,8 +670,12 @@ function ScheduledTaskEditor(props: {
         config?.providers ?? [],
       ),
       threadId: currentDraft.threadId,
-      ...(currentDraft.threadId === null && task?.threadId != null ? { unbindThread: true } : {}),
+      ...(currentDraft.threadId === null && savedThreadId !== null ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: currentDraft.threadMode } : {}),
+      // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
+      ...(currentDraft.sendMode === (task?.sendMode ?? "queue")
+        ? {}
+        : { sendMode: currentDraft.sendMode }),
       workspaceStrategy:
         currentDraft.workspace === "root"
           ? { type: "root" }
@@ -660,6 +690,7 @@ function ScheduledTaskEditor(props: {
         clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
         currentDraft.runtimeMode,
       interactionMode: task?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
+      ...(offersGateScripts ? { gateScript: currentDraft.gateScript.trim() || null } : {}),
       creationSource: task?.creationSource ?? "mobile",
     };
     submissionPending.current = true;
@@ -721,7 +752,7 @@ function ScheduledTaskEditor(props: {
             );
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {canOperate ? null : (
         <Note>{m(msg("This connection can view scheduled tasks but can't change them."))}</Note>
       )}
@@ -730,15 +761,15 @@ function ScheduledTaskEditor(props: {
           {m(msg("This environment is disconnected. Reconnect before saving."))}
         </Note>
       ) : null}
-      {targets.length > 1 || task !== null ? (
+      {canMoveDraft || task !== null ? (
         <GroupedSection>
           <ValueRow
             label={m(msg("Runs on"))}
             value={environmentLabel}
             chevron="down"
-            disabled={task !== null || saving || targets.length <= 1}
+            disabled={task !== null || saving || !canMoveDraft}
             menu={
-              task !== null || targets.length <= 1 ? undefined : (
+              task !== null || !canMoveDraft ? undefined : (
                 <MenuOverlay
                   items={targets.map((target) => ({
                     id: target.environmentId,
@@ -758,6 +789,7 @@ function ScheduledTaskEditor(props: {
       ) : null}
       <GroupedSection title={m(msg({ context: "section heading for a scheduled task" })`Task`)}>
         <FormField
+          key={`title:${base.title}`}
           label={m(msg("Name"))}
           placeholder={m(msg("Check for issues"))}
           defaultValue={draft.title}
@@ -765,7 +797,7 @@ function ScheduledTaskEditor(props: {
           onChange={(title) => updateDraft((current) => ({ ...current, title }))}
         />
         <FormField
-          key={`prompt:${promptRevision}`}
+          key={`prompt:${promptRevision}:${base.prompt}`}
           label={m(msg("Prompt"))}
           placeholder={m(msg("What should the agent do each time?"))}
           defaultValue={draft.prompt}
@@ -863,53 +895,77 @@ function ScheduledTaskEditor(props: {
           }
         />
       </GroupedSection>
-      <GroupedSection title={m(msg("Destination"))} footer={destinationFooter}>
-        {offersThreadModes ? (
-          <ValueRow
-            key="thread-mode"
-            label={m(msg("Runs go to"))}
-            value={m(THREAD_MODE_LABELS[draft.threadMode])}
-            chevron="down"
-            disabled={disabled}
-            menu={
-              <MenuOverlay
-                items={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
-                  (mode) => ({
+      {offersThreadModes || draft.threadMode !== "new_thread" ? (
+        <GroupedSection title={m(msg("Destination"))} footer={destinationFooter}>
+          {offersThreadModes ? (
+            <ValueRow
+              key="thread-mode"
+              label={m(msg("Runs go to"))}
+              value={m(THREAD_MODE_LABELS[draft.threadMode])}
+              chevron="down"
+              disabled={disabled}
+              menu={
+                <MenuOverlay
+                  items={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
+                    (mode) => ({
+                      id: mode,
+                      title: m(THREAD_MODE_LABELS[mode]),
+                      group: "thread-mode",
+                      on: draft.threadMode === mode,
+                    }),
+                  )}
+                  onSelect={(id) => {
+                    if (id === "new_thread") {
+                      updateDraft((current) => ({
+                        ...unbindDraftFromThread(current),
+                        threadMode: id,
+                      }));
+                    } else if (id === "continue" || id === "fresh_session") {
+                      updateDraft((current) => ({ ...current, threadMode: id }));
+                    }
+                  }}
+                />
+              }
+            />
+          ) : null}
+          {draft.threadMode === "continue" &&
+          config?.environment.capabilities.scheduledTaskSendMode === true ? (
+            <ValueRow
+              key="send-mode"
+              label={deliveryLabel}
+              value={deliveryMode}
+              chevron="down"
+              disabled={disabled}
+              menu={
+                <MenuOverlay
+                  accessibilityTitle={`${deliveryLabel}, ${deliveryMode}`}
+                  items={SCHEDULED_TASK_SEND_MODES.map((mode) => ({
                     id: mode,
-                    title: m(THREAD_MODE_LABELS[mode]),
-                    group: "thread-mode",
-                    on: draft.threadMode === mode,
-                  }),
-                )}
-                onSelect={(id) => {
-                  if (id === "new_thread") {
-                    updateDraft((current) => ({
-                      ...unbindDraftFromThread(current),
-                      threadMode: id,
-                    }));
-                  } else if (id === "continue" || id === "fresh_session") {
-                    updateDraft((current) => ({ ...current, threadMode: id }));
-                  }
-                }}
-              />
-            }
-          />
-        ) : null}
-        {!offersThreadModes || draft.threadMode !== "new_thread" ? (
-          <ValueRow
-            key="thread"
-            label={m(msg("Thread"))}
-            value={
-              draft.threadId === null && draft.threadMode !== "new_thread"
-                ? m(msg("Started by the first run"))
-                : destinationLabel
-            }
-            chevron="right"
-            disabled={disabled || draft.projectId === null}
-            onPress={() => navigation.push("ScheduledTaskThread")}
-          />
-        ) : null}
-      </GroupedSection>
+                    title: m(SCHEDULED_TASK_SEND_MODE_COPY[mode].label),
+                    group: "send-mode",
+                    on: draft.sendMode === mode,
+                  }))}
+                  onSelect={(id) => {
+                    const mode = SCHEDULED_TASK_SEND_MODES.find((candidate) => candidate === id);
+                    if (mode) updateDraft((current) => ({ ...current, sendMode: mode }));
+                  }}
+                />
+              }
+            />
+          ) : null}
+          {draft.threadMode !== "new_thread" ? (
+            <ValueRow
+              key="thread"
+              label={m(msg("Thread"))}
+              value={destinationLabel}
+              chevron="right"
+              // Without thread modes there is no way back to a new thread each run, so stay read-only.
+              disabled={disabled || !offersThreadModes || draft.projectId === null}
+              onPress={() => navigation.push("ScheduledTaskThread")}
+            />
+          ) : null}
+        </GroupedSection>
+      ) : null}
       <GroupedSection title={m(msg("Workspace"))}>
         <ValueRow
           label={m(msg("Run in"))}
@@ -970,7 +1026,7 @@ function ScheduledTaskEditor(props: {
         ) : null}
         {draft.workspace === "existing_worktree" ? (
           <FormField
-            key={`checkout:${checkoutPathRevision}`}
+            key={`checkout:${checkoutPathRevision}:${base.checkoutPath}`}
             label={m(msg("Checkout path"))}
             placeholder="/path/to/worktree"
             defaultValue={draft.checkoutPath}
@@ -1015,7 +1071,7 @@ function ScheduledTaskEditor(props: {
                   mode,
                   runAt:
                     mode === "once" && !current.schedule.runAt
-                      ? nextWholeHour(Date.now())
+                      ? nextLocalHour(Date.now()).toISOString()
                       : current.schedule.runAt,
                 },
               }));
@@ -1025,7 +1081,7 @@ function ScheduledTaskEditor(props: {
         {draft.schedule.mode === "fixed_time" ? (
           <>
             <FormField
-              key="time"
+              key={`time:${base.schedule.timeOfDay}`}
               label={m(msg({ context: "time of day" })`Time`)}
               placeholder="09:00"
               defaultValue={draft.schedule.timeOfDay}
@@ -1067,7 +1123,7 @@ function ScheduledTaskEditor(props: {
                     style={{ background: on ? theme.primary : theme.screen, cornerRadius: 16 }}
                   >
                     <Text fontSize={13} color={on ? theme.primaryForeground : theme.secondary}>
-                      {weekdayLabel(day, locale)}
+                      {weekdayShortLabel(day, locale)}
                     </Text>
                   </Pressable>
                 );
@@ -1100,7 +1156,7 @@ function ScheduledTaskEditor(props: {
         ) : draft.schedule.mode === "interval" ? (
           <>
             <FormField
-              key="interval"
+              key={`interval:${base.schedule.intervalMinutes}`}
               label={m(msg("Minutes between runs"))}
               defaultValue={draft.schedule.intervalMinutes}
               disabled={disabled}
@@ -1137,7 +1193,7 @@ function ScheduledTaskEditor(props: {
             />
             <Hairline key="max-age-separator" />
             <FormField
-              key="max-age"
+              key={`max-age:${base.schedule.maxDeliveryAgeMinutes}`}
               label={m(msg("Skip requests older than (minutes)"))}
               placeholder={m(msg("Run every request"))}
               defaultValue={draft.schedule.maxDeliveryAgeMinutes}
@@ -1158,6 +1214,7 @@ function ScheduledTaskEditor(props: {
             <Hairline key="replay-separator" />
             <View key="replay">
               <FormField
+                key={base.schedule.replayKey}
                 label={m(msg("Duplicate request key"))}
                 placeholder="{{headers.delivery-id}}"
                 defaultValue={draft.schedule.replayKey}
@@ -1168,7 +1225,7 @@ function ScheduledTaskEditor(props: {
             </View>
             <Hairline key="coalesce-key-separator" />
             <FormField
-              key="coalesce-key"
+              key={`coalesce-key:${base.schedule.coalesceKey}`}
               label={m(msg("Coalesce key template"))}
               placeholder="{{body.id}}"
               defaultValue={draft.schedule.coalesceKey}
@@ -1178,6 +1235,7 @@ function ScheduledTaskEditor(props: {
             <Hairline key="coalesce-window-separator" />
             <View key="coalesce-window">
               <FormField
+                key={base.schedule.coalesceWindowSeconds}
                 label={m(msg("Coalesce window (seconds, 10–3600)"))}
                 placeholder="120"
                 defaultValue={draft.schedule.coalesceWindowSeconds}
@@ -1194,6 +1252,23 @@ function ScheduledTaskEditor(props: {
             </View>
           </>
         )}
+        {offersGateScripts && draft.schedule.mode !== "webhook" ? (
+          <View key="gate">
+            <Hairline />
+            <FormField
+              key={base.gateScript}
+              label={m(msg("Gate script (optional)"))}
+              // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
+              placeholder='test -n "$(git status --porcelain)"'
+              defaultValue={draft.gateScript}
+              disabled={disabled}
+              onChange={(gateScript) => updateDraft((current) => ({ ...current, gateScript }))}
+            />
+            <Caption>
+              {m(msg("Runs before each scheduled run. The agent starts only if it exits 0."))}
+            </Caption>
+          </View>
+        ) : null}
         <View
           key="enabled"
           layout={{

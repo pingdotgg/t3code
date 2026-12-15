@@ -16,8 +16,22 @@ extension HybridT3UIKit {
 
   func takePhoto(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
     return .async {
-      let picked = try await AttachmentPicker.presentCamera()
-      return await AttachmentPicker.copy(picked, options: options, fromDocuments: false)
+      guard let capture = try await AttachmentPicker.presentCamera(options) else {
+        return AttachmentPickResult(attachments: [], failedNames: [])
+      }
+      let pick: PendingPick
+      switch capture {
+      case .photo(let data):
+        pick = PendingPick(name: "photo.jpg") { destination in try data.write(to: destination) }
+      case .movie(let url):
+        pick = PendingPick(name: "video.mov") { destination in
+          try FileManager.default.moveItem(at: url, to: destination)
+        }
+      }
+      defer {
+        if case .movie(let url) = capture { try? FileManager.default.removeItem(at: url) }
+      }
+      return await AttachmentPicker.copy([pick], options: options, fromDocuments: false)
     }
   }
 
@@ -76,32 +90,18 @@ private enum AttachmentPicker {
   }
 
   @MainActor
-  static func presentCamera() async throws -> [PendingPick] {
-    guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-      throw RuntimeError("This device has no camera.")
+  static func presentCamera(_ options: AttachmentPickerOptions) async throws -> ComposerCamera.Capture? {
+    guard let presenter = presenterViewController(), !(presenter is ComposerCamera) else { return nil }
+    guard await AVCaptureDevice.requestAccess(for: .video) else {
+      throw RuntimeError("Camera access was denied.")
     }
-    switch AVCaptureDevice.authorizationStatus(for: .video) {
-    case .denied, .restricted: throw RuntimeError("Camera access was denied.")
-    default: break
-    }
-    guard let presenter = presenterViewController() else { return [] }
-    return await withCheckedContinuation { continuation in
-      let picker = UIImagePickerController()
-      picker.sourceType = .camera
-      picker.mediaTypes = [UTType.image.identifier]
-      let handler = CameraPickerDelegate { image in
-        delegate = nil
-        guard let data = image?.jpegData(compressionQuality: jpegQuality) else {
-          continuation.resume(returning: [])
-          return
-        }
-        continuation.resume(returning: [
-          PendingPick(name: "photo.jpg") { destination in try data.write(to: destination) }
-        ])
-      }
-      delegate = handler
-      picker.delegate = handler
-      presenter.present(picker, animated: true)
+    guard presenter === presenterViewController(), let window = presenter.viewIfLoaded?.window,
+      !presenter.isBeingDismissed
+    else { return nil }
+    window.endEditing(true)
+    return try await withCheckedThrowingContinuation { continuation in
+      let camera = ComposerCamera(options: options, completion: continuation)
+      presenter.present(camera, animated: false)
     }
   }
 
@@ -238,6 +238,10 @@ private enum AttachmentPicker {
       throw RuntimeError("Failed to read \(name).")
     }
     let size = orientedSize(source)
+    // An image source opens lazily, so a file that only claims to be an image gets this far.
+    guard size.width > 0, size.height > 0 else {
+      throw RuntimeError("Failed to read \(name).")
+    }
     let longest = max(size.width, size.height)
     let maxEdge = options.maxImageEdge
     let fitsBytes = keepsFormat && Double(fileSize(file)) <= options.maxImageBytes
@@ -386,32 +390,6 @@ private final class PhotoPickerDelegate: NSObject, PHPickerViewControllerDelegat
 
   private func finish(_ results: [PHPickerResult]) {
     onFinish?(results)
-    onFinish = nil
-  }
-}
-
-private final class CameraPickerDelegate: NSObject, UIImagePickerControllerDelegate,
-  UINavigationControllerDelegate
-{
-  private var onFinish: ((UIImage?) -> Void)?
-
-  init(onFinish: @escaping (UIImage?) -> Void) { self.onFinish = onFinish }
-
-  func imagePickerController(
-    _ picker: UIImagePickerController,
-    didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
-  ) {
-    picker.dismiss(animated: true)
-    finish(info[.originalImage] as? UIImage)
-  }
-
-  func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-    picker.dismiss(animated: true)
-    finish(nil)
-  }
-
-  private func finish(_ image: UIImage?) {
-    onFinish?(image)
     onFinish = nil
   }
 }

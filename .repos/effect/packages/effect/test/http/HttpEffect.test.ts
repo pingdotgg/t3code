@@ -1,8 +1,8 @@
 import { describe, it, test } from "@effect/vitest"
 import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { Cause, Context, Effect, Exit, Option, References, Scope, Stream, Tracer } from "effect"
+import { Cause, Context, Effect, ErrorReporter, Exit, Option, References, Schema, Scope, Stream, Tracer } from "effect"
 import { identity } from "effect/Function"
-import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerRespondable, HttpServerResponse } from "effect/http"
 import * as Layer from "effect/Layer"
 
 const TestValue = Context.Reference<number>("test/TestValue", { defaultValue: () => 0 })
@@ -67,6 +67,37 @@ describe("HttpEffect", () => {
       Effect.provideService(References.TracerEnabled, false)
     )
   })
+
+  it.effect.each(["app fails", "middleware skips the app"] as const)(
+    "runs a failing pre-response handler once and sends a 500 when the %s",
+    (outcome) => {
+      const request = HttpServerRequest.fromWeb(new Request("http://localhost:3000/"))
+      let calls = 0
+      const sent: Array<number> = []
+      const hook = HttpEffect.appendPreResponseHandler(() => {
+        calls++
+        throw new Error("hook failed")
+      })
+      return Effect.gen(function*() {
+        yield* HttpEffect.toHandled(
+          outcome === "app fails"
+            ? Effect.andThen(hook, Effect.fail("app failed"))
+            : Effect.succeed(HttpServerResponse.empty()),
+          (_request, response) =>
+            Effect.sync(() => {
+              sent.push(response.status)
+            }),
+          outcome === "middleware skips the app"
+            ? () => Effect.as(hook, HttpServerResponse.empty({ status: 429 }))
+            : identity
+        )
+        deepStrictEqual([calls, sent], [1, [500]])
+      }).pipe(
+        Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+        Effect.provideService(References.TracerEnabled, false)
+      )
+    }
+  )
 
   it.effect.each(["plain", "failure", "stream"] as const)(
     "a disabled, untransferred request scope stays open until the host closes it: %s",
@@ -520,6 +551,30 @@ describe("HttpEffect", () => {
     })
   })
 
+  test("reports a failed cause without the built-in client errors", async () => {
+    const schemaError = Effect.runSync(Effect.flip(Schema.decodeUnknownEffect(Schema.Number)("abc")))
+    const respondable = Object.assign(new Cause.NoSuchElementError("respondable"), {
+      [HttpServerRespondable.symbol]: () => Effect.succeed(HttpServerResponse.empty({ status: 409 }))
+    })
+    const reported: Array<string> = []
+    let seen: Cause.Cause<unknown> | undefined
+    const { dispose, handler } = HttpEffect.toWebHandlerLayer(
+      Effect.failCause(Cause.fromReasons<unknown>([
+        Cause.makeFailReason(schemaError),
+        Cause.makeFailReason(new Cause.NoSuchElementError()),
+        Cause.makeFailReason(respondable),
+        Cause.makeFailReason("boom")
+      ])),
+      ErrorReporter.layer([ErrorReporter.make(({ error }) => reported.push(error.message))]),
+      // The middleware propagates the cause, so both reporting paths see it.
+      { middleware: (app) => Effect.tapCause(app, (cause) => Effect.sync(() => seen = cause)) }
+    )
+    await handler(new Request("http://localhost/"))
+    await dispose()
+    deepStrictEqual(reported, ["respondable", "boom"])
+    assertTrue(seen!.reasons.some((reason) => reason._tag === "Fail" && reason.error === schemaError))
+  })
+
   test("custom context", async () => {
     const Env = Context.Reference<{ foo: string }>("Env", {
       defaultValue: () => ({ foo: "bar" })
@@ -554,7 +609,26 @@ describe("HttpEffect", () => {
       await dispose()
     })
 
-    test("a failing layer rejects every request without an unhandled rejection", async () => {
+    test("ready and early requests wait for an asynchronous layer build", async () => {
+      const gate = Promise.withResolvers<void>()
+      const { dispose, handler, ready } = HttpEffect.toWebHandlerLayer(
+        Effect.map(TestValue, (value) => HttpServerResponse.text(String(value))),
+        Layer.effect(TestValue, Effect.as(Effect.promise(() => gate.promise), 420))
+      )
+      let isReady = false
+      const readied = ready().then(() => {
+        isReady = true
+      })
+      const response = handler(new Request("http://localhost:3000/"))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      strictEqual(isReady, false)
+      gate.resolve()
+      await readied
+      strictEqual(await (await response).text(), "420")
+      await dispose()
+    })
+
+    test("a failing layer rejects ready and every request without an unhandled rejection", async () => {
       const unhandled: Array<unknown> = []
       const onUnhandled = (reason: unknown) => {
         unhandled.push(reason)
@@ -562,11 +636,12 @@ describe("HttpEffect", () => {
       process.on("unhandledRejection", onUnhandled)
       try {
         const error = new Error("boom")
-        const { handler } = HttpEffect.toWebHandlerLayer(
+        const { handler, ready } = HttpEffect.toWebHandlerLayer(
           Effect.succeed(HttpServerResponse.empty()),
           Layer.effectDiscard(Effect.fail(error))
         )
         await new Promise((resolve) => setTimeout(resolve, 0))
+        strictEqual(await ready().then(() => undefined, (cause) => cause), error)
         for (let i = 0; i < 2; i++) {
           const rejected = await handler(new Request("http://localhost:3000/")).then(
             () => undefined,

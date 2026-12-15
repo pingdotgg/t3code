@@ -1,6 +1,6 @@
-import { T, msg, useGT } from "gt-react";
+import { mSource, useMessages, T, msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import {
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2LimitRecoveryUpdate,
@@ -66,8 +66,10 @@ function limitRecoveryScheduleState(
 
 export function useUsageLimitRecoveryBannerItem(
   props: RecoveryProps | null,
-  resolve: MessageResolver = m,
+  providedResolve?: MessageResolver,
 ): ComposerBannerStackItem | null {
+  const currentMessages = useMessages();
+  const resolve = providedResolve ?? currentMessages;
   const resetPassed = useDeadlinePassed(props === null ? null : parseEpochMs(props.resetAt));
   if (props === null) return null;
   return usageLimitRecoveryBannerItem({ ...props, resetPassed }, resolve);
@@ -75,7 +77,7 @@ export function useUsageLimitRecoveryBannerItem(
 
 function usageLimitRecoveryBannerItem(
   props: RecoveryProps,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   const { runId, errorCode, resetAt, timestampFormat } = props;
   const { canSchedule, resumes } = limitRecoveryScheduleState(props);
@@ -137,6 +139,7 @@ function usageLimitRecoveryBannerItem(
 }
 
 function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: RecoveryProps) {
+  const m = useMessages();
   const gt = useGT();
   const [pending, setPending] = useState(false);
 

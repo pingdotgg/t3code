@@ -25,6 +25,7 @@ import {
   threadRecentUse,
 } from "@t3tools/shared/paletteSearch";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -38,7 +39,7 @@ import {
   useState,
 } from "react";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListRenderers,
   renderRoot,
@@ -60,6 +61,7 @@ import {
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
@@ -108,6 +110,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   addProject: "folder.badge.plus",
   settings: "gearshape",
   appearance: "paintbrush",
+  toggleBoringSidebar: "folder",
   threadRows: "text.alignleft",
   environments: "desktopcomputer",
   scheduledTasks: "clock",
@@ -287,8 +290,11 @@ function CommandPaletteContent() {
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
   const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
   const draft = useAtomValue(newChatDraftAtom);
+  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) =>
+    prefs.labsWarningAccepted ? prefs.boringSidebarEnabled : null,
+  );
 
   const selection = useAtomValue(selectionAtom);
   const inputRef = useRef<TextInputRef | null>(null);
@@ -438,6 +444,13 @@ function CommandPaletteContent() {
         run: () => openAppLink({ kind: "settings", screen: { name: "ScheduledTasks" } }),
       },
       {
+        key: "homeWidgets",
+        kind: "action",
+        title: m(msg("Home Screen widgets")),
+        searchTerms: ["widget"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "HomeWidgets" } }),
+      },
+      {
         key: "usage",
         kind: "action",
         title: m(msg({ context: "command, opens usage settings" })`Usage`),
@@ -469,6 +482,23 @@ function CommandPaletteContent() {
         title: m(msg("Toggle sidebar")),
         searchTerms: ["sidebar", "pane", "left", "split", "list"],
         run: () => runCommand("toggleSidebar"),
+      });
+    }
+
+    if (boringSidebarEnabled !== null) {
+      actions.push({
+        key: "toggleBoringSidebar",
+        kind: "action",
+        title: boringSidebarEnabled
+          ? m(msg("Turn off boring sidebar"))
+          : m(msg("Turn on boring sidebar")),
+        searchTerms: [
+          "toggle boring sidebar",
+          "group by project",
+          "project folders",
+          m(msg("Boring sidebar (group by project)")),
+        ],
+        run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
       });
     }
 
@@ -578,7 +608,11 @@ function CommandPaletteContent() {
         key: scopedKey(thread.environmentId, thread.id),
         kind: "thread",
         title: thread.title || m(msg("Untitled thread")),
-        detail: [project?.title, environment].filter(Boolean).join(" · "),
+        // First-strong isolates keep right-to-left names from reordering across the dot.
+        detail: [project?.title, environment]
+          .filter(Boolean)
+          .map((label) => `\u2068${label}\u2069`)
+          .join(" · "),
         searchTerms: [],
         threadSearch: threadSearchSubject(
           thread,
@@ -606,6 +640,7 @@ function CommandPaletteContent() {
   }, [
     activeThread,
     activeThreadRef,
+    boringSidebarEnabled,
     canMoveWorkspace,
     shareWithGuestAllowed,
     canTriage,
@@ -723,20 +758,21 @@ function CommandPaletteContent() {
     };
   });
 
-  const [dataSource] = useState(() =>
-    createListDataSource<PaletteListRow>({
-      isContentEqualByType: {
-        section: (left, right) => left.data.title === right.data.title,
-        status: (left, right) =>
-          left.data.text === right.data.text && left.data.footer === right.data.footer,
-        item: (left, right) =>
-          left.data.item.key === right.data.item.key &&
-          left.data.item.title === right.data.item.title &&
-          left.data.index === right.data.index &&
-          left.data.selected === right.data.selected &&
-          left.data.detail === right.data.detail,
-      },
-    }),
+  const [dataSource] = useState(
+    () =>
+      new ListDataSource<PaletteListRow>({
+        isContentEqualByType: {
+          section: (left, right) => left.data.title === right.data.title,
+          status: (left, right) =>
+            left.data.text === right.data.text && left.data.footer === right.data.footer,
+          item: (left, right) =>
+            left.data.item.key === right.data.item.key &&
+            left.data.item.title === right.data.item.title &&
+            left.data.index === right.data.index &&
+            left.data.selected === right.data.selected &&
+            left.data.detail === right.data.detail,
+        },
+      }),
   );
 
   const listItems = useMemo(() => {
@@ -771,7 +807,7 @@ function CommandPaletteContent() {
         const detail = match
           ? match.snippet
           : item.matchHint
-            ? `${searchMatchHintLabel(item.matchHint.field, m)}: ${item.matchHint.text}`
+            ? `${searchMatchHintLabel(item.matchHint.field, m)}: ${textDirectionIsolate(item.matchHint.text)}${item.matchHint.text}${POP_DIRECTIONAL_ISOLATE}`
             : (item.detail ?? null);
         rows.push({
           type: "item",

@@ -71,7 +71,10 @@ export function usePullRequestListFilters(props: {
   readonly environmentId: string | null;
   readonly onEnvironmentChange: (id: string | null) => void;
   readonly value: PullRequestListControls;
-  readonly onChange: (value: PullRequestListControls) => void;
+  /** Typed authors the menu cannot show still apply, so Reset stays available to clear them. */
+  readonly hidesAuthor: boolean;
+  /** `reset` also clears what the menu cannot show, like a hidden stored author. */
+  readonly onChange: (value: PullRequestListControls, reset?: boolean) => void;
   readonly authors: readonly string[];
   readonly labels: readonly string[];
   readonly projects: readonly { id: string; title: string; environmentId: string }[];
@@ -104,7 +107,7 @@ export function usePullRequestListFilters(props: {
           props.onEnvironmentChange(next);
         break;
       case "reset":
-        props.onChange(DEFAULT_PR_LIST_CONTROLS);
+        props.onChange(DEFAULT_PR_LIST_CONTROLS, true);
         break;
       case "state":
         props.onChange({ ...value, state: next as PullRequestListControls["state"] });
@@ -226,7 +229,7 @@ export function usePullRequestListFilters(props: {
       value.sort,
     ),
     // A disabled item is not expressible here, so Reset only appears when it would change something.
-    ...(count > 0 || value.sort !== "updated"
+    ...(count > 0 || props.hidesAuthor || value.sort !== "updated"
       ? [{ id: id("reset", ""), title: m(msg("Reset filters")), group: "", on: false }]
       : []),
   ];

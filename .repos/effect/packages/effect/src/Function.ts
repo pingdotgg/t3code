@@ -112,14 +112,6 @@ export const dual: {
     body: DataFirst
   ): DataLast & DataFirst
 } = function(arity, body) {
-  if (typeof arity === "function") {
-    return function(this: any) {
-      return arity(arguments)
-        ? body.apply(this, arguments as any)
-        : ((self: any) => body(self, ...arguments)) as any
-    }
-  }
-
   switch (arity) {
     case 0:
     case 1:
@@ -144,18 +136,15 @@ export const dual: {
           return body(self, a, b)
         }
       }
-
-    default:
-      return function() {
-        if (arguments.length >= arity) {
-          // @ts-expect-error
-          return body.apply(this, arguments)
-        }
-        const args = arguments
-        return function(self: any) {
-          return body(self, ...args)
-        }
-      }
+  }
+  return function(this: any) {
+    if (typeof arity === "function" ? arity(arguments) : arguments.length >= arity) {
+      return body.apply(this, arguments as any)
+    }
+    // The data-last function spreads a copy of the arguments: V8 spreads a
+    // captured `arguments` object through its slow iterator path on every call.
+    const args = Array.prototype.slice.call(arguments)
+    return (self: any) => body(self, ...args)
   }
 }
 /**

@@ -1,5 +1,6 @@
 package com.margelo.nitro.app.t3uikit
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Canvas
@@ -11,7 +12,9 @@ import android.net.Uri
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableStringBuilder
+import android.text.Layout
 import android.text.Spanned
+import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -48,8 +51,44 @@ private constructor(
     set(value) {
       if (field == value) return
       field = value
-      editor.hint = value
+      applyPlaceholder()
     }
+
+  override var placeholderHint: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      applyPlaceholder()
+    }
+
+  // A hinted placeholder is an offer the user can take: it shows whole, and an empty draft reports
+  // its size, so the composer grows to fit it.
+  private fun applyPlaceholder() {
+    editor.hint =
+      if (placeholderHint.isEmpty()) {
+        placeholder
+      } else {
+        SpannableStringBuilder(placeholder).append("\u2002").append(
+          placeholderHint,
+          HintPillSpan,
+          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+      }
+    reportContentSize()
+  }
+
+  /** The hinted placeholder's layout while it shows; TextView keeps its own hint layout private. */
+  private fun wrappedHintLayout(): Layout? {
+    val hint = editor.hint
+    val availableWidth = editor.width - editor.compoundPaddingLeft - editor.compoundPaddingRight
+    if (placeholderHint.isEmpty() || !editor.text.isNullOrEmpty() || hint == null || availableWidth <= 0) {
+      return null
+    }
+    return StaticLayout.Builder.obtain(hint, 0, hint.length, editor.paint, availableWidth)
+      .setLineSpacing(editor.lineSpacingExtra, editor.lineSpacingMultiplier)
+      .setIncludePad(editor.includeFontPadding)
+      .build()
+  }
 
   override var textColor: String = ""
     set(value) {
@@ -134,7 +173,7 @@ private constructor(
   private var onSelectionChange: Callback<(state: ComposerEditorState) -> Unit>? = null
   private var onFocusChange: Callback<(focused: Boolean) -> Unit>? = null
   private var onSubmit: Callback<(alternate: Boolean) -> Unit>? = null
-  private var onPasteImages: Callback<(urls: Array<String>) -> Unit>? = null
+  private var onPasteImages: Callback<(urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>? = null
   private var onPasteText: Callback<(text: String, state: ComposerEditorState) -> Unit>? = null
   private var onChipPress: Callback<(source: String, start: Double, end: Double) -> Unit>? = null
   private var onContentSizeChange: Callback<(width: Double, height: Double, viewWidth: Double) -> Unit>? = null
@@ -145,18 +184,18 @@ private constructor(
   init {
     nativeState.bind(this)
     editor.onTextChanged = {
-      onChange?.callAndForget(state())
+      onChange?.callAndForget(readDocument())
       reportContentSize()
     }
-    editor.onSelection = { onSelectionChange?.callAndForget(state()) }
+    editor.onSelection = { onSelectionChange?.callAndForget(readDocument()) }
     editor.onChipTapped = { chip ->
       onChipPress?.callAndForget(chip.source, chip.start.toDouble(), chip.end.toDouble())
     }
     editor.onLargeTextPaste = { pastedText ->
-      onPasteText?.callAndForget(pastedText, state())
+      onPasteText?.callAndForget(pastedText, readDocument())
     }
-    editor.onImagePaste = { urls ->
-      onPasteImages?.callAndForget(urls.toTypedArray())
+    editor.onImagePaste = { urls, providerFailed ->
+      onPasteImages?.callAndForget(urls.toTypedArray(), false, providerFailed)
     }
     editor.setOnFocusChangeListener { _, focused ->
       onFocusChange?.callAndForget(focused)
@@ -208,15 +247,18 @@ private constructor(
     }
   }
 
-  private fun state(): ComposerEditorState =
+  private var documentId = 0.0
+
+  override fun readDocument(): ComposerEditorState =
     ComposerEditorState(
       editor.text?.toString() ?: "",
       editor.selectionStart.coerceAtLeast(0).toDouble(),
       editor.selectionEnd.coerceAtLeast(0).toDouble(),
+      documentId,
     )
 
   private fun reportContentSize() {
-    val layout = editor.layout ?: return
+    val layout = wrappedHintLayout() ?: editor.layout ?: return
     val density = editor.resources.displayMetrics.density
     val height = layout.height / density.toDouble()
     val singleLineWidth = if (layout.lineCount <= 1) layout.getLineWidth(0) / density.toDouble() else 0.0
@@ -237,6 +279,7 @@ private constructor(
 
   override fun setDocument(state: ComposerEditorState, chips: Array<ComposerChip>) {
     editor.applying = true
+    documentId = state.documentId
     editor.setText(state.text)
     editor.applyChipsToCurrentText(state.text, chips)
     val length = state.text.length
@@ -290,7 +333,9 @@ private constructor(
     onSubmit = listener
   }
 
-  override fun setOnPasteImages(listener: Callback<(urls: Array<String>) -> Unit>?) {
+  override fun setOnPasteImages(
+    listener: Callback<(urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>?,
+  ) {
     onPasteImages = listener
     editor.hasImagePasteHandler = listener != null
   }
@@ -427,7 +472,7 @@ class ComposerEditText(context: Context) : EditText(context) {
   var onSelection: (() -> Unit)? = null
   var onChipTapped: ((ComposerChip) -> Unit)? = null
   var onLargeTextPaste: ((String) -> Unit)? = null
-  var onImagePaste: ((List<String>) -> Unit)? = null
+  var onImagePaste: ((List<String>, Boolean) -> Unit)? = null
 
   private var activeChips: Array<ComposerChip> = emptyArray()
   private var downX = 0f
@@ -447,18 +492,7 @@ class ComposerEditText(context: Context) : EditText(context) {
 
     ViewCompat.setOnReceiveContentListener(this, arrayOf("image/*", "text/plain")) { _, payload ->
       val clip = payload.clip
-      val imageUrls = ArrayList<String>()
-      for (i in 0 until clip.itemCount) {
-        val uri = clip.getItemAt(i).uri ?: continue
-        val mime = context.contentResolver.getType(uri) ?: ""
-        if (mime.startsWith("image/")) {
-          copyImageUriToTempFile(uri, mime)?.let { imageUrls.add(it) }
-        }
-      }
-      if (imageUrls.isNotEmpty() && hasImagePasteHandler) {
-        onImagePaste?.invoke(imageUrls)
-        return@setOnReceiveContentListener null
-      }
+      if (pasteImages(clip)) return@setOnReceiveContentListener null
       if (hasTextPasteHandler) {
         val text = (0 until clip.itemCount)
           .mapNotNull { clip.getItemAt(it).coerceToText(context)?.toString() }
@@ -585,20 +619,7 @@ class ComposerEditText(context: Context) : EditText(context) {
       val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
       val clip = cm?.primaryClip
       if (clip != null && clip.itemCount > 0) {
-        if (hasImagePasteHandler) {
-          val urls = ArrayList<String>()
-          for (i in 0 until clip.itemCount) {
-            val uri = clip.getItemAt(i).uri ?: continue
-            val mime = context.contentResolver.getType(uri) ?: ""
-            if (mime.startsWith("image/")) {
-              copyImageUriToTempFile(uri, mime)?.let { urls.add(it) }
-            }
-          }
-          if (urls.isNotEmpty()) {
-            onImagePaste?.invoke(urls)
-            return true
-          }
-        }
+        if (pasteImages(clip)) return true
         if (hasTextPasteHandler) {
           val pasted = clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
           if (shouldInterceptLargeTextPaste(pasted)) {
@@ -624,6 +645,22 @@ class ComposerEditText(context: Context) : EditText(context) {
     return false
   }
 
+  private fun pasteImages(clip: ClipData): Boolean {
+    if (!hasImagePasteHandler) return false
+    val urls = ArrayList<String>()
+    var failed = false
+    for (i in 0 until clip.itemCount) {
+      val uri = clip.getItemAt(i).uri ?: continue
+      val mime = context.contentResolver.getType(uri) ?: continue
+      if (!mime.startsWith("image/")) continue
+      val url = copyImageUriToTempFile(uri, mime)
+      if (url == null) failed = true else urls.add(url)
+    }
+    if (urls.isEmpty() && !failed) return false
+    onImagePaste?.invoke(urls, failed)
+    return true
+  }
+
   private fun copyImageUriToTempFile(uri: Uri, mime: String): String? {
     return try {
       val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
@@ -647,5 +684,55 @@ class ComposerEditText(context: Context) : EditText(context) {
     val offset = currentLayout.getOffsetForHorizontal(line, adjX)
     return spanned.getSpans(offset, offset, ComposerChipSpan::class.java).firstOrNull()
       ?: if (offset > 0) spanned.getSpans(offset - 1, offset, ComposerChipSpan::class.java).firstOrNull() else null
+  }
+}
+
+/** An outlined pill around the hint, like web's keyboard hint; one unbreakable span. */
+private object HintPillSpan : ReplacementSpan() {
+  private fun textPaint(paint: Paint) = TextPaint(paint).apply { textSize = paint.textSize * 0.8f }
+
+  private fun padding(paint: Paint) = paint.textSize * 0.4f
+
+  override fun getSize(
+    paint: Paint,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    fm: Paint.FontMetricsInt?,
+  ): Int = ceil(textPaint(paint).measureText(text, start, end) + 2 * padding(paint)).toInt()
+
+  override fun draw(
+    canvas: Canvas,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    x: Float,
+    top: Int,
+    y: Int,
+    bottom: Int,
+    paint: Paint,
+  ) {
+    val label = textPaint(paint)
+    val metrics = label.fontMetrics
+    val stroke = paint.textSize / 16f
+    val height = metrics.descent - metrics.ascent + paint.textSize * 0.12f
+    val center = y + (paint.fontMetrics.ascent + paint.fontMetrics.descent) / 2
+    val width = label.measureText(text, start, end) + 2 * padding(paint)
+    val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = stroke
+      color = paint.color
+      alpha = paint.alpha * 2 / 5
+    }
+    canvas.drawRoundRect(
+      RectF(x + stroke / 2, center - height / 2, x + width - stroke / 2, center + height / 2),
+      height / 2,
+      height / 2,
+      outline,
+    )
+    if (text != null) {
+      val baseline = center - (metrics.ascent + metrics.descent) / 2
+      canvas.drawText(text, start, end, x + padding(paint), baseline, label)
+    }
   }
 }

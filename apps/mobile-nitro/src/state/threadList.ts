@@ -24,16 +24,14 @@ import {
   isEnvironmentShellPending,
   projectWorkspaceState,
 } from "@t3tools/client-runtime/state/workspace";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  THREAD_SEARCH_QUERY_MAX_LENGTH,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
+import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { useSyncExternalStoreWhileVisible } from "../lib/useAtomValueWhileVisible.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "./server.ts";
 
@@ -165,7 +163,7 @@ export function useThreadSearch(
   readonly isSettled: boolean;
   readonly failed: boolean;
 } {
-  const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
+  const normalizedQuery = normalizeThreadSearchQuery(query);
   const projectIdsByEnvironment = scope.projectIdsByEnvironment;
   // An environment with none of the scoped projects is never asked.
   const scopedEnvironmentCount =
@@ -251,9 +249,11 @@ export function useNowAfter(deadlineMs: number | null): number {
  */
 export function useThreadListNow(
   threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>,
+  /** A covered list keeps its minute and reads the current one when it shows again. */
+  visible = true,
 ): string {
   const minuteMs = Date.parse(
-    `${useSyncExternalStore(minuteTick.subscribe, minuteTick.getSnapshot, minuteTick.getSnapshot)}:00Z`,
+    `${useSyncExternalStoreWhileVisible(minuteTick.subscribe, minuteTick.getSnapshot, visible)}:00Z`,
   );
   const [latestMs, setLatestMs] = useState(minuteMs);
   const afterWakeMs = useNowAfter(nextSnoozeWakeAfter(threads, Math.max(minuteMs, latestMs)));

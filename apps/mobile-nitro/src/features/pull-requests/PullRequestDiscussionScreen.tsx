@@ -5,7 +5,7 @@ import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -130,10 +130,11 @@ export function PullRequestDiscussionScreen() {
     ? m(msg({ context: "review thread" })`Unresolve`)
     : m(msg({ context: "review thread" })`Resolve`);
 
-  const [rows] = useState(() =>
-    createListDataSource<DiscussionRows>({
-      isContentEqualByType: { block: (left, right) => left.data.node === right.data.node },
-    }),
+  const [rows] = useState(
+    () =>
+      new ListDataSource<DiscussionRows>({
+        isContentEqualByType: { block: (left, right) => left.data.node === right.data.node },
+      }),
   );
 
   const blocks: Array<{ readonly key: string; readonly node: ReactNode }> = [];
@@ -163,6 +164,7 @@ export function PullRequestDiscussionScreen() {
           {thread.path === null ? null : (
             <PrimaryButton
               label={m(msg("View file diff"))}
+              tone="secondary"
               enabled
               onPress={() =>
                 navigation.push("PullRequestDiff", { ...params, path: thread.path ?? "" })

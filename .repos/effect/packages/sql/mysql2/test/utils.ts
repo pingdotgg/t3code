@@ -1,44 +1,33 @@
 import { MysqlClient } from "@effect/sql-mysql2"
-import type { StartedMySqlContainer } from "@testcontainers/mysql"
-import { MySqlContainer } from "@testcontainers/mysql"
-import { Context, Data, Effect, Layer, Redacted, String } from "effect"
+import { Context, Effect, Layer, Redacted, String } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
+import { inject } from "vitest"
 
-export class ContainerError extends Data.TaggedError("ContainerError")<{
-  cause: unknown
-}> {}
-
-const makeMysqlContainer = () =>
-  new MySqlContainer("mysql:lts").withHealthCheck({
-    test: [
-      "CMD-SHELL",
-      "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysqladmin ping --protocol TCP --host 127.0.0.1 --user root --silent"
-    ],
-    interval: 250,
-    timeout: 1000,
-    retries: 1000
-  })
-
-export class MysqlContainer extends Context.Service<
-  MysqlContainer,
-  StartedMySqlContainer
->()("test/MysqlContainer") {
+// A fresh database on the server started by vitest.globalSetup.ts.
+export class MysqlDatabase extends Context.Service<MysqlDatabase, {
+  readonly url: Redacted.Redacted
+}>()("test/MysqlDatabase") {
   static readonly layer = Layer.effect(this)(
-    Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () => makeMysqlContainer().start(),
-        catch: (cause) => new ContainerError({ cause })
-      }),
-      (container) => Effect.promise(() => container.stop())
+    Effect.gen(function*() {
+      const url = new URL(inject("mysqlUrl"))
+      const sql = yield* MysqlClient.make({ url: Redacted.make(url.toString()) })
+      const database = `test_${crypto.randomUUID().replaceAll("-", "")}`
+      yield* sql.unsafe(`CREATE DATABASE ${database}`)
+      url.pathname = `/${database}`
+      return { url: Redacted.make(url.toString()) }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Reactivity.layer)
     )
   )
 
   static clientWith = (options: { readonly maxConnections?: number }) =>
     Layer.unwrap(
       Effect.gen(function*() {
-        const container = yield* MysqlContainer
+        const database = yield* MysqlDatabase
         return MysqlClient.layer({
           ...options,
-          url: Redacted.make(container.getConnectionUri())
+          url: database.url
         })
       })
     )
@@ -47,43 +36,14 @@ export class MysqlContainer extends Context.Service<
 
   static layerClient = this.client.pipe(Layer.provide(this.layer))
 
-  // Root can inspect other connections' lock waits.
-  static layerClientRoot = Layer.unwrap(
-    Effect.gen(function*() {
-      const container = yield* MysqlContainer
-      return MysqlClient.layer({
-        url: Redacted.make(container.getConnectionUri(true))
-      })
-    })
-  ).pipe(Layer.provide(this.layer))
-
   static clientWithTransforms = Layer.unwrap(
     Effect.gen(function*() {
-      const container = yield* MysqlContainer
+      const database = yield* MysqlDatabase
       return MysqlClient.layer({
-        url: Redacted.make(container.getConnectionUri()),
+        url: database.url,
         transformQueryNames: String.camelToSnake,
         transformResultNames: String.snakeToCamel
       })
     })
   )
-
-  static layerVitest = Layer.effect(
-    this,
-    Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () =>
-          new MySqlContainer("vitess/vttestserver:mysql80").withEnvironment({
-            KEYSPACES: "test,unsharded",
-            NUM_SHARDS: "1,1",
-            MYSQL_BIND_HOST: "0.0.0.0",
-            PORT: "3303"
-          }).start(),
-        catch: (cause) => new ContainerError({ cause })
-      }),
-      (container) => Effect.promise(() => container.stop())
-    )
-  )
-
-  static layerClientVitess = this.client.pipe(Layer.provide(this.layerVitest))
 }
