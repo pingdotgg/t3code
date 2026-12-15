@@ -90,7 +90,8 @@ function workspaceDetailState<
 /**
  * A push of the pull request or issue already on top, such as its sidebar badge tapped again,
  * updates that page instead of stacking a copy. Other matches stay where they are, so a sheet
- * can still open the page the detail column shows.
+ * can still open the page the detail column shows, and a page native Back is popping is not
+ * reused, as its pop would take the update with it.
  */
 function pushOntoShownDetail(
   state: StackNavigationState<ParamListBase>,
@@ -100,7 +101,8 @@ function pushOntoShownDetail(
   const { name, params } = action.payload as { readonly name: string; readonly params?: object };
   if (name !== "PullRequest" && name !== "Issue") return undefined;
   const top = state.routes[state.index];
-  if (!top || !showsDetail(top, { name, params } as WorkspaceDetail)) return undefined;
+  if (!top || top.key === nativelyPoppingRoute) return undefined;
+  if (!showsDetail(top, { name, params } as WorkspaceDetail)) return undefined;
   return {
     ...state,
     routes: state.routes.map((route) => (route === top ? { ...top, params } : route)),
