@@ -26,7 +26,6 @@ import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-import { ChangedFilesInspectorPane } from "../review/ChangedFilesInspectorPane.tsx";
 import { getCachedNativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts";
 import { type ReviewDiffHandle, ReviewDiffView } from "../review/ReviewDiffView.tsx";
 import {
@@ -35,6 +34,7 @@ import {
   usePullRequestFilesViewed,
   withoutTestFiles,
 } from "./pullRequestDiff.ts";
+import { PullRequestFilesScreen } from "./PullRequestFilesScreen.tsx";
 import { guideFocusedRows } from "@t3tools/client-runtime/review-guide-tour";
 import { annotatePullRequestDiff, reviewPosition } from "./pullRequestDiffComments.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
@@ -148,10 +148,12 @@ export function PullRequestDiffScreen() {
   const needsTargetPage =
     targetPath !== null && target === undefined && !(hideTests && isTestChangedFile(targetPath));
   const { loadMore } = diff;
-  // The opened file may sit on a later page.
+  // The opened file may sit on a later page. With no file shown (every loaded file is a hidden
+  // test), the empty state has no scroll to load more from.
+  const needsNextPage = needsTargetPage || data.files.length === 0;
   useEffect(() => {
-    if (needsTargetPage) loadMore();
-  }, [loadMore, needsTargetPage]);
+    if (needsNextPage) loadMore();
+  }, [loadMore, needsNextPage]);
   const viewedIds = data.files.filter((file) => viewed.isViewed(file.path)).map((file) => file.id);
   const collapsedIds = data.files
     .filter((file) => folds.get(file.id) ?? (file.id !== target?.id && viewedIds.includes(file.id)))
@@ -168,7 +170,6 @@ export function PullRequestDiffScreen() {
   const canUseInspector = useCanUseSplitInspector();
   const split = useOptionalSplitView();
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
-  const viewedSet = useMemo(() => new Set(viewedIds), [viewedIds]);
   const scrollToChangedFile = (fileId: string) => {
     setSelectedFileId(fileId);
     setFolds((current) => new Map(current).set(fileId, false));
@@ -192,28 +193,37 @@ export function PullRequestDiffScreen() {
       scrollToChangedFile(file.id);
     });
   };
-  const inspectorConfig: SplitInspectorConfig | null =
-    !canUseInspector || data.files.length === 0
-      ? null
-      : {
-          active: "changes",
-          revealKey: scopeKey,
-          revision: `${scopeKey}:${hideTests}:${data.files.length}:${viewedIds.length}:${selectedFileId ?? target?.id ?? ""}`,
-          panes: [
-            {
-              key: "changes",
-              title: m(msg("Changed files")),
-              render: () => (
-                <ChangedFilesInspectorPane
-                  files={data.files}
-                  viewedIds={viewedSet}
-                  selectedFileId={selectedFileId ?? target?.id ?? null}
-                  onSelectFile={scrollToChangedFile}
-                />
-              ),
-            },
-          ],
-        };
+  const inspectorConfig: SplitInspectorConfig | null = !canUseInspector
+    ? null
+    : {
+        active: "files",
+        ...(data.files.length > 0 ? { revealKey: scopeKey } : {}),
+        revision: `${scopeKey}:${hideTests}:${diff.pending}:${diff.nextCursor}:${data.files.map((file) => file.id).join(",")}:${viewedIds.join(",")}:${selectedFileId ?? target?.id ?? ""}`,
+        panes: [
+          {
+            key: "files",
+            title: m(msg("Files changed")),
+            render: () => (
+              <PullRequestFilesScreen
+                inspector={{
+                  params,
+                  diff: { ...diff, refresh: reload },
+                  selectedPath:
+                    data.files.find((file) => file.id === selectedFileId)?.path ??
+                    target?.path ??
+                    null,
+                  onSelectPath: (path) => {
+                    const file = data.files.find((entry) => entry.path === path);
+                    if (file) scrollToChangedFile(file.id);
+                  },
+                  hideTests,
+                  onToggleHideTests: () => setHideTests((hide) => !hide),
+                }}
+              />
+            ),
+          },
+        ],
+      };
 
   const empty =
     data.rows.length === 0
@@ -283,7 +293,10 @@ export function PullRequestDiffScreen() {
           initialFileId={target?.id ?? ""}
           wordWrap={wordWrap}
           handle={handle}
-          onVisibleFileChange={loadMoreNearEnd}
+          onVisibleFileChange={(fileId) => {
+            if (fileId !== null) setSelectedFileId(fileId);
+            loadMoreNearEnd(fileId);
+          }}
           onToggleFile={(fileId) =>
             setFolds((current) => new Map(current).set(fileId, !collapsedIds.includes(fileId)))
           }

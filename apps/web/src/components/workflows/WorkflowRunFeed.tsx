@@ -14,7 +14,17 @@ import {
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { msg, T, useGT, useMessages, Var, ordinal, part as gtPart, plural } from "gt-react";
+import {
+  getMessages,
+  msg,
+  T,
+  useGT,
+  useMessages,
+  Var,
+  ordinal,
+  part as gtPart,
+  plural,
+} from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
@@ -43,11 +53,12 @@ import { cn } from "../../lib/utils";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { m as resolveMessage, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { textDirection } from "../../textDirection";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -100,13 +111,15 @@ const revealOnMount = (element: HTMLElement | null) => {
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-  toastManager.add(
-    stackedThreadToast({
-      type: "error",
-      title,
-      description: atomCommandFailureMessage(result, resolveMessage),
-    }),
-  );
+  void getMessages().then((resolveMessage) => {
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title,
+        description: atomCommandFailureMessage(result, resolveMessage),
+      }),
+    );
+  });
 }
 
 // Reads the minute tick because the compiler caches a render-time Date.now() on the timestamp.
@@ -134,7 +147,8 @@ function useRunNowMs(live: boolean): number {
 }
 
 export function RelativeLabel({ value }: { readonly value: string }) {
-  return formatRelativeTimeLabel(value, useNowMs());
+  const m = useMessages();
+  return formatRelativeTimeLabel(value, useNowMs(), m);
 }
 
 const CHIP_TONES = [
@@ -528,7 +542,9 @@ export function WorkflowRunFeed({
             </button>
           )}
           <div className="flex items-center gap-2">
-            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">{run.title}</h2>
+            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">
+              <bdi dir={textDirection(run.title)}>{run.title}</bdi>
+            </h2>
             <WorkflowStateWord node={node} />
             {ended ? null : (
               <Button
@@ -1882,7 +1898,7 @@ function WorkflowPauseCard({
     : !Number.isFinite(resumes)
       ? gt`waits for you to resume it`
       : resumes > nowMs
-        ? gt`tries again by itself in ${{ duration: formatDuration(resumes - nowMs, m) }}`
+        ? gt`tries again by itself in ${{ duration: formatDuration(wholeSeconds(resumes - nowMs), m) }}`
         : gt`about to try again by itself`;
   return (
     <FeedCard tone="failed" label={gt`Why it paused`} reveal>
@@ -2074,6 +2090,7 @@ function WorkflowQuestionCard({
             size="sm"
             autoFocus
             value={reason}
+            dir={textDirection(reason) ?? "auto"}
             disabled={busy || !canAnswer}
             aria-label={gt`Reason for ${{ title: view.title }}`}
             placeholder={gt`Why, in a sentence. It goes with whichever answer you pick.`}

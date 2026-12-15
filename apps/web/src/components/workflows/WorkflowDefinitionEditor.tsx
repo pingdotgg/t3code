@@ -8,14 +8,13 @@ import {
   atomCommandFailureMessage,
 } from "@t3tools/client-runtime/state/runtime";
 import { useBlocker } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { getMessages, T, useGT, Var } from "gt-react";
 import { FileCode2Icon, PlusIcon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useTheme } from "../../hooks/useTheme";
-import { m } from "../../i18n/messages";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import { isMacPlatform } from "../../lib/utils";
@@ -169,6 +168,8 @@ function Surface({
     setShown(fileOf(path, source, revision));
     setEdited(null);
     setProblems([]);
+    setFailure(null);
+    setSavedOnce(false);
     setStaleAt(null);
   };
   if (source !== seen) {
@@ -196,7 +197,9 @@ function Surface({
     const result = await save({ environmentId, input: { name, source: edited } });
     setSavingText(null);
     if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) setFailure(atomCommandFailureMessage(result, m));
+      if (!isAtomCommandInterrupted(result)) {
+        setFailure(atomCommandFailureMessage(result, await getMessages()));
+      }
       return;
     }
     setProblems(result.value.problems);
@@ -253,7 +256,7 @@ function Surface({
       ? gt`Checking…`
       : dirty
         ? gt`Unsaved changes`
-        : savedOnce && problems.length === 0
+        : savedOnce && problems.length === 0 && onDisk.length === 0 && failure === null
           ? gt`Saved and running`
           : null;
 
@@ -438,7 +441,7 @@ export default function WorkflowDefinitionEditor({
       if (!isAtomCommandInterrupted(result)) {
         setRefusal({
           at: target,
-          problems: [{ message: atomCommandFailureMessage(result, m) }],
+          problems: [{ message: atomCommandFailureMessage(result, await getMessages()) }],
           deleted: false,
         });
       }
