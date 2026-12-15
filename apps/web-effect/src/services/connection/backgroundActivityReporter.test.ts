@@ -1,3 +1,7 @@
+import {
+  AVAILABLE_CONNECTION_STATE,
+  type SupervisorConnectionState,
+} from "@t3tools/client-runtime/connection";
 import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -162,5 +166,39 @@ describe("startReporting", () => {
         ).toBeLessThan(120_000);
       }
     }),
+  );
+
+  it.effect(
+    "skips reports to a disconnected environment and reports once it reconnects, as apps/web (#54638)",
+    () =>
+      Effect.gen(function* () {
+        const reports: Array<ClientActivityReportInput> = [];
+        const state = (
+          phase: SupervisorConnectionState["phase"],
+          generation: number,
+        ): SupervisorConnectionState => ({
+          ...AVAILABLE_CONNECTION_STATE,
+          desired: true,
+          phase,
+          generation,
+        });
+        const connection = yield* SubscriptionRef.make(state("connected", 1));
+        yield* startReporting({
+          ...(yield* registryWith((payload) => Effect.sync(() => void reports.push(payload)))),
+          state: () => SubscriptionRef.get(connection),
+          stateChanges: () => SubscriptionRef.changes(connection),
+        });
+        yield* TestClock.adjust("1 second");
+        expect(reports).toHaveLength(1);
+
+        yield* SubscriptionRef.set(connection, state("backoff", 1));
+        windowTarget.dispatchEvent(new Event("focus"));
+        yield* TestClock.adjust("5 seconds");
+        expect(reports).toHaveLength(1);
+
+        yield* SubscriptionRef.set(connection, state("connected", 2));
+        yield* TestClock.adjust("1 second");
+        expect(reports).toHaveLength(2);
+      }),
   );
 });
