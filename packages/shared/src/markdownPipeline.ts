@@ -221,8 +221,8 @@ function needsHtmlParser(node: MarkdownImageHastNode, scope: HtmlScope): boolean
     }
     const properties = node.properties;
     if (properties !== undefined) {
-      for (const key in properties) {
-        if (!Object.hasOwn(properties, key)) continue;
+      // `delete` inside `for...in` is far slower in V8 than over a key snapshot.
+      for (const key of Object.keys(properties)) {
         const value = properties[key];
         const info = find(html, key);
         if (
