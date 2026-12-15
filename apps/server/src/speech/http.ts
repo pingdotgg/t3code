@@ -71,6 +71,13 @@ const mapSpeechError = <A, R>(effect: Effect.Effect<A, SpeechService.SpeechError
     }),
   );
 
+/** A synthesis error as the client may see it: the provider's diagnostic `cause` stays here. */
+const withoutCause = ({ provider, reason, missingPermission }: SpeechSynthesisError) =>
+  new SpeechSynthesisError({
+    provider,
+    reason,
+    ...(missingPermission === undefined ? {} : { missingPermission }),
+  });
 // A linked model's origin is a path on this machine; only filesystem readers may see it.
 // Untraced: it runs inside each handler's own span.
 const withoutHostPaths = Effect.fnUntraced(function* <Fields extends EnvironmentSpeechModels>({
@@ -180,13 +187,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
               ? yield* local.catalog.pipe(Effect.flatMap(withoutCatalogHostPaths))
               : yield* cloud.synthesisModels(args.params.provider).pipe(
                   Effect.catchTags({
-                    SpeechSynthesisError: (error) =>
-                      Effect.fail(
-                        new SpeechSynthesisError({
-                          provider: error.provider,
-                          reason: error.reason,
-                        }),
-                      ),
+                    SpeechSynthesisError: (error) => Effect.fail(withoutCause(error)),
                     ServerSettingsError: (error) =>
                       failEnvironmentInternal("internal_error", error),
                   }),
@@ -200,10 +201,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           yield* guard(args.endpoint.identifier);
           const token = yield* synthesisStreams.start(args.params.provider, args.payload).pipe(
             Effect.catchTags({
-              SpeechSynthesisError: (error) =>
-                Effect.fail(
-                  new SpeechSynthesisError({ provider: error.provider, reason: error.reason }),
-                ),
+              SpeechSynthesisError: (error) => Effect.fail(withoutCause(error)),
               ServerSettingsError: (error) => failEnvironmentInternal("internal_error", error),
             }),
           );

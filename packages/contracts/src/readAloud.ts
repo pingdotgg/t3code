@@ -218,11 +218,18 @@ export class SpeechSynthesisError extends Schema.TaggedError<SpeechSynthesisErro
       "model-unavailable",
       "missing-model",
     ]),
+    /**
+     * The permission ElevenLabs says a restricted key lacks, beside `rejected-key`. Not a reason of
+     * its own: clients from before it can't decode an unknown reason.
+     */
+    missingPermission: Schema.optionalKey(Schema.String),
   },
   { httpApiStatus: 422 },
 ) {
   override get message() {
     const name = READ_ALOUD_LABELS[this.provider];
+    if (this.reason === "rejected-key" && this.missingPermission)
+      return `The ${name} API key is missing the ${this.missingPermission} permission. Add it to the key in ${name}, or use a key without restrictions.`;
     switch (this.reason) {
       case "missing-key":
         return `Add your ${name} API key in Settings → Voice.`;
