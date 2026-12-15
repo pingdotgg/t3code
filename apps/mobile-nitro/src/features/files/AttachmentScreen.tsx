@@ -116,16 +116,16 @@ function PendingRecording(
   useEffect(() => {
     if (!path) return;
     let disposed = false;
-    const link = `composer-attachments/${randomUUID()}.wav`;
-    const preview = t3Platform().linkCacheFile(path, link);
-    void preview
-      .catch(() => null)
-      .then((url) => {
-        if (!disposed) setLocalUrl(url);
-      });
+    const copy = `composer-attachments/${randomUUID()}.wav`;
+    const preview = t3Platform()
+      .copyCacheFile(path, copy)
+      .catch(() => null);
+    void preview.then((url) => {
+      if (!disposed) setLocalUrl(url);
+    });
     return () => {
       disposed = true;
-      void preview.then(() => t3Platform().removeCacheFiles(link)).catch(() => undefined);
+      void preview.then(() => t3Platform().removeCacheFiles(copy)).catch(() => undefined);
     };
   }, [path]);
   const [opened, setOpened] = useState<Extract<AttachmentParams["attachment"], { id: string }>>();

@@ -162,11 +162,11 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     }
   }
 
-  func linkCacheFile(path: String, linkPath: String) throws -> any Promise<String> {
+  func copyCacheFile(path: String, destination: String) throws -> any Promise<String> {
     return .async {
-      let link = try Self.cacheURL(linkPath)
-      try FileManager.default.linkItem(at: Self.cacheURL(path), to: link)
-      return link.absoluteString
+      let copy = try Self.cacheURL(destination)
+      try FileManager.default.copyItem(at: Self.cacheURL(path), to: copy)
+      return copy.absoluteString
     }
   }
 
