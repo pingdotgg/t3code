@@ -229,17 +229,20 @@ function PipelineRunDetails(props: {
   };
 
   const cancelRun = async () => {
-    const confirmed = await confirm({
-      title: mNow(msg("Cancel this pipeline?")),
-      message: mNow(
+    // Not `confirm`: its native "Cancel" would sit beside "Cancel run".
+    const choice = await showAlert(
+      mNow(msg("Cancel this pipeline?")),
+      mNow(
         msg(
           "The current step is stopped and the remaining steps will not run. Finished steps keep their threads.",
         ),
       ),
-      confirmText: mNow(msg("Cancel run")),
-      destructive: true,
-    });
-    if (!confirmed) return;
+      [
+        { title: mNow(msg("Keep running")), style: "cancel" },
+        { title: mNow(msg("Cancel run")), style: "destructive" },
+      ],
+    );
+    if (choice !== 1) return;
     void perform("cancel", mNow(msg("Could not cancel the pipeline")), () =>
       runAtomCommand(
         appAtomRegistry,
