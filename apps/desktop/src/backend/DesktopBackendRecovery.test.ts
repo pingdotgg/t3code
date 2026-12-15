@@ -9,7 +9,7 @@ import * as NodeProcess from "node:process";
 
 import { assert, describe, expect, it } from "@effect/vitest";
 
-import { make } from "./DesktopBackendRecovery.ts";
+import { make, matchesBackendExecutable } from "./DesktopBackendRecovery.ts";
 import { recoveryDirectory } from "./DesktopBackendRecoveryDirectory.ts";
 import { linuxProcessIdentity } from "./LinuxProcessIdentity.ts";
 import { loadMacProcessAuditToken } from "./MacProcessAuditToken.ts";
@@ -102,6 +102,18 @@ async function checkPortIsFree(port: number) {
 describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "linux")(
   "desktop backend recovery",
   () => {
+    it("accepts only the desktop's own packaged helper as an alternate backend executable", () => {
+      const contents = "/Applications/Renamed.app/Contents";
+      const desktop = `${contents}/MacOS/T3 Code (Nightly)`;
+      const helper = `${contents}/Frameworks/T3 Code (Nightly) Helper.app/Contents/MacOS/T3 Code (Nightly) Helper`;
+      assert.isTrue(matchesBackendExecutable(desktop, helper, "darwin"));
+      assert.isFalse(
+        matchesBackendExecutable(desktop, helper.replace("Renamed", "Other"), "darwin"),
+      );
+      assert.isFalse(matchesBackendExecutable(desktop, helper, "linux"));
+      assert.isFalse(matchesBackendExecutable("/usr/bin/node", undefined, "darwin"));
+    });
+
     it("skips the recovery worker only for a missing or empty owner-only directory", async () => {
       await using appData = await NodeFSP.mkdtempDisposable(
         NodePath.join(NodeOS.tmpdir(), "t3-backend-records-"),
