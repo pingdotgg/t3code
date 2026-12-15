@@ -522,11 +522,13 @@ describe("copying a table as CSV", () => {
       new FakeElement("TBODY").append(
         row(td(new FakeText("A")), td(code('"a b"'))),
         row(td(new FakeText("B")), td(code('"a  b"'))),
+        row(td(new FakeText("C")), td(code("A\u0003B"))),
+        row(td(new FakeText("D")), td(code("AB"))),
       ),
     );
 
     expect(serializeTableElementToCsv(table as unknown as Element)).toBe(
-      'Case,Value\nA,"""a b"""\nB,"""a  b"""',
+      'Case,Value\nA,"""a b"""\nB,"""a  b"""\nC,A\u0003B\nD,AB',
     );
     expect(serializeTableElementForChat(table as unknown as Element).text).toMatch(
       /\nB     "a  b"\n/,

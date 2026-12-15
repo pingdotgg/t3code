@@ -724,9 +724,13 @@ export function mathWrapperOf(element: Element | null): Element | null {
 /** A cell's text on one line, with each formula as its TeX and inline code as written. */
 function csvCellText(cell: Element): string {
   const parts: string[] = [];
-  collectHtmlCellText(cell, parts, false, true);
+  // Where each inline code element starts and ends in `parts`, kept apart from the text.
+  const codeEdges: number[] = [];
+  collectHtmlCellText(cell, parts, false, codeEdges);
   // Odd segments are inline code: kept as written, apart from line breaks and block edges.
-  const segments = parts.join("").split(CELL_INLINE_CODE);
+  const segments = [0, ...codeEdges].map((start, index) =>
+    parts.slice(start, codeEdges[index]).join(""),
+  );
   const last = segments.length - 1;
   return segments
     .map((segment, index) => {
@@ -911,8 +915,6 @@ function escapeHtml(value: string): string {
 // Markers in collected cell text: a block edge is a soft line boundary, a break is a <br>.
 const CELL_BLOCK_EDGE = "\u0001";
 const CELL_LINE_BREAK = "\u0002";
-// Wraps inline code in CSV cell text so whitespace collapsing skips it.
-const CELL_INLINE_CODE = "\u0003";
 // HTML's collapsible whitespace; a nonbreaking space is content.
 const COLLAPSIBLE_WHITESPACE = /[ \t\n\r\f]+/g;
 
@@ -929,7 +931,7 @@ function collectHtmlCellText(
   node: Node,
   parts: string[],
   preformatted: boolean,
-  markInlineCode = false,
+  codeEdges?: number[],
 ): void {
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) {
@@ -952,10 +954,10 @@ function collectHtmlCellText(
       parts.push(CELL_LINE_BREAK);
       continue;
     }
-    if (markInlineCode && !preformatted && element.tagName === "CODE") {
-      parts.push(CELL_INLINE_CODE);
+    if (codeEdges && !preformatted && element.tagName === "CODE") {
+      codeEdges.push(parts.length);
       collectHtmlCellText(element, parts, preformatted);
-      parts.push(CELL_INLINE_CODE);
+      codeEdges.push(parts.length);
       continue;
     }
     if (element.tagName === "PRE") {
@@ -969,7 +971,7 @@ function collectHtmlCellText(
     const separator = element.tagName === "TD" || element.tagName === "TH" ? " " : "";
     const boundary = HTML_CELL_BLOCK_TAGS.has(element.tagName) ? CELL_BLOCK_EDGE : separator;
     parts.push(boundary);
-    collectHtmlCellText(element, parts, preformatted, markInlineCode);
+    collectHtmlCellText(element, parts, preformatted, codeEdges);
     parts.push(boundary);
   }
 }
