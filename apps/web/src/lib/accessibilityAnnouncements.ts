@@ -49,6 +49,7 @@ const SIDEBAR_MODE_ANNOUNCEMENTS = {
   code: msg("Sidebar showing Code"),
   messaging: msg("Sidebar showing Messaging"),
   bots: msg("Sidebar showing Bots"),
+  extension: msg("Sidebar showing the extension"),
 } as const satisfies Record<AppSection, string>;
 
 export function announceSidebarMode(mode: AppSection) {

@@ -46,6 +46,10 @@ describe("botToolHardNo", () => {
     assert.isFalse(botToolAllowed(everything, tool));
   });
 
+  it("never offers a build extension's tools, which act as the owner", () => {
+    assert.isFalse(botToolAllowed(everything, "mcp__t3-code__ext_demo_ping"));
+  });
+
   it.each([
     "mcp__trusphere__tickets_get",
     "mcp__trusphere__assets_transfer",

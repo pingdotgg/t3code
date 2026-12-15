@@ -12,7 +12,13 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { nostrAuthorization, signHttpAuth, TEAM_RELAY_KEY_SECRET } from "../teamRelay/nip98.ts";
+import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
+import {
+  nostrAuthorization,
+  signHttpAuth,
+  signHttpRequest,
+  TEAM_RELAY_KEY_SECRET,
+} from "../teamRelay/nip98.ts";
 
 /**
  * This server's binding for Kev through TruSphere (trusphere `POST /api/v1/kev/bind`). TruSphere
@@ -32,6 +38,13 @@ export class KevBinding extends Context.Service<
     readonly authorize: (input: {
       readonly endpoint: string;
       readonly body: Uint8Array;
+      readonly bot: string;
+    }) => Effect.Effect<Option.Option<Readonly<Record<string, string>>>>;
+    /** `authorize` for any method; `url` is the exact URL sent and `body` undefined for none. */
+    readonly authorizeRequest: (input: {
+      readonly url: string;
+      readonly method: string;
+      readonly body: Uint8Array | undefined;
       readonly bot: string;
     }) => Effect.Effect<Option.Option<Readonly<Record<string, string>>>>;
     /** Drops the binding TruSphere no longer accepts; the next sign-in binds again. */
@@ -209,7 +222,9 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const authorize: KevBinding["Service"]["authorize"] = Effect.fn("KevBinding.authorize")(
+  const authorizeRequest: KevBinding["Service"]["authorizeRequest"] = Effect.fn(
+    "KevBinding.authorizeRequest",
+  )(
     function* (input) {
       const base = yield* currentBase;
       const key = yield* relayKey;
@@ -236,7 +251,11 @@ const make = Effect.gen(function* () {
           yield* store(binding);
         }
       }
-      const event = signHttpAuth(key.value, input.endpoint, input.body, Math.floor(now / 1000));
+      const event = signHttpRequest(
+        key.value,
+        { u: input.url, method: input.method, body: input.body },
+        Math.floor(now / 1000),
+      );
       return Option.some({
         authorization: nostrAuthorization(event),
         "x-kev-binding": binding.token,
@@ -248,15 +267,43 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const authorize: KevBinding["Service"]["authorize"] = (input) =>
+    authorizeRequest({ url: input.endpoint, method: "POST", body: input.body, bot: input.bot });
+
   const forget: KevBinding["Service"]["forget"] = secrets.remove(BINDING_SECRET).pipe(
     Effect.catchCause(() => Effect.logWarning("forgetting this server's Kev binding failed")),
     Effect.withSpan("KevBinding.forget"),
   );
 
-  return KevBinding.of({ bind, authorize, forget });
+  return KevBinding.of({ bind, authorize, authorizeRequest, forget });
 });
 
 export const layer = Layer.effect(KevBinding, make);
 
 /** The binding over fetch. */
 export const layerLive = layer.pipe(Layer.provide(FetchHttpClient.layer));
+
+/** The binding as the generic signed HTTP client's credential, for the extension slot. */
+export const layerSignedHttpCredential = Layer.effect(
+  SignedHttpClient.SignedHttpCredential,
+  Effect.gen(function* () {
+    const binding = yield* KevBinding;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    return SignedHttpClient.SignedHttpCredential.of({
+      baseUrl: settings.getSettings.pipe(
+        Effect.map((current) => Option.fromNullishOr(truSphereBase(current.teamRelayTruSphereUrl))),
+        Effect.orElseSucceed(() => Option.none()),
+      ),
+      authorize: Effect.fn("KevBinding.authorizeSignedHttp")(function* (input) {
+        return yield* binding.authorizeRequest({
+          url: input.url,
+          method: input.method,
+          body: input.body,
+          bot: input.label ?? "extension",
+        });
+      }),
+      isDeadCredentialCode: (code) => DEAD_BINDING_CODES.has(code),
+      forget: binding.forget,
+    });
+  }),
+);

@@ -18,6 +18,7 @@ import * as BotThreads from "./bots/BotThreads.ts";
 import * as BotWorkspace from "./bots/BotWorkspace.ts";
 import * as BotWriteWindows from "./bots/BotWriteWindows.ts";
 import * as KevBinding from "./bots/KevBinding.ts";
+import * as ServerExtensionHost from "./extensions/ServerExtensionHost.ts";
 import * as TruSphereGateway from "./bots/TruSphereGateway.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
@@ -705,6 +706,11 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 // Turn identity and sign-in share the relay that holds this environment's account binding.
 const layerTeamRelay = TeamRelay.layer.pipe(Layer.provide(KevBinding.layerLive));
 
+// The build's extension, signing its remote calls with the same binding.
+const layerServerExtensionHost = ServerExtensionHost.layerLive(
+  KevBinding.layerSignedHttpCredential.pipe(Layer.provide(KevBinding.layerLive)),
+);
+
 // One instance: orchestration reads bot policies and answer grants from it, BotService writes them.
 const layerBotThreads = BotThreads.layerWithProjections;
 const layerBotSkills = BotSkills.layer.pipe(Layer.provide(layerBotThreads));
@@ -1131,7 +1137,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provideMerge(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
     ),
   ),
-  Layer.provide(layerServerSettings),
+  Layer.provide(layerServerExtensionHost.pipe(Layer.provideMerge(layerServerSettings))),
   Layer.provide(PreviewAutomationBroker.layer),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
   Layer.provide(ProviderMaintenanceRunner.layer),

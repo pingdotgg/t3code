@@ -8964,6 +8964,7 @@
   "95f022c48452dc26": "Erreur de suppression IndexedDB inconnue",
   "209af684ae725118": "Erreur de curseur IndexedDB inconnue",
   "3d972ff4e82a7a4a": "Le stockage sécurisé de l’app desktop n’est pas disponible dans ce contexte système.",
+  "062c228d9bce8744": "Cette page n’est pas disponible ici.",
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -9173,6 +9174,7 @@
   "9c5be209075e94fd": "La barre latérale affiche Code",
   "3d242ef978ae0d0d": "La barre latérale affiche Messagerie",
   "0417f74ae6ce9969": "La barre latérale affiche Bots",
+  "a0fca8859fd720f6": "Barre latérale affichant l’extension",
   "1160ffbcc8f44cbc": [
     ["title"],
     " ouvert dans le volet ",

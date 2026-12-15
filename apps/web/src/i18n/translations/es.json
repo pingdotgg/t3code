@@ -8918,6 +8918,7 @@
   "95f022c48452dc26": "Error de eliminación desconocido de IndexedDB",
   "209af684ae725118": "Error de cursor desconocido de IndexedDB",
   "3d972ff4e82a7a4a": "El almacenamiento seguro del escritorio no está disponible en este contexto del sistema.",
+  "062c228d9bce8744": "Esta página no está disponible aquí.",
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -9121,6 +9122,7 @@
   "9c5be209075e94fd": "Barra lateral mostrando Código",
   "3d242ef978ae0d0d": "Barra lateral mostrando Mensajería",
   "0417f74ae6ce9969": "Barra lateral mostrando Bots",
+  "a0fca8859fd720f6": "Barra lateral mostrando la extensión",
   "1160ffbcc8f44cbc": [
     "Se abrió ",
     ["title"],

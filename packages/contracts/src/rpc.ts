@@ -613,6 +613,7 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import { withExtensionRpcs } from "./extension.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -3529,4 +3530,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
-).middleware(RpcScopeAuthorization);
+)
+  .pipe(withExtensionRpcs)
+  .middleware(RpcScopeAuthorization);

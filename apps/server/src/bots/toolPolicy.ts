@@ -56,6 +56,9 @@ export const NEVER_FOR_BOTS: ReadonlySet<string> = new Set([
   ].map((tool) => mcpToolName(T3_MCP_SERVER_NAME, tool)),
 ]);
 
+/** Every build-time extension's agent tools (`ext_<id>_*`) on T3's MCP server. */
+const EXTENSION_TOOL_PREFIX = `mcp__${T3_MCP_SERVER_NAME}__ext_`;
+
 export function mcpToolName(server: string, tool: string): string {
   return `mcp__${server}__${tool}`;
 }
@@ -181,6 +184,8 @@ export function botToolHardNo(toolName: string): boolean {
 export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean {
   if (botToolHardNo(toolName)) return false;
   if (NEVER_FOR_BOTS.has(toolName)) return false;
+  // Extension tools act as the environment's person, as Messaging does.
+  if (toolName.startsWith(EXTENSION_TOOL_PREFIX)) return false;
   const server = /^mcp__(.+?)__/su.exec(toolName)?.[1];
   if (server !== undefined && !botMcpServerAllowed(policy, server)) return false;
   if (toolName === BOT_SKILL_PROPOSE_TOOL) return true;

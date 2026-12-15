@@ -383,7 +383,8 @@ export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((effect
           attributes: {
             ...DEFAULT_RPC_SPAN_ATTRIBUTES,
             "rpc.method": method,
-            "rpc.aggregate": RPC_AGGREGATES[method as WsRpcMethod],
+            // Extension RPCs are not in the static table.
+            "rpc.aggregate": RPC_AGGREGATES[method as WsRpcMethod] ?? "extension",
           },
         }),
       ),

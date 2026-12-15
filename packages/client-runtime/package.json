@@ -811,6 +811,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./state/extension": {
+      "types": "./src/state/extension.ts",
+      "default": "./src/state/extension.ts"
     }
   },
   "scripts": {

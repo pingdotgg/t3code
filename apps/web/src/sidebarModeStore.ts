@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import {
   APP_SECTIONS,
+  isAppSectionAvailable,
   appSectionForPath,
   isAppModalPage,
   isShellLessPage,
@@ -41,6 +42,7 @@ function createInitialByMode(): Readonly<Record<AppSection, PerModeSidebarUiStat
     code: { ...EMPTY_MODE_UI_STATE },
     messaging: { ...EMPTY_MODE_UI_STATE },
     bots: { ...EMPTY_MODE_UI_STATE },
+    extension: { ...EMPTY_MODE_UI_STATE },
   };
 }
 
@@ -151,7 +153,8 @@ export const useSidebarModeStore = create<SidebarModeState>()(
       partialize: (state) => ({ mode: state.mode }),
       merge: (persisted, current) => {
         const candidate = (persisted as { readonly mode?: unknown } | null | undefined)?.mode;
-        const mode = APP_SECTIONS.find((section) => section === candidate) ?? current.mode;
+        const found = APP_SECTIONS.find((section) => section === candidate);
+        const mode = found !== undefined && isAppSectionAvailable(found) ? found : current.mode;
         return { ...current, mode };
       },
     },

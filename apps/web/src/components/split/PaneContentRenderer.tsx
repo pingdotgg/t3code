@@ -1,3 +1,4 @@
+import { ExtensionRouteView } from "../../extensions/ExtensionRouteView";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -331,5 +332,8 @@ export function PaneContentRenderer({
           )}
         </Suspense>
       );
+
+    case "extension":
+      return <ExtensionRouteView pathname={target.path} placement="pane" />;
   }
 }

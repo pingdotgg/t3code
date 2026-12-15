@@ -65,6 +65,12 @@ A message an agent sends carries the tag `["t3_agent", environmentId, threadId]`
 
 Bots never get these tools, whatever their policy allows. They are hidden from bot threads, hard-denied in `bots/toolPolicy.ts`, and refused by the handler for a bot's threads and helpers. A bot has its own Messaging identity and must not read its owner's conversations or speak as them. When Messaging isn't set up or signed in, each tool returns a `capability_denied` error saying so.
 
+## Build-time extension
+
+A build can include one extension from outside this repository by setting `TRUCODE_EXTENSION_DIR`
+for the whole build (server, web and desktop). See [18_extension-slot.md](../internals/18_extension-slot.md)
+for what it may touch and what stays stable.
+
 ## Database migrations
 
 Upstream numbers its migrations one after another, and the migrator skips every id up to the highest one it has recorded. A fork migration that takes an upstream number silently drops upstream's migration with that number.

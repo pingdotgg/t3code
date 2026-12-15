@@ -92,6 +92,7 @@ const harness = (world: World, truSphereUrl: string) =>
           KevBinding.KevBinding.of({
             bind: () => Effect.void,
             forget: Effect.void,
+            authorizeRequest: () => Effect.succeedNone,
             authorize: ({ bot }) =>
               Effect.succeed(
                 world.signedIn

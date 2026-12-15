@@ -14,6 +14,7 @@ import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailabilit
 import { unreadOf } from "../teamRelay/teamRelayChat.logic";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useExtensionModeLabel } from "../../extensions/ExtensionSidebar";
 import { APP_SECTIONS, type AppSection } from "./mainAppLocation";
 
 export interface SidebarModeSwitcherProps {
@@ -254,6 +255,8 @@ export function SidebarModeSwitcher({
   const showCodeBar = openWorkspaceSections.has("code") && mode !== "code";
   const showMessagingBar = openWorkspaceSections.has("messaging") && mode !== "messaging";
   const showBotsBar = openWorkspaceSections.has("bots") && mode !== "bots";
+  const showExtensionBar = openWorkspaceSections.has("extension") && mode !== "extension";
+  const extensionMode = useExtensionModeLabel();
 
   return (
     <div
@@ -338,6 +341,29 @@ export function SidebarModeSwitcher({
           />
           <TooltipPopup side="bottom">{openInWorkspaceLabel}</TooltipPopup>
         </Tooltip>
+        {extensionMode === null ? null : (
+          <Tooltip disabled={!showExtensionBar}>
+            <TooltipTrigger
+              // Keep the toggle slot the group styles and tests rely on.
+              data-slot="toggle"
+              render={
+                <Toggle
+                  value="extension"
+                  className="min-w-0 flex-1"
+                  onMouseDown={preserveMainFocus}
+                  aria-description={showExtensionBar ? openInWorkspaceLabel : undefined}
+                  data-open-in-workspace={
+                    openWorkspaceSections.has("extension") ? "true" : undefined
+                  }
+                >
+                  <span className="truncate">{extensionMode}</span>
+                  {showExtensionBar ? <ActiveWorkspaceBar /> : null}
+                </Toggle>
+              }
+            />
+            <TooltipPopup side="bottom">{openInWorkspaceLabel}</TooltipPopup>
+          </Tooltip>
+        )}
       </ToggleGroup>
     </div>
   );

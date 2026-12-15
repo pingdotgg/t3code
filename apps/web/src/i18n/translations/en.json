@@ -8760,6 +8760,7 @@
   "95f022c48452dc26": "Unknown IndexedDB remove error",
   "209af684ae725118": "Unknown IndexedDB cursor error",
   "3d972ff4e82a7a4a": "Desktop secure storage is unavailable in this system context.",
+  "062c228d9bce8744": "This page isn't available here.",
   "fc37d0dc21caa8aa": [
     "Settled ",
     [
@@ -8967,6 +8968,7 @@
   "9c5be209075e94fd": "Sidebar showing Code",
   "3d242ef978ae0d0d": "Sidebar showing Messaging",
   "0417f74ae6ce9969": "Sidebar showing Bots",
+  "a0fca8859fd720f6": "Sidebar showing the extension",
   "1160ffbcc8f44cbc": ["Opened ", ["title"], " in pane ", ["paneNumber"], " of ", ["totalPanes"]],
   "dc0994a7bd349a7a": ["Focused pane ", ["paneNumber"], ": ", ["title"]],
   "b4dd277fb4fce7e9": [
