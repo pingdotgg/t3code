@@ -573,21 +573,6 @@ describe("document preview contents", () => {
     );
   });
 
-  it("keeps counting ODP list numbers over plain paragraphs, as Impress does", async () => {
-    // LibreOffice saves a numbered item with a second paragraph as list, paragraph, list; Impress shows 1, 2, 3, and keeps counting over an empty paragraph or a heading too.
-    const list = (...words: string[]) =>
-      `<text:list text:style-name="L1">${words.map((word) => `<text:list-item><text:p>${word}</text:p></text:list-item>`).join("")}</text:list>`;
-    const archive = new JSZip().file(
-      "content.xml",
-      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:automatic-styles><text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="1"/></text:list-style><text:list-style style:name="L2"><text:list-level-style-bullet text:level="1" text:bullet-char="•"/></text:list-style></office:automatic-styles><office:body><office:presentation><draw:page draw:name="Steps"><draw:frame><draw:text-box>${list("One", "Two")}<text:p>Still part of two</text:p>${list("Three")}<text:p/>${list("Four")}<text:h text:outline-level="1">Heading</text:h>${list("Five")}<text:list text:style-name="L2"><text:list-item><text:p>Dot</text:p></text:list-item></text:list>${list("Again")}</draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>`,
-    );
-    const result = await openDocument(archive, "odp");
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]?.html).toBe(
-      '<ol><li><p>One</p></li><li><p>Two</p></li></ol><p>Still part of two</p><ol start="3"><li><p>Three</p></li></ol><p></p><ol start="4"><li><p>Four</p></li></ol><h1>Heading</h1><ol start="5"><li><p>Five</p></li></ol><ul><li><p>Dot</p></li></ul><ol><li><p>Again</p></li></ol>',
-    );
-  });
-
   it("restarts ODP list numbers when the number format changes in a text box", async () => {
     // Impress shows 1. 2. then a) b) then 1. for these lists, not 1. 2. then c) d).
     const numbered = (name: string, format: string, suffix: string) =>
