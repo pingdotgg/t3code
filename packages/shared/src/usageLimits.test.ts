@@ -24,6 +24,8 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import "./testing/i18n.ts";
+import { resetCreditChoices } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -1231,5 +1233,37 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("reset credit choices", () => {
+  it("drops a credit whose expiry has passed instead of offering it as expiring in 0m", () => {
+    const choices = resetCreditChoices(
+      {
+        availableCount: 2,
+        nextCreditId: "full_1",
+        nextExpiresAt: "2026-09-03T11:59:00.000Z",
+        options: [
+          {
+            creditId: "full_1",
+            label: "Full reset",
+            description: "Refills your 5-hour and weekly limits.",
+            availableCount: 1,
+            expiresAt: "2026-09-03T11:59:00.000Z",
+          },
+          {
+            creditId: "weekly_1",
+            label: "Weekly reset",
+            description: "Refills your weekly limit.",
+            availableCount: 1,
+            expiresAt: "2026-09-04T12:00:00.000Z",
+          },
+        ],
+      },
+      { instanceId: ProviderInstanceId.make("claude") },
+      now,
+    );
+
+    expect(choices.map((choice) => choice.key)).toEqual(["weekly_1"]);
   });
 });
