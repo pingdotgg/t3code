@@ -49,7 +49,7 @@ for (const extension of [
   setCustomExtension(extension, "xml");
 }
 
-// Variants of formats Highlights lexes, which Pierre maps to no language.
+// Data, build and scene formats Pierre maps to no language, though Highlights lexes each.
 for (const extension of ["geojson", "topojson", "webmanifest", "har"]) {
   setCustomExtension(extension, "json");
 }
