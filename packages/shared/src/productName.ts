@@ -17,7 +17,7 @@ export const DESKTOP_HOME_DIRECTORY = ".moorage-next";
 // The server's names, kept apart from the official T3 Code's so its updater and background service
 // can be used. scripts/lib/moorage-next-identity.ts puts them in at build time.
 
-/** GitHub repository the server's updater reads releases from. */
+/** GitHub repository the server's updater reads releases from; the desktop recovery screen links to it. */
 export const RELEASE_REPOSITORY = "herki18/moorage-next";
 /** systemd unit, scheduled task, and the folder Windows keeps the task's file in. */
 export const SERVICE_NAME = "moorage-next";
