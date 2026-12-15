@@ -1,0 +1,47 @@
+/* Infinite Arch Factory. The names are new, so nothing outside the Factory route changes. */
+@font-face {
+  font-family: "Cormorant Garamond";
+  src: url("./fonts/cormorant-garamond-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --color-arch-cream: #f2ede3;
+  /* Text only, never a background. */
+  --color-arch-forest: #15201a;
+  --color-arch-gold: #7a5f18;
+  --font-arch-display: "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  /* Inter leads here; the app's own stack puts the system font first. */
+  --font-arch-body: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+/* The almanac's labels: true small capitals, which no Tailwind class sets. */
+@utility arch-label {
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.06em;
+}
+
+/*
+ * The shell draws the sidebar toggle over the page, in the colors of the app's own theme. Only while
+ * the sidebar is closed: an open one puts the toggle on its own header.
+ */
+body:has([data-factory-page])
+  [data-sidebar-control]
+  [data-slot="sidebar-trigger"][aria-pressed="false"] {
+  min-width: 44px;
+  min-height: 44px;
+  background: var(--color-arch-cream);
+  color: var(--color-arch-forest);
+  /* Buttons color their icons through this, apart from their text. */
+  --control-icon-color: var(--color-arch-forest);
+  /* The focus ring, which the app mixes to suit its own background. */
+  --contrast-ring: var(--color-arch-forest);
+
+  @media (hover: hover) {
+    &:hover {
+      background: color-mix(in srgb, var(--color-arch-forest) 8%, var(--color-arch-cream));
+    }
+  }
+}

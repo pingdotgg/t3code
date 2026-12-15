@@ -51,3 +51,7 @@ node_modules/
 .pnpm-store/
 
 /packages/ssh/.ssh-launcher-test-*/
+
+# Real factory data. Only fixtures marked synthetic are committed.
+**/factory-snapshot*.json
+.factory-fixtures/

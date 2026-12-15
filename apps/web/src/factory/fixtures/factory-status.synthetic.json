@@ -1,0 +1,391 @@
+{
+  "schemaVersion": 1,
+  "synthetic": true,
+  "mac": {
+    "label": "Synthetic Mac"
+  },
+  "capturedAt": 1765814400000,
+  "sources": {
+    "agents": {
+      "ok": true,
+      "at": 1765814400000,
+      "errorCategory": null
+    },
+    "workers": {
+      "ok": true,
+      "at": 1765814400000,
+      "errorCategory": null
+    },
+    "runs": {
+      "ok": true,
+      "at": 1765814400000,
+      "errorCategory": null
+    },
+    "crews": {
+      "ok": true,
+      "at": 1765813920000,
+      "errorCategory": null
+    },
+    "pullRequests": {
+      "ok": false,
+      "at": 1765814400000,
+      "errorCategory": "needs-sign-in"
+    }
+  },
+  "omitted": {
+    "agents": 0,
+    "workers": 12,
+    "runs": 0,
+    "pullRequests": 0
+  },
+  "agents": [
+    {
+      "key": "0b907cd84bcf",
+      "kind": "chat",
+      "crew": "claude",
+      "model": "synthetic-model-l",
+      "state": "working",
+      "project": "synthetic-almanac",
+      "worktree": "foreman",
+      "title": "Synthetic foreman",
+      "lastAssistantMessage": "Wave 2 is moving. Two reviews are waiting.",
+      "updatedAt": 1765814280000
+    },
+    {
+      "key": "00bb00bdc4d1",
+      "kind": "terminal",
+      "crew": "claude",
+      "state": "waiting",
+      "project": "synthetic-almanac",
+      "worktree": "foreman",
+      "title": "Synthetic teammate",
+      "lastAssistantMessage": null,
+      "updatedAt": 1765813860000,
+      "parentKey": "0b907cd84bcf"
+    }
+  ],
+  "workers": [
+    {
+      "key": "f96badd2bae3",
+      "state": "ready",
+      "stage": "building",
+      "liveness": "live",
+      "flag": null,
+      "attention": [],
+      "project": "synthetic-almanac",
+      "worktree": "ledger-panel",
+      "crew": "grok",
+      "model": "synthetic-model-m",
+      "branch": "factory/wave2-ledger",
+      "runKey": "988e77514a3e",
+      "seat": "senior-1",
+      "startedAt": 1765811400000,
+      "updatedAt": 1765814220000,
+      "lastMessage": "Writing the ledger rows.",
+      "routing": {
+        "reason": "Multi-file build, so a senior seat.",
+        "capacityAtStart": "Claude capped, Grok live."
+      },
+      "rounds": [
+        {
+          "number": 1,
+          "kind": "build",
+          "crew": "opencode",
+          "model": null,
+          "outcome": "failed review"
+        },
+        {
+          "number": 2,
+          "kind": "rescue",
+          "crew": "grok",
+          "model": "synthetic-model-m",
+          "outcome": null
+        }
+      ]
+    },
+    {
+      "key": "98470ecfc80e",
+      "state": "failed",
+      "stage": "failed",
+      "liveness": "exited",
+      "flag": "failed",
+      "attention": ["synthetic-attention"],
+      "project": "synthetic-orchard",
+      "worktree": "import-fix",
+      "crew": "opencode",
+      "model": null
+    },
+    {
+      "key": "5d1e7a90c3b2",
+      "state": "ready",
+      "stage": "building",
+      "liveness": "live",
+      "flag": "stalled",
+      "attention": [],
+      "project": "synthetic-almanac",
+      "worktree": "quiet-panel",
+      "crew": "claude",
+      "model": "synthetic-model-l",
+      "branch": "factory/wave2-quiet",
+      "runKey": "988e77514a3e",
+      "updatedAt": 1765811400000
+    },
+    {
+      "key": "7c42f0d8e61a",
+      "state": "ready",
+      "stage": "needs-you",
+      "liveness": "unverifiable",
+      "flag": "unverifiable",
+      "attention": ["unverifiable"],
+      "project": "synthetic-orchard",
+      "worktree": "lost-import",
+      "crew": null,
+      "model": null,
+      "runKey": "988e77514a3e"
+    },
+    {
+      "key": "bc0c7145311e",
+      "state": "succeeded",
+      "stage": "done",
+      "liveness": "exited",
+      "flag": null,
+      "attention": [],
+      "project": null,
+      "worktree": null,
+      "crew": null,
+      "model": null
+    }
+  ],
+  "runs": [
+    {
+      "key": "988e77514a3e",
+      "objective": "Wave 2: synthetic panels",
+      "wave": 2
+    }
+  ],
+  "crews": [
+    {
+      "id": "claude",
+      "name": "Synthetic crew A",
+      "state": "capped",
+      "detail": "resets in 3 hours",
+      "checkedAt": 1765813920000,
+      "resetsAt": 1765825200000
+    },
+    {
+      "id": "grok",
+      "name": "Synthetic crew B",
+      "state": "live",
+      "detail": "answered",
+      "checkedAt": 1765813920000,
+      "resetsAt": null
+    },
+    {
+      "id": "opencode",
+      "name": "Synthetic crew C",
+      "state": "needs-top-up",
+      "detail": "synthetic balance used up",
+      "checkedAt": 1765813920000,
+      "resetsAt": null
+    },
+    {
+      "id": "retired",
+      "name": "Synthetic crew D",
+      "state": "off-team",
+      "detail": "cancelled",
+      "checkedAt": 1765813920000,
+      "resetsAt": null
+    }
+  ],
+  "projects": [
+    {
+      "key": "synthetic-almanac",
+      "name": "Synthetic Almanac",
+      "repo": "example-org/almanac",
+      "source": {
+        "ok": true,
+        "at": 1765814400000,
+        "errorCategory": null
+      },
+      "pullRequests": [
+        {
+          "number": 14,
+          "title": "Synthetic ledger panel",
+          "state": "open",
+          "draft": false,
+          "branch": "factory/wave2-ledger",
+          "wave": 2,
+          "createdAt": 1765796400000,
+          "mergedAt": null,
+          "builderFamily": "grok",
+          "reviewerFamily": "claude",
+          "touchesSpine": true,
+          "ci": "passing",
+          "localCheck": "pass",
+          "gates": {
+            "verdict": "pass",
+            "security": "pending",
+            "design": "not-needed",
+            "qa": "pending"
+          }
+        },
+        {
+          "number": 13,
+          "title": "Synthetic route shell",
+          "state": "merged",
+          "draft": false,
+          "branch": "factory/wave1-shell",
+          "wave": 1,
+          "createdAt": 1765641600000,
+          "mergedAt": 1765728000000
+        }
+      ],
+      "mergesByDay": [
+        {
+          "day": "2025-12-14",
+          "count": 1
+        }
+      ],
+      "knownFindings": 2,
+      "links": {
+        "guide": "https://example.org/guide",
+        "board": "https://example.org/board",
+        "spec": "https://example.org/spec"
+      }
+    },
+    {
+      "key": "synthetic-orchard",
+      "name": "Synthetic Orchard",
+      "repo": "example-org/orchard",
+      "source": {
+        "ok": false,
+        "at": 1765814400000,
+        "errorCategory": "needs-sign-in"
+      },
+      "pullRequests": [],
+      "mergesByDay": []
+    }
+  ],
+  "foremen": [
+    {
+      "project": "synthetic-almanac",
+      "agentKey": "0b907cd84bcf"
+    },
+    {
+      "project": "synthetic-orchard",
+      "agentKey": null
+    }
+  ],
+  "seats": [
+    {
+      "id": "senior-1",
+      "name": "Senior 1",
+      "crew": "grok",
+      "model": "synthetic-model-m",
+      "agentKey": null,
+      "workerKey": "f96badd2bae3"
+    },
+    {
+      "id": "reviewer-a",
+      "name": "Reviewer A",
+      "crew": "claude",
+      "model": "synthetic-model-l",
+      "agentKey": null,
+      "workerKey": null,
+      "reviewsWaiting": 2
+    }
+  ],
+  "mergeQueue": {
+    "state": "stopped",
+    "stoppedBecause": "The check on main is red.",
+    "entries": [
+      {
+        "project": "synthetic-almanac",
+        "number": 14
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "project": "synthetic-orchard",
+      "name": "synthetic_add_rows",
+      "backedUpAt": 1765807200000,
+      "appliedAt": 1765810800000,
+      "verifiedAt": null
+    }
+  ],
+  "runner": {
+    "state": "online",
+    "checkedAt": 1765814160000
+  },
+  "needsYou": [
+    {
+      "key": "c50fbe561e90",
+      "kind": "decision",
+      "title": "Pick a synthetic provider",
+      "project": "synthetic-orchard",
+      "since": 1765803600000,
+      "choices": ["Provider A", "Provider B"],
+      "url": null
+    },
+    {
+      "key": "d7a7ebb77d88",
+      "kind": "top-up",
+      "title": "Synthetic crew C needs a top-up",
+      "project": null,
+      "since": 1765813920000,
+      "choices": [],
+      "url": "https://example.org/billing"
+    }
+  ],
+  "bakeOffs": [
+    {
+      "key": "0c3719855fd6",
+      "project": "synthetic-almanac",
+      "title": "Synthetic home screen",
+      "briefUrl": "https://example.org/brief",
+      "builds": {
+        "done": 10,
+        "total": 10
+      },
+      "judged": 4,
+      "pairs": [
+        {
+          "direction": "Ledger",
+          "a": {
+            "w1440": "https://example.org/a-1440.png",
+            "w768": "https://example.org/a-768.png",
+            "w390": "https://example.org/a-390.png"
+          },
+          "b": {
+            "w1440": "https://example.org/b-1440.png",
+            "w768": "https://example.org/b-768.png",
+            "w390": "https://example.org/b-390.png"
+          },
+          "pick": null
+        }
+      ],
+      "overallPick": null,
+      "revealedKey": null
+    }
+  ],
+  "specs": [
+    {
+      "project": "synthetic-almanac",
+      "title": "Synthetic spec",
+      "path": "docs/specs/synthetic.md",
+      "updatedAt": 1765728000000,
+      "state": "draft"
+    }
+  ],
+  "macs": [
+    {
+      "label": "Synthetic Studio",
+      "snapshotAt": 1765814040000,
+      "kitCommit": "0000000",
+      "installDone": true,
+      "crewsSignedIn": ["claude", "grok"],
+      "orcaVersion": "0.0.0"
+    }
+  ]
+}
