@@ -132,6 +132,8 @@ import * as BotSkillsHandlers from "./toolkits/botSkills/handlers.ts";
 import { BotSkillsToolkit } from "./toolkits/botSkills/tools.ts";
 import * as BotFleetHandlers from "./toolkits/botFleet/handlers.ts";
 import { BotFleetToolkit } from "./toolkits/botFleet/tools.ts";
+import * as ServerExtensionHost from "../extensions/ServerExtensionHost.ts";
+import { extensionHandlers, extensionToolkit } from "./toolkits/extension/tools.ts";
 import * as MessagingHandlers from "./toolkits/messaging/handlers.ts";
 import { MessagingToolkit } from "./toolkits/messaging/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
@@ -1725,6 +1727,16 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
+/** The build extension's tools, when it added any (docs/internals/18_extension-slot.md). */
+const layerExtensionToolkit = Layer.unwrap(
+  Effect.map(Effect.serviceOption(ServerExtensionHost.ServerExtensionHost), (host) => {
+    const tools = Option.match(host, { onNone: () => [], onSome: ({ tools }) => tools });
+    if (tools.length === 0) return Layer.empty;
+    const toolkit = extensionToolkit(tools);
+    return toolkitRegistration(toolkit, extensionHandlers(toolkit, tools));
+  }),
+);
+
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
@@ -1749,6 +1761,7 @@ export const layerTools = Layer.mergeAll(
   layerBotSkillsToolkit,
   layerBotFleetToolkit,
   layerMessagingToolkit,
+  layerExtensionToolkit,
 );
 
 const enabledWhenFallbackClient = {

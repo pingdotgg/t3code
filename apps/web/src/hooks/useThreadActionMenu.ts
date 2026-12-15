@@ -1,3 +1,4 @@
+import { isPersistentBotChat } from "@t3tools/contracts";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -159,8 +160,10 @@ export function useThreadActionMenu(input: {
     const now = new Date();
     const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
     const supports = {
-      settlement: configLoaded,
-      autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
+      settlement: configLoaded && !isPersistentBotChat(thread.id),
+      autoSettleOptOut:
+        !isPersistentBotChat(thread.id) &&
+        readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
       snooze: configLoaded,
       pinning: configLoaded,
       titleRegeneration: configLoaded,

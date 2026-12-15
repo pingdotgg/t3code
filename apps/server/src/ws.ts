@@ -142,6 +142,7 @@ import {
   type PullRequestRef,
   WS_METHODS,
   WsRpcGroup,
+  isExtensionRpcMethod,
 } from "@t3tools/contracts";
 import {
   HttpRouter,
@@ -153,6 +154,7 @@ import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
+import * as ServerExtensionHost from "./extensions/ServerExtensionHost.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
@@ -1337,11 +1339,15 @@ const isRemainingWsRpc = (rpc: ServerWsRpc): rpc is RemainingWsRpc =>
 const isSplitWsRpc = (rpc: RemainingWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isOtherWsRpc = (rpc: RemainingWsRpc): rpc is Exclude<RemainingWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
+  !isSplitWsRpc(rpc) && !isExtensionRpcMethod(rpc._tag);
 const remainingWsRpcs = serverWsRpcs.filter(isRemainingWsRpc);
 const SplitWsRpcGroup = RpcGroup.make(...remainingWsRpcs.filter(isSplitWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...remainingWsRpcs.filter(isOtherWsRpc));
 const RemainingWsRpcGroup = RpcGroup.make(...remainingWsRpcs);
+// The build's extension RPCs: in the group at runtime only, served by its own handlers.
+const ExtensionWsRpcGroup = RpcGroup.make(
+  ...serverWsRpcs.filter((rpc) => isExtensionRpcMethod(rpc._tag)),
+) as unknown as RpcGroup.RpcGroup<never>;
 function toAuthAccessStreamEvent(
   change: Exclude<
     PairingGrantStore.BootstrapCredentialChange | SessionStore.SessionCredentialChange,
@@ -3623,6 +3629,11 @@ const layerWsRpc = (
           return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
         });
 
+        // Absent in tests that build the socket layer alone: then no extension RPC is served.
+        const extensionRpcHandlers = Option.match(
+          yield* Effect.serviceOption(ServerExtensionHost.ServerExtensionHost),
+          { onNone: () => ({}), onSome: (host) => host.rpcHandlers },
+        );
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.issuesList]: (input) => issues.list(input),
           [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
@@ -3646,6 +3657,7 @@ const layerWsRpc = (
           [WS_METHODS.teamRelayRotateKey]: () => teamRelay.rotateKey,
           [WS_METHODS.teamRelayStartTruSphereSignIn]: (input) =>
             teamRelay.startTruSphereSignIn(input),
+          [WS_METHODS.teamRelayConnectTruSphere]: () => teamRelay.connectTruSphere,
           [WS_METHODS.teamRelayCompleteTruSphereSignIn]: (input) =>
             teamRelay.completeTruSphereSignIn(input),
           [WS_METHODS.teamRelayCancelTruSphereSignIn]: (input) =>
@@ -5066,8 +5078,11 @@ const layerWsRpc = (
         const otherHandlers: Pick<typeof handlers, Exclude<RemainingWsRpc, SplitWsRpc>["_tag"]> =
           handlers;
         return Context.merge(
-          yield* SplitWsRpcGroup.toHandlers(splitHandlers),
-          yield* OtherWsRpcGroup.toHandlers(otherHandlers),
+          Context.merge(
+            yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+            yield* OtherWsRpcGroup.toHandlers(otherHandlers),
+          ),
+          yield* ExtensionWsRpcGroup.toHandlers(extensionRpcHandlers as never),
         );
       }),
     ),
@@ -5238,6 +5253,11 @@ export const layer = Layer.unwrap(
     const botSafety = yield* BotSafety.BotSafety;
     const botSecretRequests = yield* BotSecretRequests.BotSecretRequests;
     const botBundles = yield* BotBundles.BotBundles;
+    // server.ts provides it; tests that serve this layer alone run without an extension.
+    const extensionHost = Option.getOrElse(
+      yield* Effect.serviceOption(ServerExtensionHost.ServerExtensionHost),
+      () => ServerExtensionHost.none,
+    );
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5285,6 +5305,7 @@ export const layer = Layer.unwrap(
                   Layer.succeed(BotSafety.BotSafety, botSafety),
                   Layer.succeed(BotSecretRequests.BotSecretRequests, botSecretRequests),
                   Layer.succeed(BotBundles.BotBundles, botBundles),
+                  Layer.succeed(ServerExtensionHost.ServerExtensionHost, extensionHost),
                 ),
               ),
               Layer.provide(OtlpEndpointCheck.layer),

@@ -90,8 +90,12 @@ const harness = (world: World, truSphereUrl: string) =>
         Layer.succeed(
           KevBinding.KevBinding,
           KevBinding.KevBinding.of({
-            bind: () => Effect.void,
+            bind: () => Effect.succeed({ _tag: "bound", expiresAt: 0 }),
+            bindRelay: () => Effect.succeed({ _tag: "bound", expiresAt: 0 }),
+            needsRelayBind: Effect.succeed(false),
+            status: Effect.succeed({ state: "bound", expiresAt: 0, lastFailure: null }),
             forget: Effect.void,
+            authorizeRequest: () => Effect.succeedNone,
             authorize: ({ bot }) =>
               Effect.succeed(
                 world.signedIn

@@ -1,7 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
-import type { EnvironmentId, TruSphereProfileClaims } from "@t3tools/contracts";
+import {
+  TeamRelayError,
+  type EnvironmentId,
+  type TruSphereProfileClaims,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { msg, T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -16,6 +21,8 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { newClientSessionId, truSphereSignInTransport } from "./truSphereSignIn.logic";
 
+const isTeamRelayError = Schema.is(TeamRelayError);
+
 type Pending = {
   readonly url: string;
   /** Null when an older server didn't name the sign-in; then it can only time out. */
@@ -24,15 +31,16 @@ type Pending = {
 };
 
 /**
- * Binds the server's relay key to the person signing in with TruSphere. On the server's own
- * machine TruSphere posts back to it; anywhere else its page shows a one-use code to paste here,
- * redeemed over this client's connection. Cancel makes a late callback or code fail.
+ * Binds the server's relay key through TruSphere's Google sign-in: loopback on the server's own
+ * machine, a one-use code to paste anywhere else. Connecting to TruSphere alone asks the relay to
+ * vouch for the key first; Google follows only when the server says relay trust isn't available.
  */
 export function TruSphereSignIn({
   environmentId,
   onReturn,
   onSignedIn,
   size = "sm",
+  truSphereOnly = false,
 }: {
   readonly environmentId: EnvironmentId;
   /** `default` where the sign-in is a page's one call to action. */
@@ -40,6 +48,8 @@ export function TruSphereSignIn({
   /** The browser closed and this window has focus again: the status may have changed. */
   readonly onReturn: () => void;
   readonly onSignedIn?: (claims: TruSphereProfileClaims | null) => void;
+  /** Connects this server to TruSphere only, leaving the relay sign-in as it is. */
+  readonly truSphereOnly?: boolean;
 }) {
   const gt = useGT();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -48,6 +58,9 @@ export function TruSphereSignIn({
   );
   const start = useAtomCommand(teamRelayEnvironment.startTruSphereSignIn, {
     label: "start TruSphere sign-in",
+  });
+  const connectWithRelay = useAtomCommand(teamRelayEnvironment.connectTruSphere, {
+    label: "connect TruSphere through Messaging",
   });
   const complete = useAtomCommand(teamRelayEnvironment.completeTruSphereSignIn, {
     label: "complete TruSphere sign-in",
@@ -95,15 +108,37 @@ export function TruSphereSignIn({
     }
   };
 
+  /** True when the relay vouched; false to go on with Google. */
+  const viaRelay = async () => {
+    const result = await connectWithRelay({ environmentId, input: {} });
+    if (result._tag === "Success") return result.value.connected;
+    const error = squashAtomCommandFailure(result);
+    // An older server has no relay trust; anything else is a refusal worth showing.
+    if (!isTeamRelayError(error)) return false;
+    fail(result);
+    return null;
+  };
+
   const signIn = async () => {
     setBusy(true);
     setFailure(null);
+    if (truSphereOnly) {
+      const connected = await viaRelay();
+      if (connected !== false) {
+        setBusy(false);
+        if (connected) onSignedIn?.(null);
+        return;
+      }
+    }
     const transport = truSphereSignInTransport({
       isElectron,
       isPrimaryEnvironment: environmentId === primaryEnvironmentId,
       pageHostname: window.location.hostname,
     });
-    const result = await start({ environmentId, input: { transport, clientSessionId } });
+    const result = await start({
+      environmentId,
+      input: { transport, clientSessionId, ...(truSphereOnly ? { truSphereOnly } : {}) },
+    });
     setBusy(false);
     if (result._tag !== "Success") {
       fail(result);
@@ -151,7 +186,7 @@ export function TruSphereSignIn({
       <div className="flex flex-col gap-2">
         <div>
           <Button size={size} disabled={!canStart || busy} onClick={signIn}>
-            <T>Sign in with TruSphere</T>
+            {truSphereOnly ? <T>Connect to TruSphere</T> : <T>Sign in with TruSphere</T>}
           </Button>
         </div>
         {failure ? (

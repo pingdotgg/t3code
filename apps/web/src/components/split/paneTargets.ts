@@ -4,6 +4,7 @@ import { type M, mSource, msg } from "gt-react";
 import type { DraftId } from "../../composerDraftStore";
 
 import type { BotDrawerSection } from "../bots/botPresentation";
+import { extensionPaneTitle, isExtensionPanePath } from "../../extensions/webExtension";
 import type { AppSection } from "../sidebar/mainAppLocation";
 
 const SHELL_LESS_PATHS = new Set([
@@ -71,7 +72,9 @@ export type PaneTarget =
       readonly kind: "utility";
       readonly page: UtilityPageKind;
       readonly search?: Readonly<Record<string, string>>;
-    };
+    }
+  /** A route of the build's extension that it offers as a pane; `path` is `/x/<id>/…`. */
+  | { readonly kind: "extension"; readonly path: string };
 
 /** Stable identity key for single-instance deduplication across panes. */
 export function paneTargetKey(target: PaneTarget): string {
@@ -98,6 +101,8 @@ export function paneTargetKey(target: PaneTarget): string {
       return `settings:${target.section}`;
     case "utility":
       return `utility:${target.page}`;
+    case "extension":
+      return `extension:${target.path}`;
   }
 }
 
@@ -143,6 +148,8 @@ export function paneTargetToHref(target: PaneTarget): string {
       );
     case "utility":
       return appendSearchParams(`/${target.page}`, target.search);
+    case "extension":
+      return target.path;
   }
 }
 
@@ -189,6 +196,7 @@ const RESERVED_TOP_LEVEL_SEGMENTS = new Set([
   "connect-agent",
   "approve-agent",
   "guest",
+  "x",
 ]);
 
 /** Translates a router href (pathname + optional query string) into a PaneTarget, or null for non-pane routes. */
@@ -301,6 +309,10 @@ export function hrefToPaneTarget(
     };
   }
 
+  if (segments[0] === "x" && isExtensionPanePath(pathname)) {
+    return { kind: "extension", path: pathname };
+  }
+
   if (segments.length === 2 && !RESERVED_TOP_LEVEL_SEGMENTS.has(segments[0]!)) {
     return {
       kind: "thread",
@@ -327,6 +339,8 @@ export function appSectionForPaneTarget(target: PaneTarget): AppSection {
     case "settings":
     case "utility":
       return "code";
+    case "extension":
+      return "extension";
   }
 }
 
@@ -399,6 +413,8 @@ export function isPaneTarget(value: unknown): value is PaneTarget {
           candidate.page === "workflows") &&
         (candidate.search === undefined || isStringRecord(candidate.search))
       );
+    case "extension":
+      return typeof candidate.path === "string" && candidate.path.startsWith("/x/");
     default:
       return false;
   }
@@ -453,5 +469,7 @@ export function paneTargetFallbackTitle(target: PaneTarget, m: M = mSource): str
       if (target.page === "issues") return m(msg("Issues"));
       if (target.page === "usage") return m(msg("Usage"));
       return m(msg("Workflows"));
+    case "extension":
+      return extensionPaneTitle(target.path);
   }
 }

@@ -9728,6 +9728,7 @@
   "95f022c48452dc26": "Nieznany błąd usuwania IndexedDB",
   "209af684ae725118": "Nieznany błąd kursora IndexedDB",
   "3d972ff4e82a7a4a": "Bezpieczny magazyn desktopa jest niedostępny w tym kontekście systemowym.",
+  "062c228d9bce8744": "Ta strona nie jest tu dostępna.",
   "fc37d0dc21caa8aa": [
     "Dokończono ",
     [
@@ -9951,6 +9952,7 @@
   "9c5be209075e94fd": "Panel boczny pokazuje Kod",
   "3d242ef978ae0d0d": "Panel boczny pokazuje Wiadomości",
   "0417f74ae6ce9969": "Panel boczny pokazuje Boty",
+  "a0fca8859fd720f6": "Pasek boczny pokazuje rozszerzenie",
   "1160ffbcc8f44cbc": ["Otwarto ", ["title"], " w panelu ", ["paneNumber"], " z ", ["totalPanes"]],
   "dc0994a7bd349a7a": ["Aktywny panel ", ["paneNumber"], ": ", ["title"]],
   "b4dd277fb4fce7e9": [
@@ -14564,6 +14566,7 @@
   "149d64db22200d11": "Oczekiwanie na logowanie do TruSphere… Dokończ w przeglądarce; widok odświeży się po powrocie.",
   "35fb91c74a8df15c": "Oczekiwanie na logowanie do TruSphere… Gdy TruSphere wyświetli kod, wklej go tutaj.",
   "0e37c41fb3c9259c": "Kod z TruSphere",
+  "812816edca6afcf2": "Connect to TruSphere",
   "f73d268860cf054a": "Zaloguj się przez TruSphere",
   "324957ed4bcae4ad": "Otwórz przeglądarkę ponownie",
   "148cf2b3cf1dc68a": "Interfejs API schowka jest niedostępny podczas kopiowania kodu logowania.",
@@ -23177,6 +23180,28 @@
   "371562c413c2b820": "Użyj adresu https://.",
   "e82783075866da52": "Zaloguj się przez TruSphere",
   "62fe8dc46ff0b5e0": "Wiąże klucz tego serwera z Twoim kontem relay za pomocą służbowego konta Google, w przeglądarce. Na innym komputerze TruSphere wyświetli kod do wklejenia tutaj.",
+  "edb905d5bb0c670d": "This server can reach TruSphere for you.",
+  "8bedc63a8003e829": [
+    "This server can reach TruSphere for you until ",
+    ["date"],
+    ". It renews on its own."
+  ],
+  "54b05de04cd5efd6": "The connection expired. Connect again to keep using TruSphere here.",
+  "b2061e9c77718f93": "This server's key changed since it connected. Connect again.",
+  "2235d047a1235374": "The TruSphere URL changed since this server connected. Connect again.",
+  "021ec540d89000de": "Features that use TruSphere need this server to be connected. You stay signed in to Messaging.",
+  "30061b2e2328ce8d": "The last try failed: Messaging couldn't be reached.",
+  "3e6ec6cf42fe3917": [
+    "The last try failed: Messaging wouldn't vouch for this server (",
+    ["code"],
+    ")."
+  ],
+  "d7ec5b74019ac0f9": ["The last try failed: TruSphere refused it (", ["code"], ")."],
+  "b521c487b6aa1305": "The last try failed: TruSphere couldn't be reached.",
+  "6ee34257b4f48be8": "The last try failed: no TruSphere URL was set.",
+  "4b6091e5fbeee7b3": "The last try failed: this server had no Messaging key yet.",
+  "ee92e456753677ce": "The last try failed.",
+  "158dec5729f89e0e": "TruSphere connection",
   "50fdc5cb506571c5": "Wiąże klucz tego serwera z Twoim kontem w przekaźniku. Użyj służbowego konta Google.",
   "273e5020d6d21977": "Logowanie przez Google działa w przeglądarce. Otwórz ten serwer w T3 Code w przeglądarce i zaloguj się tam; klucz jest ten sam.",
   "825375b2860cc664": "Wpisz URL przekaźnika, aby utworzyć klucz tego serwera.",
@@ -24447,6 +24472,7 @@
   "f1d6eafab620f7a8": "nowy 1password sejf op cli konto",
   "868393efee1be61b": "Połączenie z usługą wiadomości",
   "7814052c9b01eaab": "zespół przekaźnik nostr url klucz organizacja logowanie trusphere stan google id klient",
+  "33523202cc86a768": "trusphere connect binding kev work sign in not connected expired",
   "559c201bd020f738": "Obecność i potwierdzenia odczytu w wiadomościach",
   "69a8b66a673e6091": "nie przeszkadzać dnd zajęty status online zaraz wracam wyświetlono potwierdzenia odczytu pisze",
   "805d8d6addd1fadf": "Wiadomości: osoby, boty i administracja organizacji",

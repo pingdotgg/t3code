@@ -140,7 +140,6 @@ export function WorkspacePaneFrame({
       data-workspace-pane={pane.id}
       data-pane-focused={isFocused ? "true" : "false"}
       data-split-pane-unfocused={!isFocused && visiblePaneCount > 1 ? "true" : undefined}
-      data-side-chat-pane={isSecondaryCodePane ? "" : undefined}
       data-split-thread-pane={isSecondaryCodePane ? "" : undefined}
       className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background outline-none"
       onPointerDownCapture={(event) => {
@@ -364,11 +363,9 @@ export function WorkspacePaneFrame({
           ) : (
             <PaneContentRenderer
               target={target}
-              isPrimaryCodePane={isPrimaryCodePane}
               isSplit={isSplit}
               background={background}
               onNavigateInPane={onNavigateInPane}
-              onPromoteToPrimary={onSwapWithPrimary}
               onGoBack={onGoBack}
               canGoBack={canBack}
               onClose={onClose}

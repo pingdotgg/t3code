@@ -13,6 +13,7 @@ import {
   type AuthEnvironmentScope,
   mcpClientScopes,
 } from "./auth.ts";
+import { EXTENSION_RPC_SCOPES, isExtensionRpcMethod } from "./extension.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
@@ -59,6 +60,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.teamRelayAdmin]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayRotateKey]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayStartTruSphereSignIn]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayConnectTruSphere]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayCompleteTruSphereSignIn]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayCancelTruSphereSignIn]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayCompliance]: AuthSettingsWriteScope,
@@ -185,6 +187,10 @@ export function clientRpcRequiredScopes(
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  if (isExtensionRpcMethod(method)) {
+    const scope = EXTENSION_RPC_SCOPES[method];
+    return scope === AuthOrchestrationOperateScope ? [scope] : [];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]

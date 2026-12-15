@@ -37,6 +37,9 @@ const workspaceFiles = [
   "packages/audio-cpp/package.json",
   "packages/client-runtime/package.json",
   "packages/contracts/package.json",
+  // The build-time extension slot: its API and the no-op default the apps resolve without one.
+  "packages/extension-api/package.json",
+  "packages/extension-default/package.json",
   "packages/shared/package.json",
   "packages/ssh/package.json",
   "packages/tailscale/package.json",

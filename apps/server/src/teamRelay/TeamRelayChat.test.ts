@@ -68,6 +68,7 @@ const ALICE_LAPTOP_KEY = new Uint8Array(32).fill(3);
 const BOB_LAPTOP_KEY = new Uint8Array(32).fill(4);
 const ALICE_LAPTOP = publicKeyOf(ALICE_LAPTOP_KEY);
 const BOB_LAPTOP = publicKeyOf(BOB_LAPTOP_KEY);
+const CAROL = publicKeyOf(new Uint8Array(32).fill(6));
 
 type Level = "view" | "comment" | "suggest" | "prompt" | "full";
 
@@ -120,6 +121,8 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   readonly unscopedSearch?: boolean;
   /** Accepts presence and typing (relayed, never stored) and read receipts (stored). */
   readonly presence?: boolean;
+  /** A relay from before `teamrelay.listcontacts`: unknown method. */
+  readonly noContacts?: boolean;
 }) {
   const alice: Person = { id: "p-alice", name: "Alice", confidential: false };
   const bob: Person = { id: "p-bob", name: "Bob", confidential: false };
@@ -720,6 +723,44 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
               },
             });
           }
+          case "teamrelay.listcontacts": {
+            if (options.noContacts) return reply({ error: `unknown method ${method}` }, 400);
+            const guest = caller.orgRole?.endsWith("_guest") === true;
+            const shares = (id: string) =>
+              [...channels.values()].some(
+                (c) => c.kind !== "t3_thread" && c.members.has(id) && c.members.has(caller.id),
+              );
+            const byId = new Map([...people.values()].map((p) => [p.id, p] as const));
+            return reply({
+              result: [...byId.values()]
+                .filter((p) => !guest || p.id === caller.id || shares(p.id))
+                .map((p) => ({
+                  id: p.id,
+                  displayName: p.name,
+                  orgRole: p.orgRole ?? "member",
+                  pubkeys: keysOf(p.id),
+                })),
+            });
+          }
+          case "teamrelay.listpeople": {
+            if (caller.orgRole !== "admin") return reply({ error: "admins only" }, 403);
+            const byId = new Map([...people.values()].map((p) => [p.id, p] as const));
+            return reply({
+              result: [...byId.values()].map((p) => ({
+                id: p.id,
+                email: p.email ?? `${p.id}@x.test`,
+                displayName: p.name,
+                orgRole: p.orgRole ?? "member",
+                status: "active",
+                guestExpiresAt: null,
+                keys: keysOf(p.id).map((pubkey) => ({
+                  pubkey,
+                  addedAt: "2026-01-01T00:00:00Z",
+                  revokedAt: null,
+                })),
+              })),
+            });
+          }
           default:
             return reply({ error: "admins only" }, 403);
         }
@@ -1218,6 +1259,79 @@ describe("TeamRelayChat", () => {
             { pubkey: BOB_LAPTOP, displayName: "Bob", sameAs: BOB },
           ]),
         );
+      }),
+    );
+  });
+
+  it.effect("lists someone who never opened Messaging, from the directory, and DMs them", () => {
+    return withRelay({ checkLevels: true }, (fake) =>
+      Effect.gen(function* () {
+        fake.people.set(CAROL, { id: "p-carol", name: "Carol", confidential: false });
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const overview = yield* chat.overview;
+        expect(fake.events.some((e) => e.kind === KIND.profile && e.pubkey === CAROL)).toBe(false);
+        expect(overview.people).toEqual(
+          expect.arrayContaining([
+            { pubkey: BOB, displayName: "Bob" },
+            { pubkey: CAROL, displayName: "Carol" },
+          ]),
+        );
+        const { groupId } = yield* chat.act({ _tag: "startDm", people: [CAROL] });
+        const dm = (yield* chat.overview).channels.find((c) => c.groupId === groupId);
+        expect(dm).toMatchObject({ kind: "dm", member: true });
+        expect([...dm!.members].sort()).toEqual([ALICE, CAROL].sort());
+      }),
+    );
+  });
+
+  it.effect("shows a guest only the people they share a channel with", () => {
+    return withRelay({ checkLevels: true }, (fake) =>
+      Effect.gen(function* () {
+        fake.people.set(CAROL, { id: "p-carol", name: "Carol", confidential: false });
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const { groupId } = yield* chat.act({ _tag: "createChannel", name: "Ops", private: true });
+        yield* fake.addMember(groupId!, "p-bob");
+        fake.people.get(ALICE)!.orgRole = "single_channel_guest";
+        const keys = (yield* chat.overview).people.map((p) => p.pubkey);
+        expect(keys).toContain(BOB);
+        expect(keys).not.toContain(CAROL);
+      }),
+    );
+  });
+
+  it.effect("lists a person with several keys once, though neither key published a profile", () => {
+    return withRelay({ checkLevels: true, laptops: true }, () =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const overview = yield* chat.overview;
+        expect(overview.people).toEqual(
+          expect.arrayContaining([
+            { pubkey: BOB, displayName: "Bob" },
+            { pubkey: BOB_LAPTOP, displayName: "Bob", sameAs: BOB },
+            { pubkey: ALICE_LAPTOP, displayName: "Alice", sameAs: ALICE },
+          ]),
+        );
+        const pickable = overview.people.filter(
+          (p) => p.pubkey !== overview.me && p.sameAs === undefined,
+        );
+        expect(pickable.filter((p) => p.displayName === "Bob")).toHaveLength(1);
+        const { groupId } = yield* chat.act({ _tag: "startDm", people: [BOB_LAPTOP] });
+        expect((yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId).toBe(groupId);
+      }),
+    );
+  });
+
+  it.effect("falls back to the Admin people list on a relay without listcontacts", () => {
+    return withRelay({ checkLevels: true, noContacts: true }, (fake) =>
+      Effect.gen(function* () {
+        fake.people.set(CAROL, { id: "p-carol", name: "Carol", confidential: false });
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        expect((yield* chat.overview).people.map((p) => p.pubkey)).not.toContain(CAROL);
+        fake.people.get(ALICE)!.orgRole = "admin";
+        expect((yield* chat.overview).people).toContainEqual({
+          pubkey: CAROL,
+          displayName: "Carol",
+        });
       }),
     );
   });

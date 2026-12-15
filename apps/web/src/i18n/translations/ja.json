@@ -8304,6 +8304,7 @@
   "95f022c48452dc26": "不明な IndexedDB 削除エラー",
   "209af684ae725118": "不明な IndexedDB カーソルエラー",
   "3d972ff4e82a7a4a": "このシステムのコンテキストではデスクトップのセキュアストレージを利用できません。",
+  "062c228d9bce8744": "このページはここでは利用できません。",
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -8490,6 +8491,7 @@
   "9c5be209075e94fd": "サイドバーにコードを表示中",
   "3d242ef978ae0d0d": "サイドバーにメッセージを表示中",
   "0417f74ae6ce9969": "サイドバーにボットを表示中",
+  "a0fca8859fd720f6": "サイドバーに拡張機能を表示中",
   "1160ffbcc8f44cbc": [["title"], "をペイン", ["paneNumber"], "/", ["totalPanes"], "で開きました"],
   "dc0994a7bd349a7a": ["ペイン", ["paneNumber"], "にフォーカス: ", ["title"]],
   "b4dd277fb4fce7e9": [
@@ -12894,6 +12896,7 @@
   "149d64db22200d11": "TruSphere のサインインを待っています… ブラウザで完了してください。戻ると表示が更新されます。",
   "35fb91c74a8df15c": "TruSphere のサインインを待っています… TruSphere にコードが表示されたら、ここに貼り付けてください。",
   "0e37c41fb3c9259c": "TruSphere のコード",
+  "812816edca6afcf2": "Connect to TruSphere",
   "f73d268860cf054a": "TruSphere でサインイン",
   "324957ed4bcae4ad": "ブラウザを再度開く",
   "148cf2b3cf1dc68a": "サインインコードのコピー中にクリップボード API を利用できません。",
@@ -20712,6 +20715,28 @@
   "371562c413c2b820": "https:// のアドレスを使用してください。",
   "e82783075866da52": "TruSphere でサインイン",
   "62fe8dc46ff0b5e0": "ブラウザで仕事用の Google アカウントを使い、このサーバーのキーをリレーアカウントに紐付けます。別のコンピューターからの場合は、TruSphere に表示されるコードをここに貼り付けます。",
+  "edb905d5bb0c670d": "This server can reach TruSphere for you.",
+  "8bedc63a8003e829": [
+    "This server can reach TruSphere for you until ",
+    ["date"],
+    ". It renews on its own."
+  ],
+  "54b05de04cd5efd6": "The connection expired. Connect again to keep using TruSphere here.",
+  "b2061e9c77718f93": "This server's key changed since it connected. Connect again.",
+  "2235d047a1235374": "The TruSphere URL changed since this server connected. Connect again.",
+  "021ec540d89000de": "Features that use TruSphere need this server to be connected. You stay signed in to Messaging.",
+  "30061b2e2328ce8d": "The last try failed: Messaging couldn't be reached.",
+  "3e6ec6cf42fe3917": [
+    "The last try failed: Messaging wouldn't vouch for this server (",
+    ["code"],
+    ")."
+  ],
+  "d7ec5b74019ac0f9": ["The last try failed: TruSphere refused it (", ["code"], ")."],
+  "b521c487b6aa1305": "The last try failed: TruSphere couldn't be reached.",
+  "6ee34257b4f48be8": "The last try failed: no TruSphere URL was set.",
+  "4b6091e5fbeee7b3": "The last try failed: this server had no Messaging key yet.",
+  "ee92e456753677ce": "The last try failed.",
+  "158dec5729f89e0e": "TruSphere connection",
   "50fdc5cb506571c5": "このサーバーのキーをあなたのリレーアカウントに紐付けます。仕事用の Google アカウントを使ってください。",
   "273e5020d6d21977": "Google ログインはブラウザで行います。Web 版の T3 Code でこのサーバーを開いてログインしてください。キーは同じです。",
   "825375b2860cc664": "リレー URL を入力すると、このサーバーのキーが作成されます。",
@@ -21950,6 +21975,7 @@
   "f1d6eafab620f7a8": "新規 1Password 保管庫 op CLI アカウント vault",
   "868393efee1be61b": "メッセージ接続",
   "7814052c9b01eaab": "チーム リレー nostr url キー 組織 ログイン trusphere 状態 google クライアント id",
+  "33523202cc86a768": "trusphere connect binding kev work sign in not connected expired",
   "559c201bd020f738": "メッセージの在席状況と既読",
   "69a8b66a673e6091": "おやすみモード dnd 取り込み中 ステータス オンライン 離席 既読 入力中",
   "805d8d6addd1fadf": "メッセージ: メンバー、ボット、組織管理",

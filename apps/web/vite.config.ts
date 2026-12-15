@@ -18,6 +18,7 @@ import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { teamRelayBuildDefines } from "../../scripts/lib/team-relay-build-defaults";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { extensionSlotPlugin } from "../../scripts/lib/extension-slot";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { installIdentityBrandingPlugin } from "./vite/installIdentityBranding";
 import { tailwindPlugins } from "./vite/tailwind";
@@ -411,6 +412,8 @@ export default defineConfig(({ command, mode }) => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      // The build-time extension, when TRUCODE_EXTENSION_DIR names one.
+      extensionSlotPlugin({ hostImporter: `${import.meta.dirname}/src/main.tsx` }),
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       desktopFrontendPlugin(),

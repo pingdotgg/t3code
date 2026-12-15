@@ -75,6 +75,10 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import {
+  EXTENSION_SETTINGS_PATH,
+  ExtensionSettingsNavItem,
+} from "../../extensions/ExtensionSettings";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -559,6 +563,14 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       </div>
                     </div>
                   ))}
+                  <ExtensionSettingsNavItem
+                    active={activePath === EXTENSION_SETTINGS_PATH}
+                    labelHidden={!compactSearchOpen}
+                    onSelect={() => {
+                      setCompactSearchOpen(false);
+                      void navigate({ to: EXTENSION_SETTINGS_PATH, replace: true });
+                    }}
+                  />
                 </div>
               </div>
             )}

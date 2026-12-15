@@ -1,5 +1,6 @@
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 
+import { extensionHomePath, WEB_EXTENSION } from "../../extensions/webExtension";
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
@@ -13,13 +14,16 @@ function isMessagingPage(pathname: string) {
   return pathname === "/messaging" || pathname.startsWith("/messaging/");
 }
 
-/** The top-level sections, in the switcher's fixed order. */
-export const APP_SECTIONS = ["code", "messaging", "bots"] as const;
+/** The top-level sections, in the switcher's fixed order. `extension` exists only in a build with one. */
+export const APP_SECTIONS = ["code", "messaging", "bots", "extension"] as const;
 export type AppSection = (typeof APP_SECTIONS)[number];
 
 export function appSectionForPath(pathname: string): AppSection {
   if (isMessagingPage(pathname)) return "messaging";
   if (isBotsPage(pathname)) return "bots";
+  if ((pathname === "/x" || pathname.startsWith("/x/")) && isAppSectionAvailable("extension")) {
+    return "extension";
+  }
   return "code";
 }
 
@@ -27,7 +31,13 @@ const SECTION_HOME_HREFS = {
   code: "/",
   messaging: "/messaging/chat",
   bots: "/bots",
+  extension: extensionHomePath(WEB_EXTENSION) ?? "/",
 } as const satisfies Record<AppSection, string>;
+
+/** Whether `section` can be shown: the extension's only in a build whose extension has a mode. */
+export function isAppSectionAvailable(section: AppSection): boolean {
+  return section !== "extension" || extensionHomePath(WEB_EXTENSION) !== null;
+}
 
 const LAST_SECTION_STORAGE_KEY = "trucode:last-app-section:v1";
 
@@ -35,7 +45,8 @@ const LAST_SECTION_STORAGE_KEY = "trucode:last-app-section:v1";
 function readLastAppSection(): AppSection {
   try {
     const stored = localStorage.getItem(LAST_SECTION_STORAGE_KEY);
-    return APP_SECTIONS.find((section) => section === stored) ?? "code";
+    const section = APP_SECTIONS.find((candidate) => candidate === stored);
+    return section !== undefined && isAppSectionAvailable(section) ? section : "code";
   } catch {
     return "code";
   }
@@ -83,6 +94,7 @@ const lastSectionHrefs: Record<AppSection, string | null> = {
   code: null,
   messaging: null,
   bots: null,
+  extension: null,
 };
 let appModalReturnHref: string | null = null;
 let appModalReturnHistoryIndex: number | null = null;

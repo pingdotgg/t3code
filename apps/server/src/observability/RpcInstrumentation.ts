@@ -234,6 +234,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.teamRelayAdmin]: "server",
   [WS_METHODS.teamRelayRotateKey]: "server",
   [WS_METHODS.teamRelayStartTruSphereSignIn]: "server",
+  [WS_METHODS.teamRelayConnectTruSphere]: "server",
   [WS_METHODS.teamRelayCompleteTruSphereSignIn]: "server",
   [WS_METHODS.teamRelayCancelTruSphereSignIn]: "server",
   [WS_METHODS.teamRelayOrg]: "server",
@@ -402,7 +403,8 @@ export const makeRpcInstrumentationLayer = (client: {
             attributes: {
               ...connectionAttributes,
               "rpc.method": method,
-              "rpc.aggregate": RPC_AGGREGATES[method as WsRpcMethod],
+              // Extension RPCs are not in the static table.
+              "rpc.aggregate": RPC_AGGREGATES[method as WsRpcMethod] ?? "extension",
             },
           }),
         ),
