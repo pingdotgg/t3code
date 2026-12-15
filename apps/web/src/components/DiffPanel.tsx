@@ -124,6 +124,7 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  MenuRadioItemIndicator,
 } from "./ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -1364,20 +1365,23 @@ export default function DiffPanel({
               {turnDiffsOnly ? null : (
                 <>
                   <DropdownMenuRadioItem value="branch" closeOnClick>
-                    <span>
+                    <span className="flex items-center justify-between gap-2">
                       <T>Changes</T>
+                      <MenuRadioItemIndicator />
                     </span>
                   </DropdownMenuRadioItem>
                   <DropdownMenuRadioItem value="unstaged" closeOnClick>
-                    <span>
+                    <span className="flex items-center justify-between gap-2">
                       <T>Uncommitted</T>
+                      <MenuRadioItemIndicator />
                     </span>
                   </DropdownMenuRadioItem>
                 </>
               )}
               <DropdownMenuRadioItem value="latest" closeOnClick>
-                <span>
+                <span className="flex items-center justify-between gap-2">
                   <T>Latest turn</T>
+                  <MenuRadioItemIndicator />
                 </span>
               </DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
@@ -1405,6 +1409,7 @@ export default function DiffPanel({
                                 Turn <Var>{turnCount}</Var>
                               </T>
                             </span>
+                            <MenuRadioItemIndicator />
                             <span className="ml-auto text-xs tabular-nums text-muted-foreground">
                               {formatShortTimestamp(summary.completedAt, settings.timestampFormat)}
                             </span>
@@ -1462,6 +1467,7 @@ export default function DiffPanel({
                               >
                                 {commit.subject}
                               </span>
+                              <MenuRadioItemIndicator />
                               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                                 {formatRelativeTimeLabel(commit.committedAt, undefined, messages)}
                               </span>
