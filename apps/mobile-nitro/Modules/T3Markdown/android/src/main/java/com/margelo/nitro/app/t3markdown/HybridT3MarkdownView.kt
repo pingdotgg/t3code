@@ -699,9 +699,17 @@ private constructor(
     // The image parser already stopped at the first ]. Retrying links at each [ is quadratic.
     private val IMAGE_ALT_RE = Regex(ESCAPE_OR_CODE + "|(\\*+|_+|~~)" + AUTOLINK + ENTITY)
 
+    // CommonMark's rule of three depends on the original run, even after a partial match.
+    private data class AltRun(val marker: Char, val remainder: Int, val canClose: Boolean) {
+      fun matches(char: Char, length: Int, canOpen: Boolean): Boolean =
+        marker == char && (marker == '~' || !(canClose || canOpen) ||
+          remainder == 0 || (remainder + length) % 3 != 0)
+    }
+
     internal fun imageAltText(alt: String): String {
       val text = StringBuilder(alt.length)
-      val open = ArrayDeque<Int>()
+      // Group equivalent openers so an unmatched closer never scans the whole label.
+      val open = mutableMapOf<AltRun, ArrayDeque<Int>>()
       val paired = BitSet()
       var start = 0
       for (match in IMAGE_ALT_RE.findAll(alt)) {
@@ -723,14 +731,26 @@ private constructor(
         val canClose = before != null && !before.isWhitespace() && !(marker == '_' && after?.isLetterOrDigit() == true)
         val canOpen = after != null && !after.isWhitespace() && !(marker == '_' && before?.isLetterOrDigit() == true)
         var remaining = run.length
-        while (canClose && remaining > 0 && open.isNotEmpty() && text[open.last()] == marker) {
-          paired.set(open.removeLast())
+        while (canClose && remaining > 0) {
+          var opener = -1
+          for ((key, positions) in open) {
+            if (positions.isNotEmpty() && key.matches(marker, run.length, canOpen)) {
+              opener = maxOf(opener, positions.last())
+            }
+          }
+          if (opener < 0) break
+          paired.set(opener)
+          // Intervening unmatched markers stay literal. They cannot close across this pair.
+          for (positions in open.values) {
+            while (positions.isNotEmpty() && positions.last() >= opener) positions.removeLast()
+          }
           remaining--
         }
-        repeat(remaining) {
-          if (canOpen) open.addLast(text.length)
-          text.append(marker)
+        if (canOpen && remaining > 0) {
+          val positions = open.getOrPut(AltRun(marker, run.length % 3, canClose)) { ArrayDeque() }
+          repeat(remaining) { positions.addLast(text.length + it) }
         }
+        text.append(run, 0, remaining)
       }
       text.append(alt, start, alt.length)
       if (paired.isEmpty) return text.toString()
