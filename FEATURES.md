@@ -37,6 +37,9 @@ maintainer uses; they are not public.
 - One Artifacts page keeps everything agents and people make, kept apart from the threads that made
   it, with a bin. (moorage#7021, [#7](https://github.com/herki18/moorage-next/pull/7))
 - A thread lists its artifacts, and any artifact can be attached to a message. (moorage#7023, [#7](https://github.com/herki18/moorage-next/pull/7))
+- An artifact keeps its earlier versions, takes comments pinned to a spot, and can be shared by a
+  link that ends on a date you set or when you switch it off. (moorage#7038,
+  [#18](https://github.com/herki18/moorage-next/pull/18))
 - Websites and prototypes open from Artifacts and run in a window of their own. (moorage#7039, [#17](https://github.com/herki18/moorage-next/pull/17))
 - Pictures and Snaps an agent made show as thumbnails under its reply. (moorage#7043, [#23](https://github.com/herki18/moorage-next/pull/23))
 
