@@ -6,6 +6,7 @@ import type {
   MoorageWorkMilestone,
   MoorageWorkRead,
   MoorageWorkSummary,
+  MoorageWorkThreadTie,
 } from "@t3tools/contracts";
 
 import type {
@@ -41,6 +42,8 @@ function workRowOf(
   summary: MoorageWorkSummary,
   byNumber: ReadonlyMap<number, MoorageWorkSummary>,
   now: number,
+  /** Its own ties. */
+  threads: ReadonlyArray<MoorageWorkThreadTie> = [],
 ): WorkRow {
   const parent = summary.parent === null ? undefined : byNumber.get(summary.parent);
   return {
@@ -60,6 +63,7 @@ function workRowOf(
     },
     revision: summary.revision,
     touched: summary.touched,
+    ...(threads.length > 0 ? { threads } : {}),
   };
 }
 
@@ -91,10 +95,8 @@ function eventsOf(item: MoorageWorkItem, now: number): ReadonlyArray<WorkEvent> 
   for (const entry of item.timeline) {
     const kind = entry.from === null ? "filed" : TIMELINE_EVENT[entry.to];
     if (kind === undefined) continue;
-    const words =
-      (entry.decision === null ? undefined : decided.get(entry.decision)?.words) ??
-      entry.why ??
-      undefined;
+    const decision = entry.decision === null ? undefined : decided.get(entry.decision);
+    const words = decision?.words ?? entry.why ?? undefined;
     const pullRequest =
       entry.fact?.kind === "pull_request" ? pullRequestNumber(entry.fact.reference) : 0;
     events.push({
@@ -103,6 +105,7 @@ function eventsOf(item: MoorageWorkItem, now: number): ReadonlyArray<WorkEvent> 
       hoursAgo: hoursSince(entry.at, now),
       by: actorName(entry.by),
       ...(words ? { words } : {}),
+      ...(decision?.way === "work_on_it" ? { byWorkOnIt: true as const } : {}),
       ...(pullRequest > 0 ? { pullRequest } : {}),
     });
   }
@@ -239,12 +242,23 @@ export function wholeWorkRow(
   read: MoorageWorkRead,
   summaries: ReadonlyArray<MoorageWorkSummary>,
   now: number,
+  threads?: ReadonlyArray<MoorageWorkThreadTie>,
 ): WorkRow | null {
   const byNumber = new Map(summaries.map((summary) => [summary.number, summary]));
   const summary = byNumber.get(read.item.number);
   return summary === undefined
     ? null
-    : fullWorkRow(workRowOf(summary, byNumber, now), read, summaries, now);
+    : fullWorkRow(
+        workRowOf(
+          summary,
+          byNumber,
+          now,
+          threads?.filter((tie) => tie.number === summary.number),
+        ),
+        read,
+        summaries,
+        now,
+      );
 }
 
 const milestoneOf = (milestone: MoorageWorkMilestone): Milestone => ({
@@ -302,10 +316,16 @@ export function workByPlace(work: MoorageWorkList | null, now: number) {
   const goals = new Map<string, Array<Goal>>();
   if (work === null) return { items, milestones, goals };
   const byNumber = new Map(work.items.map((summary) => [summary.number, summary]));
+  const tied = new Map<number, Array<MoorageWorkThreadTie>>();
+  for (const tie of work.threads ?? []) {
+    const ties = tied.get(tie.number) ?? [];
+    ties.push(tie);
+    tied.set(tie.number, ties);
+  }
   for (const summary of work.items) {
     if (summary.archived || !LISTED.has(summary.kind)) continue;
     const rows = items.get(summary.project) ?? [];
-    rows.push(workRowOf(summary, byNumber, now));
+    rows.push(workRowOf(summary, byNumber, now, tied.get(summary.number)));
     items.set(summary.project, rows);
   }
   for (const milestone of work.milestones) {

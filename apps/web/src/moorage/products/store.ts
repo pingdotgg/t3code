@@ -11,7 +11,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import { EnvironmentId, type MoorageProductsList, type MoorageWorkList } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type MoorageProductsList,
+  type MoorageWorkList,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
@@ -28,6 +33,7 @@ import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { expectsPrimaryEnvironment } from "~/state/shell";
+import { environmentThreadShells } from "~/state/threads";
 import {
   ALL_SCOPE,
   findWorkScope,
@@ -215,6 +221,24 @@ const productsStateAtom = Atom.make((get): ProductsState => {
 }).pipe(Atom.withLabel("moorage-products"));
 
 const productsAtom = Atom.make((get) => get(productsStateAtom).products);
+
+/** How many Work Items a thread holds, by `environmentId\nthreadId`: what reads it redraws only when that changes. */
+export const threadWorkCountAtom = Atom.family((threadKey: string) =>
+  Atom.make((get) => {
+    const [environmentId, threadId] = threadKey.split("\n");
+    let count = 0;
+    for (const product of get(productsAtom))
+      for (const project of product.projects)
+        for (const row of project.items)
+          if (
+            row.threads?.some(
+              (tie) => tie.environmentId === environmentId && tie.threadId === threadId,
+            )
+          )
+            count += 1;
+    return count;
+  }),
+);
 
 // Products are read on every page, so the list and its live updates stay open for the whole app.
 appAtomRegistry.mount(productsStateAtom);
@@ -556,6 +580,63 @@ async function copyBrowserProducts({ home, fresh, products }: ProductsState) {
 appAtomRegistry.subscribe(productsStateAtom, (state) => void copyBrowserProducts(state), {
   immediate: true,
 });
+
+const WORK_ON_IT_KEY = "moorage:work-on-it";
+
+/** Drafts Work on it opened, by thread id, and the item each is for. Drafts live in this browser. */
+function readWorkOnIt(): Readonly<Record<string, number>> {
+  try {
+    return JSON.parse(globalThis.localStorage?.getItem(WORK_ON_IT_KEY) ?? "{}");
+  } catch {
+    return {};
+  }
+}
+
+function writeWorkOnIt(next: Readonly<Record<string, number>>) {
+  if (Object.keys(next).length === 0) globalThis.localStorage?.removeItem(WORK_ON_IT_KEY);
+  else globalThis.localStorage?.setItem(WORK_ON_IT_KEY, JSON.stringify(next));
+}
+
+/**
+ * Ties the item to the draft Work on it opened once its first message makes it a thread, so no
+ * app ever shows a thread that does not exist. An empty draft is opened again by the next Work
+ * on it, which then takes it over: a draft is tied to one item.
+ */
+export function tieWhenSent(threadId: ThreadId, number: number) {
+  writeWorkOnIt({ ...readWorkOnIt(), [threadId]: number });
+  void tieSentDrafts();
+}
+
+const tying = new Set<string>();
+
+async function tieSentDrafts() {
+  const waiting = readWorkOnIt();
+  if (Object.keys(waiting).length === 0) return;
+  for (const shell of appAtomRegistry.get(environmentThreadShells.quietThreadShellsAtom)) {
+    const number = waiting[shell.id];
+    if (number === undefined || tying.has(shell.id)) continue;
+    tying.add(shell.id);
+    const sent = await send(workEnvironment.tie, {
+      number,
+      environmentId: shell.environmentId,
+      threadId: shell.id,
+      how: "worked_on",
+    });
+    tying.delete(shell.id);
+    const tag = "error" in sent ? (sent.error as { readonly _tag?: string })?._tag : undefined;
+    // A refusal for an item that is gone ends the wait; one because Work is away is tried again.
+    if ("value" in sent || tag === "MoorageWorkNotFoundError") {
+      const { [shell.id]: _done, ...rest } = readWorkOnIt();
+      writeWorkOnIt(rest);
+    }
+  }
+}
+
+appAtomRegistry.subscribe(
+  environmentThreadShells.quietThreadShellsAtom,
+  () => void tieSentDrafts(),
+);
+appAtomRegistry.subscribe(productsStateAtom, () => void tieSentDrafts(), { immediate: true });
 
 /** The scope used last. While the list is still being read, a saved Project counts as there. */
 export function lastScopeSlug(): string {

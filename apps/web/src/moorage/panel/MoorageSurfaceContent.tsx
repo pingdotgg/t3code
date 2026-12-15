@@ -18,7 +18,7 @@ import { trackRequiredChunkLoad } from "~/lib/chunkReloadGuard";
 import { ThreadArtifactsPanel } from "../artifacts/thread/ThreadArtifactsPanel";
 import { goalAddress, type GoalView } from "../goals/goal";
 import { productScope } from "../products/data";
-import type { WorkRowView } from "../products/model";
+import { workOf, type WorkRowView } from "../products/model";
 import {
   findScope,
   lastScopeSlug,
@@ -35,6 +35,7 @@ import { readOpenMode, setOpenMode, useOpenMode, type OpenMode } from "./openMod
 import { openOnPage } from "./pageItem";
 import { PanelWindow } from "./PagePanel";
 import { moorageSurface, type MoorageSurface } from "./surface";
+import { HOW_LABEL, tiedTo } from "./threadTies";
 import { findItem, itemKey, itemName } from "./workItem";
 
 // It shares parts with T3 Code's pull request panel, which the app loads only when one opens.
@@ -71,6 +72,8 @@ export function openWorkItemBeside(threadRef: ScopedThreadRef, row: WorkRowView)
   if (open === undefined) store.setMaximized(threadRef, readOpenMode() === "full");
 }
 
+const GROUP_HEADING = "px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground";
+
 export function Gone({ children }: { readonly children: string }) {
   return <p className="p-4 text-sm text-muted-foreground">{children}</p>;
 }
@@ -88,6 +91,13 @@ function WorkListSurface({
   const { products, loading } = useProductsState();
   const [choice, setChoice] = useWorkListChoice(threadRef, slug);
   const { project, all, rows } = workListOf(products, choice);
+  const here = tiedTo(threadRef);
+  // Its own items, from every Project, whatever the list below shows.
+  const tied = workOf(products.flatMap((product) => product.projects)).allRows.flatMap((row) => {
+    const tie = row.threads?.find(here);
+    return tie ? [{ row, tie }] : [];
+  });
+  const open = (next: WorkRowView) => openWorkItemBeside(threadRef, next);
   if (!project)
     return loading ? null : <Gone>No projects yet. Add one under Settings, Products.</Gone>;
   return (
@@ -117,13 +127,30 @@ function WorkListSurface({
         />
       </div>
       <ScrollArea className="min-h-0 flex-1">
+        {tied.length > 0 ? (
+          <>
+            <section aria-label="In this thread">
+              <h3 className={GROUP_HEADING}>In this thread</h3>
+              {tied.map(({ row, tie }) => (
+                <WorkItemRow
+                  key={itemKey(row)}
+                  row={row}
+                  selected={selected === itemKey(row)}
+                  aside={<span className="text-muted-foreground">{HOW_LABEL[tie.how]}</span>}
+                  onOpen={open}
+                />
+              ))}
+            </section>
+            <h3 className={GROUP_HEADING}>{project.name}</h3>
+          </>
+        ) : null}
         <div>
           {rows.map((row) => (
             <WorkItemRow
               key={itemKey(row)}
               row={row}
               selected={selected === itemKey(row)}
-              onOpen={(next) => openWorkItemBeside(threadRef, next)}
+              onOpen={open}
             />
           ))}
         </div>
@@ -197,6 +224,7 @@ function WorkItemSurface({
       <WorkItemView
         row={row}
         list={threadList?.rows ?? []}
+        threadRef={threadRef}
         mode={narrow ? null : modal ? "modal" : maximized ? "full" : "panel"}
         onMode={onMode}
         onMove={open}

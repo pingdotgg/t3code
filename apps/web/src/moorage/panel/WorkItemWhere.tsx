@@ -1,19 +1,27 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { MoorageWorkThreadTie } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { useMessages } from "gt-react";
-import { MessageSquareIcon, type LucideIcon } from "lucide-react";
+import { Link2OffIcon, MessageSquareIcon, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { pullRequestChecksStatePresentation } from "~/components/pullRequest/pullRequestPresentation";
+import { Button } from "~/components/ui/button";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
+import { useQuietThreadShell } from "~/state/entities";
+import { useEnvironmentThread } from "~/state/threads";
 import { goalOfItem, type GoalView } from "../goals/goal";
 import { workOf, type MilestoneView, type WorkRowView } from "../products/model";
 import { useProducts } from "../products/store";
 import { KIND_ICON, STATUS_LOOK } from "../shared/look";
-import { useOpenThreadNamed } from "./openThreadNamed";
 import { pretend } from "./pretend";
-import { projectItem } from "./workItem";
+import { useOpenTiedThread } from "./threadTies";
+import { untieThread, useMayChangeWork } from "./workActions";
+import { itemName, projectItem } from "./workItem";
 
 interface Place {
   readonly key: string;
@@ -23,6 +31,8 @@ interface Place {
   readonly aside?: ReactNode;
   /** Absent for a place that is gone, which is only named. */
   readonly onOpen?: (() => void) | undefined;
+  /** A thread the item is tied to, which says itself what it is. */
+  readonly thread?: { readonly tie: MoorageWorkThreadTie; readonly onTakeOff?: () => void };
 }
 
 /** Each place takes one line, so the column reads as a short list however long the titles are. */
@@ -58,6 +68,49 @@ function PlaceRow({
   );
 }
 
+/**
+ * A tied thread as the thread list has it, or read on its own like the thread's page does, which
+ * also tells a deleted one.
+ */
+function ThreadPlace({ tie, onTakeOff }: NonNullable<Place["thread"]>) {
+  const openThread = useOpenTiedThread();
+  const shell = useQuietThreadShell(scopeThreadRef(tie.environmentId, tie.threadId));
+  const unlisted = shell === null;
+  const detail = useEnvironmentThread(
+    unlisted ? tie.environmentId : null,
+    unlisted ? tie.threadId : null,
+  );
+  const deleted = unlisted && detail.status === "deleted";
+  const read = Option.getOrNull(Option.map(detail.data, ({ thread }) => thread.title));
+  const title = deleted ? "Deleted thread" : (shell?.title ?? read ?? "Thread");
+  return (
+    <PlaceRow
+      place={{
+        key: "",
+        icon: MessageSquareIcon,
+        label: "Thread",
+        title,
+        onOpen: deleted ? undefined : () => openThread(tie),
+        aside: onTakeOff ? (
+          <SharedTooltipTrigger
+            label="Take off this thread"
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label="Take off this thread"
+                onClick={onTakeOff}
+              />
+            }
+          >
+            <Link2OffIcon aria-hidden className="size-3.5" />
+          </SharedTooltipTrigger>
+        ) : undefined,
+      }}
+    />
+  );
+}
+
 export interface WhereActions {
   readonly onOpen: (row: WorkRowView) => void;
   readonly onOpenMilestone: (milestone: MilestoneView) => void;
@@ -71,7 +124,7 @@ export function usePlaces(
 ): ReadonlyArray<Place> {
   const resolve = useMessages();
   const products = useProducts();
-  const openThread = useOpenThreadNamed();
+  const mayChange = useMayChangeWork();
   const { record, project } = row;
   const goal = goalOfItem(products, row);
   const item = (label: string, number: number | undefined): ReadonlyArray<Place> => {
@@ -89,16 +142,27 @@ export function usePlaces(
       : [];
   };
   return [
-    ...(record.threads ?? []).map((thread) => ({
-      key: `thread:${thread.title}`,
+    ...(row.threads ?? []).map((tie) => ({
+      key: `thread:${tie.environmentId}:${tie.threadId}`,
       icon: MessageSquareIcon,
       label: "Thread",
-      title: thread.title,
-      aside:
-        thread.state === "waiting" ? (
-          <span className="text-decision-foreground">Waits for you</span>
-        ) : undefined,
-      onOpen: () => openThread(thread.title),
+      title: "",
+      thread: {
+        tie,
+        ...(mayChange
+          ? {
+              onTakeOff: () =>
+                void untieThread(row, tie).then((problem) => {
+                  if (problem)
+                    toastManager.add({
+                      type: "error",
+                      title: `${itemName(row)} was not taken off the thread`,
+                      description: problem.problem,
+                    });
+                }),
+            }
+          : {}),
+      },
     })),
     ...(record.pullRequests ?? []).map((pullRequest) => {
       const checks = pullRequestChecksStatePresentation(pullRequest.checks ?? "pending", resolve);
@@ -156,9 +220,13 @@ export function WorkItemWhere({ places }: { readonly places: ReadonlyArray<Place
     <section aria-label="Where it is">
       <h3 className="mb-1 text-sm font-semibold">Where it is</h3>
       <dl>
-        {places.map((place) => (
-          <PlaceRow key={place.key} place={place} />
-        ))}
+        {places.map((place) =>
+          place.thread ? (
+            <ThreadPlace key={place.key} {...place.thread} />
+          ) : (
+            <PlaceRow key={place.key} place={place} />
+          ),
+        )}
       </dl>
     </section>
   );

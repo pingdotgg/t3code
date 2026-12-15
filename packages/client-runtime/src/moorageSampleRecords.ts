@@ -61,6 +61,8 @@ export interface WorkEvent {
   readonly by: string;
   /** The owner's words when accepting or rejecting, or what a note says. */
   readonly words?: string;
+  /** An accept the owner made with Work on it. */
+  readonly byWorkOnIt?: true;
   readonly thread?: string;
   readonly pullRequest?: number;
   /** A changed spec line; the event's words say why. */
@@ -91,6 +93,7 @@ export interface WorkRecord {
   /** Other items as `project:number`. */
   readonly related?: ReadonlyArray<string>;
   readonly findings?: ReadonlyArray<string>;
+  /** A made-up item's threads, by title: the examples tie it to their threads of that name. */
   readonly threads?: ReadonlyArray<{
     readonly title: string;
     readonly agent: string;

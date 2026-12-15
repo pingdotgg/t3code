@@ -80,11 +80,18 @@ function numbering(taken: ReadonlySet<number>) {
   return { claim, fresh, of };
 }
 
+/**
+ * The records to put, and which items each example thread of that title works on: the script ties
+ * them once it made the threads.
+ */
 export function exampleWork(
   places: ReadonlyMap<string, Place>,
   taken: ReadonlySet<number>,
   now: number,
-): MoorageWorkPutInput {
+): {
+  readonly work: MoorageWorkPutInput;
+  readonly threads: ReadonlyArray<{ readonly title: string; readonly number: number }>;
+} {
   const at = (hoursAgo: number) => now - hoursAgo * HOUR;
   const numbers = numbering(taken);
   const listed = SAMPLE_PRODUCTS.flatMap((product) =>
@@ -104,9 +111,13 @@ export function exampleWork(
     for (const goal of product.goals) numbers.claim(`goal:${product.slug}`, Number(goal.key));
 
   const items: Array<MoorageWorkItem> = [];
+  const threads: Array<{ readonly title: string; readonly number: number }> = [];
   for (const { product, project, place } of listed) {
     const numberOf = (number: number) => numbers.of(project.slug, number) ?? number;
     const goalOf = (key: string) => numbers.of(`goal:${product.slug}`, Number(key)) ?? null;
+    for (const row of project.items)
+      for (const { title } of row.record.threads ?? [])
+        threads.push({ title, number: numberOf(row.number) });
     for (const row of project.items)
       items.push(
         ...itemOf(row, {
@@ -148,7 +159,7 @@ export function exampleWork(
       goalOf(goal, slug, numbers.of(`goal:${product.slug}`, Number(goal.key))!, at),
     );
   });
-  return { items, milestones, goals };
+  return { work: { items, milestones, goals }, threads };
 }
 
 /** The requirements of the Feature above that this item covers. */

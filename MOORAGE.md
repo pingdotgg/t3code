@@ -113,11 +113,20 @@ fork's file.
   Artifacts on. Ours alone: `apps/server/src/moorage/work/`, `packages/contracts/src/moorageWork.ts`,
   `packages/client-runtime/src/moorageWork.ts` and `state/moorageWork.ts`. It holds everything
   Moorage keeps about an item (decisions, landings, notes, state history, links, holds, triggers,
-  old numbers) so Moorage's items can be copied in later with `moorage.work.put`. The kinds, states
+  old numbers) so Moorage's items can be copied in later with `moorage.work.put`. It also keeps the
+  threads each item is tied to (`moorage.work.tie`) by the thread's server and id, as a thread can
+  be on another server than Work; a `put` leaves an item's ties as they are. Work on it ties its new
+  thread once the first message is sent, so no app shows a thread that does not exist; until then
+  the browser that holds the draft remembers the item. The kinds, states
   and moves are rows in its database that the server checks. Numbers are one sequence for items,
   Milestones and Goals; a new one takes the number after the highest. Until GitHub is watched, a
   Story moves to Merged when somebody records that the pull request with its landings merged
   (`moorage.work.recordMerged`). The capability is `moorageWork`.
+- A thread's Work Items show in T3 Code's Linked items, drawn by
+  `apps/web/src/moorage/panel/ThreadWorkItems.tsx`. T3 Code's files hold a line or two each:
+  `ChatView.tsx` (Linked items is offered when the thread holds an item), `CommandPalette.tsx`
+  (Show linked items likewise) and `pullRequest/ThreadPullRequestsPanel.tsx` (the items under the
+  pull requests, and in its count) in `apps/web/src/components`.
 - Made-up Work, Milestones and Goals (`packages/client-runtime/src/moorageSample*.ts`) exist only
   on a dev version: `scripts/moorage-next/example-work.ts` puts them on its server through
   `moorage.work.put`. Every other server shows the empty states.
@@ -253,8 +262,8 @@ scripts/moorage-next/dev.sh stop
 
 The examples are threads in each state: one at work, two that ask something, one that waits for a
 permission, one that failed, and finished, pinned, snoozed and settled ones. T3 Code's Replay agent
-plays them from `apps/server/scripts/dev-replay/moorageConversations.ts`, so they cost nothing. They
-carry the names the example Work Items use, so links between them open. The example artifacts are in
+plays them from `apps/server/scripts/dev-replay/moorageConversations.ts`, so they cost nothing. The
+script ties the example Work Items to them through `moorage.work.tie`, as the app does. The example artifacts are in
 `example-artifacts.ts` and `example-files/` beside the script, which adds them the way the app does.
 
 `examples` deletes only projects inside the dev version's own `examples` folder and the artifacts,
