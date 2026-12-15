@@ -13694,6 +13694,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
     }
+    // Steering restarts another provider's turn on this one, which would fail on a reset still ahead.
+    if (target !== undefined && target.providerInstanceId !== modelSelection.instanceId) {
+      const limited = latestExecutedRun(
+        projection.runs.filter((run) => run.providerInstanceId === modelSelection.instanceId),
+      );
+      if (limited?.status === "failed") {
+        const failure = yield* loadProjectionForCommand(command, ["turnItems"], {
+          turnItemTypes: ["error"],
+          turnItemStatuses: ["failed"],
+          turnItemRunId: limited.id,
+        });
+        if (
+          usageLimitHoldsQueue(
+            { ...projection, turnItems: failure.turnItems },
+            modelSelection.instanceId,
+            now,
+          )
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "This message's provider is still over its usage limit, so it stays queued.",
+          });
+        }
+      }
+    }
     if (
       (target?.status === "preparing" ||
         target?.status === "starting" ||
