@@ -335,12 +335,13 @@ function listedPullRequests(
   count: number,
   firstNumber: number,
   overrides?: (number: number) => Readonly<Record<string, unknown>>,
+  pageInfo: Readonly<{ hasNextPage: boolean; endCursor: string | null }> = lastPage,
 ): string {
   return encodeJson({
     data: {
       repository: {
         pullRequests: {
-          pageInfo: lastPage,
+          pageInfo,
           nodes: rows(count, firstNumber, overrides),
         },
       },
@@ -1978,10 +1979,17 @@ layer("GitHubPullRequestApi.layer", (it) => {
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));
       mockedExecute.mockReturnValueOnce(
-        Effect.succeed(output(listedPullRequests(3, 1, () => ({ isDraft: true })))),
+        Effect.succeed(
+          output(
+            listedPullRequests(3, 1, () => ({ isDraft: true }), {
+              hasNextPage: true,
+              endCursor: "cursor-3",
+            }),
+          ),
+        ),
       );
       mockedExecute.mockReturnValueOnce(
-        Effect.succeed(output(listedPullRequests(6, 1, (number) => ({ isDraft: number < 4 })))),
+        Effect.succeed(output(listedPullRequests(3, 4, () => ({ isDraft: false })))),
       );
       mockedStackMemberships.mockReturnValueOnce(
         Effect.succeed(
@@ -2537,20 +2545,23 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("grows the search-free fallback until it fills the filtered page", () =>
+  it.effect("pages the search-free fallback until it fills the filtered page", () =>
     Effect.gen(function* () {
       const unrelated = () => ({ reviewRequests: [{ login: "somebody-else" }] });
       mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));
       mockedExecute.mockReturnValueOnce(
-        Effect.succeed(output(listedPullRequests(3, 1, unrelated))),
+        Effect.succeed(
+          output(
+            listedPullRequests(3, 1, unrelated, {
+              hasNextPage: true,
+              endCursor: "cursor-3",
+            }),
+          ),
+        ),
       );
       mockedExecute.mockReturnValueOnce(
         Effect.succeed(
-          output(
-            listedPullRequests(4, 1, (number) =>
-              number === 4 ? { reviewRequests: [{ login: "bilal" }] } : unrelated(),
-            ),
-          ),
+          output(listedPullRequests(1, 4, () => ({ reviewRequests: [{ login: "bilal" }] }))),
         ),
       );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
@@ -2567,8 +2578,58 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       expect(batch.items.map((item) => item.number)).toEqual([4]);
       expect(varsAt(1)["first"]).toBe(3);
-      expect(varsAt(2)["first"]).toBe(6);
+      expect(varsAt(2)["after"]).toBe("cursor-3");
       assert.isFalse(batch.truncated);
+    }),
+  );
+
+  it.effect("reads each listing row once when the fallback finds no match", () =>
+    Effect.gen(function* () {
+      const total = 1_500;
+      mockedExecute.mockImplementation((call) => {
+        if (call.kind !== "graphql" || call.operationName !== "PullRequestList") {
+          return Effect.succeed(emptySearch());
+        }
+        const vars = call.variables ?? {};
+        const start = typeof vars["after"] === "string" ? Number(vars["after"]) : 0;
+        const count = Math.min(Number(vars["first"]), total - start);
+        const end = start + count;
+        return Effect.succeed(
+          output(
+            encodeJson({
+              data: {
+                repository: {
+                  pullRequests: {
+                    pageInfo:
+                      end < total ? { hasNextPage: true, endCursor: String(end) } : lastPage,
+                    nodes: rows(count, start + 1, () => ({ state: "CLOSED" })),
+                  },
+                },
+              },
+            }),
+          ),
+        );
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const batch = yield* cli.listPullRequests({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 50,
+      });
+
+      const listed = mockedExecute.mock.calls.flatMap(([call]) =>
+        call.kind === "graphql" && call.operationName === "PullRequestList"
+          ? [Number(call.variables?.["first"])]
+          : [],
+      );
+      expect(batch.items).toEqual([]);
+      assert.isTrue(batch.truncated);
+      expect(listed).toEqual([51, 100, 100, 100, 100, 100, 100, 100, 100, 100, 49]);
     }),
   );
 
