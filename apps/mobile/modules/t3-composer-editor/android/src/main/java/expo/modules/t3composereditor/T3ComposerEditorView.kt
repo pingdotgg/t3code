@@ -127,6 +127,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       onComposerPasteContext(
         payload + mapOf(
           "value" to editor.text.toString(),
+          "dictationId" to dictationId,
           "eventCount" to nativeEventCount,
           "selection" to currentSelectionPayload(),
         )
@@ -172,6 +173,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       onComposerPasteText(
         mapOf(
           "value" to editor.text.toString(),
+          "dictationId" to dictationId,
           "eventCount" to nativeEventCount,
           "text" to text,
           "selection" to currentSelectionPayload(start, end),

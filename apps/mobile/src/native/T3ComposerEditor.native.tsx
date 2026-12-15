@@ -9,15 +9,7 @@ import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useMessages } from "gt-react-native";
 import { TextInputWrapper } from "expo-paste-input";
-import {
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-  type Ref,
-} from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
 import { Platform, StyleSheet } from "react-native";
 
@@ -57,23 +49,13 @@ type NativeEditorEvent = NativeSyntheticEvent<{
   readonly eventCount: number;
 }>;
 
-type NativeSelectionEvent = NativeSyntheticEvent<{
-  readonly dictationId?: number;
-  readonly value: string;
-  readonly selection: ComposerEditorSelection;
-  readonly eventCount: number;
-}>;
-
 type NativePasteImagesEvent = NativeSyntheticEvent<{
   readonly uris: ReadonlyArray<string>;
 }>;
 
-type NativePasteTextEvent = NativeSyntheticEvent<{
-  readonly value: string;
-  readonly eventCount: number;
-  readonly text: string;
-  readonly selection: ComposerEditorSelection;
-}>;
+type NativePasteTextEvent = NativeSyntheticEvent<
+  NativeEditorEvent["nativeEvent"] & { readonly text: string }
+>;
 
 interface NativeComposerEditorRef {
   focus: () => Promise<void>;
@@ -102,7 +84,7 @@ interface NativeComposerEditorProps extends ViewProps {
   readonly enterBehavior: string;
   readonly submitEnabled: boolean;
   readonly onComposerChange: (event: NativeEditorEvent) => void;
-  readonly onComposerSelectionChange?: (event: NativeSelectionEvent) => void;
+  readonly onComposerSelectionChange?: (event: NativeEditorEvent) => void;
   readonly onComposerPasteImages?: (event: NativePasteImagesEvent) => void;
   readonly onComposerContextPress?: (
     event: NativeSyntheticEvent<{ source: string; start: number; end: number }>,
@@ -298,25 +280,31 @@ export function ComposerEditor({
     controlledDocumentJson,
     nativeEventSnapshotsRef,
   ]);
-  const acceptNativeEvent = useCallback(
-    (eventCount: number, value: string, nextSelection: ComposerEditorSelection) => {
-      const acknowledgedEventCount = acknowledgeComposerNativeEvent(
-        mostRecentEventCountRef.current,
-        eventCount,
-      );
-      if (acknowledgedEventCount === null) {
-        return false;
-      }
-      mostRecentEventCountRef.current = acknowledgedEventCount;
-      nativeEventSnapshotsRef.current.push({
-        eventCount: acknowledgedEventCount,
-        value,
-        selection: nextSelection,
-      });
-      return acknowledgedEventCount;
-    },
-    [nativeEventSnapshotsRef],
-  );
+  const applyNativeChange = <T extends NativeEditorEvent["nativeEvent"]>(
+    event: T,
+    selectionOnly = false,
+  ) => {
+    const acknowledgedEventCount = acknowledgeComposerNativeEvent(
+      mostRecentEventCountRef.current,
+      event.eventCount,
+    );
+    if (acknowledgedEventCount === null) return;
+    mostRecentEventCountRef.current = acknowledgedEventCount;
+    // The revision describes what native actually showed, before adding any pending transcript.
+    nativeEventSnapshotsRef.current.push({
+      eventCount: acknowledgedEventCount,
+      value: event.value,
+      selection: event.selection,
+    });
+    const rebased = props.dictationEdit?.rebase(event);
+    const edit = rebased ? { ...event, ...rebased } : event;
+    // Selection and paste events can carry a keystroke JS has not received yet.
+    if (!selectionOnly || edit.value !== props.value) onChangeText(edit.value);
+    onSelectionChange?.(edit.selection);
+    setMostRecentEventCount(acknowledgedEventCount);
+    forceNativeEventRender((sequence) => sequence + 1);
+    return edit;
+  };
   const { systemColorsActive, fontFamilies } = useAppearancePreferences();
   const themeJson = JSON.stringify({
     ...createNativeComposerTheme(theme),
@@ -362,64 +350,20 @@ export function ComposerEditor({
         maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
         style={{ flex: 1, minHeight: 0 }}
         onComposerChange={(event) => {
-          const acknowledgedEventCount = acceptNativeEvent(
-            event.nativeEvent.eventCount,
-            event.nativeEvent.value,
-            event.nativeEvent.selection,
-          );
-          if (acknowledgedEventCount === false) return;
-          const edit = props.dictationEdit?.rebase(event.nativeEvent) ?? event.nativeEvent;
-          onChangeText(edit.value);
-          onSelectionChange?.(edit.selection);
-          setMostRecentEventCount(acknowledgedEventCount);
-          forceNativeEventRender((sequence) => sequence + 1);
+          applyNativeChange(event.nativeEvent);
         }}
         onComposerSelectionChange={(event) => {
-          const acknowledgedEventCount = acceptNativeEvent(
-            event.nativeEvent.eventCount,
-            event.nativeEvent.value,
-            event.nativeEvent.selection,
-          );
-          if (acknowledgedEventCount === false) return;
-          // Android selection events may precede text changes; publish text and revision together to reject stale drafts.
-          const edit = props.dictationEdit?.rebase(event.nativeEvent) ?? event.nativeEvent;
-          if (edit.value !== props.value) {
-            onChangeText(edit.value);
-          }
-          onSelectionChange?.(edit.selection);
-          setMostRecentEventCount(acknowledgedEventCount);
-          forceNativeEventRender((sequence) => sequence + 1);
+          applyNativeChange(event.nativeEvent, true);
         }}
         onComposerPasteImages={(event) => onPasteImages?.(event.nativeEvent.uris)}
         onComposerContextPress={(event) => props.onContextPress?.(event.nativeEvent)}
         onComposerPasteContext={(event) => {
-          const paste = event.nativeEvent;
-          const acknowledgedEventCount = acceptNativeEvent(
-            paste.eventCount,
-            paste.value,
-            paste.selection,
-          );
-          if (acknowledgedEventCount === false) return;
-          onChangeText(paste.value);
-          onSelectionChange?.(paste.selection);
-          props.onPasteContext?.(paste);
-          setMostRecentEventCount(acknowledgedEventCount);
-          forceNativeEventRender((sequence) => sequence + 1);
+          const paste = applyNativeChange(event.nativeEvent);
+          if (paste) props.onPasteContext?.(paste);
         }}
         onComposerPasteText={(event) => {
-          const paste = event.nativeEvent;
-          const acknowledgedEventCount = acceptNativeEvent(
-            paste.eventCount,
-            paste.value,
-            paste.selection,
-          );
-          if (acknowledgedEventCount === false) return;
-          // Sync before capturing async paste targets; props may lag the last native keystroke.
-          onChangeText(paste.value);
-          onSelectionChange?.(paste.selection);
-          onPasteText?.(paste);
-          setMostRecentEventCount(acknowledgedEventCount);
-          forceNativeEventRender((sequence) => sequence + 1);
+          const paste = applyNativeChange(event.nativeEvent);
+          if (paste) onPasteText?.(paste);
         }}
         onComposerFocus={onFocus}
         onComposerBlur={onBlur}

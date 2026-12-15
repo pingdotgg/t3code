@@ -616,6 +616,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       payload["value"] = self.textView.serializedText()
       payload["eventCount"] = self.nativeEventCount
       payload["resetGeneration"] = self.resetGeneration
+      payload["dictationId"] = self.dictationId
       payload["selection"] = ["start": selection.start, "end": selection.end]
       self.onComposerPasteContext(payload)
     }
@@ -628,6 +629,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
         "value": self.textView.serializedText(),
         "eventCount": self.nativeEventCount,
         "resetGeneration": self.resetGeneration,
+        "dictationId": self.dictationId,
         "text": text,
         "selection": ["start": selection.start, "end": selection.end],
       ])
