@@ -15,6 +15,8 @@ export const NOT_AVAILABLE_YET = msg("Not available yet");
 export function SettingsPage(props: {
   readonly children: ReactNode;
   readonly refreshControl?: RefreshControl;
+  /** See ScrollPage. */
+  readonly lazy?: boolean;
 }) {
   const theme = useTheme();
   return (
@@ -24,6 +26,7 @@ export function SettingsPage(props: {
       paddingBottom={24}
       paddingHorizontal={16}
       background={theme.screen}
+      lazy={props.lazy === true}
       {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
     >
       {props.children}

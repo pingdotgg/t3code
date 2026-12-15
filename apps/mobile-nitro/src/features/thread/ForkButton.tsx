@@ -57,9 +57,20 @@ const SPINNER_LAYOUT = { width: 16, height: 16 } as const;
 export const ForkButton = memo(function ForkButton(props: {
   readonly threadRef: ScopedThreadRef;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  /** Precomputed from the current thread's projection to avoid per-row threadAtom subscriptions. */
+  readonly canFork?: boolean | undefined;
 }) {
-  const theme = useTheme();
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  if (props.canFork !== undefined) {
+    if (!props.canFork || props.projectedItem.item.runId === null) return null;
+    return <ForkButtonAction threadRef={props.threadRef} projectedItem={props.projectedItem} />;
+  }
+  return <SubscribedForkButton threadRef={props.threadRef} projectedItem={props.projectedItem} />;
+});
+
+function SubscribedForkButton(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+}) {
   const { projectedItem, threadRef } = props;
   const sourceRef = useMemo(
     () =>
@@ -78,9 +89,20 @@ export const ForkButton = memo(function ForkButton(props: {
               ?.capabilities,
     }),
   );
+  if (!canFork || projectedItem.item.runId === null) return null;
+  return <ForkButtonAction threadRef={threadRef} projectedItem={projectedItem} />;
+}
+
+function ForkButtonAction(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+}) {
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { projectedItem } = props;
   const [busy, setBusy] = useState(false);
   const runId = projectedItem.item.runId;
-  if (!canFork || runId === null) return null;
+  if (runId === null) return null;
 
   const fork = async () => {
     const { environmentId } = props.threadRef;
@@ -132,12 +154,7 @@ export const ForkButton = memo(function ForkButton(props: {
   };
 
   return (
-    <Pressable
-      onPress={() => {
-        if (!busy) void fork();
-      }}
-      layout={FORK_BUTTON_LAYOUT}
-    >
+    <Pressable onPress={() => void fork()} disabled={busy} layout={FORK_BUTTON_LAYOUT}>
       {busy ? (
         <ActivityIndicator layout={SPINNER_LAYOUT} />
       ) : (
@@ -145,4 +162,4 @@ export const ForkButton = memo(function ForkButton(props: {
       )}
     </Pressable>
   );
-});
+}
