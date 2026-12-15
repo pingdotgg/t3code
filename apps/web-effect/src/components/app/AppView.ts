@@ -811,6 +811,7 @@ export function AppView(
                 activeDraftKey:
                   model.route._tag === "Draft" ? `draft:${model.route.params.draftId}` : null,
                 environmentLabel: model.serverSummary?.environmentLabel,
+                environmentMachines: Object.fromEntries(model.environmentMachines),
                 selectedThread: activeThread,
                 activeRouteTag: model.route._tag,
                 connectionStatus: model.connectionStatus,

@@ -1,5 +1,6 @@
 import { UiSchema } from "effect/ui";
 import {
+  EnvironmentMachineKind,
   EnvironmentId,
   EnvironmentIdentificationMode,
   IssueState,
@@ -34,6 +35,8 @@ export const SidebarProps = Schema.Struct({
   threads: Schema.Array(SidebarThread),
   archivedThreads: Schema.optional(Schema.Array(SidebarThread)),
   environmentLabel: Schema.optional(Schema.String),
+  /** Each machine's kind by environment id, whose glyph the recent threads list shows. */
+  environmentMachines: Schema.optional(Schema.Record(Schema.String, EnvironmentMachineKind)),
   selectedThread: Schema.NullOr(ScopedThreadRef),
   /** The primary environment, whose server searches thread messages; `null` until it is known. */
   primaryEnvironmentId: Schema.NullOr(EnvironmentId),

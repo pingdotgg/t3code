@@ -98,6 +98,7 @@ import { SidebarMessage, type SidebarModel, type SidebarProps } from "./sidebarS
 import { folderRowId, ThreadRowRef, TreeButtonRef, treeKeyOf } from "./sidebarTree.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { GroupDragImage, groupDragImage } from "./groupDragImage.ts";
+import { MachineIcon } from "../settings/AgentsMachineIcon.ts";
 import { LeaseRowNearViewport } from "./sidebarRowLease.ts";
 import {
   type PullRequestBadgePresentation,
@@ -2262,10 +2263,13 @@ export function RecentThreadsOverlay(h: H, ctx: RowContext, switcher: RecentSwit
     return thread === undefined ? [] : [{ key, index, thread }];
   });
   const count = switcher.order.length;
+  const environmentLabelOf = (thread: SidebarThread) =>
+    ctx.model.environmentLabels[thread.ref.environmentId] ?? thread.environmentLabel ?? null;
   const spokenOf = (row: (typeof rows)[number], top: ReturnType<typeof topStatusOf>) =>
     [
       row.thread.title,
       ctx.derived.projectByKey.get(projectKey(row.thread.groupProject))?.title,
+      environmentLabelOf(row.thread),
       top?.label,
       row.index === 0 && !switcher.covered
         ? m(msg({ context: "the thread you are on now" })`current`)
@@ -2283,6 +2287,7 @@ export function RecentThreadsOverlay(h: H, ctx: RowContext, switcher: RecentSwit
     if (selected) spokenHighlight = spoken;
     const current = row.index === 0 && !switcher.covered;
     const project = ctx.derived.projectByKey.get(projectKey(row.thread.groupProject));
+    const environment = environmentLabelOf(row.thread);
     return (
       h.div
         .key(row.key)
@@ -2320,10 +2325,31 @@ export function RecentThreadsOverlay(h: H, ctx: RowContext, switcher: RecentSwit
                           : view.age,
                     ),
                 ),
-              project !== undefined &&
-                h.span
-                  .class("flex h-4 min-w-0 items-center text-xs text-secondary-label")
-                  .children(h.span.class("min-w-0 truncate").children(project.title)),
+              // apps/web: the project, the machine with its glyph, then the thread's agents.
+              h.span
+                .class("flex h-4 min-w-0 items-center gap-1.5 text-xs text-secondary-label")
+                .children(
+                  project !== undefined &&
+                    h.span.class("max-w-[40%] shrink-0 truncate").children(project.title),
+                  environment === null
+                    ? h.span.class("flex-1")
+                    : [
+                        project !== undefined &&
+                          h.span.class("shrink-0 text-muted-foreground/70").children("·"),
+                        MachineIcon(
+                          h,
+                          ctx.props.environmentMachines?.[row.thread.ref.environmentId] ?? "server",
+                          14,
+                        ).attr("class", "size-3.5 shrink-0 text-icon-muted"),
+                        h.span
+                          .class("min-w-0 flex-1 truncate")
+                          .attr("dir", textDirection(environment))
+                          .children(environment),
+                      ],
+                  h.span
+                    .class("inline-flex shrink-0 items-center gap-1")
+                    .children(AgentsItem(h, view.driver, view.dark)),
+                ),
             ),
         )
     );
