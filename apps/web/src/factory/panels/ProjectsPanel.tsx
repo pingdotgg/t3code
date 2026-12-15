@@ -1,6 +1,8 @@
 import { msg, T, useMessages, Var } from "gt-react";
 
 import { Section } from "../almanac/Section";
+import { isNotRead } from "../emptyStatus";
+import { EmptyNote } from "./EmptyNote";
 import type { PanelProps } from "./types";
 
 type Project = PanelProps["status"]["projects"][number];
@@ -149,7 +151,11 @@ export function ProjectsPanel({ status, now }: PanelProps) {
   const m = useMessages();
   return (
     <Section id="projects" label={<T>Projects</T>}>
-      {status.projects.length === 0 ? (
+      {isNotRead(status) ? (
+        <EmptyNote>
+          <T>No projects yet. Each project's health appears here once the project list is read.</T>
+        </EmptyNote>
+      ) : status.projects.length === 0 ? (
         <p className="mt-3 text-sm text-arch-forest/75">
           <T>Not collected yet</T>
         </p>

@@ -20529,7 +20529,6 @@
   "19eb5d33bba23381": "The MCP gateway is off, so agents don't use these sign-ins.",
   "412211be51fc42c1": "The MCP gateway is off. Turn it on in Labs to use sign-ins here.",
   "96a93da2b0cbb58c": "Open Labs",
-  "4357d7635680c7fb": "Open Workflows",
   "1f4977c037083f44": "Where this comes from",
   "f047a3db2f3cd815": "Source",
   "1f73df205a90cc62": "Entries",
@@ -22200,43 +22199,29 @@
   "d68baf2823d70732": "Answer too large to read",
   "5cabe242d6b7daf1": "Answer could not be understood",
   "310586b81f8214e9": "Could not be read",
-  "56a64d1bf7b5c39d": "Reading the factory",
-  "07b230fd33f6fa0e": "Nothing written yet",
-  "b8472c8cd109355c": "Failed: the reading could not be opened",
-  "7d82d4b4de693e69": "Unreadable: this reading does not fit the app",
-  "a599c85188be9c7f": "Sample data",
-  "eb85d7d89a31e119": "Stale: this reading is out of date",
-  "cb1e41711ad65e00": "Stale: showing the last reading",
   "f19e9f4cf227d84c": "Every arch opens onto another path.",
-  "0c6810486fdc44ef": [
-    "Written ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "2ab21888c659108c": "Sample data, made up for testing.",
+  "067fd1fbced5e0ea": "Out of date, a new one is due every two minutes.",
+  "04e8c1ed53e137d8": "This Mac did not answer just now.",
   "b4dc6aceef5bb190": "Read again",
-  "770cfe9185ecc3a7": "Waiting for this Mac to answer.",
-  "61a6c4fcc0d6791f": "The Factory status workflow is not running yet. Turn on Labs > Workflows.",
-  "ce7fe0a54034b4a9": "Check that this Mac is awake and connected. This page tries again every minute while it is in view.",
-  "bb8db9c961c74adf": [
-    "The workflow and the app may come from different versions. Update both. The first mismatch is at ",
+  "6c758e935a31646f": "Status not read yet",
+  "a853873c02f30020": "Status could not be read",
+  "162c28447b54ab53": [
+    "Status could not be read. It does not fit this version of the app, first mismatch at",
+    " ",
     {
       "i": 1,
       "v": "v"
     },
     "."
   ],
-  "39c1ab170036bcb5": "This reading is made up for testing. Nothing in it is real.",
-  "894a2f320dc19265": [
-    "It was written ",
+  "029e3ea414eb2c8b": [
+    "Status last read ",
     {
       "i": 1,
       "v": "v"
-    },
-    ", and a new one is due every two minutes. The factory-status workflow has likely stopped."
+    }
   ],
-  "51456ac01eadfe0b": "This Mac did not answer just now. This page tries again every minute.",
   "cf89c8609f7d9be1": "Questions",
   "ddb4eff81475fcdd": "Closed elsewhere",
   "53df0600313b6fc3": [
@@ -22659,6 +22644,7 @@
   "95636d8cf21e028d": "All quiet, with 0 jobs building.",
   "5fed4fb7bcba898c": " and ",
   "e32992b0361beef7": "Bake-offs",
+  "1028bac2fb305350": "No bake-offs yet. A bake-off appears here when the Foreman starts one for a design.",
   "4d9e66bf6904cc95": "Not collected yet",
   "f674228bf2a4ae95": [
     "and ",
@@ -22704,6 +22690,7 @@
   "25adc12314cdb81f": "Limits",
   "867674ca309a676e": "Checked",
   "57c55df5477ea0c4": "Crews",
+  "27051c2458d2dd56": "No crew readings yet. Each crew's capacity and reset date appear here after the first probe.",
   "7629cf197fb2b576": "Choose a chat",
   "355b2611771f9364": "Write a message…",
   "06f1b1804d1cc66b": "Foreman chat",
@@ -22743,6 +22730,7 @@
     " chats were left out of this reading."
   ],
   "8baff2a105d62ce4": "Reviews and gates",
+  "6f9f6b7feb50b3f0": "No reviews yet. Reviewer queues and each pull request's gate verdicts appear here once a pull request is open.",
   "5fd3e9d8430ef53c": "Queued",
   "dbd1df6ba1f7b7fa": "Building",
   "5664e5b41918f53b": "In review",
@@ -22776,6 +22764,7 @@
   "4b3197da1f6e4267": "Pull requests could not be read, so these gates are from the reading at",
   "8e4cb004cf494ac0": "No pull requests",
   "ddd088819f44be6f": "Jobs",
+  "53c2c2cbebb08915": "No jobs yet. Jobs appear here when the Foreman delegates work.",
   "9eda62107551fc6d": "All projects",
   "9baba0b6fdc72364": "Working now",
   "20bc828b7ccf726b": "Jobs could not be read",
@@ -22905,7 +22894,6 @@
       "v": "v"
     }
   ],
-  "7c5a3071fb7d9f14": "Nothing needs you",
   "c3d87682f1e8892c": "Some items are missing because a source could not be read.",
   "397f77a70cacb4d0": "More jobs may need you because the reading is capped.",
   "6d911eea80a88d0a": [
@@ -22962,6 +22950,7 @@
   "944e31a920ab7f14": "Checked",
   "b56f8aa608e67c48": "Reset time",
   "97fe12ee749c43d6": "Macs",
+  "6e4417011c0437c6": "No Macs yet. This Mac appears here once its status is read, and each other Mac after it publishes a snapshot.",
   "85074eeb9fda6055": "This Mac, then the others as each last published. Read only. This page refreshes every five minutes.",
   "00f4557e8f274527": "Failed:",
   "c882621f2b6d252e": "Showing the last snapshots.",
@@ -22974,6 +22963,7 @@
     },
     " more were left out: not on this Mac's list, or too large for the page."
   ],
+  "850926abee8c1979": "Nothing is listed yet. Decisions, sign-ins, top-ups and blind picks that wait on you appear here.",
   "1b7c524fccf06537": "Needs you",
   "0b1508e9449f6b11": [
     "Failed: ",
@@ -23002,6 +22992,7 @@
   "7fee8045c8143f81": "Present",
   "4f93492f6c0f255f": "Not present",
   "3a16e63273d7d383": "Projects",
+  "3b17281474e07ce9": "No projects yet. Each project's health appears here once the project list is read.",
   "f4bfe94b24b98fe3": "Last merge",
   "6167ee3bd0116d2b": "Open PRs",
   "de2c05c3ea979e59": "Some pull request rows are omitted, so this count may be partial.",
@@ -23010,12 +23001,15 @@
   "cef6574e170cf8c5": "Some job rows are omitted, so this count may be partial.",
   "a0bed9ce24b10f3c": "Known findings",
   "6fa5532fe70c8d54": "PRs and merges",
+  "e056af706e15d732": "No pull requests yet. Open pull requests, merges and the merge queue appear here once a project is listed.",
   "6af67a8df6c5e3e2": "Routing",
+  "35edcfd275822072": "No routing yet. Why each job went to its crew, and any fix or rescue rounds, appear here once the Foreman delegates work.",
   "2668505bcbcdacf3": "Why each job went to its crew, and the fix or rescue rounds that followed.",
   "b1a8c6fc58c3328d": "Why this crew",
   "b84ef323a15693d2": "Capacity at start",
   "00f1e845fab7d725": "Rounds",
   "d6013a8a226b1a9b": "Spec chat",
+  "8907d446583af70b": "No specs yet. Drafts and sent specs appear here once a project is listed.",
   "aeb3e97bdc42aa73": "Team",
   "c2eb583543387106": "Teammates and subagents",
   "e29d54239288a4ee": "Busy",

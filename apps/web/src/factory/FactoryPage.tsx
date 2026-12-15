@@ -1,6 +1,5 @@
-import { Link } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { type ReactNode, useEffect } from "react";
+import { msg, T, useMessages, Var } from "gt-react";
+import { useEffect } from "react";
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { SidebarInset } from "../components/ui/sidebar";
@@ -9,6 +8,7 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import { AlmanacHero } from "./almanac/AlmanacHero";
 import { PanelGrid } from "./almanac/PanelGrid";
+import { emptyStatus } from "./emptyStatus";
 import { isFactoryReadingStale, type FactoryReading, useFactoryReading } from "./state";
 import type { FactoryStatus, SourceHealth } from "./types";
 
@@ -64,9 +64,21 @@ function useFactoryTitle() {
 export function FactoryPage() {
   useFactoryTitle();
   const { reading, refresh } = useFactoryReading();
-  const m = useMessages();
   const now = Date.parse(`${useNowMinute()}:00Z`);
-  const status = reading.state === "ready" ? reading.status : null;
+  return <FactoryView reading={reading} refresh={refresh} now={now} />;
+}
+
+/** The page for one reading. Every panel shows whatever the reading is, so none is ever hidden. */
+export function FactoryView({
+  reading,
+  refresh,
+  now,
+}: {
+  readonly reading: FactoryReading;
+  readonly refresh: () => void;
+  readonly now: number;
+}) {
+  const status = reading.state === "ready" ? reading.status : emptyStatus;
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div
@@ -80,35 +92,16 @@ export function FactoryPage() {
             <p className="mt-1 text-sm text-arch-forest/75 italic">
               <T>Every arch opens onto another path.</T>
             </p>
-            <div className="mt-5" role="status">
-              <FactoryNotice reading={reading} now={now} />
+            <div className="mt-5">
+              <AlmanacHero status={status} now={now} />
             </div>
-            {status === null ? (
-              <div>
-                <div className="mt-3 text-base">
-                  <ReadAgain refresh={refresh} />
-                </div>
+            <StatusLine reading={reading} refresh={refresh} now={now} />
+            <PanelGrid status={status} now={now} />
+            {reading.state === "ready" ? (
+              <div className="mt-12">
+                <SourceLedger status={reading.status} now={now} />
               </div>
-            ) : (
-              <>
-                <div className="mt-5">
-                  <AlmanacHero status={status} now={now} />
-                </div>
-                <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-                  <p className="font-medium wrap-break-word">{status.mac.label}</p>
-                  <p className="text-arch-forest/75">
-                    <T>
-                      Written <Var>{formatRelativeTimeLabel(iso(status.capturedAt), now, m)}</Var>
-                    </T>
-                  </p>
-                  <ReadAgain refresh={refresh} />
-                </div>
-                <PanelGrid status={status} now={now} />
-                <div className="mt-12">
-                  <SourceLedger status={status} now={now} />
-                </div>
-              </>
-            )}
+            ) : null}
           </div>
         </div>
       </div>
@@ -116,126 +109,75 @@ export function FactoryPage() {
   );
 }
 
-function ReadAgain({ refresh }: { readonly refresh: () => void }) {
-  return (
-    <button type="button" onClick={refresh} className={ACTION}>
-      <T>Read again</T>
-    </button>
-  );
-}
-
-function FactoryNotice({
+/** One slim line under the hero. It says how the reading stands and never hides a panel. */
+function StatusLine({
   reading,
+  refresh,
   now,
 }: {
   readonly reading: FactoryReading;
+  readonly refresh: () => void;
   readonly now: number;
 }) {
-  const gt = useGT();
+  const lead = reading.state === "ready" ? reading.status.mac.label : null;
+  const failed = reading.state === "failed" || reading.state === "unreadable";
+  return (
+    <div
+      role="status"
+      className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm"
+      data-factory-status-line={reading.state}
+    >
+      {lead === null ? null : <p className="font-medium wrap-break-word">{lead}</p>}
+      <p className={failed ? "font-medium text-arch-alarm" : "text-arch-forest/75"}>
+        <StatusText reading={reading} now={now} />
+      </p>
+      {reading.state === "ready" && reading.status.synthetic === true ? (
+        <p className="text-arch-forest/75">
+          <T>Sample data, made up for testing.</T>
+        </p>
+      ) : null}
+      {reading.state === "ready" && isFactoryReadingStale(reading.status.capturedAt, now) ? (
+        <p className="font-medium text-arch-alarm">
+          <T>Out of date, a new one is due every two minutes.</T>
+        </p>
+      ) : null}
+      {reading.state === "ready" && reading.refreshFailed ? (
+        <p className="font-medium text-arch-alarm">
+          <T>This Mac did not answer just now.</T>
+        </p>
+      ) : null}
+      {reading.state === "waiting" ? null : (
+        <button type="button" onClick={refresh} className={ACTION}>
+          {failed ? <T>Retry</T> : <T>Read again</T>}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function StatusText({ reading, now }: { readonly reading: FactoryReading; readonly now: number }) {
   const m = useMessages();
   switch (reading.state) {
     case "waiting":
-      return (
-        <Notice title={gt`Reading the factory`}>
-          <T>Waiting for this Mac to answer.</T>
-        </Notice>
-      );
     case "empty":
-      return (
-        <Notice title={gt`Nothing written yet`} action="labs">
-          <T>The Factory status workflow is not running yet. Turn on Labs &gt; Workflows.</T>
-        </Notice>
-      );
+      return <T>Status not read yet</T>;
     case "failed":
-      return (
-        <Notice tone="loud" role="alert" title={gt`Failed: the reading could not be opened`}>
-          <T>
-            Check that this Mac is awake and connected. This page tries again every minute while it
-            is in view.
-          </T>
-        </Notice>
-      );
+      return <T>Status could not be read</T>;
     case "unreadable":
       return (
-        <Notice
-          tone="loud"
-          title={gt`Unreadable: this reading does not fit the app`}
-          action="workflows"
-        >
-          <T>
-            The workflow and the app may come from different versions. Update both. The first
-            mismatch is at <Var>{reading.paths[0]}</Var>.
-          </T>
-        </Notice>
+        <T>
+          Status could not be read. It does not fit this version of the app, first mismatch at{" "}
+          <Var>{reading.paths[0]}</Var>.
+        </T>
       );
-    case "ready": {
-      const { capturedAt, synthetic } = reading.status;
-      if (synthetic === true) {
-        return (
-          <Notice title={gt`Sample data`}>
-            <T>This reading is made up for testing. Nothing in it is real.</T>
-          </Notice>
-        );
-      }
-      if (isFactoryReadingStale(capturedAt, now)) {
-        return (
-          <Notice tone="loud" title={gt`Stale: this reading is out of date`} action="workflows">
-            <T>
-              It was written <Var>{formatRelativeTimeLabel(iso(capturedAt), now, m)}</Var>, and a
-              new one is due every two minutes. The factory-status workflow has likely stopped.
-            </T>
-          </Notice>
-        );
-      }
-      return reading.refreshFailed ? (
-        <Notice tone="loud" title={gt`Stale: showing the last reading`}>
-          <T>This Mac did not answer just now. This page tries again every minute.</T>
-        </Notice>
-      ) : null;
-    }
+    case "ready":
+      return (
+        <T>
+          Status last read{" "}
+          <Var>{formatRelativeTimeLabel(iso(reading.status.capturedAt), now, m)}</Var>
+        </T>
+      );
   }
-}
-
-function Notice({
-  title,
-  action,
-  tone = "quiet",
-  role,
-  children,
-}: {
-  readonly title: string;
-  readonly action?: "labs" | "workflows";
-  readonly tone?: "quiet" | "loud";
-  readonly role?: "alert";
-  readonly children: ReactNode;
-}) {
-  return (
-    <section
-      role={role}
-      className={`mt-3 max-w-prose pt-3 ${
-        tone === "loud" ? "border-l-4 border-arch-alarm pl-3" : "border-t border-arch-gold"
-      }`}
-    >
-      <h2
-        className={`arch-label text-sm font-medium ${
-          tone === "loud" ? "text-arch-alarm" : "text-arch-gold"
-        }`}
-      >
-        {title}
-      </h2>
-      <p className="mt-1 text-base text-pretty wrap-break-word">{children}</p>
-      {action === "labs" ? (
-        <Link to="/settings/labs" className={ACTION}>
-          <T>Open Labs</T>
-        </Link>
-      ) : null}
-      {action === "workflows" ? (
-        <Link to="/workflows" className={ACTION}>
-          <T>Open Workflows</T>
-        </Link>
-      ) : null}
-    </section>
-  );
 }
 
 const rowsIn = (status: FactoryStatus, id: (typeof SOURCES)[number]["id"]) => {
@@ -252,7 +194,7 @@ const rowsIn = (status: FactoryStatus, id: (typeof SOURCES)[number]["id"]) => {
 function SourceLedger({ status, now }: { readonly status: FactoryStatus; readonly now: number }) {
   const m = useMessages();
   return (
-    <section className="[[role=status]:not(:empty)+&]:mt-10">
+    <section>
       <h2 className="font-arch-display text-3xl font-semibold">
         <T>Where this comes from</T>
       </h2>

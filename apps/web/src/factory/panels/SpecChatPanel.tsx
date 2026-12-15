@@ -21,6 +21,7 @@ import {
 import { Textarea } from "../../components/ui/textarea";
 import { useForemanSendAction, useSaveSpecAction, type FactoryAction } from "../actions";
 import { Section } from "../almanac/Section";
+import { isNotRead } from "../emptyStatus";
 import {
   EMPTY_SPEC_DRAFT,
   formatSpecDraft,
@@ -28,6 +29,7 @@ import {
   saveSpecDraft,
   type SpecDraft,
 } from "./spec/specDraft";
+import { EmptyNote } from "./EmptyNote";
 import type { PanelProps } from "./types";
 
 export const SEND_PREFIX = "Plan it, don't build until I say build.";
@@ -109,7 +111,11 @@ export function SpecChatView({
 
   return (
     <Section id="spec-chat" label={<T>Spec chat</T>}>
-      {projects.length === 0 ? (
+      {isNotRead(status) ? (
+        <EmptyNote>
+          <T>No specs yet. Drafts and sent specs appear here once a project is listed.</T>
+        </EmptyNote>
+      ) : projects.length === 0 ? (
         <p className="mt-2 text-sm text-arch-forest/75">
           <T>Not collected yet</T>
         </p>

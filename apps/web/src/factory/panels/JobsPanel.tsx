@@ -2,6 +2,7 @@ import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { Section } from "../almanac/Section";
+import { isNotRead } from "../emptyStatus";
 import type { FactoryStatus } from "../types";
 import {
   Select,
@@ -10,6 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../../components/ui/select";
+import { EmptyNote } from "./EmptyNote";
 import type { PanelProps } from "./types";
 
 const STALE_AFTER_MS = 10 * 60_000;
@@ -94,6 +96,16 @@ export function JobsPanel({ status, now }: PanelProps) {
     "needs-you": gt`Needs you`,
     merged: gt`Merged`,
   };
+
+  if (isNotRead(status)) {
+    return (
+      <Section id="jobs" label={<T>Jobs</T>}>
+        <EmptyNote>
+          <T>No jobs yet. Jobs appear here when the Foreman delegates work.</T>
+        </EmptyNote>
+      </Section>
+    );
+  }
 
   return (
     <Section id="jobs" label={<T>Jobs</T>}>

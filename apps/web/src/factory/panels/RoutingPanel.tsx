@@ -1,11 +1,26 @@
 import { T } from "gt-react";
 
 import { Section } from "../almanac/Section";
+import { isNotRead } from "../emptyStatus";
+import { EmptyNote } from "./EmptyNote";
 import { buildRoutingChains, formatRound } from "./routing/model";
 import type { PanelProps } from "./types";
 
 export function RoutingPanel({ status }: PanelProps) {
   const chains = buildRoutingChains(status);
+
+  if (isNotRead(status)) {
+    return (
+      <Section id="routing" label={<T>Routing</T>}>
+        <EmptyNote>
+          <T>
+            No routing yet. Why each job went to its crew, and any fix or rescue rounds, appear here
+            once the Foreman delegates work.
+          </T>
+        </EmptyNote>
+      </Section>
+    );
+  }
 
   return (
     <Section id="routing" label={<T>Routing</T>}>

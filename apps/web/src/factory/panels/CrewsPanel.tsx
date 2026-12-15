@@ -5,7 +5,9 @@ import { cn } from "../../lib/utils";
 import { formatDateTimeTimestamp, formatRelativeTimeLabel } from "../../timestampFormat";
 import { useCheckNowAction } from "../actions";
 import { Section } from "../almanac/Section";
+import { isNotRead } from "../emptyStatus";
 import type { FactoryStatus } from "../types";
+import { EmptyNote } from "./EmptyNote";
 import type { PanelProps } from "./types";
 
 const STALE_AFTER_MS = 30 * 60_000;
@@ -194,6 +196,19 @@ export function CrewsPanel({ status, now }: PanelProps) {
     const result = await checkNow.run({});
     setCheckFailed(!result.ok);
   };
+
+  if (isNotRead(status)) {
+    return (
+      <Section id="crews" label={<T>Crews</T>}>
+        <EmptyNote>
+          <T>
+            No crew readings yet. Each crew's capacity and reset date appear here after the first
+            probe.
+          </T>
+        </EmptyNote>
+      </Section>
+    );
+  }
 
   return (
     <Section id="crews" label={<T>Crews</T>}>

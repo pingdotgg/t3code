@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 
+import { emptyStatus } from "../emptyStatus";
 import synthetic from "../fixtures/factory-status.synthetic.json";
 import type { FactoryStatus } from "../types";
 import { AlmanacHero } from "./AlmanacHero";
@@ -36,6 +37,14 @@ describe("AlmanacHero render", () => {
     const { needsYou: _omit, ...rest } = status;
     const out = text(renderToStaticMarkup(<AlmanacHero status={rest} now={now} />));
     expect(out).toContain("Not collected yet");
+  });
+
+  it("renders with the empty status and claims nothing it did not read", () => {
+    const out = text(renderToStaticMarkup(<AlmanacHero status={emptyStatus} now={now} />));
+    expect(out).toContain("December 15, 2026");
+    expect(out).toContain("jobs building: Not collected yet");
+    expect(out).toContain("Needs youNot collected yet");
+    expect(out).not.toMatch(/All quiet|Nothing needs you|0 jobs/);
   });
 
   it("does not carry the tagline; the page header owns it once", () => {

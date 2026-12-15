@@ -5,8 +5,10 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { formatDateTimeTimestamp, formatRelativeTimeLabel } from "../../timestampFormat";
 import { Section } from "../almanac/Section";
+import { isNotRead } from "../emptyStatus";
 import type { SourceHealth } from "../types";
 import { ageOf, differences, isStale, type MacRecord, type ParityField } from "./macs/parity";
+import { EmptyNote } from "./EmptyNote";
 import type { PanelProps } from "./types";
 
 const iso = (at: number) => new Date(at).toISOString();
@@ -221,6 +223,18 @@ export function MacsPanel({ status, now }: PanelProps) {
     otherMacs ?? [],
   );
   const hidden = (status.otherMacsOmitted ?? 0) + (status.otherMacsUnlisted ?? 0);
+  if (isNotRead(status)) {
+    return (
+      <Section id="macs" label={<T>Macs</T>}>
+        <EmptyNote>
+          <T>
+            No Macs yet. This Mac appears here once its status is read, and each other Mac after it
+            publishes a snapshot.
+          </T>
+        </EmptyNote>
+      </Section>
+    );
+  }
   return (
     <Section id="macs" label={<T>Macs</T>}>
       <p className="mt-2 text-sm text-pretty text-arch-forest/75">

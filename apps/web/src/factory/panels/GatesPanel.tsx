@@ -2,6 +2,8 @@ import { T } from "gt-react";
 import type { ReactNode } from "react";
 
 import { Section } from "../almanac/Section";
+import { isNotRead } from "../emptyStatus";
+import { EmptyNote } from "./EmptyNote";
 import type { PanelProps } from "./types";
 import { gateRows, reviewerLoad, type GatePull, type GateRow } from "./gates/derive";
 import { Stamp } from "./gates/Stamp";
@@ -97,6 +99,18 @@ export function GatesPanel({ status }: PanelProps) {
   const rows = gateRows(status);
   const loads = reviewerLoad(status);
   const sourceDown = !status.sources.pullRequests.ok;
+  if (isNotRead(status)) {
+    return (
+      <Section id="gates" label={<T>Reviews and gates</T>}>
+        <EmptyNote>
+          <T>
+            No reviews yet. Reviewer queues and each pull request's gate verdicts appear here once a
+            pull request is open.
+          </T>
+        </EmptyNote>
+      </Section>
+    );
+  }
   return (
     <Section id="gates" label={<T>Reviews and gates</T>}>
       <dl className="mt-3 grid grid-cols-2 gap-4 border-b border-arch-gold pb-3">
