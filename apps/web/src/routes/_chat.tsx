@@ -1,10 +1,15 @@
 import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
-import { Activity, useState } from "react";
+import { Activity, useLayoutEffect, useState } from "react";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
+import {
+  rememberThreadTabViews,
+  useThreadTabMemory,
+  type ThreadTabViews,
+} from "../components/sidebar/threadTabMemory";
 import { SidebarInset } from "../components/ui/sidebar";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
@@ -18,8 +23,6 @@ import { useUiStateStore } from "../uiStateStore";
 import type { ThreadRouteTarget } from "../threadRoutes";
 
 const THREAD_LIST_TABS = ["projects", "no-project"] as const satisfies readonly ThreadListTab[];
-
-type ThreadTabViews = Partial<Record<ThreadListTab, ThreadRouteTarget>>;
 
 function tabShowing(views: ThreadTabViews, target: ThreadRouteTarget): ThreadListTab | undefined {
   const key = threadRouteTargetKey(target);
@@ -47,7 +50,8 @@ function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
   // Each thread list tab keeps its own page mounted, so switching tabs shows it exactly as left.
-  const [views, setViews] = useState<ThreadTabViews>({});
+  const tabMemory = useThreadTabMemory();
+  const [views, setViews] = useState(() => tabMemory.views);
   const targetTab = useThreadRouteTargetTab(shownTarget);
   const persistedTab = useUiStateStore((store) => store.sidebarThreadTab);
   const shownTab =
@@ -55,6 +59,8 @@ function ChatRouteLayout() {
   const nextViews =
     shownTarget === null || shownTab === null ? views : showInTab(views, shownTab, shownTarget);
   if (nextViews !== views) setViews(nextViews);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the kept pages to the sidebar, whose tab switch goes back to the one its tab holds
+  useLayoutEffect(() => rememberThreadTabViews(tabMemory, nextViews), [tabMemory, nextViews]);
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (

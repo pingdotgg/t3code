@@ -251,7 +251,8 @@ import {
 } from "./Sidebar.snooze";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { useThreadRouteTargetTab } from "../hooks/useThreadRouteTargetTab";
+import { threadRouteTargetKey } from "../hooks/useShownThreadRouteTarget";
+import { useProjectThreadListTab } from "../hooks/useThreadRouteTargetTab";
 import {
   resolveSidebarRouteReveal,
   type SidebarRouteReveal,
@@ -259,7 +260,6 @@ import {
   useActiveRowReveal,
 } from "./sidebar/routeReveal";
 import {
-  rememberSidebarTabRoute,
   rememberSidebarTabScroll,
   restoreSidebarScrollAnchor,
   type SidebarScrollAnchor,
@@ -1267,7 +1267,6 @@ export default function Sidebar({
   // already lists the row; the active row's ref callback scrolls to it.
   const noProjectTabKeys = threadListTabProjectKeys(projects, "no-project");
   const projectsTabKeys = threadListTabProjectKeys(projects, "projects");
-  const projectsResolved = allProjectSnapshotsReady && allProjectConfigsReady;
   const { widensScope: revealWidensScope, thread: revealThread } = resolveSidebarRouteReveal({
     reveal: routeReveal,
     routeKey: routeRevealKey,
@@ -1285,13 +1284,12 @@ export default function Sidebar({
         : undefined,
   });
   // A revealed thread opens the tab that lists it, and in Projects the scope widens to every project.
-  // Until every project's config loads, a scratch project can read as a regular one.
-  const revealTab: ThreadListTab | null =
-    revealWidensScope && revealThread !== undefined && projectsResolved
-      ? noProjectTabKeys.has(`${revealThread.environmentId}:${revealThread.projectId}`)
-        ? "no-project"
-        : "projects"
-      : null;
+  const revealThreadTab = useProjectThreadListTab(
+    revealThread === undefined
+      ? null
+      : { environmentId: revealThread.environmentId, projectId: revealThread.projectId },
+  );
+  const revealTab = revealWidensScope ? revealThreadTab : null;
   const revealShowsAgentThread =
     revealTab === "no-project" && revealThread?.source?.createdBy === "agent";
   const threadTab = revealTab ?? persistedThreadTab;
@@ -1358,11 +1356,6 @@ export default function Sidebar({
   const settledScopeProjectKeys = scopedProjectKeys ?? projectsTabKeys;
   const excludeAgentCreated = inNoProjectTab && !showAgentStartedThreads;
   const viewedThread = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
-  // Each tab returns to the page it showed last, so the open page is recorded under its tab.
-  const viewedThreadTab = useThreadRouteTargetTab(routeTarget);
-  if (viewedThreadTab !== null && routeTarget !== null && routeRevealKey !== null) {
-    rememberSidebarTabRoute(tabMemory, viewedThreadTab, routeTarget, routeRevealKey);
-  }
   // Rows the open thread keeps listed, such as its parked Settled row, can shift the list once
   // the tab's page lands, so the anchor goes back once more then.
   const pendingTabScrollRef = useRef<{
@@ -1396,24 +1389,26 @@ export default function Sidebar({
     if (viewport !== null) restoreSidebarScrollAnchor(viewport, anchor);
     // The phone sheet covers the main pane, so the page behind it stays.
     if (isMobile) return;
-    const remembered = tabMemory.route[tab];
-    if (remembered === undefined) {
+    // The chat layout keeps each tab's last page mounted and records it here.
+    const kept = tabMemory.views[tab];
+    if (kept === undefined) {
       if (tab === "no-project") void openNoProjectDraft(viewedThread?.environmentId ?? null);
       return;
     }
-    if (remembered.revealKey === routeRevealKey) return;
-    settleSidebarRouteReveal(routeReveal, remembered.revealKey);
-    pendingTabScrollRef.current = { revealKey: remembered.revealKey, anchor };
-    if (remembered.target.kind === "server") {
+    if (threadRouteTargetKey(kept) === threadRouteTargetKey(routeTarget)) return;
+    const revealKey =
+      kept.kind === "server"
+        ? scopedThreadKey(resolveListedAncestorThreadRef(kept.threadRef, threads))
+        : `draft:${kept.draftId}`;
+    settleSidebarRouteReveal(routeReveal, revealKey);
+    pendingTabScrollRef.current = { revealKey, anchor };
+    if (kept.kind === "server") {
       void router.navigate({
         to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(remembered.target.threadRef),
+        params: buildThreadRouteParams(kept.threadRef),
       });
     } else {
-      void router.navigate({
-        to: "/draft/$draftId",
-        params: { draftId: remembered.target.draftId },
-      });
+      void router.navigate({ to: "/draft/$draftId", params: { draftId: kept.draftId } });
     }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts the list back on its anchor once the tab's remembered page renders
