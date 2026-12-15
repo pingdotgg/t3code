@@ -27,7 +27,8 @@ import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedRow, GroupedSection, SidebarList } from "../../ui/Grouped.tsx";
+import { rem } from "../../ui/typography.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -244,6 +245,14 @@ function settingsSections(input: {
           icon: "paintbrush",
           title: m(msg("Appearance")),
           terms: [
+            msg({ context: "settings search keyword" })`show usage consumed`,
+            msg({ context: "settings search keyword" })`usage limits`,
+            msg({ context: "settings search keyword" })`usage bars`,
+            msg({ context: "settings search keyword" })`bar direction`,
+            msg({ context: "settings search keyword" })`used`,
+            msg({ context: "settings search keyword" })`remaining`,
+            msg({ context: "settings search keyword" })`quota`,
+            msg({ context: "settings search keyword" })`percent`,
             msg({ context: "settings search keyword" })`theme`,
             msg({ context: "settings search keyword" })`dark mode`,
             msg({ context: "settings search keyword" })`light mode`,
@@ -264,6 +273,8 @@ function settingsSections(input: {
           icon: "text.alignleft",
           title: m(msg("Thread rows")),
           terms: [
+            msg("Swipe actions"),
+            msg("Full swipe"),
             msg({ context: "settings search keyword" })`thread list`,
             msg({ context: "settings search keyword" })`customize`,
             msg({ context: "settings search keyword" })`layout`,
@@ -309,6 +320,13 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`queue`,
             msg({ context: "settings search keyword" })`steer`,
             msg({ context: "settings search keyword" })`while the agent is running`,
+            msg({ context: "settings search keyword" })`attachments`,
+            msg({ context: "settings search keyword" })`resize image attachments`,
+            msg({ context: "settings search keyword" })`image resizing`,
+            msg({ context: "settings search keyword" })`downscale`,
+            msg({ context: "settings search keyword" })`2000px`,
+            msg({ context: "settings search keyword" })`full resolution`,
+            msg({ context: "settings search keyword" })`original size`,
             msg({ context: "settings search keyword" })`haptics`,
             msg({ context: "settings search keyword" })`streaming haptics`,
             msg({ context: "settings search keyword" })`vibration`,
@@ -333,6 +351,7 @@ function settingsSections(input: {
           icon: "mic",
           title: m(msg("Voice")),
           terms: [
+            msg("Raw audio"),
             msg({ context: "settings search keyword" })`microphone`,
             msg({ context: "settings search keyword" })`dictation`,
             msg({ context: "settings search keyword" })`transcription`,
@@ -466,6 +485,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`project folders`,
             msg({ context: "settings search keyword" })`linked environments`,
             msg({ context: "settings search keyword" })`fast worktree checkout`,
+            msg({ context: "settings search keyword" })`background compaction`,
             msg({ context: "settings search keyword" })`agent feedback`,
           ],
           open: openPage("Labs"),
@@ -503,6 +523,9 @@ function settingsSections(input: {
     },
   ];
 }
+
+const SECTION_LAYOUT = { paddingLeft: 16, paddingRight: 16 } as const;
+const SIDEBAR_SECTION_LAYOUT = { paddingLeft: rem(1.25), paddingRight: rem(1.25) } as const;
 
 export function SettingsScreen() {
   const theme = useTheme();
@@ -543,7 +566,7 @@ export function SettingsScreen() {
     m,
   );
 
-  return (
+  const page = (
     <View layout={{ flex: 1 }}>
       <NavigationBar
         title={showsBrandHeader ? { text: "T3 Code", brand: true } : { text: m(msg("Settings")) }}
@@ -552,8 +575,9 @@ export function SettingsScreen() {
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />
       <ScrollPage
-        gap={28}
-        paddingTop={8}
+        // The RN app's sidebar list sits tighter: plain sections, 16 apart, 20 from the edges.
+        gap={inSidebar ? rem(1) : 28}
+        paddingTop={inSidebar ? rem(1) : 8}
         paddingBottom={Platform.OS === "android" ? insets.bottom + 96 : 24}
         background={inSidebar ? theme.drawer : theme.screen}
       >
@@ -572,7 +596,7 @@ export function SettingsScreen() {
           sections.map((section, index) => (
             <View
               key={section.title ?? `untitled-${index}`}
-              layout={{ paddingLeft: 16, paddingRight: 16 }}
+              layout={inSidebar ? SIDEBAR_SECTION_LAYOUT : SECTION_LAYOUT}
             >
               <GroupedSection {...(section.title === undefined ? {} : { title: section.title })}>
                 {section.rows.map((row) => {
@@ -610,4 +634,5 @@ export function SettingsScreen() {
       </ScrollPage>
     </View>
   );
+  return inSidebar ? <SidebarList>{page}</SidebarList> : page;
 }
