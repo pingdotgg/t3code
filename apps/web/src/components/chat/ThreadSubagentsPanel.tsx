@@ -93,6 +93,8 @@ import {
   type PanelSubagentStopTarget,
 } from "./threadSubagentsPanel.logic";
 
+const EARLIER_SUBAGENTS_PAGE_SIZE = 30;
+
 const ROW_CLASS =
   "group/subagent-row relative flex w-full items-center gap-2.5 rounded-md py-1.5 pr-1.5 text-left transition-colors hover:bg-accent/60";
 const HOVER_HIDE_CLASS =
@@ -107,8 +109,9 @@ interface PanelCtxValue {
     "projectId" | "worktreePath" | "branch"
   > | null;
   readonly currentProject: ReturnType<typeof useProjects>[number] | undefined;
-  readonly projects: ReadonlyArray<ReturnType<typeof useProjects>[number]>;
+  readonly projectsById: ReadonlyMap<string, ReturnType<typeof useProjects>[number]>;
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
+  readonly providersByInstanceId: ReadonlyMap<string, ServerProvider>;
   readonly providersByEnvironment: ReadonlyMap<string, ReadonlyArray<ServerProvider>>;
   readonly openSurfaceIds: ReadonlySet<string>;
   readonly workflowMemberDescendants: ReadonlyMap<
@@ -464,9 +467,13 @@ function SubagentRowItem(props: {
     subagent?.origin === "app_owned" ? childShell?.modelSelection : subagent?.modelSelection;
   const providerInstanceId =
     childSelection?.instanceId ?? subagent?.providerInstanceId ?? childShell?.providerInstanceId;
-  const provider = ctx.providers?.find((entry) => entry.instanceId === providerInstanceId);
+  const provider =
+    providerInstanceId !== undefined
+      ? ctx.providersByInstanceId.get(providerInstanceId)
+      : undefined;
   const driver = provider?.driver ?? subagent?.driver;
-  const childProject = ctx.projects.find((project) => project.id === childShell?.projectId);
+  const childProject =
+    childShell?.projectId !== undefined ? ctx.projectsById.get(childShell.projectId) : undefined;
   const metadata = resolveSubagentMetadata(
     {
       model: subagent?.model ?? null,
@@ -829,10 +836,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const navigate = useNavigate();
   const { environmentId, threadId } = threadRef;
 
-  useOpenThreadFamily(threadRef, true);
-  const familyReadState = threadFamilyRead(
-    useAtomValue(threadFamilies.familyAtom(environmentId, threadId)),
-  );
+  const [showEarlier, setShowEarlier] = useState(false);
+  const [earlierLimit, setEarlierLimit] = useState(EARLIER_SUBAGENTS_PAGE_SIZE);
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
   const currentShell = useQuietThreadShell(threadRef);
   const descendantShells = useDescendantSubagentShells(threadRef);
@@ -858,10 +863,28 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     shells: descendantShells,
     reopenedRemoteTaskIds: reopenedRemoteTasks,
     isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
+    includeEarlier: showEarlier,
+    earlierLimit,
     resolve: m,
   });
 
-  const projects = allProjects.filter((project) => project.environmentId === environmentId);
+  // Only load omitted idle family shells when the user expands earlier history (or when the panel
+  // has no projected rows yet and needs family shells to hydrate).
+  const needsFamilyRead = showEarlier || overview.totalCount === 0;
+  useOpenThreadFamily(threadRef, needsFamilyRead);
+  const familyReadState = threadFamilyRead(
+    useAtomValue(threadFamilies.familyAtom(environmentId, threadId)),
+  );
+
+  const projectsById = new Map<string, ReturnType<typeof useProjects>[number]>();
+  for (const project of allProjects) {
+    if (project.environmentId === environmentId) projectsById.set(project.id, project);
+  }
+  const providers = providersByEnvironment.get(environmentId);
+  const providersByInstanceId = new Map<string, ServerProvider>();
+  for (const provider of providers ?? []) {
+    providersByInstanceId.set(provider.instanceId, provider);
+  }
   const openInMain = (targetThreadId: ThreadId) => {
     if (targetThreadId === threadId) return;
     void navigate({
@@ -886,7 +909,9 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     }
   };
 
-  if (overview.rows.length === 0) {
+  const nextEarlierBatch = Math.min(overview.remainingEarlierCount, EARLIER_SUBAGENTS_PAGE_SIZE);
+
+  if (overview.primaryRows.length === 0 && overview.earlierCount === 0) {
     const loadingEmpty =
       familyReadState === "pending" ||
       (familyReadState !== "failed" &&
@@ -933,9 +958,13 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
         value={{
           threadRef,
           currentThread,
-          currentProject: projects.find((project) => project.id === currentThread?.projectId),
-          projects,
-          providers: providersByEnvironment.get(environmentId),
+          currentProject:
+            currentThread?.projectId !== undefined
+              ? projectsById.get(currentThread.projectId)
+              : undefined,
+          projectsById,
+          providers,
+          providersByInstanceId,
           providersByEnvironment,
           openSurfaceIds: new Set(openSurfaces.map((surface) => surface.id)),
           workflowMemberDescendants: overview.workflowMemberDescendants,
@@ -962,12 +991,78 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
         <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
           <ScrollArea scrollFade className="min-h-0 flex-1">
             <div className="flex flex-col p-1.5">
-              <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
-                {overview.rows.map((row) => (
-                  <SubagentRowItem key={row.key} row={row} />
-                ))}
-              </ul>
-              {familyReadState === "failed" ? (
+              {overview.primaryRows.length > 0 ? (
+                <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
+                  {overview.primaryRows.map((row) => (
+                    <SubagentRowItem key={row.key} row={row} />
+                  ))}
+                </ul>
+              ) : null}
+              {overview.earlierCount > 0 ? (
+                <div
+                  className={cn(
+                    "flex flex-col",
+                    overview.primaryRows.length > 0 && "mt-1.5 border-t border-border/60 pt-1.5",
+                  )}
+                >
+                  <button
+                    type="button"
+                    aria-expanded={showEarlier}
+                    onClick={() => setShowEarlier((current) => !current)}
+                    className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+                  >
+                    <ChevronDownIcon
+                      aria-hidden
+                      className={cn(
+                        "size-3.5 shrink-0 transition-transform",
+                        !showEarlier && "-rotate-90",
+                      )}
+                    />
+                    <span className="min-w-0 flex-1 truncate">
+                      {showEarlier
+                        ? gt`Hide earlier agents`
+                        : gt`${plural(
+                            { count: overview.earlierCount },
+                            {
+                              one: part`Earlier agents (${{ count: overview.earlierCount }})`,
+                              other: part`Earlier agents (${{ count: overview.earlierCount }})`,
+                            },
+                          )}`}
+                    </span>
+                  </button>
+                  {showEarlier ? (
+                    <>
+                      <ul
+                        aria-label={gt`Earlier agents`}
+                        className="m-0 mt-0.5 flex list-none flex-col p-0"
+                      >
+                        {overview.earlierRows.map((row) => (
+                          <SubagentRowItem key={row.key} row={row} />
+                        ))}
+                      </ul>
+                      {overview.remainingEarlierCount > 0 ? (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          className="mt-1 w-full"
+                          onClick={() =>
+                            setEarlierLimit((current) => current + EARLIER_SUBAGENTS_PAGE_SIZE)
+                          }
+                        >
+                          {gt`${plural(
+                            { count: nextEarlierBatch },
+                            {
+                              one: part`Show ${{ count: nextEarlierBatch }} more`,
+                              other: part`Show ${{ count: nextEarlierBatch }} more`,
+                            },
+                          )}`}
+                        </Button>
+                      ) : null}
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+              {needsFamilyRead && familyReadState === "failed" ? (
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
                   <span className="min-w-0 truncate">
                     <T>Could not load subagents</T>
