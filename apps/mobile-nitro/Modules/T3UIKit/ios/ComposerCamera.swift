@@ -58,6 +58,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
   private let session = AVCaptureSession()
   private let output = AVCapturePhotoOutput()
   private let movie = AVCaptureMovieFileOutput()
+  private let movieWrites = DispatchGroup()
   private var movieURL = FileManager.default.temporaryDirectory
     .appendingPathComponent("\(UUID().uuidString).mov")
   private let options: AttachmentPickerOptions
@@ -293,6 +294,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
         movie.connection(with: .video)?.isActive == true
       else { return send(.failure) }
       align(movie)
+      movieWrites.enter()
       movie.startRecording(to: movieURL, recordingDelegate: self)
       timeout(next)
     case .discardingMovie:
@@ -379,9 +381,8 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
       event = error == nil ? .stopped : (reachedLimit ? .sizeLimit : .failure)
     }
     DispatchQueue.main.async {
-      if fileURL.lastPathComponent != self.movieURL.lastPathComponent
-        || self.phase == .cancelled || self.phase == .failed
-      {
+      self.movieWrites.leave()
+      if fileURL.lastPathComponent != self.movieURL.lastPathComponent {
         self.queue.async { try? FileManager.default.removeItem(at: fileURL) }
         return
       }
@@ -437,11 +438,17 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
 
   private func finish(_ result: Result<Capture?, Error>) {
     NotificationCenter.default.removeObserver(self)
-    queue.async { [session, movie, movieURL] in
+    queue.async { [session, movie] in
       if movie.isRecording { movie.stopRecording() }
       session.stopRunning()
-      if case .success(.some) = result { return }
-      try? FileManager.default.removeItem(at: movieURL)
+    }
+    // Keep the recording delegate alive after dismissal. AVFoundation can finish writing
+    // after stopRunning() and sends one finish callback per start, even for an empty movie.
+    movieWrites.notify(queue: queue) { [self, movieURL] in
+      withExtendedLifetime(self) {
+        if case .success(.some) = result { return }
+        try? FileManager.default.removeItem(at: movieURL)
+      }
     }
     if presentingViewController != nil {
       dismiss(animated: false) { [completion] in completion.resume(with: result) }
