@@ -142,6 +142,8 @@ const make = Effect.gen(function* () {
     const common = {
       key: attachmentKey(attachmentId),
       file: { type: "attachment" as const, attachmentId },
+      // Named here, alike for every page or recording found: the name joins no versions.
+      joinsVersions: false,
       madeBy: "agent" as const,
       madeAt: file.madeAt,
       threadId: yield* threadOfAttachment(attachmentId),

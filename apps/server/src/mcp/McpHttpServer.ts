@@ -41,6 +41,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as ArtifactCapture from "../moorage/artifacts/ArtifactCapture.ts";
+import * as ArtifactCommentTools from "../moorage/artifacts/artifactCommentTools.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -1709,6 +1710,7 @@ export const layerTools = Layer.mergeAll(
   layerMessageToolkit,
   // Moorage Next's Work tools; no T3_MCP_TOOLS copy, so their rows show as plain tool calls.
   toolkitRegistration(MoorageWorkToolkit, MoorageWorkHandlers.layer),
+  toolkitRegistration(ArtifactCommentTools.ArtifactCommentToolkit, ArtifactCommentTools.layer),
 );
 
 const enabledWhenFallbackClient = {

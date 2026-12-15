@@ -11,8 +11,15 @@ import * as ServerConfig from "../config.ts";
 import { makeLayerFromPath, makeLayerSetup } from "../persistence/Sqlite.ts";
 import Migration0001 from "./migrations/001_Artifacts.ts";
 import Migration0002 from "./migrations/002_ArtifactSites.ts";
+import Migration0003 from "./migrations/003_ArtifactVersionsCommentsShares.ts";
+import Migration0004 from "./migrations/004_ArtifactSeriesSpotWidth.ts";
 
-const MIGRATIONS = { "1_Artifacts": Migration0001, "2_ArtifactSites": Migration0002 };
+const MIGRATIONS = {
+  "1_Artifacts": Migration0001,
+  "2_ArtifactSites": Migration0002,
+  "3_ArtifactVersionsCommentsShares": Migration0003,
+  "4_ArtifactSeriesSpotWidth": Migration0004,
+};
 const LATEST_MIGRATION = Object.keys(MIGRATIONS).length;
 
 /** Not T3 Code's table name: its own checks read that one and would take our steps for its. */
@@ -37,8 +44,35 @@ export class MoorageDatabase extends Context.Service<
   { readonly sql: SqlClient.SqlClient }
 >()("t3/moorage/MoorageDatabase") {}
 
+/** A step recorded under a number that names another step here, such as one a branch numbered before it merged. */
+export class MoorageDatabaseStepsDifferError extends Schema.TaggedError<MoorageDatabaseStepsDifferError>()(
+  "MoorageDatabaseStepsDifferError",
+  { step: Schema.Number, recorded: Schema.String, expected: Schema.String },
+) {
+  override get message(): string {
+    return `moorage.sqlite records step ${this.step} as ${this.recorded}, but this release's step ${this.step} is ${this.expected}. Nothing in it was changed.`;
+  }
+}
+
 const migrate = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  // The migrator skips steps by number alone, so a step recorded under another name would be skipped.
+  const [table] = yield* sql<{ readonly found: number }>`
+    SELECT COUNT(*) AS found FROM sqlite_master WHERE type = 'table' AND name = ${MIGRATIONS_TABLE}
+  `;
+  if ((table?.found ?? 0) > 0) {
+    const recorded = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+      SELECT migration_id, name FROM ${sql(MIGRATIONS_TABLE)}
+    `;
+    for (const { migration_id: step, name } of recorded) {
+      const expected = Object.keys(MIGRATIONS)
+        .find((key) => key.startsWith(`${step}_`))
+        ?.slice(`${step}_`.length);
+      if (expected !== undefined && expected !== name) {
+        return yield* new MoorageDatabaseStepsDifferError({ step, recorded: name, expected });
+      }
+    }
+  }
   yield* Migrator.make({})({ loader: Migrator.fromRecord(MIGRATIONS), table: MIGRATIONS_TABLE });
   const [row] = yield* sql<{ readonly found: number }>`
     SELECT MAX(migration_id) AS found FROM ${sql(MIGRATIONS_TABLE)}

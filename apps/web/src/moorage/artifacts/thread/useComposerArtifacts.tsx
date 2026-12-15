@@ -32,7 +32,7 @@ function ArtifactPicker({
 }) {
   const [query, setQuery] = useState("");
   const words = useDebouncedValue(query.trim().slice(0, 200), 200);
-  const filter = words === "" ? {} : { words };
+  const filter = words === "" ? { newest: true } : { words, newest: true };
   const own = useArtifactList(environmentId, { ...filter, threadId });
   const all = useArtifactList(environmentId, filter);
   const itemOf = (artifact: Artifact): CommandPaletteActionItem => ({

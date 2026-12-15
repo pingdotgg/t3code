@@ -26,6 +26,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.moorageArtifactsRemove]: AuthOrchestrationOperateScope,
   [WS_METHODS.moorageArtifactsBringBack]: AuthOrchestrationOperateScope,
   [WS_METHODS.moorageArtifactsEmptyBin]: AuthOrchestrationOperateScope,
+  [WS_METHODS.moorageArtifactsAddComment]: AuthOrchestrationOperateScope,
+  [WS_METHODS.moorageArtifactsResolveComment]: AuthOrchestrationOperateScope,
+  [WS_METHODS.moorageArtifactsShare]: AuthAccessWriteScope,
+  [WS_METHODS.moorageArtifactsStopSharing]: AuthAccessWriteScope,
   [WS_METHODS.moorageProductsAddProduct]: AuthOrchestrationOperateScope,
   [WS_METHODS.moorageProductsChangeProduct]: AuthOrchestrationOperateScope,
   [WS_METHODS.moorageProductsRemoveProduct]: AuthOrchestrationOperateScope,
@@ -168,7 +172,7 @@ export function clientRpcRequiredScopes(
     const held = mcpClientScopes(decodeLinkPairing(input).access);
     return [AuthAccessWriteScope, ...held];
   }
-  if (method === WS_METHODS.guestShareCreate) {
+  if (method === WS_METHODS.guestShareCreate || method === WS_METHODS.moorageArtifactsShare) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
   }
   // Checking a secret source resolves a caller-named reference and applies it to providers.

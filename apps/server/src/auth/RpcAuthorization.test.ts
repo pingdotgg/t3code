@@ -20,6 +20,7 @@ import {
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
   CommandId,
+  clientRpcRequiredScopes,
   mcpClientScopes,
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -96,6 +97,8 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.moorageArtifactsRemove,
       WS_METHODS.moorageArtifactsBringBack,
       WS_METHODS.moorageArtifactsEmptyBin,
+      WS_METHODS.moorageArtifactsAddComment,
+      WS_METHODS.moorageArtifactsResolveComment,
       WS_METHODS.moorageProductsAddProduct,
       WS_METHODS.moorageProductsChangeProduct,
       WS_METHODS.moorageProductsRemoveProduct,
@@ -105,6 +108,14 @@ describe("RPC authorization scopes", () => {
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
     }
+    // A share link hands out reading an artifact, so it takes managing access and reading.
+    expect(clientRpcRequiredScopes(WS_METHODS.moorageArtifactsShare, undefined)).toEqual([
+      AuthAccessWriteScope,
+      AuthOrchestrationReadScope,
+    ]);
+    expect(requiredScopeForRpcMethod(WS_METHODS.moorageArtifactsStopSharing)).toBe(
+      AuthAccessWriteScope,
+    );
   });
 
   it("still lets readers load settings the way installed Swift clients ask", () => {
