@@ -19,6 +19,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { isUnsupportedServer } from "../../widgets/homeWidgetsRuntime.ts";
 import { Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
@@ -69,7 +70,7 @@ function EnvironmentWidgets(props: { readonly target: SettingsTarget }) {
     result._tag === "Failure"
       ? Cause.hasInterruptsOnly(result.cause)
         ? m(msg("The connection dropped before the widgets loaded."))
-        : Cause.hasDies(result.cause)
+        : isUnsupportedServer(result.cause)
           ? m(msg("This environment's server does not support Home Screen widgets yet."))
           : (errorDisplayMessage(Cause.squash(result.cause), m) ?? m(msg("An error occurred.")))
       : result._tag === "Initial"
