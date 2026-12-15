@@ -1,4 +1,8 @@
 {
+  "50b334d6f70f8d11": "Audio brut",
+  "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",
+  "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
+  "86e2b95d33827ca8": "Paramètres vocaux",
   "20bcb51b72f81d18": "Charger quand même",
   "ff043b6f11a3c75e": "Ce fichier est trop volumineux pour être prévisualisé.",
   "1cddd78588e82fc5": "Discussions",
@@ -85,6 +89,7 @@
   "35325225704f953e": "Réessayez ou supprimez la pièce jointe en échec",
   "3b7e9f240a52a34f": "Ce serveur ne prend pas en charge l’envoi d’images.",
   "e2255e49d1938b75": "Ce serveur ne prend pas en charge les pièces jointes.",
+  "f18e7c514079a1a3": "Touchez pour prendre une photo ou maintenez pour enregistrer une vidéo avec le son",
   "a8f24103897e078c": ["Vous pouvez joindre jusqu’à ", ["max"], " pièces jointes par message."],
   "646d46d0975c2a7b": "Impossible de coller les images",
   "988da29897defaed": "Réessayez.",
@@ -2233,6 +2238,7 @@
   "3ec5fb24a1d31358": "Effacer",
   "2175b734b4bd7172": "Rapport",
   "8250168b4848d840": "Accès à l’appareil photo requis",
+  "48a6fa34da982072": "Autorisez l’accès au microphone dans les réglages pour enregistrer des vidéos avec le son.",
   "9d66c6d090b00f0d": "L’accès à l’appareil photo a été refusé pour cette app. Ouvrez les Réglages pour l’activer.",
   "82d9625338708d43": "Ouvrir les Réglages",
   "01b45ad6a6f25940": "Code QR non valide",
@@ -2864,6 +2870,9 @@
   "330452831840724c": "Entre environnements",
   "3a974b8cdd5bd597": "Auto-settle defaults differ",
   "5c596848e31e0797": "Appliquer les valeurs par défaut de clôture automatique",
+  "c3634a39f8c033a6": "Révoquer",
+  "fffe0c4762768026": "Tout réinitialiser",
+  "87fb3f6be3f8e816": ["Révoquer l’autorisation de ", ["tool"]],
   "e2c145d54ad3df58": "Retirer les crédits d’agent lors de la fusion",
   "a3fb8ed4e97fd182": "Retire les crédits d’agent reconnus des messages de fusion et de squash sur les hébergeurs qui le permettent, en gardant les co-auteurs humains. Inclut la fusion automatique. Exclut les files de fusion, les fusions de pile et les commits existants.",
   "35aeafc51ae40ad1": "Branche par défaut",
@@ -3319,6 +3328,27 @@
   "fafccd7fbcb05edd": ["Télécharger ", ["size"], " et l’utiliser pour la transcription ?"],
   "44efb3045fac788d": "Annuler le téléchargement",
   "ebaeeffa8f5c215f": "Utiliser ce modèle",
+  "bb69bfede12c1c8b": "Supprimer",
+  "52326d7a70b668ee": ["Supprimer ", ["model"], " ?"],
+  "601c3677eaed3bf5": [
+    "Le modèle sera retiré de ",
+    ["environment"],
+    ". S’il est lié, le fichier d’origine restera sur le disque."
+  ],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " cessera d’utiliser ",
+    ["path"],
+    ". Le fichier restera sur le disque."
+  ],
+  "17fa7b92208c0ff6": [
+    "La suppression libérera ",
+    ["size"],
+    " sur ",
+    ["environment"],
+    ". Il faudra télécharger à nouveau le modèle pour le réutiliser."
+  ],
+  "3a77f85dc1edd82f": ["Supprimer ", ["model"]],
   "1fb72ef67210fc7b": "Saisissez un nom pour ce compte.",
   "a51bc05af73b61af": [
     "Saisissez le dossier de configuration ",
@@ -3513,6 +3543,7 @@
   "9291d0f6e8eeb956": "Photothèque",
   "bff221736dc3a885": "Choisir des fichiers",
   "cfa7bb72203c70a8": "Ajouter une pièce jointe",
+  "d6515e16e908a762": "Prendre une photo ou une vidéo",
   "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
   "fe3bfcfb45f5b2b3": "Choisissez comment envoyer ce message",
   "58340a699c9ec941": "Discussion annexe",
@@ -3523,7 +3554,6 @@
   "63fb55da2b0d1aa9": "Modification d’un message en file d’attente",
   "13f7bdd4cffdd47c": "Modèle indisponible. Ouvrez les paramètres du modèle.",
   "d718fdf33b5ef28a": "Votre prochain message démarre une nouvelle session. L’agent ne verra pas les messages précédents de ce fil.",
-  "4fd2650e76e97386": "Transcription",
   "771962ef67527f6f": "Espace pour utiliser",
   "59d08d0655f9c685": "Cette connexion ne peut pas contrôler cette tâche. Vous pouvez toujours modifier votre brouillon.",
   "0fd616f271df36e3": "ouverte",
@@ -3973,6 +4003,7 @@
   "a6fa2e924e9b2ab2": "Reprendre à la réinitialisation",
   "f10b3c4292c41962": "Réveiller maintenant",
   "ed41217140d59b44": "Reporter jusqu’à la réinitialisation",
+  "d168aa43f84324d6": "Vérifier le projet et la branche de base",
   "246f4ced8ab2303e": "Récupérer la branche de base",
   "3086508951da85a5": "Extraire les fichiers",
   "fcf990eb937638a9": "Initialiser les sous-modules",
@@ -4128,6 +4159,7 @@
   "5012753505e77a68": "Entrée",
   "28b61d66af6934a2": "Lecture du cache",
   "8a51da6d48b38844": "Écriture du cache",
+  "df402692553d8fd4": "Autre sortie",
   "06a7fffc198abffc": "Autre",
   "3c3cbf29e6cffcaa": "Par vitesse",
   "482bf515e244b65c": [["cost"], " de supplément"],
@@ -4542,10 +4574,12 @@
     ["organization"],
     " n’autorise pas les commandes de disposition des worktrees des projets."
   ],
-  "7f077a6f7a5a8548": [
+  "b13dfb8a465528df": [
     "Prépare le contexte pendant que l’agent travaille avec ",
     ["providers"],
-    ". Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
+    ". Pour ",
+    ["openCode"],
+    ", les changements prennent effet au prochain démarrage du serveur par T3 Code. Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
   ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
@@ -4706,6 +4740,12 @@
   "883d489d2c10e9c0": ["Accepté pour ", ["machine"]],
   "9438f05ee269d191": "Refusé",
   "d507ee6caf81d7fd": "Fermé",
+  "127f416f5b8ac336": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de T3 Code.",
+  "0720c6a62e83b5b4": [
+    "Les agents locaux et leurs outils utilisent environ ",
+    ["usage"],
+    ". macOS peut inclure cette mémoire dans le total de T3 Code."
+  ],
   "cd1f04ec5213bc69": ["a fermé ce ticket comme ", ["reason"]],
   "37e7b53aa3d58048": "a fermé ce ticket",
   "1dde5015333c008e": "a rouvert ce ticket",
@@ -4951,6 +4991,8 @@
     " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
   ],
   "56bee13ecd65205d": "Stocké de façon sécurisée, jamais montré à l’agent",
+  "ae5217891f33d8de": "Accès agent 24 h",
+  "e2e8254c030c566c": "Masqué pour l’agent",
   "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
   "a5d0450a81e31cfa": "Collez le secret",
@@ -7961,6 +8003,8 @@
     "."
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
+  "806f44c2bf6a1aa6": "Outils T3 Code",
+  "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
   "1f18ce565b54190e": [
     [
@@ -8001,6 +8045,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "En cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "8d8b53f61fcb4f53": [
     [
@@ -8072,6 +8117,10 @@
   "d6e16bc660376879": ["En cours · ", ["label"]],
   "82aeb2358dc16045": ["En attente de ", ["groups"]],
   "1bd9dfcadea4c554": ["Exécution de ", ["groups"]],
+  "5caab9cd43475707": ["En attente de toi · ", ["kind"]],
+  "ece450a743ee54dc": ["En attente de toi · ", { "i": 1, "v": "v" }],
+  "3e1325a7c4923f84": "Attend ton action",
+  "94d9357656f20c22": ["En attente de toi · ", ["tasks"]],
   "d0a56145cb89b208": "En attente d’un sous-agent",
   "b20c254fc4f4c948": "Exécution d’un sous-agent",
   "70e182db5b885c48": "En attente d’une commande",
@@ -8124,6 +8173,7 @@
     ]
   ],
   "a413c99814db28ad": "Approbation des hooks de push",
+  "c28f422543af48ca": "Toujours autoriser dans ce projet",
   "a27e1df3756e7612": "Exécuter les hooks de push de ce dépôt ?",
   "cd0fd292769f4198": "Fichier de hook",
   "86fd5e56fce46f08": "Hook configuré",
@@ -10623,6 +10673,7 @@
   "1650e6f8bef29cb7": ["Copier ", ["count"], " URL d’images"],
   "0ace4a65809cf492": "Copier la référence du modèle",
   "9b718218125680d9": "Partager la référence du modèle",
+  "9fe5d463353fda2c": "Copier la réflexion",
   "a4551afb9f8ca5db": "Citer",
   "121f65863c7ba81c": "Copier",
   "7e1af7e45a4afe12": "Copier le code",
@@ -12695,7 +12746,10 @@
   "7f26d39b2e4645a9": "Chargement",
   "b655b62eded46c1a": "Impossible de charger les fils plus anciens. Réessayer",
   "aa485acaeb072b16": "Faites glisser pour réordonner, épingler ou clore. Les modifications sont enregistrées au dépôt.",
-  "f23bdd9e60895d3b": ["Ouvrir le sous-agent ", ["label"]],
+  "9a471246c0b75e69": "Sous-agents",
+  "9aea90dd2673afd1": "Redimensionner la sortie de la commande",
+  "a97a2bca7216d622": "Ouvrir l’approbation",
+  "820ab9da43259b4a": "Ouvrir la question",
   "c3ae82e703d6e80b": "Rien ne s’exécute en arrière-plan.",
   "67fcf7c0cfe9aba4": "Limites d’utilisation indisponibles",
   "a4e5eb542d6e1711": "Ajout du texte collé",
@@ -12835,8 +12889,6 @@
   "d775066d1e25943a": "Impossible de restaurer le brouillon",
   "d034ec1ac1e1d7ae": "Masqué",
   "d4c37d2d4ca7393d": "Indisponible",
-  "ec8d146a2c411dc1": ["Afficher le modèle : ", ["provider"], ", ", ["model"]],
-  "b574088365d63a31": ["Masquer le modèle : ", ["provider"], ", ", ["model"]],
   "228a4d50a9bcd113": ["Retirer des favoris : ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Ajouter aux favoris : ", ["provider"], ", ", ["model"]],
   "fefa1d0b02f85541": [
@@ -12853,21 +12905,10 @@
   ],
   "de533f3b7a625f7b": "Modèle indisponible",
   "a7a253c5faa4cd0d": "Configurez ce fournisseur sur le web ou le bureau, ou sélectionnez un autre modèle.",
-  "eb063890f20c2cbb": "Catalogue",
-  "a146ee1d9ef69ff7": "Gérer les modèles masqués",
   "645c4ef157beeaf7": "Impossible d’actualiser les modèles",
   "8f650c2c0ab967fd": "Raisonnement contrôlé par le prompt",
   "0492d000917ad57f": "Votre prompt contient « ultrathink ». Retirez-le pour modifier cette option.",
   "cd31d4062208981f": "Tous les fournisseurs",
-  "fd0e3dabf28f6c06": "Paramètres du fil",
-  "92482884b20a2264": "Annuler les paramètres du fil",
-  "686ff5c5493e3e5b": "Filtres de modèles",
-  "056a7d2d40da10d3": "Favoris uniquement",
-  "c1899370994a56c8": "Fournisseur",
-  "3810eda57e4cf9bb": "Afficher les anciens modèles",
-  "6981a79a41fb2188": "Enregistrer",
-  "58ca2fa0558f5710": "Terminé",
-  "44e006e05711cd76": "Option",
   "7e1628e78b2e4870": "Options",
   "33b3a991b631fde5": ["Ouvrir la discussion annexe ", ["title"]],
   "fb66d39aaa1fec32": ["Ouvrir la discussion annexe ", ["title"], ", approbation requise"],
@@ -13601,6 +13642,8 @@
   "ed5a32eddd489a9d": "En attente de la connexion de la machine",
   "60886391b6fa0380": "La clé de cette demande ne correspond pas. Refusez-la.",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
+  "36cb362e5532a52c": "Désactiver la barre latérale classique",
+  "2538540e3b2f58ed": "Activer la barre latérale classique",
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "e383e5fef833243b": "Renommer le groupe",
   "016a8894ec3445da": "Dissocier les fils",
@@ -13625,25 +13668,16 @@
   "2cec26b48868bb17": "Créer",
   "24f4b84c739c460f": ["Dégrouper ", ["name"], " ?"],
   "3399ff8d8652ca56": "Les fils restent dans leurs listes actuelles.",
-  "4ae50f4e814f3569": "Garde ensemble dans la liste des fils les fils liés d'une machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Appuyez longuement sur un fil pour l'ajouter à un groupe, ou sur l'en-tête d'un groupe pour le renommer ou le dégrouper.",
+  "9f93cd2411723c4a": "Appuyez longuement sur un fil. Choisissez « Plus » → « Ajouter au groupe » ou, s’il est déjà groupé, « Plus » → « Groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
+  "3842b7c563d94e76": "Appuyez longuement sur un fil. Dans « Plus » puis « Organiser » si présent, choisissez « Ajouter au groupe » ou « Déplacer vers le groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "47cd1f3aafc890ef": [
     ["count", "plural", { "one": [["shown"], " fil"], "other": [["shown"], " fils"] }]
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["shown"], " fil avec une pull request"],
-        "other": [["shown"], " fils avec une pull request"]
-      }
-    ]
-  ],
+  "5ca008b1629ffacb": ["Pull requests : ", ["count"]],
   "3e9a8eef15d24479": "Affiche les fils du groupe.",
   "5de57696f3ecc2e5": "Masque les fils du groupe.",
   "1055bdbfa8f7525f": "Les fils d'un groupe s'affichent ensemble, y compris entre projets et machines.",
   "1d712cbfb1c36bc6": "Nom du groupe",
-  "af6b4f3907152a1f": "Garde ensemble dans la liste des fils les fils liés d'une machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Créez et modifiez les groupes sur le Web ou sur ordinateur.",
   "2f50aa20dc2b1bf0": "Groupes de fils",
   "d8869422c5aa73ba": "barre latérale classique",
   "389e6062b31e2e28": "regrouper par projet",
@@ -14034,6 +14068,9 @@
   "aee6ee218f9a6d73": "Désélectionne ce fil.",
   "7e2ae05570ad9a39": "Sélectionne ce fil.",
   "56ef974c72b05473": "Prendre une photo",
+  "140118abcfb24271": "Enregistrement vidéo en cours",
+  "551ac50634a4b00e": "Enregistrer une vidéo",
+  "3191668c53a48a74": "Arrêter l’enregistrement vidéo",
   "b3e9819921187846": "Impossible d’ouvrir l’appareil photo.",
   "ee904ce2d9eb12e8": "Impossible de charger cette image.",
   "3b4425712658dc07": "Autorisez T3 Code à ajouter des photos dans Réglages.",
@@ -14161,6 +14198,11 @@
       }
     ]
   ],
+  "bbf04c5214fca9bb": "Envoi",
+  "cb6e80b32c4159b4": "File d’attente",
+  "a49146194dd37d55": "Attend la fin du tour en cours, puis démarre un nouveau tour.",
+  "db00c929f2ff47c0": "Réorienter ou démarrer",
+  "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif.",
   "ed38905fcb789a13": [
     "Votre session sur ",
     ["targetName"],
@@ -14207,5 +14249,200 @@
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "dea49c81fa97b424": "Les fonctionnalités Labs ne sont pas stables",
+  "1e238b283c385d38": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
+  "2d4a87c5a5983b82": "J’ai compris",
+  "73620f3c287e81a6": "Encore en développement",
+  "0c4be7438a3bdded": "Ces fonctionnalités peuvent changer ou disparaître à chaque mise à jour.",
+  "7d2f836f6eff012a": "Des choses peuvent casser",
+  "a5c40a364c408a84": "Certaines agissent sur vos fils et vos machines : attendez-vous à quelques imperfections.",
+  "d0a912f64f4ba86f": "Vous gardez la main",
+  "a6a0b3a2fd82fcfe": "Balayage complet",
+  "53e02d9eaab60f5a": "Deuxième bouton",
+  "d3ce7a072d357cf3": "Actions de balayage",
+  "86542df2932ed704": "Un balayage complet active le premier bouton. Reporter ouvre le sélecteur d’heure.",
+  "a244ed9424fae977": "Réinitialiser les actions de balayage",
+  "2e7e31ce49484ffa": [
+    "Ouvre le fil. Balayez vers la gauche pour afficher les actions ",
+    ["actions"],
+    "."
+  ],
+  "21b356f469c39669": "Non lu",
+  "32f0cde520fa2f89": "Ouvrir l’automatisation",
+  "280f5129804c69ed": [["label"], " (facultatif)"],
+  "025dcc42eb22e58a": "Ouvrir les fils à votre dernier message",
+  "3b2d9ef9d4799c03": "Ouverture des fils",
+  "a4b4399b75cd2179": "Affiche votre dernier message en haut avec la réponse en dessous, au lieu d’aller directement à la fin.",
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rapport de retour T3 rédigé"],
+        "other": [["count"], " rapports de retour T3 rédigés"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de rédaction de ", ["count"], " rapport de retour T3"],
+        "other": ["Tentative de rédaction de ", ["count"], " rapports de retour T3"]
+      }
+    ]
+  ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Retour T3 rédigé",
+        "declined": "Refus de rédiger un retour T3",
+        "failed": "Impossible de rédiger un retour T3",
+        "inProgress": "Rédaction d’un retour T3",
+        "other": "Rédaction d’un retour T3",
+        "stopped": "Arrêt de la rédaction d’un retour T3"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Outils T3 recherchés ", ["count"], " fois"],
+        "other": ["Outils T3 recherchés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de recherche d’outils T3 ", ["count"], " fois"],
+        "other": ["Tentative de recherche d’outils T3 ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Outils T3 recherchés",
+        "declined": "Refus de rechercher des outils T3",
+        "failed": "Impossible de rechercher des outils T3",
+        "inProgress": "Recherche d’outils T3",
+        "other": "Recherche d’outils T3",
+        "stopped": "Arrêt de la recherche d’outils T3"
+      }
+    ]
+  ],
+  "5743338afcf5b9ca": "Demandez à un agent dans T3 Code de créer un widget",
+  "16c8e9fab922a117": "Ce widget a été supprimé",
+  "78ec8705c8d14b46": "Mis à jour {time}",
+  "90edb9eecfedfd91": "Widgets de l’écran d’accueil",
+  "ae51556a21bc11d2": "Demandez un widget à un agent, par exemple « un widget avec mes PR ouvertes ». Ajoutez ensuite le widget T3 Code à votre écran d’accueil et sélectionnez-le.",
+  "c543325e531ea56f": "La connexion a été interrompue avant le chargement des widgets.",
+  "4d7489f5c0d58939": "Le serveur de cet environnement ne prend pas encore en charge les widgets de l’écran d’accueil.",
+  "1a6d5148c6afc7b2": "Chargement des widgets…",
+  "ddec2a75ea2105f3": "Aucun widget pour l’instant.",
+  "872dfeaefa15511e": "Supprimer le widget ?",
+  "d0851f9b44862d3e": "Impossible de supprimer le widget",
+  "e4d992a3791defa9": "widget",
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget de l’écran d’accueil défini ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil définis ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de définir un widget de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de définir des widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget de l’écran d’accueil supprimé ", ["count"], " fois"],
+        "other": ["Widgets de l’écran d’accueil supprimés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de supprimer un widget de l’écran d’accueil ", ["count"], " fois"],
+        "other": ["Tentative de supprimer des widgets de l’écran d’accueil ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "c2b9464a71145c2c": "Choisir un widget",
+  "25bccb6a4e3571f5": "Ce fil n'a pas été chargé. Vérifiez que son environnement est connecté.",
+  "159da61a487ae4d0": ["Envoyé à ", ["title"], "."],
+  "200b4b8a0e780bff": "Ce projet n'a pas été chargé. Vérifiez que son environnement est connecté.",
+  "bde35a67a94a3e42": [
+    "Discussion enregistrée dans ",
+    ["project"],
+    ". Elle démarrera lorsque l'environnement sera connecté."
+  ],
+  "6310de4b0aa9e385": ["Discussion démarrée dans ", ["project"], "."],
+  "af14d98ea14638ce": [["title"], ": démarré."],
+  "96443cf98fb8d972": "T3 Code n'a pas pu le faire.",
+  "d1ff4e050cceab22": "Cela a pris trop de temps, donc T3 Code ne l’a pas fait. Réessayez.",
+  "62fbb03140bb2a52": "T3 Code n’a pas pu lire les branches du projet. Réessayez.",
+  "f4b11cba3f95acdb": "Widget de l’écran d’accueil",
+  "3de27c47288a73e8": "Chargement du widget…",
+  "79660b93d914e497": "Ce widget a été supprimé.",
+  "c9dfe145a351c5d0": "Widget de l’écran d’accueil",
+  "2c8c9a369371dbc7": "Les widgets de l’écran d’accueil ne sont pas pris en charge dans cette app.",
+  "6759f4c70136add9": "Ajouter à l’écran d’accueil",
+  "24efeff49e81ac53": [
+    "Maintenez le doigt sur un espace vide de l’écran d’accueil, touchez Modifier, puis Ajouter un widget. Recherchez T3 Code et ajoutez Custom Widget. Maintenez ensuite le doigt dessus, touchez Modifier le widget et choisissez « ",
+    ["title"],
+    " »."
+  ],
+  "4db0f99622091c2c": "Impossible de charger ce widget. Vérifiez que son environnement est connecté.",
+  "443675ffe9650859": [
+    "Maintenez le doigt sur un espace vide de l’écran d’accueil, touchez Widgets et ajoutez Custom Widget de T3 Code. Choisissez ensuite « ",
+    ["title"],
+    " »."
+  ]
 }

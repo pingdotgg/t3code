@@ -14,6 +14,10 @@ import { vi } from "vite-plus/test";
 
 vi.mock("electron", async (importOriginal) => ({
   ...(await importOriginal<typeof import("electron")>()),
+  systemPreferences: {
+    subscribeNotification: vi.fn(),
+    unsubscribeNotification: vi.fn(),
+  },
   session: {
     fromPartition: vi.fn(() => ({
       getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/1.2.3"),
@@ -41,6 +45,7 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -355,7 +360,9 @@ function layerTest(input: {
           : Layer.mock(ElectronApp.ElectronApp)({
               quit: Effect.void,
               hide: Effect.sync(() => input.onHide?.()),
+              preferredSystemLanguages: Effect.succeed(["en-US"]),
             }),
+        Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({ onSimpleEvent: () => Effect.void }),
         Layer.succeed(ElectronMenu.ElectronMenu, {
           pasteAndMatchStyle: Effect.void,
           setApplicationMenu: () => Effect.void,

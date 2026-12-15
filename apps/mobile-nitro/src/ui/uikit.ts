@@ -4,7 +4,7 @@ import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
-import { copyText as copyPlatformText } from "../platform/native.ts";
+import { copyText as copyPlatformText, t3Platform } from "../platform/native.ts";
 
 let native: T3UIKit | undefined;
 
@@ -125,6 +125,23 @@ export async function confirmAlert(input: {
     { title: input.confirmTitle, style: input.destructive === true ? "destructive" : "default" },
   ]);
   return index === 1;
+}
+
+export async function showCameraError(title: string, error: unknown): Promise<void> {
+  native ??= new T3UIKit();
+  const microphoneDenied = String(error).includes("Microphone access was denied.");
+  if (microphoneDenied || (Platform.OS === "ios" && native.cameraPermission() === "denied")) {
+    const open = await confirmAlert({
+      title: microphoneDenied ? m(msg("Microphone access")) : m(msg("Camera access needed")),
+      message: microphoneDenied
+        ? m(msg("Allow microphone access in Settings to record video with sound."))
+        : m(msg("Camera access was denied for this app. Open Settings to enable it.")),
+      confirmTitle: m(msg("Open Settings")),
+    });
+    if (open) t3Platform().openAppSettings();
+    return;
+  }
+  alert(title, m(msg("Could not open the camera.")));
 }
 
 /** An alert with only OK. */
@@ -269,10 +286,14 @@ export function setFocusedTextSelection(start: number, end: number = start): voi
   native.setFocusedTextSelection(start, end);
 }
 
-/** See T3UIKit.setComposeTabHidden: hides the floating tab bar while a tab has a screen pushed. */
+/**
+ * See T3UIKit.setComposeTabHidden and setComposeFabShown: hides the tab bar while a tab has a
+ * screen pushed, and shows Android's compose FAB on every tab, like apps/mobile and iOS.
+ */
 export function setComposeTabHidden(hidden: boolean): void {
   native ??= new T3UIKit();
   native.setComposeTabHidden(hidden);
+  native.setComposeFabShown(true);
 }
 
 /** See T3UIKit.setAndroidNavigationStyle: syncs the native chrome palette. */

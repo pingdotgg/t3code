@@ -36,11 +36,16 @@ backend.
 
 ## Quiet desktop updates
 
-The desktop app and its local server always update together. A quiet install is the normal full
-install, run without asking, and only when every window is hidden or the screen is locked and all
-work is idle. Otherwise it waits and checks again when the server reports idle
+The desktop app and its local server always update together. The desktop poller owns downloads
+([DesktopUpdates.ts](../../apps/desktop/src/updates/DesktopUpdates.ts)); this feature only decides
+when to install one. A quiet install is the normal full install, run without asking, and only when
+every window is hidden or the screen is locked and all work is idle. Otherwise it waits and checks
+again when the server reports idle
 ([QuietRelaunchObserver.ts](../../apps/desktop/src/updates/QuietRelaunchObserver.ts)).
 
+- While it holds the restart lease, a quiet install never waits on the updater. A running check or
+  download refuses it. A missing archive starts a detached download and refuses it. The observer
+  tries again later.
 - Keeping the server running while only the Electron shell is replaced was tried and removed. In a
   packaged AppImage run, the kept server died with SIGBUS when the old image unmounted. Unit tests
   did not show it. Test any return of that idea in packaged builds on every platform first.

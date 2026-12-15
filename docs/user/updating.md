@@ -4,6 +4,8 @@ T3 Code clients and servers can run on different machines and must share a compa
 
 ## Update everything at once
 
+The desktop app and servers running as a T3 Code background service download updates for their current track in advance. Preparing an update leaves the app and server running. Choose when to install it, since restarting can interrupt work. Nightly builds can download several times a day.
+
 Click the **Update** button at the bottom of the sidebar (web or desktop) to update outdated providers, behind servers, and the desktop app in one step.
 
 - Hover to preview what will update; click while running to view per-machine progress or retry failures.
@@ -19,17 +21,16 @@ In the desktop app, change **Settings → About → Update track** to switch con
 
 ## Automatic desktop updates
 
-In the desktop app, choose how updates install in **Settings → About → Update automation**:
+In the desktop app, choose what happens after an update downloads in **Settings → About → Update automation**:
 
-- **Notify only** (default): T3 Code tells you about a new version. You download and restart.
-- **Download in background**: the update downloads by itself. You choose when to restart.
-- **Install quietly when idle**: the update downloads and installs when you are not using T3 Code.
+- **Notify only** (default): you choose when to restart.
+- **Install quietly when idle**: T3 Code installs the update and restarts by itself when you are not using it.
 
 T3 Code counts as idle only after every window has been hidden or minimized for a short time, or the screen is locked. It does not interrupt work. If an agent is running, a terminal command is running, a phone or another device is connected, or an SSH environment is open, it waits.
 
 To install one downloaded update this way without changing the setting, hover the **Update** button at the bottom of the sidebar and click **Relaunch when idle**. This applies only to that version. Click **Cancel** in the same place to undo it.
 
-- A Linux `.deb` install needs your password to update, so it downloads in the background but does not install by itself.
+- A Linux `.deb` install needs your password to update, so it downloads the update but does not install it by itself. Restart to install it.
 - If your organization sets updates to `"off"` in a [managed policy](./managed-policy.md#updates), this setting is locked.
 
 ## Continue threads after restarts
@@ -55,6 +56,8 @@ Each server checks npm/Homebrew/pnpm using its own local registry and proxy sett
 
 Open **Settings → Providers** and click **Update now** on individual providers or **Update all** across connected environments. Running chats keep using their current CLI until they end; new sessions and model catalogs refresh automatically. (Provider update checks in **Settings → Maintenance** must be enabled to fetch model catalog updates.)
 
+Turn on **Automatically update provider CLIs** in **Settings → Providers → Advanced** to install compatible updates per environment when no agent is working or waiting for your approval. A new release is installed once it has been out for a day, and a failed update is retried once a day later (requires provider update checks).
+
 ## Mobile updates
 
 - Update connected environments and providers from **Settings → Environments** on mobile.
@@ -65,4 +68,4 @@ Open **Settings → Providers** and click **Update now** on individual providers
 - **Version mismatch**: Update whichever side (app or server) the connection notice names.
 - **Failed update**: Retry once; confirm you updated the host machine (not just the client) and that only one server owns the T3 home directory.
 - **macOS Alpha → Beta**: Open `/Applications/T3 Code (Beta).app` manually and re-pin it to the Dock.
-- **Desktop won't start**: Use the recovery window's **Update** button, install the linked last-working version, or **Copy details** for a bug report.
+- **Desktop won't start?** If the recovery window reports an incompatible migration history, use the build that last wrote to the database or install a compatible update. Select **Update** if available or **Copy details** for a bug report.

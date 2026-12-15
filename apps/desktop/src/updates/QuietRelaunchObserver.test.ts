@@ -430,7 +430,7 @@ describe("makeQuietRelaunchController", () => {
           yield* TestClock.adjust("5 seconds");
           assert.equal(yield* Ref.get(tunnelReads), readsAfterSecondDefer + 1);
 
-          yield* Ref.set(automation, "download");
+          yield* Ref.set(automation, "notify");
           yield* controller.scheduleCheck;
           const readsAfterDisarm = yield* Ref.get(tunnelReads);
           yield* Ref.set(tunnels, 0);

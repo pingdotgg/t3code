@@ -271,28 +271,6 @@ describe("QuietRestartGate", () => {
 });
 
 describe("queryHasActiveWork", () => {
-  const noSessionWork = { hasPendingBackgroundWork: Effect.succeed(false) };
-
-  it.effect("reports a background task roster that outlives its completed root run", () =>
-    Effect.gen(function* () {
-      yield* runMigrations();
-      const sql = yield* SqlClient.SqlClient;
-      const insertProviderThread = (id: string, payload: unknown) => sql`
-        INSERT INTO orchestration_v2_projection_provider_threads
-          (provider_thread_id, thread_id, provider, status, updated_at, payload_json)
-        VALUES (${id}, 'thread-1', 'claudeAgent', 'idle', '2026-01-01', ${JSON.stringify(payload)})
-      `;
-
-      assert.isFalse(yield* queryHasActiveWork(sql, noSessionWork));
-      yield* insertProviderThread("provider-thread-empty", { pendingBackgroundTasks: [] });
-      assert.isFalse(yield* queryHasActiveWork(sql, noSessionWork));
-      yield* insertProviderThread("provider-thread-live", {
-        pendingBackgroundTasks: [{ taskId: "task-1", runId: "run-1" }],
-      });
-      assert.isTrue(yield* queryHasActiveWork(sql, noSessionWork));
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
   it.effect("counts a run that waits for the user as active", () =>
     Effect.gen(function* () {
       yield* runMigrations();
@@ -302,17 +280,14 @@ describe("queryHasActiveWork", () => {
           (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
         VALUES ('run-1', 'thread-1', 1, 'claudeAgent', 'waiting', '2026-01-01', '{}')
       `;
-      assert.isTrue(yield* queryHasActiveWork(sql, noSessionWork));
+      assert.isTrue(yield* queryHasActiveWork({ hasPendingBackgroundWork: Effect.succeed(false) }));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("counts background work a live provider session reports but has not recorded", () =>
     Effect.gen(function* () {
       yield* runMigrations();
-      const sql = yield* SqlClient.SqlClient;
-      assert.isTrue(
-        yield* queryHasActiveWork(sql, { hasPendingBackgroundWork: Effect.succeed(true) }),
-      );
+      assert.isTrue(yield* queryHasActiveWork({ hasPendingBackgroundWork: Effect.succeed(true) }));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

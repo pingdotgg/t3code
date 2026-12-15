@@ -18,9 +18,9 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as KeepAwake from "../background/KeepAwake.ts";
 import * as ServerConfig from "../config.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
-import { ACTIVE_RUN_STATUSES } from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -28,41 +28,16 @@ import * as DesktopUpdateMarker from "./DesktopUpdateMarker.ts";
 import * as Admission from "./QuietRestartAdmission.ts";
 
 /**
- * True while a provider thread still reports native background tasks. A root run can complete
- * with such a task live, and a restart would interrupt it, so the idle quorum counts it as a run.
- */
-const queryHasLiveBackgroundTask = (sql: SqlClient.SqlClient) =>
-  sql<{ readonly active: number }>`
-    SELECT EXISTS (
-      SELECT 1 FROM orchestration_v2_projection_provider_threads
-      WHERE CASE WHEN json_valid(payload_json)
-        THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
-        ELSE 0 END
-    ) AS active
-  `.pipe(Effect.map((rows) => rows[0]?.active === 1));
-
-// A waiting run still owns its provider turn, so it counts, unlike for the sleep inhibitor.
-const queryHasActiveRun = (sql: SqlClient.SqlClient) =>
-  sql<{ readonly active: number }>`
-    SELECT EXISTS (
-      SELECT 1 FROM orchestration_v2_projection_runs
-      WHERE status IN ${sql.in(ACTIVE_RUN_STATUSES)}
-    ) AS active
-  `.pipe(Effect.map((rows) => rows[0]?.active === 1));
-
-/**
- * True while any work a restart would cut off is live: active runs, recorded background tasks,
- * and work the live provider processes report but may not record (Codex background commands,
- * Claude native subagents).
+ * True while any work a restart would cut off is live: provider work the projection records, and
+ * work the live provider processes report but may not record (Codex background commands, Claude
+ * native subagents, background commands the agent does not wait on).
  */
 export const queryHasActiveWork = (
-  sql: SqlClient.SqlClient,
   sessions: Pick<ProviderSessionManager.ProviderSessionManagerV2Shape, "hasPendingBackgroundWork">,
 ) =>
-  Effect.all(
-    [queryHasActiveRun(sql), queryHasLiveBackgroundTask(sql), sessions.hasPendingBackgroundWork],
-    { concurrency: "unbounded" },
-  ).pipe(Effect.map((active) => active.some(Boolean)));
+  Effect.all([KeepAwake.hasProviderWork, sessions.hasPendingBackgroundWork], {
+    concurrency: "unbounded",
+  }).pipe(Effect.map((active) => active.some(Boolean)));
 
 type QuietRestartProbeDecision = Omit<DesktopTelemetryQuietRestartProbeResult, "version" | "type">;
 
@@ -211,7 +186,8 @@ export const layer = Layer.effect(
 
     const gate = yield* makeWithDeps(
       {
-        hasActiveRun: queryHasActiveWork(sql, providerSessions).pipe(
+        hasActiveRun: queryHasActiveWork(providerSessions).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
           Effect.orElseSucceed(() => true),
         ),
         remoteClientCount: sessionStore.listActive().pipe(

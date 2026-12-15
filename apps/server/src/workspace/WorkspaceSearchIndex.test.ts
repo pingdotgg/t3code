@@ -387,6 +387,11 @@ it.live("answers content searches with git grep while a slow content index build
     expect((yield* Effect.flip(search({})))._tag).toBe("WorkspaceSearchIndexScanTimedOut");
     yield* fileSystem.remove(path.join(cwd, "many"), { recursive: true });
 
+    // Git would search a file filter as text, so a filtered query waits for the index.
+    for (const query of ["src/ needle", "needle *.ts"]) {
+      expect((yield* Effect.flip(search({ query })))._tag).toBe("WorkspaceSearchIndexScanTimedOut");
+    }
+
     isWarmupComplete = true;
     yield* search({});
     expect(grep).toHaveBeenCalledTimes(3);
