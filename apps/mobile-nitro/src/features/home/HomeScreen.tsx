@@ -107,7 +107,14 @@ import {
   useOlderSettledShelf,
   useOlderSettledShelfGrowth,
 } from "../../state/olderSettledShelf.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import { WrappedInvitation } from "../usage/Wrapped.tsx";
+import { wrappedInvitationAtom } from "../../state/usage.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
   threadShellSyncAtom,
@@ -198,6 +205,7 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 // Card and slim rows are different view trees; separate cell types let UIKit reuse a cell that
 // already holds the right one, so React updates it instead of rebuilding it mid-scroll.
 type Rows = {
+  wrapped: null;
   shelfGap: null;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   group: {
@@ -256,6 +264,7 @@ const SHELF_PREFERENCE = {
 } as const;
 
 const chatRenderers: ListRenderers<Rows> = {
+  wrapped: () => <WrappedInvitation />,
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
   group: ({ item }) => <ThreadGroupHeader {...item.data} />,
@@ -342,6 +351,7 @@ function measureChatRows(
   }
   const renderers: ListRenderers<Rows> = {
     ...chatRenderers,
+    wrapped: measured("wrapped"),
     chips: measured("chips"),
     group: measured("group"),
     thread: measured("thread"),
@@ -376,6 +386,7 @@ function threadRowCellType(
 }
 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
+  wrapped: () => true,
   shelfGap: () => true,
   chips: (left, right) => left.key === right.key,
   group: (left, right) =>
@@ -1003,6 +1014,15 @@ function ChatsContent() {
     setSelection(effectiveSelection);
   }
   const selectionMode = effectiveSelection.active;
+  const wrappedEligible = useAtomValue(wrappedInvitationAtom);
+  const preferencesReady = useAtomValue(preferencesLoadedAtom);
+  const showWrapped =
+    preferencesReady &&
+    !preferences.wrapped2026Dismissed &&
+    wrappedEligible &&
+    !selectionMode &&
+    !searching &&
+    threads.length > 0;
   const deletingSelection = effectiveSelection.active && effectiveSelection.phase === "deleting";
   const selectedThreadKeys = effectiveSelection.active ? effectiveSelection.selectedKeys : null;
   const selectedThreads = useMemo(
@@ -1472,6 +1492,7 @@ function ChatsContent() {
       });
     }
     const next: ListItem<Rows>[] = [...chips, ...listRows];
+    if (showWrapped) next.unshift({ type: "wrapped", key: "wrapped-2026", data: null });
     if (gap > 0) {
       const firstShelf = next.findIndex((row) => row.type === "shelf");
       if (firstShelf >= 0) {
@@ -1501,6 +1522,7 @@ function ChatsContent() {
     if (includesThread) markFirstThreadRowsSubmitted();
   }, [
     focused,
+    showWrapped,
     hasAnyThreads,
     environmentCount,
     rowChipsKey,

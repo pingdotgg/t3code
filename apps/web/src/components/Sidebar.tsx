@@ -257,6 +257,7 @@ import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
+import { WrappedInvitation } from "./usage/Wrapped";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import {
   joinableGroups,
@@ -4294,6 +4295,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
+      <WrappedInvitation visible={!isSearchingThreads && threads.length > 0} />
       <SidebarChromeFooter isElectron={isElectron} />
     </SidebarFolderDrop>
   );

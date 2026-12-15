@@ -1,30 +1,90 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  wrappedBannerArt,
   wrappedFrame,
   wrappedSlides,
   wrappedStatus,
   wrappedPosition,
 } from "@t3tools/client-runtime/state/wrappedSlides";
 import { useMemo, useState } from "react";
-import { View, useWindowDimensions } from "react-native";
+import { Modal, Pressable, StatusBar, View, useWindowDimensions } from "react-native";
 import { WebView } from "react-native-webview";
 import { msg, useMessages } from "gt-react-native";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { Button } from "../../components/ui/Button";
 import { AppText } from "../../components/ui/AppText";
-import { wrappedAtom } from "../../state/usage";
+import { AsyncResult } from "effect/reactivity";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { SvgXml } from "react-native-svg";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { wrappedInvitationAtom, wrappedAtom } from "../../state/usage";
 
-export function Wrapped({ timeZone, width }: { timeZone: string; width: number }) {
+const bannerArt = wrappedBannerArt();
+
+export function WrappedInvitation() {
   const m = useMessages();
+  const eligible = useAtomValue(wrappedInvitationAtom);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const save = useAtomCommand(saveMobilePreferences);
   const [open, setOpen] = useState(false);
-  return open ? (
-    <Story width={width} timeZone={timeZone} close={() => setOpen(false)} />
-  ) : (
-    <Button fullWidth label={m(msg("T3 Wrapped 2026"))} onPress={() => setOpen(true)} />
+
+  if (
+    !open &&
+    (!eligible || !AsyncResult.isSuccess(preferences) || preferences.value.wrapped2026Dismissed)
+  )
+    return null;
+  return (
+    <View className="mx-3 my-1 flex-row items-center overflow-hidden rounded-2xl bg-[#111827]">
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setOpen(true)}
+        className="flex-1 flex-row items-center gap-2 py-2 pl-2 active:opacity-70"
+      >
+        <SvgXml xml={bannerArt} width={78} height={38} />
+        <AppText className="flex-1 text-base font-bold text-[#f1f3f7]">
+          {m(msg("T3 Wrapped 2026"))}
+        </AppText>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={m(msg("Dismiss"))}
+        onPress={() => void save({ transform: () => ({ wrapped2026Dismissed: true }) })}
+        className="size-14 items-center justify-center"
+      >
+        <AppText className="text-xl text-[#a6caff]">×</AppText>
+      </Pressable>
+      {open && (
+        <StoryModal
+          timeZone={new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"}
+          close={() => setOpen(false)}
+        />
+      )}
+    </View>
   );
 }
 
-function Story({ width, timeZone, close }: { width: number; timeZone: string; close: () => void }) {
+export function Wrapped({ timeZone }: { timeZone: string }) {
+  const m = useMessages();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button fullWidth label={m(msg("T3 Wrapped 2026"))} onPress={() => setOpen(true)} />
+      {open && <StoryModal timeZone={timeZone} close={() => setOpen(false)} />}
+    </>
+  );
+}
+
+type StoryProps = { timeZone: string; close: () => void };
+function StoryModal(props: StoryProps) {
+  return (
+    <Modal animationType="slide" onRequestClose={props.close}>
+      <Story {...props} />
+    </Modal>
+  );
+}
+
+function Story({ timeZone, close }: StoryProps) {
   const m = useMessages();
   const locale = useFormattingLocale();
 
@@ -36,39 +96,82 @@ function Story({ width, timeZone, close }: { width: number; timeZone: string; cl
   const [position, setPosition] = useState<string>();
   const { index, page, next: nextId, previous } = wrappedPosition(pages, position);
   const status = wrappedStatus(summaries.length, expected, pending, !page, m);
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const frame = useMemo(() => wrappedFrame(page, width, height), [page, width, height]);
   return (
-    <View className="gap-2">
-      {status ? <AppText>{status}</AppText> : null}
-      {page ? (
-        <WebView
-          source={frame.source}
-          javaScriptEnabled={false}
-          scrollEnabled={false}
-          containerStyle={{ height: frame.height, flex: 0 }}
-          originWhitelist={["*"]}
-          accessibilityLabel={page.description}
-        />
-      ) : null}
-      <View className="flex-row flex-wrap justify-center gap-1">
-        {page ? (
-          <>
-            <Button
-              disabled={!index}
-              label={m(msg("Previous"))}
-              onPress={() => setPosition(previous)}
-            />
-            <Button
-              tone="primary"
-              label={index === pages.length - 1 ? m(msg("Replay")) : m(msg("Next"))}
-              onPress={() => setPosition(nextId)}
-            />
-          </>
-        ) : null}
-        {retry && !pending ? <Button label={m(msg("Retry"))} onPress={retry} /> : null}
-        <Button tone="text" label={m(msg("Close"))} onPress={close} />
+    <SafeAreaView style={{ flex: 1, backgroundColor: page?.bg }}>
+      <StatusBar hidden />
+      <View className="flex-row items-center gap-1 pl-4 pr-2">
+        {pages.map((slide, i) => (
+          <View
+            key={slide.id}
+            className="h-1 flex-1 rounded-full"
+            style={{ backgroundColor: slide.fg, opacity: i <= index ? 1 : 0.22 }}
+          />
+        ))}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={m(msg("Close"))}
+          onPress={close}
+          className="ml-auto size-14 items-center justify-center"
+        >
+          <AppText className="text-2xl" style={{ color: page?.fg }}>
+            ×
+          </AppText>
+        </Pressable>
       </View>
-    </View>
+      {page && (
+        <View className="flex-1">
+          <WebView
+            source={frame.source}
+            style={{ backgroundColor: "transparent" }}
+            containerStyle={{ backgroundColor: page.bg }}
+            javaScriptEnabled={false}
+            scrollEnabled={false}
+            originWhitelist={["*"]}
+            accessibilityLabel={page.description}
+          />
+          <View className="absolute inset-0 flex-row">
+            {index > 0 && (
+              <Pressable
+                className="flex-1"
+                accessibilityRole="button"
+                accessibilityLabel={m(msg("Previous"))}
+                onPress={() => setPosition(previous)}
+              />
+            )}
+            <Pressable
+              style={{ flex: 2 }}
+              className="items-end justify-center pr-3"
+              accessibilityRole="button"
+              accessibilityLabel={index === pages.length - 1 ? m(msg("Replay")) : m(msg("Next"))}
+              onPress={() => setPosition(nextId)}
+            >
+              {index === pages.length - 1 && (
+                <AppText className="text-2xl" style={{ color: page.fg }}>
+                  ↻
+                </AppText>
+              )}
+            </Pressable>
+          </View>
+        </View>
+      )}
+      {status ? (
+        <AppText className="text-center text-sm" style={{ color: page?.fg }}>
+          {status}
+        </AppText>
+      ) : null}
+      {retry && !pending ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={retry}
+          className="min-h-14 items-center justify-center"
+        >
+          <AppText className="font-semibold underline" style={{ color: page?.fg }}>
+            {m(msg("Retry"))}
+          </AppText>
+        </Pressable>
+      ) : null}
+    </SafeAreaView>
   );
 }

@@ -1,11 +1,52 @@
+import { minuteTick } from "../clock.ts";
 import * as DateTime from "effect/DateTime";
-import { AuthOrchestrationReadScope, type WrappedSummary } from "@t3tools/contracts";
+import {
+  AuthOrchestrationReadScope,
+  sessionGrantsScope,
+  type WrappedSummary,
+} from "@t3tools/contracts";
 import { Atom, AsyncResult, type AtomRegistry } from "effect/reactivity";
 import type { createEnvironmentCatalogAtoms } from "./connections.ts";
 import { runAtomCommand } from "./runtime.ts";
 import type { createEnvironmentPresentationAtoms } from "./presentation.ts";
 import type { createServerEnvironmentAtoms } from "./server.ts";
 import { sessionDeniesScope, type createEnvironmentSessionAtoms } from "./session.ts";
+
+// Discoverability must not trigger an annual history scan when the app starts.
+export function createWrappedInvitationAtom(
+  presentations: ReturnType<typeof createEnvironmentPresentationAtoms>,
+  sessions: ReturnType<typeof createEnvironmentSessionAtoms>,
+) {
+  return Atom.make((get) => {
+    const today = () => DateTime.toDate(DateTime.nowUnsafe()).toDateString();
+    const day = today();
+    get.addFinalizer(
+      minuteTick.subscribe(() => {
+        if (today() !== day) get.refreshSelf();
+      }),
+    );
+    const now = DateTime.toDate(DateTime.nowUnsafe());
+    const inSeason =
+      (now.getFullYear() === 2026 && now.getMonth() === 11) ||
+      (now.getFullYear() === 2027 && now.getMonth() === 0 && now.getDate() <= 15);
+    if (!inSeason) return false;
+    for (const [id, machine] of get(presentations.presentationsAtom)) {
+      if (
+        !machine.entry.enabled ||
+        machine.connection.phase !== "connected" ||
+        !machine.serverConfig?.environment.capabilities.wrapped2026
+      )
+        continue;
+      const access = get(sessions.sessionStateAtom(id));
+      if (
+        AsyncResult.isSuccess(access) &&
+        sessionGrantsScope(access.value, AuthOrchestrationReadScope)
+      )
+        return true;
+    }
+    return false;
+  });
+}
 
 export function createWrappedAtom(
   presentations: ReturnType<typeof createEnvironmentPresentationAtoms>,

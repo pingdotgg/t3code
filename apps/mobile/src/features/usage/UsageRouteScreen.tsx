@@ -315,10 +315,7 @@ function UsageScreen(props: {
           }
         >
           <View className="w-full gap-4 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
-            <Wrapped
-              timeZone={window.timeZone}
-              width={Math.min(MAX_CONTENT_WIDTH, Math.max(1, width - 40))}
-            />
+            <Wrapped timeZone={window.timeZone} />
             {wide ? (
               <View className="flex-row items-center gap-3">
                 {showingLimits ? (

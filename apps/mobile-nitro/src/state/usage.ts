@@ -1,5 +1,8 @@
 import { environmentCatalog } from "./environmentCatalog.ts";
-import { createWrappedAtom } from "@t3tools/client-runtime/state/wrapped";
+import {
+  createWrappedAtom,
+  createWrappedInvitationAtom,
+} from "@t3tools/client-runtime/state/wrapped";
 import { useAtomValue } from "@effect/atom-react";
 import {
   refreshUsage,
@@ -164,6 +167,11 @@ export function useUsage(
     refresh,
   };
 }
+
+export const wrappedInvitationAtom = createWrappedInvitationAtom(
+  environmentPresentations,
+  environmentSession,
+);
 
 export const wrappedAtom = createWrappedAtom(
   environmentPresentations,

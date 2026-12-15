@@ -123,7 +123,7 @@ function DialogPopup({
   showCloseButton?: boolean;
   closeButtonSize?: ButtonSize;
   bottomStickOnMobile?: boolean;
-  variant?: "default" | "media";
+  variant?: "default" | "media" | "fullscreen";
   mediaControlsPlacement?: "inside" | "outside";
 }) {
   const gt = useGT();
@@ -133,10 +133,14 @@ function DialogPopup({
     render: (
       <DialogPrimitive.Popup
         className={cn(
-          variant === "media" ? DIALOG_MEDIA_POPUP_CLASS : DIALOG_POPUP_CLASS,
+          variant === "fullscreen"
+            ? "h-full w-full outline-none"
+            : variant === "media"
+              ? DIALOG_MEDIA_POPUP_CLASS
+              : DIALOG_POPUP_CLASS,
           "row-start-2 text-popover-foreground",
           variant === "default" && "max-h-full max-w-lg",
-          bottomStickOnMobile && DIALOG_MOBILE_SHEET_CLASS,
+          variant !== "fullscreen" && bottomStickOnMobile && DIALOG_MOBILE_SHEET_CLASS,
           className,
         )}
         data-slot="dialog-popup"
@@ -162,10 +166,15 @@ function DialogPopup({
   return (
     <DialogPortal>
       {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
-      <DialogBackdrop className={variant === "media" ? "z-[60]" : undefined} variant={variant} />
+      <DialogBackdrop
+        className={variant === "media" ? "z-[60]" : undefined}
+        variant={variant === "default" ? "default" : "media"}
+      />
       <DialogViewport
         className={cn(
-          bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
+          variant === "fullscreen"
+            ? "z-[60] grid-rows-[0_1fr_0] p-0"
+            : bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
           variant === "media" &&
             "z-[60] grid-rows-1 place-items-center px-4 max-[8rem]:px-0 pb-6 pt-[calc(var(--media-dialog-titlebar-height,0px)+1.5rem)] [-webkit-app-region:no-drag]",
           variant === "media" &&

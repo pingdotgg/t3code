@@ -7,27 +7,99 @@ import {
 } from "@t3tools/client-runtime/state/wrappedSlides";
 import { msg, useMessages, useLocale } from "gt-react";
 import { useState, useRef } from "react";
-import { wrappedAtom } from "../../state/usage";
+import * as Schema from "effect/Schema";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  RotateCcwIcon,
+  XIcon,
+  ArrowUpRightIcon,
+} from "lucide-react";
+import { useThreadSelectionStore } from "../../threadSelectionStore";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { Dialog, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
+import { wrappedAtom, wrappedInvitationAtom } from "../../state/usage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useNativeTitlebarHeight } from "../../lib/windowControlsOverlay";
 import { Button } from "../ui/button";
 
 const bannerArt = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(wrappedBannerArt());
-export function Wrapped({ timeZone }: { timeZone: string }) {
+export function WrappedInvitation({ visible }: { visible: boolean }) {
   const m = useMessages();
-  const [state, setState] = useState<"initial" | "open" | "closed">("initial");
-  if (state === "open") return <Story timeZone={timeZone} close={() => setState("closed")} />;
+  const selecting = useThreadSelectionStore((s) => s.selectedThreadKeys.size > 0);
+  const eligible = useAtomValue(wrappedInvitationAtom);
+  const [hidden, hide] = useLocalStorage("t3code:wrapped:2026:dismissed", false, Schema.Boolean);
+  const [open, setOpen] = useState(false);
+  if (!open && (selecting || !eligible || hidden || !visible)) return null;
   return (
-    <button
-      type="button"
-      className="mb-4 flex w-full cursor-pointer items-center justify-between overflow-hidden rounded-xl bg-foreground ps-5 text-start text-xl font-black tracking-tight text-background hover:opacity-90 focus-visible:outline-2"
-      autoFocus={state === "closed"}
-      onClick={() => setState("open")}
-    >
-      <span>{m(msg("T3 Wrapped 2026"))}</span>
-      <img src={bannerArt} className="h-16 w-2/5 max-w-48 object-cover object-left" alt="" />
-    </button>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <div className="relative mx-2 my-1 flex shrink-0 items-center overflow-hidden rounded-xl bg-foreground text-background">
+        <DialogTrigger className="group min-w-0 flex-1 cursor-pointer text-start">
+          <span className="flex items-center gap-2 py-2 ps-2">
+            <img
+              src={bannerArt}
+              alt=""
+              className="h-9 w-12 shrink-0 object-cover object-left transition-transform group-hover:scale-110 motion-reduce:transition-none"
+            />
+            <span className="min-w-0 text-sm font-bold tracking-tight">
+              {m(msg("T3 Wrapped 2026"))}
+            </span>
+            <ArrowUpRightIcon className="size-4 shrink-0 text-background" />
+          </span>
+        </DialogTrigger>
+        <button
+          type="button"
+          aria-label={m(msg("Dismiss"))}
+          onClick={() => hide(true)}
+          className="mx-1 grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-background/70 hover:bg-background/10 hover:text-background"
+        >
+          <XIcon className="size-4" />
+        </button>
+      </div>
+      <StoryPopup open={open} close={() => setOpen(false)} />
+    </Dialog>
   );
 }
+
+export function Wrapped({ timeZone }: { timeZone: string }) {
+  const m = useMessages();
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger className="mb-4 w-full">
+        <span className="flex w-full cursor-pointer items-center justify-between overflow-hidden rounded-xl bg-foreground ps-5 text-start text-xl font-black tracking-tight text-background hover:opacity-90">
+          <span>{m(msg("T3 Wrapped 2026"))}</span>
+          <img src={bannerArt} className="h-16 w-2/5 max-w-48 object-cover object-left" alt="" />
+        </span>
+      </DialogTrigger>
+      <StoryPopup open={open} close={() => setOpen(false)} timeZone={timeZone} />
+    </Dialog>
+  );
+}
+
+function StoryPopup({
+  open,
+  close,
+  timeZone,
+}: {
+  open: boolean;
+  close: () => void;
+  timeZone?: string;
+}) {
+  const m = useMessages();
+  return (
+    <DialogPopup variant="fullscreen" showCloseButton={false}>
+      <DialogTitle className="sr-only">{m(msg("T3 Wrapped 2026"))}</DialogTitle>
+      {open && (
+        <Story
+          timeZone={timeZone ?? (new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}
+          close={close}
+        />
+      )}
+    </DialogPopup>
+  );
+}
+
 function focusStory(section: HTMLElement | null) {
   section?.focus({ preventScroll: true });
 }
@@ -35,7 +107,8 @@ function focusStory(section: HTMLElement | null) {
 function Story({ timeZone, close }: { timeZone: string; close: () => void }) {
   const m = useMessages();
   const locale = useLocale();
-  const narrow = useMediaQuery("max-sm");
+  const narrow = useMediaQuery("(orientation: portrait)");
+  const titlebar = useNativeTitlebarHeight();
   const { summaries, pending, expected, retry } = useAtomValue(wrappedAtom(timeZone));
   const pages = pending ? [] : wrappedSlides(summaries, timeZone, locale, m);
   const [position, setPosition] = useState<string>();
@@ -48,7 +121,13 @@ function Story({ timeZone, close }: { timeZone: string; close: () => void }) {
     <section
       ref={focusStory}
       tabIndex={-1}
-      className="mb-5 flex flex-col items-center gap-3"
+      className="flex h-full flex-col bg-background outline-none"
+      style={{
+        backgroundColor: page?.bg,
+        color: page?.fg,
+        paddingTop: `max(${titlebar}px,env(safe-area-inset-top))`,
+        paddingBottom: "env(safe-area-inset-bottom)",
+      }}
       aria-label={m(msg("T3 Wrapped 2026"))}
       onKeyDownCapture={(event) => {
         if (event.key === "ArrowLeft") back();
@@ -59,16 +138,28 @@ function Story({ timeZone, close }: { timeZone: string; close: () => void }) {
         event.preventDefault();
       }}
     >
-      {status && (
-        <p role="status" className="text-sm text-muted-foreground">
-          {status}
-        </p>
-      )}
-      {page && (
+      <div className="flex shrink-0 items-center gap-3 px-4">
+        <div className="flex flex-1 gap-1" aria-hidden="true">
+          {pages.map((slide, i) => (
+            <span
+              key={slide.id}
+              className="h-1 flex-1 rounded-full bg-current"
+              style={{ opacity: i <= index ? 1 : 0.22 }}
+            />
+          ))}
+        </div>
         <button
           type="button"
-          className="flex w-full cursor-pointer justify-center touch-pan-y"
-          onClick={next}
+          className="grid size-11 cursor-pointer place-items-center rounded-full hover:bg-current/10"
+          aria-label={m(msg("Close"))}
+          onClick={close}
+        >
+          <XIcon className="size-5" />
+        </button>
+      </div>
+      {page && (
+        <div
+          className="relative min-h-0 flex-1 touch-pan-y"
           onTouchStart={(event) => {
             touch.current = event.touches[0]?.clientX ?? null;
           }}
@@ -84,34 +175,54 @@ function Story({ timeZone, close }: { timeZone: string; close: () => void }) {
         >
           <img
             draggable={false}
-            className="max-h-[60dvh] w-full rounded-xl object-contain"
+            className="absolute inset-0 size-full object-contain"
             alt={page.description}
             src={
               "data:image/svg+xml;charset=utf-8," +
               encodeURIComponent(narrow ? page.mobile : page.desktop)
             }
           />
-        </button>
+          <span className="sr-only" aria-live="polite">
+            {page.description}
+          </span>
+          {index > 0 && (
+            <button
+              type="button"
+              aria-label={m(msg("Previous"))}
+              className="group absolute inset-y-0 left-0 flex w-1/3 cursor-pointer items-center ps-2"
+              onClick={back}
+            >
+              <ChevronLeftIcon className="size-9 rounded-full bg-black/40 p-2 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label={index === pages.length - 1 ? m(msg("Replay")) : m(msg("Next"))}
+            onClick={next}
+            className={
+              index
+                ? "group absolute inset-y-0 right-0 flex w-2/3 cursor-pointer items-center justify-end pe-2"
+                : "group absolute inset-0 flex cursor-pointer items-center justify-end pe-2"
+            }
+          >
+            {index === pages.length - 1 ? (
+              <RotateCcwIcon className="size-9 rounded-full bg-black/40 p-2 text-white" />
+            ) : (
+              <ChevronRightIcon className="size-9 rounded-full bg-black/40 p-2 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+            )}
+          </button>
+        </div>
       )}
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        {page && (
-          <>
-            <Button variant="outline" disabled={index === 0} onClick={back}>
-              {m(msg("Previous"))}
-            </Button>
-            <span aria-live="polite" className="text-sm tabular-nums">
-              {index + 1} / {pages.length}
-            </span>
-            <Button onClick={next}>
-              {index === pages.length - 1 ? m(msg("Replay")) : m(msg("Next"))}
-            </Button>
-          </>
-        )}
-        {retry && !pending && <Button onClick={retry}>{m(msg("Retry"))}</Button>}
-        <Button variant="ghost" onClick={close}>
-          {m(msg("Close"))}
-        </Button>
-      </div>
+      {(status || retry) && (
+        <div className="flex flex-wrap items-center justify-center gap-2 p-2">
+          {status && (
+            <p role="status" className="text-sm">
+              {status}
+            </p>
+          )}
+          {retry && !pending && <Button onClick={retry}>{m(msg("Retry"))}</Button>}
+        </div>
+      )}
     </section>
   );
 }

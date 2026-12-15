@@ -303,6 +303,7 @@ const Preferences = Schema.Struct({
   /** The chosen question kind filter on the Workflows Needs-you tab. */
   workflowQuestionKind: Schema.NullOr(Schema.String),
   /** Dismissed host pressure notices, per environment and pressure kind. */
+  wrapped2026Dismissed: Schema.Boolean,
   hostPressureDismissals: Schema.Array(HostPressureDismissal),
   /** Per-environment watermark of T3 Connect devices already noticed on this phone. */
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
@@ -367,6 +368,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadListSettledShelfExpanded: false,
   connectOnboardingOptOutAccounts: [],
   workflowQuestionKind: null,
+  wrapped2026Dismissed: false,
   hostPressureDismissals: [],
   connectDevicesSeenThrough: {},
   microphones: [],
@@ -562,6 +564,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.workflowQuestionKind,
       DEFAULT_PREFERENCES.workflowQuestionKind,
     ),
+    wrapped2026Dismissed: record.wrapped2026Dismissed === true,
     hostPressureDismissals: Array.isArray(record.hostPressureDismissals)
       ? record.hostPressureDismissals.filter(Schema.is(HostPressureDismissal))
       : DEFAULT_PREFERENCES.hostPressureDismissals,

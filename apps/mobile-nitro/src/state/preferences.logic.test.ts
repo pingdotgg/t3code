@@ -125,6 +125,7 @@ describe("decodePreferences", () => {
       threadListSettledShelfExpanded: false,
       connectOnboardingOptOutAccounts: ["user_1"],
       workflowQuestionKind: "approval",
+      wrapped2026Dismissed: true,
       hostPressureDismissals: [
         {
           environmentId: "env-1",

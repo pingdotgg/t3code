@@ -13,19 +13,75 @@ import { Button } from "../../ui/Button.tsx";
 import { WebView } from "../../ui/WebView.tsx";
 import { wrappedAtom } from "../../state/usage.ts";
 import { useScreenSize } from "../thread/embedWidth.ts";
+import { PresentedGroup } from "../../navigation/createSheetStackNavigator.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
+import { savePreferences } from "../../state/preferences.ts";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+
+export function WrappedInvitation() {
+  const m = useMessages();
+  const [open, setOpen] = useState(false);
+  return (
+    <View
+      layout={{
+        marginLeft: 12,
+        marginRight: 12,
+        marginTop: 4,
+        marginBottom: 4,
+        flexDirection: "row",
+        alignItems: "center",
+      }}
+      style={{ background: "#111827", cornerRadius: 16 }}
+    >
+      <Pressable
+        onPress={() => setOpen(true)}
+        layout={{ flex: 1, flexDirection: "row", alignItems: "center", padding: 14, gap: 10 }}
+      >
+        <Icon name="sparkles" size={24} color="#ffcf55" />
+        <Text fontSize={16} fontWeight="bold" color="#f1f3f7" layout={{ flexShrink: 1 }}>
+          {m(msg("T3 Wrapped 2026"))}
+        </Text>
+        <Icon name="arrow.up.right" size={16} color="#93f2da" />
+      </Pressable>
+      <Pressable
+        onPress={() => void savePreferences({ wrapped2026Dismissed: true })}
+        layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
+      >
+        <Icon name="xmark" size={16} color="#a6caff" />
+      </Pressable>
+      {open && (
+        <StoryModal
+          timeZone={new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"}
+          close={() => setOpen(false)}
+        />
+      )}
+    </View>
+  );
+}
 
 export function Wrapped({ timeZone }: { timeZone: string }) {
   const m = useMessages();
   const [open, setOpen] = useState(false);
-  return open ? (
-    <Story timeZone={timeZone} close={() => setOpen(false)} />
-  ) : (
-    <Button fullWidth label={m(msg("T3 Wrapped 2026"))} onPress={() => setOpen(true)} />
+  return (
+    <>
+      <Button fullWidth label={m(msg("T3 Wrapped 2026"))} onPress={() => setOpen(true)} />
+      {open && <StoryModal timeZone={timeZone} close={() => setOpen(false)} />}
+    </>
   );
 }
 
-function Story({ timeZone, close }: { timeZone: string; close: () => void }) {
+type StoryProps = { timeZone: string; close: () => void };
+function StoryModal(props: StoryProps) {
+  return (
+    <PresentedGroup presentation="fullScreenModal" detents={[]} onDismiss={props.close}>
+      <Story {...props} />
+    </PresentedGroup>
+  );
+}
+
+function Story({ timeZone, close }: StoryProps) {
   const m = useMessages();
   const locale = useFormattingLocale();
   const theme = useTheme();
@@ -38,44 +94,87 @@ function Story({ timeZone, close }: { timeZone: string; close: () => void }) {
   const { index, page, next: nextId, previous } = wrappedPosition(pages, position);
   const status = wrappedStatus(summaries.length, expected, pending, !page, m);
   const { width, height } = useScreenSize();
-  const frameWidth = Math.max(1, width - 40);
-  const frame = useMemo(() => wrappedFrame(page, frameWidth, height), [page, frameWidth, height]);
+  const frame = useMemo(() => wrappedFrame(page, width, height), [page, width, height]);
+  const inset = useSafeArea("top", "bottom", "left", "right");
+  const color = page?.fg ?? theme.primaryText;
   return (
-    <View layout={{ gap: 8 }}>
+    <View
+      style={{ background: page?.bg ?? theme.screen }}
+      layout={{
+        flex: 1,
+        paddingTop: inset.top,
+        paddingBottom: inset.bottom,
+        paddingLeft: inset.left,
+        paddingRight: inset.right,
+      }}
+    >
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          paddingLeft: 16,
+          paddingRight: 8,
+          gap: 4,
+        }}
+      >
+        {pages.map((slide, i) => (
+          <View
+            key={slide.id}
+            layout={{ height: 3, flex: 1 }}
+            style={{ background: color, cornerRadius: 2, opacity: i <= index ? 1 : 0.22 }}
+          />
+        ))}
+        <View layout={{ flex: page ? 0 : 1 }} />
+        <Pressable
+          onPress={close}
+          layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+        >
+          <Icon name="xmark" color={color} size={18} />
+        </Pressable>
+      </View>
+      {page && (
+        <View layout={{ flex: 1 }}>
+          <WebView
+            allowedURLs={["about:blank"]}
+            source={frame.source}
+            javaScriptEnabled={false}
+            scrollEnabled={false}
+            layout={{ flex: 1 }}
+            ephemeral
+          />
+          <View
+            layout={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              flexDirection: "row",
+            }}
+          >
+            {index > 0 && <Pressable layout={{ flex: 1 }} onPress={() => setPosition(previous)} />}
+            <Pressable
+              layout={{
+                flex: 2,
+                alignItems: "flex-end",
+                justifyContent: "center",
+                paddingRight: 12,
+              }}
+              onPress={() => setPosition(nextId)}
+            >
+              {index === pages.length - 1 && (
+                <Icon name="arrow.clockwise" color={color} size={22} />
+              )}
+            </Pressable>
+          </View>
+        </View>
+      )}
       {status ? (
-        <Text fontSize={14} color={theme.secondary}>
+        <Text fontSize={14} color={color} textAlign="center">
           {status}
         </Text>
       ) : null}
-      {page ? (
-        <WebView
-          allowedURLs={["about:blank"]}
-          source={frame.source}
-          javaScriptEnabled={false}
-          nested
-          scrollEnabled={false}
-          layout={{ height: frame.height }}
-          ephemeral
-        />
-      ) : null}
-      <View layout={{ flexDirection: "row", justifyContent: "center", gap: 6, flexWrap: "wrap" }}>
-        {page ? (
-          <>
-            <Button
-              disabled={!index}
-              label={m(msg("Previous"))}
-              onPress={() => setPosition(previous)}
-            />
-            <Button
-              tone="primary"
-              label={index === pages.length - 1 ? m(msg("Replay")) : m(msg("Next"))}
-              onPress={() => setPosition(nextId)}
-            />
-          </>
-        ) : null}
-        {retry && !pending ? <Button label={m(msg("Retry"))} onPress={retry} /> : null}
-        <Button tone="text" label={m(msg("Close"))} onPress={close} />
-      </View>
+      {retry && !pending ? <Button label={m(msg("Retry"))} onPress={retry} /> : null}
     </View>
   );
 }

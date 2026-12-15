@@ -659,6 +659,8 @@ export function wrappedSlides(
 
   return result.map((p, i) => ({
     id: p.id,
+    bg: p.bg,
+    fg: p.fg,
     description: Array.from(p.body.matchAll(/<text [^>]*>(.*?)<\/text>/g), (match) => match[1])
       .filter(Boolean)
       .join(" · ")
@@ -730,12 +732,10 @@ export function wrappedFrame(
   width: number,
   height: number,
 ) {
-  const wide = width >= 560;
-  const aspect = wide ? 1120 / 660 : 390 / 740;
-  const frameHeight = Math.round(Math.min(width / aspect, Math.max(230, height * 0.64)));
+  const wide = width >= height;
   const svg = wide ? page?.desktop : page?.mobile;
   const html = page
     ? `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}svg{display:block;width:100%;height:100vh}</style></head><body><div role="img" aria-labelledby="caption"><span id="caption" hidden>${escapeText(page.description)}</span>${svg}</div></body></html>`
     : "";
-  return { height: frameHeight, source: { html } };
+  return { source: { html } };
 }
