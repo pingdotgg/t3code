@@ -1,9 +1,12 @@
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as PlatformError from "effect/PlatformError";
+import * as Stream from "effect/Stream";
 import { parse as parseToml } from "smol-toml";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -676,6 +679,38 @@ const linkShadowHome = Effect.fn("CodexHomeLayout.linkShadowHome")(function* (
   });
 
   yield* ensureShadowAuthIsPrivate(context);
+});
+
+// Codex creates a new marketplace's cache inside whichever home installs from it first, and
+// rewrites config.toml when a marketplace is added and after each install. Setting the shadow
+// up again on those writes links the new cache before its first install and shares one that
+// was made in the shadow anyway, without waiting for a restart.
+export const watchCodexShadowHome = Effect.fn("watchCodexShadowHome")(function* (
+  layout: CodexHomeLayout,
+  onRefreshed: Effect.Effect<void> = Effect.void,
+) {
+  if (layout.mode !== "authOverlay" || layout.effectiveHomePath === undefined) return;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const watching = yield* Deferred.make<void>();
+  const markWatching = () => Deferred.doneUnsafe(watching, Exit.void);
+  yield* fileSystem.watch(layout.sharedHomePath, { onReady: markWatching }).pipe(
+    Stream.filter((event) => path.basename(event.path) === "config.toml"),
+    Stream.runForEach(() =>
+      materializeCodexShadowHome(layout).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not refresh the Codex shadow home.", { cause }),
+        ),
+        Effect.andThen(onRefreshed),
+      ),
+    ),
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not watch the Codex home for new marketplaces.", { cause }),
+    ),
+    Effect.ensuring(Effect.sync(markWatching)),
+    Effect.forkScoped,
+  );
+  yield* Deferred.await(watching);
 });
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {

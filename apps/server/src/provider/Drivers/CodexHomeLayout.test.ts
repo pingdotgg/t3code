@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 
 import { CodexSettings } from "@t3tools/contracts";
@@ -11,6 +12,7 @@ import {
   CodexShadowHomePathConflictError,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
+  watchCodexShadowHome,
 } from "./CodexHomeLayout.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 const decodeCodexSettingsValue = Schema.decodeSync(CodexSettings);
@@ -204,19 +206,21 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
       const path = yield* Path.Path;
       const sharedHome = yield* makeTempDir("t3code-codex-shared-");
       const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
-      const setUp = (name: string) =>
+      const layout = (name: string) =>
         resolveCodexHomeLayout(
           decodeCodexSettings({
             homePath: sharedHome,
             shadowHomePath: path.join(shadowRoot, name),
           }),
-        ).pipe(Effect.flatMap(materializeCodexShadowHome));
+        );
+      const setUp = (name: string) => layout(name).pipe(Effect.flatMap(materializeCodexShadowHome));
       const plugin = (home: string, marketplace: string, name: string) =>
         path.join(home, "plugins", "cache", marketplace, name, "plugin.json");
       return {
         sharedHome,
         homeA: path.join(shadowRoot, "a"),
         homeB: path.join(shadowRoot, "b"),
+        layout,
         setUp,
         plugin,
       };
@@ -267,15 +271,22 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const { sharedHome, homeA, homeB, setUp, plugin } = yield* makeAccountHomes();
+          const { sharedHome, homeA, homeB, setUp, layout, plugin } = yield* makeAccountHomes();
+          yield* setUp("a");
+          yield* setUp("b");
+          const refreshed = yield* Queue.unbounded<string>();
+          for (const name of ["a", "b"]) {
+            yield* watchCodexShadowHome(yield* layout(name), Queue.offer(refreshed, name));
+          }
+
+          // A marketplace added while the server runs is linked before its first install.
           yield* writeTextFile(
             path.join(sharedHome, "config.toml"),
             '[marketplaces.localtest]\nsource = "/tmp/localtest"\n',
           );
-          yield* setUp("a");
-          // The first install into a configured marketplace reaches the others without A's setup.
+          const seen = new Set<string>();
+          while (seen.size < 2) seen.add(yield* Queue.take(refreshed));
           yield* writeTextFile(plugin(homeA, "localtest", "sample"), "sample");
-          yield* setUp("b");
           for (const home of [sharedHome, homeB]) {
             expect(yield* fileSystem.readFileString(plugin(home, "localtest", "sample"))).toBe(
               "sample",

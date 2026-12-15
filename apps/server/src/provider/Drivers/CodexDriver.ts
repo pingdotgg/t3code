@@ -72,6 +72,7 @@ import {
   codexContinuationIdentity,
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
+  watchCodexShadowHome,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
@@ -264,6 +265,7 @@ export const CodexDriver: ProviderDriver<
           }),
       ),
     );
+    yield* watchCodexShadowHome(homeLayout);
     const effectiveConfig = {
       ...config,
       enabled,
