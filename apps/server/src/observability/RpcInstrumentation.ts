@@ -295,6 +295,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectContextSetLibraryItemArchived]: "project-context",
   [WS_METHODS.projectContextRemoveLibraryItem]: "project-context",
   [WS_METHODS.coordinatorRolloverGetStatus]: "coordinator-rollover",
+  [WS_METHODS.coordinatorRolloverSubscribeChanges]: "coordinator-rollover",
   [WS_METHODS.coordinatorRolloverTrigger]: "coordinator-rollover",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 

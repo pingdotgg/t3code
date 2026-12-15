@@ -15,6 +15,7 @@ import {
   type CoordinatorRolloverNotice,
   type CoordinatorRolloverTriggerInput,
   type CoordinatorRolloverTriggerResult,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts";
@@ -24,6 +25,7 @@ import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -86,6 +88,21 @@ const SeedRow = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+const ROLLOVER_STATUS_EVENT_TYPES: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
+  "run.created",
+  "run.updated",
+  "run.background-work-cancelled",
+  "provider-thread.updated",
+  "provider-turn.updated",
+  "runtime-request.updated",
+  "context-transfer.created",
+  "context-transfer.updated",
+  "thread.metadata-updated",
+  "thread.model-selection-updated",
+  "thread.provider-switched",
+  "subagent.updated",
+]);
+
 export interface PreparedCoordinatorRolloverDispatch {
   readonly freshContext: true;
   readonly coordinatorRollover: CoordinatorRolloverNotice;
@@ -95,6 +112,7 @@ export class CoordinatorRolloverService extends Context.Service<
   CoordinatorRolloverService,
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+    readonly subscribeChanges: (threadId: ThreadId) => Stream.Stream<number>;
     readonly getRollingSummary: (
       threadId: ThreadId,
     ) => Effect.Effect<CoordinatorRollingSummary | null, CoordinatorRolloverError>;
@@ -142,6 +160,55 @@ const make = Effect.gen(function* () {
   const projectServiceOpt = yield* Effect.serviceOption(ProjectService.ProjectService);
   const textGenerationOpt = yield* Effect.serviceOption(TextGeneration.TextGeneration);
   const summaryLocks = new Map<ThreadId, Semaphore.Semaphore>();
+  const changeStreams = new Map<
+    ThreadId,
+    { readonly pubsub: PubSub.PubSub<number>; subscribers: number }
+  >();
+  let changeRevision = 0;
+
+  const notifyChanged = (threadId: ThreadId) =>
+    Effect.suspend(() => {
+      changeRevision += 1;
+      const entry = changeStreams.get(threadId);
+      return entry === undefined
+        ? Effect.void
+        : PubSub.publish(entry.pubsub, changeRevision).pipe(Effect.asVoid);
+    });
+
+  const notifyAllChanged = () =>
+    Effect.suspend(() => {
+      if (changeStreams.size === 0) return Effect.void;
+      changeRevision += 1;
+      const revision = changeRevision;
+      return Effect.forEach(
+        changeStreams.values(),
+        (entry) => PubSub.publish(entry.pubsub, revision).pipe(Effect.asVoid),
+        { discard: true },
+      );
+    });
+
+  const subscribeChanges: CoordinatorRolloverService["Service"]["subscribeChanges"] = (threadId) =>
+    Stream.unwrap(
+      Effect.acquireRelease(
+        Effect.gen(function* () {
+          const existing = changeStreams.get(threadId);
+          const entry = existing ?? { pubsub: yield* PubSub.sliding<number>(1), subscribers: 0 };
+          const subscription = yield* PubSub.subscribe(entry.pubsub);
+          if (existing === undefined) {
+            changeStreams.set(threadId, entry);
+          }
+          entry.subscribers += 1;
+          return { entry, subscription };
+        }),
+        ({ entry }) =>
+          Effect.sync(() => {
+            entry.subscribers -= 1;
+            if (entry.subscribers === 0 && changeStreams.get(threadId) === entry) {
+              changeStreams.delete(threadId);
+            }
+          }),
+      ).pipe(Effect.map(({ subscription }) => Stream.fromSubscription(subscription))),
+    );
 
   const withSummaryLock = Effect.fn("CoordinatorRolloverService.withSummaryLock")(function* <
     A,
@@ -315,6 +382,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    yield* notifyChanged(threadId);
   });
 
   const saveSummary = Effect.fn("CoordinatorRolloverService.saveSummary")(function* (
@@ -365,6 +433,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    yield* notifyChanged(summary.threadId);
   });
 
   const clearStaleSummaryLocked = Effect.fn("CoordinatorRolloverService.clearStaleSummaryLocked")(
@@ -1114,45 +1183,52 @@ const make = Effect.gen(function* () {
   )(function* () {
     const summarizers = yield* FiberMap.make<ThreadId>();
     yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
-        if (event.type !== "run.updated") return Effect.void;
-        if (event.payload.status === "completed") {
-          return FiberMap.run(
-            summarizers,
-            event.threadId,
-            refreshSummaryIfDue(event.threadId).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("coordinator rolling summary background update failed", {
-                  threadId: event.threadId,
-                  cause,
-                }),
+      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+        Effect.gen(function* () {
+          if (ROLLOVER_STATUS_EVENT_TYPES.has(event.type)) {
+            yield* notifyChanged(event.threadId);
+          }
+          if (event.type !== "run.updated") return;
+          if (event.payload.status === "completed") {
+            yield* FiberMap.run(
+              summarizers,
+              event.threadId,
+              refreshSummaryIfDue(event.threadId).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("coordinator rolling summary background update failed", {
+                    threadId: event.threadId,
+                    cause,
+                  }),
+                ),
+                Effect.asVoid,
               ),
-              Effect.asVoid,
-            ),
-          );
-        }
-        if (event.payload.status === "rolled_back") {
-          return FiberMap.run(
-            summarizers,
-            event.threadId,
-            invalidateSummaryOnRollback(event.threadId).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("coordinator rolling summary rollback invalidation failed", {
-                  threadId: event.threadId,
-                  cause,
-                }),
+            );
+            return;
+          }
+          if (event.payload.status === "rolled_back") {
+            yield* FiberMap.run(
+              summarizers,
+              event.threadId,
+              invalidateSummaryOnRollback(event.threadId).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("coordinator rolling summary rollback invalidation failed", {
+                    threadId: event.threadId,
+                    cause,
+                  }),
+                ),
+                Effect.asVoid,
               ),
-              Effect.asVoid,
-            ),
-          );
-        }
-        return Effect.void;
-      }),
+            );
+          }
+        }),
+      ),
     );
+    yield* forkParked(Stream.runForEach(settings.streamChanges, () => notifyAllChanged()));
   });
 
   return CoordinatorRolloverService.of({
     start,
+    subscribeChanges,
     getRollingSummary,
     getStatus,
     refreshSummary,

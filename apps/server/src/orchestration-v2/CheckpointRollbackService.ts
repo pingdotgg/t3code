@@ -37,6 +37,7 @@ import { EventSinkV2 } from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
+import * as ProjectContextService from "../project/ProjectContextService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
@@ -142,6 +143,7 @@ export const layer: Layer.Layer<
     const runtimePolicy = yield* RuntimePolicyV2;
     const fileSystem = yield* FileSystem.FileSystem;
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const projectContext = yield* Effect.serviceOption(ProjectContextService.ProjectContextService);
     const path = yield* Path.Path;
     const taskFolders = yield* TaskFolders.TaskFolders;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -630,6 +632,45 @@ export const layer: Layer.Layer<
             }
           }
           yield* eventSink.write({ events });
+          if (runsToRollback.length > 0 && Option.isSome(projectContext)) {
+            const invalidatedAttemptIds = [
+              ...new Set([
+                ...context.rolledBackAttemptIds,
+                ...runsToRollback.flatMap((run) =>
+                  run.activeAttemptId === null ? [] : [run.activeAttemptId],
+                ),
+                ...(rollbackTarget.type === "provider_turn"
+                  ? context.providerTurns.flatMap((turn) =>
+                      turn.providerThreadId === providerThread.id &&
+                      turn.runAttemptId !== null &&
+                      turn.ordinal > rollbackTarget.providerTurn.ordinal
+                        ? [turn.runAttemptId]
+                        : [],
+                    )
+                  : []),
+              ]),
+            ];
+            yield* projectContext.value
+              .invalidatePromptContextDeliveries({
+                projectId: context.thread.projectId,
+                providerThreadId: providerThread.id,
+                ...(targetOrdinal === 0 || intermediateBaseline
+                  ? {}
+                  : { attemptIds: invalidatedAttemptIds }),
+              })
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning(
+                    "Failed to invalidate project context delivery watermarks on rollback",
+                    {
+                      threadId: input.threadId,
+                      providerThreadId: providerThread.id,
+                      cause,
+                    },
+                  ),
+                ),
+              );
+          }
         }),
       );
 

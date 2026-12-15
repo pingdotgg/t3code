@@ -13,6 +13,7 @@ import {
   ProjectMemoryId,
   ProjectMemorySource,
   ProjectMemoryStatus,
+  ProviderThreadId,
   ThreadId,
   type ProjectContextInstructions,
   type ProjectContextPromptHome,
@@ -216,12 +217,18 @@ export class ProjectContextService extends Context.Service<
     readonly preparePromptContextDelivery: (input: {
       readonly projectId: ProjectId;
       readonly deliveryKey: string;
+      readonly priorDeliveryKeys?: ReadonlyArray<string> | undefined;
       readonly fallbackSinceIso?: string | null | undefined;
       readonly remoteHome?: ProjectContextPromptHome | undefined;
     }) => Effect.Effect<PreparedProjectContextDelivery, ProjectContextStorageError>;
     readonly recordPromptContextDelivery: (
       watermark: ProjectContextDeliveryWatermark,
     ) => Effect.Effect<void, ProjectContextStorageError>;
+    readonly invalidatePromptContextDeliveries: (input: {
+      readonly projectId: ProjectId;
+      readonly providerThreadId: ProviderThreadId;
+      readonly attemptIds?: ReadonlyArray<string> | undefined;
+    }) => Effect.Effect<void, ProjectContextStorageError>;
   }
 >()("t3/project/ProjectContextService") {}
 
@@ -858,12 +865,58 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const findDeliveryRowsByKeys = SqlSchema.findAll({
+    Request: Schema.Struct({
+      projectId: ProjectId,
+      deliveryKeys: Schema.Array(Schema.String),
+    }),
+    Result: DeliveryRow,
+    execute: ({ projectId, deliveryKeys }) => sql`
+      SELECT
+        delivery_key AS "deliveryKey",
+        project_id AS "projectId",
+        delivered_through_iso AS "deliveredThroughIso",
+        instructions_fingerprint AS "instructionsFingerprint",
+        memories_fingerprint AS "memoriesFingerprint",
+        updated_at AS "updatedAt"
+      FROM project_context_deliveries
+      WHERE project_id = ${projectId} AND delivery_key IN ${sql.in(deliveryKeys)}
+    `,
+  });
+
+  const findLatestPriorDelivery = Effect.fn("ProjectContextService.findLatestPriorDelivery")(
+    function* (
+      projectId: ProjectId,
+      deliveryKey: string,
+      priorDeliveryKeys: ReadonlyArray<string> | undefined,
+    ) {
+      if (priorDeliveryKeys === undefined) {
+        return yield* findDeliveryRow(deliveryKey);
+      }
+      if (priorDeliveryKeys.length === 0) {
+        return Option.none<typeof DeliveryRow.Type>();
+      }
+      const chunkSize = 100;
+      for (let index = 0; index < priorDeliveryKeys.length; index += chunkSize) {
+        const chunk = priorDeliveryKeys.slice(index, index + chunkSize);
+        const rows = yield* findDeliveryRowsByKeys({ projectId, deliveryKeys: chunk });
+        if (rows.length === 0) continue;
+        const rowsByKey = new Map(rows.map((row) => [row.deliveryKey, row]));
+        for (const candidateKey of chunk) {
+          const match = rowsByKey.get(candidateKey);
+          if (match !== undefined) return Option.some(match);
+        }
+      }
+      return Option.none<typeof DeliveryRow.Type>();
+    },
+  );
+
   const preparePromptContextDelivery: ProjectContextService["Service"]["preparePromptContextDelivery"] =
     Effect.fn("ProjectContextService.preparePromptContextDelivery")(function* (input) {
       const preparedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
       const [snapshot, priorDelivery] = yield* Effect.all([
         get(input.projectId),
-        findDeliveryRow(input.deliveryKey).pipe(
+        findLatestPriorDelivery(input.projectId, input.deliveryKey, input.priorDeliveryKeys).pipe(
           Effect.mapError(
             (cause) =>
               new ProjectContextStorageError({
@@ -972,6 +1025,73 @@ const make = Effect.gen(function* () {
       );
     });
 
+  const invalidatePromptContextDeliveries: ProjectContextService["Service"]["invalidatePromptContextDeliveries"] =
+    Effect.fn("ProjectContextService.invalidatePromptContextDeliveries")(function* (input) {
+      const prefix = `${input.providerThreadId}:`;
+      if (input.attemptIds === undefined) {
+        yield* sql`
+          DELETE FROM project_context_deliveries
+          WHERE project_id = ${input.projectId}
+            AND (
+              delivery_key = ${input.providerThreadId}
+              OR substr(delivery_key, 1, ${prefix.length}) = ${prefix}
+            )
+        `.pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProjectContextStorageError({
+                operation: "invalidate delivery watermarks",
+                projectId: input.projectId,
+                cause,
+              }),
+          ),
+        );
+        return;
+      }
+
+      // Clear any legacy non-attempt row for this provider thread so rollback cannot reuse it.
+      yield* sql`
+        DELETE FROM project_context_deliveries
+        WHERE project_id = ${input.projectId}
+          AND (
+            delivery_key = ${input.providerThreadId}
+            OR substr(delivery_key, 1, ${prefix.length}) = ${prefix}
+          )
+          AND instr(delivery_key, ':attempt:') = 0
+      `.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectContextStorageError({
+              operation: "invalidate legacy delivery watermarks",
+              projectId: input.projectId,
+              cause,
+            }),
+        ),
+      );
+
+      const attemptIds = [...new Set(input.attemptIds)];
+      const chunkSize = 100;
+      for (let index = 0; index < attemptIds.length; index += chunkSize) {
+        const chunk = attemptIds.slice(index, index + chunkSize);
+        yield* sql`
+          DELETE FROM project_context_deliveries
+          WHERE project_id = ${input.projectId}
+            AND substr(delivery_key, 1, ${prefix.length}) = ${prefix}
+            AND instr(delivery_key, ':attempt:') > 0
+            AND substr(delivery_key, instr(delivery_key, ':attempt:') + 9) IN ${sql.in(chunk)}
+        `.pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProjectContextStorageError({
+                operation: "invalidate rolled-back delivery watermarks",
+                projectId: input.projectId,
+                cause,
+              }),
+          ),
+        );
+      }
+    });
+
   return ProjectContextService.of({
     get,
     subscribeChanges,
@@ -986,6 +1106,7 @@ const make = Effect.gen(function* () {
     formatPromptContext,
     preparePromptContextDelivery,
     recordPromptContextDelivery,
+    invalidatePromptContextDeliveries,
   });
 });
 

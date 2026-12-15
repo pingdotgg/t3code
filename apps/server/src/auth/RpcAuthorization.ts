@@ -209,6 +209,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.projectContextSetLibraryItemArchived]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectContextRemoveLibraryItem]: AuthOrchestrationOperateScope,
   [WS_METHODS.coordinatorRolloverGetStatus]: AuthOrchestrationReadScope,
+  [WS_METHODS.coordinatorRolloverSubscribeChanges]: AuthOrchestrationReadScope,
   [WS_METHODS.coordinatorRolloverTrigger]: AuthOrchestrationOperateScope,
   [WS_METHODS.shellOpenInEditor]: AuthOrchestrationOperateScope,
   [WS_METHODS.filesystemBrowse]: AuthFilesystemReadScope,

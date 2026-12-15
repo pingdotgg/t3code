@@ -17,6 +17,7 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as ProjectContextService from "../project/ProjectContextService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import { isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -615,6 +616,195 @@ it.effect(
       });
       assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
       assert.equal(yield* fs.readFileString(path.join(worktreePath, ".env.local")), "SECRET=1\n");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom)),
+    ),
+);
+
+it.effect(
+  "invalidates project-context delivery watermarks on partial and full conversation rollbacks",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project-ctx-rollback");
+      const threadId = ThreadId.make("thread-ctx-rollback");
+      const providerThreadId = ProviderThreadId.make("pthread-ctx-rollback");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const providerSessionId = ProviderSessionId.make("psess-ctx-rollback");
+      const scopeId = CheckpointScopeId.make("scope-ctx-rollback");
+      const checkpointId = CheckpointId.make("cp-ctx-rollback");
+      const providerThread = {
+        id: providerThreadId,
+        driver: "codex",
+        providerInstanceId,
+        providerSessionId,
+        nativeThreadRef: { driver: "codex", nativeId: "codex-native-1" },
+        firstRunOrdinal: 1,
+      };
+      const invalidations: Array<{
+        readonly projectId: ProjectId;
+        readonly providerThreadId: ProviderThreadId;
+        readonly attemptIds?: ReadonlyArray<string> | undefined;
+      }> = [];
+
+      const runRollback = (projection: ProjectionCheckpointRollbackContext) =>
+        Effect.gen(function* () {
+          const layerTest = CheckpointRollbackService.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                NodeServices.layer,
+                Layer.mock(ServerConfig.ServerConfig)({ worktreesDir: "/tmp/worktrees" } as never),
+                ServerSettings.layerTest(),
+                ThreadCommandExecutor.layer,
+                IdAllocator.layer,
+                layerNoTaskFolders,
+                Layer.mock(GitWorkflowService.GitWorkflowService)({}),
+                Layer.mock(ProjectStore.ProjectStoreV2)({}),
+                Layer.mock(ProjectContextService.ProjectContextService)({
+                  invalidatePromptContextDeliveries: (input) =>
+                    Effect.sync(() => {
+                      invalidations.push(input);
+                    }),
+                }),
+                Layer.mock(ProjectionStoreV2)({
+                  getThread: () => Effect.succeed(projection.thread),
+                  getCheckpointRollbackContext: () => Effect.succeed(projection),
+                  getProviderControlContext: () => Effect.succeed({ attempt: undefined } as never),
+                }),
+                Layer.mock(CheckpointServiceV2)({
+                  discardRepositorySnapshots: () => Effect.void,
+                }),
+                Layer.mock(EventSinkV2)({ write: () => Effect.succeed([]) }),
+                Layer.mock(ProviderSessionManagerV2)({
+                  checkCompatible: () => Effect.void,
+                  open: () =>
+                    Effect.succeed({
+                      rollbackThread: () => Effect.succeed({ providerThread }),
+                    } as never),
+                }),
+                Layer.mock(RuntimePolicyV2)({ resolve: () => Effect.succeed({} as never) }),
+              ),
+            ),
+          );
+          const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
+            Effect.provide(layerTest),
+          );
+          yield* service.execute({
+            threadId,
+            providerThreadId,
+            checkpointId,
+            scopeId,
+            restoreFiles: false,
+          });
+        });
+
+      // Partial rollback to Turn 1 invalidates only rolled-back attempts (preserving Turn 1).
+      yield* runRollback({
+        thread: {
+          id: threadId,
+          projectId,
+          deletedAt: null,
+          worktreePath: null,
+          branch: null,
+          activeProviderThreadId: providerThreadId,
+          modelSelection: { instanceId: providerInstanceId },
+        },
+        providerThread,
+        hasActiveRun: false,
+        rolledBackAttemptIds: ["att-prior-rolled"],
+        rootNodes: [],
+        staleCheckpoints: [],
+        targetAttempt: { id: "att-1", providerTurnId: "pturn-1" },
+        providerTurns: [
+          {
+            id: "pturn-1",
+            providerThreadId,
+            runAttemptId: "att-1",
+            ordinal: 1,
+          },
+          {
+            id: "pturn-2",
+            providerThreadId,
+            runAttemptId: "att-2",
+            ordinal: 2,
+          },
+          {
+            id: "pturn-2-retry",
+            providerThreadId,
+            runAttemptId: "att-2-retry",
+            ordinal: 3,
+          },
+        ],
+        checkpoint: {
+          id: checkpointId,
+          scopeId,
+          status: "ready",
+          ordinalWithinScope: 1,
+          appRunOrdinal: 1,
+        },
+        scope: { id: scopeId, cwd: "/tmp/repo" },
+        runsToRollback: [
+          {
+            id: "run-2",
+            ordinal: 2,
+            status: "completed",
+            activeAttemptId: "att-2-retry",
+            rootNodeId: null,
+          },
+        ],
+      } as unknown as ProjectionCheckpointRollbackContext);
+
+      assert.deepStrictEqual(invalidations, [
+        {
+          projectId,
+          providerThreadId,
+          attemptIds: ["att-prior-rolled", "att-2-retry", "att-2"],
+        },
+      ]);
+
+      // Full rollback to thread start (ordinal 0) clears all delivery records for the provider thread.
+      invalidations.length = 0;
+      yield* runRollback({
+        thread: {
+          id: threadId,
+          projectId,
+          deletedAt: null,
+          worktreePath: null,
+          branch: null,
+          activeProviderThreadId: providerThreadId,
+          modelSelection: { instanceId: providerInstanceId },
+        },
+        providerThread,
+        hasActiveRun: false,
+        rolledBackAttemptIds: [],
+        rootNodes: [],
+        staleCheckpoints: [],
+        providerTurns: [],
+        checkpoint: {
+          id: checkpointId,
+          scopeId,
+          status: "ready",
+          ordinalWithinScope: 0,
+          appRunOrdinal: 0,
+        },
+        scope: { id: scopeId, cwd: "/tmp/repo" },
+        runsToRollback: [
+          {
+            id: "run-1",
+            ordinal: 1,
+            status: "completed",
+            activeAttemptId: "att-1",
+            rootNodeId: null,
+          },
+        ],
+      } as unknown as ProjectionCheckpointRollbackContext);
+
+      assert.deepStrictEqual(invalidations, [
+        {
+          projectId,
+          providerThreadId,
+        },
+      ]);
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom)),

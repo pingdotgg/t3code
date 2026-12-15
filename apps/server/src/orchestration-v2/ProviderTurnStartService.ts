@@ -3104,35 +3104,77 @@ export const layer: Layer.Layer<
             )
           ) {
             const targetNativeThreadId = targetThread.nativeThreadRef?.nativeId ?? null;
-            const projectContextDeliveryKey =
+            const baseProjectContextDeliveryKey =
               targetNativeThreadId === null
                 ? targetThread.id
                 : `${targetThread.id}:${targetNativeThreadId}`;
+            const projectContextDeliveryKey = `${baseProjectContextDeliveryKey}:attempt:${attempt.id}`;
             const attemptNativeThreadIds = new Map(
               projection.attempts.map((runAttempt) => [
                 runAttempt.id,
                 runAttempt.nativeThreadId ?? null,
               ]),
             );
+            const rolledBackRunIds = new Set(
+              projection.runs
+                .filter((candidate) => candidate.status === "rolled_back")
+                .map((candidate) => candidate.id),
+            );
+            const rolledBackAttemptIds = new Set(
+              projection.attempts
+                .filter((runAttempt) => rolledBackRunIds.has(runAttempt.runId))
+                .map((runAttempt) => runAttempt.id),
+            );
+            const survivingDeliveredTurns = projection.providerTurns
+              .filter((turn) => {
+                if (
+                  turn.providerThreadId !== targetThread.id ||
+                  !isDeliveredProviderTurn(turn) ||
+                  turn.runAttemptId === attempt.id ||
+                  (turn.runAttemptId !== null && rolledBackAttemptIds.has(turn.runAttemptId))
+                ) {
+                  return false;
+                }
+                if (targetNativeThreadId === null) return true;
+                const turnNativeThreadId =
+                  turn.runAttemptId === null
+                    ? null
+                    : (attemptNativeThreadIds.get(turn.runAttemptId) ?? null);
+                return turnNativeThreadId === null || turnNativeThreadId === targetNativeThreadId;
+              })
+              .toSorted((left, right) => {
+                if (right.ordinal !== left.ordinal) return right.ordinal - left.ordinal;
+                const leftStarted =
+                  left.startedAt === null ? "" : DateTime.formatIso(left.startedAt);
+                const rightStarted =
+                  right.startedAt === null ? "" : DateTime.formatIso(right.startedAt);
+                return rightStarted.localeCompare(leftStarted);
+              });
+            const priorDeliveryKeys: Array<string> = [];
+            if (survivingDeliveredTurns.length > 0) {
+              const seenKeys = new Set<string>();
+              const pushPriorKey = (key: string) => {
+                if (!seenKeys.has(key)) {
+                  seenKeys.add(key);
+                  priorDeliveryKeys.push(key);
+                }
+              };
+              for (const turn of survivingDeliveredTurns) {
+                if (turn.runAttemptId === null) continue;
+                pushPriorKey(`${baseProjectContextDeliveryKey}:attempt:${turn.runAttemptId}`);
+                if (targetNativeThreadId !== null) {
+                  pushPriorKey(`${targetThread.id}:attempt:${turn.runAttemptId}`);
+                }
+              }
+              pushPriorKey(baseProjectContextDeliveryKey);
+              if (targetNativeThreadId !== null) {
+                pushPriorKey(targetThread.id);
+              }
+            }
             // Fallback for pre-migration sessions without a recorded watermark: use startedAt
             // (never completedAt) so edits made while the previous turn replied are not skipped.
             const fallbackLastDeliveredStartAt =
-              projection.providerTurns
-                .filter((turn) => {
-                  if (
-                    turn.providerThreadId !== targetThread.id ||
-                    !isDeliveredProviderTurn(turn) ||
-                    turn.runAttemptId === attempt.id
-                  ) {
-                    return false;
-                  }
-                  if (targetNativeThreadId === null) return true;
-                  const turnNativeThreadId =
-                    turn.runAttemptId === null
-                      ? null
-                      : (attemptNativeThreadIds.get(turn.runAttemptId) ?? null);
-                  return turnNativeThreadId === null || turnNativeThreadId === targetNativeThreadId;
-                })
+              survivingDeliveredTurns
                 .flatMap((turn) =>
                   turn.startedAt === null ? [] : [DateTime.formatIso(turn.startedAt)],
                 )
@@ -3142,6 +3184,7 @@ export const layer: Layer.Layer<
               .preparePromptContextDelivery({
                 projectId: projection.thread.projectId,
                 deliveryKey: projectContextDeliveryKey,
+                priorDeliveryKeys,
                 fallbackSinceIso: fallbackLastDeliveredStartAt,
               })
               .pipe(

@@ -3963,6 +3963,8 @@ export const layerWsRpc = (
           projectContext.subscribeChanges(input.projectId),
         [WS_METHODS.coordinatorRolloverGetStatus]: (input) =>
           coordinatorRollover.getStatus(input.threadId),
+        [WS_METHODS.coordinatorRolloverSubscribeChanges]: (input) =>
+          coordinatorRollover.subscribeChanges(input.threadId),
         [WS_METHODS.coordinatorRolloverTrigger]: (input) =>
           coordinatorRollover.triggerRollover(input),
         [WS_METHODS.projectContextSetInstructions]: (input) =>

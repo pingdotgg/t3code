@@ -1755,7 +1755,12 @@ describe("CoordinatorRollover", () => {
             stopSubagent: () => Effect.void,
             unloadThread: () => Effect.void,
             readThreadSnapshot: () => Effect.die("unused"),
-            rollbackThread: () => Effect.die("unused"),
+            rollbackThread: (input) =>
+              Effect.succeed({
+                providerThread: input.providerThread,
+                messages: [],
+                runtimeRequests: [],
+              }),
             forkThread: () => Effect.die("unused"),
           };
         },
@@ -2016,6 +2021,97 @@ describe("CoordinatorRollover", () => {
       expect(startedTurns[5]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
       expect(startedTurns[5]?.text).toBe("第六轮任务");
       expect(startedTurns[5]?.inlineContextLength).toBeUndefined();
+
+      // Deliver a new rule in Turn 7, roll Turn 7 back (retaining the same native thread ID),
+      // and verify Turn 8 resends the reverted rule instead of treating Turn 7 as delivered.
+      yield* projectContext.setInstructions({
+        projectId: coordProjectId,
+        instructions: "Rule v3: resend after rollback.",
+      });
+      const done7 = yield* waitForRunCompleted(7);
+      yield* threadManagement.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-ctx-turn-7"),
+        threadId: coordThreadId,
+        messageId: MessageId.make("msg-ctx-7"),
+        text: "第七轮任务",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Fiber.join(done7).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("run 7 timed out"),
+        }),
+      );
+      expect(startedTurns[6]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
+      expect(startedTurns[6]?.text).toContain("Rule v3: resend after rollback.");
+
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const beforeRollback = yield* projections.getThreadRecords(coordThreadId, [
+        "checkpoints",
+        "checkpointScopes",
+      ]);
+      const targetCheckpoint = beforeRollback.checkpoints.find(
+        (cp) => cp.appRunOrdinal === 6 && cp.status === "ready",
+      );
+      const targetScope = beforeRollback.checkpointScopes.find(
+        (scope) => scope.id === targetCheckpoint?.scopeId,
+      );
+      expect(targetCheckpoint).toBeDefined();
+      expect(targetScope).toBeDefined();
+      const rolledBack7 = yield* eventSink.stream({ afterSequence: 0 }).pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "run.updated" &&
+            stored.event.threadId === coordThreadId &&
+            stored.event.payload.ordinal === 7 &&
+            stored.event.payload.status === "rolled_back",
+        ),
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* threadManagement.dispatch({
+        type: "checkpoint.rollback",
+        commandId: CommandId.make("cmd-ctx-rollback-7"),
+        threadId: coordThreadId,
+        checkpointId: targetCheckpoint!.id,
+        scopeId: targetScope!.id,
+        restoreFiles: false,
+      });
+      yield* Fiber.join(rolledBack7).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("rollback 7 timed out"),
+        }),
+      );
+
+      const done8 = yield* waitForRunCompleted(8);
+      yield* threadManagement.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-ctx-turn-8"),
+        threadId: coordThreadId,
+        messageId: MessageId.make("msg-ctx-8"),
+        text: "第八轮任务",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Fiber.join(done8).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("run 8 timed out"),
+        }),
+      );
+      expect(startedTurns[7]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
+      expect(startedTurns[7]?.text).toContain("<project_context>");
+      expect(startedTurns[7]?.text).toContain("Rule v3: resend after rollback.");
     }).pipe(Effect.provide(runtimeLayer), Effect.runPromise);
   });
 
@@ -2416,6 +2512,112 @@ describe("CoordinatorRollover", () => {
             SELECT COUNT(*) AS count FROM coordinator_rolling_summaries WHERE thread_id = ${threadId}
           `;
           expect(remainingRows[0]?.count).toBe(0);
+        }),
+      ).pipe(Effect.provide(serviceLayer));
+    }).pipe(Effect.runPromise);
+  });
+
+  it("emits per-thread rollover change revisions on manual trigger, dispatch consumption, domain events, and ignores other threads", async () => {
+    const coordInstanceId = ProviderInstanceId.make("antigravity-coordinator");
+    const coordDriver = ProviderDriverKind.make("antigravity");
+    const otherThreadId = ThreadId.make("thread-coord-other");
+    const records = makeRecords({
+      title: "[Coordinator] Live Changes",
+      instanceId: "antigravity-coordinator",
+      contextUsage: { usedTokens: 70_000, maxTokens: 200_000 },
+    });
+    const sqliteLayer = Layer.effectDiscard(runMigrations()).pipe(
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    );
+
+    await Effect.gen(function* () {
+      const domainEvents = yield* Queue.unbounded<{
+        readonly type: string;
+        readonly threadId: ThreadId;
+        readonly payload: { readonly status?: string };
+      }>();
+
+      const serviceLayer = CoordinatorRolloverService.layer.pipe(
+        Layer.provideMerge(sqliteLayer),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(Orchestrator.OrchestratorV2, {
+              streamDomainEvents: Stream.fromQueue(domainEvents),
+            } as unknown as Orchestrator.OrchestratorV2["Service"]),
+            Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+              getThreadRecords: (_requestedThreadId: ThreadId, fields: ReadonlyArray<string>) =>
+                Effect.succeed(
+                  Object.fromEntries([
+                    ["thread", records.thread],
+                    ...fields.map((field) => [field, records[field as keyof typeof records]]),
+                  ]) as never,
+                ),
+            } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+            ServerSettings.layerTest({
+              providerInstances: {
+                [coordInstanceId]: {
+                  driver: coordDriver,
+                  enabled: true,
+                  config: {},
+                },
+              },
+            }),
+          ),
+        ),
+      );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const rollover = yield* CoordinatorRolloverService.CoordinatorRolloverService;
+          yield* rollover.start();
+
+          const revisions = yield* Queue.unbounded<number>();
+          const streamFiber = yield* rollover.subscribeChanges(threadId).pipe(
+            Stream.runForEach((rev) => Queue.offer(revisions, rev)),
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* Effect.addFinalizer(() => Fiber.interrupt(streamFiber));
+          const takeRevision = () =>
+            Queue.take(revisions).pipe(
+              Effect.timeoutOrElse({
+                duration: "3 seconds",
+                orElse: () => Effect.die("timed out waiting for rollover change revision"),
+              }),
+            );
+
+          // Unrelated thread events must not notify subscribers of `threadId`.
+          yield* Queue.offer(domainEvents, {
+            type: "provider-thread.updated",
+            threadId: otherThreadId,
+            payload: {},
+          });
+          yield* Effect.yieldNow;
+          expect(yield* Queue.clear(revisions)).toEqual([]);
+
+          // Arming manual rollover (e.g., from MCP or another device) emits a revision.
+          yield* rollover.triggerRollover({ threadId, armed: true, refreshSummary: false });
+          const rev1 = yield* takeRevision();
+          expect(rev1).toBeGreaterThan(0);
+
+          // Consuming the armed rollover on message dispatch emits a revision.
+          const prepared = yield* rollover.prepareDispatchRollover({
+            threadId,
+            messageId: MessageId.make("msg-live-rollover"),
+            text: "Continue on fresh context",
+            createdBy: "user",
+          });
+          expect(prepared?.freshContext).toBe(true);
+          const rev2 = yield* takeRevision();
+          expect(rev2).toBeGreaterThan(rev1);
+
+          // Turn/context-usage domain events emit a revision for the watched thread.
+          yield* Queue.offer(domainEvents, {
+            type: "provider-thread.updated",
+            threadId,
+            payload: {},
+          });
+          const rev3 = yield* takeRevision();
+          expect(rev3).toBeGreaterThan(rev2);
         }),
       ).pipe(Effect.provide(serviceLayer));
     }).pipe(Effect.runPromise);

@@ -558,6 +558,7 @@ export const WS_METHODS = {
   projectContextSetLibraryItemArchived: "projectContext.setLibraryItemArchived",
   projectContextRemoveLibraryItem: "projectContext.removeLibraryItem",
   coordinatorRolloverGetStatus: "coordinatorRollover.getStatus",
+  coordinatorRolloverSubscribeChanges: "coordinatorRollover.subscribeChanges",
   coordinatorRolloverTrigger: "coordinatorRollover.trigger",
   threadsMoveWorkspace: "threads.moveWorkspace",
 
@@ -1913,6 +1914,16 @@ const WsCoordinatorRolloverGetStatusRpc = Rpc.make(WS_METHODS.coordinatorRollove
   error: Schema.Union([CoordinatorRolloverError, EnvironmentAuthorizationError]),
 });
 
+const WsCoordinatorRolloverSubscribeChangesRpc = Rpc.make(
+  WS_METHODS.coordinatorRolloverSubscribeChanges,
+  {
+    payload: CoordinatorRolloverGetStatusInput,
+    success: NonNegativeInt,
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  },
+);
+
 const WsCoordinatorRolloverTriggerRpc = Rpc.make(WS_METHODS.coordinatorRolloverTrigger, {
   payload: CoordinatorRolloverTriggerInput,
   success: CoordinatorRolloverTriggerResult,
@@ -2968,6 +2979,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectContextSetLibraryItemArchivedRpc,
   WsProjectContextRemoveLibraryItemRpc,
   WsCoordinatorRolloverGetStatusRpc,
+  WsCoordinatorRolloverSubscribeChangesRpc,
   WsCoordinatorRolloverTriggerRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,

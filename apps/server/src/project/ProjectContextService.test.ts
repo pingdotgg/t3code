@@ -4,6 +4,7 @@ import {
   formatProjectMemoriesForPrompt,
   ProjectId,
   ProjectMemoryId,
+  ProviderThreadId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -451,4 +452,128 @@ it.effect("emits per-project change revisions on mutations and ignores other pro
     yield* Effect.yieldNow;
     expect(yield* Queue.clear(revisions)).toEqual([]);
   }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect(
+  "invalidates rolled-back delivery records and resends reverted updates, partial memory archives, and clears against the surviving turn",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectContextService.ProjectContextService;
+      const projectId = ProjectId.make("project-rollback-delivery");
+      const providerThreadId = ProviderThreadId.make("pthread_rollback_1");
+      const otherProviderThreadId = ProviderThreadId.make("pthread_rollback_other");
+      const baseKey = `${providerThreadId}:native-codex-1`;
+      const att1Key = `${baseKey}:attempt:att-1`;
+      const att2Key = `${baseKey}:attempt:att-2`;
+      const att3Key = `${baseKey}:attempt:att-3`;
+      const otherKey = `${otherProviderThreadId}:native-other:attempt:att-other`;
+
+      // Turn 1 delivers initial instructions + two memories.
+      yield* service.setInstructions({ projectId, instructions: "Rule A" });
+      const mem1 = yield* service.upsertMemory({
+        projectId,
+        category: "decision",
+        title: "Keep SQLite",
+        content: "SQLite stays primary.",
+        actor: { kind: "user" },
+      });
+      const mem2 = yield* service.upsertMemory({
+        projectId,
+        category: "decision",
+        title: "Temporary flag",
+        content: "Enable beta flag.",
+        actor: { kind: "user" },
+      });
+
+      const turn1 = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey: att1Key,
+        priorDeliveryKeys: [],
+      });
+      expect(turn1.text).toContain("Rule A");
+      expect(turn1.text).toContain("SQLite stays primary.");
+      expect(turn1.text).toContain("Enable beta flag.");
+      yield* service.recordPromptContextDelivery(turn1.watermark);
+
+      // Seed a legacy non-attempt row on the same provider thread and a row on another thread.
+      yield* service.recordPromptContextDelivery({
+        ...turn1.watermark,
+        deliveryKey: baseKey,
+      });
+      const otherInitial = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey: otherKey,
+        priorDeliveryKeys: [],
+      });
+      yield* service.recordPromptContextDelivery(otherInitial.watermark);
+
+      // Update instructions and archive mem2 before Turn 2.
+      yield* service.setInstructions({ projectId, instructions: "Rule B" });
+      yield* service.setMemoryStatus({
+        projectId,
+        memoryId: mem2.id,
+        status: "archived",
+        actor: { kind: "user" },
+      });
+
+      const turn2 = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey: att2Key,
+        priorDeliveryKeys: [att1Key, baseKey],
+      });
+      expect(turn2.text).toContain("Rule B");
+      expect(turn2.text).toContain("SQLite stays primary.");
+      expect(turn2.text).not.toContain("Enable beta flag.");
+      yield* service.recordPromptContextDelivery(turn2.watermark);
+
+      // Roll back Turn 2 (preserving Turn 1 on the same native thread).
+      yield* service.invalidatePromptContextDeliveries({
+        projectId,
+        providerThreadId,
+        attemptIds: ["att-2"],
+      });
+
+      // Turn 3 compares against surviving Turn 1 and resends both Rule B and the narrowed [mem1] list.
+      const turn3 = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey: att3Key,
+        priorDeliveryKeys: [att1Key, baseKey],
+      });
+      expect(turn3.text).toContain("Rule B");
+      expect(turn3.text).toContain("SQLite stays primary.");
+      expect(turn3.text).not.toContain("Enable beta flag.");
+
+      // If instructions were cleared in Turn 2 and rolled back, Turn 3 still emits the removal notice.
+      yield* service.setInstructions({ projectId, instructions: "   " });
+      const turn3AfterClear = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey: att3Key,
+        priorDeliveryKeys: [att1Key, baseKey],
+      });
+      expect(turn3AfterClear.text).toContain("Project instructions were cleared.");
+
+      // Full rollback to thread start clears all records for providerThreadId without touching other threads.
+      yield* service.setInstructions({ projectId, instructions: "Rule C" });
+      yield* service.invalidatePromptContextDeliveries({
+        projectId,
+        providerThreadId,
+      });
+      const turnAfterFullRewind = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey: `${baseKey}:attempt:att-4`,
+        priorDeliveryKeys: [],
+      });
+      expect(turnAfterFullRewind.text).toContain("Rule C");
+      expect(turnAfterFullRewind.text).toContain(mem1.content);
+
+      // Unrelated provider thread still sees its intact prior delivery (instructions unchanged vs Rule A).
+      yield* service.setInstructions({ projectId, instructions: "Rule A" });
+      const otherNext = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey: `${otherProviderThreadId}:native-other:attempt:att-other-2`,
+        priorDeliveryKeys: [otherKey],
+      });
+      expect(otherNext.text).not.toContain("<project_instructions>");
+      expect(otherNext.text).toContain("<project_memory>");
+    }).pipe(Effect.provide(makeTestLayer())),
 );
