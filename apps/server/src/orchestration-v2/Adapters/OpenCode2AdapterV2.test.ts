@@ -25,6 +25,7 @@ import {
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2TurnItem,
   type ProviderReplayEntry,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -2295,7 +2296,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     active: Record<string, unknown>,
     ended?: "succeeded",
     assistant: Record<string, unknown> = {},
-    deliveredSteer?: string,
+    deliveredSteer?: string | ReadonlyArray<string>,
   ) => [
     { type: "runtime_exit", status: "success" } as const,
     out("event.subscribe"),
@@ -2332,9 +2333,14 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           finish: "stop",
           ...assistant,
         },
-        ...(deliveredSteer === undefined
-          ? []
-          : [{ id: deliveredSteer, time: { created: 2 }, text: "steered", type: "user" }]),
+        ...(typeof deliveredSteer === "string"
+          ? [{ id: deliveredSteer, time: { created: 2 }, text: "steered", type: "user" }]
+          : (deliveredSteer ?? []).toReversed().map((id) => ({
+              id,
+              time: { created: 2 },
+              text: "steered",
+              type: "user",
+            }))),
         {
           id: "msg_0eb735d41001NJee1EvVePJAK5",
           time: { created: 1 },
@@ -2360,16 +2366,129 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       event.type === "turn_item.updated" ? [`${event.turnItem.type}:${event.turnItem.status}`] : [],
     );
 
+  it.effect.each(["unread", "delivered", "cancelled"] as const)(
+    "reports whether OpenCode read a steer before Stop (%s)",
+    (receipt) =>
+      Effect.gen(function* () {
+        const steerId = `msg_t3_steer_${SESSION}:message:opencode2-adapter:steer`;
+        const { runtime, thread } = yield* resumed([
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.started", { sessionID: SESSION }),
+          out("session.prompt", "<any>"),
+          replyData("session.prompt", {
+            id: steerId,
+            sessionID: SESSION,
+            time: { created: 2 },
+            type: "user",
+            payload: { text: "follow up" },
+            delivery: "steer",
+          }),
+          ...(receipt === "delivered"
+            ? [event("session.inbox.delivered", { sessionID: SESSION, inboxID: steerId })]
+            : []),
+          out("session.interrupt", { sessionID: SESSION }),
+          reply("session.interrupt", { interrupted: true }),
+          ...(receipt === "cancelled"
+            ? [event("session.inbox.cancelled", { sessionID: SESSION, inboxID: steerId })]
+            : []),
+          event("session.execution.interrupted", { sessionID: SESSION, reason: "user" }),
+        ]);
+        const events = yield* runtime.events.pipe(
+          Stream.takeUntil((e) => e.type === "turn.terminal"),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        const turn = turnInput(thread);
+        yield* runtime.startTurn(turn);
+        const messageId = MessageId.make("message:opencode2-adapter:steer");
+        yield* runtime.steerTurn({
+          providerThread: thread,
+          providerTurnId: yield* providerTurnId,
+          threadId,
+          runId: turn.runId,
+          message: { ...turn.message, messageId, text: "follow up" },
+        });
+        yield* runtime.interruptTurn({
+          providerThread: thread,
+          providerTurnId: yield* providerTurnId,
+        });
+        const collected = yield* Fiber.join(events);
+        assert.deepInclude(collected.at(-1), { type: "turn.terminal", status: "interrupted" });
+        const steerEvents = collected.flatMap((e) =>
+          e.type === "steer.updated" ? [[e.messageId, e.status] as const] : [],
+        );
+        assert.deepEqual(
+          steerEvents,
+          receipt === "delivered"
+            ? [
+                [messageId, "pending"],
+                [messageId, "completed"],
+              ]
+            : [[messageId, "pending"]],
+        );
+      }),
+  );
+
+  it.effect("keeps a rejected steer unconfirmed through Stop", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.started", { sessionID: SESSION }),
+        out("session.prompt", "<any>"),
+        reply("session.prompt", {
+          status: 400,
+          body: { _tag: "InvalidRequestError", message: "Invalid prompt" },
+        }),
+        out("session.interrupt", { sessionID: SESSION }),
+        reply("session.interrupt", { interrupted: true }),
+        event("session.execution.interrupted", { sessionID: SESSION, reason: "user" }),
+      ]);
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil((e) => e.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const turn = turnInput(thread);
+      yield* runtime.startTurn(turn);
+      const messageId = MessageId.make("message:opencode2-adapter:steer");
+      const result = yield* runtime
+        .steerTurn({
+          providerThread: thread,
+          providerTurnId: yield* providerTurnId,
+          threadId,
+          runId: turn.runId,
+          message: { ...turn.message, messageId, text: "follow up" },
+        })
+        .pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(result));
+      yield* runtime.interruptTurn({
+        providerThread: thread,
+        providerTurnId: yield* providerTurnId,
+      });
+      const collected = yield* Fiber.join(events);
+      assert.deepInclude(collected.at(-1), { type: "turn.terminal", status: "interrupted" });
+      assert.deepEqual(
+        collected.flatMap((e) => (e.type === "steer.updated" ? [e.status] : [])),
+        ["pending"],
+      );
+    }),
+  );
+
   it.effect.each(["delivered", "pending"] as const)(
     "reconciles a %s steer after reconnect without losing its execution",
     (delivery) =>
       Effect.gen(function* () {
-        const steerId = `msg_t3_steer_${SESSION}:message:opencode2-adapter:steer`;
+        const steerMsgId = MessageId.make("message:opencode2-adapter:steer");
+        const steerId = `msg_t3_steer_${SESSION}:${steerMsgId}`;
+        const nextMsgId = MessageId.make(`message:${threadId}:steer:2`);
+        const nextInbox = `msg_t3_steer_${SESSION}:${nextMsgId}`;
         const reconnect = reconnected(
           {},
           "succeeded",
           {},
-          delivery === "delivered" ? steerId : undefined,
+          delivery === "delivered" ? [steerId, nextInbox] : [],
         );
         const { runtime, thread } = yield* resumed(
           [
@@ -2392,6 +2511,15 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
               payload: { text: "steered" },
               delivery: "steer",
             }),
+            out("session.prompt", "<any>"),
+            replyData("session.prompt", {
+              id: nextInbox,
+              sessionID: SESSION,
+              time: { created: 2 },
+              type: "user",
+              payload: { text: "steered" },
+              delivery: "steer",
+            }),
             ...reconnect.slice(0, 2),
             ...(delivery === "pending"
               ? [out("rpc.call", "<any>"), reply("rpc.call", { output: { unreadable: true } })]
@@ -2402,6 +2530,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
               ? [
                   event("session.execution.started", { sessionID: SESSION }),
                   event("session.inbox.delivered", { sessionID: SESSION, inboxID: steerId }),
+                  event("session.inbox.delivered", { sessionID: SESSION, inboxID: nextInbox }),
                   event("session.text.ended", {
                     sessionID: SESSION,
                     assistantMessageID: "msg_delayed_steer",
@@ -2427,12 +2556,34 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           runId: turnInput(thread).runId,
           message: {
             ...turnInput(thread).message,
-            messageId: MessageId.make("message:opencode2-adapter:steer"),
+            messageId: steerMsgId,
+            text: "steered",
+          },
+        });
+        yield* runtime.steerTurn({
+          providerThread: thread,
+          providerTurnId: yield* providerTurnId,
+          threadId,
+          runId: turnInput(thread).runId,
+          message: {
+            ...turnInput(thread).message,
+            messageId: nextMsgId,
             text: "steered",
           },
         });
         const collected = yield* Fiber.join(events);
         assert.deepInclude(collected.at(-1), { type: "turn.terminal", status: "completed" });
+        assert.deepEqual(
+          collected.flatMap((e) =>
+            e.type === "steer.updated" ? [[e.messageId, e.status, e.atPromptStart]] : [],
+          ),
+          [
+            [steerMsgId, "pending", undefined],
+            [nextMsgId, "pending", undefined],
+            [steerMsgId, "completed", true],
+            [nextMsgId, "completed", true],
+          ],
+        );
         if (delivery === "pending")
           assert.isTrue(
             collected.some(
@@ -2705,6 +2856,20 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     "restores approvals and questions from %s after slow recovery",
     (source) =>
       Effect.gen(function* () {
+        const form = {
+          ...colorForm,
+          fields: [
+            ...colorForm.fields,
+            {
+              key: "pair",
+              type: "multiselect",
+              required: true,
+              minItems: 2,
+              options: ["red", "blue", "green"].map((value) => ({ value, label: value })),
+            },
+          ],
+        };
+        const answers = { q0: "Red", pair: ["red", "blue"] };
         const gate = makeProviderReplayGate(["late-permission"]);
         let holdReads = false;
         const reading = yield* Deferred.make<void>();
@@ -2717,12 +2882,12 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
             ...reconnected({ [SESSION]: { type: "running" } }),
             ...openRequests(
               source === "lists" ? [shellAsk.data] : [],
-              source === "lists" ? [colorForm] : [],
+              source === "lists" ? [form] : [],
             ),
             ...(source === "stream"
               ? [
                   event("permission.asked", shellAsk.data, "late-permission"),
-                  event("form.created", { form: colorForm }),
+                  event("form.created", { form }),
                 ]
               : []),
             out("permission.reply", {
@@ -2733,8 +2898,8 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
             reply("permission.reply", null),
             out("session.form.reply", {
               sessionID: SESSION,
-              formID: colorForm.id,
-              answer: { q0: "Red" },
+              formID: form.id,
+              answer: answers,
             }),
             reply("session.form.reply", null),
             event("session.execution.succeeded", { sessionID: SESSION }),
@@ -2749,6 +2914,9 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           },
         );
         const ended = yield* Deferred.make<string>();
+        const userInputItems: Array<
+          Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>
+        > = [];
         yield* runtime.events.pipe(
           Stream.runForEach((event) =>
             Effect.gen(function* () {
@@ -2757,6 +2925,12 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
                 event.runtimeRequest.status === "pending"
               ) {
                 yield* Queue.offer(requests, event.runtimeRequest.id);
+              }
+              if (
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "user_input_request"
+              ) {
+                userInputItems.push(event.turnItem);
               }
               if (event.type === "turn.terminal") {
                 yield* Deferred.succeed(ended, event.status);
@@ -2781,9 +2955,11 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
         });
         yield* runtime.respondToRuntimeRequest({
           requestId: yield* Queue.take(requests),
-          answers: { q0: "Red" },
+          answers,
         });
         assert.equal(yield* Deferred.await(ended), "completed");
+        const item = userInputItems.at(-1);
+        assert.deepInclude(item?.questions[1], { id: "pair", required: true, minSelections: 2 });
       }),
   );
 

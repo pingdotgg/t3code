@@ -286,12 +286,13 @@ export function antigravityUsageEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: caBundlePath }
       : {}),
-    ...(home === undefined ? {} : { HOME: home }),
+    ...(home === undefined ? {} : { HOME: home, USERPROFILE: home }),
     // Keeps the CLI on the copied token file instead of the keyring entry every profile shares.
     ...(useFileToken
       ? {
           SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
           AGY_ACP_FORCE_FILE_STORAGE: "1",
+          AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
         }
       : {}),
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
@@ -830,6 +831,7 @@ class AntigravitySkillLinkError extends Schema.TaggedError<
 const antigravityUserConfigFiles = [
   ["AGENTS.md"],
   ["GEMINI.md"],
+  ["config", "rules"],
   ["config", "skills.json"],
   ["config", "mcp_config.json"],
 ] as const;

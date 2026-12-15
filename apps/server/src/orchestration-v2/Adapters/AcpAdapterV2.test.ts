@@ -3622,9 +3622,9 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
-  // regression: #21499 turns blocked only on T3 thread waits must show as waiting
+  // regression: #21499 turns blocked only on T3 thread waits must show as waiting (while closing pre-tool replies #55914)
   it.effect.each(["agent_message_chunk"] as const)(
-    "keeps named ACP %s open while deriving thread wait execution state",
+    "closes named ACP %s on tool start while deriving thread wait execution state",
     (sessionUpdate) =>
       Effect.gen(function* () {
         type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
@@ -3739,7 +3739,7 @@ describe("AcpAdapterV2", () => {
             [
               [
                 sessionUpdate === "agent_message_chunk" ? "assistant_message" : "reasoning",
-                "running",
+                "completed",
               ],
             ],
           );
@@ -3997,6 +3997,82 @@ describe("AcpAdapterV2", () => {
         assert.isBelow(tool!.ordinal, assistants[1]!.ordinal);
       }
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "keeps a named pre-tool assistant message out of final_answer when a new named reply follows",
+    () =>
+      Effect.gen(function* () {
+        const events = yield* runScriptedTextTurn([
+          answer("msg-pre-tool", "Neither follow-up has landed on main yet. Checking the branch."),
+          {
+            sessionUpdate: "tool_call",
+            toolCallId: "tool-1",
+            title: "jj status",
+            kind: "execute",
+            status: "in_progress",
+            rawInput: { command: "jj status" },
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "tool-1",
+            status: "completed",
+            rawOutput: { output: "ok", exit_code: 0 },
+          },
+          answer("msg-post-tool", "Both follow-ups are ready to merge."),
+        ]);
+        const latestById = new Map<string, OrchestrationV2TurnItem>();
+        for (const event of events) {
+          if (event.type !== "turn_item.updated") continue;
+          latestById.set(String(event.turnItem.id), event.turnItem);
+        }
+        const ordered = [...latestById.values()].toSorted((a, b) => a.ordinal - b.ordinal);
+        const assistants = ordered.flatMap((i) => (i.type === "assistant_message" ? [i] : []));
+        assert.equal(assistants.length, 2);
+        assert.equal(assistants[0]?.phase, undefined);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "reopens a named assistant message intact when an interleaved tool call runs mid-message",
+    () =>
+      Effect.gen(function* () {
+        const events = yield* runScriptedTextTurn([
+          answer("msg-same", "First part. "),
+          { advance: "1 second" as const },
+          {
+            sessionUpdate: "tool_call",
+            toolCallId: "interleaved-1",
+            title: "ls",
+            kind: "execute",
+            status: "in_progress",
+            rawInput: { command: "ls" },
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "interleaved-1",
+            status: "completed",
+            rawOutput: { output: "ok", exit_code: 0 },
+          },
+          answer("msg-same", "Second part."),
+        ]);
+        const history = new Map<
+          string,
+          Array<Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>>
+        >();
+        for (const event of events) {
+          if (event.type !== "turn_item.updated") continue;
+          const item = event.turnItem;
+          if (item.type !== "assistant_message") continue;
+          history.set(String(item.id), [...(history.get(String(item.id)) ?? []), item]);
+        }
+        assert.equal(history.size, 1);
+        const snaps = [...history.values()][0]!;
+        assert.equal(new Set(snaps.map((i) => i.ordinal)).size, 1);
+        assert.equal(new Set(snaps.map((i) => DateTime.formatIso(i.startedAt!))).size, 1);
+        assert.equal(snaps.at(-1)?.text, "First part. Second part.");
+        assert.equal(snaps.at(-1)?.status, "completed");
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.live("replaces and removes identified ACP plans across turns", () =>
@@ -5672,10 +5748,16 @@ describe("AcpAdapterV2", () => {
   // The session manager releases an idle runtime after 2 minutes only when it can restore it.
   it.live.each([
     { restore: "session/load", agentCapabilities: { loadSession: true }, canResume: true },
-    { restore: "nothing", agentCapabilities: {}, canResume: false },
+    { restore: "no restore capabilities", agentCapabilities: {}, canResume: false },
+    {
+      restore: "a persisted thread but no load or resume support",
+      agentCapabilities: { loadSession: false },
+      initialNativeThreadId: "persisted-session",
+      canResume: false,
+    },
   ])(
-    "reports whether a restarted agent can restore its session with $restore",
-    ({ agentCapabilities, canResume }) =>
+    "opens a fresh session and reports restart support with $restore",
+    ({ agentCapabilities, canResume, initialNativeThreadId }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const directory = yield* fileSystem.makeTempDirectoryScoped({
@@ -5734,7 +5816,7 @@ describe("AcpAdapterV2", () => {
             }),
           },
         });
-        const runtime = yield* adapter.openSession({
+        const input = {
           threadId: ThreadId.make("thread-acp-can-resume"),
           providerSessionId: ProviderSessionId.make("provider-session-acp-can-resume"),
           modelSelection: { instanceId, model: "default" },
@@ -5743,8 +5825,12 @@ describe("AcpAdapterV2", () => {
             interactionMode: "default",
             cwd: directory,
           }),
-        });
+          ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
+        };
+        const runtime = yield* adapter.openSession(input);
         assert.strictEqual(runtime.canResumeAfterRestart, canResume);
+        const thread = yield* runtime.ensureThread(input);
+        assert.equal(thread.nativeThreadRef?.nativeId, sessionId);
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
