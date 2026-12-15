@@ -9,7 +9,7 @@ import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, use, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
@@ -403,10 +403,7 @@ function OptionMenuRow(props: {
   const { descriptor, traits } = props;
   const picker = use(DockedPickerContext);
   const [open, setOpen] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a kept-mounted picker closes its nested menus with it
-  useEffect(() => {
-    if (!picker.open) setOpen(false);
-  }, [picker.open]);
+  if (!picker.open && open) setOpen(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const choices = selectableProviderOptionChoices(descriptor);
@@ -699,10 +696,7 @@ function PermissionsMenu(props: {
   const picker = use(DockedPickerContext);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a kept-mounted picker closes its nested menus with it
-  useEffect(() => {
-    if (!picker.open) setMenuOpen(false);
-  }, [picker.open]);
+  if (!picker.open && menuOpen) setMenuOpen(false);
   const current = props.options.find((option) => option.mode === props.runtimeMode);
   if (!current) return null;
   const CurrentIcon = current.icon;
