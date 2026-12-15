@@ -4,14 +4,14 @@ import type { ReferenceAutolink } from "@t3tools/source-control-core/shared/defi
 // characters, optionally `repo@` or `owner/repo@` qualified; `@user` and `@org/team`.
 const REFERENCE =
   /(?<![\w./\\-])(?:([\w.-]+\/[\w.-]+|[\w-]+)?#([1-9]\d*)|(?:([\w.-]+\/[\w.-]+|[\w-]+)@)?([a-f\d]{7,40})(?![\w])|@([a-z\d](?:[a-z\d-]*[a-z\d])?(?:\/[a-z\d][a-z\d-]*)?))(?![\w])/giu;
-const CANDIDATE = /[#@]|\b[a-f\d]{7,40}\b/iu;
+gitHubReferenceAutolinks.candidate = /#\d|@|[a-f\d]{7}/iu;
 const SHORT_SHA_LENGTH = 7;
 
 export function gitHubReferenceAutolinks(
   text: string,
   repositoryUrl: string,
 ): ReadonlyArray<ReferenceAutolink> {
-  if (!CANDIDATE.test(text)) return [];
+  if (!gitHubReferenceAutolinks.candidate.test(text)) return [];
   let url: URL;
   try {
     url = new URL(repositoryUrl);

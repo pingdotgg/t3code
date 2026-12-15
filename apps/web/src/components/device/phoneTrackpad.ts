@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off - Canvas-local wheel gesture expiry.
 import {
   phoneWheelNavigation,
   type createPhoneInteraction,

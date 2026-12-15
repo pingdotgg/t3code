@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   isMovedThreadId,
   linkOriginIsFenced,
+  MessageId,
   type OrchestratorMcpFailure,
   ThreadHandoffError,
   type OrchestrationV2AppThread,
@@ -95,10 +96,14 @@ export class ThreadHandoff extends Context.Service<
       readonly projectId?: ProjectId | undefined;
       readonly turnItemId?: TurnItemId | undefined;
     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
-    /** Declines the request `turnItemId`, or cancels a move still waiting for its turn to end. */
+    /**
+     * Declines the request `turnItemId`, cancels a move still waiting for its turn to end, or
+     * clears a failed one, so its notice closes on every client.
+     */
     readonly cancel: (input: {
       readonly threadId: ThreadId;
       readonly turnItemId?: TurnItemId | undefined;
+      readonly handoffId?: string | undefined;
     }) => Effect.Effect<void, ThreadHandoffError>;
     /**
      * Makes a thread that was moved here an ordinary thread of this environment, for a user
@@ -243,6 +248,49 @@ const make = Effect.gen(function* () {
           (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
         ),
       );
+
+  /**
+   * Ends a move as failed. An agent whose request the user accepted ended its turn to wait for
+   * the move, so it is woken with the reason, as a link request's answer wakes its agent.
+   */
+  const failMove = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    expected: HandoffState,
+    failed: Extract<OrchestrationV2ThreadHandoff, { readonly state: "failed" }>,
+  ) {
+    yield* setHandoff(threadId, expected, failed, "failed");
+    yield* Effect.gen(function* () {
+      const records = yield* threads.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["handoff_request"],
+        messageRoles: [],
+      });
+      const asked = records.turnItems.some(
+        (item) =>
+          item.type === "handoff_request" &&
+          item.acceptedHandoffId === failed.handoffId &&
+          item.failure !== undefined,
+      );
+      if (!asked || records.thread.archivedAt !== null || records.thread.deletedAt !== null) {
+        return;
+      }
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:handoff:${threadId}:${failed.handoffId}:tell-agent`),
+        threadId,
+        messageId: MessageId.make(`message:handoff-failed:${failed.handoffId}`),
+        text: `The user accepted moving this thread to ${failed.label}, but the move failed: ${failed.lastError} The thread stays here.`,
+        notification: {
+          source: { kind: "background_task" },
+          outcome: "failed",
+          summary: `Could not move to ${failed.label}`,
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    }).pipe(Effect.ignoreCause({ log: true }));
+  });
 
   /**
    * The thread's mode there: its own, lowered to the most its link allows. The other
@@ -438,17 +486,18 @@ const make = Effect.gen(function* () {
         Effect.flatMap((records) =>
           DateTime.now.pipe(
             Effect.map((now) => {
-              const messages: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+              const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
                 role: "assistant",
                 text,
                 createdAt: DateTime.formatIso(now),
               }));
-              let bytes = messages.reduce(
+              const messages: Array<OrchestratorMcpImportedMessage> = [];
+              let bytes = chunks.reduce(
                 (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
                 0,
               );
               for (const message of records.messages.toReversed()) {
-                if (messages.length === 2_000) break;
+                if (messages.length + chunks.length === 2_000) break;
                 if (
                   message.streaming ||
                   message.notification !== undefined ||
@@ -465,15 +514,22 @@ const make = Effect.gen(function* () {
                 if (bytes > 4 * 1024 * 1024) break;
                 messages.push(imported);
               }
+              if (chunks.length > 0) {
+                // Both import budgets favor recent messages. Keep the last exchange after the reports.
+                const user = messages.findIndex((message) => message.role === "user");
+                const assistant = messages.findIndex((message) => message.role === "assistant");
+                messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
+              }
               return messages.reverse();
             }),
           ),
         ),
         Effect.mapError(
-          () =>
+          (cause) =>
             new ThreadHandoffError({
               reason: "failed",
               message: "The conversation could not be read.",
+              cause,
             }),
         ),
       );
@@ -503,10 +559,11 @@ const make = Effect.gen(function* () {
       );
     const bytes = yield* fileSystem.readFile(packed.bundlePath).pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new ThreadHandoffError({
             reason: "failed",
             message: "The bundle could not be read.",
+            cause,
           }),
       ),
     );
@@ -519,6 +576,7 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- the request error names the signed upload URL
             new ThreadHandoffError({
               reason: "failed",
               message: "The linked environment stopped answering mid-upload.",
@@ -595,10 +653,11 @@ const make = Effect.gen(function* () {
               : [];
       const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new ThreadHandoffError({
               reason: "failed",
               message: "No temp space for the move.",
+              cause,
             }),
         ),
       );
@@ -724,18 +783,13 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.scoped, Effect.result);
     if (result._tag === "Failure") {
       if (uncertain) return yield* result.failure;
-      yield* setHandoff(
-        threadId,
-        "departing",
-        {
-          state: "failed",
-          handoffId: handoff.handoffId,
-          environmentId: handoff.environmentId,
-          label: handoff.label,
-          lastError: result.failure.message,
-        },
-        "failed",
-      );
+      yield* failMove(threadId, "departing", {
+        state: "failed",
+        handoffId: handoff.handoffId,
+        environmentId: handoff.environmentId,
+        label: handoff.label,
+        lastError: result.failure.message,
+      });
       stopRecovering();
       return yield* result.failure;
     }
@@ -754,14 +808,16 @@ const make = Effect.gen(function* () {
   // A turn ending mid-move, or the startup sweep, would otherwise pack and send a second time.
   const departing = new Set<string>();
   const depart = Effect.fn("ThreadHandoff.departCurrent")(function* (threadId: ThreadId) {
-    const { thread } = yield* threads
-      .getThreadRecords(threadId, [])
-      .pipe(
-        Effect.mapError(
-          () =>
-            new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." }),
-        ),
-      );
+    const { thread } = yield* threads.getThreadRecords(threadId, []).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ThreadHandoffError({
+            reason: "not_found",
+            message: "The thread was not found.",
+            cause,
+          }),
+      ),
+    );
     const handoff = thread.handoff;
     if (handoff?.state !== "departing") {
       recovering.delete(threadId);
@@ -786,14 +842,16 @@ const make = Effect.gen(function* () {
 
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
     function* (threadId) {
-      const records = yield* threads
-        .getThreadRecords(threadId, [])
-        .pipe(
-          Effect.mapError(
-            () =>
-              new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." }),
-          ),
-        );
+      const records = yield* threads.getThreadRecords(threadId, []).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ThreadHandoffError({
+              reason: "not_found",
+              message: "The thread was not found.",
+              cause,
+            }),
+        ),
+      );
       const listed = yield* links.list.pipe(
         Effect.mapError(
           (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
@@ -1120,13 +1178,22 @@ const make = Effect.gen(function* () {
         .getThreadRecords(input.threadId, [])
         .pipe(Effect.mapError(notFound));
       const handoff = thread.handoff;
-      if (handoff?.state !== "pending") {
+      if (
+        (handoff?.state !== "pending" && handoff?.state !== "failed") ||
+        (input.handoffId !== undefined && handoff.handoffId !== input.handoffId)
+      ) {
         return yield* new ThreadHandoffError({
           reason: "refused",
           message: "This thread has no move to cancel.",
         });
       }
-      yield* setHandoff(input.threadId, handoff.state, null, "cancel", handoff.handoffId);
+      yield* setHandoff(
+        input.threadId,
+        handoff.state,
+        null,
+        handoff.state === "failed" ? "dismiss" : "cancel",
+        handoff.handoffId,
+      );
     },
   );
 
@@ -1193,12 +1260,11 @@ const make = Effect.gen(function* () {
         }
         if (yield* subagentsStillWork(threadId)) {
           const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
-          yield* setHandoff(
-            threadId,
-            "pending",
-            { ...failed, state: "failed", lastError: SUBAGENTS_STILL_WORK },
-            "failed",
-          );
+          yield* failMove(threadId, "pending", {
+            ...failed,
+            state: "failed",
+            lastError: SUBAGENTS_STILL_WORK,
+          });
           return;
         }
         const { acceptedAt: _accepted, ...moving } = handoff;
@@ -1215,18 +1281,11 @@ const make = Effect.gen(function* () {
   const start_: ThreadHandoff["Service"]["start_"] = () =>
     forkParked(
       Effect.gen(function* () {
-        const snapshot = yield* projections.getShellSnapshot().pipe(Effect.option);
+        const snapshot = yield* projections.getPendingHandoffSnapshot().pipe(Effect.option);
         // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
         yield* Effect.forEach(
-          Option.match(snapshot, {
-            onNone: () => [],
-            onSome: (shells) =>
-              shells.threads.filter(
-                (shell) =>
-                  shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
-              ),
-          }),
-          (shell) => settle(shell.id).pipe(Effect.forkIn(handoffs)),
+          Option.getOrUndefined(snapshot)?.threadIds ?? [],
+          (threadId) => settle(threadId).pipe(Effect.forkIn(handoffs)),
           { discard: true },
         );
         // Turns that ended from the snapshot on, during that sweep included, still settle.

@@ -74,10 +74,11 @@ describe("Hyprland capture config edits", () => {
       );
     },
   );
-  it("does not steal an existing legacy shortcut", () => {
-    expect(() =>
-      editCaptureConfig("bind = SHIFT CTRL, 2, exec, kitty\n", "hyprland", app, "install"),
-    ).toThrow("already used");
+  it.each([
+    ["hyprland", "bind = SHIFT CTRL, 2, exec, kitty\n"],
+    ["hyprland-lua", 'hl.bind("SHIFT + CTRL + 2", hl.dsp.exec_cmd("kitty"))\n'],
+  ] as const)("does not steal an existing %s shortcut", (format, source) => {
+    expect(() => editCaptureConfig(source, format, app, "install")).toThrow("already used");
   });
   it.each(["return {}"])("does not guess how to edit complex Lua", (source) => {
     expect(() => editCaptureConfig(source, "hyprland-lua", app, "install")).toThrow("manual edit");
