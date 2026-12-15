@@ -54,7 +54,8 @@ interface Place {
  */
 function numbering(taken: ReadonlySet<number>) {
   const used = new Set(taken);
-  let next = Math.max(0, ...taken);
+  // Below the numbers the server gives new items (10000 and up), so samples never mix with them.
+  let next = Math.max(0, ...[...taken].filter((number) => number < 10000));
   const byProject = new Map<string, Map<number, number>>();
   const claim = (scope: string, number: number) => {
     const mapped = byProject.get(scope) ?? new Map<number, number>();

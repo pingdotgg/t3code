@@ -33,7 +33,7 @@ export const MOORAGE_WORK_WS_METHODS = {
 
 /**
  * One sequence for Work Items, Milestones and Goals together, as an Organization's in Moorage: a
- * new one takes the number after the highest, and a copied one keeps its own.
+ * new one takes the number after the highest, and at least 10000; a copied one keeps its own.
  */
 export const MoorageWorkNumber = PositiveInt;
 /** Unix time in milliseconds. */

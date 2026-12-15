@@ -193,7 +193,8 @@ fork's file.
   thread once the first message is sent, so no app shows a thread that does not exist; until then
   the browser that holds the draft remembers the item. The kinds, states
   and moves are rows in its database that the server checks. Numbers are one sequence for items,
-  Milestones and Goals; a new one takes the number after the highest. Until GitHub is watched, a
+  Milestones and Goals; a new one takes the number after the highest, and at least 10000, so
+  items copied from Moorage keep their lower numbers (`nextNumber` in `WorkStore.ts`). Until GitHub is watched, a
   Story moves to Merged when somebody records that the pull request with its landings merged
   (`moorage.work.recordMerged`). The capability is `moorageWork`.
 - Agents work with Work Items through tools of our own in T3 Code's MCP server

@@ -563,7 +563,7 @@ const make = Effect.gen(function* () {
 
   const nextNumber = sql<{ readonly highest: number | null }>`
     SELECT MAX(number) AS highest FROM work_numbers
-  `.pipe(Effect.map(([row]) => (row?.highest ?? 0) + 1));
+  `.pipe(Effect.map(([row]) => Math.max(row?.highest ?? 0, 9999) + 1));
 
   const nextSequence = (table: string, itemId: string) =>
     sql<{ readonly highest: number | null }>`
