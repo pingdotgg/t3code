@@ -4,6 +4,7 @@ import { vi } from "vite-plus/test";
 
 import { lastMergeMethodStore } from "../components/pullRequest/PullRequestDetailHeader.ts";
 import { defaultEndpointKey } from "../components/settings/connections/pairingShare.ts";
+import { reorderedProjectOrder } from "./appsWebUiState.ts";
 
 /** Runs `body` with `entries` in localStorage, as apps/web left them on this origin. */
 const withStorage = (entries: ReadonlyArray<readonly [string, string]>) => {
@@ -72,4 +73,17 @@ describe("apps/web's UI state, shared", () => {
       assert.isFalse(values.has("t3code:renderer-state:v8"));
     }).pipe(Effect.scoped),
   );
+});
+
+describe("reorderedProjectOrder", () => {
+  it("moves a group, upgrades saved path keys and keeps an offline project's slot, as apps/web", () => {
+    const a = ["env:a", "path:a"];
+    const b = ["env:b", "path:b"];
+    const c = ["env:c", "path:c"];
+    assert.deepStrictEqual(
+      reorderedProjectOrder(["path:a", "env:offline", "env:b"], [a, b, c], 2, 0),
+      ["env:c", "env:offline", "env:a", "env:b"],
+    );
+    assert.deepStrictEqual(reorderedProjectOrder(["env:a"], [a, b], 1, 1), ["env:a"]);
+  });
 });

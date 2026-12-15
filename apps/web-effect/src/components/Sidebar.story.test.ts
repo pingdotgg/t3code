@@ -1363,3 +1363,43 @@ it("folders, the filter and the manual order live in apps/web's UI state, under 
     SidebarEvents.ChangedProjectScope({ keys: [groupKey(codething!), groupKey(website!)] }),
   ).resolve(UpdateUiState, Component.noop);
 });
+
+it("a project heading drags onto another to move its folder in the manual order, as apps/web (#55365)", () => {
+  const keyed = groupProjects(
+    projects,
+    [],
+    { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
+    null,
+  ).projects.map(sidebarProjectOf);
+  const [codething, effect, website] = keyed;
+  const physical = (row: (typeof keyed)[number]) => `${row.environmentId}:${row.workspaceRoot}`;
+  const inProject = (row: (typeof threads)[number], project: (typeof keyed)[number]) => ({
+    ...row,
+    projectId: project.id,
+    groupProject: project.ref,
+  });
+  const s = story({
+    ...props,
+    projects: keyed,
+    projectFolders: true,
+    threads: [inProject(first!, codething!), inProject(second!, website!)],
+  });
+  s.send(
+    SidebarMessage.ChangedClientSettings({
+      settings: { ...s.model.settings, projectSortOrder: "manual" },
+    }),
+  ).send(SidebarMessage.StartedProjectDrag({ project: website!.ref }));
+  // Its own folder takes no drop.
+  s.send(SidebarMessage.DraggedOverProjectFolder({ project: website!.ref }));
+  assert.isNull(s.model.threadMoveOver ?? null);
+  s.send(SidebarMessage.DraggedOverProjectFolder({ project: codething!.ref }));
+  assert.strictEqual(s.model.threadMoveOver, projectKey(codething!.ref));
+  s.send(SidebarMessage.DroppedProjectOnFolder({ project: codething!.ref }));
+  const order = [physical(website!), physical(codething!), physical(effect!)];
+  assert.deepStrictEqual(s.current.pending.at(-1)?.command.args, {
+    change: { _tag: "SetProjectOrder", order },
+  });
+  s.resolve(UpdateUiState, Component.noop);
+  assert.deepStrictEqual(s.model.projectOrder, order);
+  assert.isNull(s.model.projectDrag ?? null);
+});

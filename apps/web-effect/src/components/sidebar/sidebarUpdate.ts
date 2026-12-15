@@ -90,7 +90,7 @@ import {
   findMenuItem,
   type SidebarMenuItem,
 } from "./sidebarMenus.ts";
-import { UpdateUiState } from "../../lib/appsWebUiState.ts";
+import { reorderedProjectOrder, UpdateUiState } from "../../lib/appsWebUiState.ts";
 import { folderExpanded, scopeKeysOf, scopeRefsOf } from "./appsWebSidebar.ts";
 import { findForMessageMatch } from "./messageFind.ts";
 import { makeOperationRunner, operationErrorText } from "./sidebarOperations.ts";
@@ -472,10 +472,56 @@ export const draggedOverProjectFolder = (project: ScopedProjectRef) =>
     const ctx = ctxFor($);
     const folder = projectOf(ctx.derived, project);
     const over =
-      folder !== undefined && folderMoveProject($.model, ctx.derived, folder) !== null
+      (folder !== undefined && folderMoveProject($.model, ctx.derived, folder) !== null) ||
+      projectDropTarget($.model, ctx.derived.folders, project) !== null
         ? projectKey(project)
         : null;
     return ($.model.threadMoveOver ?? null) === over ? $ : $.evolve({ threadMoveOver: over });
+  });
+
+/** apps/web's folder sections: a project moves only among the pinned, or among the rest. */
+const folderSection = (project: Pick<SidebarProject, "archived" | "pinned">) =>
+  project.archived === true ? "archived" : project.pinned === true ? "pinned" : "open";
+
+/** The folder a dragged project would move to, when the manual order lets it. */
+export function projectDropTarget(
+  model: { readonly projectDrag?: string | null | undefined },
+  folders: ReadonlyArray<{ readonly project: SidebarProject }> | null,
+  target: ScopedProjectRef,
+): number | null {
+  const dragged = model.projectDrag ?? null;
+  if (dragged === null || folders === null) return null;
+  const from = folders.findIndex((folder) => projectKey(folder.project.ref) === dragged);
+  const to = folders.findIndex((folder) => sameProjectRef(folder.project.ref, target));
+  const source = folders[from]?.project;
+  const destination = folders[to]?.project;
+  return from === to ||
+    source === undefined ||
+    destination === undefined ||
+    folderSection(source) !== folderSection(destination)
+    ? null
+    : to;
+}
+
+export const droppedProjectOnFolder = (target: ScopedProjectRef) =>
+  SidebarDef.update(($) => {
+    const { folders, orderedProjects } = ctxFor($).derived;
+    const cleared = $.evolve({ projectDrag: null, threadMoveOver: null });
+    if (projectDropTarget($.model, folders, target) === null) return cleared;
+    // As apps/web, every project group keeps its place, shown as a folder or not.
+    const from = orderedProjects.findIndex(
+      (project) => projectKey(project.ref) === $.model.projectDrag,
+    );
+    const to = orderedProjects.findIndex((project) => sameProjectRef(project.ref, target));
+    const projectOrder = reorderedProjectOrder(
+      $.model.projectOrder,
+      orderedProjects.map((project) => project.layoutKeys?.order ?? []),
+      from,
+      to,
+    );
+    return cleared
+      .evolve({ projectOrder })
+      .run(UpdateUiState.make({ change: { _tag: "SetProjectOrder", order: projectOrder } }));
   });
 
 export const leftProjectFolder = (project: ScopedProjectRef) =>

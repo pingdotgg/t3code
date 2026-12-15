@@ -223,6 +223,8 @@ type H = Html.H<SidebarMessage>;
 
 /** Drag data carries the row's `threadKey`. */
 export const THREAD_DRAG_TYPE = "application/x-t3-thread";
+/** apps/web SidebarProjectFolderHeader's drag type: a project folder moving in the manual order. */
+export const PROJECT_DRAG_TYPE = "application/x-t3-project-folder";
 /** Drag data carries the heading's id, `group:<section>:<group id>`; it moves within its section. */
 const GROUP_DRAG_TYPE = "application/x-t3-thread-group";
 /** apps/web: a heading dropped outside the list adds its members as context; one `threadKey` a line. */
@@ -1896,7 +1898,14 @@ export function FolderHeader(
   m: M,
   folder: FolderPage,
   /** A dragged thread would move here (`movable`) and is over the folder now (`moveOver`). */
-  move: { readonly movable: boolean; readonly moveOver: boolean },
+  move: {
+    readonly movable: boolean;
+    readonly moveOver: boolean;
+    /** The manual project order: the heading drags onto another heading to move its folder. */
+    readonly draggable?: boolean;
+    /** The project being dragged would move here. */
+    readonly projectDrop?: boolean;
+  },
 ) {
   const { project, collapsed, hidden } = folder;
   const count = folder.threads.length;
@@ -1905,18 +1914,34 @@ export function FolderHeader(
     onPress: SidebarMessage.ToggledProjectFolder({ project: project.ref }),
   });
   // apps/web: a lone thread dropped on another project's folder opens "Move to project…".
-  const target = move.movable
-    ? button
-        .dropTarget({ accepts: [THREAD_DRAG_TYPE], dropEffect: "move" })
-        .on("dragover", () => SidebarMessage.DraggedOverProjectFolder({ project: project.ref }))
-        .on("dragleave", () => SidebarMessage.LeftProjectFolder({ project: project.ref }))
-        .on("drop", ({ data }) => {
-          const dragged = threadOfDomKey(data[THREAD_DRAG_TYPE]);
-          return dragged
-            ? SidebarMessage.DroppedOnProjectFolder({ project: project.ref, dragged })
-            : undefined;
-        })
-    : button;
+  const accepts = [
+    ...(move.movable ? [THREAD_DRAG_TYPE] : []),
+    ...(move.projectDrop === true ? [PROJECT_DRAG_TYPE] : []),
+  ];
+  const dragged =
+    move.draggable === true
+      ? button
+          .draggable({ [PROJECT_DRAG_TYPE]: projectKey(project.ref) }, { effectAllowed: "move" })
+          .on("dragstart", () => SidebarMessage.StartedProjectDrag({ project: project.ref }))
+          .on("dragend", () => SidebarMessage.EndedProjectDrag())
+          .class("[&[draggable=true]]:cursor-grab")
+      : button;
+  const target =
+    accepts.length > 0
+      ? dragged
+          .dropTarget({ accepts, dropEffect: "move" })
+          .on("dragover", () => SidebarMessage.DraggedOverProjectFolder({ project: project.ref }))
+          .on("dragleave", () => SidebarMessage.LeftProjectFolder({ project: project.ref }))
+          .on("drop", ({ data }) => {
+            if (data[PROJECT_DRAG_TYPE] !== undefined) {
+              return SidebarMessage.DroppedProjectOnFolder({ project: project.ref });
+            }
+            const thread = threadOfDomKey(data[THREAD_DRAG_TYPE]);
+            return thread
+              ? SidebarMessage.DroppedOnProjectFolder({ project: project.ref, dragged: thread })
+              : undefined;
+          })
+      : dragged;
   return h.li
     .key(`folder:${projectKey(project.ref)}`)
     .class("group/project-folder relative mt-2 list-none first:mt-0")

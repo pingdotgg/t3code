@@ -153,6 +153,7 @@ export const UiStateChange = Schema.Union([
   Schema.TaggedStruct("SetMergeMethod", { method: PullRequestMergeMethod }),
   Schema.TaggedStruct("SetProjectExpanded", { ids: Strings, expanded: Schema.Boolean }),
   Schema.TaggedStruct("SetProjectScopeKeys", { keys: Strings }),
+  Schema.TaggedStruct("SetProjectOrder", { order: Strings }),
 ]);
 export type UiStateChange = typeof UiStateChange.Type;
 
@@ -179,6 +180,10 @@ function applyUiStateChange(state: UiState, change: UiStateChange): UiState {
       for (const id of changed) projectExpandedById[id] = change.expanded;
       return { ...state, projectExpandedById };
     }
+    case "SetProjectOrder":
+      return sameStrings(change.order, state.projectOrder)
+        ? state
+        : { ...state, projectOrder: change.order };
     case "SetProjectScopeKeys": {
       const keys = stringsOf(change.keys);
       return sameStrings(keys, state.sidebarProjectScopeKeys)
@@ -205,3 +210,33 @@ export const UpdateUiState = Command.make(
       return Component.noop;
     }),
 );
+
+/**
+ * apps/web's reorderProjects: `projectOrder` with the group at `from` moved to `to`. Each group's
+ * `order` keys come in pairs, a member's physical key then its pre-v1 path key; a saved path key
+ * is upgraded to its physical key, and a project that isn't loaded keeps its saved slot.
+ */
+export function reorderedProjectOrder(
+  projectOrder: ReadonlyArray<string>,
+  groups: ReadonlyArray<ReadonlyArray<string>>,
+  from: number,
+  to: number,
+): ReadonlyArray<string> {
+  const dragged = groups[from];
+  if (from === to || dragged === undefined || groups[to] === undefined) return projectOrder;
+  const pairs = groups
+    .toSpliced(from, 1)
+    .toSpliced(to, 0, dragged)
+    .flatMap((keys) =>
+      keys.flatMap((key, index) =>
+        index % 2 === 0 ? [[key, keys[index + 1] ?? key] as const] : [],
+      ),
+    );
+  const ordered = pairs.map(([physical]) => physical);
+  const byPath = new Map(pairs.map(([physical, path]) => [path, physical]));
+  const saved = new Set(projectOrder.map((key) => byPath.get(key) ?? key));
+  const loaded = new Set(ordered);
+  let index = 0;
+  const kept = Array.from(saved, (key) => (loaded.has(key) ? (ordered[index++] ?? key) : key));
+  return kept.concat(ordered.slice(index));
+}

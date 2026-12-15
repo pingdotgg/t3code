@@ -200,6 +200,8 @@ import {
   restoredDrafts,
   draggedOverProjectFolder,
   droppedOnProjectFolder,
+  droppedProjectOnFolder,
+  projectDropTarget,
   droppedOnSection,
   droppedOnThread,
   folderMoveProject,
@@ -1261,6 +1263,10 @@ export const SidebarNoDeps = SidebarDef.make({
     LeftProjectFolder: ($, { project }) => $.combine(leftProjectFolder(project)),
     DroppedOnProjectFolder: ($, { project, dragged }) =>
       $.combine(droppedOnProjectFolder(project, dragged)),
+    StartedProjectDrag: ($, { project }) =>
+      $.evolve({ projectDrag: projectKey(project), menu: null }),
+    EndedProjectDrag: ($) => $.evolve({ projectDrag: null, threadMoveOver: null }),
+    DroppedProjectOnFolder: ($, { project }) => $.combine(droppedProjectOnFolder(project)),
     DroppedOnThread: ($, input) => $.combine(droppedOnThread(input)),
     DroppedOnSection: ($, { section, dragged }) => $.combine(droppedOnSection(section, dragged)),
     ResizedSidebar: ($, { width }) =>
@@ -2034,6 +2040,9 @@ export const SidebarNoDeps = SidebarDef.make({
                 FolderHeader(h, m, folder, {
                   movable: folderMoveProject(model, derived, folder.project) !== null,
                   moveOver: model.threadMoveOver === projectKey(folder.project.ref),
+                  draggable: model.settings.projectSortOrder === "manual",
+                  projectDrop:
+                    projectDropTarget(model, derived.folders, folder.project.ref) !== null,
                 }),
                 ...folder.shown.map((thread) =>
                   SlimRow(h, rows, thread, "active", jumpOf(thread.ref)),

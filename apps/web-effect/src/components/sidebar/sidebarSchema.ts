@@ -386,6 +386,8 @@ export const SidebarModel = Schema.Struct({
   folderDropActive: Schema.optional(Schema.Boolean),
   /** The project folder (`projectKey`) a dragged thread would move to if dropped now. */
   threadMoveOver: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The project folder (`projectKey`) being dragged to a new place in the manual order. */
+  projectDrag: Schema.optional(Schema.NullOr(Schema.String)),
   guestShare: Schema.NullOr(
     Schema.Struct({
       thread: ScopedThreadRef,
@@ -562,6 +564,9 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   DraggedOverProjectFolder: { project: ScopedProjectRef },
   LeftProjectFolder: { project: ScopedProjectRef },
   DroppedOnProjectFolder: { project: ScopedProjectRef, dragged: ScopedThreadRef },
+  StartedProjectDrag: { project: ScopedProjectRef },
+  EndedProjectDrag: {},
+  DroppedProjectOnFolder: { project: ScopedProjectRef },
   DroppedOnThread: {
     thread: ScopedThreadRef,
     dragged: ScopedThreadRef,
