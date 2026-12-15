@@ -2814,7 +2814,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..043956338b5d9f2c2751395d7d0ca789
        val content = FragmentContainerView(AndroidHost.context)
        content.id = View.generateViewId()
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..17b68f08b2fb74ebcc68a0676e5b05f51f0a10c4 100644
+index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..fd2bfc5787ed3795d9e77182b404ad8d90534725 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 @@ -1,27 +1,72 @@
@@ -3690,7 +3690,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..17b68f08b2fb74ebcc68a0676e5b05f5
      for (fragment in manager.fragments) {
        if (fragment.id == content.id && fragment !in expected) transaction.remove(fragment)
      }
-@@ -231,45 +898,391 @@ private constructor(
+@@ -231,45 +898,394 @@ private constructor(
      }
      transaction.setPrimaryNavigationFragment(active)
      transaction.commitNow()
@@ -3716,6 +3716,8 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..17b68f08b2fb74ebcc68a0676e5b05f5
 +      outgoing.translationX = 0f
 +    }
 +    slideAnimator?.cancel()
++    // An interrupted fade never reaches its end action, so a tab coming back would keep its title hidden.
++    heldTitles?.let { releaseHeldTitles(it.first) }
 +    slidingView?.let {
 +      it.alpha = 1f
 +      resetParts(slidingParts(it))
@@ -3902,6 +3904,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..17b68f08b2fb74ebcc68a0676e5b05f5
 +    if (held.first !== tab) return
 +    heldTitles = null
 +    tab.viewTreeObserver.removeOnPreDrawListener(held.second)
++    for (screen in screenViews(tab)) for (title in screen.titleViews) title.alpha = 1f
 +  }
 +
 +  private fun screenViews(tab: View): List<NavigationStackScreenView> {
@@ -5107,10 +5110,10 @@ index 0000000000000000000000000000000000000000..886b24953086d674c4fad3013363d366
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/ViewSnapshots.kt b/android/src/main/java/com/margelo/nitro/navigation/ViewSnapshots.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..65f23ed837b6413b92332789d2a5361d7ab4e5e5
+index 0000000000000000000000000000000000000000..64e6bab16faa5d5e6b53966ef6c4b3f38044b1b2
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/ViewSnapshots.kt
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,99 @@
 +package com.margelo.nitro.navigation
 +
 +import android.graphics.Bitmap
@@ -5138,20 +5141,28 @@ index 0000000000000000000000000000000000000000..65f23ed837b6413b92332789d2a5361d
 +  @Volatile private var discarded = false
 +
 +  init {
++    // Screens inside a modal live in the dialog's window, which this copy can't read.
 +    val window = runCatching { AndroidHost.activity.window }.getOrNull()
-+    if (view.width > 0 && view.height > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && window != null && view.isAttachedToWindow) {
++      ?.takeIf { view.isAttachedToWindow && view.rootView === it.decorView }
++    if (view.width > 0 && view.height > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && window != null) {
 +      val target = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
 +      val location = IntArray(2)
 +      view.getLocationInWindow(location)
 +      val source = Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
-+      PixelCopy.request(window, source, target, { result ->
-+        if (result == PixelCopy.SUCCESS && !discarded) {
-+          bitmap = target
-+        } else {
-+          target.recycle()
-+        }
++      try {
++        PixelCopy.request(window, source, target, { result ->
++          if (result == PixelCopy.SUCCESS && !discarded) {
++            bitmap = target
++          } else {
++            target.recycle()
++          }
++          done.countDown()
++        }, snapshotHandler)
++      } catch (_: IllegalArgumentException) {
++        // The window has no surface yet (or anymore); the transition runs without a snapshot.
++        target.recycle()
 +        done.countDown()
-+      }, snapshotHandler)
++      }
 +    } else {
 +      done.countDown()
 +    }
@@ -5160,7 +5171,11 @@ index 0000000000000000000000000000000000000000..65f23ed837b6413b92332789d2a5361d
 +  /** The copy, waiting for it if it hasn't landed yet; null if it failed or was already taken/discarded. */
 +  fun await(): Bitmap? {
 +    if (discarded) return null
-+    done.await(SNAPSHOT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
++    // A copy that misses the deadline is dropped, so no later caller waits on it again.
++    if (!done.await(SNAPSHOT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
++      discard()
++      return null
++    }
 +    val result = bitmap
 +    bitmap = null
 +    return if (discarded) {

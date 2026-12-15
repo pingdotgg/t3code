@@ -60,9 +60,11 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Clerk through clerk-android, as apps/mobile's @clerk/expo-native-components: its Compose AuthView and
@@ -78,8 +80,12 @@ class HybridT3Clerk : HybridT3ClerkSpec() {
         runCatching { Clerk.attachActivity(AndroidHost.activity) }
         adoptLegacySession()
       }
-      // Resolve once the stored client is loaded, so a restored session is visible to getUser().
-      Clerk.isInitialized.first { it }
+      // Resolve once the stored client is loaded, so a restored session is visible to getUser(). Like
+      // iOS, give up after a while or on an init error so first run can still offer direct pairing;
+      // Clerk keeps retrying in the background and sign-in waits for it.
+      withTimeoutOrNull(CONFIGURE_TIMEOUT_MS) {
+        combine(Clerk.isInitialized, Clerk.initializationError) { ready, error -> ready || error != null }.first { it }
+      }
       if (adopted) Clerk.refreshClient()
     }
 
@@ -123,7 +129,10 @@ class HybridT3Clerk : HybridT3ClerkSpec() {
       val options = if (jwtTemplate.isEmpty()) GetTokenOptions() else GetTokenOptions(template = jwtTemplate)
       when (val result = Clerk.auth.getToken(options)) {
         is ClerkResult.Success -> result.value
-        else -> null
+        // Only a missing session is "signed out"; anything else is transient for the connection layer.
+        is ClerkResult.Failure ->
+          if (result.code == 401 || result.code == 404) null
+          else throw IllegalStateException("Clerk token request failed (${result.errorType} ${result.code ?: ""})")
       }
     }
 
@@ -132,6 +141,7 @@ class HybridT3Clerk : HybridT3ClerkSpec() {
 
   override fun signOut(): Promise<Unit> =
     Promise.async {
+      LegacyClientToken.clear()
       Clerk.auth.signOut()
     }
 
@@ -194,6 +204,7 @@ class HybridT3Clerk : HybridT3ClerkSpec() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeDialog: BottomSheetDialog? = null
     @Volatile private var configuredKey: String? = null
+    private const val CONFIGURE_TIMEOUT_MS = 10_000L
 
     /**
      * The app palette as Clerk's colors, so sign-in and the profile follow the theme. The profile
@@ -236,8 +247,10 @@ class HybridT3Clerk : HybridT3ClerkSpec() {
      */
     private fun adoptLegacySession(): Boolean {
       val legacy = LegacyClientToken.read() ?: return false
-      LegacyClientToken.clear()
-      return Clerk.getDeviceToken() == null && Clerk.setDeviceToken(legacy, null)
+      // Kept until Clerk holds it, so a failed write retries on the next launch.
+      val adopted = Clerk.getDeviceToken() == null && Clerk.setDeviceToken(legacy, null)
+      if (adopted || Clerk.getDeviceToken() != null) LegacyClientToken.clear()
+      return adopted
     }
   }
 }
