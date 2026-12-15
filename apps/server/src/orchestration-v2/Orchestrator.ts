@@ -126,6 +126,7 @@ import {
   monitorHoldsWakeCompletion,
   pendingBackgroundTurnItems,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -3992,38 +3993,74 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // Messages sent during held worktree creation or blocking setup queue immediately and
   // drain once the workspace hold releases, without holding the send RPC open.
-  const workspaceReleaseWaits = yield* FiberMap.make<ThreadId>();
+  const workspaceReleaseWaits = yield* FiberSet.make();
+  const workspaceReleaseRunners = new Map<ThreadId, object>();
   const workspaceReleaseRequiredWorktrees = new Map<ThreadId, boolean>();
   const drainQueuedAfterWorkspaceRelease = (threadId: ThreadId, requiredWorktree: boolean) => {
-    if (requiredWorktree) workspaceReleaseRequiredWorktrees.set(threadId, true);
-    return worktreeSetupTracker.awaitWorkspaceRelease(threadId).pipe(
-      Effect.andThen(
-        Effect.suspend(() => {
-          const required = workspaceReleaseRequiredWorktrees.get(threadId) ?? false;
-          workspaceReleaseRequiredWorktrees.delete(threadId);
-          return threadDispatch.withLock(
+    const runnerToken = {};
+    const runner = Effect.gen(function* () {
+      let running = true;
+      while (running) {
+        yield* worktreeSetupTracker.awaitWorkspaceRelease(threadId);
+        const drained = yield* threadDispatch
+          .withLock(
             threadId,
-            startNextQueuedRun(threadId, {
-              afterWorkspaceRelease: true,
-              requiredWorktree: required,
+            Effect.gen(function* () {
+              if (yield* worktreeSetupTracker.workspaceIsHeld(threadId)) return false;
+              const required = workspaceReleaseRequiredWorktrees.get(threadId) ?? false;
+              workspaceReleaseRequiredWorktrees.delete(threadId);
+              yield* startNextQueuedRun(threadId, {
+                afterWorkspaceRelease: true,
+                requiredWorktree: required,
+              });
+              return true;
             }),
+          )
+          .pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) =>
+                Effect.logWarning("Failed to drain queued messages after worktree setup release", {
+                  threadId,
+                  cause,
+                }).pipe(Effect.as(true)),
+            ),
           );
-        }),
-      ),
+        if (!drained) continue;
+        running = yield* Effect.sync(() => {
+          if (workspaceReleaseRequiredWorktrees.has(threadId)) return true;
+          if (workspaceReleaseRunners.get(threadId) === runnerToken) {
+            workspaceReleaseRunners.delete(threadId);
+          }
+          return false;
+        });
+      }
+    }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
-          workspaceReleaseRequiredWorktrees.delete(threadId);
-        }),
-      ),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Failed to drain queued messages after worktree setup release", {
-          threadId,
-          cause,
+          if (workspaceReleaseRunners.get(threadId) === runnerToken) {
+            workspaceReleaseRunners.delete(threadId);
+          }
         }),
       ),
       withoutParentSpan,
-      FiberMap.run(workspaceReleaseWaits, threadId, { onlyIfMissing: true }),
-      Effect.asVoid,
+    );
+    return Effect.uninterruptible(
+      Effect.sync(() => {
+        workspaceReleaseRequiredWorktrees.set(
+          threadId,
+          (workspaceReleaseRequiredWorktrees.get(threadId) ?? false) || requiredWorktree,
+        );
+        if (workspaceReleaseRunners.has(threadId)) return false;
+        workspaceReleaseRunners.set(threadId, runnerToken);
+        return true;
+      }).pipe(
+        Effect.flatMap((shouldStart) =>
+          shouldStart
+            ? FiberSet.run(workspaceReleaseWaits, runner).pipe(Effect.asVoid)
+            : Effect.void,
+        ),
+      ),
     );
   };
 
@@ -4777,6 +4814,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       >,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+      onQueuedForWorkspaceRelease?: (requiredWorktree: boolean) => void,
     ) {
       const thread = yield* projectionStore
         .getThread(command.threadId)
@@ -4868,6 +4906,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
         events,
         effects,
+        onQueuedForWorkspaceRelease,
       );
     },
   );
@@ -8718,7 +8757,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection.thread.workspace === undefined &&
       dispatchMode.type !== "defer_start" &&
       !projection.runs.some(isActiveRun) &&
-      !(yield* worktreeSetupTracker.workspaceIsHeld(command.threadId))
+      !(yield* worktreeSetupTracker.workspaceIsHeld(command.threadId)) &&
+      !worktreeSetupPending(projection) &&
+      !(
+        projection.runs.length > 0 &&
+        worktreeSetupPending(
+          yield* loadProjectionForCommand(command, ["runs"], {
+            runStatuses: ["failed", "interrupted"],
+          }),
+        )
+      ) &&
+      (yield* worktreeSetupTracker.workspaceFailure(command.threadId)) === null
     ) {
       dispatchMode = { type: "defer_start", workspaceStrategy: { type: "root" } };
     }
@@ -12928,6 +12977,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command: Extract<OrchestrationV2InternalCommand, { readonly type: "link_request.record" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+      onQueuedForWorkspaceRelease?: (requiredWorktree: boolean) => void,
     ) {
       const projection = yield* projectionStore
         .getRunCardRecords(command.threadId, command.runId, command.nodeId, "link_request")
@@ -13110,6 +13160,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
         events,
         effects,
+        onQueuedForWorkspaceRelease,
       );
     },
   );
@@ -13161,6 +13212,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+      onQueuedForWorkspaceRelease?: (requiredWorktree: boolean) => void,
     ) {
       const context = yield* projectionStore
         .getRuntimeResponseContext(command.threadId, command.requestId)
@@ -13568,7 +13620,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           creationSource: "server" as const,
           dispatchMode,
         };
-        yield* dispatchMessage(answer, events, effects);
+        yield* dispatchMessage(answer, events, effects, onQueuedForWorkspaceRelease);
         return yield* recordSubagentFollowup(answer, events).pipe(mapDispatchError(answer));
       }
       if (providerSessionId === null) return;
@@ -18208,6 +18260,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | undefined;
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
     let drainAfterWorkspaceRelease: { readonly requiredWorktree: boolean } | undefined;
+    const recordDrainAfterWorkspaceRelease = (requiredWorktree: boolean) => {
+      drainAfterWorkspaceRelease = {
+        requiredWorktree:
+          (drainAfterWorkspaceRelease?.requiredWorktree ?? false) || requiredWorktree,
+      };
+    };
     switch (command.type) {
       case "thread.create": {
         yield* dispatchThreadCreate(command, events);
@@ -18510,9 +18568,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             continuation,
             events,
             effects,
-            (requiredWorktree) => {
-              drainAfterWorkspaceRelease = { requiredWorktree };
-            },
+            recordDrainAfterWorkspaceRelease,
           );
           yield* recordSubagentFollowup(continuation, events).pipe(mapDispatchError(command));
         }
@@ -18522,7 +18578,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadMutation(command, events, effects);
         break;
       case "thread.pull-request-watch.sync":
-        yield* dispatchPullRequestWatchSync(command, events, effects);
+        yield* dispatchPullRequestWatchSync(
+          command,
+          events,
+          effects,
+          recordDrainAfterWorkspaceRelease,
+        );
         break;
       case "thread.guest-share.open":
       case "thread.guest-share.redeem":
@@ -18556,9 +18617,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           dispatched,
           events,
           effects,
-          (requiredWorktree) => {
-            drainAfterWorkspaceRelease = { requiredWorktree };
-          },
+          recordDrainAfterWorkspaceRelease,
         );
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;
@@ -18579,7 +18638,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchPreparedRunRetry(command, events);
         break;
       case "runtime-request.respond":
-        yield* dispatchRuntimeRequestRespond(command, events, effects);
+        yield* dispatchRuntimeRequestRespond(
+          command,
+          events,
+          effects,
+          recordDrainAfterWorkspaceRelease,
+        );
         break;
       case "thread.user-input.dismiss":
         yield* dispatchThreadUserInputDismiss(command, events, effects);
@@ -18853,7 +18917,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchHandoffRequestRecord(command, events);
         break;
       case "link_request.record":
-        yield* dispatchLinkRequestRecord(command, events, effects);
+        yield* dispatchLinkRequestRecord(
+          command,
+          events,
+          effects,
+          recordDrainAfterWorkspaceRelease,
+        );
         break;
       default:
         return yield* dispatchUnsupported(command);

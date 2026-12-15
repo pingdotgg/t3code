@@ -3435,6 +3435,153 @@ it.effect(
     }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
 );
 
+it.effect(
+  "drains queued messages after overlapping workspace holds without dropping requiredWorktree",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+
+      const boundThreadId = ThreadId.make("thread:overlapping-holds-drain");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-overlapping-holds-drain"),
+        threadId: boundThreadId,
+        projectId: ProjectId.make("project:overlapping-holds-drain"),
+        title: "Overlapping holds drain",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const boundHold1 = yield* tracker.holdWorkspace(boundThreadId);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("overlapping-holds-drain:msg-1"),
+        threadId: boundThreadId,
+        messageId: MessageId.make("message:overlapping-holds-drain:1"),
+        text: "First queued message",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const boundHold2 = yield* tracker.holdWorkspace(boundThreadId);
+      yield* boundHold1;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("overlapping-holds-drain:msg-2"),
+        threadId: boundThreadId,
+        messageId: MessageId.make("message:overlapping-holds-drain:2"),
+        text: "Second queued message",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const queuedBoundRun1 = (yield* projections.getThreadProjection(boundThreadId)).runs[0]!;
+      const boundStarted = yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId: boundThreadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              stored.event.payload.id === queuedBoundRun1.id &&
+              stored.event.payload.status === "starting",
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("overlapping-holds-drain:bind"),
+        threadId: boundThreadId,
+        worktreePath: "/repo-worktrees/overlapping-holds",
+      });
+      yield* boundHold2;
+      assert.isTrue(Option.isSome(yield* Fiber.join(boundStarted)));
+      const boundAfter = yield* projections.getThreadProjection(boundThreadId);
+      assert.equal(boundAfter.runs[0]?.status, "starting");
+      assert.equal(boundAfter.runs[1]?.status, "queued");
+      assert.isUndefined(boundAfter.runs[1]?.queueHeld);
+
+      const unboundThreadId = ThreadId.make("thread:overlapping-holds-unbound");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-overlapping-holds-unbound"),
+        threadId: unboundThreadId,
+        projectId: ProjectId.make("project:overlapping-holds-unbound"),
+        title: "Overlapping holds unbound",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const unboundHold1 = yield* tracker.holdWorkspace(unboundThreadId);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("overlapping-holds-unbound:msg-1"),
+        threadId: unboundThreadId,
+        messageId: MessageId.make("message:overlapping-holds-unbound:1"),
+        text: "First unbound message",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const unboundHold2 = yield* tracker.holdWorkspace(unboundThreadId);
+      yield* unboundHold1;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("overlapping-holds-unbound:msg-2"),
+        threadId: unboundThreadId,
+        messageId: MessageId.make("message:overlapping-holds-unbound:2"),
+        text: "Second unbound message",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const unboundRuns = (yield* projections.getThreadProjection(unboundThreadId)).runs;
+      assert.lengthOf(unboundRuns, 2);
+      const unboundHeld = yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId: unboundThreadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              stored.event.payload.id === unboundRuns[1]!.id &&
+              stored.event.payload.queueHeld === true,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+      yield* unboundHold2;
+      assert.isTrue(Option.isSome(yield* Fiber.join(unboundHeld)));
+      const unboundAfter = yield* projections.getThreadProjection(unboundThreadId);
+      assert.isNull(unboundAfter.thread.worktreePath);
+      assert.equal(unboundAfter.runs[0]?.status, "queued");
+      assert.isTrue(unboundAfter.runs[0]?.queueHeld);
+      assert.equal(unboundAfter.runs[1]?.status, "queued");
+      assert.isTrue(unboundAfter.runs[1]?.queueHeld);
+    }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
+);
+
 it.effect("refuses a live question answer keyed by an unknown question id", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
