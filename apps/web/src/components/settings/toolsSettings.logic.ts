@@ -102,11 +102,26 @@ export function classifyMcpServerGroup(server: McpGatewayServer): McpServerGroup
   return server.signIn === "signed-out" && unavailable === undefined ? "needs-sign-in" : "other";
 }
 
+/** A row a project shapes keeps only the environment address's warnings, and only while a checkout uses it. */
+export function projectMcpServerNote(
+  server: McpGatewayServer,
+  config: McpServerConfig | undefined,
+  project: ProjectMcpServer | undefined,
+): McpServerNote | null {
+  const note = mcpServerNote(server, config);
+  if (project === undefined || note === null) return note;
+  return project.usesEnvironmentTransport &&
+    (note.tone === "error" || note.tone === "warning") &&
+    server.unavailable !== "turned-off"
+    ? note
+    : null;
+}
+
 /**
  * Short row status when the group heading alone doesn't explain the server's state.
  * Active signed-in and needs-sign-in rows return null so the address can use the full width.
  */
-export function mcpServerNote(
+function mcpServerNote(
   server: McpGatewayServer,
   config: McpServerConfig | undefined,
 ): McpServerNote | null {

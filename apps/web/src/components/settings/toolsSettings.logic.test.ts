@@ -9,7 +9,11 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isAgentMcpServerInT3, projectMcpServers } from "./toolsSettings.logic";
+import {
+  isAgentMcpServerInT3,
+  projectMcpServerNote,
+  projectMcpServers,
+} from "./toolsSettings.logic";
 
 const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
 const agentServer = (name: string): AgentMcpServer => ({
@@ -78,5 +82,18 @@ describe("projectMcpServers", () => {
       projectTransport: true,
       usesEnvironmentTransport: false,
     });
+    const unreachable = {
+      name: "notes",
+      summary: "tracker.example",
+      signIn: "unreachable",
+    } as const;
+    const noteFor = (...projects: ProjectId[]) =>
+      projectMcpServerNote(
+        unreachable,
+        undefined,
+        projectMcpServers(projects.map(target)).get("notes"),
+      );
+    expect(noteFor(one, two)).toMatchObject({ kind: "unreachable" });
+    expect(noteFor(two)).toBeNull();
   });
 });

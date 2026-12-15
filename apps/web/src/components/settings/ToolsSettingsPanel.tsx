@@ -60,7 +60,7 @@ import {
   gatewayOffImpact,
   groupMcpServers,
   isAgentMcpServerInT3,
-  mcpServerNote,
+  projectMcpServerNote,
   projectMcpServers,
   type ProjectMcpServer,
   sortAgentMcpServers,
@@ -375,9 +375,11 @@ function McpServerRows({
   const gatewayServers = query.data.servers.filter(
     (server) => !projectServers.get(server.name)?.projectTransport,
   );
-  const projectRows = query.data.servers.flatMap(({ name }) => {
-    const server = projectServers.get(name);
-    return server?.projectTransport ? [{ name, server }] : [];
+  const projectRows = query.data.servers.flatMap((gateway) => {
+    const server = projectServers.get(gateway.name);
+    if (!server?.projectTransport) return [];
+    const note = projectMcpServerNote(gateway, configOf(configs, gateway.name), server);
+    return [{ name: gateway.name, server, note }];
   });
   if (gatewayServers.length === 0 && projectRows.length === 0) {
     return (
@@ -433,7 +435,7 @@ function McpServerRows({
             <span />
             {canManage ? <span /> : null}
           </div>
-          {projectRows.map(({ name, server }, index) => (
+          {projectRows.map(({ name, server, note }, index) => (
             <div
               key={name}
               className={cn(
@@ -455,7 +457,10 @@ function McpServerRows({
                   <ServerAddressText summary={server.summary} />
                 )}
               </div>
-              <ProjectMcpServerStatus server={server} />
+              <div className="flex min-w-0 flex-col">
+                <ProjectMcpServerStatus server={server} />
+                {note && <McpServerNoteBadge note={note} />}
+              </div>
             </div>
           ))}
           {groups.flatMap(({ group, servers }, groupIndex) => [
@@ -770,18 +775,12 @@ function McpGatewayServerRow({
     if (offersSignIn && canManage) void begin();
   }, [signInNext, offersSignIn, canManage, begin, onSignInNextHandled]);
 
-  const note = mcpServerNote(server, config);
+  const note = projectMcpServerNote(server, config, project);
   const turnedOff = project ? project.enabled === false : server.unavailable === "turned-off";
-  const showNote =
-    note &&
-    (!project ||
-      (project.usesEnvironmentTransport &&
-        (note.tone === "error" || note.tone === "warning") &&
-        server.unavailable !== "turned-off"));
   const status = (
     <>
       {project && <ProjectMcpServerStatus server={project} />}
-      {showNote && <McpServerNoteBadge note={note} />}
+      {note && <McpServerNoteBadge note={note} />}
     </>
   );
   const hasStatus = project !== undefined || note !== null;
