@@ -2648,6 +2648,10 @@ export function AboutSettingsPanel() {
           </>
         )}
         <MobileAppSettingsRow />
+        <SettingsRow
+          title={gt`Biscuit Code`}
+          description={gt`Unofficial fork of T3 Code. Not affiliated with T3 Tools, Inc.`}
+        />
         {primaryEnvironmentId === null ? null : (
           <SettingsRow
             {...setting("welcome-page")}
