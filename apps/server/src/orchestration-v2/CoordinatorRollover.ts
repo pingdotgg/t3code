@@ -19,7 +19,6 @@ import {
   type CoordinatorRolloverSettings,
   type ModelSelection,
   type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -33,6 +32,7 @@ import type { CoordinatorSummaryMemoryCandidate } from "@t3tools/provider-core/s
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as DateTime from "effect/DateTime";
+import { latestContextUsage } from "./ContextUsage.ts";
 
 const CHARS_PER_TOKEN = 4;
 const COORDINATOR_TITLE_PREFIX = "[coordinator]";
@@ -111,89 +111,6 @@ function activeProviderThreadOf(
   return records.providerThreads.find(
     (candidate) => candidate.id === records.thread.activeProviderThreadId,
   );
-}
-
-function latestUsageTelemetry(
-  providerThread: OrchestrationV2ProviderThread | undefined,
-  providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>,
-): {
-  readonly usedTokens: number | null;
-  readonly maxTokens: number | null;
-  readonly autoCompactThreshold: number | null;
-  readonly inputTokens: number | null;
-  readonly cachedInputTokens: number | null;
-  readonly promptCacheExpiresAt: string | null;
-  readonly promptCacheTtlMs: number | null;
-} {
-  const threadTurns =
-    providerThread === undefined
-      ? []
-      : providerTurns.filter((turn) => turn.providerThreadId === providerThread.id);
-  const latestTokenUsage = threadTurns
-    .flatMap((turn) => (turn.tokenUsage === undefined ? [] : [turn.tokenUsage]))
-    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
-  const latestTurnUsage = threadTurns
-    .filter(
-      (turn) =>
-        turn.turnTokenUsage !== undefined && turn.turnTokenUsage.usageStatus !== "unavailable",
-    )
-    .toSorted((left, right) => {
-      const rightAt = right.completedAt ?? right.startedAt;
-      const leftAt = left.completedAt ?? left.startedAt;
-      return (
-        (rightAt === null ? 0 : DateTime.toEpochMillis(rightAt)) -
-        (leftAt === null ? 0 : DateTime.toEpochMillis(leftAt))
-      );
-    })[0]?.turnTokenUsage;
-
-  const usedTokens =
-    latestTokenUsage?.usedTokens ?? providerThread?.contextUsage?.usedTokens ?? null;
-  const maxTokens = latestTokenUsage?.maxTokens ?? providerThread?.contextUsage?.maxTokens ?? null;
-  const autoCompactThreshold =
-    latestTokenUsage?.autoCompactThreshold ??
-    providerThread?.contextUsage?.autoCompactThreshold ??
-    null;
-  const inputTokens =
-    latestTokenUsage?.inputTokens ??
-    latestTurnUsage?.inputTokens ??
-    providerThread?.contextUsage?.inputTokens ??
-    null;
-  const cachedInputTokens =
-    latestTokenUsage?.cachedInputTokens ??
-    latestTurnUsage?.cachedInputTokens ??
-    providerThread?.contextUsage?.cachedInputTokens ??
-    null;
-
-  return {
-    usedTokens:
-      usedTokens !== null && Number.isFinite(usedTokens)
-        ? Math.max(0, Math.round(usedTokens))
-        : null,
-    maxTokens:
-      maxTokens !== null && Number.isFinite(maxTokens) && maxTokens > 0
-        ? Math.round(maxTokens)
-        : null,
-    autoCompactThreshold:
-      autoCompactThreshold !== null &&
-      Number.isFinite(autoCompactThreshold) &&
-      autoCompactThreshold > 0
-        ? Math.round(autoCompactThreshold)
-        : null,
-    inputTokens:
-      inputTokens !== null && Number.isFinite(inputTokens)
-        ? Math.max(0, Math.round(inputTokens))
-        : null,
-    cachedInputTokens:
-      cachedInputTokens !== null && Number.isFinite(cachedInputTokens)
-        ? Math.max(0, Math.round(cachedInputTokens))
-        : null,
-    promptCacheExpiresAt: latestTokenUsage?.promptCacheExpiresAt ?? null,
-    promptCacheTtlMs:
-      latestTokenUsage?.promptCacheTtlMs !== undefined &&
-      Number.isFinite(latestTokenUsage.promptCacheTtlMs)
-        ? Math.max(0, Math.round(latestTokenUsage.promptCacheTtlMs))
-        : null,
-  };
 }
 
 function estimateContextTokensSinceBoundary(
@@ -315,7 +232,7 @@ export function evaluateCoordinatorContextStatus(input: {
     input.settings.providerInstances[records.thread.modelSelection.instanceId]?.driver ??
     null;
 
-  const telemetry = latestUsageTelemetry(providerThread, records.providerTurns);
+  const telemetry = latestContextUsage(providerThread, records.providerTurns);
   const latestDone = latestCompletedRun(records.runs);
   const hasConversationOnActiveThread =
     providerThread !== undefined &&

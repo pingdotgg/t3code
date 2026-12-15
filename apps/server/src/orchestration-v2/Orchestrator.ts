@@ -29,6 +29,7 @@ import {
   type ChatAttachment,
   CommandId,
   type GuestMessageId,
+  isBackgroundIdleCompaction,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
   isDelegatedAppThread,
@@ -8217,7 +8218,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The service checked idleness before this command; a run or a delegated result that landed
     // since makes the thread busy, and that turn refreshes the cache anyway.
     if (
-      command.idleCompaction === "beforeCacheExpires" &&
+      isBackgroundIdleCompaction(command.idleCompaction) &&
       (projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.runs.some(

@@ -1,33 +1,42 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   CheckpointId,
+  DEFAULT_COORDINATOR_ROLLOVER_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   EventId,
+  isBackgroundIdleCompaction,
   MessageId,
   type OrchestrationV2ThreadProjection,
   NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   ScheduledTaskId,
+  type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as CoordinatorRolloverService from "./CoordinatorRolloverService.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 import { idleCompactionWindow, type IdleCompactionRecords } from "./IdleCompaction.ts";
 
@@ -154,15 +163,10 @@ function records(
 }
 
 describe("idleCompactionWindow", () => {
-  it("skips small contexts, unknown expiry, other providers, switched threads, compactions, and side chats", () => {
+  it("skips small contexts, unknown Claude expiry, switched threads, compactions, and side chats", () => {
     const cache = { cacheExpiresInMs: 60 * MINUTE_MS };
     expect(idleCompactionWindow(records({ ...cache, usedTokens: 199_999 }), NOW_MS)).toBeNull();
     expect(idleCompactionWindow(records(), NOW_MS)).toBeNull();
-    const codex = records(cache);
-    codex.providerThreads = [
-      { ...codex.providerThreads[0]!, driver: ProviderDriverKind.make("codex") },
-    ];
-    expect(idleCompactionWindow(codex, NOW_MS)).toBeNull();
     const switched = records(cache);
     switched.thread = { ...switched.thread, providerInstanceId: ProviderInstanceId.make("codex") };
     expect(idleCompactionWindow(switched, NOW_MS)).toBeNull();
@@ -196,16 +200,94 @@ describe("idleCompactionWindow", () => {
     };
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
   });
+
+  it("computes idleThreshold windows for Codex and Antigravity strictly before session idle timeout", () => {
+    // Codex uses providerTurn.tokenUsage and defaults to a 2m idle timeout -> waits 90s.
+    const codex = records({ usedTokens: 155_000 });
+    codex.providerThreads = [
+      { ...codex.providerThreads[0]!, driver: ProviderDriverKind.make("codex") },
+    ];
+    expect(idleCompactionWindow(codex, NOW_MS)).toEqual({
+      runId,
+      startMs: NOW_MS + 90_000,
+      endMs: NOW_MS + 2 * MINUTE_MS,
+      reason: "idleThreshold",
+    });
+    // Past the session idle timeout, skip instead of cold-starting an exited process.
+    expect(idleCompactionWindow(codex, NOW_MS + 2 * MINUTE_MS)).toBeNull();
+
+    // Small-window model triggers at 60% ratio even below 150K.
+    const codexSmallWindow = records({ usedTokens: 80_000 });
+    codexSmallWindow.providerThreads = [
+      { ...codexSmallWindow.providerThreads[0]!, driver: ProviderDriverKind.make("codex") },
+    ];
+    codexSmallWindow.providerTurns = [
+      {
+        ...codexSmallWindow.providerTurns[0]!,
+        tokenUsage: {
+          ...codexSmallWindow.providerTurns[0]!.tokenUsage!,
+          usedTokens: 80_000,
+          maxTokens: 128_000,
+        },
+      },
+    ];
+    expect(idleCompactionWindow(codexSmallWindow, NOW_MS)?.reason).toBe("idleThreshold");
+
+    // Antigravity/ACP reports usage on providerThread.contextUsage with no providerTurn.tokenUsage.
+    const antigravity = records();
+    antigravity.providerThreads = [
+      {
+        ...antigravity.providerThreads[0]!,
+        driver: ProviderDriverKind.make("antigravity"),
+        contextUsage: { usedTokens: 160_000, maxTokens: 1_048_576 },
+      },
+    ];
+    antigravity.providerTurns = [
+      {
+        ...antigravity.providerTurns[0]!,
+        tokenUsage: undefined,
+      },
+    ];
+    expect(idleCompactionWindow(antigravity, NOW_MS)).toEqual({
+      runId,
+      startMs: NOW_MS + 5 * MINUTE_MS,
+      endMs: NOW_MS + 20 * MINUTE_MS,
+      reason: "idleThreshold",
+    });
+    expect(idleCompactionWindow(antigravity, NOW_MS + 20 * MINUTE_MS)).toBeNull();
+  });
+
+  it("classifies background idle compaction reasons for busy-thread guard", () => {
+    expect(isBackgroundIdleCompaction("beforeCacheExpires")).toBe(true);
+    expect(isBackgroundIdleCompaction("idleThreshold")).toBe(true);
+    expect(isBackgroundIdleCompaction("onReturn")).toBe(false);
+    expect(isBackgroundIdleCompaction(undefined)).toBe(false);
+  });
 });
 
 describe("IdleCompactionService", () => {
   it.effect.each([
-    { mode: "onReturn", reads: 0 },
-    { mode: "beforeCacheExpires", reads: 1 },
-    { mode: "beforeCacheExpires", override: "off", reads: 0 },
-    { mode: "beforeCacheExpires", projectDisabled: true, reads: 0 },
-    { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 0 },
-    { mode: "beforeCacheExpires", unconfigured: true, reads: 1 },
+    { mode: "onReturn", reads: 0, dispatches: 0 },
+    { mode: "beforeCacheExpires", reads: 1, dispatches: 1 },
+    { mode: "beforeCacheExpires", override: "off", reads: 0, dispatches: 0 },
+    { mode: "beforeCacheExpires", projectDisabled: true, reads: 0, dispatches: 0 },
+    { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 1, dispatches: 1 },
+    {
+      mode: "beforeCacheExpires",
+      driver: "codex",
+      instance: "codex",
+      override: "off",
+      reads: 0,
+      dispatches: 0,
+    },
+    {
+      mode: "beforeCacheExpires",
+      driver: "antigravity",
+      instance: "antigravity",
+      reads: 0,
+      dispatches: 0,
+    },
+    { mode: "beforeCacheExpires", unconfigured: true, reads: 1, dispatches: 1 },
   ] as const)(
     "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured",
     (scenario) => {
@@ -221,7 +303,10 @@ describe("IdleCompactionService", () => {
           "instance" in test ? test.instance : "claudeAgent",
         );
         const driver = ProviderDriverKind.make("driver" in test ? test.driver : "claudeAgent");
-        const base = records({ cacheExpiresInMs: 2 * MINUTE_MS });
+        const base =
+          driver === "claudeAgent"
+            ? records({ cacheExpiresInMs: 2 * MINUTE_MS })
+            : records({ usedTokens: 160_000 });
         const data: OrchestrationV2ThreadProjection = {
           ...base,
           thread: {
@@ -233,6 +318,7 @@ describe("IdleCompactionService", () => {
             ...run,
             providerInstanceId: selectedInstance,
             modelSelection: { ...run.modelSelection, instanceId: selectedInstance },
+            ...(driver === "claudeAgent" ? {} : { completedAt: at(-95_000) }),
           })),
           providerThreads: base.providerThreads.map((thread) => ({
             ...thread,
@@ -321,7 +407,7 @@ describe("IdleCompactionService", () => {
           yield* Deferred.await(done);
         }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
         expect(historyReads).toBe(test.reads);
-        expect(dispatches).toBe(test.reads);
+        expect(dispatches).toBe(test.dispatches);
       });
     },
   );
@@ -536,6 +622,220 @@ describe("IdleCompactionService", () => {
         yield* Deferred.await(done);
       }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
       expect(dispatches).toBe(test.dispatches);
+    }),
+  );
+
+  it.effect.each([
+    {
+      label: "dispatches idleThreshold for live Antigravity session advertising compact",
+      advertisedCompact: true,
+      sessionAlive: true,
+      isCoordinator: false,
+      rolloverReason: null,
+      cacheState: "warm" as const,
+      expectedDispatches: 1,
+    },
+    {
+      label: "skips live Antigravity session when compact is not advertised",
+      advertisedCompact: false,
+      sessionAlive: true,
+      isCoordinator: false,
+      rolloverReason: null,
+      cacheState: "warm" as const,
+      expectedDispatches: 0,
+    },
+    {
+      label:
+        "skips idleThreshold when the Antigravity session was already released (no cold start)",
+      advertisedCompact: true,
+      sessionAlive: false,
+      isCoordinator: false,
+      rolloverReason: null,
+      cacheState: "warm" as const,
+      expectedDispatches: 0,
+    },
+    {
+      label: "compacts a warm Coordinator thread natively when compact is supported",
+      advertisedCompact: true,
+      sessionAlive: true,
+      isCoordinator: true,
+      rolloverReason: null,
+      cacheState: "warm" as const,
+      expectedDispatches: 1,
+    },
+    {
+      label: "defers Coordinator idle compaction to Rollover when cache is cold",
+      advertisedCompact: true,
+      sessionAlive: true,
+      isCoordinator: true,
+      rolloverReason: "cold_cache_threshold" as const,
+      cacheState: "cold" as const,
+      expectedDispatches: 0,
+    },
+    {
+      label: "defers Coordinator idle compaction to Rollover when manual rollover is armed",
+      advertisedCompact: true,
+      sessionAlive: true,
+      isCoordinator: true,
+      rolloverReason: "manual" as const,
+      cacheState: "warm" as const,
+      expectedDispatches: 0,
+    },
+  ])("$label", (scenario) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const agInstanceId = ProviderInstanceId.make("antigravity");
+      const agDriver = ProviderDriverKind.make("antigravity");
+      const sessionId = ProviderSessionId.make("ag-session-1");
+      const base = records();
+      const data: OrchestrationV2ThreadProjection = {
+        ...base,
+        thread: {
+          ...base.thread,
+          title: scenario.isCoordinator ? "[Coordinator] Main" : "Regular thread",
+          providerInstanceId: agInstanceId,
+          modelSelection: { instanceId: agInstanceId, model: "gemini-4-neon" },
+        },
+        runs: base.runs.map((run) => ({
+          ...run,
+          providerInstanceId: agInstanceId,
+          modelSelection: { instanceId: agInstanceId, model: "gemini-4-neon" },
+          completedAt: at(-6 * MINUTE_MS),
+        })),
+        providerThreads: [
+          {
+            ...base.providerThreads[0]!,
+            driver: agDriver,
+            providerInstanceId: agInstanceId,
+            providerSessionId: sessionId,
+            contextUsage: { usedTokens: 170_000, maxTokens: 1_048_576 },
+          },
+        ],
+        providerTurns: [
+          {
+            ...base.providerTurns[0]!,
+            tokenUsage: undefined,
+          },
+        ],
+        attempts: [],
+        nodes: [],
+        subagents: [],
+        providerSessions: [],
+        plans: [],
+        checkpointScopes: [],
+        checkpoints: [],
+        contextHandoffs: [],
+        visibleTurnItems: [],
+        updatedAt: at(),
+      };
+      const dispatchedReasons: Array<string | undefined> = [];
+      const done = yield* Deferred.make<void>();
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (...args) => {
+            end(...args);
+            if (span.name === "IdleCompactionService.compactWhenDue")
+              Deferred.doneUnsafe(done, Effect.void);
+          };
+          return span;
+        },
+      });
+      const mockProvider = {
+        instanceId: agInstanceId,
+        provider: agDriver,
+        slashCommands: scenario.advertisedCompact ? [{ name: "compact" }] : [{ name: "plan" }],
+      } as unknown as ServerProvider;
+      const dependencies = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.make({
+            id: EventId.make("ag-completed"),
+            type: "run.updated",
+            threadId,
+            runId,
+            occurredAt: at(),
+            payload: data.runs[0]!,
+          }),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              if (command.type === "message.dispatch") {
+                dispatchedReasons.push(command.idleCompaction);
+              }
+              return { sequence: 1, storedEvents: [] };
+            }),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThread: () => Effect.succeed(data.thread),
+          getThreadRecords: () => Effect.succeed(data),
+          getMessagesById: () => Effect.succeed(new Map()),
+        }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            idleCompaction: "beforeCacheExpires",
+            providerInstances: {
+              [agInstanceId]: {
+                driver: agDriver,
+                enabled: true,
+                config: {},
+              },
+            },
+          }),
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([mockProvider]),
+        }),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          get: () =>
+            Effect.succeed(
+              scenario.sessionAlive
+                ? Option.some({
+                    idleTimeoutMs: 20 * MINUTE_MS,
+                    compactThread: () => Effect.void,
+                    canCompactThread: () => Effect.succeed(scenario.advertisedCompact),
+                  } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime)
+                : Option.none(),
+            ),
+        }),
+        Layer.mock(CoordinatorRolloverService.CoordinatorRolloverService)({
+          getStatus: () =>
+            Effect.succeed({
+              threadId,
+              projectId: data.thread.projectId,
+              isCoordinator: scenario.isCoordinator,
+              driver: agDriver,
+              usedTokens: 170_000,
+              maxTokens: 1_048_576,
+              usedRatio: 170_000 / 1_048_576,
+              tokenUsageEstimated: false,
+              cachedInputTokens: null,
+              inputTokens: null,
+              cacheHitRatio: null,
+              cacheState: scenario.cacheState,
+              cacheExpiresAt: null,
+              cacheTtlMs: 15 * MINUTE_MS,
+              lastTurnCompletedAt: null,
+              hasRollingSummary: false,
+              summaryUpdatedAt: null,
+              summarySource: null,
+              lastSummarizedRunOrdinal: 0,
+              pendingManualRollover: scenario.rolloverReason === "manual",
+              blockedByBackgroundWork: false,
+              rolloverRecommended: scenario.rolloverReason !== null,
+              rolloverReason: scenario.rolloverReason,
+              estimatedSeedTokens: null,
+              effectiveSettings: DEFAULT_COORDINATOR_ROLLOVER_SETTINGS,
+            }),
+        }),
+        noScheduledTasks,
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* Deferred.await(done);
+      }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
+      expect(dispatchedReasons).toEqual(scenario.expectedDispatches === 1 ? ["idleThreshold"] : []);
     }),
   );
 });

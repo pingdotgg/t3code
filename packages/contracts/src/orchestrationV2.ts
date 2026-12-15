@@ -802,6 +802,13 @@ export function parseGoalCommand(message: {
   }
 }
 
+/** True for server-initiated background idle compactions that skip silently if the thread turns busy. */
+export function isBackgroundIdleCompaction(
+  reason: OrchestrationV2IdleCompaction | undefined,
+): boolean {
+  return reason === "beforeCacheExpires" || reason === "idleThreshold";
+}
+
 /** Why T3 Code sent this `/compact` on its own, or undefined for one someone asked for. */
 export function idleCompactionOf(
   message: CompactionMessageFields,
@@ -1686,7 +1693,11 @@ export const OrchestrationV2Notification = Schema.Struct({
 export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Type;
 
 /** Why T3 Code compacted a thread on its own, on the `/compact` it sent. */
-export const OrchestrationV2IdleCompaction = Schema.Literals(["beforeCacheExpires", "onReturn"]);
+export const OrchestrationV2IdleCompaction = Schema.Literals([
+  "beforeCacheExpires",
+  "idleThreshold",
+  "onReturn",
+]);
 export type OrchestrationV2IdleCompaction = typeof OrchestrationV2IdleCompaction.Type;
 
 export const OrchestrationV2ConversationMessage = Schema.Struct({
