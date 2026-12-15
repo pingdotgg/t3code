@@ -40,6 +40,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
@@ -223,6 +224,7 @@ const decodePendingRemovals = Schema.decodeUnknownOption(PendingRemovalsJson);
 const encodePendingRemovals = Schema.encodeEffect(PendingRemovalsJson);
 // Nothing else re-queues a thread when the network returns, so a lost terminal state is retried until it lands.
 const RELAY_AGENT_ACTIVITY_STEADY_RETRY_DELAY_MS = 60_000;
+const RELAY_UNAVAILABLE_PAUSE_SECONDS = 60;
 
 function sanitizeRelayAgentActivityState(
   state: RelayAgentActivityState | null,
@@ -570,12 +572,11 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // A not_authorized rejection is permanent for this credential; relinking stores a new one.
   let rejectedEnvironmentCredential: string | undefined;
   let enqueueTopLevelPublish: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
-  // The relay limits publishes per environment, so a 429 pauses every thread. Threads that change
-  // during the pause publish their latest state once when it ends.
   let publishPausedUntilMs = 0;
   const pausedThreads = new Set<ThreadId>();
   const pausePublishing = Effect.fnUntraced(function* (
     threadId: ThreadId,
+    status: 429 | 503,
     retryAfterSeconds: number,
   ) {
     pausedThreads.add(threadId);
@@ -583,7 +584,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const now = yield* Clock.currentTimeMillis;
     if (now < publishPausedUntilMs) return;
     publishPausedUntilMs = now + retryAfterSeconds * 1_000;
-    yield* Effect.logWarning("T3 Connect is rate limiting agent activity; pausing publishes", {
+    yield* Effect.logWarning("Pausing agent activity publishes for this environment", {
+      status,
       retryAfterSeconds,
     });
     yield* Effect.sleep(retryAfterSeconds * 1_000).pipe(
@@ -972,7 +974,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           ).pipe(Effect.andThen(cancelPublishRetries));
         }
         if (Option.isSome(error) && isRelayPublishRateLimitedError(error.value)) {
-          return pausePublishing(threadId, error.value.retryAfterSeconds);
+          return pausePublishing(threadId, 429, error.value.retryAfterSeconds);
+        }
+        if (
+          Option.isSome(error) &&
+          HttpClientError.isHttpClientError(error.value) &&
+          error.value.response?.status === 503
+        ) {
+          return pausePublishing(threadId, 503, RELAY_UNAVAILABLE_PAUSE_SECONDS);
         }
         return Effect.logWarning("agent activity publish failed", {
           threadId,

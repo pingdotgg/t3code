@@ -995,7 +995,7 @@ it.effect("sends a deleted thread's failed removal after a restart", () =>
     const respond = () =>
       relayReachable
         ? Response.json({ ok: true, deliveries: [] })
-        : new Response("failed", { status: 500 });
+        : new Response("unavailable", { status: 503 });
     const sharedConfigContext = yield* Layer.build(
       ServerConfig.layerTest(process.cwd(), {
         prefix: "t3code-agent-awareness-restart-test-",
