@@ -48,7 +48,6 @@ export function splitSocketFrame(
   // UTF-8 spends at most 3 bytes on a UTF-16 code unit.
   if (frame.length * 3 <= partBytes) return [frame];
   const parts: Array<string> = [];
-  const nonAscii = /[^\0-\x7f]/g;
   let start = 0;
   let bytes = PART_PREFIX.length;
   let index = 0;
@@ -56,8 +55,8 @@ export function splitSocketFrame(
     const code = frame.charCodeAt(index);
     if (code < 0x80) {
       // An ASCII run is one byte per code unit, so cut it at fixed offsets.
-      nonAscii.lastIndex = index;
-      const runEnd = nonAscii.exec(frame)?.index ?? frame.length;
+      let runEnd = index + 1;
+      while (runEnd < frame.length && frame.charCodeAt(runEnd) < 0x80) runEnd++;
       while (bytes + (runEnd - index) > partBytes) {
         index += partBytes - bytes;
         parts.push(PART_PREFIX + frame.slice(start, index));
