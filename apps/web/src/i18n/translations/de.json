@@ -10082,7 +10082,7 @@
     ", der nicht angebunden ist."
   ],
   "66029954dc3532cb": "MCP-Server",
-  "5a251f94f1de5e97": "Nicht aufgeführte Server werden nicht angebunden",
+  "3eea6d3e94684c6d": "Zusätzlich zu deinem MCP-Gateway angebunden, nur mit den oben erlaubten Tools",
   "44eb68873f9a9dfe": "Team-Bots können keine lokalen MCP-Server nutzen, außer ein Org-Admin erlaubt es.",
   "7d18906752214fc4": "Gateway verwenden",
   "87f675585aa3c65e": "Servername",
@@ -10325,6 +10325,32 @@
       }
     }
   ],
+  "d709362a13868dcf": [
+    "Nutzt dein MCP-Gateway (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Server"],
+        "other": [["count"], " Server"]
+      }
+    ],
+    ")"
+  ],
+  "68d2be95e41d61c7": "Dein MCP-Gateway nutzen",
+  "5da9c06e4285aeb5": [["serverName"], " weglassen"],
+  "807eac01b049e427": [["serverName"], " einbeziehen"],
+  "b1ad640c0a406947": "Andere als mich meine MCP-Tools über diesen Bot nutzen lassen",
+  "0abd66dc5d4f4af9": "Team-Bots nutzen dein MCP-Gateway nicht. Sie erreichen andere Systeme nur über ihr eigenes Gateway.",
+  "2824f1ddadc215af": "Deine Server aus Einstellungen → MCP-Server, mit allen ihren Tools. Später hinzugefügte Server sind eingeschlossen. Klicke auf einen Server, um ihn wegzulassen.",
+  "7be98b9ee17a635d": "Du hast noch keine MCP-Server hinzugefügt.",
+  "33b135da94fe3441": "Andere als mich meine MCP-Tools über diesen Bot nutzen lassen",
+  "7156a3566179b6ae": "Diese Tools handeln mit deinen eigenen Konten. Wenn aus, können sie nur Unterhaltungen nutzen, die du beginnst, und deine Routinen.",
+  "f3b40996201726c2": "MCP-Gateway-Angebot",
+  "4255ec3a1d6b0083": "Dein MCP-Gateway nutzen?",
+  "014091f3f6a29034": "Dieser Bot wurde erstellt, bevor Bots dein MCP-Gateway nutzen konnten, daher hat er nur die Server aus seinen eigenen Einstellungen. Schalte es ein, um ihm deine Server aus Einstellungen → MCP-Server zu geben, in Unterhaltungen, die du beginnst, und in deinen Routinen.",
+  "f77d000c0710f066": "Aktivieren",
+  "40d6ad3430798ce8": "Nein danke",
   "24b2ae212a759825": "Das Intervall muss mindestens 1 Minute betragen.",
   "5f96fdd99c8cf3f9": "Gib die Uhrzeit als HH:MM an (24-Stunden-Format).",
   "b50f971f593355a5": "Wähle ein gültiges Datum und eine gültige Uhrzeit.",
@@ -14748,7 +14774,6 @@
     },
     "."
   ],
-  "f77d000c0710f066": "Aktivieren",
   "867aad9fa51d58df": "Alle einrichten",
   "d45aa3e45e1f98e3": [
     {

@@ -96,6 +96,7 @@ import {
   type BotSpriteState,
 } from "./botPresentation";
 import { BotHubDrawer } from "./BotHubDrawer";
+import { BotOwnerGatewayOffer } from "./BotOwnerGatewayOffer";
 import { BotRoutineProposals } from "./BotRoutineProposals";
 
 const PreviewPanel = lazy(() =>
@@ -816,6 +817,12 @@ function BotChatCanvas({
     };
     return (
       <div className="flex min-h-0 flex-1 flex-col">
+        <BotOwnerGatewayOffer
+          environmentId={environmentId}
+          bot={bot}
+          canOperate={canOperate}
+          className="mx-auto w-full max-w-3xl px-4 pt-3"
+        />
         {activeThreadId === bot.latestThreadId ? (
           <BotRoutineProposals environmentId={environmentId} bot={bot} refreshKey={latestRunId} />
         ) : null}
@@ -838,6 +845,12 @@ function BotChatCanvas({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <BotOwnerGatewayOffer
+        environmentId={environmentId}
+        bot={bot}
+        canOperate={canOperate}
+        className="mx-auto w-full max-w-3xl px-4 pt-3"
+      />
       <BotComposer
         botState={botState}
         onResumeLatest={onResumeLatest}

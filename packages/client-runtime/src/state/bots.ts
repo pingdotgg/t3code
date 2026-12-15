@@ -145,6 +145,14 @@ export function createBotsEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
       onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
     }),
+    /** The owner's one-time answer to a bot's `ownerGatewayOffer`. */
+    answerOwnerGatewayOffer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:answer-owner-gateway-offer",
+      tag: WS_METHODS.botsAnswerOwnerGatewayOffer,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
+    }),
     delete: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:delete",
       tag: WS_METHODS.botsDelete,

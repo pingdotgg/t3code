@@ -9820,7 +9820,7 @@
     " MCP server, which isn't attached."
   ],
   "66029954dc3532cb": "MCP servers",
-  "5a251f94f1de5e97": "Servers not listed here are not attached",
+  "3eea6d3e94684c6d": "Attached as well as your MCP gateway, with only the tools allowed above",
   "44eb68873f9a9dfe": "Team bots can't use local MCP servers unless an org admin allows it.",
   "7d18906752214fc4": "Use a gateway",
   "87f675585aa3c65e": "Server name",
@@ -10066,6 +10066,32 @@
       }
     }
   ],
+  "d709362a13868dcf": [
+    "Uses your MCP gateway (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " server"],
+        "other": [["count"], " servers"]
+      }
+    ],
+    ")"
+  ],
+  "68d2be95e41d61c7": "Use your MCP gateway",
+  "5da9c06e4285aeb5": ["Leave out ", ["serverName"]],
+  "807eac01b049e427": ["Include ", ["serverName"]],
+  "b1ad640c0a406947": "Let people other than me use my MCP tools through this bot",
+  "0abd66dc5d4f4af9": "Team bots don't use your MCP gateway. They reach other systems through their own gateway only.",
+  "2824f1ddadc215af": "Your servers from Settings → MCP servers, with all their tools. Servers you add later are included. Click a server to leave it out.",
+  "7be98b9ee17a635d": "You haven't added any MCP servers yet.",
+  "33b135da94fe3441": "Let people other than me use my MCP tools through this bot",
+  "7156a3566179b6ae": "These tools act with your own accounts. When off, only conversations you start, and your routines, can use them.",
+  "f3b40996201726c2": "MCP gateway offer",
+  "4255ec3a1d6b0083": "Use your MCP gateway?",
+  "014091f3f6a29034": "This bot was made before bots could use your MCP gateway, so it only has the servers in its own settings. Turn it on to give it your servers from Settings → MCP servers, in conversations you start and your routines.",
+  "f77d000c0710f066": "Turn on",
+  "40d6ad3430798ce8": "No thanks",
   "24b2ae212a759825": "Interval must be at least 1 minute.",
   "5f96fdd99c8cf3f9": "Enter time as HH:MM (24-hour).",
   "b50f971f593355a5": "Choose a valid date and time.",
@@ -14366,7 +14392,6 @@
     },
     "."
   ],
-  "f77d000c0710f066": "Turn on",
   "867aad9fa51d58df": "Set up all",
   "d45aa3e45e1f98e3": [
     "Checking ",

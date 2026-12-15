@@ -1,4 +1,9 @@
-import type { BotToolPolicy, OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
+import {
+  type BotKind,
+  type BotToolPolicy,
+  LEGACY_BOT_OWNER_GATEWAY,
+  type OrchestrationV2ProviderCapabilities,
+} from "@t3tools/contracts";
 
 export const supportsBotToolPolicy = (capabilities: OrchestrationV2ProviderCapabilities) =>
   capabilities.toolPolicy.enforcement === "native";
@@ -174,6 +179,54 @@ export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean
 
 export function botMcpServerAllowed(policy: BotToolPolicy, server: string): boolean {
   return server === T3_MCP_SERVER_NAME || policy.mcpServers.includes(server);
+}
+
+/** Whether deny globs take a whole server away, so inheriting it would only widen a denial. */
+const serverDenied = (policy: BotToolPolicy, server: string) =>
+  policy.deny.some(
+    (glob) => glob === `mcp__${server}` || globMatches(glob, mcpToolName(server, "*")),
+  );
+
+/** Whether the policy already says which of a server's tools run, so it keeps those rules. */
+const serverConfigured = (policy: BotToolPolicy, server: string) =>
+  policy.mcpServers.includes(server) ||
+  policy.allow.some((glob) => glob.startsWith(`mcp__${server}__`));
+
+/**
+ * Lays the owner's MCP gateway over a Personal bot's turn policy when it inherits it (new bots do,
+ * older bots only once their owner opts in): every gateway server, all tools allowed, unless
+ * excluded, wholly denied, already configured, T3's own or `reserved`. Only owner or routine turns
+ * get it unless shared. Deny globs, hard nos and NEVER_FOR_BOTS still refuse calls.
+ */
+export function withOwnerGateway(
+  policy: BotToolPolicy,
+  input: {
+    readonly kind: BotKind;
+    /** The owner's enabled gateway servers, the project's overrides applied. */
+    readonly gatewayServers: ReadonlyArray<string>;
+    readonly ownerTurn: boolean;
+    readonly reserved?: ReadonlyArray<string>;
+  },
+): BotToolPolicy {
+  // A bot made before the setting existed keeps only its own servers until its owner opts in.
+  const gateway = policy.ownerGateway ?? LEGACY_BOT_OWNER_GATEWAY;
+  if (input.kind !== "personal" || !gateway.inherit) return policy;
+  if (!input.ownerTurn && !gateway.shareWithOthers) return policy;
+  const inherited = [...new Set(input.gatewayServers)].filter(
+    (server) =>
+      server !== T3_MCP_SERVER_NAME &&
+      !(input.reserved ?? []).includes(server) &&
+      !gateway.exclude.includes(server) &&
+      !serverDenied(policy, server),
+  );
+  const added = inherited.filter((server) => !policy.mcpServers.includes(server));
+  const opened = inherited.filter((server) => !serverConfigured(policy, server));
+  if (added.length === 0 && opened.length === 0) return policy;
+  return {
+    ...policy,
+    mcpServers: [...policy.mcpServers, ...added],
+    allow: [...policy.allow, ...opened.map((server) => mcpToolName(server, "*"))],
+  };
 }
 
 /** The built-in tools a bot's session is offered at all. */

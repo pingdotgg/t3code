@@ -72,6 +72,7 @@ const state = vi.hoisted(() => ({
   providers: [] as ReadonlyArray<ServerProvider>,
   upsert: vi.fn(),
   setEnabled: vi.fn(),
+  answerOffer: vi.fn(),
   remove: vi.fn(),
   message: vi.fn(),
   navigate: vi.fn(),
@@ -87,6 +88,7 @@ vi.mock("../../state/bots", () => ({
     list: () => "list",
     upsert: { run: state.upsert, permissionAtom: () => allowed },
     setEnabled: { run: state.setEnabled, permissionAtom: () => allowed },
+    answerOwnerGatewayOffer: { run: state.answerOffer, permissionAtom: () => allowed },
     delete: { run: state.remove, permissionAtom: () => allowed },
     message: { run: state.message, permissionAtom: () => allowed },
     skills: () => "skills",
@@ -181,6 +183,7 @@ function setup() {
   state.providers = providers;
   state.upsert.mockReset().mockResolvedValue(success({ bot }));
   state.setEnabled.mockReset().mockResolvedValue(success({ bot }));
+  state.answerOffer.mockReset();
   state.remove.mockReset().mockResolvedValue(success({ id: bot.id }));
   state.message.mockReset();
   state.navigate.mockReset();
@@ -267,7 +270,13 @@ describe("BotsSection", () => {
       instructions,
       modelSelection: bot.modelSelection,
       runtimeMode: "full-access",
-      toolPolicy: { mcpServers: [], allow: DEFAULT_ALLOW_GLOBS, deny: [] },
+      toolPolicy: {
+        mcpServers: [],
+        allow: DEFAULT_ALLOW_GLOBS,
+        deny: [],
+        // A new bot uses the owner's MCP gateway.
+        ownerGateway: { inherit: true, exclude: [], shareWithOthers: false },
+      },
       wake: { mentions: true, directMessages: true, routines: true },
       enabled: true,
     });
@@ -450,6 +459,127 @@ describe("BotsSection", () => {
     await expect
       .element(page.getByRole("textbox", { name: "Allowed tools" }))
       .toHaveValue("mcp__custom__search\nmcp__t3-code__bot_routines");
+  });
+
+  describe("MCP gateway offer for a bot made before the setting", () => {
+    // The server marks a Personal bot whose stored policy has no ownerGateway.
+    const legacyBot: Bot = { ...personalBot, ownerGatewayOffer: true };
+    const answered = (accept: boolean): Bot => {
+      const { ownerGatewayOffer: _offer, ...rest } = legacyBot;
+      return {
+        ...rest,
+        toolPolicy: {
+          ...legacyBot.toolPolicy,
+          ownerGateway: accept
+            ? { inherit: true, exclude: [], shareWithOthers: false }
+            : { inherit: false, exclude: [], shareWithOthers: false, offerDismissed: true },
+        },
+      };
+    };
+    const offer = () => page.getByRole("region", { name: "MCP gateway offer" });
+    const openAbilities = async () => {
+      await userEvent.click(page.getByRole("button", { name: "Edit Scribe" }));
+      await userEvent.click(page.getByRole("button", { name: "What it can use" }));
+    };
+
+    it("leaves it off, and saving another change doesn't answer the offer", async () => {
+      setup();
+      state.bots = [legacyBot];
+      await using _ = await render(<BotsSection />);
+      await openAbilities();
+      await expect.element(offer()).toBeVisible();
+      await expect
+        .element(page.getByRole("switch", { name: "Use your MCP gateway" }))
+        .not.toBeChecked();
+      await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Scribe 2");
+      await userEvent.click(page.getByRole("button", { name: "Save" }));
+      expect(state.upsert.mock.calls[0]?.[0].input.toolPolicy).toStrictEqual({
+        mcpServers: [],
+        allow: DEFAULT_ALLOW_GLOBS,
+        deny: [],
+      });
+      expect(state.answerOffer).not.toHaveBeenCalled();
+    });
+
+    it("turns the gateway on when accepted, and the offer stays gone", async () => {
+      setup();
+      state.bots = [legacyBot];
+      state.answerOffer.mockImplementation(async () => {
+        state.bots = [answered(true)];
+        return success({ bot: answered(true) });
+      });
+      {
+        await using _ = await render(<BotsSection />);
+        await openAbilities();
+        await userEvent.click(offer().getByRole("button", { name: "Turn on" }));
+        expect(state.answerOffer).toHaveBeenCalledWith({
+          environmentId,
+          input: { id: legacyBot.id, accept: true },
+        });
+        await expect.element(offer()).not.toBeInTheDocument();
+        await expect
+          .element(page.getByRole("switch", { name: "Use your MCP gateway" }))
+          .toBeChecked();
+        // Saving the form keeps the answer.
+        await userEvent.click(page.getByRole("button", { name: "Save" }));
+        expect(state.upsert.mock.calls[0]?.[0].input.toolPolicy.ownerGateway).toStrictEqual({
+          inherit: true,
+          exclude: [],
+          shareWithOthers: false,
+        });
+      }
+      // A reload reads the bot as the server now reports it.
+      await using _ = await render(<BotsSection />);
+      await openAbilities();
+      await expect
+        .element(page.getByRole("switch", { name: "Use your MCP gateway" }))
+        .toBeChecked();
+      await expect.element(offer()).not.toBeInTheDocument();
+    });
+
+    it("stays off and never comes back once the owner says no", async () => {
+      setup();
+      state.bots = [legacyBot];
+      state.answerOffer.mockImplementation(async () => {
+        state.bots = [answered(false)];
+        return success({ bot: answered(false) });
+      });
+      {
+        await using _ = await render(<BotsSection />);
+        await openAbilities();
+        await userEvent.click(offer().getByRole("button", { name: "No thanks" }));
+        expect(state.answerOffer).toHaveBeenCalledWith({
+          environmentId,
+          input: { id: legacyBot.id, accept: false },
+        });
+        await expect.element(offer()).not.toBeInTheDocument();
+      }
+      await using _ = await render(<BotsSection />);
+      await openAbilities();
+      await expect.element(offer()).not.toBeInTheDocument();
+      // The normal switch still turns it on later.
+      await userEvent.click(page.getByRole("switch", { name: "Use your MCP gateway" }));
+      await userEvent.click(page.getByRole("button", { name: "Save" }));
+      expect(state.upsert.mock.calls[0]?.[0].input.toolPolicy.ownerGateway).toStrictEqual({
+        inherit: true,
+        exclude: [],
+        shareWithOthers: false,
+      });
+    });
+
+    it("keeps the offer when the answer fails, and says why", async () => {
+      setup();
+      state.bots = [legacyBot];
+      state.answerOffer.mockResolvedValue({
+        _tag: "Failure",
+        cause: Cause.fail(new BotError({ reason: "failed", message: "Could not save the bot." })),
+      });
+      await using _ = await render(<BotsSection />);
+      await openAbilities();
+      await userEvent.click(offer().getByRole("button", { name: "Turn on" }));
+      await expect.element(offer().getByText("Could not save the bot.")).toBeVisible();
+      await expect.element(offer().getByRole("button", { name: "Turn on" })).toBeVisible();
+    });
   });
 
   it("deletes only after confirmation", async () => {

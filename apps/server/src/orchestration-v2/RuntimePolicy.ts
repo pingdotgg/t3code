@@ -24,7 +24,9 @@ import {
   mcpToolName,
   supportsBotToolPolicy,
   T3_MCP_SERVER_NAME,
+  withOwnerGateway,
 } from "../bots/toolPolicy.ts";
+import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -257,7 +259,23 @@ export const layerEnforcingBotPolicy: Layer.Layer<
     const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
     const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
     const pathService = yield* Effect.serviceOption(Path.Path);
+    const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
     if (Option.isNone(bots)) return base;
+    // Read every turn, so a server added to the gateway reaches the bot's next turn.
+    const gatewayServersOf = (projectId: ProjectId): Effect.Effect<ReadonlyArray<string>> =>
+      Option.isNone(serverSettings)
+        ? Effect.succeed([])
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) =>
+              resolveAgentTools(settings, projectId).servers.map((server) => server.name),
+            ),
+            Effect.catch((cause) =>
+              Effect.logWarning(
+                "Could not read the MCP gateway; the bot's turn runs without its servers.",
+                cause,
+              ).pipe(Effect.as([])),
+            ),
+          );
     const coreContextOf = (brainPath: string | undefined): Effect.Effect<BotCoreContext> =>
       brainPath === undefined || Option.isNone(fileSystem) || Option.isNone(pathService)
         ? Effect.succeed({ agents: null, memory: null })
@@ -292,13 +310,13 @@ export const layerEnforcingBotPolicy: Layer.Layer<
           Effect.mapError(resolveError(input)),
         );
         const fenced = supportsBotToolPolicy(capabilities);
+        const asker =
+          input.messageId === null
+            ? BotThreads.T3_OWNER_ASKER
+            : yield* bots.value
+                .askerForMessage(input.thread.id, input.messageId)
+                .pipe(Effect.mapError(resolveError(input)));
         if (!fenced) {
-          const asker =
-            input.messageId === null
-              ? BotThreads.T3_OWNER_ASKER
-              : yield* bots.value
-                  .askerForMessage(input.thread.id, input.messageId)
-                  .pipe(Effect.mapError(resolveError(input)));
           if (!BotThreads.canRunUnfenced(bot.kind, asker)) {
             return yield* new RuntimePolicyBotRefusedError({
               threadId: input.thread.id,
@@ -311,17 +329,23 @@ export const layerEnforcingBotPolicy: Layer.Layer<
         const policy = yield* base.resolve({ ...input, thread });
         const instructions = botInstructions(bot, yield* coreContextOf(bot.brainPath), fenced);
         const brain = bot.brainPath === undefined ? {} : { brainPath: bot.brainPath };
+        const toolPolicy = withOwnerGateway(bot.toolPolicy, {
+          kind: bot.kind,
+          gatewayServers: yield* gatewayServersOf(input.thread.projectId),
+          ownerTurn: BotThreads.ownerGatewayTurn(asker),
+          ...(bot.gateway === undefined ? {} : { reserved: [bot.gateway.name] }),
+        });
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           ...policy,
           bot:
             bot.gateway === undefined
-              ? { toolPolicy: bot.toolPolicy, instructions, ...brain }
+              ? { toolPolicy, instructions, ...brain }
               : {
                   // The gateway's server is the bot's own; its tools still need an allow glob.
                   toolPolicy: {
-                    ...bot.toolPolicy,
+                    ...toolPolicy,
                     mcpServers: [
-                      ...bot.toolPolicy.mcpServers.filter((name) => name !== bot.gateway!.name),
+                      ...toolPolicy.mcpServers.filter((name) => name !== bot.gateway!.name),
                       bot.gateway.name,
                     ],
                   },

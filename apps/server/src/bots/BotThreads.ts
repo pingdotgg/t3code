@@ -67,6 +67,16 @@ export const mayChangeRoutines = (kind: BotKind, asker: BotAsker) =>
 /** The routine and proactive askers: the owner's rights, marked as not asked by the owner. */
 export const AUTOMATED_OWNER_ASKER: BotAsker = { ...T3_OWNER_ASKER, automated: true };
 
+/**
+ * Whether a turn gets its owner's MCP gateway (Settings → MCP servers) by default. Those servers
+ * act with the owner's own credentials, so: a chain the owner started, or a routine or proactive
+ * check of the owner's bot. Anyone else, such as a stranger over Messaging, gets them only when the
+ * owner shares them through the bot's `ownerGateway.shareWithOthers`.
+ */
+export const ownerGatewayTurn = (asker: BotAsker) =>
+  ownerStarted(asker) ||
+  (asker.automated === true && asker.channel === BOT_T3_CHANNEL && asker.id === T3_OWNER_ASKER.id);
+
 type MessageSource = Pick<
   OrchestrationV2ConversationMessage,
   "creationSource" | "senderThreadId" | "linkedSender"

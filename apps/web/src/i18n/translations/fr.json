@@ -10046,7 +10046,7 @@
     ", qui n’est pas associé."
   ],
   "66029954dc3532cb": "Serveurs MCP",
-  "5a251f94f1de5e97": "Les serveurs non listés ne sont pas connectés",
+  "3eea6d3e94684c6d": "Connectés en plus de ta passerelle MCP, avec seulement les outils autorisés ci-dessus",
   "44eb68873f9a9dfe": "Les bots d’équipe ne peuvent pas utiliser de serveurs MCP locaux, sauf si un administrateur de l’organisation l’autorise.",
   "7d18906752214fc4": "Utiliser une passerelle",
   "87f675585aa3c65e": "Nom du serveur",
@@ -10289,6 +10289,32 @@
       }
     }
   ],
+  "d709362a13868dcf": [
+    "Utilise ta passerelle MCP (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serveur"],
+        "other": [["count"], " serveurs"]
+      }
+    ],
+    ")"
+  ],
+  "68d2be95e41d61c7": "Utiliser ta passerelle MCP",
+  "5da9c06e4285aeb5": ["Exclure ", ["serverName"]],
+  "807eac01b049e427": ["Inclure ", ["serverName"]],
+  "b1ad640c0a406947": "Laisser d'autres personnes que moi utiliser mes outils MCP via ce bot",
+  "0abd66dc5d4f4af9": "Les bots d'équipe n'utilisent pas ta passerelle MCP. Ils accèdent aux autres systèmes uniquement via leur propre passerelle.",
+  "2824f1ddadc215af": "Tes serveurs de Réglages → Serveurs MCP, avec tous leurs outils. Les serveurs ajoutés plus tard sont inclus. Clique sur un serveur pour l'exclure.",
+  "7be98b9ee17a635d": "Tu n'as encore ajouté aucun serveur MCP.",
+  "33b135da94fe3441": "Laisser d'autres personnes que moi utiliser mes outils MCP via ce bot",
+  "7156a3566179b6ae": "Ces outils agissent avec tes propres comptes. Désactivé, seules les conversations que tu démarres et tes routines peuvent les utiliser.",
+  "f3b40996201726c2": "Proposition de passerelle MCP",
+  "4255ec3a1d6b0083": "Utiliser ta passerelle MCP ?",
+  "014091f3f6a29034": "Ce bot a été créé avant que les bots puissent utiliser ta passerelle MCP, il n'a donc que les serveurs de ses propres réglages. Active-la pour lui donner tes serveurs de Réglages → Serveurs MCP, dans les conversations que tu lances et dans tes routines.",
+  "f77d000c0710f066": "Activer",
+  "40d6ad3430798ce8": "Non merci",
   "24b2ae212a759825": "L’intervalle doit être d’au moins 1 minute.",
   "5f96fdd99c8cf3f9": "Saisissez l’heure au format HH:MM (24 h).",
   "b50f971f593355a5": "Choisissez une date et une heure valides.",
@@ -14671,7 +14697,6 @@
     },
     "."
   ],
-  "f77d000c0710f066": "Activer",
   "867aad9fa51d58df": "Tout configurer",
   "d45aa3e45e1f98e3": [
     "Vérification de ",

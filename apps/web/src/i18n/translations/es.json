@@ -9996,7 +9996,7 @@
     ", que no está conectado."
   ],
   "66029954dc3532cb": "Servidores MCP",
-  "5a251f94f1de5e97": "Los servidores que no aparecen aquí no se conectan",
+  "3eea6d3e94684c6d": "Se conecta además de tu gateway MCP, solo con las herramientas permitidas arriba",
   "44eb68873f9a9dfe": "Los bots de equipo no pueden usar servidores MCP locales salvo que un administrador de la organización lo permita.",
   "7d18906752214fc4": "Usar un gateway",
   "87f675585aa3c65e": "Nombre del servidor",
@@ -10239,6 +10239,32 @@
       }
     }
   ],
+  "d709362a13868dcf": [
+    "Usa tu gateway MCP (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " servidor"],
+        "other": [["count"], " servidores"]
+      }
+    ],
+    ")"
+  ],
+  "68d2be95e41d61c7": "Usar tu gateway MCP",
+  "5da9c06e4285aeb5": ["Excluir ", ["serverName"]],
+  "807eac01b049e427": ["Incluir ", ["serverName"]],
+  "b1ad640c0a406947": "Permitir que otras personas usen mis herramientas MCP a través de este bot",
+  "0abd66dc5d4f4af9": "Los bots de equipo no usan tu gateway MCP. Llegan a otros sistemas solo a través de su propio gateway.",
+  "2824f1ddadc215af": "Tus servidores de Ajustes → Servidores MCP, con todas sus herramientas. Se incluyen los servidores que añadas más adelante. Haz clic en un servidor para excluirlo.",
+  "7be98b9ee17a635d": "Aún no has añadido ningún servidor MCP.",
+  "33b135da94fe3441": "Permitir que otras personas usen mis herramientas MCP a través de este bot",
+  "7156a3566179b6ae": "Estas herramientas actúan con tus propias cuentas. Si está desactivado, solo pueden usarlas las conversaciones que inicias tú y tus rutinas.",
+  "f3b40996201726c2": "Oferta del gateway MCP",
+  "4255ec3a1d6b0083": "¿Usar tu gateway MCP?",
+  "014091f3f6a29034": "Este bot se creó antes de que los bots pudieran usar tu gateway MCP, así que solo tiene los servidores de sus propios ajustes. Actívalo para darle tus servidores de Ajustes → Servidores MCP, en las conversaciones que inicies y en tus rutinas.",
+  "f77d000c0710f066": "Activar",
+  "40d6ad3430798ce8": "No, gracias",
   "24b2ae212a759825": "El intervalo mínimo es de 1 minuto.",
   "5f96fdd99c8cf3f9": "Introduce la hora en formato HH:MM (24 horas).",
   "b50f971f593355a5": "Elige una fecha y hora válidas.",
@@ -14611,7 +14637,6 @@
     },
     "."
   ],
-  "f77d000c0710f066": "Activar",
   "867aad9fa51d58df": "Configurar todos",
   "d45aa3e45e1f98e3": [
     "Comprobando ",

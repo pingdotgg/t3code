@@ -66,14 +66,47 @@ const ToolGlob = TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
 });
 
 /**
+ * How a Personal bot uses its owner's MCP gateway (Settings → MCP servers): `inherit` attaches every
+ * enabled server, later ones too, minus `exclude`. They act with the owner's credentials, so only
+ * owner-started turns and routines get them unless `shareWithOthers`. Deny globs still win.
+ */
+export const BotOwnerGateway = Schema.Struct({
+  inherit: Schema.Boolean,
+  exclude: Schema.Array(TrimmedNonEmptyString),
+  shareWithOthers: Schema.Boolean,
+  /** The owner turned down the one-time offer to turn `inherit` on for a bot made before it. */
+  offerDismissed: Schema.optionalKey(Schema.Boolean),
+});
+export type BotOwnerGateway = typeof BotOwnerGateway.Type;
+
+/** What a new bot gets: the gateway, for the owner's own turns and routines. */
+export const DEFAULT_BOT_OWNER_GATEWAY: BotOwnerGateway = {
+  inherit: true,
+  exclude: [],
+  shareWithOthers: false,
+};
+
+/**
+ * A bot made before the setting existed stores no `ownerGateway`. It keeps what it had: only its
+ * own `mcpServers`. Its owner is offered `DEFAULT_BOT_OWNER_GATEWAY` once (`Bot.ownerGatewayOffer`).
+ */
+export const LEGACY_BOT_OWNER_GATEWAY: BotOwnerGateway = {
+  inherit: false,
+  exclude: [],
+  shareWithOthers: false,
+};
+
+/**
  * What a bot's turns may use. A tool runs only when an `allow` glob matches it and no `deny` glob
- * does, so a new tool is denied until a glob allows it. MCP servers outside `mcpServers` are not
- * attached at all.
+ * does, so a new tool is denied until a glob allows it. MCP servers outside `mcpServers`, and
+ * outside the owner's gateway when `ownerGateway` inherits it, are not attached at all.
  */
 export const BotToolPolicy = Schema.Struct({
   mcpServers: Schema.Array(TrimmedNonEmptyString),
   allow: Schema.Array(ToolGlob),
   deny: Schema.Array(ToolGlob),
+  /** Left out only on bots made before it existed, which means `LEGACY_BOT_OWNER_GATEWAY`. */
+  ownerGateway: Schema.optionalKey(BotOwnerGateway),
 });
 export type BotToolPolicy = typeof BotToolPolicy.Type;
 
@@ -169,6 +202,11 @@ export const Bot = Schema.Struct({
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   toolPolicy: BotToolPolicy,
   gateway: Schema.optionalKey(BotGateway),
+  /**
+   * Set by the server for a Personal bot made before `toolPolicy.ownerGateway` existed: its owner
+   * may turn the gateway on, or turn the offer down, once (`bots.answerOwnerGatewayOffer`).
+   */
+  ownerGatewayOffer: Schema.optionalKey(Schema.Boolean),
   wake: BotWake,
   enabled: Schema.Boolean,
   /** Most recent T3 Code conversation thread with this bot, if one exists. */
@@ -214,6 +252,13 @@ export type BotUpsertInput = typeof BotUpsertInput.Type;
 
 export const BotSetEnabledInput = Schema.Struct({ id: BotId, enabled: Schema.Boolean });
 export type BotSetEnabledInput = typeof BotSetEnabledInput.Type;
+
+/** The owner's answer to `Bot.ownerGatewayOffer`; either one ends the offer for that bot. */
+export const BotAnswerOwnerGatewayOfferInput = Schema.Struct({
+  id: BotId,
+  accept: Schema.Boolean,
+});
+export type BotAnswerOwnerGatewayOfferInput = typeof BotAnswerOwnerGatewayOfferInput.Type;
 
 export const BotDeleteInput = Schema.Struct({ id: BotId });
 export type BotDeleteInput = typeof BotDeleteInput.Type;

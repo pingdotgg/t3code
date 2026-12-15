@@ -2245,6 +2245,108 @@ it.effect("ProviderSessionManagerV2 keeps a bot's gateway server out of T3's MCP
   }),
 );
 
+it.effect(
+  "ProviderSessionManagerV2 gives a live bot session each turn's MCP gateway servers, added or withheld",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const threadId = ThreadId.make("thread-provider-session-manager-bot-owner-gateway");
+      const server = (name: string) => ({
+        enabled: true,
+        transport: { type: "http" as const, url: `https://${name}.example.test/mcp`, headers: [] },
+      });
+      const botPolicy = (mcpServers: ReadonlyArray<string>) => ({
+        ...runtimePolicy,
+        bot: {
+          toolPolicy: {
+            mcpServers,
+            allow: ["Read", ...mcpServers.map((name) => `mcp__${name}__*`)],
+            deny: [],
+          },
+          instructions: "",
+        },
+      });
+      // One layer value, so the manager and this test share the same settings.
+      const settingsLayer = ServerSettings.layerTest({
+        mcpServers: { trusphere: server("trusphere") },
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const now = yield* DateTime.now;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const attached = Effect.map(mcpSessions.read(threadId), (session) =>
+          (session?.tools?.servers ?? []).map((entry) => entry.name),
+        );
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: botPolicy(["trusphere"]),
+        });
+        assert.deepEqual(yield* attached, ["trusphere"]);
+        // Added to the gateway after the session started: the next turn's policy names it.
+        yield* settings.updateSettings({
+          mcpServers: { trusphere: server("trusphere"), glean: server("glean") },
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: botPolicy(["glean", "trusphere"]),
+        });
+        assert.deepEqual(yield* attached, ["glean", "trusphere"]);
+        // Someone else's turn on the same live session loses the owner's servers.
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: botPolicy([]),
+        });
+        assert.deepEqual(yield* attached, []);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            mcpConfigs,
+            serverSettingsLayer: settingsLayer,
+          }).pipe(
+            Layer.provideMerge(settingsLayer),
+            Layer.provideMerge(
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
+              Layer.mock(BotThreads.BotThreads)({
+                forThread: () =>
+                  Effect.succeed({
+                    botId: BotId.make("bot-owner-gateway"),
+                    name: "Inbox Triage",
+                    kind: "personal",
+                    enabled: true,
+                    toolPolicy: { mcpServers: [], allow: ["Read"], deny: [] },
+                    instructions: "",
+                    rulesRev: 1,
+                    runtimeMode: "approval-required",
+                  }),
+              }),
+            ),
+          ),
+        ),
+      );
+    }),
+);
+
 it.effect("ProviderSessionManagerV2 withholds device tools while device support is off", () =>
   Effect.gen(function* () {
     const global = yield* runBrowserAccessScenario({
