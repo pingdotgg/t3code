@@ -3,6 +3,21 @@ import { composerFileLinkPath } from "./composerTrigger.ts";
 import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
+// A transcript can shift an open chip. Only follow it if exactly one side still anchors it.
+export function resolveComposerChipRange(
+  original: string,
+  current: string,
+  { source, start, end }: { readonly source: string; readonly start: number; readonly end: number },
+) {
+  if (original.slice(start, end) !== source) return null;
+  if (current === original) return { current, start, end };
+  const before = current.startsWith(original.slice(0, end));
+  const after = current.endsWith(original.slice(start));
+  if (before === after) return null;
+  const offset = after ? current.length - original.length : 0;
+  return { current, start: start + offset, end: end + offset };
+}
+
 /** The formulas a Markdown parser finds in text, as source offsets. */
 export type FindMathRanges = (
   text: string,
@@ -300,17 +315,7 @@ export function collectComposerInlineTokens(
 ): ReadonlyArray<ComposerInlineToken> {
   const matches = collectMentionTokens(text);
 
-  // `$` is the only ASCII currency symbol (`\p{Sc}`); skip regex scan for plain ASCII without `$`.
-  let mayHaveSkill = text.includes("$");
-  if (!mayHaveSkill) {
-    for (let i = 0; i < text.length; i += 1) {
-      if (text.charCodeAt(i) > 0x7f) {
-        mayHaveSkill = true;
-        break;
-      }
-    }
-  }
-  if (mayHaveSkill) {
+  if (/\p{Sc}/u.test(text)) {
     for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
       const fullMatch = match[0];
       const prefix = match[1] ?? "";
