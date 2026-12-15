@@ -12,6 +12,7 @@ import { selectedOf } from "./pullRequest/pullRequestList.ts";
 import { entryRef } from "./pullRequest/pullRequestListQueries.ts";
 import {
   CloseBatch,
+  overridePatch,
   PullRequestsEvents,
   PullRequestsMessage,
   PullRequestsView,
@@ -281,3 +282,29 @@ it("a pasted pull request URL opens it instead of searching its text, as apps/we
   );
   assert.deepInclude(s.model.panelReveal, { seq: 1, url: commentUrl });
 });
+
+it.effect(
+  "a detail read's merge conflict shows on its list row without a second refresh, as apps/web (#54666)",
+  () =>
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      const answer = yield* api.listPullRequests({ state: "open" });
+      const listed = answer.entries.find((entry) => entry.state === "open");
+      assert.isDefined(listed);
+      if (listed === undefined) return;
+      const entry = { ...listed, mergeability: "unknown" as const };
+      const observed = {
+        state: "open" as const,
+        mergeability: "conflicting" as const,
+        headBranch: entry.headBranch,
+        baseBranch: entry.baseBranch,
+        updatedAt: entry.updatedAt,
+      };
+      const override = { state: "open" as const, isDraft: null, title: "" };
+      const patch = (next: typeof observed) =>
+        overridePatch({ [pullRequestRefKey(entry)]: { ...override, observed: next } })(entry);
+      assert.strictEqual(patch(observed).mergeability, "conflicting");
+      // A verdict read for another head branch is not this row's.
+      assert.strictEqual(patch({ ...observed, headBranch: "other" }).mergeability, "unknown");
+    }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+);

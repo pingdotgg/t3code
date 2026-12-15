@@ -495,7 +495,19 @@ export const PullRequestDetailPanel = Html.component({
         }
         const detail = result.value;
         const step = $.evolve({ queuedCheckout: null }).emit(
-          Events.Changed({ state: detail.state, isDraft: detail.isDraft, title: detail.title }),
+          Events.Changed({
+            state: detail.state,
+            isDraft: detail.isDraft,
+            title: detail.title,
+            observed: {
+              state: detail.state,
+              mergeability: detail.mergeability,
+              headBranch: detail.headBranch,
+              baseBranch: detail.baseBranch,
+              updatedAt: detail.updatedAt,
+              ...(detail.observedAt === undefined ? {} : { observedAt: detail.observedAt }),
+            },
+          }),
         );
         return queued === null
           ? step

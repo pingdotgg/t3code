@@ -18,6 +18,7 @@ import {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import { acceptsObservedMergeability } from "@t3tools/client-runtime/state/pull-requests";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -93,6 +94,7 @@ import {
 import { savedViewNameError } from "@t3tools/client-runtime/saved-views";
 import { SORT_OPTIONS } from "./pullRequest/listSort.ts";
 import { PullRequestDetailPanel } from "./pullRequest/PullRequestDetailPanel.ts";
+import { ObservedMergeability } from "./pullRequest/pullRequestDetailSchema.ts";
 import {
   ActorLabel,
   ChecksStateGlyph,
@@ -229,6 +231,8 @@ const DetailOverride = Schema.Struct({
   /** Null keeps the row's own draft state. */
   isDraft: Schema.NullOr(Schema.Boolean),
   title: Schema.String,
+  /** apps/web's withObservedMergeability: a detail read's newer merge verdict. */
+  observed: Schema.optional(ObservedMergeability),
 });
 
 export const PullRequestsModel = Schema.Struct({
@@ -336,6 +340,7 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
     state: Schema.Literals(["open", "closed", "merged"]),
     isDraft: Schema.Boolean,
     title: Schema.String,
+    observed: Schema.optional(ObservedMergeability),
   },
   RequestedLaunchThreadFromDetail: {
     project: ScopedProjectRef,
@@ -940,17 +945,20 @@ function statsByKey(
   return byKey;
 }
 
-function overridePatch(overrides: PullRequestsModel["overrides"]) {
+export function overridePatch(overrides: PullRequestsModel["overrides"]) {
   return (entry: SourceControlApi.ListedPullRequest): SourceControlApi.ListedPullRequest => {
     const override = overrides[pullRequestRefKey(entry)];
-    return override === undefined
-      ? entry
-      : {
-          ...entry,
-          state: override.state,
-          isDraft: override.isDraft ?? entry.isDraft,
-          title: override.title.length > 0 ? override.title : entry.title,
-        };
+    if (override === undefined) return entry;
+    const observed = override.observed;
+    return {
+      ...entry,
+      state: override.state,
+      isDraft: override.isDraft ?? entry.isDraft,
+      title: override.title.length > 0 ? override.title : entry.title,
+      ...(observed !== undefined && acceptsObservedMergeability(entry, observed)
+        ? { mergeability: observed.mergeability }
+        : {}),
+    };
   };
 }
 
@@ -1437,11 +1445,16 @@ export const PullRequestsView = Html.component({
         const views = $.model.savedViews.filter((view) => view.id !== selected.id);
         return $.evolve({ savedViews: views, activeViewId: "" }).run(persistViews(views));
       },
-      ChangedPullRequestDetail: ($, { reference, state, isDraft, title }) =>
+      ChangedPullRequestDetail: ($, { reference, state, isDraft, title, observed }) =>
         $.evolve({
           overrides: (overrides) => ({
             ...overrides,
-            [pullRequestRefKey(reference)]: { state, isDraft, title },
+            [pullRequestRefKey(reference)]: {
+              state,
+              isDraft,
+              title,
+              ...(observed === undefined ? {} : { observed }),
+            },
           }),
         }),
       RequestedLaunchThreadFromDetail: ($, event) =>
@@ -2695,6 +2708,9 @@ export const PullRequestsView = Html.component({
                                   state: event.state,
                                   isDraft: event.isDraft,
                                   title: event.title,
+                                  ...(event.observed === undefined
+                                    ? {}
+                                    : { observed: event.observed }),
                                 });
                         }
                       },

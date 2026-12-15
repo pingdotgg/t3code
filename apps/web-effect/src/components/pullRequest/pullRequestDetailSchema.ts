@@ -3,6 +3,7 @@ import type { Html } from "effect/ui/html";
 import {
   type EnvironmentId,
   PullRequestAction,
+  PullRequestDetail,
   PullRequestLabelCandidate,
   PullRequestListEntry,
   PullRequestMergeMethod,
@@ -296,6 +297,19 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
 });
 export type PullRequestDetailPanelMessage = typeof PullRequestDetailPanelMessage.Type;
 
+/**
+ * A detail read's merge verdict: hosts calculate it lazily, so the list can still say unknown
+ * when the detail knows.
+ */
+export const ObservedMergeability = PullRequestDetail.mapFields((fields) => ({
+  state: fields.state,
+  mergeability: fields.mergeability,
+  headBranch: fields.headBranch,
+  baseBranch: fields.baseBranch,
+  updatedAt: fields.updatedAt,
+  observedAt: fields.observedAt,
+}));
+
 export const PullRequestDetailPanelEvents = UiSchema.TaggedEnum({
   RequestedLaunchThread: {
     project: ScopedProjectRef,
@@ -320,6 +334,7 @@ export const PullRequestDetailPanelEvents = UiSchema.TaggedEnum({
     state: Schema.Literals(["open", "closed", "merged"]),
     isDraft: Schema.Boolean,
     title: Schema.String,
+    observed: Schema.optional(ObservedMergeability),
   },
 });
 export type PullRequestDetailPanelEvents = typeof PullRequestDetailPanelEvents.Type;
