@@ -55,13 +55,14 @@ internal class ComposerCamera(
   private val complete: (Result<File?>) -> Unit,
 ) : DefaultLifecycleObserver {
   private enum class Phase {
-    Opening, Ready, Pressed, RequestingMic, TakingPhoto, StartingVideo, Recording, Saving, Finished;
+    Opening, Ready, Pressed, RequestingMic, TakingPhoto, StartingVideo, Recording, Discarding,
+    Saving, Finished;
 
     val filming get() = this == StartingVideo || this == Recording
   }
 
   private enum class Event {
-    Streaming, Press, Click, ReleaseOutside, RequestMic, MicGranted, Record, Started, Finish,
+    Streaming, Press, Click, ReleaseOutside, RequestMic, MicGranted, Record, Started, Discarded, Finish,
   }
 
   private fun transition(state: Phase, event: Event): Phase = when (event) {
@@ -69,7 +70,8 @@ internal class ComposerCamera(
     Event.Press -> if (state == Phase.Ready) Phase.Pressed else state
     Event.Click -> when (state) {
       Phase.Ready, Phase.Pressed -> Phase.TakingPhoto
-      Phase.StartingVideo, Phase.Recording -> Phase.Saving
+      Phase.StartingVideo -> Phase.Discarding
+      Phase.Recording -> Phase.Saving
       else -> state
     }
     Event.ReleaseOutside -> if (state == Phase.Pressed) Phase.Ready else state
@@ -78,6 +80,7 @@ internal class ComposerCamera(
     Event.MicGranted -> if (state == Phase.RequestingMic) Phase.Ready else state
     Event.Record -> if (state == Phase.Pressed) Phase.StartingVideo else state
     Event.Started -> if (state == Phase.StartingVideo) Phase.Recording else state
+    Event.Discarded -> if (state == Phase.Discarding || state == Phase.Saving) Phase.Ready else state
     Event.Finish -> Phase.Finished
   }
 
@@ -100,7 +103,7 @@ internal class ComposerCamera(
       .build(),
   )
   private var recording: Recording? = null
-  private var switchToVideo: (() -> Unit)? = null
+  private var bindSingleCapture: ((UseCase) -> Unit)? = null
   private var permission: ActivityResultLauncher<String>? = null
 
   fun show() {
@@ -218,8 +221,8 @@ internal class ComposerCamera(
   private fun render() {
     shutter.isEnabled = phase.filming || phase == Phase.Ready || phase == Phase.Pressed
     shutter.alpha = if (shutter.isEnabled) 1f else 0.5f
-    shutter.contentDescription = if (phase.filming) options.recordingLabel else options.shutterLabel
-    disk.setColor(if (phase.filming) Color.RED else Color.WHITE)
+    shutter.contentDescription = if (phase == Phase.Recording) options.recordingLabel else options.shutterLabel
+    disk.setColor(if (phase == Phase.Recording) Color.RED else Color.WHITE)
   }
 
   private fun bindCamera() {
@@ -247,12 +250,11 @@ internal class ComposerCamera(
           bind(imageCapture, videoCapture)
         } catch (_: IllegalArgumentException) {
           // Some cameras support each capture mode with preview, but not all three streams.
-          provider.unbind(live, imageCapture, videoCapture)
-          bind(imageCapture)
-          switchToVideo = {
-            provider.unbind(live, imageCapture)
-            bind(videoCapture)
+          bindSingleCapture = { capture ->
+            provider.unbind(live, imageCapture, videoCapture)
+            bind(capture)
           }
+          bindSingleCapture?.invoke(imageCapture)
         }
         preview.previewStreamState.observe(dialog) {
           if (it == PreviewView.StreamState.STREAMING) dispatch(Event.Streaming)
@@ -271,7 +273,12 @@ internal class ComposerCamera(
     render()
     try {
       when (next) {
-        Phase.Opening, Phase.Ready, Phase.Recording -> Unit
+        Phase.Opening, Phase.Recording -> Unit
+        Phase.Ready -> if (event == Event.Discarded) {
+          recording = null
+          video.delete()
+          bindSingleCapture?.invoke(imageCapture)
+        }
         Phase.Pressed -> handler.postDelayed({ hold() }, 400)
         Phase.RequestingMic -> {
           permission = activity.activityResultRegistry.register(
@@ -294,7 +301,7 @@ internal class ComposerCamera(
             fail(Error("Microphone access was denied."))
           }
         }
-        Phase.Saving -> {
+        Phase.Discarding, Phase.Saving -> {
           timeout()
           recording?.stop()
         }
@@ -335,7 +342,7 @@ internal class ComposerCamera(
       PackageManager.PERMISSION_GRANTED
     ) return fail(Error("Microphone access was denied."))
     shutter.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-    switchToVideo?.invoke()
+    bindSingleCapture?.invoke(videoCapture)
     val output = FileOutputOptions.Builder(video)
       .setFileSizeLimit(options.maxVideoBytes.toLong())
       .build()
@@ -343,9 +350,16 @@ internal class ComposerCamera(
     recording = pending.withAudioEnabled().start(main) { event ->
       if (phase == Phase.Finished) {
         if (event is VideoRecordEvent.Finalize) video.delete()
+      } else if (phase == Phase.Discarding) {
+        if (event is VideoRecordEvent.Finalize) dispatch(Event.Discarded)
+      } else if (phase == Phase.Saving && event is VideoRecordEvent.Finalize &&
+        event.error == VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA
+      ) {
+        dispatch(Event.Discarded)
       } else if (!event.recordingStats.audioStats.hasAudio()) {
         fail(Error("Could not record audio."))
-      } else if (event is VideoRecordEvent.Start) {
+      } else if (event is VideoRecordEvent.Status && event.recordingStats.recordedDurationNanos > 0) {
+        // CameraX sends Start before the first frame reaches the file.
         dispatch(Event.Started)
       } else if (event is VideoRecordEvent.Finalize) {
         if (!event.hasError() || event.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED) {
