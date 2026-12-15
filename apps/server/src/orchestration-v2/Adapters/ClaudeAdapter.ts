@@ -458,7 +458,6 @@ const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
 // Only the 8-hex short id is read from it.
 const CLAUDE_BACKGROUND_SESSION_HELD =
   /That session is running in the background \(([0-9a-f]{8})\)/u;
-const CLAUDE_BACKGROUND_RELEASE_TIMEOUT = "15 seconds";
 
 // fd 4 gates the launch until the server has recorded the process it is about to become.
 // The shell enters the cwd itself: as a native cwd, a mount that hangs chdir freezes the server.
@@ -1063,14 +1062,11 @@ export class ClaudeSessionRunningInBackgroundError extends Schema.TaggedError<Cl
   "ClaudeSessionRunningInBackgroundError",
   {
     shortId: Schema.String,
-    released: Schema.Boolean,
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return this.released
-      ? `Claude Code session ${this.shortId} was running in the background, so it could not be resumed here. T3 stopped that background session; send your message again to continue.`
-      : `Claude Code session ${this.shortId} is running in the background, so it cannot be resumed here. Run \`claude stop ${this.shortId}\` in a terminal, then send your message again.`;
+    return `Claude Code session ${this.shortId} is running in the background, so it cannot be resumed here. Run \`claude stop ${this.shortId}\` in a terminal, then send your message again.`;
   }
 }
 
@@ -1808,26 +1804,6 @@ const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
   return result.stdout;
 });
 
-// `claude stop` ends the background session and frees its id; `claude rm` only tidies
-// `claude agents`, so a failed rm still leaves the session free.
-const releaseClaudeBackgroundSession = Effect.fn("releaseClaudeBackgroundSession")(
-  function* (input: {
-    readonly binaryPath: string;
-    readonly shortId: string;
-    readonly environment: NodeJS.ProcessEnv;
-  }) {
-    const run = (verb: "stop" | "rm") =>
-      spawnAndCollect(
-        input.binaryPath,
-        ChildProcess.make(input.binaryPath, [verb, input.shortId], { env: input.environment }),
-      ).pipe(Effect.timeout(CLAUDE_BACKGROUND_RELEASE_TIMEOUT));
-    const stopped = yield* run("stop");
-    if (stopped.code !== 0) return false;
-    yield* run("rm").pipe(Effect.ignore);
-    return true;
-  },
-);
-
 const forkClaudeSessionInWorker = Effect.fn("forkClaudeSessionInWorker")(function* (
   input: ClaudeAgentSdkSessionForkInput,
 ) {
@@ -2300,31 +2276,9 @@ export const makeLayerQueryRunner = (
                   }
                   const refusedRoot = !answered && stderrTail.includes(CLAUDE_ROOT_REFUSAL);
                   const startupExit = answered ? undefined : claudeProcessExit(cause);
-                  // A background session holding this one blocks every resume until it stops.
-                  // Stopping it here lets the user's next message (which carries this one) resume.
                   const heldShortId = answered
                     ? undefined
                     : claudeBackgroundSessionShortId(stderrTail);
-                  const released =
-                    heldShortId === undefined ||
-                    binaryPath === undefined ||
-                    CLAUDE_SCRIPT_EXTENSIONS.some((ext) => binaryPath.endsWith(ext))
-                      ? false
-                      : yield* releaseClaudeBackgroundSession({
-                          binaryPath,
-                          shortId: heldShortId,
-                          environment: queryOptions.env,
-                        }).pipe(
-                          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                          Effect.orElseSucceed(() => false),
-                        );
-                  if (heldShortId !== undefined) {
-                    yield* Effect.logWarning("orchestration-v2.claude-background-session-held", {
-                      threadId: input.threadId,
-                      shortId: heldShortId,
-                      released,
-                    });
-                  }
                   if (startupExit !== undefined) {
                     // The turn failure omits this output, so the log is the only place it is kept.
                     yield* Effect.logWarning("orchestration-v2.claude-startup-exit", {
@@ -2342,7 +2296,6 @@ export const makeLayerQueryRunner = (
                         : heldShortId !== undefined
                           ? new ClaudeSessionRunningInBackgroundError({
                               shortId: heldShortId,
-                              released,
                               cause,
                             })
                           : startupExit !== undefined

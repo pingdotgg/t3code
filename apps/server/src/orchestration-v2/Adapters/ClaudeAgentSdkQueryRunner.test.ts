@@ -748,17 +748,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   );
 
   // What Claude Code writes when a `claude --bg` session holds the resumed session.
-  it.effect("stops a background session that holds the conversation and says so", () =>
+  it.effect("names the background session that holds the conversation", () =>
     Effect.gen(function* () {
       const held =
         "Error: That session is running in the background (0a1b2c3d). Run `claude attach 0a1b2c3d` to open it, or `claude stop 0a1b2c3d` first to resume it here. Add --fork-session to branch off a copy instead.";
-      const cli = fakeClaudeCli(
-        [
-          'case "$1" in stop|rm) printf "%s %s\\n" "$1" "$2" >> "$(dirname "$0")/calls"; exit 0;; esac',
-          `printf '%s\\n' '${held}' >&2`,
-          "exit 1",
-        ].join("\n"),
-      );
+      const cli = fakeClaudeCli([`printf '%s\\n' '${held}' >&2`, "exit 1"].join("\n"));
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => NodeFS.rmSync(NodePath.dirname(cli), { recursive: true, force: true })),
       );
@@ -770,13 +764,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           cause: exit.cause,
           class: "transport_error",
         }).message;
-        assert.include(message, "session 0a1b2c3d was running in the background");
-        assert.include(message, "send your message again");
+        assert.include(message, "`claude stop 0a1b2c3d`");
       }
-      assert.strictEqual(
-        NodeFS.readFileSync(NodePath.join(NodePath.dirname(cli), "calls"), "utf8"),
-        "stop 0a1b2c3d\nrm 0a1b2c3d\n",
-      );
     }).pipe(Effect.provide(realQueryRunner)),
   );
 
