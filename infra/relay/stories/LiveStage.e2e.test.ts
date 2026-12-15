@@ -33,7 +33,7 @@ import * as Schema from "effect/Schema";
 
 import RelayStack from "../alchemy.run.ts";
 import { PreviewTunnelSweepProvider } from "../src/previewTunnelSweep.ts";
-import { makeTestDpopKey, makeTestHost } from "../testkit/RelayStory.ts";
+import { makeTestDpopKey, makeTestHost } from "../testkit/story/Story.ts";
 
 const decodeLinkResponse = Schema.decodeUnknownEffect(RelayEnvironmentLinkResponse);
 const encodeBody = (body: unknown) => JSON.stringify(body);

@@ -1,15 +1,9 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Deterministic UUIDs for publish JWT jti values.
-import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
-import { RELAY_ACTIVITY_PUBLISH_TYP } from "@t3tools/shared/relayJwt";
+import { EnvironmentId } from "@t3tools/contracts";
 import { eq } from "drizzle-orm";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as ApnsDeliveries from "../src/agentActivity/ApnsDeliveries.ts";
 import * as DeliveryAttempts from "../src/agentActivity/DeliveryAttempts.ts";
@@ -20,872 +14,586 @@ import {
   relayMobileDevices,
 } from "../src/persistence/schema.ts";
 import {
-  make,
-  makeTestDpopKey,
-  makeTestHost,
-  TEST_RELAY_ISSUER,
-  type RelayStory,
-  type TestHostIdentity,
-} from "../testkit/RelayStory.ts";
+  ALL_ENABLED_PREFERENCES,
+  DEFAULT_START_TIME,
+  Device,
+  External,
+  Host,
+  makeActivityState,
+  randomJti,
+  Story,
+  User,
+} from "../testkit/story/Story.ts";
 
-const START_TIME = Date.parse("2026-07-01T12:00:00.000Z");
+const decodeJson = (text: string) => JSON.parse(text) as Record<string, unknown>;
 
-const encodeBody = (body: unknown) => JSON.stringify(body);
-const decodeJson = (text: string): Record<string, unknown> => JSON.parse(text);
+describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
+  const story = Story.make({ name: "agent-activity-and-push" });
 
-const makeActivity = (
-  environmentId: EnvironmentId,
-  threadId: string,
-  overrides: Partial<RelayAgentActivityState> = {},
-): RelayAgentActivityState => ({
-  environmentId,
-  threadId: ThreadId.make(threadId),
-  projectTitle: "T3 Code",
-  threadTitle: `Thread ${threadId}`,
-  phase: "running",
-  headline: "Working on tests",
-  modelTitle: "Claude Opus",
-  updatedAt: "2026-07-01T12:00:00.000Z",
-  deepLink: `/threads/${environmentId}/${threadId}`,
-  ...overrides,
-});
-
-const publishActivity = Effect.fn("story.publishActivity")(function* (input: {
-  readonly story: RelayStory;
-  readonly host: TestHostIdentity;
-  readonly environmentCredential: string;
-  readonly threadId: string;
-  readonly state: RelayAgentActivityState | null;
-  readonly jti?: string;
-  readonly overrideBodyState?: RelayAgentActivityState | null;
-}) {
-  const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
-  const proof = yield* input.host.signJwt(
-    {
-      iss: `t3-env:${input.host.environmentId}`,
-      aud: TEST_RELAY_ISSUER,
-      sub: input.host.environmentId,
-      jti: input.jti ?? NodeCrypto.randomUUID(),
-      iat: nowSeconds,
-      exp: nowSeconds + 120,
-      environmentId: input.host.environmentId,
-      threadId: ThreadId.make(input.threadId),
-      state: input.state,
-    },
-    { typ: RELAY_ACTIVITY_PUBLISH_TYP },
-  );
-  return yield* input.story.json(
-    `/v1/environments/${input.host.environmentId}/threads/${input.threadId}/agent-activity`,
-    {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${input.environmentCredential}`,
-        "content-type": "application/json",
-      },
-      body: encodeBody({
-        state: input.overrideBodyState !== undefined ? input.overrideBodyState : input.state,
-        proof,
-      }),
-    },
-  );
-});
-
-describe("Agent activity, mobile registration, APNs, FCM, and pruning stories", () => {
   it.effect(
-    "keeps v1 devices iOS-only while v2 returns all platforms, rejects pruned Live Activity devices, and avoids spurious remote-starts",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(START_TIME);
-        const story = yield* make();
-        const user = story.clerk.addUser("user_devices");
-        const dpopKey = makeTestDpopKey();
-        const token = yield* story.exchangeDpopToken(user, dpopKey);
+    "keeps v1 devices iOS-only while v2 lists all platforms, rejects pruned Live Activity devices, and avoids spurious remote-starts",
+    () => {
+      const alice = User.ref("user_devices");
+      const box = Host.ref("env-ios-1");
+      const iphone = Device.ios("ios-1", {
+        label: "Julius iPhone",
+        appVersion: "2.4.0",
+        bundleId: "com.t3tools.t3code",
+        apsEnvironment: "production",
+        pushToken: "apns-push-1",
+        pushToStartToken: "apns-pts-1",
+      });
+      const pixel = Device.android("android-1", { label: "Pixel 9", pushToken: "fcm-token-1" });
 
-        const regIos = yield* story.dpopJson(dpopKey, token.access_token, "/v1/mobile/devices", {
-          method: "POST",
-          body: encodeBody({
-            deviceId: "ios-1",
-            label: "Julius iPhone",
-            platform: "ios",
-            iosMajorVersion: 18,
-            appVersion: "2.4.0",
-            bundleId: "com.t3tools.t3code",
-            apsEnvironment: "production",
-            pushToken: "apns-push-1",
-            pushToStartToken: "apns-pts-1",
-            preferences: {
-              liveActivitiesEnabled: true,
-              notificationsEnabled: true,
-              notifyOnApproval: true,
-              notifyOnInput: true,
-              notifyOnCompletion: true,
-              notifyOnFailure: true,
-            },
-          }),
-        });
-        expect(regIos.status).toBe(200);
-
-        const regAndroid = yield* story.dpopJson(
-          dpopKey,
-          token.access_token,
-          "/v1/mobile/devices",
-          {
-            method: "POST",
-            body: encodeBody({
-              deviceId: "android-1",
-              label: "Pixel 9",
-              platform: "android",
-              androidApiLevel: 35,
-              appVersion: "2.4.0",
-              pushToken: "fcm-token-1",
-              preferences: {
-                liveActivitiesEnabled: true,
-                notificationsEnabled: true,
-                notifyOnApproval: true,
-                notifyOnInput: true,
-                notifyOnCompletion: true,
-                notifyOnFailure: true,
-              },
-            }),
-          },
-        );
-        expect(regAndroid.status).toBe(200);
+      return story(
+        User.registerDevice(alice, iphone),
+        Story.ok(),
+        User.registerDevice(alice, pixel),
+        Story.ok(),
 
         // v1 stays iOS-only; v2 lists both platforms.
-        const v1 = yield* story.json("/v1/client/devices", {
-          headers: { authorization: `Bearer ${user.sessionToken}` },
-        });
-        expect(v1.status).toBe(200);
-        expect(
-          (
-            v1.body as { readonly devices: ReadonlyArray<{ readonly deviceId: string }> }
-          ).devices.map((d) => d.deviceId),
-        ).toEqual(["ios-1"]);
+        User.listDevices(alice, "v1"),
+        Story.response("v1 returns only iOS", (res) => {
+          expect(res.status).toBe(200);
+          expect(
+            (
+              res.body as { readonly devices: ReadonlyArray<{ readonly deviceId: string }> }
+            ).devices.map((d) => d.deviceId),
+          ).toEqual(["ios-1"]);
+        }),
+        User.listDevices(alice, "v2"),
+        Story.response("v2 returns iOS and Android", (res) => {
+          expect(res.status).toBe(200);
+          expect(
+            (res.body as { readonly devices: ReadonlyArray<{ readonly deviceId: string }> }).devices
+              .map((d) => d.deviceId)
+              .toSorted(),
+          ).toEqual(["android-1", "ios-1"]);
+        }),
 
-        const v2 = yield* story.json("/v2/client/devices", {
-          headers: { authorization: `Bearer ${user.sessionToken}` },
-        });
-        expect(v2.status).toBe(200);
-        expect(
-          (v2.body as { readonly devices: ReadonlyArray<{ readonly deviceId: string }> }).devices
-            .map((d) => d.deviceId)
-            .toSorted(),
-        ).toEqual(["android-1", "ios-1"]);
+        // Live Activity registration for a missing/pruned device returns 404.
+        User.registerLiveActivity(alice, "pruned-device", "la-token-orphan"),
+        Story.status(404),
 
-        // Live Activity registration for a pruned/missing device fails with 404.
-        const missingLa = yield* story.dpopJson(
-          dpopKey,
-          token.access_token,
-          "/v1/mobile/live-activities",
-          {
-            method: "POST",
-            body: encodeBody({
-              deviceId: "pruned-device",
-              activityPushToken: "la-token-orphan",
-            }),
-          },
-        );
-        expect(missingLa.status).toBe(404);
+        // Re-registering an iOS device with an active Live Activity does not remote-start a duplicate.
+        User.link(alice, box, { managedTunnelsEnabled: false }),
+        Host.publishActivity(box, "thread-1"),
+        Story.ok(),
+        Story.drainApns(),
+        User.registerLiveActivity(alice, iphone, "la-token-1"),
+        Story.ok(),
+        Story.drainApns(),
+        External.clearRecorded("apns"),
 
-        // Register Live Activity for ios-1; re-registering ios-1 while active should not queue a remote-start.
-        const host = makeTestHost(EnvironmentId.make("env-ios-1"));
-        const linked = yield* story.linkEnvironment(user, host, { managedTunnelsEnabled: false });
-        yield* publishActivity({
-          story,
-          host,
-          environmentCredential: linked.environmentCredential,
-          threadId: "thread-1",
-          state: makeActivity(host.environmentId, "thread-1"),
-        });
-        yield* story.drainApnsQueue();
-        const regLa = yield* story.dpopJson(
-          dpopKey,
-          token.access_token,
-          "/v1/mobile/live-activities",
-          {
-            method: "POST",
-            body: encodeBody({ deviceId: "ios-1", activityPushToken: "la-token-1" }),
-          },
-        );
-        expect(regLa.status).toBe(200);
-        yield* story.drainApnsQueue();
-        story.http.apnsRequests.length = 0;
-
-        // Re-registering device does not remote-start a duplicate Live Activity.
-        yield* story.dpopJson(dpopKey, token.access_token, "/v1/mobile/devices", {
-          method: "POST",
-          body: encodeBody({
-            deviceId: "ios-1",
-            label: "Julius iPhone",
-            platform: "ios",
-            iosMajorVersion: 18,
-            appVersion: "2.4.0",
-            bundleId: "com.t3tools.t3code",
-            apsEnvironment: "production",
-            pushToken: "apns-push-1",
-            pushToStartToken: "apns-pts-1",
-            preferences: {
-              liveActivitiesEnabled: true,
-              notificationsEnabled: true,
-              notifyOnApproval: true,
-              notifyOnInput: true,
-              notifyOnCompletion: true,
-              notifyOnFailure: true,
-            },
-          }),
-        });
-        yield* story.drainApnsQueue();
-        const startPushes = story.http.apnsRequests.filter(
-          (req) => req.headers["apns-push-type"] === "liveactivity" && decodeJson(req.bodyText).aps,
-        );
-        expect(
-          startPushes.filter(
+        User.registerDevice(alice, iphone),
+        Story.ok(),
+        Story.drainApns(),
+        Story.expect("no duplicate Live Activity start push sent", ({ ctx }) => {
+          const starts = ctx.http.apnsRequests.filter(
             (req) =>
-              (decodeJson(req.bodyText).aps as { readonly event?: string }).event === "start",
-          ),
-        ).toHaveLength(0);
-      }).pipe(Effect.scoped),
+              req.headers["apns-push-type"] === "liveactivity" &&
+              (decodeJson(req.bodyText).aps as { readonly event?: string } | undefined)?.event ===
+                "start",
+          );
+          expect(starts).toHaveLength(0);
+        }),
+      );
+    },
   );
 
   it.effect(
-    "verifies publish signatures, delivers iOS APNs via queue with dynamic bundle/env, deduplicates attempts, handles 410 invalidation, and respects notification/LA preferences",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(START_TIME);
-        const story = yield* make();
-        const user = story.clerk.addUser("user_apns");
-        const dpopKey = makeTestDpopKey();
-        const token = yield* story.exchangeDpopToken(user, dpopKey);
-        const host = makeTestHost(EnvironmentId.make("env-apns-1"));
-        const linked = yield* story.linkEnvironment(user, host, { managedTunnelsEnabled: false });
+    "verifies publish signatures, delivers iOS APNs with dynamic bundle/env, deduplicates attempts, handles 410 invalidation, and reclaims expired leases",
+    () => {
+      const alice = User.ref("user_apns");
+      const box = Host.ref("env-apns-1");
+      const prodPhone = Device.ios("ios-prod", {
+        label: "Prod iPhone",
+        bundleId: "com.t3tools.t3code",
+        apsEnvironment: "production",
+        pushToken: "push-prod-1",
+        pushToStartToken: "pts-prod-1",
+      });
+      const pushOnlyPad = Device.ios("ios-push-only", {
+        label: "Push-only iPad",
+        bundleId: "com.t3tools.t3code.dev",
+        apsEnvironment: "sandbox",
+        pushToken: "push-only-1",
+        preferences: { liveActivitiesEnabled: false },
+      });
+      const quietPhone = Device.ios("ios-quiet", {
+        label: "Quiet iPhone",
+        pushToken: "push-quiet-1",
+        preferences: { liveActivitiesEnabled: false, notificationsEnabled: false },
+      });
+      const fixedJti = randomJti();
 
-        // Device A: production bundle, LA + notifications enabled.
-        yield* story.dpopJson(dpopKey, token.access_token, "/v1/mobile/devices", {
-          method: "POST",
-          body: encodeBody({
-            deviceId: "ios-prod",
-            label: "Prod iPhone",
-            platform: "ios",
-            iosMajorVersion: 18,
-            bundleId: "com.t3tools.t3code",
-            apsEnvironment: "production",
-            pushToken: "push-prod-1",
-            pushToStartToken: "pts-prod-1",
-            preferences: {
-              liveActivitiesEnabled: true,
-              notificationsEnabled: true,
-              notifyOnApproval: true,
-              notifyOnInput: true,
-              notifyOnCompletion: true,
-              notifyOnFailure: true,
-            },
+      return story(
+        User.link(alice, box, { managedTunnelsEnabled: false }),
+        User.registerDevice(alice, prodPhone),
+        Story.ok(),
+        User.registerDevice(alice, pushOnlyPad),
+        Story.ok(),
+        User.registerDevice(alice, quietPhone),
+        Story.ok(),
+        User.registerLiveActivity(alice, prodPhone, "la-prod-token-1"),
+        Story.ok(),
+        Story.drainApns(),
+        External.clearRecorded("apns"),
+
+        // Tampered state, rate-limited publish, and replayed jti are rejected.
+        Host.publishActivity(box, "thread-1", {
+          overrideBodyState: makeActivityState(box.id, "thread-1", { headline: "Tampered" }),
+        }),
+        Story.status(401),
+        External.setRateLimit("allowAgentActivityPublish", () => false),
+        Host.publishActivity(box, "thread-1"),
+        Story.status(429),
+        External.setRateLimit("allowAgentActivityPublish", () => true),
+
+        Host.publishActivity(box, "thread-1", { jti: fixedJti }),
+        Story.ok(),
+        Host.publishActivity(box, "thread-1", { jti: fixedJti }),
+        Story.status(401),
+
+        // Draining delivers production Live Activity update; quiet device gets nothing; redelivery is deduplicated.
+        Story.drainApns(),
+        Story.expect("prod LA update delivered, quiet skipped, duplicate batch ignored", (state) =>
+          Effect.gen(function* () {
+            expect(state.lastApnsBatch.length).toBeGreaterThan(0);
+            const prodUpdate = state.ctx.http.apnsRequests.find((req) =>
+              req.url.includes("api.push.apple.com/3/device/la-prod-token-1"),
+            );
+            expect(prodUpdate?.headers["apns-topic"]).toBe(
+              "com.t3tools.t3code.push-type.liveactivity",
+            );
+            expect(
+              state.ctx.http.apnsRequests.filter((req) => req.url.includes("push-quiet-1")),
+            ).toHaveLength(0);
+
+            const beforeDup = state.ctx.http.apnsRequests.length;
+            yield* state.ctx.run(
+              Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
+                deliveries.processBatch(
+                  Stream.fromIterable(state.lastApnsBatch.map((body) => ({ body }))),
+                ),
+              ),
+            );
+            expect(state.ctx.http.apnsRequests.length).toBe(beforeDup);
           }),
-        });
-        // Device B: sandbox push-only (LA disabled, notifications enabled).
-        yield* story.dpopJson(dpopKey, token.access_token, "/v1/mobile/devices", {
-          method: "POST",
-          body: encodeBody({
-            deviceId: "ios-push-only",
-            label: "Push-only iPad",
-            platform: "ios",
-            iosMajorVersion: 18,
-            bundleId: "com.t3tools.t3code.dev",
-            apsEnvironment: "sandbox",
-            pushToken: "push-only-1",
-            preferences: {
-              liveActivitiesEnabled: false,
-              notificationsEnabled: true,
-              notifyOnApproval: true,
-              notifyOnInput: true,
-              notifyOnCompletion: true,
-              notifyOnFailure: true,
-            },
-          }),
-        });
-        // Device C: notifications disabled (quiet device).
-        yield* story.dpopJson(dpopKey, token.access_token, "/v1/mobile/devices", {
-          method: "POST",
-          body: encodeBody({
-            deviceId: "ios-quiet",
-            label: "Quiet iPhone",
-            platform: "ios",
-            iosMajorVersion: 18,
-            pushToken: "push-quiet-1",
-            preferences: {
-              liveActivitiesEnabled: false,
-              notificationsEnabled: false,
-              notifyOnApproval: true,
-              notifyOnInput: true,
-              notifyOnCompletion: true,
-              notifyOnFailure: true,
-            },
-          }),
-        });
+        ),
 
-        // Register ios-prod's active Live Activity token before publishing so updates flow through the APNs queue.
-        const regLa = yield* story.dpopJson(
-          dpopKey,
-          token.access_token,
-          "/v1/mobile/live-activities",
-          {
-            method: "POST",
-            body: encodeBody({ deviceId: "ios-prod", activityPushToken: "la-prod-token-1" }),
-          },
-        );
-        expect(regLa.status).toBe(200);
-        yield* story.drainApnsQueue();
-        story.http.apnsRequests.length = 0;
+        // Completion sends sandbox alert push to push-only iPad and still skips quiet device.
+        External.clearRecorded("apns"),
+        Story.advance("5 seconds"),
+        Host.publishActivity(box, "thread-1", { phase: "completed", headline: "All green" }),
+        Story.ok(),
+        Story.drainApns(),
+        Story.expect("push-only iPad receives sandbox alert", ({ ctx }) => {
+          const alert = ctx.http.apnsRequests.find((req) =>
+            req.url.includes("api.sandbox.push.apple.com/3/device/push-only-1"),
+          );
+          expect(alert?.headers["apns-push-type"]).toBe("alert");
+          expect(
+            ctx.http.apnsRequests.filter((req) => req.url.includes("push-quiet-1")),
+          ).toHaveLength(0);
+        }),
 
-        // 1. Rejects tampered top-level state and replayed jti and rate-limited publish.
-        const runningState = makeActivity(host.environmentId, "thread-1", {
-          updatedAt: DateTime.formatIso(yield* DateTime.now),
-        });
-        const tampered = yield* publishActivity({
-          story,
-          host,
-          environmentCredential: linked.environmentCredential,
-          threadId: "thread-1",
-          state: runningState,
-          overrideBodyState: { ...runningState, headline: "Tampered headline" },
-        });
-        expect(tampered.status).toBe(401);
-
-        story.rateLimits.allowAgentActivityPublish = () => false;
-        const rateLimited = yield* publishActivity({
-          story,
-          host,
-          environmentCredential: linked.environmentCredential,
-          threadId: "thread-1",
-          state: runningState,
-        });
-        expect(rateLimited.status).toBe(429);
-        story.rateLimits.allowAgentActivityPublish = () => true;
-
-        // 2. Valid publish + replay rejection.
-        const fixedJti = NodeCrypto.randomUUID();
-        const published = yield* publishActivity({
-          story,
-          host,
-          environmentCredential: linked.environmentCredential,
-          threadId: "thread-1",
-          state: runningState,
-          jti: fixedJti,
-        });
-        expect(published.status).toBe(200);
-        const replayed = yield* publishActivity({
-          story,
-          host,
-          environmentCredential: linked.environmentCredential,
-          threadId: "thread-1",
-          state: runningState,
-          jti: fixedJti,
-        });
-        expect(replayed.status).toBe(401);
-
-        // Save a copy of the queued signed job to test DeliveryAttempts deduplication after draining.
-        const firstBatchCopy = [...story.queues.apnsJobs];
-        expect(firstBatchCopy.length).toBeGreaterThan(0);
-
-        yield* story.drainApnsQueue();
-        // Device A received a production-host liveactivity update push with its custom bundleId topic.
-        const prodUpdate = story.http.apnsRequests.find((req) =>
-          req.url.includes("api.push.apple.com/3/device/la-prod-token-1"),
-        );
-        expect(prodUpdate).toBeDefined();
-        expect(prodUpdate?.headers["apns-topic"]).toBe("com.t3tools.t3code.push-type.liveactivity");
-        // Quiet device received zero APNs requests.
-        expect(
-          story.http.apnsRequests.filter((req) => req.url.includes("push-quiet-1")),
-        ).toHaveLength(0);
-
-        // Re-delivering the exact same signed queue batch is deduplicated by DeliveryAttempts (0 new APNs calls).
-        const apnsCountBeforeDup = story.http.apnsRequests.length;
-        yield* story.run(
-          Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
-            deliveries.processBatch(Stream.fromIterable(firstBatchCopy.map((body) => ({ body })))),
+        // APNs 410 Unregistered clears the dead Live Activity token in Postgres.
+        External.setApnsResponder((req) =>
+          req.url.includes("la-prod-token-1")
+            ? new Response('{"reason":"Unregistered"}', { status: 410 })
+            : new Response("{}", { status: 200, headers: { "apns-id": "ok-id" } }),
+        ),
+        Story.advance("5 seconds"),
+        Host.publishActivity(box, "thread-2", {
+          phase: "waiting_for_approval",
+          headline: "Need approval",
+        }),
+        Story.ok(),
+        Story.drainApns(),
+        External.setApnsResponder(undefined),
+        Story.expect("410 invalidated Live Activity token", ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.db
+              .select()
+              .from(relayLiveActivities)
+              .where(eq(relayLiveActivities.deviceId, "ios-prod")),
+          ).pipe(
+            Effect.map((rows) => {
+              expect(rows[0]?.activityPushToken).toBeNull();
+            }),
           ),
-        );
-        expect(story.http.apnsRequests.length).toBe(apnsCountBeforeDup);
+        ),
 
-        // 3. Publish completion -> LA update on ios-prod + push-only alert on ios-push-only.
-        story.http.apnsRequests.length = 0;
-
-        yield* TestClock.adjust("5 seconds");
-        const doneState = makeActivity(host.environmentId, "thread-1", {
-          phase: "completed",
-          headline: "All green",
-          updatedAt: DateTime.formatIso(yield* DateTime.now),
-        });
-        const doneRes = yield* publishActivity({
-          story,
-          host,
-          environmentCredential: linked.environmentCredential,
-          threadId: "thread-1",
-          state: doneState,
-        });
-        expect(doneRes.status).toBe(200);
-        yield* story.drainApnsQueue();
-
-        // Push-only iPad gets a sandbox alert push describing the completed thread.
-        const pushOnlyAlert = story.http.apnsRequests.find((req) =>
-          req.url.includes("api.sandbox.push.apple.com/3/device/push-only-1"),
-        );
-        expect(pushOnlyAlert).toBeDefined();
-        expect(pushOnlyAlert?.headers["apns-push-type"]).toBe("alert");
-        expect(
-          story.http.apnsRequests.filter((req) => req.url.includes("push-quiet-1")),
-        ).toHaveLength(0);
-
-        // 4. APNs 410 Unregistered invalidates the dead Live Activity token in Postgres.
-        story.http.setApnsResponder((req) => {
-          if (req.url.includes("la-prod-token-1")) {
-            return new Response('{"reason":"Unregistered"}', { status: 410 });
-          }
-          return new Response("{}", { status: 200, headers: { "apns-id": "ok-id" } });
-        });
-        yield* TestClock.adjust("5 seconds");
-        yield* publishActivity({
-          story,
-          host,
-          environmentCredential: linked.environmentCredential,
-          threadId: "thread-2",
-          state: makeActivity(host.environmentId, "thread-2", {
-            phase: "waiting_for_approval",
-            headline: "Need approval",
-            updatedAt: DateTime.formatIso(yield* DateTime.now),
-          }),
-        });
-        yield* story.drainApnsQueue();
-        story.http.setApnsResponder(undefined);
-
-        const laRows = yield* Effect.promise(() =>
-          story.db
-            .select()
-            .from(relayLiveActivities)
-            .where(eq(relayLiveActivities.deviceId, "ios-prod")),
-        );
-        expect(laRows[0]?.activityPushToken).toBeNull();
-
-        // 5. DeliveryAttempts lease reclaim: an abandoned claim can be reclaimed once its lease expires.
-        const claimInput = {
-          sourceJobId: "claim-reclaim-1",
-          kind: "push_notification",
-          userId: user.userId,
-          deviceId: "ios-prod",
-          environmentId: host.environmentId,
-          threadId: "thread-1",
-          token: "push-prod-1",
-        };
-        const firstClaim = yield* story.run(
-          Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (attempts) =>
-            attempts.claimSourceJob(claimInput),
-          ),
-        );
-        expect(firstClaim).toBe("claimed");
-        const secondClaim = yield* story.run(
-          Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (attempts) =>
-            attempts.claimSourceJob(claimInput),
-          ),
-        );
-        expect(secondClaim).toBe("in_flight");
-        yield* TestClock.adjust("11 minutes");
-        const reclaimed = yield* story.run(
-          Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (attempts) =>
-            attempts.claimSourceJob(claimInput),
-          ),
-        );
-        expect(reclaimed).toBe("claimed");
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect(
-    "routes Android activity through real FCM queue + RS256 OAuth client with user_hash, coalescing, silent replays, and rotated-token drops",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(START_TIME);
-        const story = yield* make();
-        const user = story.clerk.addUser("user_fcm");
-        const dpopKey = makeTestDpopKey();
-        const token = yield* story.exchangeDpopToken(user, dpopKey);
-        const host = makeTestHost(EnvironmentId.make("env-fcm-1"));
-        const linked = yield* story.linkEnvironment(user, host, { managedTunnelsEnabled: false });
-
-        // Publish a running thread first, then register an Android 2.4.0 device to verify silent registration replay.
-        yield* publishActivity({
-          story,
-          host,
-          environmentCredential: linked.environmentCredential,
-          threadId: "thread-a",
-          state: makeActivity(host.environmentId, "thread-a", {
-            updatedAt: DateTime.formatIso(yield* DateTime.now),
-          }),
-        });
-
-        // Register modern Android (2.4.0 -> user_hash), legacy Android (2.3.0 -> user_id), and muted Android (both off).
-        yield* story.dpopJson(dpopKey, token.access_token, "/v1/mobile/devices", {
-          method: "POST",
-          body: encodeBody({
-            deviceId: "android-modern",
-            label: "Modern Pixel",
-            platform: "android",
-            androidApiLevel: 35,
-            appVersion: "2.4.0",
-            pushToken: "fcm-modern-v1",
-            preferences: {
-              liveActivitiesEnabled: true,
-              notificationsEnabled: true,
-              notifyOnApproval: true,
-              notifyOnInput: true,
-              notifyOnCompletion: true,
-              notifyOnFailure: true,
-            },
-          }),
-        });
-        yield* story.dpopJson(dpopKey, token.access_token, "/v1/mobile/devices", {
-          method: "POST",
-          body: encodeBody({
-            deviceId: "android-legacy",
-            label: "Legacy Pixel",
-            platform: "android",
-            androidApiLevel: 34,
-            appVersion: "2.3.0",
-            pushToken: "fcm-legacy-v1",
-            preferences: {
-              liveActivitiesEnabled: true,
-              notificationsEnabled: true,
-              notifyOnApproval: true,
-              notifyOnInput: true,
-              notifyOnCompletion: true,
-              notifyOnFailure: true,
-            },
-          }),
-        });
-        yield* story.dpopJson(dpopKey, token.access_token, "/v1/mobile/devices", {
-          method: "POST",
-          body: encodeBody({
-            deviceId: "android-off",
-            label: "Muted Pixel",
-            platform: "android",
-            androidApiLevel: 35,
-            appVersion: "2.4.0",
-            pushToken: "fcm-off-v1",
-            preferences: {
-              liveActivitiesEnabled: false,
-              notificationsEnabled: false,
-              notifyOnApproval: true,
-              notifyOnInput: true,
-              notifyOnCompletion: true,
-              notifyOnFailure: true,
-            },
-          }),
-        });
-
-        const replayDrain = yield* story.drainFcmQueue();
-        expect(replayDrain.acked).toBe(replayDrain.processed);
-        expect(replayDrain.retried).toBe(0);
-
-        const fcmPayloads = () =>
-          story.http.fcmRequests.map((req) => {
-            const parsed = decodeJson(req.bodyText) as {
-              readonly message: {
-                readonly token: string;
-                readonly data: Record<string, string>;
-              };
+        // DeliveryAttempts claim lease prevents duplicate claims while live and reclaims after 10m expiry.
+        Story.expect("claim lease blocks while active", ({ ctx }) =>
+          Effect.gen(function* () {
+            const claimInput = {
+              sourceJobId: "claim-reclaim-1",
+              kind: "push_notification",
+              userId: alice.userId,
+              deviceId: "ios-prod",
+              environmentId: box.id,
+              threadId: "thread-1",
+              token: "push-prod-1",
             };
-            return parsed.message;
-          });
-
-        const replayMessages = fcmPayloads();
-        const modernReplay = replayMessages.find((m) => m.token === "fcm-modern-v1");
-        const legacyReplay = replayMessages.find((m) => m.token === "fcm-legacy-v1");
-        expect(modernReplay).toBeDefined();
-        expect(modernReplay?.data.alert_id).toBeUndefined();
-        expect(modernReplay?.data.user_hash).toBeDefined();
-        expect(modernReplay?.data.user_id).toBeUndefined();
-        expect(legacyReplay?.data.user_id).toBe(user.userId);
-        // Registration replay for a muted device sends only a silent clear/dismissal (no alert, no activity rows).
-        const offReplay = replayMessages.find((m) => m.token === "fcm-off-v1");
-        expect(offReplay?.data.alert_id).toBeUndefined();
-        expect(offReplay?.data.active).toBe("false");
-
-        // Burst two updates for the same thread before draining: queue batch coalesces to the newest state & alerts on completion!
-        // Muted android-off receives zero messages on publish.
-        story.http.fcmRequests.length = 0;
-        yield* TestClock.adjust("5 seconds");
-        yield* publishActivity({
-          story,
-          host,
-          environmentCredential: linked.environmentCredential,
-          threadId: "thread-a",
-          state: makeActivity(host.environmentId, "thread-a", {
-            phase: "running",
-            headline: "Step 2",
-            updatedAt: DateTime.formatIso(yield* DateTime.now),
+            const first = yield* ctx.run(
+              Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
+                a.claimSourceJob(claimInput),
+              ),
+            );
+            const second = yield* ctx.run(
+              Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
+                a.claimSourceJob(claimInput),
+              ),
+            );
+            expect(first).toBe("claimed");
+            expect(second).toBe("in_flight");
           }),
-        });
-        yield* TestClock.adjust("2 seconds");
-        yield* publishActivity({
-          story,
-          host,
-          environmentCredential: linked.environmentCredential,
-          threadId: "thread-a",
-          state: makeActivity(host.environmentId, "thread-a", {
-            phase: "completed",
-            headline: "Finished",
-            updatedAt: DateTime.formatIso(yield* DateTime.now),
-          }),
-        });
-        yield* story.drainFcmQueue();
-        const modernBurst = fcmPayloads().filter((m) => m.token === "fcm-modern-v1");
-        expect(modernBurst).toHaveLength(1);
-        expect(modernBurst[0]?.data.alert_title).toBeDefined();
-        expect(fcmPayloads().filter((m) => m.token === "fcm-off-v1")).toHaveLength(0);
+        ),
+        Story.advance("11 minutes"),
+        Story.expect("expired claim lease is reclaimed", ({ ctx }) =>
+          ctx
+            .run(
+              Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
+                a.claimSourceJob({
+                  sourceJobId: "claim-reclaim-1",
+                  kind: "push_notification",
+                  userId: alice.userId,
+                  deviceId: "ios-prod",
+                  environmentId: box.id,
+                  threadId: "thread-1",
+                  token: "push-prod-1",
+                }),
+              ),
+            )
+            .pipe(
+              Effect.map((reclaimed) => {
+                expect(reclaimed).toBe("claimed");
+              }),
+            ),
+        ),
+      );
+    },
+  );
 
-        // Rotate modern device's push token before draining a queued update: stale job is dropped (0 sends to old token).
-        story.http.fcmRequests.length = 0;
-        yield* TestClock.adjust("5 seconds");
-        yield* publishActivity({
-          story,
-          host,
-          environmentCredential: linked.environmentCredential,
-          threadId: "thread-b",
-          state: makeActivity(host.environmentId, "thread-b", {
-            phase: "waiting_for_approval",
-            headline: "Approve me",
-            updatedAt: DateTime.formatIso(yield* DateTime.now),
-          }),
-        });
-        // Rotate token in DB before queue drains.
-        yield* Effect.promise(() =>
-          story.db
-            .update(relayMobileDevices)
-            .set({ pushToken: "fcm-modern-v2" })
-            .where(eq(relayMobileDevices.deviceId, "android-modern")),
+  it.effect(
+    "routes Android activity through FCM with user_hash, silent registration replays, batch coalescing, and rotated-token drops",
+    () => {
+      const alice = User.ref("user_fcm");
+      const box = Host.ref("env-fcm-1");
+      const modern = Device.android("android-modern", {
+        label: "Modern Pixel",
+        appVersion: "2.4.0",
+        pushToken: "fcm-modern-v1",
+      });
+      const legacy = Device.android("android-legacy", {
+        label: "Legacy Pixel",
+        androidApiLevel: 34,
+        appVersion: "2.3.0",
+        pushToken: "fcm-legacy-v1",
+      });
+      const muted = Device.android("android-off", {
+        label: "Muted Pixel",
+        pushToken: "fcm-off-v1",
+        preferences: { liveActivitiesEnabled: false, notificationsEnabled: false },
+      });
+
+      const parseFcmMessages = (requests: ReadonlyArray<{ readonly bodyText: string }>) =>
+        requests.map(
+          (req) =>
+            (
+              decodeJson(req.bodyText) as {
+                readonly message: {
+                  readonly token: string;
+                  readonly data: Record<string, string>;
+                };
+              }
+            ).message,
         );
-        yield* story.drainFcmQueue();
-        expect(fcmPayloads().filter((m) => m.token === "fcm-modern-v1")).toHaveLength(0);
-      }).pipe(Effect.scoped),
+
+      return story(
+        User.link(alice, box, { managedTunnelsEnabled: false }),
+        Host.publishActivity(box, "thread-a"),
+        Story.ok(),
+
+        User.registerDevice(alice, modern),
+        Story.ok(),
+        User.registerDevice(alice, legacy),
+        Story.ok(),
+        User.registerDevice(alice, muted),
+        Story.ok(),
+
+        // Registration replay sends user_hash on 2.4.0, user_id on 2.3.0, and silent clear on muted device.
+        Story.drainFcm({ retried: 0 }),
+        Story.expect("modern/legacy/muted replay payloads match contract", ({ ctx }) => {
+          const messages = parseFcmMessages(ctx.http.fcmRequests);
+          const modernMsg = messages.find((m) => m.token === "fcm-modern-v1");
+          const legacyMsg = messages.find((m) => m.token === "fcm-legacy-v1");
+          const offMsg = messages.find((m) => m.token === "fcm-off-v1");
+          expect(modernMsg?.data.alert_id).toBeUndefined();
+          expect(modernMsg?.data.user_hash).toBeDefined();
+          expect(modernMsg?.data.user_id).toBeUndefined();
+          expect(legacyMsg?.data.user_id).toBe(alice.userId);
+          expect(offMsg?.data.alert_id).toBeUndefined();
+          expect(offMsg?.data.active).toBe("false");
+        }),
+
+        // Burst two updates before draining: queue coalesces to latest completion alert; muted gets nothing.
+        External.clearRecorded("fcm"),
+        Story.advance("5 seconds"),
+        Host.publishActivity(box, "thread-a", { phase: "running", headline: "Step 2" }),
+        Story.ok(),
+        Story.advance("2 seconds"),
+        Host.publishActivity(box, "thread-a", { phase: "completed", headline: "Finished" }),
+        Story.ok(),
+        Story.drainFcm(),
+        Story.expect("burst coalesced to 1 completion alert", ({ ctx }) => {
+          const messages = parseFcmMessages(ctx.http.fcmRequests);
+          const modernBurst = messages.filter((m) => m.token === "fcm-modern-v1");
+          expect(modernBurst).toHaveLength(1);
+          expect(modernBurst[0]?.data.alert_title).toBeDefined();
+          expect(messages.filter((m) => m.token === "fcm-off-v1")).toHaveLength(0);
+        }),
+
+        // Rotating push token before queue drain drops stale queued job.
+        External.clearRecorded("fcm"),
+        Story.advance("5 seconds"),
+        Host.publishActivity(box, "thread-b", {
+          phase: "waiting_for_approval",
+          headline: "Approve me",
+        }),
+        Story.ok(),
+        Story.do("rotate modern device token before drain", ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.db
+              .update(relayMobileDevices)
+              .set({ pushToken: "fcm-modern-v2" })
+              .where(eq(relayMobileDevices.deviceId, "android-modern")),
+          ),
+        ),
+        Story.drainFcm(),
+        Story.expect("stale v1 token receives zero sends", ({ ctx }) => {
+          const sentToOld = parseFcmMessages(ctx.http.fcmRequests).filter(
+            (m) => m.token === "fcm-modern-v1",
+          );
+          expect(sentToOld).toHaveLength(0);
+        }),
+      );
+    },
   );
 
   it.effect(
     "prunes expired activity rows, abandoned Live Activities, 30-day tokenless devices, and 30-day revoked links on cron",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(START_TIME);
-        const story = yield* make();
-        const daysAgo = (days: number) =>
-          DateTime.formatIso(DateTime.makeUnsafe(START_TIME - days * 86_400_000));
-        const minutesAgo = (minutes: number) =>
-          DateTime.formatIso(DateTime.makeUnsafe(START_TIME - minutes * 60_000));
+    () => {
+      const daysAgo = (days: number) =>
+        DateTime.formatIso(DateTime.makeUnsafe(DEFAULT_START_TIME - days * 86_400_000));
+      const minutesAgo = (minutes: number) =>
+        DateTime.formatIso(DateTime.makeUnsafe(DEFAULT_START_TIME - minutes * 60_000));
+      const envPrune = EnvironmentId.make("env-prune");
 
-        // 1. Seed activity rows: old completed (>30m), expired running (>2h), and fresh running.
-        const envPrune = EnvironmentId.make("env-prune");
-        yield* Effect.promise(() =>
-          story.db.insert(relayAgentActivityRows).values([
-            {
-              environmentId: envPrune,
-              environmentPublicKey: "pk-prune",
-              threadId: "done-old",
-              stateJson: makeActivity(envPrune, "done-old", {
-                phase: "completed",
-                headline: "Done",
-                updatedAt: minutesAgo(31),
-              }),
-              updatedAt: minutesAgo(31),
-              createdAt: minutesAgo(60),
-            },
-            {
-              environmentId: envPrune,
-              environmentPublicKey: "pk-prune",
-              threadId: "active-expired",
-              stateJson: makeActivity(envPrune, "active-expired", {
-                phase: "running",
-                headline: "Stuck",
-                updatedAt: minutesAgo(24 * 60 + 1),
-              }),
-              updatedAt: minutesAgo(24 * 60 + 1),
-              createdAt: minutesAgo(24 * 60 + 1),
-            },
-            {
-              environmentId: envPrune,
-              environmentPublicKey: "pk-prune",
-              threadId: "active-fresh",
-              stateJson: makeActivity(envPrune, "active-fresh", {
-                phase: "running",
-                headline: "Live",
-                updatedAt: minutesAgo(2),
-              }),
-              updatedAt: minutesAgo(2),
-              createdAt: minutesAgo(2),
-            },
-          ]),
-        );
+      return story(
+        Story.do("seed expired and fresh rows across activity, devices, LA, and links", ({ ctx }) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(() =>
+              ctx.db.insert(relayAgentActivityRows).values([
+                {
+                  environmentId: envPrune,
+                  environmentPublicKey: "pk-prune",
+                  threadId: "done-old",
+                  stateJson: makeActivityState(envPrune, "done-old", {
+                    phase: "completed",
+                    headline: "Done",
+                    updatedAt: minutesAgo(31),
+                  }),
+                  updatedAt: minutesAgo(31),
+                  createdAt: minutesAgo(60),
+                },
+                {
+                  environmentId: envPrune,
+                  environmentPublicKey: "pk-prune",
+                  threadId: "active-expired",
+                  stateJson: makeActivityState(envPrune, "active-expired", {
+                    phase: "running",
+                    headline: "Stuck",
+                    updatedAt: minutesAgo(24 * 60 + 1),
+                  }),
+                  updatedAt: minutesAgo(24 * 60 + 1),
+                  createdAt: minutesAgo(24 * 60 + 1),
+                },
+                {
+                  environmentId: envPrune,
+                  environmentPublicKey: "pk-prune",
+                  threadId: "active-fresh",
+                  stateJson: makeActivityState(envPrune, "active-fresh", {
+                    phase: "running",
+                    headline: "Live",
+                    updatedAt: minutesAgo(2),
+                  }),
+                  updatedAt: minutesAgo(2),
+                  createdAt: minutesAgo(2),
+                },
+              ]),
+            );
+            yield* Effect.promise(() =>
+              ctx.db.insert(relayMobileDevices).values([
+                {
+                  userId: "user_prune",
+                  deviceId: "dev-dead-31d",
+                  label: "Old Dead",
+                  platform: "ios",
+                  iosMajorVersion: 18,
+                  pushToken: null,
+                  pushToStartToken: null,
+                  preferencesJson: ALL_ENABLED_PREFERENCES,
+                  createdAt: daysAgo(60),
+                  updatedAt: daysAgo(31),
+                },
+                {
+                  userId: "user_prune",
+                  deviceId: "dev-armed-31d",
+                  label: "Armed Old",
+                  platform: "ios",
+                  iosMajorVersion: 18,
+                  pushToken: null,
+                  pushToStartToken: null,
+                  preferencesJson: ALL_ENABLED_PREFERENCES,
+                  createdAt: daysAgo(60),
+                  updatedAt: daysAgo(31),
+                },
+                {
+                  userId: "user_prune",
+                  deviceId: "dev-recent-29d",
+                  label: "Recent Dead",
+                  platform: "ios",
+                  iosMajorVersion: 18,
+                  pushToken: null,
+                  pushToStartToken: null,
+                  preferencesJson: ALL_ENABLED_PREFERENCES,
+                  createdAt: daysAgo(60),
+                  updatedAt: daysAgo(29),
+                },
+                {
+                  userId: "user_prune",
+                  deviceId: "dev-healthy",
+                  label: "Healthy",
+                  platform: "ios",
+                  iosMajorVersion: 18,
+                  pushToken: "healthy-token",
+                  pushToStartToken: null,
+                  preferencesJson: ALL_ENABLED_PREFERENCES,
+                  createdAt: daysAgo(60),
+                  updatedAt: daysAgo(45),
+                },
+              ]),
+            );
+            yield* Effect.promise(() =>
+              ctx.db.insert(relayLiveActivities).values([
+                {
+                  userId: "user_prune",
+                  deviceId: "dev-dead-31d",
+                  activityPushToken: null,
+                  lastAggregateJson: null,
+                  endedAt: null,
+                  updatedAt: daysAgo(31),
+                  createdAt: daysAgo(60),
+                },
+                {
+                  userId: "user_prune",
+                  deviceId: "dev-armed-31d",
+                  activityPushToken: "armed-la",
+                  lastAggregateJson: null,
+                  endedAt: null,
+                  updatedAt: daysAgo(31),
+                  createdAt: daysAgo(60),
+                },
+                {
+                  userId: "user_prune",
+                  deviceId: "dev-healthy",
+                  activityPushToken: "live-la",
+                  lastAggregateJson: {
+                    title: "Old",
+                    subtitle: "Done",
+                    activeCount: 0,
+                    updatedAt: daysAgo(2),
+                    activities: [],
+                  },
+                  endedAt: daysAgo(2),
+                  updatedAt: daysAgo(2),
+                  createdAt: daysAgo(5),
+                },
+              ]),
+            );
+            yield* Effect.promise(() =>
+              ctx.db.insert(relayEnvironmentLinks).values([
+                {
+                  userId: "user_prune",
+                  environmentId: "env-revoked-old",
+                  environmentPublicKey: "pk-1",
+                  environmentLabel: "Old",
+                  endpointHttpBaseUrl: "http://127.0.0.1:3773",
+                  endpointWsBaseUrl: "ws://127.0.0.1:3773",
+                  endpointProviderKind: "manual",
+                  notificationsEnabled: true,
+                  liveActivitiesEnabled: true,
+                  managedTunnelsEnabled: false,
+                  holdWebhooksWhileOffline: false,
+                  revokedAt: daysAgo(31),
+                  createdAt: daysAgo(60),
+                  updatedAt: daysAgo(31),
+                },
+                {
+                  userId: "user_prune",
+                  environmentId: "env-revoked-recent",
+                  environmentPublicKey: "pk-2",
+                  environmentLabel: "Recent",
+                  endpointHttpBaseUrl: "http://127.0.0.1:3773",
+                  endpointWsBaseUrl: "ws://127.0.0.1:3773",
+                  endpointProviderKind: "manual",
+                  notificationsEnabled: true,
+                  liveActivitiesEnabled: true,
+                  managedTunnelsEnabled: false,
+                  holdWebhooksWhileOffline: false,
+                  revokedAt: daysAgo(29),
+                  createdAt: daysAgo(60),
+                  updatedAt: daysAgo(29),
+                },
+              ]),
+            );
+          }),
+        ),
+        Story.cron(),
+        Story.expect("only fresh/active/recent records survive cron pruning", ({ ctx }) =>
+          Effect.gen(function* () {
+            const remainingActivity = yield* Effect.promise(() =>
+              ctx.db.select().from(relayAgentActivityRows),
+            );
+            expect(remainingActivity.map((r) => r.threadId)).toEqual(["active-fresh"]);
 
-        // 2. Seed tokenless device >30 days old (with a Live Activity) vs recent tokenless device & healthy device.
-        const allEnabledPrefs = {
-          liveActivitiesEnabled: true,
-          notificationsEnabled: true,
-          notifyOnApproval: true,
-          notifyOnInput: true,
-          notifyOnCompletion: true,
-          notifyOnFailure: true,
-        };
-        yield* Effect.promise(() =>
-          story.db.insert(relayMobileDevices).values([
-            {
-              userId: "user_prune",
-              deviceId: "dev-dead-31d",
-              label: "Old Dead",
-              platform: "ios",
-              iosMajorVersion: 18,
-              pushToken: null,
-              pushToStartToken: null,
-              preferencesJson: allEnabledPrefs,
-              createdAt: daysAgo(60),
-              updatedAt: daysAgo(31),
-            },
-            {
-              userId: "user_prune",
-              deviceId: "dev-armed-31d",
-              label: "Armed Old",
-              platform: "ios",
-              iosMajorVersion: 18,
-              pushToken: null,
-              pushToStartToken: null,
-              preferencesJson: allEnabledPrefs,
-              createdAt: daysAgo(60),
-              updatedAt: daysAgo(31),
-            },
-            {
-              userId: "user_prune",
-              deviceId: "dev-recent-29d",
-              label: "Recent Dead",
-              platform: "ios",
-              iosMajorVersion: 18,
-              pushToken: null,
-              pushToStartToken: null,
-              preferencesJson: allEnabledPrefs,
-              createdAt: daysAgo(60),
-              updatedAt: daysAgo(29),
-            },
-            {
-              userId: "user_prune",
-              deviceId: "dev-healthy",
-              label: "Healthy",
-              platform: "ios",
-              iosMajorVersion: 18,
-              pushToken: "healthy-token",
-              pushToStartToken: null,
-              preferencesJson: allEnabledPrefs,
-              createdAt: daysAgo(60),
-              updatedAt: daysAgo(45),
-            },
-          ]),
-        );
-        yield* Effect.promise(() =>
-          story.db.insert(relayLiveActivities).values([
-            {
-              userId: "user_prune",
-              deviceId: "dev-dead-31d",
-              activityPushToken: null,
-              lastAggregateJson: null,
-              endedAt: null,
-              updatedAt: daysAgo(31),
-              createdAt: daysAgo(60),
-            },
-            {
-              userId: "user_prune",
-              deviceId: "dev-armed-31d",
-              activityPushToken: "armed-la",
-              lastAggregateJson: null,
-              endedAt: null,
-              updatedAt: daysAgo(31),
-              createdAt: daysAgo(60),
-            },
-            {
-              userId: "user_prune",
-              deviceId: "dev-healthy",
-              activityPushToken: "live-la",
-              lastAggregateJson: {
-                title: "Old",
-                subtitle: "Done",
-                activeCount: 0,
-                updatedAt: daysAgo(2),
-                activities: [],
-              },
-              endedAt: daysAgo(2),
-              updatedAt: daysAgo(2),
-              createdAt: daysAgo(5),
-            },
-          ]),
-        );
+            const remainingDevices = yield* Effect.promise(() =>
+              ctx.db.select().from(relayMobileDevices),
+            );
+            expect(remainingDevices.map((d) => d.deviceId).toSorted()).toEqual([
+              "dev-armed-31d",
+              "dev-healthy",
+              "dev-recent-29d",
+            ]);
 
-        // 3. Seed revoked link >30d vs recent revoked link.
-        yield* Effect.promise(() =>
-          story.db.insert(relayEnvironmentLinks).values([
-            {
-              userId: "user_prune",
-              environmentId: "env-revoked-old",
-              environmentPublicKey: "pk-1",
-              environmentLabel: "Old",
-              endpointHttpBaseUrl: "http://127.0.0.1:3773",
-              endpointWsBaseUrl: "ws://127.0.0.1:3773",
-              endpointProviderKind: "manual",
-              notificationsEnabled: true,
-              liveActivitiesEnabled: true,
-              managedTunnelsEnabled: false,
-              holdWebhooksWhileOffline: false,
-              revokedAt: daysAgo(31),
-              createdAt: daysAgo(60),
-              updatedAt: daysAgo(31),
-            },
-            {
-              userId: "user_prune",
-              environmentId: "env-revoked-recent",
-              environmentPublicKey: "pk-2",
-              environmentLabel: "Recent",
-              endpointHttpBaseUrl: "http://127.0.0.1:3773",
-              endpointWsBaseUrl: "ws://127.0.0.1:3773",
-              endpointProviderKind: "manual",
-              notificationsEnabled: true,
-              liveActivitiesEnabled: true,
-              managedTunnelsEnabled: false,
-              holdWebhooksWhileOffline: false,
-              revokedAt: daysAgo(29),
-              createdAt: daysAgo(60),
-              updatedAt: daysAgo(29),
-            },
-          ]),
-        );
+            const healthyLa = yield* Effect.promise(() =>
+              ctx.db
+                .select()
+                .from(relayLiveActivities)
+                .where(eq(relayLiveActivities.deviceId, "dev-healthy")),
+            );
+            expect(healthyLa[0]?.lastAggregateJson).toBeNull();
 
-        yield* story.runCron();
-
-        const remainingActivity = yield* Effect.promise(() =>
-          story.db.select().from(relayAgentActivityRows),
-        );
-        expect(remainingActivity.map((r) => r.threadId)).toEqual(["active-fresh"]);
-
-        const remainingDevices = yield* Effect.promise(() =>
-          story.db.select().from(relayMobileDevices),
-        );
-        expect(remainingDevices.map((d) => d.deviceId).toSorted()).toEqual([
-          "dev-armed-31d",
-          "dev-healthy",
-          "dev-recent-29d",
-        ]);
-
-        const healthyLa = yield* Effect.promise(() =>
-          story.db
-            .select()
-            .from(relayLiveActivities)
-            .where(eq(relayLiveActivities.deviceId, "dev-healthy")),
-        );
-        expect(healthyLa[0]?.lastAggregateJson).toBeNull();
-
-        const remainingLinks = yield* Effect.promise(() =>
-          story.db.select().from(relayEnvironmentLinks),
-        );
-        expect(remainingLinks.map((l) => l.environmentId)).toEqual(["env-revoked-recent"]);
-      }).pipe(Effect.scoped),
+            const remainingLinks = yield* Effect.promise(() =>
+              ctx.db.select().from(relayEnvironmentLinks),
+            );
+            expect(remainingLinks.map((l) => l.environmentId)).toEqual(["env-revoked-recent"]);
+          }),
+        ),
+      );
+    },
   );
 });

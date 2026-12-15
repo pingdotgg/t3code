@@ -1,36 +1,20 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Test key generation (Ed25519/P-256/RSA) needs Node crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- Deterministic UUIDs for fake APNs/credential IDs.
 import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type * as Cloudflare from "@alchemy.run/cloudflare";
-import { EnvironmentId } from "@t3tools/contracts";
-import {
-  RelayAccessTokenType,
-  RelayDpopTokenExchangeGrantType,
-  RelayEnvironmentConnectScope,
-  RelayEnvironmentLinkResponse,
-  RelayEnvironmentStatusScope,
-  RelayJwtSubjectTokenType,
-  RelayMobileClientId,
-  RelayMobileRegistrationScope,
-  type RelayEnvironmentLinkScope,
-  type RelayPublicClientId,
-  type RelayT3ChatLink,
-} from "@t3tools/contracts/relay";
+import type { RelayT3ChatLink } from "@t3tools/contracts/relay";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   RELAY_HEALTH_REQUEST_TYP,
   RELAY_HEALTH_RESPONSE_TYP,
-  RELAY_LINK_PROOF_TYP,
   RELAY_MINT_REQUEST_TYP,
   RELAY_MINT_RESPONSE_TYP,
-  signRelayJwt,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Base64Url from "effect/encoding/Base64Url";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -45,40 +29,42 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 
-import * as AccountEmails from "../src/accounts/AccountEmails.ts";
-import * as AgentActivityPublisher from "../src/agentActivity/AgentActivityPublisher.ts";
-import * as ApnsDeliveries from "../src/agentActivity/ApnsDeliveries.ts";
-import * as ApnsDeliveryQueue from "../src/agentActivity/ApnsDeliveryQueue.ts";
-import * as ApnsProviderTokens from "../src/agentActivity/ApnsProviderTokens.ts";
-import * as FcmDeliveryQueueConsumer from "../src/agentActivity/FcmDeliveryQueueConsumer.ts";
-import * as FcmDeliveryQueueSender from "../src/agentActivity/FcmDeliveryQueueSender.ts";
-import * as IdentityProvider from "../src/auth/IdentityProvider.ts";
-import * as RelayConfiguration from "../src/Config.ts";
-import * as CloudflareApiPause from "../src/environments/CloudflareApiPause.ts";
-import * as EnvironmentCredentials from "../src/environments/EnvironmentCredentials.ts";
-import * as HostRequests from "../src/environments/HostRequests.ts";
-import * as ManagedEndpointProvider from "../src/environments/ManagedEndpointProvider.ts";
-import * as HookForwarder from "../src/hooks/HookForwarder.ts";
-import * as HookInbox from "../src/hooks/HookInbox.ts";
-import * as HookInboxStore from "../src/hooks/HookInboxStore.ts";
-import { sendUpstream, TUNNEL_OFFLINE_STATUS } from "../src/hooks/upstream.ts";
-import * as MobileTelemetry from "../src/mobileTelemetry/MobileTelemetry.ts";
-import * as RelayRuntime from "../src/runtime.ts";
-import { makePgliteRelayDb } from "./PGliteRelayDb.ts";
-
-export const TEST_RELAY_ISSUER = "https://relay.example.test";
-export const TEST_CLERK_AUDIENCE = "t3-code-relay";
-export const TEST_TUNNEL_DOMAIN = "tunnels.example.test";
-export const TEST_NAMESPACE = "dev-test";
-export const TEST_T3CHAT_BASE_URL = "https://t3.chat";
-export const TEST_T3CHAT_SECRET = "t3chat-test-shared-secret";
-export const TEST_CLERK_WEBHOOK_SECRET = `whsec_${Buffer.from("relay-test-clerk-webhook-secret").toString("base64")}`;
+import * as AccountEmails from "../../src/accounts/AccountEmails.ts";
+import * as AgentActivityPublisher from "../../src/agentActivity/AgentActivityPublisher.ts";
+import * as ApnsDeliveries from "../../src/agentActivity/ApnsDeliveries.ts";
+import * as ApnsDeliveryQueue from "../../src/agentActivity/ApnsDeliveryQueue.ts";
+import * as ApnsProviderTokens from "../../src/agentActivity/ApnsProviderTokens.ts";
+import * as FcmDeliveryQueueConsumer from "../../src/agentActivity/FcmDeliveryQueueConsumer.ts";
+import * as FcmDeliveryQueueSender from "../../src/agentActivity/FcmDeliveryQueueSender.ts";
+import * as IdentityProvider from "../../src/auth/IdentityProvider.ts";
+import * as RelayConfiguration from "../../src/Config.ts";
+import * as CloudflareApiPause from "../../src/environments/CloudflareApiPause.ts";
+import * as EnvironmentCredentials from "../../src/environments/EnvironmentCredentials.ts";
+import * as HostRequests from "../../src/environments/HostRequests.ts";
+import * as ManagedEndpointProvider from "../../src/environments/ManagedEndpointProvider.ts";
+import * as HookForwarder from "../../src/hooks/HookForwarder.ts";
+import * as HookInbox from "../../src/hooks/HookInbox.ts";
+import * as HookInboxStore from "../../src/hooks/HookInboxStore.ts";
+import { sendUpstream, TUNNEL_OFFLINE_STATUS } from "../../src/hooks/upstream.ts";
+import * as MobileTelemetry from "../../src/mobileTelemetry/MobileTelemetry.ts";
+import * as RelayRuntime from "../../src/runtime.ts";
+import { makePgliteRelayDb } from "../PGliteRelayDb.ts";
+import {
+  getTestKeys,
+  TEST_CLERK_AUDIENCE,
+  TEST_CLERK_WEBHOOK_SECRET,
+  TEST_NAMESPACE,
+  TEST_RELAY_ISSUER,
+  TEST_T3CHAT_BASE_URL,
+  TEST_T3CHAT_SECRET,
+  TEST_TUNNEL_DOMAIN,
+  type TestHostIdentity,
+} from "./Crypto.ts";
 
 const UNREACHABLE_HOOK_STATUSES = new Set([502, 503, 504, TUNNEL_OFFLINE_STATUS]);
 const BUSY_HOOK_STATUSES = new Set([429, 500]);
-
-const decodeLinkResponse = Schema.decodeUnknownEffect(RelayEnvironmentLinkResponse);
 
 const HostRelayHealthClaims = Schema.Struct({
   sub: Schema.String,
@@ -99,159 +85,13 @@ const jsonResponse = (body: unknown, status = 200, headers?: Record<string, stri
     headers: { "content-type": "application/json", ...headers },
   });
 
-const encodeJsonBody = (body: unknown) => JSON.stringify(body);
-
-const decodeJsonOrText = (text: string): unknown => {
+export const decodeJsonOrText = (text: string): unknown => {
   if (text.length === 0) return "";
   try {
     return JSON.parse(text);
   } catch {
     return text;
   }
-};
-
-interface CachedTestKeys {
-  readonly cloudMintPrivateKey: string;
-  readonly cloudMintPublicKey: string;
-  readonly apnsPrivateKey: string;
-  readonly fcmServiceAccountJson: string;
-}
-
-let cachedKeys: CachedTestKeys | undefined;
-
-const getTestKeys = (): CachedTestKeys => {
-  if (cachedKeys !== undefined) return cachedKeys;
-  const ed25519 = NodeCrypto.generateKeyPairSync("ed25519");
-  const cloudMintPrivateKey = ed25519.privateKey
-    .export({ type: "pkcs8", format: "pem" })
-    .toString();
-  const cloudMintPublicKey = ed25519.publicKey.export({ type: "spki", format: "pem" }).toString();
-
-  const apns = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const apnsPrivateKey = apns.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-
-  const fcm = NodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const fcmPrivateKey = fcm.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-  const fcmServiceAccountJson = JSON.stringify({
-    project_id: "t3code-test-project",
-    client_email: "fcm@t3code-test-project.iam.gserviceaccount.com",
-    private_key: fcmPrivateKey,
-    token_uri: "https://oauth2.googleapis.com/token",
-  });
-
-  cachedKeys = {
-    cloudMintPrivateKey,
-    cloudMintPublicKey,
-    apnsPrivateKey,
-    fcmServiceAccountJson,
-  };
-  return cachedKeys;
-};
-
-export interface TestHostIdentity {
-  readonly environmentId: EnvironmentId;
-  readonly privateKeyPem: string;
-  readonly publicKeyPem: string;
-  readonly publicKey: string;
-  readonly signJwt: (
-    payload: Record<string, unknown>,
-    header: { readonly typ: string },
-  ) => Effect.Effect<string>;
-}
-
-export const makeTestHost = (
-  environmentId = EnvironmentId.make(`env-${NodeCrypto.randomUUID()}`),
-): TestHostIdentity => {
-  const pair = NodeCrypto.generateKeyPairSync("ed25519");
-  const privateKeyPem = pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-  const publicKeyPem = pair.publicKey.export({ type: "spki", format: "pem" }).toString();
-  const rawPublic = pair.publicKey.export({ type: "spki", format: "der" }).subarray(-32);
-  const publicKey = Base64Url.encode(rawPublic);
-  return {
-    environmentId,
-    privateKeyPem,
-    publicKeyPem,
-    publicKey,
-    signJwt: (payload, header) =>
-      signRelayJwt({
-        privateKey: privateKeyPem,
-        payload,
-        typ: header.typ,
-      }).pipe(Effect.provide(RelayRuntime.layerWebcrypto), Effect.orDie),
-  };
-};
-
-export interface TestDpopKey {
-  readonly privateKey: NodeCrypto.KeyObject;
-  readonly publicJwk: {
-    readonly kty: "EC";
-    readonly crv: "P-256";
-    readonly x: string;
-    readonly y: string;
-  };
-  readonly thumbprint: string;
-  readonly signProof: (input: {
-    readonly method: string;
-    readonly url: string;
-    readonly iat: number;
-    readonly jti?: string;
-    readonly accessToken?: string;
-  }) => string;
-}
-
-export const makeTestDpopKey = (): TestDpopKey => {
-  const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const exported = publicKey.export({ format: "jwk" });
-  const publicJwk = {
-    kty: "EC" as const,
-    crv: "P-256" as const,
-    x: exported.x!,
-    y: exported.y!,
-  };
-  const thumbprint = Base64Url.encode(
-    NodeCrypto.createHash("sha256")
-      .update(
-        JSON.stringify({
-          crv: publicJwk.crv,
-          kty: publicJwk.kty,
-          x: publicJwk.x,
-          y: publicJwk.y,
-        }),
-      )
-      .digest(),
-  );
-  return {
-    privateKey,
-    publicJwk,
-    thumbprint,
-    signProof: ({ method, url, iat, jti, accessToken }) => {
-      const normalized = new URL(url);
-      normalized.search = "";
-      normalized.hash = "";
-      const header = Base64Url.encode(
-        JSON.stringify({ typ: "dpop+jwt", alg: "ES256", jwk: publicJwk }),
-      );
-      const payload = Base64Url.encode(
-        JSON.stringify({
-          htm: method.toUpperCase(),
-          htu: normalized.href,
-          iat,
-          jti: jti ?? NodeCrypto.randomUUID(),
-          ...(accessToken
-            ? {
-                ath: Base64Url.encode(NodeCrypto.createHash("sha256").update(accessToken).digest()),
-              }
-            : {}),
-        }),
-      );
-      const signingInput = `${header}.${payload}`;
-      const signature = NodeCrypto.sign("sha256", Buffer.from(signingInput), {
-        key: privateKey,
-        dsaEncoding: "ieee-p1363",
-      });
-      return `${signingInput}.${Base64Url.encode(signature)}`;
-    },
-  };
 };
 
 export interface FakeCloudflareTunnel {
@@ -293,7 +133,7 @@ export interface FakeCloudflareState {
     | undefined;
 }
 
-const makeFakeCloudflare = () => {
+const makeFakeCloudflare = (logBoundaryCall: (line: string) => void) => {
   const state: FakeCloudflareState = {
     tunnels: new Map(),
     dnsRecords: new Map(),
@@ -321,6 +161,7 @@ const makeFakeCloudflare = () => {
           });
         }
         state.calls.push(target === undefined ? { op } : { op, target });
+        logBoundaryCall(`cloudflare ${op}${target ? ` ${target}` : ""}`);
         const custom = state.onTunnelOp?.(op, target);
         if (custom !== undefined) yield* custom;
       });
@@ -343,6 +184,7 @@ const makeFakeCloudflare = () => {
           });
         }
         state.calls.push(target === undefined ? { op } : { op, target });
+        logBoundaryCall(`cloudflare ${op}${target ? ` ${target}` : ""}`);
         const custom = state.onDnsOp?.(op, target);
         if (custom !== undefined) yield* custom;
       });
@@ -406,7 +248,7 @@ const makeFakeCloudflare = () => {
         }),
       create: (request) =>
         Effect.gen(function* () {
-          yield* checkTunnelHook("tunnel.create", request.name);
+          yield* checkTunnelHook("tunnel.create", request.name, "create");
           const now = DateTime.formatIso(yield* DateTime.now);
           const id = `tun-${String(nextTunnelNum++).padStart(4, "0")}`;
           const created: FakeCloudflareTunnel = {
@@ -425,7 +267,7 @@ const makeFakeCloudflare = () => {
         }),
       putConfiguration: (tunnelId, config) =>
         Effect.gen(function* () {
-          yield* checkTunnelHook("tunnel.putConfiguration", tunnelId);
+          yield* checkTunnelHook("tunnel.putConfiguration", tunnelId, "put-configuration");
           const tunnel = state.tunnels.get(tunnelId);
           if (!tunnel || tunnel.deletedAt !== null) {
             return yield* new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
@@ -439,7 +281,7 @@ const makeFakeCloudflare = () => {
         }),
       getConfiguration: (tunnelId) =>
         Effect.gen(function* () {
-          yield* checkTunnelHook("tunnel.getConfiguration", tunnelId);
+          yield* checkTunnelHook("tunnel.getConfiguration", tunnelId, "get-configuration");
           const tunnel = state.tunnels.get(tunnelId);
           if (!tunnel || tunnel.deletedAt !== null) {
             return yield* new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
@@ -452,7 +294,7 @@ const makeFakeCloudflare = () => {
         }),
       getToken: (tunnelId) =>
         Effect.gen(function* () {
-          yield* checkTunnelHook("tunnel.getToken", tunnelId);
+          yield* checkTunnelHook("tunnel.getToken", tunnelId, "get-token");
           const tunnel = state.tunnels.get(tunnelId);
           if (!tunnel || tunnel.deletedAt !== null) {
             return yield* new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
@@ -465,7 +307,7 @@ const makeFakeCloudflare = () => {
         }),
       delete: (tunnelId) =>
         Effect.gen(function* () {
-          yield* checkTunnelHook("tunnel.delete", tunnelId);
+          yield* checkTunnelHook("tunnel.delete", tunnelId, "delete");
           const tunnel = state.tunnels.get(tunnelId);
           if (!tunnel || tunnel.deletedAt !== null) {
             return yield* new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
@@ -491,7 +333,7 @@ const makeFakeCloudflare = () => {
         }),
       disconnect: (tunnelId) =>
         Effect.gen(function* () {
-          yield* checkTunnelHook("tunnel.disconnect", tunnelId);
+          yield* checkTunnelHook("tunnel.disconnect", tunnelId, "disconnect");
           const tunnel = state.tunnels.get(tunnelId);
           if (!tunnel || tunnel.deletedAt !== null) {
             return yield* new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
@@ -515,7 +357,7 @@ const makeFakeCloudflare = () => {
         }),
       createRecord: (request) =>
         Effect.gen(function* () {
-          yield* checkDnsHook("dns.create", request.name);
+          yield* checkDnsHook("dns.create", request.name, "create-record");
           const id = `dns-${String(nextDnsNum++).padStart(4, "0")}`;
           state.dnsRecords.set(id, {
             id,
@@ -527,7 +369,7 @@ const makeFakeCloudflare = () => {
         }),
       updateRecord: (dnsRecordId, request) =>
         Effect.gen(function* () {
-          yield* checkDnsHook("dns.update", dnsRecordId);
+          yield* checkDnsHook("dns.update", dnsRecordId, "update-record");
           const record = state.dnsRecords.get(dnsRecordId);
           if (!record) {
             return yield* new ManagedEndpointProvider.ManagedEndpointDnsClientError({
@@ -544,7 +386,7 @@ const makeFakeCloudflare = () => {
         }),
       deleteRecord: (dnsRecordId) =>
         Effect.gen(function* () {
-          yield* checkDnsHook("dns.delete", dnsRecordId);
+          yield* checkDnsHook("dns.delete", dnsRecordId, "delete-record");
           if (!state.dnsRecords.delete(dnsRecordId)) {
             return yield* new ManagedEndpointProvider.ManagedEndpointDnsClientError({
               operation: "delete-record",
@@ -568,7 +410,7 @@ const makeFakeCloudflare = () => {
   };
 };
 
-export interface FakeClerkUser {
+export interface FakeIdentityUser {
   readonly userId: string;
   readonly sessionToken: string;
   readonly oauthToken: string;
@@ -590,11 +432,11 @@ const makeFakeIdentityProvider = () => {
       readonly oauthToken?: string;
       readonly audience?: unknown;
     },
-  ): FakeClerkUser => {
+  ): FakeIdentityUser => {
     const primaryEmail = options?.email === undefined ? `${userId}@example.test` : options.email;
     const verifiedEmails = options?.verifiedEmails ?? (primaryEmail !== null ? [primaryEmail] : []);
-    const sessionToken = options?.sessionToken ?? `clerk-session-${userId}`;
-    const oauthToken = options?.oauthToken ?? `clerk-oauth-${userId}`;
+    const sessionToken = options?.sessionToken ?? `session-${userId}`;
+    const oauthToken = options?.oauthToken ?? `oauth-${userId}`;
     users.set(userId, { primaryEmail, verifiedEmails });
     sessionTokens.set(sessionToken, {
       sub: userId,
@@ -657,6 +499,14 @@ export interface RecordedExternalRequest {
   readonly bodyBytes: Uint8Array;
 }
 
+export interface HostResponderOptions {
+  readonly descriptor?: Record<string, unknown>;
+  readonly onHook?: (request: RecordedExternalRequest) => Response | Effect.Effect<Response>;
+  readonly signWithHost?: TestHostIdentity;
+  readonly overrideMintResponse?: Record<string, unknown>;
+  readonly overrideHealthResponse?: Record<string, unknown>;
+}
+
 const bodyBytesOf = (body: HttpClientRequest.HttpClientRequest["body"]): Uint8Array => {
   switch (body._tag) {
     case "Uint8Array":
@@ -670,10 +520,14 @@ const bodyBytesOf = (body: HttpClientRequest.HttpClientRequest["body"]): Uint8Ar
   }
 };
 
-const makeFakeExternalHttp = (cloudMintPublicKey: string) => {
+const makeFakeExternalHttp = (
+  cloudMintPublicKey: string,
+  logBoundaryCall: (line: string) => void,
+) => {
   const apnsRequests: Array<RecordedExternalRequest> = [];
   const fcmRequests: Array<RecordedExternalRequest> = [];
   const axiomRequests: Array<RecordedExternalRequest> = [];
+  const hostHookRequests = new Map<string, Array<RecordedExternalRequest>>();
   const t3ChatUnlinks: Array<string> = [];
   const t3ChatLinks = new Map<string, RelayT3ChatLink | null>();
   const hostResponders = new Map<
@@ -684,12 +538,6 @@ const makeFakeExternalHttp = (cloudMintPublicKey: string) => {
     ) => Effect.Effect<Response>
   >();
 
-  let customHandler:
-    | ((
-        request: RecordedExternalRequest,
-        rawRequest: HttpClientRequest.HttpClientRequest,
-      ) => Effect.Effect<Response | undefined> | undefined)
-    | undefined;
   let apnsResponder:
     | ((request: RecordedExternalRequest) => Response | Effect.Effect<Response>)
     | undefined;
@@ -700,19 +548,16 @@ const makeFakeExternalHttp = (cloudMintPublicKey: string) => {
   const registerHost = (
     hostname: string,
     host: TestHostIdentity,
-    options?: {
-      readonly descriptor?: Record<string, unknown>;
-      readonly onHook?: (request: RecordedExternalRequest) => Response | Effect.Effect<Response>;
-      readonly signWithHost?: TestHostIdentity;
-      readonly overrideMintResponse?: Record<string, unknown>;
-      readonly overrideHealthResponse?: Record<string, unknown>;
-    },
+    options?: HostResponderOptions,
   ) => {
     const signer = options?.signWithHost ?? host;
     hostResponders.set(hostname, (recorded) =>
       Effect.gen(function* () {
         const parsed = new URL(recorded.url);
         if (parsed.pathname.startsWith("/api/hooks/")) {
+          const bucket = hostHookRequests.get(hostname) ?? [];
+          bucket.push(recorded);
+          hostHookRequests.set(hostname, bucket);
           const hookReply = options?.onHook?.(recorded);
           if (hookReply !== undefined) {
             return Effect.isEffect(hookReply) ? yield* hookReply : hookReply;
@@ -823,18 +668,12 @@ const makeFakeExternalHttp = (cloudMintPublicKey: string) => {
         bodyText,
         bodyBytes,
       };
-
-      const custom = customHandler?.(recorded, request);
-      if (custom !== undefined) {
-        const res = yield* custom;
-        if (res !== undefined) return HttpClientResponse.fromWeb(request, res);
-      }
-
       const parsed = new URL(request.url);
       if (
         parsed.hostname === "api.sandbox.push.apple.com" ||
         parsed.hostname === "api.push.apple.com"
       ) {
+        logBoundaryCall(`apns ${request.method} ${parsed.hostname}${parsed.pathname}`);
         apnsRequests.push(recorded);
         const reply = apnsResponder?.(recorded);
         const res =
@@ -852,6 +691,7 @@ const makeFakeExternalHttp = (cloudMintPublicKey: string) => {
         );
       }
       if (parsed.hostname === "fcm.googleapis.com") {
+        logBoundaryCall(`fcm ${request.method} ${parsed.pathname}`);
         fcmRequests.push(recorded);
         const reply = fcmResponder?.(recorded);
         const res =
@@ -863,6 +703,7 @@ const makeFakeExternalHttp = (cloudMintPublicKey: string) => {
         return HttpClientResponse.fromWeb(request, res);
       }
       if (parsed.hostname === "t3.chat") {
+        logBoundaryCall(`t3chat ${request.method} ${parsed.pathname}`);
         const parsedBody = decodeJsonOrText(bodyText || "{}") as { readonly clerkUserId?: string };
         if (parsed.pathname === "/api/t3code/link") {
           const link = parsedBody.clerkUserId
@@ -876,11 +717,13 @@ const makeFakeExternalHttp = (cloudMintPublicKey: string) => {
         }
       }
       if (parsed.hostname === "axiom.example.test") {
+        logBoundaryCall(`axiom ${request.method} ${parsed.pathname}`);
         axiomRequests.push(recorded);
         return HttpClientResponse.fromWeb(request, new Response("{}", { status: 200 }));
       }
       const hostHandler = hostResponders.get(parsed.hostname);
       if (hostHandler) {
+        logBoundaryCall(`host ${request.method} ${parsed.hostname}${parsed.pathname}`);
         const res = yield* hostHandler(recorded, request);
         return HttpClientResponse.fromWeb(request, res);
       }
@@ -899,13 +742,11 @@ const makeFakeExternalHttp = (cloudMintPublicKey: string) => {
     apnsRequests,
     fcmRequests,
     axiomRequests,
+    hostHookRequests,
     t3ChatLinks,
     t3ChatUnlinks,
     hostResponders,
     registerHost,
-    setHandler: (fn: typeof customHandler) => {
-      customHandler = fn;
-    },
     setApnsResponder: (fn: typeof apnsResponder) => {
       apnsResponder = fn;
     },
@@ -988,13 +829,22 @@ const makeRealSqliteHookInbox = (httpClient: HttpClient.HttpClient) => {
   };
 };
 
-export interface RelayStoryOptions {
+export interface RelayContextOptions {
   readonly config?: Partial<RelayConfiguration.RelayConfiguration["Service"]>;
+  readonly recordSpans?: boolean;
 }
 
-export const make = Effect.fn("RelayStory.make")(function* (options: RelayStoryOptions = {}) {
+export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function* (
+  options: RelayContextOptions = {},
+) {
   EnvironmentCredentials.__resetCredentialCachesForTest();
   ApnsProviderTokens.__resetApnsProviderTokenCacheForTest();
+
+  const boundaryCalls: Array<string> = [];
+  const logBoundaryCall = (line: string) => {
+    boundaryCalls.push(line);
+  };
+  const spans: Array<Tracer.NativeSpan> = [];
 
   const keys = getTestKeys();
   const config: RelayConfiguration.RelayConfiguration["Service"] = {
@@ -1026,9 +876,9 @@ export const make = Effect.fn("RelayStory.make")(function* (options: RelayStoryO
   };
 
   const pglite = yield* makePgliteRelayDb;
-  const clerk = makeFakeIdentityProvider();
-  const cloudflare = makeFakeCloudflare();
-  const http = makeFakeExternalHttp(config.cloudMintPublicKey);
+  const identity = makeFakeIdentityProvider();
+  const cloudflare = makeFakeCloudflare(logBoundaryCall);
+  const http = makeFakeExternalHttp(config.cloudMintPublicKey, logBoundaryCall);
   const hookInbox = makeRealSqliteHookInbox(http.client);
 
   const apnsJobs: Array<unknown> = [];
@@ -1048,6 +898,7 @@ export const make = Effect.fn("RelayStory.make")(function* (options: RelayStoryO
     from: "noreply@mail.example.test",
     send: (message) =>
       Effect.suspend(() => {
+        logBoundaryCall(`email → ${message.to}`);
         if (emailFailNext !== null) {
           const error = emailFailNext;
           emailFailNext = null;
@@ -1082,7 +933,7 @@ export const make = Effect.fn("RelayStory.make")(function* (options: RelayStoryO
   const layerRuntime = RelayRuntime.layerRelayRuntime.pipe(
     Layer.provideMerge(cloudflare.layer.pipe(Layer.provide(CloudflareApiPause.layer))),
     Layer.provideMerge(Layer.mergeAll(hookInbox.layer, layerAccountEmails, layerQueues)),
-    Layer.provideMerge(clerk.layer),
+    Layer.provideMerge(identity.layer),
     Layer.provideMerge(http.layer),
     Layer.provideMerge(pglite.layer),
     Layer.provideMerge(Layer.succeed(RelayConfiguration.RelayConfiguration, config)),
@@ -1144,11 +995,21 @@ export const make = Effect.fn("RelayStory.make")(function* (options: RelayStoryO
   const httpEffect = yield* RelayRuntime.makeRelayHttpEffect(layerApp).pipe(
     Effect.provide(NodeServices.layer),
   );
-  const outerContext = Context.add(
+  let outerContext = Context.add(
     yield* Effect.context<never>(),
     HttpMiddleware.TracerDisabledWhen,
     () => true,
   );
+  if (options.recordSpans) {
+    const tracer = Tracer.make({
+      span: (spanOptions) => {
+        const span = new Tracer.NativeSpan(spanOptions);
+        spans.push(span);
+        return span;
+      },
+    });
+    outerContext = Context.add(outerContext, Tracer.Tracer, tracer);
+  }
   const webHandler = HttpEffect.toWebHandlerWith<
     never,
     HttpServerRequest.HttpServerRequest | Scope.Scope
@@ -1162,11 +1023,9 @@ export const make = Effect.fn("RelayStory.make")(function* (options: RelayStoryO
     if (!headers.has("host")) {
       headers.set("host", new URL(url).host);
     }
-    return yield* Effect.promise(() => webHandler(new Request(url, { ...init, headers })));
-  });
-
-  const json = Effect.fn("RelayStory.json")(function* (pathOrUrl: string, init?: RequestInit) {
-    const response = yield* fetch(pathOrUrl, init);
+    const response = yield* Effect.promise(() =>
+      webHandler(new Request(url, { ...init, headers })),
+    );
     const text = yield* Effect.promise(() => response.text());
     return {
       status: response.status,
@@ -1180,10 +1039,10 @@ export const make = Effect.fn("RelayStory.make")(function* (options: RelayStoryO
 
   const drainApnsQueue = Effect.fn("RelayStory.drainApnsQueue")(function* () {
     const batch = apnsJobs.splice(0, apnsJobs.length);
-    if (batch.length === 0) return 0;
+    if (batch.length === 0) return { processed: 0, batch };
     const deliveries = Context.get(runtimeContext, ApnsDeliveries.ApnsDeliveries);
     yield* deliveries.processBatch(Stream.fromIterable(batch.map((body) => ({ body }))));
-    return batch.length;
+    return { processed: batch.length, batch };
   });
 
   const drainFcmQueue = Effect.fn("RelayStory.drainFcmQueue")(function* () {
@@ -1215,207 +1074,11 @@ export const make = Effect.fn("RelayStory.make")(function* (options: RelayStoryO
     yield* run(RelayRuntime.runRelayCronIdleLiveActivities);
   });
 
-  const linkEnvironment = Effect.fn("RelayStory.linkEnvironment")(function* (
-    user: FakeClerkUser,
-    host: TestHostIdentity,
-    linkOptions?: {
-      readonly label?: string;
-      readonly notificationsEnabled?: boolean;
-      readonly liveActivitiesEnabled?: boolean;
-      readonly managedTunnelsEnabled?: boolean;
-      readonly endpoint?: {
-        readonly httpBaseUrl: string;
-        readonly wsBaseUrl: string;
-        readonly providerKind: "manual" | "cloudflare_tunnel" | "t3_relay";
-      };
-      readonly origin?: {
-        readonly localHttpHost: string;
-        readonly localHttpPort: number;
-      };
-      readonly registerResponder?: boolean;
-    },
-  ) {
-    const notificationsEnabled = linkOptions?.notificationsEnabled ?? true;
-    const liveActivitiesEnabled = linkOptions?.liveActivitiesEnabled ?? true;
-    const managedTunnelsEnabled = linkOptions?.managedTunnelsEnabled ?? true;
-    const scopes: Array<RelayEnvironmentLinkScope> = [];
-    if (notificationsEnabled || liveActivitiesEnabled) scopes.push("agent_activity_notifications");
-    if (managedTunnelsEnabled) scopes.push("managed_tunnels");
-
-    const challengeRes = yield* json("/v1/client/environment-link-challenges", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${user.sessionToken}`,
-        "content-type": "application/json",
-      },
-      body: encodeJsonBody({
-        notificationsEnabled,
-        liveActivitiesEnabled,
-        managedTunnelsEnabled,
-      }),
-    });
-    if (challengeRes.status !== 200) {
-      return yield* Effect.die(
-        `environment-link-challenges failed: ${challengeRes.status} ${challengeRes.text}`,
-      );
-    }
-    const { challenge } = challengeRes.body as { readonly challenge: string };
-    const now = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
-    const origin = linkOptions?.origin ?? {
-      localHttpHost: "127.0.0.1",
-      localHttpPort: 3773,
-    };
-    const endpoint = linkOptions?.endpoint ?? {
-      httpBaseUrl: `https://${host.environmentId}.${TEST_TUNNEL_DOMAIN}`,
-      wsBaseUrl: `wss://${host.environmentId}.${TEST_TUNNEL_DOMAIN}`,
-      providerKind: managedTunnelsEnabled ? ("cloudflare_tunnel" as const) : ("manual" as const),
-    };
-    const proof = yield* host.signJwt(
-      {
-        iss: `t3-env:${host.environmentId}`,
-        sub: host.environmentId,
-        aud: TEST_RELAY_ISSUER,
-        iat: now,
-        exp: now + 300,
-        jti: NodeCrypto.randomUUID(),
-        challenge,
-        descriptor: {
-          environmentId: host.environmentId,
-          label: linkOptions?.label ?? "Test Host",
-          platform: { os: "linux", arch: "x64" },
-          serverVersion: "0.0.0-story",
-          capabilities: { repositoryIdentity: true },
-        },
-        environmentId: host.environmentId,
-        environmentPublicKey: host.publicKeyPem,
-        endpoint,
-        origin,
-        scopes,
-      },
-      { typ: RELAY_LINK_PROOF_TYP },
-    );
-    const linkRes = yield* json("/v1/client/environment-links", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${user.sessionToken}`,
-        "content-type": "application/json",
-      },
-      body: encodeJsonBody({
-        proof,
-        notificationsEnabled,
-        liveActivitiesEnabled,
-        managedTunnelsEnabled,
-      }),
-    });
-    if (linkRes.status !== 200) {
-      return yield* Effect.die(`environment-links failed: ${linkRes.status} ${linkRes.text}`);
-    }
-    const linked = yield* decodeLinkResponse(linkRes.body).pipe(Effect.orDie);
-    if (linkOptions?.registerResponder !== false) {
-      http.registerHost(new URL(linked.endpoint.httpBaseUrl).hostname, host);
-    }
-    return linked;
-  });
-
-  const exchangeDpopToken = Effect.fn("RelayStory.exchangeDpopToken")(function* (
-    user: FakeClerkUser,
-    dpopKey: TestDpopKey,
-    tokenOptions?: {
-      readonly clientId?: RelayPublicClientId;
-      readonly scope?: string;
-    },
-  ) {
-    const clientId = tokenOptions?.clientId ?? RelayMobileClientId;
-    const scope =
-      tokenOptions?.scope ??
-      (clientId === RelayMobileClientId
-        ? `${RelayEnvironmentConnectScope} ${RelayEnvironmentStatusScope} ${RelayMobileRegistrationScope}`
-        : `${RelayEnvironmentConnectScope} ${RelayEnvironmentStatusScope}`);
-    const url = `${TEST_RELAY_ISSUER}/v1/client/dpop-token`;
-    const iat = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
-    const proof = dpopKey.signProof({ method: "POST", url, iat });
-    const form = new URLSearchParams({
-      grant_type: RelayDpopTokenExchangeGrantType,
-      subject_token: user.sessionToken,
-      subject_token_type: RelayJwtSubjectTokenType,
-      requested_token_type: RelayAccessTokenType,
-      resource: TEST_RELAY_ISSUER,
-      scope,
-      client_id: clientId,
-    });
-    const res = yield* json("/v1/client/dpop-token", {
-      method: "POST",
-      headers: {
-        "content-type": "application/x-www-form-urlencoded",
-        dpop: proof,
-      },
-      body: form.toString(),
-    });
-    if (res.status !== 200) {
-      return yield* Effect.die(`dpop-token failed: ${res.status} ${res.text}`);
-    }
-    return res.body as {
-      readonly access_token: string;
-      readonly token_type: "DPoP";
-      readonly expires_in: number;
-      readonly scope: string;
-    };
-  });
-
-  const dpopJson = Effect.fn("RelayStory.dpopJson")(function* (
-    dpopKey: TestDpopKey,
-    accessToken: string,
-    path: string,
-    init?: Omit<RequestInit, "headers"> & { readonly headers?: Record<string, string> },
-  ) {
-    const method = (init?.method ?? "GET").toUpperCase();
-    const url = path.startsWith("http")
-      ? path
-      : `${TEST_RELAY_ISSUER}${path.startsWith("/") ? path : `/${path}`}`;
-    const iat = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
-    const proof = dpopKey.signProof({ method, url, iat, accessToken });
-    return yield* json(url, {
-      ...init,
-      method,
-      headers: {
-        authorization: `DPoP ${accessToken}`,
-        dpop: proof,
-        ...(init?.body !== undefined ? { "content-type": "application/json" } : {}),
-        ...init?.headers,
-      },
-    });
-  });
-
-  const signClerkWebhook = Effect.fn("RelayStory.signClerkWebhook")(function* (
-    payload: Record<string, unknown>,
-    timestampSeconds?: number,
-  ) {
-    const rawSecret = TEST_CLERK_WEBHOOK_SECRET.slice("whsec_".length);
-    const secretBytes = Buffer.from(rawSecret, "base64");
-    const svixId = `msg_${NodeCrypto.randomUUID()}`;
-    const svixTimestamp = String(
-      timestampSeconds ?? Math.floor((yield* Clock.currentTimeMillis) / 1_000),
-    );
-    const body = encodeJsonBody(payload);
-    const sig = NodeCrypto.createHmac("sha256", secretBytes)
-      .update(`${svixId}.${svixTimestamp}.${body}`)
-      .digest("base64");
-    return {
-      body,
-      headers: {
-        "content-type": "application/json",
-        "svix-id": svixId,
-        "svix-timestamp": svixTimestamp,
-        "svix-signature": `v1,${sig}`,
-      },
-    };
-  });
-
   return {
     config,
     db: pglite.db,
     pg: pglite.pg,
-    clerk,
+    identity,
     cloudflare: cloudflare.state,
     http,
     hookInbox,
@@ -1428,19 +1091,16 @@ export const make = Effect.fn("RelayStory.make")(function* (options: RelayStoryO
     },
     sourceMaps,
     rateLimits,
+    spans,
+    boundaryCalls,
     runtimeContext,
     fetch,
-    json,
     run,
     runCron,
     drainApnsQueue,
     drainFcmQueue,
     drainHookInbox: hookInbox.drain,
-    linkEnvironment,
-    exchangeDpopToken,
-    dpopJson,
-    signClerkWebhook,
   };
 });
 
-export type RelayStory = Effect.Success<ReturnType<typeof make>>;
+export type RelayTestContext = Effect.Success<ReturnType<typeof makeRelayTestContext>>;

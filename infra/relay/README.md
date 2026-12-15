@@ -64,7 +64,7 @@ vp test run stories/AuthAndLinking.story.ts
 ```
 
 Story suites (`stories/*.story.ts`) boot the real relay runtime (`src/runtime.ts`) via
-`testkit/RelayStory.ts` against migrated in-memory Postgres (`PGlite`) and real SQLite
+`testkit/story/Story.ts` against migrated in-memory Postgres (`PGlite`) and real SQLite
 `HookInboxStore`, faking only external boundaries (`IdentityProvider`, Cloudflare,
 APNs/FCM/T3 Chat/Axiom HTTP).
 
