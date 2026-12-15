@@ -2303,6 +2303,23 @@ function rowTimestamp(
   );
 }
 
+const qaText = (pair: WorkEntry["qa"][number], m: M) =>
+  pair.noneSelected ? m(msg("None selected")) : pair.text;
+
+const qaAnswer = (pair: WorkEntry["qa"][number], m: M) =>
+  [qaText(pair, m), ...pair.files].filter(Boolean).join(", ");
+
+/** `entry.answer` is English; an empty optional choice reads in the view's language. */
+function answerPreview(entry: WorkEntry, m: M): string {
+  if (!entry.qa.some((pair) => pair.noneSelected)) return entry.answer;
+  const preview =
+    entry.qa
+      .map((pair) => qaText(pair, m))
+      .filter(Boolean)
+      .join(" · ") || entry.qa.flatMap((pair) => pair.files).join(", ");
+  return preview.replace(/\s+/g, " ").trim();
+}
+
 function entryHasDetail(entry: WorkEntry) {
   return (
     entry.fetch !== null ||
@@ -2332,10 +2349,10 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
               h.p
                 .class("whitespace-pre-wrap text-sm text-muted-foreground")
                 .children(pair.question),
-            pair.answer &&
+            qaAnswer(pair, m) &&
               h.p
                 .class("ms-3 whitespace-pre-wrap text-sm text-muted-foreground")
-                .children(pair.answer),
+                .children(qaAnswer(pair, m)),
           ),
       ),
     );
@@ -2576,7 +2593,7 @@ function renderEntry(
     h.span
       // apps/web: the answer reads in full colour while the row is shut.
       .class("min-w-0 truncate", open ? "text-muted-foreground" : "text-foreground")
-      .children(entry.answer);
+      .children(answerPreview(entry, m));
   const content = [
     entry.failed
       ? workIcon(

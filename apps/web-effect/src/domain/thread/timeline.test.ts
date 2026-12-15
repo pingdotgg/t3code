@@ -391,6 +391,36 @@ it("asks an open question in the composer and notes it in the timeline", () => {
   assert.include(labels, "Input requested");
 });
 
+it("an optional choice left empty keeps its None selected copy for the view to resolve", () => {
+  const answered = item(4, {
+    id: "question-2",
+    type: "user_input_request",
+    requestId: "req-2",
+    questions: [
+      {
+        id: "extras",
+        header: "Extras",
+        question: "Which extras?",
+        multiSelect: true,
+        options: [{ label: "Cheese", description: "On top" }],
+      },
+    ],
+    questionAnswer: { requestId: "req-2", answers: { extras: [] }, attachmentsByQuestionId: {} },
+  });
+  const snapshot = projectThreadSnapshot({
+    ...projection,
+    turnItems: [answered.item],
+    visibleTurnItems: [...projection.visibleTurnItems, answered],
+  });
+  const entry = snapshot.rows
+    .flatMap((row) => (row._tag === "WorkGroup" ? row.entries : []))
+    .find((candidate) => candidate.qa.length > 0);
+  assert.deepStrictEqual(entry?.qa, [
+    { question: "Which extras?", text: "", files: [], noneSelected: true },
+  ]);
+  assert.strictEqual(entry?.answer, "None selected");
+});
+
 it("a running turn's last group stays live after its step succeeds, as apps/web", () => {
   const running = (status: "running" | "completed" | "interrupted" | "failed") => ({
     ...projection,

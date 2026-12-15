@@ -245,8 +245,18 @@ export const WorkEntry = Schema.Struct({
   steps: Schema.Array(Schema.Struct({ text: Schema.String, status: Schema.String })),
   /** An answered question's answers, shown after its question. */
   answer: Schema.String,
-  /** The answered questions in full, which the row expands to. */
-  qa: Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.String })),
+  /**
+   * The answered questions in full, which the row expands to. `noneSelected` marks an optional
+   * multiple-choice answer left empty, whose copy the view resolves in its own language.
+   */
+  qa: Schema.Array(
+    Schema.Struct({
+      question: Schema.String,
+      text: Schema.String,
+      files: Schema.Array(Schema.String),
+      noneSelected: Schema.Boolean,
+    }),
+  ),
   /** A web search's results, linked in its expanded row. */
   links: Schema.Array(
     Schema.Struct({ title: Schema.String, url: Schema.String, snippet: Schema.String }),
@@ -1696,12 +1706,21 @@ function workEntryFor(
         ...base,
         label: getQuestionTextPreview(item.questionAnswer) || base.label,
         answer: history.preview,
-        qa: history.entries.map((entry) => ({
-          question: entry.question ?? "",
-          answer: [entry.text, ...entry.attachments.map((attachment) => attachment.name)]
-            .filter(Boolean)
-            .join(", "),
-        })),
+        qa: history.entries.map((entry) => {
+          const question = item.questions?.find((candidate) => candidate.id === entry.id);
+          const value = item.questionAnswer?.answers[entry.id];
+          const noneSelected =
+            question?.multiSelect === true &&
+            !question.required &&
+            Array.isArray(value) &&
+            value.length === 0;
+          return {
+            question: entry.question ?? "",
+            text: noneSelected ? "" : entry.text,
+            files: entry.attachments.map((attachment) => attachment.name),
+            noneSelected,
+          };
+        }),
       };
     default:
       return base;
