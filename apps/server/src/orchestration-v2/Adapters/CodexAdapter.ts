@@ -154,6 +154,7 @@ import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstru
 import {
   describeMcpElicitation,
   persistableCodexMcpTool,
+  mcpElicitationRequiredChoices,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
 import {
@@ -5874,6 +5875,45 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           return { node, request, turnItem, nativeQuestionIds };
         });
 
+        const awaitUserInputAnswers = Effect.fn("CodexAdapter.awaitUserInputAnswers")(function* (
+          artifacts: Effect.Success<ReturnType<typeof buildUserInputRequestArtifacts>>,
+        ) {
+          const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
+          yield* Ref.update(pendingRuntimeRequests, (current) => {
+            const updated = new Map(current);
+            updated.set(String(artifacts.request.id), {
+              type: "user_input",
+              answers,
+            });
+            return updated;
+          });
+          yield* emitProviderEvent({
+            type: "node.updated",
+            driver: CODEX_PROVIDER,
+            node: artifacts.node,
+          });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            turnItem: artifacts.turnItem,
+          });
+          yield* emitProviderEvent({
+            type: "runtime_request.updated",
+            driver: CODEX_PROVIDER,
+            threadId: artifacts.node.threadId,
+            runtimeRequest: artifacts.request,
+          });
+          return yield* Deferred.await(answers).pipe(
+            Effect.ensuring(
+              Ref.update(pendingRuntimeRequests, (current) => {
+                const updated = new Map(current);
+                updated.delete(String(artifacts.request.id));
+                return updated;
+              }),
+            ),
+          );
+        });
+
         yield* client.handleServerNotification("item/agentMessage/delta", (payload) =>
           Effect.gen(function* () {
             const context = (yield* Ref.get(activeTurns)).get(payload.turnId);
@@ -7230,7 +7270,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         yield* client.handleServerRequest("mcpServer/elicitation/request", (payload) =>
           Effect.gen(function* () {
             const acceptance = toMcpElicitationResponse(payload, "accept");
-            if (acceptance.action !== "accept") {
+            const choices =
+              acceptance.action === "accept" ? undefined : mcpElicitationRequiredChoices(payload);
+            if (acceptance.action !== "accept" && choices === undefined) {
               yield* Effect.logWarning("Cancelled an unsupported MCP elicitation.", {
                 serverName: payload.serverName,
                 mode: payload.mode,
@@ -7251,6 +7293,38 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return {
                 action: "cancel",
               } satisfies CodexSchema.McpServerElicitationRequestResponse;
+            }
+
+            // Picking one of the server's options is the person's input, not permission to run
+            // a tool, so it is asked in Full access too and answered only with what they pick.
+            if (choices !== undefined) {
+              const nativeRequestId = `mcp-elicitation:${payload.serverName}`;
+              const artifacts = yield* buildUserInputRequestArtifacts({
+                context,
+                nativeItemId: nativeRequestId,
+                nativeRequestId,
+                questions: choices.map((choice) => ({
+                  id: choice.key,
+                  header: choice.title,
+                  question:
+                    choices.length === 1 ? payload.message : (choice.description ?? choice.title),
+                  options: choice.options.map((option) => ({
+                    label: option.label,
+                    description: "",
+                  })),
+                })),
+              });
+              const answers = yield* awaitUserInputAnswers(artifacts);
+              const picked = Object.fromEntries(
+                choices.flatMap((choice) => {
+                  const answer = answerValueToStrings(answers[choice.key])[0];
+                  const option = choice.options.find(
+                    (candidate) => candidate.label === answer || candidate.value === answer,
+                  );
+                  return option === undefined ? [] : [[choice.key, option.value]];
+                }),
+              );
+              return toMcpElicitationResponse(payload, "accept", picked);
             }
 
             // T3's own tools leave what they ask with the thread's MCP session while they wait.
@@ -7547,41 +7621,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               nativeRequestId: payload.itemId,
               questions: payload.questions,
             });
-            const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
-            yield* Ref.update(pendingRuntimeRequests, (current) => {
-              const updated = new Map(current);
-              updated.set(String(artifacts.request.id), {
-                type: "user_input",
-                answers,
-              });
-              return updated;
-            });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
-
-            const resolved = yield* Deferred.await(answers).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
-                }),
-              ),
-            );
+            const resolved = yield* awaitUserInputAnswers(artifacts);
             return {
               answers: toCodexUserInputAnswers(resolved, artifacts.nativeQuestionIds),
             } satisfies CodexSchema.ToolRequestUserInputResponse;

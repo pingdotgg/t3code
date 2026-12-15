@@ -1098,11 +1098,22 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           runtimePolicy: { runtimeMode },
         });
         const first = yield* Effect.raceFirst(
-          turn.awaitRequest().pipe(Effect.as("asked")),
-          turn.awaitTerminal().pipe(Effect.as("answered without asking")),
+          turn.awaitRequest().pipe(Effect.map((request) => ({ request }))),
+          turn.awaitTerminal().pipe(Effect.as("answered without asking" as const)),
         );
-        assert.equal(first, "asked", `Codex was answered ${JSON.stringify(response)}`);
+        assert.notEqual(
+          first,
+          "answered without asking",
+          `Codex was answered ${JSON.stringify(response)}`,
+        );
         assert.isUndefined(response);
+        if (first === "answered without asking") return;
+        yield* turn.respond({
+          requestId: first.request.id,
+          answers: { decision: ["Apply this change"] },
+        });
+        yield* turn.awaitTerminal();
+        assert.deepEqual(response, { action: "accept", content: { decision: "apply" } });
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

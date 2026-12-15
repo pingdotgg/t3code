@@ -200,9 +200,64 @@ export function persistableCodexMcpTool(
   return metadata.tool_name;
 }
 
+// Required fields T3 cannot answer on the person's behalf, when each is a choice they can make.
+export function mcpElicitationRequiredChoices(payload: McpElicitationResponseInput) {
+  const form = mcpElicitationFormFields(payload);
+  const filled = mcpElicitationFormContent(form, "accept", {});
+  const choices = (form?.required ?? []).flatMap((key) => {
+    const field = form?.properties?.[key];
+    if (Object.hasOwn(filled, key) || field === undefined) return [];
+    const options = mcpElicitationFieldOptions(field).map((option) => ({
+      value: option.value,
+      label: option.label || option.value,
+    }));
+    return [{ key, title: field.title || key, description: field.description, options }];
+  });
+  return choices.length > 0 && choices.every((choice) => choice.options.length > 0)
+    ? choices
+    : undefined;
+}
+
+function mcpElicitationFormContent(
+  form: typeof McpElicitationForm.Type | undefined,
+  decision: ProviderApprovalDecision,
+  picked: Readonly<Record<string, string>>,
+): Record<string, Schema.Json> {
+  const persist =
+    decision === "acceptForSession"
+      ? "session"
+      : decision === "acceptAlways"
+        ? "always"
+        : undefined;
+  const content: Record<string, Schema.Json> = {};
+
+  for (const [key, field] of Object.entries(form?.properties ?? {})) {
+    const options = mcpElicitationFieldOptions(field);
+    const pickedOption = options.find((option) => option.value === picked[key]);
+    const chosenOption =
+      pickedOption ??
+      options.find((option) =>
+        persist
+          ? mcpElicitationPersistenceDecision(option.value) === decision
+          : /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i.test(
+              option.value.trim(),
+            ) && mcpElicitationPersistenceDecision(option.value) === null,
+      );
+    if (chosenOption) {
+      content[key] = chosenOption.value;
+    } else if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
+      content[key] = decision === "acceptAlways";
+    } else if (field.default !== undefined && field.default !== null) {
+      content[key] = field.default;
+    }
+  }
+  return content;
+}
+
 export function toMcpElicitationResponse(
   payload: McpElicitationResponseInput,
   decision: ProviderApprovalDecision,
+  picked: Readonly<Record<string, string>> = {},
 ): EffectCodexSchema.McpServerElicitationRequestResponse {
   if (decision === "decline" || decision === "cancel") {
     return { action: decision };
@@ -221,25 +276,7 @@ export function toMcpElicitationResponse(
         ? "always"
         : undefined;
   const form = mcpElicitationFormFields(payload);
-  const content: Record<string, Schema.Json> = {};
-
-  for (const [key, field] of Object.entries(form?.properties ?? {})) {
-    const options = mcpElicitationFieldOptions(field);
-    const chosenOption = options.find((option) =>
-      persist
-        ? mcpElicitationPersistenceDecision(option.value) === decision
-        : /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i.test(
-            option.value.trim(),
-          ) && mcpElicitationPersistenceDecision(option.value) === null,
-    );
-    if (chosenOption) {
-      content[key] = chosenOption.value;
-    } else if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
-      content[key] = decision === "acceptAlways";
-    } else if (field.default !== undefined && field.default !== null) {
-      content[key] = field.default;
-    }
-  }
+  const content = mcpElicitationFormContent(form, decision, picked);
 
   if (form?.required?.some((key) => !Object.hasOwn(content, key))) {
     return { action: "cancel" };
