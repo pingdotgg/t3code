@@ -15,7 +15,7 @@ import {
 import type { EnvironmentId, IssueDetail, ProjectId } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { ChevronDownIcon, MessageSquarePlusIcon, WorkflowIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { m } from "~/i18n/messages";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -51,6 +51,7 @@ export function IssueLaunchBar({
   const messages = useMessages();
   const newThread = useNewThreadHandler();
   const [pipelineOpen, setPipelineOpen] = useState(false);
+  const starting = useRef(false);
   const support = issueLaunchSupport(useServerConfigs().get(environmentId));
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
   const connections = useEnvironmentQuery(
@@ -79,7 +80,8 @@ export function IssueLaunchBar({
   };
 
   const startChat = async (workspace: IssueLaunchWorkspace) => {
-    if (launchDetail === null) return;
+    if (launchDetail === null || starting.current) return;
+    starting.current = true;
     const plan = buildIssueChatLaunchPlan({
       detail: launchDetail,
       workspace,
@@ -89,7 +91,11 @@ export function IssueLaunchBar({
     const opened = await newThread(scopeProjectRef(environmentId, launchDetail.projectId), {
       ...plan.workspace,
       prompt: plan.prompt,
-    }).catch(() => null);
+    })
+      .catch(() => null)
+      .finally(() => {
+        starting.current = false;
+      });
     if (opened === null) {
       toastManager.add({
         type: "error",
