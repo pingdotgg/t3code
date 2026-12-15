@@ -1128,11 +1128,23 @@ function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
   return node instanceof Element && (node.tagName === "OL" || node.tagName === "UL");
 }
 
+const isQuote = (node: Node | null): node is Element =>
+  node instanceof Element && node.tagName === "BLOCKQUOTE";
+
 function enclosingWrappers(node: Node): Element[] {
   const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
   if (ref) return [ref];
-  if (isList(node))
-    return node.parentElement?.hasAttribute("data-footnotes") ? [node, node.parentElement] : [node];
+  if (isList(node) && node.parentElement?.hasAttribute("data-footnotes")) {
+    return [node, node.parentElement];
+  }
+  // Blocks copied within one quote, nested quotes included, keep their `>` markers.
+  if (isList(node) || isQuote(node)) {
+    const wrappers: Element[] = [node];
+    for (let parent = node.parentElement; isQuote(parent); parent = parent.parentElement) {
+      wrappers.push(parent);
+    }
+    return wrappers;
+  }
   if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
   const wrappers: Element[] = [];
   for (let current: Element | null = node; current; current = current.parentElement) {
