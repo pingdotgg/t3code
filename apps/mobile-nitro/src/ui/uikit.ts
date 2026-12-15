@@ -342,9 +342,19 @@ export function shareUrl(url: string): void {
 }
 
 /** The system share sheet for bytes as a file; resolves whether the user shared or saved it. */
-export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean> {
-  native ??= new T3UIKit();
-  return native.shareFile(Base64.encode(bytes), fileName);
+export async function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean> {
+  return (await shareBase64File(Base64.encode(bytes), fileName)) === "shared";
+}
+
+export async function shareBase64File(base64: string, fileName: string) {
+  try {
+    native ??= new T3UIKit();
+    if (await native.shareFile(base64, fileName)) return "shared";
+    // Android reports whether the chooser opened. iOS waits for the user's decision.
+    return Platform.OS === "ios" ? "dismissed" : "failed";
+  } catch {
+    return "failed";
+  }
 }
 
 const LIBRARY_IMAGE_MIME_TYPE = /^image\/(png|jpe?g|gif|webp|heic|heif)$/i;

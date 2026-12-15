@@ -1,7 +1,4 @@
-import { Platform } from "nitro-ui-core";
-import * as Base64 from "effect/encoding/Base64";
-import * as Result from "effect/Result";
-import { shareFile } from "../../ui/uikit.ts";
+import { shareBase64File } from "../../ui/uikit.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   wrappedFrame,
@@ -218,17 +215,8 @@ function ShareRecap({ portrait }: { portrait: string }) {
   async function share(png: string) {
     if (state !== "rendering" || !png.startsWith("iVBORw0KGgo")) return fail();
     setState("sharing");
-    try {
-      const bytes = Base64.decode(png);
-      if (Result.isFailure(bytes)) return fail();
-      const shared = await shareFile(bytes.success, wrappedFileName);
-      // iOS also returns false when the user dismisses the sheet.
-      if (!shared && Platform.OS === "android") return fail();
-
-      setState("idle");
-    } catch {
-      fail();
-    }
+    const result = await shareBase64File(png, wrappedFileName);
+    setState(result === "failed" ? "error" : "idle");
   }
 
   return (

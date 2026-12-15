@@ -209,28 +209,33 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
 
   func shareFile(base64: String, fileName: String) throws -> any Promise<Bool> {
     return .async { @MainActor in
-      guard let bytes = Data(base64Encoded: base64), let presenter = topViewController() else {
-        return false
+      guard let bytes = Data(base64Encoded: base64) else {
+        throw RuntimeError("Invalid file data.")
+      }
+      guard let presenter = topViewController(), presenter.viewIfLoaded?.window != nil,
+        !presenter.isBeingDismissed
+      else {
+        throw RuntimeError("No presenter for the share sheet.")
       }
       let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
       let name = (fileName as NSString).lastPathComponent
       let file = directory.appendingPathComponent(name.isEmpty ? "file" : name)
-      do {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try bytes.write(to: file)
-      } catch {
-        return false
-      }
-      return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      defer { try? FileManager.default.removeItem(at: directory) }
+      try bytes.write(to: file)
+      return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, Error>) in
         let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
         share.popoverPresentationController?.sourceView = presenter.view
         share.popoverPresentationController?.sourceRect = CGRect(
           x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
         share.popoverPresentationController?.permittedArrowDirections = []
-        share.completionWithItemsHandler = { _, completed, _, _ in
-          try? FileManager.default.removeItem(at: directory)
-          continuation.resume(returning: completed)
+        share.completionWithItemsHandler = { _, completed, _, error in
+          if let error {
+            continuation.resume(throwing: error)
+          } else {
+            continuation.resume(returning: completed)
+          }
         }
         presenter.present(share, animated: true)
       }
