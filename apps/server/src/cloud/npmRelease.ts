@@ -8,6 +8,7 @@ import {
   CLI_RELEASES_PAGE_URL,
   newestCliReleaseVersion,
   npmReleaseDatabaseMigration,
+  parseGitHubReleaseAtomTags,
 } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
@@ -51,14 +52,6 @@ const decodeNightlyPointer = Schema.decodeEffect(
 
 const GITHUB_REQUEST_TIMEOUT = Duration.seconds(15);
 
-function parseAtomReleaseTags(xml: string): ReadonlyArray<{ readonly tag_name: string }> | null {
-  if (!/<feed(?:\s|>)/.test(xml)) return null;
-  return Array.from(
-    xml.matchAll(/<id>tag:github\.com,2008:Repository\/\d+\/([^<]+)<\/id>/g),
-    ([, tag_name = ""]) => ({ tag_name }),
-  );
-}
-
 export class NpmRelease extends Context.Service<
   NpmRelease,
   {
@@ -92,7 +85,7 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
   const environment = yield* HostProcess.Environment;
   const githubToken = environment.GH_TOKEN?.trim() || environment.GITHUB_TOKEN?.trim() || undefined;
   const lookupGitHubFallback = Effect.fn("NpmRelease.lookupGitHubFallback")(function* (
-    spec: string,
+    spec: "latest" | "nightly",
   ) {
     if (spec === "latest") {
       // The public latest-release redirect does not consume GitHub's REST API quota.
@@ -109,51 +102,46 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
       }
       return { version };
     }
-    if (spec === "nightly") {
-      // Both update-feed/nightly.json and releases.atom avoid GitHub's REST API quota.
-      const pointerVersion = yield* http
-        .get(`${CLI_RELEASES_PAGE_URL}/download/update-feed/nightly.json`)
-        .pipe(
-          Effect.flatMap(HttpClientResponse.filterStatusOk),
-          Effect.flatMap((response) => response.text),
-          Effect.flatMap(decodeNightlyPointer),
-          Effect.map((pointer) => newestCliReleaseVersion([pointer], "nightly")),
-          Effect.timeout(GITHUB_REQUEST_TIMEOUT),
-          Effect.tapError((error) =>
-            Effect.logInfo("GitHub nightly update-feed lookup failed", { tag: error._tag }),
-          ),
-          Effect.orElseSucceed(() => undefined),
-        );
-      if (pointerVersion !== undefined) return { version: pointerVersion };
-
-      const atomXml = yield* http.get(`${CLI_RELEASES_PAGE_URL}.atom`).pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap((response) => response.text),
+    // Both update-feed/nightly.json and releases.atom avoid GitHub's REST API quota.
+    const pointer = yield* http
+      .get(`${CLI_RELEASES_PAGE_URL}/download/update-feed/nightly.json`)
+      .pipe(
+        Effect.flatMap(
+          Effect.fnUntraced(function* (response) {
+            if (response.status === 404) return null;
+            const ok = yield* HttpClientResponse.filterStatusOk(response);
+            const body = yield* decodeNightlyPointer(yield* ok.text);
+            return newestCliReleaseVersion([body], "nightly");
+          }),
+        ),
         Effect.timeout(GITHUB_REQUEST_TIMEOUT),
+        Effect.tapError((error) =>
+          Effect.logInfo("GitHub nightly update-feed lookup failed", { tag: error._tag }),
+        ),
+        Effect.orElseSucceed(() => undefined),
       );
-      const releases = parseAtomReleaseTags(atomXml);
-      if (releases === null) {
-        return yield* new ServerNpmReleaseError({ reason: "Invalid GitHub releases Atom feed." });
-      }
-      const version = newestCliReleaseVersion(releases, "nightly");
-      return version === undefined ? null : { version };
-    }
-    const expectedUrl = `${CLI_RELEASES_PAGE_URL}/tag/v${spec}`;
-    const releasePage = yield* http.head(expectedUrl).pipe(
-      Effect.flatMap((response) =>
-        response.status === 404
-          ? Effect.succeed(null)
-          : HttpClientResponse.filterStatusOk(response),
-      ),
+    if (typeof pointer === "string") return { version: pointer };
+
+    const atomXml = yield* http.get(`${CLI_RELEASES_PAGE_URL}.atom`).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap((response) => response.text),
       Effect.timeout(GITHUB_REQUEST_TIMEOUT),
     );
-    if (releasePage === null) return null;
-    if (releasePage.url !== "" && releasePage.url !== expectedUrl) {
-      return yield* new ServerNpmReleaseError({ reason: "Invalid release tag URL." });
+    const releases = parseGitHubReleaseAtomTags(atomXml);
+    if (releases === null) {
+      return yield* new ServerNpmReleaseError({ reason: "Invalid GitHub releases Atom feed." });
     }
-    return { version: spec };
+    const version = newestCliReleaseVersion(releases, "nightly");
+    if (version !== undefined) return { version };
+    if (pointer === undefined) {
+      return yield* new ServerNpmReleaseError({
+        reason: "Could not read this fork's nightly update feed.",
+      });
+    }
+    return null;
   });
   const lookupGitHub = Effect.fn("NpmRelease.lookupGitHub")(function* (spec: string) {
+    const fallbackSpec = spec === "latest" || spec === "nightly" ? spec : undefined;
     let rateLimited = false;
     const run = Effect.gen(function* () {
       for (let page = 1; page <= 10; page++) {
@@ -166,12 +154,14 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
             : HttpClientRequest.setHeader(request, "Authorization", `Bearer ${githubToken}`);
         const releases = yield* http.execute(authenticatedRequest).pipe(
           Effect.flatMap((response) => {
-            if (
-              response.status === 403 ||
-              response.status === 429 ||
-              (githubToken !== undefined && response.status === 401)
+            if (response.status === 403 || response.status === 429) {
+              rateLimited = true;
+              if (fallbackSpec !== undefined) return Effect.succeed(null);
+            } else if (
+              githubToken !== undefined &&
+              response.status === 401 &&
+              fallbackSpec !== undefined
             ) {
-              rateLimited = response.status === 403 || response.status === 429;
               return Effect.succeed(null);
             }
             return HttpClientResponse.filterStatusOk(response).pipe(
@@ -181,7 +171,10 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
           }),
           Effect.timeout(GITHUB_REQUEST_TIMEOUT),
         );
-        if (releases === null) return yield* lookupGitHubFallback(spec);
+        if (releases === null && fallbackSpec !== undefined) {
+          return yield* lookupGitHubFallback(fallbackSpec);
+        }
+        if (releases === null) break;
         const version =
           spec === "latest" || spec === "nightly"
             ? newestCliReleaseVersion(releases, spec === "latest" ? "stable" : "nightly")
@@ -201,7 +194,9 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
         () =>
           new ServerNpmReleaseError({
             reason: rateLimited
-              ? "GitHub API rate limit exceeded and fallback release lookup failed."
+              ? fallbackSpec === undefined
+                ? "GitHub API rate limit exceeded."
+                : "GitHub API rate limit exceeded and fallback release lookup failed."
               : "Could not read this fork's GitHub releases.",
           }),
       ),

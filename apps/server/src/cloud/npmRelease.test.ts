@@ -420,7 +420,7 @@ it.effect("gives nightly pointer and releases.atom independent 15-second timeout
 );
 
 it.effect(
-  "returns null when nightly fallbacks succeed with no nightly release, and reports rate limit when both fail",
+  "returns null only when nightly pointer is 404 and atom has no nightly, and fails on transient pointer errors",
   () =>
     Effect.gen(function* () {
       const noNightly = yield* makeService(
@@ -442,6 +442,32 @@ it.effect(
         }),
       );
       expect(yield* noNightly.get({ spec: "nightly", source: "github" })).toBeNull();
+
+      const pointerErrorCrowdedAtom = yield* makeService(
+        () => Effect.die("fork releases must not consult npm"),
+        HttpClient.make((request) => {
+          if (request.url.startsWith("https://api.github.com/")) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response("rate limited", { status: 403 })),
+            );
+          }
+          if (request.url.endsWith("/download/update-feed/nightly.json")) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response("unavailable", { status: 503 })),
+            );
+          }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(atomFeed(["v0.2.7"]))),
+          );
+        }),
+      );
+      const crowdedFailed = yield* pointerErrorCrowdedAtom
+        .get({ spec: "nightly", source: "github" })
+        .pipe(Effect.result);
+      expect(Result.isFailure(crowdedFailed)).toBe(true);
+      if (Result.isFailure(crowdedFailed)) {
+        expect(crowdedFailed.failure.message).toContain("rate limit");
+      }
 
       const bothFailed = yield* makeService(
         () => Effect.die("fork releases must not consult npm"),
@@ -465,31 +491,6 @@ it.effect(
         expect(failed.failure.message).not.toContain("npm registry");
       }
     }),
-);
-
-it.effect("checks an exact fork release tag page when GitHub API is rate-limited", () =>
-  Effect.gen(function* () {
-    const service = yield* makeService(
-      () => Effect.die("fork releases must not consult npm"),
-      HttpClient.make((request) => {
-        if (request.url.startsWith("https://api.github.com/")) {
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(request, new Response("rate limited", { status: 429 })),
-          );
-        }
-        if (request.url === "https://github.com/uiliugang/t3code/releases/tag/v0.2.7") {
-          const response = new Response(null, { status: 200 });
-          Object.defineProperty(response, "url", { value: request.url });
-          return Effect.succeed(HttpClientResponse.fromWeb(request, response));
-        }
-        return Effect.succeed(
-          HttpClientResponse.fromWeb(request, new Response(null, { status: 404 })),
-        );
-      }),
-    );
-    expect(yield* service.get({ spec: "0.2.7", source: "github" })).toEqual({ version: "0.2.7" });
-    expect(yield* service.get({ spec: "9.9.9", source: "github" })).toBeNull();
-  }),
 );
 
 it.effect("sends GH_TOKEN only to api.github.com and falls back on 401", () =>

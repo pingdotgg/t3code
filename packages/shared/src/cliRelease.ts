@@ -130,6 +130,16 @@ export function cliReleaseIndexPageUrl(page: number): string {
   return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=100&page=${page}`;
 }
 
+export function parseGitHubReleaseAtomTags(
+  xml: string,
+): ReadonlyArray<{ readonly tag_name: string }> | null {
+  if (!/<feed(?:\s|>)/.test(xml)) return null;
+  return Array.from(
+    xml.matchAll(/<id>tag:github\.com,2008:Repository\/\d+\/([^<]+)<\/id>/g),
+    ([, tag_name = ""]) => ({ tag_name }),
+  );
+}
+
 /** Draft assets are not publicly downloadable; include them only when authenticated. */
 export function newestCliReleaseVersion(
   releases: ReadonlyArray<{
