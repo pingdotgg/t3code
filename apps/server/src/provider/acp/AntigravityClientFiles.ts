@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- macOS needs native realpath to resolve the stored filename spelling.
-import * as NodeFS from "node:fs";
-import * as NodeUtil from "node:util";
+import * as NodeFSP from "node:fs/promises";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isNetworkPath } from "@t3tools/shared/path";
@@ -36,14 +35,13 @@ function sameFileIdentity(a: VerifiedFileIdentity, b: VerifiedFileIdentity | und
   return b !== undefined && a.dev === b.dev && a.ino === b.ino;
 }
 
-const realPathNative = NodeUtil.promisify<string, string>(NodeFS.realpath.native);
 const realPath = Effect.fn("AntigravityClientFiles.realPath")(function* (
   fileSystem: FileSystem.FileSystem,
   filePath: string,
 ) {
   if ((yield* HostProcess.Platform) !== "darwin") return yield* fileSystem.realPath(filePath);
   return yield* Effect.tryPromise({
-    try: () => realPathNative(filePath),
+    try: () => NodeFSP.realpath(filePath),
     catch: (cause) =>
       PlatformError.systemError({
         _tag: "Unknown",
@@ -84,14 +82,14 @@ const readBoundedBytes = Effect.fn("AntigravityClientFiles.readBoundedBytes")(fu
 ) {
   const chunks: Array<Uint8Array> = [];
   let total = 0;
-  let chunkSize = Math.min(expectedSize + 1, READ_CHUNK_MAX_BYTES);
+  let chunkSize = Math.min(Math.max(expectedSize, 1), READ_CHUNK_MAX_BYTES);
   while (total <= maxBytes) {
     const chunk = yield* file.readAlloc(Math.min(chunkSize, maxBytes + 1 - total));
     if (Option.isNone(chunk)) break;
     chunks.push(chunk.value);
     total += chunk.value.length;
     chunkSize = Math.min(
-      expectedSize > total ? expectedSize - total + 1 : chunkSize * 2,
+      expectedSize > total ? expectedSize - total : chunkSize * 2,
       READ_CHUNK_MAX_BYTES,
     );
   }
@@ -314,19 +312,15 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
     const bytes = yield* Effect.scoped(
       Effect.gen(function* () {
         const file = yield* openNoFollow(fileSystem, filePath).pipe(
-          Effect.catch((error) =>
-            error.reason._tag === "NotFound"
-              ? Effect.fail(notFound())
-              : fileSystem.lstat(filePath).pipe(
-                  Effect.option,
-                  Effect.flatMap((entry) =>
-                    Effect.fail(
-                      Option.isSome(entry) && entry.value.type === "SymbolicLink"
-                        ? outsideWorkspace(input.request.path)
-                        : unreadable(),
-                    ),
-                  ),
-                ),
+          Effect.catch(
+            Effect.fnUntraced(function* (error) {
+              if (error.reason._tag === "NotFound") return yield* notFound();
+              const entry = yield* fileSystem.lstat(filePath).pipe(Effect.option);
+              if (Option.isSome(entry) && entry.value.type === "SymbolicLink") {
+                return yield* outsideWorkspace(input.request.path);
+              }
+              return yield* unreadable();
+            }),
           ),
         );
         const fdInfo = yield* file.stat.pipe(Effect.mapError(unreadable));
