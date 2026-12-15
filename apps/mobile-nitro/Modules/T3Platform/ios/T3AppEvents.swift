@@ -127,9 +127,9 @@ public final class T3AppEvents: NSObject, UNUserNotificationCenterDelegate, @unc
   /// Hands an App Intent to JS as `{ id, request }` and waits for `resolveIntent(id, reply)`.
   public func dispatchIntent(_ requestJSON: String) async throws -> String {
     let id = UUID().uuidString
-    // JS skips mutations past this. It's earlier than the 25 s timeout so a request sent at the
-    // last moment can still finish before the caller gives up and maybe retries.
-    let expiresAt = Int((Date().timeIntervalSince1970 + 20) * 1000)
+    // JS skips mutations past this. It's well before the 25 s timeout, so a request started at
+    // the last moment (authorization can wait up to 6 s) still finishes before the caller gives up.
+    let expiresAt = Int((Date().timeIntervalSince1970 + 15) * 1000)
     let envelope = "{\"id\":\"\(id)\",\"expiresAt\":\(expiresAt),\"request\":\(requestJSON)}"
     let timeout = Task {
       try await Task.sleep(for: .seconds(25))
