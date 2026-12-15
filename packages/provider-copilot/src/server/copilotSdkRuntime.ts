@@ -590,6 +590,9 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
             mode: "form",
             sessionId: session?.sessionId ?? "",
             message: request.question,
+            ...(choices.length > 0 && request.allowFreeform !== false
+              ? { _meta: { "cognition.ai/allowOther": true } }
+              : {}),
             requestedSchema: {
               type: "object",
               properties: {

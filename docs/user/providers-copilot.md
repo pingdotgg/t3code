@@ -21,6 +21,11 @@ running and answers right away, while background agents keep working.
 A steer uses the running turn's permissions. If you change **Permissions** while Copilot works, the
 change applies from the next turn. To apply it sooner, stop the turn first.
 
+## Questions
+
+When Copilot offers choices, you can pick one or type your own answer, unless Copilot requires one
+of the listed choices.
+
 ## Approvals
 
 Choose **Auto** in the thread's **Permissions** menu to use Copilot's Assisted review.

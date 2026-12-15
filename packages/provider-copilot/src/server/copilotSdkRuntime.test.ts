@@ -14,6 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as AcpSchema from "effect-acp/compat";
 import * as AcpErrors from "effect-acp/errors";
 
+import { parseElicitationForm } from "@t3tools/provider-acp/server/elicitationForm";
 import { isCopilotLostSessionError } from "@t3tools/provider-acp-registry/server/copilotAcp";
 
 import {
@@ -1470,6 +1471,48 @@ it.effect("reports each permission and question answer as sent, and keeps questi
       (schema as { properties: { answer: { enum: Array<string> } } }).properties.answer.enum,
       ["red", "blue"],
     );
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each([
+  { allowFreeform: false, typed: undefined },
+  { allowFreeform: true, typed: { answer: "Green", wasFreeform: true } },
+  { allowFreeform: undefined, typed: { answer: "Green", wasFreeform: true } },
+])("takes a typed answer to a choice question only when allowed: $allowFreeform", (testCase) =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    let reply = "Green";
+    yield* runtime.handleElicitation((request) =>
+      Effect.sync(() => {
+        if (!("requestedSchema" in request)) return { action: "cancel" };
+        const content = parseElicitationForm(request.requestedSchema, request.message, {
+          allowOther: request._meta?.["cognition.ai/allowOther"] === true,
+        })?.content({ answer: reply });
+        return content === undefined ? { action: "cancel" } : { action: "accept", content };
+      }),
+    );
+    yield* runtime.start();
+    const ask = Effect.promise(async () => {
+      try {
+        return await fakes.sessionConfig().interaction!.onUserInputRequest!(
+          {
+            question: "Pick",
+            choices: ["Red", "Blue"],
+            ...(testCase.allowFreeform === undefined
+              ? {}
+              : { allowFreeform: testCase.allowFreeform }),
+          },
+          { sessionId: "session-1" },
+        );
+      } catch {
+        return undefined;
+      }
+    });
+
+    assert.deepEqual(yield* ask, testCase.typed);
+    reply = "Red";
+    assert.deepEqual(yield* ask, { answer: "Red", wasFreeform: false });
   }).pipe(Effect.scoped),
 );
 
