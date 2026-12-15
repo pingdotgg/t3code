@@ -14153,5 +14153,78 @@
         "stopped": "Slutade söka bland T3-verktyg"
       }
     ]
-  ]
+  ],
+  "5743338afcf5b9ca": "Be en agent i T3 Code att skapa en widget",
+  "16c8e9fab922a117": "Den här widgeten har tagits bort",
+  "78ec8705c8d14b46": "Uppdaterad {time}",
+  "90edb9eecfedfd91": "Widgetar på hemskärmen",
+  "ae51556a21bc11d2": "Be en agent om en widget, till exempel ”en widget med mina öppna PR:er”. Lägg sedan till T3 Code-widgeten på hemskärmen och välj den.",
+  "c543325e531ea56f": "Anslutningen bröts innan widgetarna lästes in.",
+  "4d7489f5c0d58939": "Servern i den här miljön har inte stöd för widgetar på hemskärmen än.",
+  "1a6d5148c6afc7b2": "Läser in widgetar…",
+  "ddec2a75ea2105f3": "Inga widgetar än.",
+  "872dfeaefa15511e": "Ta bort widgeten?",
+  "d0851f9b44862d3e": "Det gick inte att ta bort widgeten",
+  "e4d992a3791defa9": "widget",
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ställde in en hemskärmswidget ", ["count"], " gång"],
+        "other": ["Ställde in hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ställa in en hemskärmswidget ", ["count"], " gång"],
+        "other": ["Försökte ställa in hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade hemskärmswidgetar ", ["count"], " gång"],
+        "other": ["Listade hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista hemskärmswidgetar ", ["count"], " gång"],
+        "other": ["Försökte lista hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort en hemskärmswidget ", ["count"], " gång"],
+        "other": ["Tog bort hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort en hemskärmswidget ", ["count"], " gång"],
+        "other": ["Försökte ta bort hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "c2b9464a71145c2c": "Välj en widget"
 }
