@@ -202,9 +202,9 @@ const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
 // that Gradle puts after `Build file '...'`, the `: line 12` that Ansible puts after
 // `appears to be in '...'` and the ` line 12` that Tcl puts after `(file "..."`.
 const LINE_AFTER_QUOTE_PATTERN = /^(?:",? line |' line: |': line )(\d+)\b/u;
-// The `: line 3` of bash, the ` on line 3` of PHP, the ` line 3` of Perl and the `, line 3` of
-// Swift runtime errors and macOS `assert` after a bare path.
-const LINE_AFTER_PATH_PATTERN = /^(?::| on|,)? line (\d+)\b/u;
+// The `: line 3` of bash, the ` on line 3` of PHP, the ` line 3` of Perl, the `, line 3` of
+// Swift runtime errors and macOS `assert` and the ` (line 3)` of fish after a bare path.
+const LINE_AFTER_PATH_PATTERN = /^(?:(?::| on|,)? | \((?=line \d+\)))line (\d+)\b/u;
 // The `: 3: ` of dash, read only when one of dash's own messages runs to the end of the line:
 // `grep -H` prints the same `path: 3: text` for a file line that starts with ` 3:`. Free text ends
 // in `\S` so it shares no space with the `\s*` after it; hover runs this on every frame, and a
