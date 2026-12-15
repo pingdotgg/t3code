@@ -31,10 +31,12 @@ export const savePullRequestGuidePanel = (
   threadId: string,
   link: Parameters<typeof pullRequestPath>[0],
   projectId: string,
+  environmentId: string,
 ) =>
   storedJson(
     rightPanelStorageKey(threadId),
     Schema.Struct({
+      environmentId: Schema.String,
       surfaces: Schema.Array(
         Schema.Struct({
           id: Schema.String,
@@ -47,6 +49,7 @@ export const savePullRequestGuidePanel = (
       activeId: Schema.String,
     }),
   ).set({
+    environmentId,
     surfaces: [
       {
         id: pullRequestTab(link, projectId).id,

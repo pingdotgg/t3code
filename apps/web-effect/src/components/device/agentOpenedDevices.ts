@@ -275,6 +275,7 @@ const storedPanel = (threadId: string) =>
   storedJson(
     rightPanelStorageKey(threadId),
     Schema.Struct({
+      environmentId: Schema.optional(Schema.String),
       surfaces: Schema.Array(PanelSurface),
       activeId: Schema.String,
       closed: Schema.optional(Schema.Array(PanelSurface)),
@@ -301,6 +302,7 @@ const saveDeviceTab = ({ thread, target }: AgentOpenedDevice) => {
   const replaced = surfaces.map((surface) => (surface.id === "device" ? tab : surface));
   stored.write({
     ...saved,
+    environmentId: thread.environmentId,
     surfaces: replaced.some((surface) => surface.id === id) ? replaced : [...replaced, tab],
     activeId: id,
   });
@@ -372,6 +374,25 @@ export function withoutTabs<P extends { readonly id: string }>(
   return { surfaces: kept, activeId: kept[Math.min(before, kept.length - 1)]?.id ?? "" };
 }
 
+/** Closes stopped devices' tabs in the panels saved for threads of `environmentId`. */
+export function closeSavedDeviceTabs(environmentId: string, ids: ReadonlyArray<string>) {
+  const prefix = rightPanelStorageKey("");
+  for (const key of storedKeys()) {
+    if (!key.startsWith(prefix)) continue;
+    const stored = storedJson(key, SavedEnvironmentPanel);
+    const saved = Option.getOrNull(stored.read());
+    // A panel saved before it recorded its environment closes the tab too, as apps/web's thread
+    // keys always name theirs; a device's tab id already names its host.
+    if (
+      saved === null ||
+      (saved.environmentId !== undefined && saved.environmentId !== environmentId)
+    )
+      continue;
+    const next = withoutTabs(saved.surfaces, saved.activeId, ids);
+    if (next.surfaces.length !== saved.surfaces.length) stored.write({ ...saved, ...next });
+  }
+}
+
 /**
  * apps/web's closeStoppedDevice: a powered-off device's tab closes in every thread of its
  * environment, saved panels included, and is not remembered as dismissed, so an agent can open it
@@ -387,16 +408,7 @@ export class CloseStoppedDevices extends Command.Service<CloseStoppedDevices>()(
       (registry) =>
         ({ environmentId, ids }) =>
           Effect.sync(() => {
-            const prefix = rightPanelStorageKey("");
-            for (const key of storedKeys()) {
-              if (!key.startsWith(prefix)) continue;
-              const stored = storedJson(key, SavedEnvironmentPanel);
-              const saved = Option.getOrNull(stored.read());
-              if (saved === null || saved.environmentId !== environmentId) continue;
-              const next = withoutTabs(saved.surfaces, saved.activeId, ids);
-              if (next.surfaces.length !== saved.surfaces.length)
-                stored.write({ ...saved, ...next });
-            }
+            closeSavedDeviceTabs(environmentId, ids);
             registry.update(stoppedDeviceTabsAtom(environmentId), (current) => ({
               seq: current.seq + 1,
               ids,

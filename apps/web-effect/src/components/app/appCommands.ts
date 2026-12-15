@@ -115,7 +115,12 @@ export class OpenAskDraft extends Command.Service<OpenAskDraft>()("t3/OpenAskDra
             attachments: [],
           });
           if (draft.pullRequest !== undefined) {
-            yield* savePullRequestGuidePanel(threadId, draft.pullRequest, project.projectId);
+            yield* savePullRequestGuidePanel(
+              threadId,
+              draft.pullRequest,
+              project.projectId,
+              project.environmentId,
+            );
           }
           return AppMessage.OpenedAskDraft({
             draftId,

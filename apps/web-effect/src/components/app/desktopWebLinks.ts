@@ -127,6 +127,7 @@ const fileUrlPath = (url: string): string | null => {
 };
 
 const SavedPreviewPanel = Schema.Struct({
+  environmentId: Schema.optional(Schema.String),
   surfaces: Schema.Array(
     Schema.Struct({
       id: Schema.String,
@@ -261,6 +262,7 @@ export class OpenWebLinkInBrowser extends Command.Service<OpenWebLinkInBrowser>(
           });
           const surfaceId = `browser:${tabId}`;
           yield* storedJson(rightPanelStorageKey(thread.threadId), SavedPreviewPanel).set({
+            environmentId: thread.environmentId,
             surfaces: [{ id: surfaceId, kind: "preview", path: tabId, revealLine: 0 }],
             activeId: surfaceId,
           });

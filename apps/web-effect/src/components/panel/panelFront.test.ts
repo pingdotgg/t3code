@@ -18,13 +18,15 @@ describe("savePullRequestGuidePanel", () => {
       });
       // A guide ask's pull request carries no project; the draft's thread is in project-1.
       const link = { host: "github.com", repository: "pingdotgg/t3code", number: 142 };
-      yield* savePullRequestGuidePanel("thread-1", link, "project-1");
+      yield* savePullRequestGuidePanel("thread-1", link, "project-1", "env-1");
       const stored = [...saved.values()].map((raw) => JSON.parse(raw));
       vi.unstubAllGlobals();
 
       assert.strictEqual(stored.length, 1);
       assert.strictEqual(stored[0].activeId, pullRequestTab(link, "project-1").id);
       assert.strictEqual(stored[0].surfaces[0].id, pullRequestTab(link, "project-1").id);
+      // Stopping a device finds the panel's environment.
+      assert.strictEqual(stored[0].environmentId, "env-1");
     }),
   );
 });
