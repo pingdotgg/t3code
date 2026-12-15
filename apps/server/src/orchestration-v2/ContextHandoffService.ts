@@ -552,7 +552,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         threadId: input.sourceThreadId ?? input.threadId,
       });
       const selected = selectHistory({
-        deferErrorCopies: true,
+        deferErrorCopies: () => true,
         messages: input.items.flatMap((item) => {
           if ("skipped" in item) return [];
           const message = historicalMessage(limitCommandOutput(item));

@@ -1,5 +1,6 @@
 import type {
   OrchestrationV2ContextHandoff,
+  OrchestrationV2HistoricalMessage,
   OrchestrationV2ProviderThread,
   RunId,
 } from "@t3tools/contracts";
@@ -66,15 +67,17 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       const strategies = Array.from(new Set(pending.map((handoff) => handoff.strategy)));
       coverage = `Context handoff (${strategies.join(", ")}). ${pending.length} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.providerThread.appThreadId ?? pending[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
     }
-    const seen = new Set(input.alreadyDeliveredItemIds);
-    const messages = pending
-      .flatMap((handoff) => handoff.history?.messages ?? [])
-      .filter((message) => {
-        if (seen.has(message.itemId)) return false;
-        seen.add(message.itemId);
-        return true;
-      })
-      .map((message) => ({ ...message, text: quoteSlashCommands(message.text) }));
+    // A provider switch and a fork merge can share one delivery budget.
+    const strategyByItem = new Map<string, OrchestrationV2ContextHandoff["strategy"]>();
+    const messages: Array<OrchestrationV2HistoricalMessage> = [];
+    for (const handoff of pending) {
+      for (const message of handoff.history?.messages ?? []) {
+        if (input.alreadyDeliveredItemIds.has(message.itemId) || strategyByItem.has(message.itemId))
+          continue;
+        strategyByItem.set(message.itemId, handoff.strategy);
+        messages.push({ ...message, text: quoteSlashCommands(message.text) });
+      }
+    }
     const oldContext = quoteSlashCommands(
       pending
         .filter((handoff) => handoff.history === undefined)
@@ -88,11 +91,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const selected = selectHistory({
       messages,
       coverage: fullCoverage,
-      deferErrorCopies: pending.every(
-        (handoff) =>
-          handoff.strategy === "full_thread_summary" ||
-          handoff.strategy === "delta_since_target_last_seen",
-      ),
+      deferErrorCopies: ({ itemId }) => {
+        const strategy = strategyByItem.get(itemId);
+        return strategy === "full_thread_summary" || strategy === "delta_since_target_last_seen";
+      },
       omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
       omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
       budget,

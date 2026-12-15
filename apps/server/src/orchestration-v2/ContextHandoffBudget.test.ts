@@ -466,7 +466,7 @@ describe("handoff budget", () => {
 });
 
 describe("handoff delivery", () => {
-  it.effect("keeps an earlier instruction ahead of repeated provider failures", () =>
+  it.effect("keeps earlier instructions when a provider switch includes fork history", () =>
     Effect.gen(function* () {
       const candidates = [
         message("start", "user", "Prepare the export."),
@@ -476,16 +476,19 @@ describe("handoff delivery", () => {
           kind: "error" as const,
           status: "failed" as const,
         })),
-        message("retry", "user", "Try again."),
       ];
       const result = yield* deliverContextHandoffs({
-        handoffs: [{ ...handoff, history: { ...handoff.history!, messages: candidates } }],
+        handoffs: [
+          { ...handoff, history: { ...handoff.history!, messages: candidates } },
+          { ...handoff, id: ContextHandoffId.make("handoff:fork"), strategy: "fork_delta_summary" },
+        ],
         providerThread,
-        budget: 3_200,
+        budget: 4_300,
         alreadyDeliveredItemIds: new Set(),
         persist: () => Effect.void,
       });
       assert.include(result.context, "Use CSV only.");
+      assert.include(result.context, "Partial work:");
       assert.include(result.context, "item=error-4");
       assert.include(result.context, "omitted 4 items");
     }),

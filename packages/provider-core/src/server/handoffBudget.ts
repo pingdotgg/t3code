@@ -259,7 +259,7 @@ const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "propos
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
   readonly coverage: string;
-  readonly deferErrorCopies?: boolean;
+  readonly deferErrorCopies?: (message: OrchestrationV2HistoricalMessage) => boolean;
   readonly omittedItems?: number;
   readonly omittedItemIds?: ReadonlyArray<string>;
   readonly budget: number;
@@ -322,7 +322,11 @@ export function selectHistory(input: {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!;
     if (!isTurn(message) || message.text.length > remaining) continue;
-    if (!input.deferErrorCopies || message.kind !== "error" || message.providerThreadId === null) {
+    if (
+      message.kind !== "error" ||
+      message.providerThreadId === null ||
+      !input.deferErrorCopies?.(message)
+    ) {
       tryAdd(index);
       continue;
     }
