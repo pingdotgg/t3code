@@ -208,6 +208,7 @@ export function BotLedgerView({
   usePanelCopyReferenceShortcut({
     panelRef: REQUIREMENTS_PANEL_REF,
     fallbackEnvironmentId: panelEnvironmentId,
+    fallbackIssueUrl: search.issueUrl,
     thread: null,
     enabled: ledgerTab !== "issues",
   });

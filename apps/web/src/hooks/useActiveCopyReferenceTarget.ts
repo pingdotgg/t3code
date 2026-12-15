@@ -2,7 +2,8 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
-  type IssueTrackerKind,
+  type IssueRef,
+  IssueTrackerKind,
   ProjectId,
   type ScopedThreadRef,
   type ThreadPullRequestLink,
@@ -38,6 +39,7 @@ import {
   REQUIREMENTS_PANEL_REF,
   selectActiveRightPanelSurface,
   useRightPanelStore,
+  type RightPanelSurface,
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useQuietThreadShell, useServerConfigs } from "../state/entities";
@@ -83,6 +85,74 @@ function resolveCopyReferencePanelEnvironmentId(
   return panelRef && !isSentinelPanelEnvironmentId(panelRef.environmentId)
     ? panelRef.environmentId
     : (fallbackEnvironmentId ?? null);
+}
+
+/** Trackers whose issue detail query can resolve an authoritative URL for a requirement issue. */
+const requirementIssueDetailTrackers: ReadonlySet<string> = new Set(["github", "gitlab", "linear"]);
+
+function requirementIssueDetailTracker(provider: string): IssueTrackerKind | null {
+  return requirementIssueDetailTrackers.has(provider) ? IssueTrackerKind.make(provider) : null;
+}
+
+interface IssueSurfaceDetailQuery {
+  readonly environmentId: EnvironmentId;
+  readonly input: IssueRef;
+}
+
+interface IssueSurfaceReference {
+  /** Detail query that yields the authoritative URL, or null when the surface cannot be queried. */
+  readonly detail: IssueSurfaceDetailQuery | null;
+  /** URL already known without the detail read; null while an open issue pane is still loading. */
+  readonly fallbackUrl: string | null;
+}
+
+/**
+ * Shares the issue/requirement-issue surface resolution between the synchronous reader and the
+ * reactive hook so both read the same detail query and fall back in the same order.
+ */
+function resolveIssueSurfaceReference(
+  activeSurface: RightPanelSurface | null,
+  panelEnvironmentId: EnvironmentId | null,
+  fallbackIssueUrl: string | null | undefined,
+): IssueSurfaceReference | null {
+  if (activeSurface?.kind !== "issue" && activeSurface?.kind !== "requirement-issue") return null;
+  const environmentId = activeSurface.environmentId
+    ? EnvironmentId.make(activeSurface.environmentId)
+    : panelEnvironmentId;
+  const fallbackUrl = activeSurface.url ?? fallbackIssueUrl ?? null;
+  if (environmentId === null) return { detail: null, fallbackUrl };
+  if (activeSurface.kind === "issue") {
+    return {
+      detail: {
+        environmentId,
+        input: {
+          projectId: ProjectId.make(activeSurface.projectId),
+          tracker: activeSurface.tracker as IssueTrackerKind,
+          ...(activeSurface.host ? { host: activeSurface.host } : {}),
+          scope: activeSurface.scope,
+          key: activeSurface.key,
+        },
+      },
+      fallbackUrl,
+    };
+  }
+  const tracker = requirementIssueDetailTracker(activeSurface.provider);
+  const scope = activeSurface.scope?.trim() ?? "";
+  if (tracker === null || scope.length === 0) return { detail: null, fallbackUrl };
+  return {
+    detail: {
+      environmentId,
+      input: {
+        projectId: ProjectId.make(activeSurface.projectId),
+        tracker,
+        ...(activeSurface.host ? { host: activeSurface.host } : {}),
+        scope,
+        key: activeSurface.issueId,
+        ...(activeSurface.url ? { url: activeSurface.url } : {}),
+      },
+    },
+    fallbackUrl,
+  };
 }
 
 /**
@@ -154,34 +224,24 @@ export function readActiveCopyReferenceTarget(
         )?.title ?? null)
       : null;
 
+  const issueReference = resolveIssueSurfaceReference(
+    activeSurface,
+    panelEnvironmentId,
+    fallbackIssueUrl,
+  );
   const openPanelIssueUrl = (() => {
-    if (activeSurface?.kind !== "issue") return undefined;
-    const issueEnvironmentId = activeSurface.environmentId
-      ? EnvironmentId.make(activeSurface.environmentId)
-      : panelEnvironmentId;
+    if (issueReference === null) return undefined;
+    if (issueReference.detail === null) return issueReference.fallbackUrl;
     const issuesSupported =
-      issueEnvironmentId !== null &&
-      registry.get(environmentServerConfigsAtom).get(issueEnvironmentId)?.environment.capabilities
-        .issues === true;
-    const issueDetail =
-      issueEnvironmentId !== null && issuesSupported
-        ? AsyncResult.getOrElse(
-            registry.get(
-              issueEnvironment.detail({
-                environmentId: issueEnvironmentId,
-                input: {
-                  projectId: ProjectId.make(activeSurface.projectId),
-                  tracker: activeSurface.tracker as IssueTrackerKind,
-                  ...(activeSurface.host ? { host: activeSurface.host } : {}),
-                  scope: activeSurface.scope,
-                  key: activeSurface.key,
-                },
-              }),
-            ),
-            () => null,
-          )
-        : null;
-    return issueDetail?.url ?? activeSurface.url ?? fallbackIssueUrl ?? null;
+      registry.get(environmentServerConfigsAtom).get(issueReference.detail.environmentId)
+        ?.environment.capabilities.issues === true;
+    const issueDetail = issuesSupported
+      ? AsyncResult.getOrElse(
+          registry.get(issueEnvironment.detail(issueReference.detail)),
+          () => null,
+        )
+      : null;
+    return issueDetail?.url ?? issueReference.fallbackUrl;
   })();
 
   return resolveActiveReferenceCopyTarget(
@@ -310,28 +370,19 @@ export function useActiveCopyReferenceTarget(
       : null;
   const sideThreadShell = useQuietThreadShell(sideThreadRef);
 
-  const issueEnvironmentId =
-    activeSurface?.kind === "issue"
-      ? activeSurface.environmentId
-        ? EnvironmentId.make(activeSurface.environmentId)
-        : panelEnvironmentId
-      : null;
+  const issueReference = resolveIssueSurfaceReference(
+    activeSurface,
+    panelEnvironmentId,
+    fallbackIssueUrl,
+  );
   const serverConfigs = useServerConfigs();
   const issuesSupported =
-    issueEnvironmentId !== null &&
-    serverConfigs.get(issueEnvironmentId)?.environment.capabilities.issues === true;
+    issueReference?.detail != null &&
+    serverConfigs.get(issueReference.detail.environmentId)?.environment.capabilities.issues ===
+      true;
   const issueDetail = useEnvironmentQuery(
-    activeSurface?.kind === "issue" && issueEnvironmentId !== null && issuesSupported
-      ? issueEnvironment.detail({
-          environmentId: issueEnvironmentId,
-          input: {
-            projectId: ProjectId.make(activeSurface.projectId),
-            tracker: activeSurface.tracker as IssueTrackerKind,
-            ...(activeSurface.host ? { host: activeSurface.host } : {}),
-            scope: activeSurface.scope,
-            key: activeSurface.key,
-          },
-        })
+    issueReference?.detail && issuesSupported
+      ? issueEnvironment.detail(issueReference.detail)
       : null,
   ).data;
 
@@ -344,9 +395,9 @@ export function useActiveCopyReferenceTarget(
   })();
 
   const openPanelIssueUrl =
-    activeSurface?.kind === "issue"
-      ? (issueDetail?.url ?? activeSurface.url ?? fallbackIssueUrl ?? null)
-      : undefined;
+    issueReference === null
+      ? undefined
+      : ((issuesSupported ? issueDetail?.url : undefined) ?? issueReference.fallbackUrl);
 
   return resolveActiveReferenceCopyTarget(
     {

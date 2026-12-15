@@ -1094,7 +1094,10 @@ export function resolveCommandPaletteReferenceRoute(
 ): CommandPaletteReferenceRoute {
   const { pathname, search, environments, issuesPanelEnvironmentId, botTargetEnvironmentId } =
     input;
-  const isBotLedgerRoute = pathname === "/bot" && readRouteSearchParam(search, "view") === "ledger";
+  const isBotLedgerRoute =
+    pathname === "/bot" &&
+    readRouteSearchParam(search, "view") === "ledger" &&
+    botTargetEnvironmentId !== null;
   const isRequirementsLedgerRoute = pathname === "/requirements" || isBotLedgerRoute;
   const hasConfiguredEnvironment = environments.some(
     (environment) => environment.serverConfig !== null,
@@ -1116,7 +1119,7 @@ export function resolveCommandPaletteReferenceRoute(
   const urlEnvironmentId = isRequirementsLedgerRoute
     ? pathname === "/bot"
       ? findRouteEnvironment(environments, search, ["detailEnvironmentId", "environmentId", "env"])
-      : findRouteEnvironment(environments, search, ["environmentId", "detailEnvironmentId"])
+      : findRouteEnvironment(environments, search, ["detailEnvironmentId", "environmentId"])
     : null;
   const fallbackEnvironmentId = isRequirementsLedgerRoute
     ? (urlEnvironmentId ??

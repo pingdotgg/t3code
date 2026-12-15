@@ -462,9 +462,21 @@ describe("resolveCommandPaletteReferenceRoute", () => {
       search: { view: "ledger" },
       activeThreadRef,
       issuesPanelEnvironmentId: null,
+      botTargetEnvironmentId: environmentId,
     });
     expect(ledger.isRequirementsLedgerRoute).toBe(true);
     expect(ledger.referencePanelRef).toBe(REQUIREMENTS_PANEL_REF);
+
+    const ledgerWithoutBotTarget = resolveRoute({
+      pathname: "/bot",
+      search: { view: "ledger" },
+      activeThreadRef,
+      issuesPanelEnvironmentId: null,
+      botTargetEnvironmentId: null,
+    });
+    expect(ledgerWithoutBotTarget.isRequirementsLedgerRoute).toBe(false);
+    expect(ledgerWithoutBotTarget.referencePanelRef).toBe(activeThreadRef);
+    expect(ledgerWithoutBotTarget.referencePanelRef).not.toBe(REQUIREMENTS_PANEL_REF);
 
     const unconfigured = resolveRoute({
       pathname: "/requirements",
@@ -489,7 +501,7 @@ describe("resolveCommandPaletteReferenceRoute", () => {
         environments: knownEnvironments,
         issuesPanelEnvironmentId: environmentId,
       }).fallbackEnvironmentId,
-    ).toBe(otherEnvironmentId);
+    ).toBe(environmentId);
 
     expect(
       resolveRoute({
@@ -522,10 +534,8 @@ describe("resolveCommandPaletteReferenceRoute", () => {
 
     expect(
       resolveRoute({
-        pathname: "/bot",
-        search: { view: "ledger" },
+        pathname: "/requirements",
         environments: knownEnvironments,
-        botTargetEnvironmentId: null,
         issuesPanelEnvironmentId: environmentId,
       }).fallbackEnvironmentId,
     ).toBe(environmentId);

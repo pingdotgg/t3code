@@ -256,6 +256,152 @@ it("copies the open requirements panel link on Cmd/Ctrl+Shift+C only while enabl
   expect(writeText).toHaveBeenCalledTimes(1);
 });
 
+it("copies the open requirement issue link, including MEP ONES without a scope", async () => {
+  resetStores();
+  const environmentId = EnvironmentId.make("env-1");
+  const url = "https://ones.example.com/projects/42/issues/7";
+  useRightPanelStore.getState().openRequirementIssue(REQUIREMENTS_PANEL_REF, {
+    environmentId,
+    projectId: "project-1",
+    provider: "meituan",
+    issueId: "7",
+    url,
+  });
+  const input = {
+    panelRef: REQUIREMENTS_PANEL_REF,
+    fallbackEnvironmentId: environmentId,
+    thread: null,
+  };
+
+  expect(
+    readActiveCopyReferenceTarget(input, {
+      registry: fakeRegistry([]),
+    }),
+  ).toMatchObject({ kind: "issue", value: url });
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CopyTargetOutput {...input} />
+    </AppAtomRegistryProvider>,
+  );
+  await expect.element(screen.getByLabelText("copy target")).toHaveTextContent(`issue:${url}`);
+});
+
+it("reads the authoritative URL for a scoped requirement issue before falling back", async () => {
+  resetStores();
+  const environmentId = EnvironmentId.make("env-1");
+  const serverConfigs = new Map([
+    [environmentId, { environment: { capabilities: { issues: true } } }],
+  ]);
+  const surfaceUrl = "https://github.com/acme/repo/issues/9?stale";
+  const detailUrl = "https://github.com/acme/repo/issues/9";
+  const issueDetailAtom = Atom.make(AsyncResult.success({ url: detailUrl } as never));
+  using _configs = patchProperty(
+    environmentPresentations,
+    "serverConfigsAtom",
+    Atom.make(serverConfigs as never),
+  );
+  using _detail = patchProperty(issueEnvironment, "detail", () => issueDetailAtom);
+  useRightPanelStore.getState().openRequirementIssue(REQUIREMENTS_PANEL_REF, {
+    environmentId,
+    projectId: "project-1",
+    provider: "github",
+    scope: "acme/repo",
+    issueId: "9",
+    url: surfaceUrl,
+  });
+  const input = {
+    panelRef: REQUIREMENTS_PANEL_REF,
+    fallbackEnvironmentId: environmentId,
+    thread: null,
+  };
+
+  const read = readActiveCopyReferenceTarget(input, {
+    registry: fakeRegistry([
+      [environmentServerConfigsAtom, serverConfigs],
+      [issueDetailAtom, AsyncResult.success({ url: detailUrl })],
+    ]),
+  });
+  expect(read).toMatchObject({ kind: "issue", value: detailUrl });
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CopyTargetOutput {...input} />
+    </AppAtomRegistryProvider>,
+  );
+  await expect
+    .element(screen.getByLabelText("copy target"))
+    .toHaveTextContent(`issue:${detailUrl}`);
+});
+
+it("copies an open requirement issue link on Cmd/Ctrl+Shift+C", async () => {
+  resetStores();
+  const environmentId = EnvironmentId.make("env-1");
+  const url = "https://ones.example.com/projects/42/issues/7";
+  useRightPanelStore.getState().openRequirementIssue(REQUIREMENTS_PANEL_REF, {
+    environmentId,
+    projectId: "project-1",
+    provider: "meituan",
+    issueId: "7",
+    url,
+  });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  using _clipboard = vi.spyOn(navigator.clipboard, "writeText").mockImplementation(writeText);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <CopyReferenceShortcutProbe enabled fallbackEnvironmentId={environmentId} />
+    </AppAtomRegistryProvider>,
+  );
+  const shortcutEvent = new KeyboardEvent("keydown", {
+    key: "C",
+    ctrlKey: true,
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(() => {
+    document.dispatchEvent(shortcutEvent);
+  });
+
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(url));
+  expect(writeText).toHaveBeenCalledTimes(1);
+  expect(shortcutEvent.defaultPrevented).toBe(true);
+});
+
+it("does not fall through to the thread link when a requirement issue has no URL yet", async () => {
+  resetStores();
+  const environmentId = EnvironmentId.make("env-1");
+  const threadRef: ScopedThreadRef = {
+    environmentId,
+    threadId: ThreadId.make("thread-1"),
+  };
+  useRightPanelStore.getState().openRequirementIssue(threadRef, {
+    environmentId,
+    projectId: "project-1",
+    provider: "meituan",
+    issueId: "7",
+  });
+  const input = {
+    panelRef: threadRef,
+    fallbackEnvironmentId: environmentId,
+    thread: { threadRef, title: "Main thread" },
+  };
+
+  expect(
+    readActiveCopyReferenceTarget(input, {
+      registry: fakeRegistry([]),
+    }),
+  ).toBeNull();
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CopyTargetOutput {...input} />
+    </AppAtomRegistryProvider>,
+  );
+  await expect.element(screen.getByLabelText("copy target")).toHaveTextContent("none");
+});
+
 it("validates the panel pull request URL through the project host for read and hook", async () => {
   resetStores();
   const environmentId = EnvironmentId.make("env-1");

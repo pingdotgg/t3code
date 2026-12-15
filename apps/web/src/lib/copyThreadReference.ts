@@ -220,7 +220,8 @@ export function resolveActiveReferenceCopyTarget(
         // Wait while an open PR pane is still loading rather than copying another PR or the thread.
         return url.length > 0 ? pullRequestCopyTarget(url, resolve) : null;
       }
-      case "issue": {
+      case "issue":
+      case "requirement-issue": {
         const url = input.issueUrl?.trim() ?? "";
         // Wait while an open issue pane is still loading rather than copying the thread.
         if (url.length === 0) return null;

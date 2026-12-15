@@ -1373,6 +1373,7 @@ export default function DiffPanel({
         : selectedTurnValue;
   const selectRepository = (key: string) => {
     if (!routeThreadRef || !selectedTurn) return;
+    if (repository) useDiffPanelStore.getState().selectRepository(routeThreadRef, repository.id);
     useDiffPanelStore
       .getState()
       .selectTurnRepository(
