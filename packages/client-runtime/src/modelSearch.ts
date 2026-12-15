@@ -86,7 +86,7 @@ export function scoreModelPickerSearch(
   for (const token of tokens) {
     let best = Number.POSITIVE_INFINITY;
     for (const [field, fieldBase] of fields) {
-      // Fields are ordered by their minimum possible score.
+      // A field never scores below its base and bases ascend, so no later field can win.
       if (fieldBase >= best) break;
       const fieldScore = scoreModelPickerSearchToken(field, token, fieldBase);
       if (fieldScore !== null) best = Math.min(best, fieldScore);
