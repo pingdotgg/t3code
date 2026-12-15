@@ -1,6 +1,8 @@
 import {
+  BOT_SUPERVISION_LANE_ERROR_LABEL,
   compareBotSupervisionLanes,
   formatBotSupervisionLaneHeadline,
+  hasBotSupervisionLaneError,
   hasQueueDockContent,
   resolveBotSupervisionLaneHeadline,
   summarizeBotSupervisionLanes,
@@ -332,6 +334,11 @@ export function BotQueueDock({
                     >
                       {lane.targetTitle}
                     </Text>
+                    {hasBotSupervisionLaneError(lane) ? (
+                      <Text className="shrink-0 text-2xs font-t3-medium text-warning-foreground">
+                        {m(BOT_SUPERVISION_LANE_ERROR_LABEL)}
+                      </Text>
+                    ) : null}
                     <Button
                       label={gt({ context: "verb, open a supervision lane" })`View`}
                       size="compact"

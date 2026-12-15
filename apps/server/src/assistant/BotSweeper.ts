@@ -53,6 +53,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import * as BotIssueTriageService from "./BotIssueTriageService.ts";
 import * as BotService from "./BotService.ts";
+import * as BotSupervisionLaneService from "./BotSupervisionLaneService.ts";
 import * as BotWatchdogService from "./BotWatchdogService.ts";
 import { BOT_FOLDER, buildBotAgentsMd } from "./botCharter.ts";
 
@@ -213,6 +214,9 @@ const make = Effect.gen(function* () {
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const botService = yield* BotService.BotService;
   const watchdog = yield* Effect.serviceOption(BotWatchdogService.BotWatchdogService);
+  const laneService = yield* Effect.serviceOption(
+    BotSupervisionLaneService.BotSupervisionLaneService,
+  );
   const issueTriage = yield* Effect.serviceOption(BotIssueTriageService.BotIssueTriageService);
   const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const random = yield* SecureRandom.SecureRandom;
@@ -533,6 +537,14 @@ const make = Effect.gen(function* () {
                   ),
                 );
             }
+            if (
+              Option.isSome(laneService) &&
+              targetModelSelection !== null &&
+              botShell !== null &&
+              modelSelectionsEqual(botShell.modelSelection, targetModelSelection)
+            ) {
+              yield* laneService.value.syncLaneModels().pipe(Effect.ignore);
+            }
           }
         }
       }
@@ -824,6 +836,12 @@ const make = Effect.gen(function* () {
             : Effect.void;
         }
         if (
+          event.type === "thread.model-selection-updated" ||
+          event.type === "thread.provider-switched"
+        ) {
+          return Option.isSome(laneService) ? laneService.value.syncLaneModels() : Effect.void;
+        }
+        if (
           event.type !== "thread.pull-request-link-updated" &&
           event.type !== "thread.pull-request-synced"
         ) {
@@ -872,6 +890,19 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
+      if (initial.botEnabled && Option.isSome(laneService)) {
+        yield* forkParked(
+          laneService.value
+            .syncLaneModels()
+            .pipe(
+              Effect.catchCause((cause) =>
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.interrupt
+                  : Effect.logWarning("Bot startup lane model sync failed", { cause }),
+              ),
+            ),
+        );
+      }
     }
     yield* forkParked(
       runPeriodicLoop(

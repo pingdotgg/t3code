@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { BOT_SUPERVISION_VIEWS, type BotSupervisionView } from "@t3tools/client-runtime/bot-inbox";
+import {
+  BOT_SUPERVISION_VIEWS,
+  reconcileBotRouterOverviewWithShells,
+  type BotSupervisionView,
+} from "@t3tools/client-runtime/bot-inbox";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -33,7 +37,7 @@ import { listBotTargets, resolveBotTarget } from "../../lib/bot";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { cn } from "../../lib/utils";
 import type { BotSearchPatch } from "../../routes/_chat.bot";
-import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
+import { useQuietThreadShell, useQuietThreadShells, useServerConfigs } from "../../state/entities";
 import {
   useConnectedEnvironmentIds,
   useEnvironments,
@@ -214,11 +218,16 @@ function BotEnvironmentSession({
   const overviewQuery = useEnvironmentQuery(
     serverEnvironment.botRouterOverview({ environmentId, input: {} }),
   );
-  const overview = overviewQuery.data;
-  const lanes = overview?.lanes ?? [];
+  const threadShells = useQuietThreadShells();
+  const reconciledOverview = reconcileBotRouterOverviewWithShells(
+    overviewQuery.data,
+    environmentId,
+    threadShells,
+  );
+  const lanes = Array.isArray(reconciledOverview?.lanes) ? reconciledOverview.lanes : [];
   const inbox = useBotInboxActions({
     environmentId,
-    overview,
+    overview: reconciledOverview,
     onRefresh: () => overviewQuery.refresh(),
   });
   // `lane` may arrive already scoped (`bot:lane:<id>`) from a deep link; normalize before matching.
@@ -250,7 +259,7 @@ function BotEnvironmentSession({
   // Keep a requested lane while the overview is still loading; afterward drop a lane that no longer
   // exists (unsupervised or deleted) instead of rendering a lane that can only fail to start.
   const routeLaneTarget =
-    overview === null
+    reconciledOverview === null
       ? normalizedLane
       : laneInList
         ? normalizedLane
@@ -317,7 +326,7 @@ function BotEnvironmentSession({
         botName={botName}
         botIcon={botIcon}
         environmentSelector={environmentSelector}
-        overview={overview}
+        overview={reconciledOverview}
         inbox={inbox}
         lanes={lanes}
         onOpenLane={openLaneByThreadId}

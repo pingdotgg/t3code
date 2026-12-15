@@ -719,6 +719,66 @@ it("reports completed and idle lanes as supervised tasks rather than running", a
   expect(screen.container.querySelector('[class*="bg-muted-foreground/50"]')).not.toBeNull();
 });
 
+it("shows a failed lane on a completed target as a muted lane error, not a failed task", async () => {
+  reset();
+  state.overview = overview(
+    [],
+    [
+      laneWith({
+        id: "completed",
+        title: "Completed work",
+        targetStatus: "completed",
+        laneStatus: "failed",
+      }),
+    ],
+  );
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const pill = page.getByRole("button", { name: "1 supervised task" });
+  await expect.element(pill).toBeVisible();
+  expect(page.getByRole("button", { name: "1 task failed" }).query()).toBeNull();
+  expect(laneDot(pill.element())).toContain("bg-muted-foreground/50");
+  expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
+    "1 supervised task",
+  );
+  expect(dockDotClass(screen.container)).toContain("text-muted-foreground");
+
+  await userEvent.click(pill);
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(items).toHaveLength(1);
+  expect(items[0]?.textContent).toContain("Completed work");
+  expect(items[0]?.textContent).toContain("Lane error");
+  expect(laneDot(items[0]!)).toContain("bg-muted-foreground/50");
+});
+
+it("keeps a failed lane on a completed target out of the failed headline beside a running task", async () => {
+  reset();
+  state.overview = overview(
+    [],
+    [
+      laneWith({
+        id: "completed",
+        title: "Completed work",
+        targetStatus: "completed",
+        laneStatus: "failed",
+      }),
+      laneWith({ id: "running", title: "Running work", targetStatus: "running" }),
+    ],
+  );
+  await using _screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const pill = page.getByRole("button", { name: "1 task running" });
+  await expect.element(pill).toBeVisible();
+  expect(page.getByRole("button", { name: "1 task failed" }).query()).toBeNull();
+  expect(laneDot(pill.element())).toContain("bg-success");
+});
+
 it("maps running, failed, and attention lanes to their own pill and dock states", async () => {
   reset();
   state.overview = overview(

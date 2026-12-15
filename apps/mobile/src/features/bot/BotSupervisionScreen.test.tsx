@@ -23,6 +23,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     overview: null as unknown,
     projects: [] as ReadonlyArray<unknown>,
     workItems: [] as ReadonlyArray<unknown>,
+    threadShells: [] as ReadonlyArray<unknown>,
   },
 }));
 
@@ -81,7 +82,7 @@ vi.mock("../../lib/cn", () => ({ cn: (...values: unknown[]) => values.filter(Boo
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "receipt-1" }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => mocks.projects,
-  useThreadShells: () => [],
+  useThreadShells: () => mocks.threadShells,
   useServerConfigs: () => new Map(),
 }));
 vi.mock("../../state/query", () => ({
@@ -203,6 +204,7 @@ beforeEach(() => {
   mocks.overview = overview;
   mocks.projects = [];
   mocks.workItems = [];
+  mocks.threadShells = [];
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -502,4 +504,97 @@ it("paints lane summary rows by derived lane state instead of a default green do
   expect(dots[1]?.className).toContain("bg-adaptive-emerald-600-400");
   expect(dots[2]?.className).toContain("bg-warning-foreground");
   expect(dots[3]?.className).toContain("bg-danger-foreground");
+});
+
+it("labels a failed lane on a completed target as a muted lane error instead of a failed task", () => {
+  mocks.overview = {
+    ...overview,
+    inboxItems: [],
+    lanes: [
+      {
+        targetThreadId: ThreadId.make("thread:completed"),
+        laneThreadId: ThreadId.make("bot:lane:thread:completed"),
+        targetTitle: "Completed lane",
+        laneStatus: "failed",
+        laneExists: true,
+        bypassedEventCount: 0,
+        escalatedEventCount: 0,
+        lastEventAt: null,
+        lastEventSummary: null,
+        lanePath: null,
+        targetStatus: "completed",
+      },
+    ],
+  };
+  renderScreen();
+
+  act(() => buttonByLabel("Lanes")!.click());
+
+  expect(container.textContent).not.toContain("1 task failed");
+  expect(container.textContent).toContain("Lane error");
+  const dots = [...container.querySelectorAll<HTMLElement>("div")].filter(
+    (element) => element.className.includes("size-2") && element.className.includes("rounded-full"),
+  );
+  expect(dots).toHaveLength(1);
+  expect(dots[0]?.className).toContain("bg-foreground-muted/50");
+  expect(dots[0]?.className).not.toContain("bg-danger-foreground");
+});
+
+it("converges a stale failed lane overview against live completed shells", () => {
+  mocks.threadShells = [
+    {
+      environmentId: ENV,
+      id: ThreadId.make("thread:stale"),
+      title: "Stale lane",
+      archivedAt: null,
+      deletedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      source: { status: "completed", pendingBackgroundTasks: [] },
+    },
+    {
+      environmentId: ENV,
+      id: ThreadId.make("bot:lane:thread:stale"),
+      title: "Lane: Stale lane",
+      archivedAt: null,
+      deletedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      source: { status: "completed", pendingBackgroundTasks: [] },
+    },
+  ];
+  mocks.overview = {
+    ...overview,
+    inboxItems: [],
+    lanes: [
+      {
+        targetThreadId: ThreadId.make("thread:stale"),
+        laneThreadId: ThreadId.make("bot:lane:thread:stale"),
+        targetTitle: "Stale lane",
+        laneStatus: "failed",
+        laneExists: true,
+        bypassedEventCount: 0,
+        escalatedEventCount: 0,
+        lastEventAt: null,
+        lastEventSummary: null,
+        lanePath: null,
+        targetStatus: "failed",
+      },
+    ],
+  };
+  renderScreen();
+
+  act(() => buttonByLabel("Lanes")!.click());
+
+  expect(container.textContent).not.toContain("Lane error");
+  const dots = [...container.querySelectorAll<HTMLElement>("div")].filter(
+    (element) => element.className.includes("size-2") && element.className.includes("rounded-full"),
+  );
+  expect(dots).toHaveLength(1);
+  expect(dots[0]?.className).toContain("bg-foreground-muted/50");
+  expect(dots[0]?.className).not.toContain("bg-danger-foreground");
 });

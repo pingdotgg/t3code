@@ -123,8 +123,10 @@ export function resolveBotModelSelection(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly projectId: ProjectId;
   readonly now: number;
+  readonly preferredSelection?: ModelSelection | null | undefined;
 }): ModelSelection | null {
   const { settings, providers, projectId, now } = input;
+  const preferredSelection = input.preferredSelection ?? null;
   const { settings: projectSettings } = resolveProjectSettings(settings, projectId);
   const preferredBotSelection = settings.botModelSelection;
   const resolvedSelection = resolveNewThreadModelSelection({
@@ -136,6 +138,9 @@ export function resolveBotModelSelection(input: {
     now,
   }).selection;
   return (
+    (isSelectionReady(settings, providers, projectId, preferredSelection)
+      ? preferredSelection
+      : null) ??
     (isSelectionReady(settings, providers, projectId, preferredBotSelection)
       ? preferredBotSelection
       : null) ??
@@ -143,6 +148,9 @@ export function resolveBotModelSelection(input: {
       ? resolvedSelection
       : null) ??
     pickFallbackSelection(settings, providers, projectId, true) ??
+    (isSelectionEnabledForProject(settings, providers, projectId, preferredSelection)
+      ? preferredSelection
+      : null) ??
     (isSelectionEnabledForProject(settings, providers, projectId, preferredBotSelection)
       ? preferredBotSelection
       : null) ??
