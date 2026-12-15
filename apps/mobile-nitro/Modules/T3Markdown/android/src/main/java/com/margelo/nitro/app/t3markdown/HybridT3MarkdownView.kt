@@ -688,6 +688,17 @@ private constructor(
       return String(Character.toChars(codePoint))
     }
 
+    // Image descriptions use the same inline syntax as cells, without drawing spans or loading links.
+    internal fun imageAltText(alt: String): String = INLINE_RE.replace(alt) { match ->
+      val groups = match.groups
+      // Only emphasis, strong and strikethrough can contain more formatting.
+      for (index in 9..13) {
+        groups[index]?.let { return@replace imageAltText(it.value) }
+      }
+      groups[1]?.value ?: groups[2]?.value ?: groups[14]?.value ?: groups[15]?.value
+        ?: groups[17]?.let { decodeEntity(it.value) } ?: match.value
+    }
+
     private val CODE_TOKEN_RE = Regex(
       "(//[^\\n]*|#[^\\n]*|/\\*[\\s\\S]*?\\*/)" +
         "|(\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'|`([^`\\\\]|\\\\.)*`)" +

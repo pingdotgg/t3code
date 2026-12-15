@@ -122,7 +122,8 @@ private fun CharSequence.cellLabel(): String? {
   if (images.isEmpty() && codes.isEmpty()) return toString().trim().ifEmpty { null }
   val label = SpannableStringBuilder(this)
   for (image in images) {
-    label.replace(label.getSpanStart(image), label.getSpanEnd(image), image.alt)
+    val alt = HybridT3MarkdownView.imageAltText(image.alt).ifBlank { "image" }
+    label.replace(label.getSpanStart(image), label.getSpanEnd(image), alt)
   }
   for (code in codes) {
     val start = label.getSpanStart(code)
