@@ -154,6 +154,7 @@ function createEditor(
   element.append(panel);
   controller = createComposerVimController(editor, {
     panel,
+    pasteTooLarge: "Paste too large",
     richText: false,
     parseMarkdown: () => [],
     vimrc: "",

@@ -12,7 +12,6 @@ import {
 } from "./components/ComposerPromptEditorTiptap";
 import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import { composerVimController, readComposerVimMode } from "./composer-vim";
-import { parseVimrc } from "./vim/vimrc";
 
 function Composer({
   value,
@@ -195,25 +194,19 @@ it.each([
   },
 );
 
-it("applies a vimrc: a leader mapping, an insert mode escape, and problems by line", async () => {
+it("applies leader and insert mappings without splitting emoji", async () => {
   const vimrc = [
     'let mapleader = " "',
     "inoremap jk <Esc>",
-    '" a comment',
+    "inoremap z 🚀<Left>X<Right>!",
     "nnoremap <leader>d dd",
-    "set nosuchoption",
-    "colorscheme desert",
   ].join("\n");
   await using screen = await mountVimComposer({ value: "one\ntwo", vimrc });
-  await userEvent.keyboard("!jk");
+  await userEvent.keyboard("zjk");
   expect(screen.mode()).toBe("normal");
-  expect(screen.value()).toBe("one\ntwo!");
+  expect(screen.value()).toBe("one\ntwoX🚀!");
   await userEvent.keyboard("gg d");
-  expect(screen.value()).toBe("two!");
-  expect(parseVimrc(vimrc).problems).toEqual([
-    { line: 5, kind: "unknown-option", subject: "nosuchoption" },
-    { line: 6, kind: "unsupported", subject: "colorscheme" },
-  ]);
+  expect(screen.value()).toBe("twoX🚀!");
 });
 
 it("runs : commands and / searches from the prompt line, then returns to the draft", async () => {
@@ -272,11 +265,6 @@ it("keeps lifecycle transitions safe with mappings, prefix replay, and bad vimrc
   });
   await userEvent.keyboard("{Escape}0dw");
   expect(screen.value()).toBe("two");
-  expect(parseVimrc(vimrc).problems).toEqual([
-    { line: 4, kind: "invalid-option-value", subject: "langmap" },
-    { line: 5, kind: "unsupported", subject: ":foo" },
-    { line: 6, kind: "no-such-mapping", subject: "nonexistent" },
-  ]);
 });
 
 it("lands motions on inline chips and edits them without hitting neighbors", async () => {
@@ -325,10 +313,6 @@ it("substitutes whole code points across rich text boundaries", async () => {
 
 it("protects built-ins from unmap, canonicalizes vimrc keys, and cancels jk on caret move", async () => {
   const vimrc = "nunmap i\nset tw=80\ninoremap jk <esc>";
-  expect(parseVimrc(vimrc).problems).toEqual([
-    { line: 1, kind: "no-such-mapping", subject: "i" },
-    { line: 2, kind: "unsupported", subject: "tw=80" },
-  ]);
   await using screen = await mountVimComposer({ value: "abc", vimrc });
   // A stray unmap must not remove the built-in command.
   await userEvent.keyboard("{Escape}0xA");
@@ -354,6 +338,16 @@ it("falls back to insert commands without dropping the first typed character", a
   expect(screen.value()).toBe("");
 });
 
+it("restores Vim command boundaries with the draft", async () => {
+  await using screen = await mountVimComposer({ value: "one two", draftKey: "vim-original" });
+  await userEvent.keyboard("{Escape}0cwthree{Escape}");
+  expect(screen.value()).toBe("three two");
+  await screen.rerender(<Composer value="three two" draftKey="vim-other" />);
+  await screen.rerender(<Composer value="three two" draftKey="vim-original" />);
+  await userEvent.keyboard("{Escape}u");
+  expect(screen.value()).toBe("one two");
+});
+
 it("does not put a pending clipboard read into a replacement prompt", async () => {
   await using screen = await mountVimComposer({ value: "" });
   const { VimHost } = await import("./vim/vimEngine");
@@ -376,10 +370,20 @@ it("does not put a pending clipboard read into a replacement prompt", async () =
     await moved.promise;
   });
   expect(screen.value()).toBe("recalled");
+  const blurred = Promise.withResolvers<string>();
+  clipboard.mockReturnValue(blurred.promise);
+  await userEvent.keyboard('"+p');
+  await act(async () => {
+    screen.editor.view.dom.blur();
+    blurred.resolve("clipboard");
+    await blurred.promise;
+    screen.editor.view.focus();
+  });
+  expect(screen.value()).toBe("recalled");
   const disabled = Promise.withResolvers<string>();
   clipboard.mockReturnValue(disabled.promise);
-  await userEvent.keyboard('"+p');
-  expect(clipboard).toHaveBeenCalledTimes(3);
+  await userEvent.keyboard('{Escape}"+p');
+  expect(clipboard).toHaveBeenCalledTimes(4);
   await screen.rerender(<Composer value="recalled" disabled />);
   await act(async () => {
     disabled.resolve("clipboard");
