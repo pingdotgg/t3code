@@ -323,6 +323,40 @@ describe("global voice input", () => {
     },
   );
 
+  it.each(["attached", "cancelled", "failed", "left"] as const)(
+    "sends only the draft that received the recording (%s)",
+    async (outcome) => {
+      const { session, recorder } = createSession();
+      const send = vi.fn();
+      const saving = Promise.withResolvers<void>();
+      const saved = Promise.withResolvers<void>();
+      await session.start({
+        ...createVoiceInputTarget("first", () => "caption", vi.fn(), { start: 7, end: 7 }),
+        recordingHandler: async () => {
+          saving.resolve();
+          await saved.promise;
+          if (outcome === "failed") throw new Error("Recording failed");
+          if (outcome === "cancelled") return "cancelled" as const;
+        },
+      });
+      expect(session.queueSend("first", send)).toBe(true);
+      expect(session.queueSend("first", send)).toBe(false);
+      await saving.promise;
+      expect(send).not.toHaveBeenCalled();
+      if (outcome === "left") session.setOwnerFocused("first", false);
+      const settled = new Promise<void>((resolve) =>
+        session.subscribe(() => {
+          if (session.getSnapshot().state.phase !== "transcribing") resolve();
+        }),
+      );
+      saved.resolve();
+      await settled;
+      expect(recorder.stop).toHaveBeenCalledOnce();
+      expect(send).toHaveBeenCalledTimes(outcome === "attached" ? 1 : 0);
+      expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
+    },
+  );
+
   it("holds the screen awake and meters only while recording", async () => {
     vi.useFakeTimers();
     try {

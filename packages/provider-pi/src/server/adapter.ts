@@ -2326,9 +2326,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           }
         }
         yield* cancelPendingPrompts(completedAt);
-        // Stop clears Pi's queue, so an unread steer was dropped; otherwise Pi read it before settling.
+        // Stop or process exit drops Pi's queue, so an unread steer was lost; otherwise Pi read it before settling.
         for (const messageId of turn.unreadSteers.splice(0)) {
-          yield* emitSteerStatus(turn, messageId, interrupted ? "cancelled" : "completed");
+          yield* emitSteerStatus(
+            turn,
+            messageId,
+            interrupted || closed ? "cancelled" : "completed",
+          );
         }
         const treeRefs =
           turn.stopTreeRefs !== undefined ? turn.stopTreeRefs : yield* captureTurnTreeRefs();
@@ -3434,6 +3438,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         // Read from spawn on: extension hooks can open a dialog before any request returns.
         const reply = yield* Deferred.make<string | undefined>();
         let replyText: string | undefined;
+        const streamedText = new Map<number, string>();
         yield* Stream.fromQueue(copy.events).pipe(
           Stream.runForEach((event) => {
             const message = recordField(event, "message");
@@ -3444,12 +3449,47 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               // A dialog would wait for a user who never sees it.
               return copy.send({ type: "extension_ui_response", id: event["id"], cancelled: true });
             }
+            if (event["type"] === "message_update") {
+              const update = event["assistantMessageEvent"];
+              const index = recordNumber(update, "contentIndex") ?? 0;
+              switch (recordString(update, "type")) {
+                case "text_start":
+                  streamedText.set(index, "");
+                  break;
+                case "text_delta":
+                  streamedText.set(
+                    index,
+                    (streamedText.get(index) ?? "") + (recordString(update, "delta") ?? ""),
+                  );
+                  break;
+                case "text_end":
+                  streamedText.set(
+                    index,
+                    recordString(update, "content") || streamedText.get(index) || "",
+                  );
+                  break;
+              }
+            }
+            if (
+              event["type"] === "message_start" &&
+              recordString(message, "role") === "assistant"
+            ) {
+              streamedText.clear();
+              replyText = undefined;
+            }
             if (event["type"] === "message_end" && recordString(message, "role") === "assistant") {
-              const content = recordField(message, "content");
-              replyText =
-                recordString(message, "stopReason") === "stop" && Array.isArray(content)
-                  ? content.map((part) => recordString(part, "text") ?? "").join("")
-                  : undefined;
+              replyText = undefined;
+              if (recordString(message, "stopReason") === "stop") {
+                // Extensions can edit the final message after Pi streams the model's reply.
+                replyText =
+                  streamedText.size === 0
+                    ? contentText(recordField(message, "content"))
+                    : Array.from(streamedText)
+                        .sort(([a], [b]) => a - b)
+                        .map(([, part]) => part)
+                        .join("");
+              }
+              streamedText.clear();
             }
             return event["type"] === "agent_settled"
               ? Deferred.succeed(reply, replyText)
@@ -3508,7 +3548,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               : { environment: { [T3_PI_CACHE_SESSION_ID_ENV]: liveSessionId } }),
           });
           yield* copy.request({ type: "prompt", message: PROMPT_SUGGESTION_INSTRUCTION });
-          const text = offerablePromptSuggestion(source, (yield* Deferred.await(reply)) ?? "");
+          const replyText = (yield* Deferred.await(reply)) ?? "";
+          // Stripping ANSI alone would leave any decorated extension text in the suggestion.
+          if (/\p{Cc}/u.test(replyText.replaceAll(/[\t\n\r]/g, ""))) return;
+          const text = offerablePromptSuggestion(source, replyText);
           if (text === null) return;
           yield* emit({
             type: "prompt_suggestion.updated",

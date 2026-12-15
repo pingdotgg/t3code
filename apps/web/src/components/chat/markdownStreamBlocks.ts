@@ -135,6 +135,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   // A code span can wrap lines, so raw HTML a line's spans seem to hide is rechecked per paragraph.
   let paragraphStart = 0;
   let paragraphHasHtml = false;
+  let previousLine = "";
   for (const line of source.split("\n")) {
     const match: RegExpExecArray | null =
       hasFences && (!fence || line.includes(fence)) ? FENCE_PATTERN.exec(line) : null;
@@ -185,7 +186,14 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         checkpointHadFormattedHeading = hadFormattedHeading;
         checkpointMayHaveHtml = mayHaveHtml;
       }
-      if (headingNeedsWholeDocument(line, mayUnderline)) return null;
+      // A trailing dash below a dash item starts its sibling. Keep the whole document for
+      // possible raw HTML, whose ids can change the slugs of earlier headings.
+      const opensEmptyItem =
+        lineStart + line.length === source.length &&
+        !mayHaveHtml &&
+        /^-[ \t]*$/.test(line) &&
+        /^-(?:[ \t]|$)/.test(previousLine);
+      if (headingNeedsWholeDocument(line, mayUnderline && !opensEmptyItem)) return null;
       if (UNCLOSED_HTML_PATTERN.test(line)) {
         if (UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line))) return null;
         paragraphHasHtml = true;
@@ -220,6 +228,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       paragraphStart = lineStart + line.length + 1;
     }
     lineStart += line.length + 1;
+    previousLine = line;
   }
   // Raw HTML can supply its own ids, which renumber the slugs the formatted headings were given.
   if (hadFormattedHeading && mayHaveHtml) return null;

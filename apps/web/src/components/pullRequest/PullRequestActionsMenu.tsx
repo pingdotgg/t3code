@@ -30,7 +30,6 @@ import { Select, msg, T, useGT, useMessages, select } from "gt-react";
 import { useId, useState } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
-import { m } from "~/i18n/messages";
 
 import { shortcutLabelForCommand } from "~/keybindings";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -205,8 +204,8 @@ export function PullRequestActionsMenu({
       setMaintainerEditsChoice(previousChoice);
       toastManager.add({
         type: "error",
-        title: m(msg("Could not save maintainer access")),
-        description: readableFailure(squashAtomCommandFailure(result), m(msg("Try again."))),
+        title: resolve(msg("Could not save maintainer access")),
+        description: readableFailure(squashAtomCommandFailure(result), resolve(msg("Try again."))),
       });
       return;
     }
