@@ -28,7 +28,9 @@ import {
   type ChatAttachment,
   type ComposerContextRecord,
   type OrchestrationMessageContext,
+  type OrchestrationV2PromptSuggestion,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type RunId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
@@ -585,7 +587,7 @@ export const Composer = memo(function Composer(props: {
     readonly onStop: () => void;
     readonly onResume: () => Promise<void>;
     /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
-    readonly promptSuggestion: string | null;
+    readonly promptSuggestion: OrchestrationV2PromptSuggestion | null;
   };
 }) {
   const theme = useTheme();
@@ -631,6 +633,9 @@ export const Composer = memo(function Composer(props: {
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
+  // The run whose suggestion showed when a message went out. The thread looks idle until its new
+  // run arrives, so that run's suggestion stays hidden unless the send fails.
+  const [sentOverSuggestionRunId, setSentOverSuggestionRunId] = useState<RunId | null>(null);
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
@@ -1107,6 +1112,7 @@ export const Composer = memo(function Composer(props: {
       approvals.length === 0 &&
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text);
+    setSentOverSuggestionRunId(props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
       text: reviewComments.text,
@@ -1124,8 +1130,10 @@ export const Composer = memo(function Composer(props: {
         : result._tag === "Failure"
           ? failureText(result.cause)
           : null;
-    if (failure !== null) reviewComments.restore();
-    else {
+    if (failure !== null) {
+      reviewComments.restore();
+      setSentOverSuggestionRunId(null);
+    } else {
       if (freshContext) setFreshSessionPending(composerKey, false);
       setKeepFullHistory(composerKey, false);
       armLiveActivityForThread(
@@ -1181,8 +1189,9 @@ export const Composer = memo(function Composer(props: {
     editable &&
     controls?.busy !== true &&
     queuedEdit === null &&
-    !freshSession
-      ? (props.run?.promptSuggestion ?? null)
+    !freshSession &&
+    props.run?.promptSuggestion?.runId !== sentOverSuggestionRunId
+      ? (props.run?.promptSuggestion?.text ?? null)
       : null;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
   const expanded = textSize.expanded && (draft !== "" || offeredPromptSuggestion !== null);
