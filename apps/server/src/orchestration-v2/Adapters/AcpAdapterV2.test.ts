@@ -2863,6 +2863,12 @@ describe("AcpAdapterV2", () => {
         terminal?.type === "turn.terminal" ? terminal.failure?.class : undefined,
         agentExits ? "transport_error" : undefined,
       );
+      if (agentExits) {
+        assert.equal(
+          terminal?.type === "turn.terminal" ? terminal.failure?.message : undefined,
+          "The provider event stream closed unexpectedly: the provider process exited with code 19. Check the server logs for the provider's output, then retry the turn.",
+        );
+      }
       const statuses = events.flatMap((event) =>
         event.type === "turn_item.updated" &&
         event.turnItem.nativeItemRef?.nativeId === "orphaned-tool"

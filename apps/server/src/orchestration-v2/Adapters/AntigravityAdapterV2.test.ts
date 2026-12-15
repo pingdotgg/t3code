@@ -2145,7 +2145,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     runtimeDies: Effect.suspend(
       () =>
         terminate?.(
-          new EffectAcpErrors.AcpTransportError({ detail: "agent exited", cause: "exit" }),
+          new EffectAcpErrors.AcpProcessExitedError({
+            signal: "SIGKILL",
+            stderr: "killed token=secret-value",
+          }),
         ) ?? Effect.die("the adapter must watch its runtime"),
     ),
   };
@@ -3988,6 +3991,14 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const terminal = (yield* opened.throughTerminal).at(-1);
         assert.equal(terminal?.type === "turn.terminal" && terminal.status, status);
         assert.equal(opened.cancels(), cancels);
+        if (ending === "the agent exiting" && terminal?.type === "turn.terminal") {
+          assert.equal(terminal.failure?.class, "transport_error");
+          assert.equal(
+            terminal.failure?.message,
+            "The provider event stream closed unexpectedly: the provider process exited after signal SIGKILL. Check the server logs for the provider's output, then retry the turn.",
+          );
+          assert.notInclude(terminal.failure?.message ?? "", "secret-value");
+        }
       }).pipe(Effect.provide(layerSession)),
   );
 });
