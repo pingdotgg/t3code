@@ -1080,6 +1080,43 @@ describe("ChatMarkdown copy", () => {
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
   });
 
+  it.each([
+    [
+      "> first quoted line\n>\n> second quoted line",
+      "first",
+      "second quoted line",
+      "> first quoted line\n>\n> second quoted line",
+    ],
+    [
+      "> - quoted item a\n> - quoted item b",
+      "item a",
+      "quoted item b",
+      "> - item a\n> - quoted item b",
+    ],
+    [
+      "> outer\n>\n> > inner one\n> >\n> > inner two",
+      "inner one",
+      "inner two",
+      "> > inner one\n> >\n> > inner two",
+    ],
+    ["> first quoted line\n>\n> second quoted line", "quoted", "quoted", "quoted"],
+  ])("keeps the quote when copying %j from %j to %j", async (source, from, to, copy) => {
+    setup();
+    await using screen = await renderText(source);
+    const walker = document.createTreeWalker(screen.container, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    while (walker.nextNode()) texts.push(walker.currentNode as Text);
+    const start = texts.find((text) => text.data.includes(from))!;
+    const end = texts.find((text) => text.data.includes(to))!;
+    const range = document.createRange();
+    range.setStart(start, start.data.indexOf(from));
+    range.setEnd(end, end.data.indexOf(to) + to.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
+  });
+
   it("copies matching footnote labels from separate rendered file chunks", async () => {
     setup();
     const markdown = splitMarkdown(
