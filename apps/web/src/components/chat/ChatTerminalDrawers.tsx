@@ -4,7 +4,7 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { useState } from "react";
+import { use, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useOwnerWindow } from "../../lib/ownerWindow";
@@ -12,6 +12,7 @@ import type { TerminalContextSelection } from "../../lib/terminalContext";
 import { usePanelAnimationSettings, usePanelPresence } from "../../panelAnimations";
 import { useThreadRefs } from "../../state/entities";
 import { useTerminalUiStateStore } from "../../terminalUiStateStore";
+import { SplitPaneContext } from "../../splitView/splitPaneContext";
 import { useThreadPopoutStore } from "../../threadPopoutStore";
 import {
   MAX_HIDDEN_MOUNTED_TERMINAL_THREADS,
@@ -70,12 +71,16 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
   const poppedOutThreadKeys = useThreadPopoutStore(
     useShallow((state) => state.popouts.map((popout) => popout.key)),
   );
+  // Split panes share the window: another pane mounts its own thread's drawer.
+  const inSplitPane = use(SplitPaneContext) !== null;
   const existingOpenTerminalThreadKeys = (() => {
     if (!inMainWindow) return [];
     const existingThreadKeys = new Set<string>([...serverThreadKeys, ...draftThreadKeys]);
     return openTerminalThreadKeys.filter(
       (nextThreadKey) =>
-        existingThreadKeys.has(nextThreadKey) && !poppedOutThreadKeys.includes(nextThreadKey),
+        existingThreadKeys.has(nextThreadKey) &&
+        !poppedOutThreadKeys.includes(nextThreadKey) &&
+        (!inSplitPane || nextThreadKey === activeThreadKey),
     );
   })();
   const reconciledMountedTerminalThreadKeys = reconcileMountedTerminalThreadIds({

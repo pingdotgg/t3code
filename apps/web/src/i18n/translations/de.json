@@ -23725,5 +23725,7 @@
     { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
   ],
   "23edd74adb632742": "Split view",
-  "8f26e3a2605b17dc": "New session"
+  "8f26e3a2605b17dc": "New session",
+  "c662b3cfe97094fa": "Close pane",
+  "f932bce9e13d1a1a": "Resize panes"
 }

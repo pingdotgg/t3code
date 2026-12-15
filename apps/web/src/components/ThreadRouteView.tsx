@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
+import { useStableCallback } from "../hooks/useStableCallback";
 
 import ChatView from "./ChatView";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
@@ -80,9 +81,17 @@ export function useThreadLoadFailure(
 export function ThreadRouteView({
   target,
   background = false,
+  pane,
 }: {
   target: ThreadRouteTarget;
   background?: boolean;
+  /** Set when this view is one pane of a split layout rather than the whole route. */
+  pane?: {
+    active: boolean;
+    onMissing: () => void;
+    onPromoted: (threadRef: ScopedThreadRef) => void;
+    reserveTitleBarControlInset: boolean;
+  };
 }) {
   const navigate = useNavigate();
   // Matches still name the thread being left while a navigation away from it loads.
@@ -174,6 +183,19 @@ export function ThreadRouteView({
     unlistedThreadDetail.error,
   );
 
+  const paneActive = pane?.active;
+  const paneOnMissing = pane?.onMissing;
+  const paneChatProps = pane
+    ? { reserveTitleBarControlInset: pane.reserveTitleBarControlInset }
+    : {};
+  const toHome = pane ? <RunOnMount run={pane.onMissing} /> : <Navigate to="/" replace />;
+  const toPromoted = (threadRef: ScopedThreadRef) =>
+    pane && !pane.active ? (
+      <RunOnMount run={() => pane.onPromoted(threadRef)} />
+    ) : (
+      <Navigate to="/$environmentId/$threadId" params={buildThreadRouteParams(threadRef)} replace />
+    );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing
   useEffect(() => {
     if (target.kind !== "server" || !bootstrapComplete) {
@@ -182,12 +204,23 @@ export function ThreadRouteView({
     if (renderState === "missing") {
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
-      // A navigation under way, such as archive opening the project's draft, is not replaced.
-      if (!background && !navigating) {
+      if (paneOnMissing && (!paneActive || (!background && !navigating))) {
+        paneOnMissing();
+      } else if (!paneOnMissing && !background && !navigating) {
+        // A navigation under way, such as archive opening the project's draft, is not replaced.
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [background, bootstrapComplete, navigate, navigating, renderState, target]);
+  }, [
+    background,
+    bootstrapComplete,
+    navigate,
+    navigating,
+    paneActive,
+    paneOnMissing,
+    renderState,
+    target,
+  ]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
@@ -199,7 +232,7 @@ export function ThreadRouteView({
       )
     ) {
       // A draft whose thread is already live and hidden (mid-promotion): never mount it.
-      redirect = <Navigate to="/" replace />;
+      redirect = toHome;
     } else if (draftSession) {
       view = (
         <ChatView
@@ -209,20 +242,15 @@ export function ThreadRouteView({
           threadId={draftSession.threadId}
           routeKind="draft"
           forceExpandedMobileComposer
+          {...paneChatProps}
         />
       );
     } else if (draftRedirect && hiddenKeys.has(threadKey(draftRedirect))) {
       // Back to a promoted draft whose thread is now hidden: never mount it.
-      redirect = <Navigate to="/" replace />;
+      redirect = toHome;
     } else if (draftRedirect && hidingAnywhere && draftRedirectShell === null) {
       // While hiding, a thread outside the live list is judged by the server route, unmounted here.
-      redirect = (
-        <Navigate
-          to="/$environmentId/$threadId"
-          params={buildThreadRouteParams(draftRedirect)}
-          replace
-        />
-      );
+      redirect = toPromoted(draftRedirect);
     } else if (draftRedirect) {
       // Same slot and key as the server route renders, so the swap keeps this instance.
       view = (
@@ -231,27 +259,22 @@ export function ThreadRouteView({
           environmentId={draftRedirect.environmentId}
           threadId={draftRedirect.threadId}
           routeKind="server"
+          {...paneChatProps}
         />
       );
-      redirect = (
-        <Navigate
-          to="/$environmentId/$threadId"
-          params={buildThreadRouteParams(draftRedirect)}
-          replace
-        />
-      );
+      redirect = toPromoted(draftRedirect);
     } else {
-      redirect = <Navigate to="/" replace />;
+      redirect = toHome;
     }
   } else if (renderState === "unreachable") {
     view = <UnreachableEnvironmentState />;
   } else if (hiddenByTagFilter) {
-    redirect = <Navigate to="/" replace />;
+    redirect = toHome;
   } else if (loadFailure !== null) {
     view = <ThreadLoadFailedState error={loadFailure} />;
   } else if (offShellBlocked) {
     // Before the shell bootstraps, a listed visible thread can still look off-shell.
-    if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
+    if (bootstrapComplete && unlistedThread !== null) redirect = toHome;
   } else if (poppedOut) {
     view = <PoppedOutThreadState threadRef={target.threadRef} />;
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
@@ -261,21 +284,39 @@ export function ThreadRouteView({
         environmentId={target.threadRef.environmentId}
         threadId={target.threadRef.threadId}
         routeKind="server"
+        {...paneChatProps}
       />
     );
   }
 
-  return (
-    <SidebarInset
-      className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
-      inert={background}
-    >
-      <BackgroundThreadContext value={background}>
+  const content = (
+    <>
+      <BackgroundThreadContext value={background || (pane !== undefined && !pane.active)}>
         <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
       </BackgroundThreadContext>
       {background ? null : redirect}
+    </>
+  );
+  return pane ? (
+    <div className="relative flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background">
+      {content}
+    </div>
+  ) : (
+    <SidebarInset
+      className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
+      data-split-pane="root"
+      inert={background}
+    >
+      {content}
     </SidebarInset>
   );
+}
+
+function RunOnMount({ run }: { run: () => void }) {
+  const stableRun = useStableCallback(run);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pane's redirect is a store action, run once when the redirect appears like Navigate's
+  useEffect(() => stableRun(), [stableRun]);
+  return null;
 }
 
 function ThreadLoadFailedState({ error }: { error: string }) {

@@ -1,4 +1,5 @@
-import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { Outlet, createFileRoute, redirect, useLocation } from "@tanstack/react-router";
+import { useLayoutEffect } from "react";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
@@ -8,16 +9,30 @@ import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import { SplitDropOverlay } from "../splitView/SplitDropOverlay";
+import { SplitLayout } from "../splitView/SplitLayoutView";
+import { setSplitRootTarget } from "../splitView/splitDrag";
+import { isSplit } from "../splitView/splitLayout";
+import { useSplitViewStore } from "../splitView/splitViewStore";
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+  const atHome = useLocation({ select: (location) => location.pathname === "/" });
+  // Other pages (issues, new thread) still render their own route.
+  const split =
+    useSplitViewStore((state) => isSplit(state.layout)) && (shownTarget !== null || atHome);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the shown thread to the drop-zone module, which lives outside React
+  useLayoutEffect(() => setSplitRootTarget(shownTarget), [shownTarget]);
   return (
     <>
+      <SplitDropOverlay />
       {shownTarget?.kind === "server" && !modalOpen ? (
         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
       ) : null}
-      {shownTarget ? (
+      {split ? (
+        <SplitLayout shownTarget={shownTarget} background={modalOpen} />
+      ) : shownTarget ? (
         <ThreadRouteView target={shownTarget} background={modalOpen} />
       ) : modalOpen ? (
         <SidebarInset className="h-dvh" />

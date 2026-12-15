@@ -366,6 +366,7 @@
   "apps/web/src/speech/readAloudMath.browser.test.ts",
   "apps/web/src/speech/useDictationShortcut.browser.test.tsx",
   "apps/web/src/speech/useEnvironmentSpeechInput.browser.test.tsx",
+  "apps/web/src/splitView/SplitLayout.browser.test.tsx",
   "apps/web/src/state/device.browser.test.tsx",
   "apps/web/src/state/linkedThreadView.test.ts",
   "apps/web/src/state/npmRelease.test.ts",
