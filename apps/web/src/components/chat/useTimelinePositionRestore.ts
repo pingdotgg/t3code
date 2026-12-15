@@ -1,5 +1,6 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
+import { observeResize } from "~/lib/observeResize";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import type { RememberedTimelinePosition } from "./timelineScrollAnchoring";
 import type { TimelineViewport } from "./timelineViewport";
@@ -48,6 +49,30 @@ export function settleListScroll(
 export const measuredEndOffset = (element: HTMLElement) =>
   element.scrollHeight - element.clientHeight;
 
+export interface TimelineRowTarget {
+  readonly rowId: string;
+  readonly offsetWithinRow: number;
+}
+
+/** The scroll offset that puts the target row where it belongs, before clamping to the end. */
+function rowTargetOffset(
+  list: Pick<LegendListRef, "getState">,
+  element: HTMLElement,
+  target: TimelineRowTarget,
+): number | undefined {
+  const state = list.getState();
+  const rowIndex = state.indexByKey(target.rowId);
+  const row = rowIndex === undefined ? undefined : state.elementAtIndex(rowIndex);
+  if (!row) return undefined;
+  return Math.max(
+    0,
+    element.scrollTop +
+      row.getBoundingClientRect().top -
+      element.getBoundingClientRect().top +
+      target.offsetWithinRow,
+  );
+}
+
 export const lastUserMessageRowIndex = (rows: ReadonlyArray<MessagesTimelineRow>) =>
   rows.findLastIndex((row) => row.kind === "message" && row.message.role === "user");
 
@@ -88,6 +113,7 @@ export function startTimelinePositionRestore({
   citationPending,
   releaseForFind,
   onLeftEnd,
+  onAnchored,
   onAligned,
   onPositioned,
 }: {
@@ -98,11 +124,13 @@ export function startTimelinePositionRestore({
   readonly listOpenedOn: string | null;
   readonly rememberedPosition: RememberedTimelinePosition | undefined;
   /**
-   * Open at the last user message instead of the end. Follow stays on when
-   * that lands at the end; otherwise onLeftEnd lets go of it.
+   * Open at the last user message instead of the end. Follow lets go: content
+   * that grows later (an image loading, a stream) must not carry it off the top.
    */
   readonly anchorLastUserMessage: boolean;
   readonly onLeftEnd: () => void;
+  /** The user message landed; holdTimelineRowTarget keeps it there. */
+  readonly onAnchored: (target: TimelineRowTarget) => void;
   /** The target row first sits where it belongs; the settle may still confirm it. */
   readonly onAligned: () => void;
   readonly citationPending: boolean;
@@ -142,13 +170,11 @@ export function startTimelinePositionRestore({
     stop();
     onAligned();
     const element = list.getScrollableNode();
-    if (
-      anchorsUserMessage &&
-      element &&
-      Math.abs(element.scrollTop - measuredEndOffset(element)) > 1
-    ) {
+    if (anchorsUserMessage && target && element) {
       viewport.navigate({ releasesFollow: true });
-      onLeftEnd();
+      if (Math.abs(element.scrollTop - measuredEndOffset(element)) > 1) onLeftEnd();
+      // Find moves to its result next; holding the message would pull the view back.
+      if (!releaseForFind) onAnchored(target);
     }
     onPositioned(listIdentityKey);
   };
@@ -176,26 +202,60 @@ export function startTimelinePositionRestore({
       await settleListScroll(
         list,
         (element) => {
-          const state = list.getState();
-          const rowIndex = state.indexByKey(target.rowId);
-          const row = rowIndex === undefined ? undefined : state.elementAtIndex(rowIndex);
-          if (!row) return undefined;
-          return Math.max(
-            0,
-            Math.min(
-              element.scrollTop +
-                row.getBoundingClientRect().top -
-                element.getBoundingClientRect().top +
-                target.offsetWithinRow,
-              measuredEndOffset(element),
-            ),
-          );
+          const offset = rowTargetOffset(list, element, target);
+          return offset === undefined ? undefined : Math.min(offset, measuredEndOffset(element));
         },
         () => cancelled,
         onAligned,
       );
     }
     if (!cancelled) finish();
+  });
+  return stop;
+}
+
+/**
+ * Images and other late content resize rows after the restore landed: a short
+ * reply grows until the target is reachable, and the list header can grow above
+ * it. Keeps the target row in place until the reader navigates. Returns the stop.
+ */
+export function holdTimelineRowTarget({
+  list,
+  viewport,
+  target,
+  onDone,
+}: {
+  readonly list: LegendListRef;
+  readonly viewport: TimelineViewport;
+  readonly target: TimelineRowTarget;
+  readonly onDone: () => void;
+}): () => void {
+  const element = list.getScrollableNode();
+  const content = element?.firstElementChild;
+  if (!element || !content) {
+    onDone();
+    return () => {};
+  }
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    stopObserving();
+    unsubscribe();
+  };
+  const done = () => {
+    stop();
+    onDone();
+  };
+  const unsubscribe = viewport.subscribe(done);
+  // The items and footer resize before the content container reflects it.
+  const stopObserving = observeResize([content, ...content.children], () => {
+    const offset = rowTargetOffset(list, element, target);
+    if (offset === undefined) return done();
+    const reachable = Math.min(offset, measuredEndOffset(element));
+    if (Math.abs(reachable - element.scrollTop) <= 1) return;
+    const releaseScrollHold = viewport.holdProgrammaticScroll();
+    void list.scrollToOffset({ offset: reachable, animated: false }).then(releaseScrollHold);
   });
   return stop;
 }

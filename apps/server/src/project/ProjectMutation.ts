@@ -61,6 +61,12 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
         commandId: mutation.commandId,
         projectId: mutation.projectId,
         ...(mutation.force === undefined ? {} : { force: mutation.force }),
+        ...(mutation.expectedThreadIds === undefined
+          ? {}
+          : { expectedThreadIds: mutation.expectedThreadIds }),
+        ...(mutation.snapshotSequence === undefined
+          ? {}
+          : { snapshotSequence: mutation.snapshotSequence }),
       });
   }
 });

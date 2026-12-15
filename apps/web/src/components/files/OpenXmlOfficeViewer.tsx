@@ -1,9 +1,9 @@
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
-import { msg, T, useGT } from "gt-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg, T, useGT } from "gt-react";
+import { useEffectEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
+
 import {
   FileSurfaceFailure,
   FileSurfaceLoading,
@@ -26,6 +26,8 @@ export default function OfficeViewer(
     readonly kind: Extract<OfficePreviewKind, "docx" | "xlsx" | "pptx">;
   },
 ) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +36,7 @@ export default function OfficeViewer(
   const submitPassword = useRef<((password: string) => void) | null>(null);
   const [details, setDetails] = useState("");
   const fail = useStableCallback((cause: unknown) =>
-    setError(previewErrorText(cause, m(msg("Could not render this Office document.")))),
+    setError(previewErrorText(cause, m(msg("Could not render this Office document.")), m)),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the Open XML fetch, preparation worker, and timeout for this source and release them on cleanup.
   useEffect(() => {
@@ -51,7 +53,11 @@ export default function OfficeViewer(
       setTimeout(
         () =>
           failure(
-            new Error(m(msg("This document took too long to preview. Open it in another app."))),
+            new Error(
+              readMessages()(
+                msg("This document took too long to preview. Open it in another app."),
+              ),
+            ),
           ),
         30_000,
       );
@@ -61,16 +67,17 @@ export default function OfficeViewer(
       worker.postMessage({ type: "unlock", password }, []);
     };
     worker.addEventListener("error", () =>
-      failure(new Error(m(msg("Could not load the Office viewer.")))),
+      failure(new Error(readMessages()(msg("Could not load the Office viewer.")))),
     );
     worker.addEventListener("messageerror", () =>
-      failure(new Error(m(msg("Could not read the Office viewer response.")))),
+      failure(new Error(readMessages()(msg("Could not read the Office viewer response.")))),
     );
     worker.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
       if (controller.signal.aborted) return;
       clearTimeout(timer);
       if (event.data.type === "password") setIncorrectPassword(event.data.incorrect);
-      else if (event.data.type === "error") failure(new Error(previewFailureText(event.data)));
+      else if (event.data.type === "error")
+        failure(new Error(previewFailureText(event.data, readMessages())));
       else if ("bytes" in event.data) {
         setPrepared(event.data);
         worker.terminate();

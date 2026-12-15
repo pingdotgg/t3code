@@ -664,6 +664,31 @@ describe("adding a remark to the chat", () => {
     expect(sent).toContain("more characters of the review summary are omitted");
   });
 
+  it("keeps a flag or joined emoji at a long review summary's cut whole", () => {
+    const url = "https://github.com/pingdotgg/t3code/pull/42";
+    const after = [`Review: ${url}#pullrequestreview-9`, "This review posted no line comments."];
+    const room = 16_000 - after.join("\n\n").length - 200;
+    const kept = (emoji: string, before: number) => {
+      const body = `${"x".repeat(room - "octocat: ".length - before)}${emoji}${"x".repeat(100)}`;
+      const text = buildPullRequestCommentContext(
+        { ...pullRequest, url, reviewThreads: [], reviewThreadsTruncated: false },
+        {
+          kind: "comment",
+          comment: {
+            ...remark("r9", body),
+            kind: "review",
+            url: `${url}#pullrequestreview-9`,
+            reviewState: "COMMENTED",
+          },
+        },
+      )!.text;
+      return text.slice(0, text.indexOf("\n… "));
+    };
+
+    expect(kept("🇧🇩", 2).slice(-3)).toBe("xxx");
+    expect(kept("👨‍👩‍👧", 3).slice(-3)).toBe("xxx");
+  });
+
   it("drops a bot's bookkeeping so it cannot crowd the remark out of the bound", () => {
     const context = buildPullRequestCommentContext(pullRequest, {
       kind: "comment",
