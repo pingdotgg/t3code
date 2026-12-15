@@ -82,6 +82,11 @@ fork's file.
   `apps/web/src/moorage/updates/`, and the `automaticServerUpdates` setting in
   `packages/contracts/src/settings.ts`. The launcher (`serviceLauncher.ts`) also saves and puts back
   our own databases with T3 Code's (`apps/server/src/moorage/companionDatabases.ts`).
+  GitHub does not list releases in version order (on 15 December 2026 it listed `.9` above `.24`),
+  so `newestCliReleaseVersion` in `packages/shared/src/cliRelease.ts` takes the highest version
+  rather than the first one listed, and `resolveNewestVersion` in `apps/server/src/cli/update.ts`
+  reads only full pages of 100, without T3 Code's short first page. Its test in `update.test.ts`
+  lists the pages it reads. Both install scripts also take the highest version.
 - Artifacts, the server's side. Ours alone: `apps/server/src/moorage/`,
   `packages/contracts/src/moorageArtifacts.ts` and
   `packages/client-runtime/src/state/moorageArtifacts.ts`. T3 Code's files hold a few lines each:

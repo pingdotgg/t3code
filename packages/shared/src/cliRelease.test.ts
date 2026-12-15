@@ -42,4 +42,11 @@ describe("cliRelease", () => {
     expect(newestCliReleaseVersion(releases, "stable")).toBe("1.2.3");
     expect(newestCliReleaseVersion([{ tag_name: "v1.2.3" }], "preview")).toBeUndefined();
   });
+
+  it("picks the highest version whatever order GitHub lists releases in", () => {
+    const releases = ["9", "8", "7", "5", "24", "23"].map((count) => ({
+      tag_name: `v0.1.17-nightly.20261215.${count}`,
+    }));
+    expect(newestCliReleaseVersion(releases, "nightly")).toBe("0.1.17-nightly.20261215.24");
+  });
 });
