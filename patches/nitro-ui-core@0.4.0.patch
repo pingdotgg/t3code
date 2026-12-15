@@ -1,0 +1,13 @@
+diff --git a/Package.swift b/Package.swift
+index 4beef20437f393526c51a549fee274566e898759..a47b1ebecca05870b69099caa84e46ed2db77e0d 100644
+--- a/Package.swift
++++ b/Package.swift
+@@ -25,7 +25,7 @@ let package = Package(
+   ],
+   dependencies: [
+     .package(path: "../nitro-core"),
+-    .package(url: "https://github.com/margelo/simdutf-swift.git", from: "1.1.0", traits: ["UTF8", "UTF16"])
++    .package(url: "https://github.com/StackFlip/simdutf-swift.git", revision: "90f1a0315086d245f18d236d605e5c98da847fba", traits: ["UTF8", "UTF16"])
+   ],
+   targets: [
+     .target(

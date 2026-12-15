@@ -1,5 +1,20 @@
+diff --git a/native/nitro-core/Package.swift b/native/nitro-core/Package.swift
+index 9d5f5d8116e4e0719a0dd3b781d2bbd2a7cc3bcb..e1abd6510d7a162a28e835f7d6b33d39c6f6af83 100644
+--- a/native/nitro-core/Package.swift
++++ b/native/nitro-core/Package.swift
+@@ -24,8 +24,8 @@ let package = Package(
+   dependencies: [
+     .package(path: "../nitro-hermes"),
+     .package(
+-      url: "https://github.com/margelo/simdutf-swift.git",
+-      from: "1.1.0",
++      url: "https://github.com/StackFlip/simdutf-swift.git",
++      revision: "90f1a0315086d245f18d236d605e5c98da847fba",
+       traits: ["UTF8", "UTF16", "ASCII"]
+     ),
+   ],
 diff --git a/src/appPackage.ts b/src/appPackage.ts
-index f21f5d2..ed47d43 100644
+index f21f5d27de007479a52215c20628428458bcfed6..ed47d43587c49c7a57a22ee5f6c5d9f4ffe8fd1b 100644
 --- a/src/appPackage.ts
 +++ b/src/appPackage.ts
 @@ -19,7 +19,7 @@ import PackageDescription
