@@ -3234,6 +3234,7 @@ export const layerWsRpc = (
         [WS_METHODS.workItemsAssociateIssue]: (input) =>
           workItems.associateIssue({ ...input, automatic: false }),
         [WS_METHODS.workItemsRefreshDelivery]: (input) => deliverySync.refresh(input.id),
+        [WS_METHODS.workItemsCreateMcmPlan]: (input) => deliveryAutomation.createMcmPlan(input),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.workflowsSubscribe]: (input) =>

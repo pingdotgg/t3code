@@ -1,6 +1,16 @@
-import type { BotDeliveryAttentionReason, DeliverySummary, WorkItem } from "@t3tools/contracts";
+import type {
+  BotDeliveryAttentionReason,
+  DeliverySummary,
+  ThreadId,
+  WorkItem,
+} from "@t3tools/contracts";
 
-import { decideDelivery, isDeliveryCompleteAndSynced } from "../work-items/deliveryDecision.ts";
+import { executionIsActive } from "../work-items/decide.ts";
+import {
+  decideDelivery,
+  isDeliveryCompleteAndSynced,
+  isReleaseSkipped,
+} from "../work-items/deliveryDecision.ts";
 
 export interface BotDeliveryAttention {
   readonly reason: BotDeliveryAttentionReason;
@@ -11,6 +21,9 @@ export interface BotDeliveryAttention {
   readonly releasedServices: number;
   readonly canConfirmScope: boolean;
   readonly canRefreshDelivery: boolean;
+  readonly canCreateMcm: boolean;
+  readonly canSkipRelease: boolean;
+  readonly activeMcmThreadId?: ThreadId | undefined;
   readonly summary: string;
 }
 
@@ -24,7 +37,9 @@ export function deriveDeliveryAttention(item: WorkItem): BotDeliveryAttention | 
   const delivery = item.delivery;
   const { provider } = delivery.issue;
   const { scope, evidence } = delivery;
-  const decision = decideDelivery(provider, scope, evidence, delivery.externalStateCategory);
+  const decision = decideDelivery(provider, scope, evidence, delivery.externalStateCategory, {
+    releaseSkipped: isReleaseSkipped(delivery),
+  });
   const syncError = delivery.syncError ?? null;
 
   if (isDeliveryCompleteAndSynced(delivery)) return null;
@@ -62,6 +77,8 @@ export function deriveDeliveryAttention(item: WorkItem): BotDeliveryAttention | 
     releasedServices,
     canConfirmScope,
     canRefreshDelivery,
+    canCreateMcm: false,
+    canSkipRelease: false,
     summary,
   });
 
@@ -98,13 +115,26 @@ export function deriveDeliveryAttention(item: WorkItem): BotDeliveryAttention | 
     );
   }
 
-  if (provider === "meituan" && decision.progress === "awaiting_plan")
-    return attention(
-      "awaiting_plan",
-      `All required pull requests for ${issue} are merged; create an MCM release plan for ${changedServices} changed service${changedServices === 1 ? "" : "s"}.`,
-      false,
-      true,
+  if (provider === "meituan" && decision.progress === "awaiting_plan") {
+    const activeMcmExecution = item.executions.findLast(
+      (execution) => execution.deliveryRevision === scope.revision && executionIsActive(execution),
     );
+    return {
+      ...attention(
+        "awaiting_plan",
+        activeMcmExecution === undefined
+          ? `All required pull requests for ${issue} are merged; create an MCM plan for ${changedServices} changed service${changedServices === 1 ? "" : "s"} or skip release to finish.`
+          : `An MCM plan session is running for ${issue}; open the session or skip release to finish.`,
+        false,
+        true,
+      ),
+      canCreateMcm: item.status !== "done",
+      canSkipRelease: item.status !== "done",
+      ...(activeMcmExecution === undefined
+        ? {}
+        : { activeMcmThreadId: activeMcmExecution.threadId }),
+    };
+  }
 
   if (decision.progress === "needs_confirmation") {
     // With no PR or changed service recorded there is nothing to confirm yet; an unconfirmable

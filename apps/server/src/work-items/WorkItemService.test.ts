@@ -25,6 +25,7 @@ import {
   type WorkItemListResult,
   WorkItem,
   WorkItemExecutionId,
+  WorkItemId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -3012,3 +3013,769 @@ it.effect(
     }).pipe(Effect.provide(test.layer), Effect.scoped);
   },
 );
+
+const encodeWorkItemForTest = Schema.encodeEffect(Schema.fromJsonString(WorkItem));
+
+const createMeituanDelivery = (
+  service: WorkItems.WorkItemService["Service"],
+  suffix: string,
+  options: {
+    readonly sources?: WorkItem["sources"];
+    readonly merged?: boolean;
+    readonly issueId?: string;
+    readonly planIds?: ReadonlyArray<string>;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const created = yield* service.mutate({
+      type: "create",
+      commandId: command(`${suffix}-create`),
+      projectId,
+      title: "Deliver Meituan requirement",
+      description: "Ship it",
+      constraints: [],
+      acceptanceCriteria: [],
+      priority: "P1",
+      sources: options.sources ?? [],
+    });
+    const issueId = options.issueId ?? "1";
+    const linked = yield* service.mutate({
+      type: "link_issue",
+      commandId: command(`${suffix}-link`),
+      id: created.item.id,
+      expectedVersion: created.item.version,
+      issue: {
+        provider: "meituan",
+        repository: "123",
+        id: issueId,
+        url: `https://mep.sankuai.com/app/ones/space/123/workItem/requirement/detail/${issueId}`,
+      },
+    });
+    const pr = "https://github.com/acme/app/pull/1";
+    const scoped = yield* service.mutate({
+      type: "delivery_scope",
+      commandId: command(`${suffix}-scope`),
+      id: created.item.id,
+      expectedVersion: linked.item.version,
+      requiredPullRequests: [pr],
+      changedServices: [{ appkey: "acme.api", target: "prod", revision: pr }],
+    });
+    const confirmed = yield* service.mutate({
+      type: "confirm_scope",
+      commandId: command(`${suffix}-confirm`),
+      id: created.item.id,
+      expectedVersion: scoped.item.version,
+      scopeRevision: scoped.item.delivery!.scope.revision,
+    });
+    const delivered = yield* service.recordDelivery(created.item.id, confirmed.item.version, {
+      ...confirmed.item.delivery!,
+      evidence: {
+        ...confirmed.item.delivery!.evidence,
+        pullRequests: [{ url: pr, merged: options.merged ?? true }],
+        planIds: [...(options.planIds ?? [])],
+      },
+    });
+    return { item: delivered, pr, revision: delivered.delivery!.scope.revision };
+  });
+
+const createGithubDelivery = (
+  service: WorkItems.WorkItemService["Service"],
+  suffix: string,
+  issueId = "1",
+) =>
+  Effect.gen(function* () {
+    const created = yield* create(service, suffix);
+    const linked = yield* service.mutate({
+      type: "link_issue",
+      commandId: command(`${suffix}-link`),
+      id: created.item.id,
+      expectedVersion: created.item.version,
+      issue: {
+        provider: "github",
+        repository: "acme/app",
+        id: issueId,
+        url: `https://github.com/acme/app/issues/${issueId}`,
+      },
+    });
+    const pr = "https://github.com/acme/app/pull/1";
+    const scoped = yield* service.mutate({
+      type: "delivery_scope",
+      commandId: command(`${suffix}-scope`),
+      id: created.item.id,
+      expectedVersion: linked.item.version,
+      requiredPullRequests: [pr],
+      changedServices: [],
+    });
+    const confirmed = yield* service.mutate({
+      type: "confirm_scope",
+      commandId: command(`${suffix}-confirm`),
+      id: created.item.id,
+      expectedVersion: scoped.item.version,
+      scopeRevision: scoped.item.delivery!.scope.revision,
+    });
+    const delivered = yield* service.recordDelivery(created.item.id, confirmed.item.version, {
+      ...confirmed.item.delivery!,
+      evidence: {
+        ...confirmed.item.delivery!.evidence,
+        pullRequests: [{ url: pr, merged: true }],
+      },
+    });
+    return { item: delivered, pr, revision: delivered.delivery!.scope.revision };
+  });
+
+it.effect("validates skip_release and requires the owner client", () => {
+  const test = setup(
+    undefined,
+    undefined,
+    ServerSettings.layerTest({ meituanIntegrationEnabled: true }),
+  );
+  return Effect.gen(function* () {
+    const service = yield* WorkItems.WorkItemService;
+    const expectRejected = (
+      effect: Effect.Effect<unknown, { readonly message: string; readonly code: string }>,
+      message: string,
+      code = "invalid_state",
+    ) =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(effect);
+        assert.equal(result._tag, "Failure");
+        if (result._tag === "Failure") {
+          assert.equal(result.failure.message, message);
+          assert.equal(result.failure.code, code);
+        }
+      });
+
+    const github = yield* createGithubDelivery(service, "skip-github", "1");
+    yield* expectRejected(
+      service.mutate({
+        type: "skip_release",
+        commandId: command("skip-github-cmd"),
+        id: github.item.id,
+        expectedVersion: github.item.version,
+        scopeRevision: github.revision,
+      }),
+      "Skipping release is only available for ONES deliveries.",
+    );
+
+    const created = yield* create(service, "skip-unconfirmed");
+    const unconfirmedLinked = yield* service.mutate({
+      type: "link_issue",
+      commandId: command("skip-unconfirmed-link"),
+      id: created.item.id,
+      expectedVersion: created.item.version,
+      issue: {
+        provider: "meituan",
+        repository: "123",
+        id: "2",
+        url: "https://mep.sankuai.com/app/ones/space/123/workItem/requirement/detail/2",
+      },
+    });
+    const unconfirmedScoped = yield* service.mutate({
+      type: "delivery_scope",
+      commandId: command("skip-unconfirmed-scope"),
+      id: created.item.id,
+      expectedVersion: unconfirmedLinked.item.version,
+      requiredPullRequests: ["https://github.com/acme/app/pull/1"],
+      changedServices: [
+        {
+          appkey: "acme.api",
+          target: "prod",
+          revision: "https://github.com/acme/app/pull/1",
+        },
+      ],
+    });
+    yield* expectRejected(
+      service.mutate({
+        type: "skip_release",
+        commandId: command("skip-unconfirmed-cmd"),
+        id: created.item.id,
+        expectedVersion: unconfirmedScoped.item.version,
+        scopeRevision: unconfirmedScoped.item.delivery!.scope.revision,
+      }),
+      "Confirm the current delivery scope first.",
+    );
+
+    const unmerged = yield* createMeituanDelivery(service, "skip-unmerged", {
+      issueId: "3",
+      merged: false,
+    });
+    yield* expectRejected(
+      service.mutate({
+        type: "skip_release",
+        commandId: command("skip-unmerged-cmd"),
+        id: unmerged.item.id,
+        expectedVersion: unmerged.item.version,
+        scopeRevision: unmerged.revision,
+      }),
+      "Wait for every required pull request to merge before skipping release.",
+    );
+
+    const merged = yield* createMeituanDelivery(service, "skip-merged", { issueId: "4" });
+    yield* expectRejected(
+      service.mutate({
+        type: "skip_release",
+        commandId: command("skip-wrong-scope-cmd"),
+        id: merged.item.id,
+        expectedVersion: merged.item.version,
+        scopeRevision: merged.revision + 1,
+      }),
+      "Skip release for the current delivery scope.",
+    );
+    yield* expectRejected(
+      service.mutate(
+        {
+          type: "skip_release",
+          commandId: command("skip-agent-cmd"),
+          id: merged.item.id,
+          expectedVersion: merged.item.version,
+          scopeRevision: merged.revision,
+        },
+        ThreadId.make("agent-thread"),
+      ),
+      "This action requires the task owner's client.",
+      "invalid_request",
+    );
+
+    const anomalous = yield* service.recordDelivery(merged.item.id, merged.item.version, {
+      ...merged.item.delivery!,
+      evidence: { ...merged.item.delivery!.evidence, anomaly: "Deployment rolled back" },
+    });
+    yield* expectRejected(
+      service.mutate({
+        type: "skip_release",
+        commandId: command("skip-anomaly-cmd"),
+        id: merged.item.id,
+        expectedVersion: anomalous.version,
+        scopeRevision: merged.revision,
+      }),
+      "Resolve the delivery exception first.",
+    );
+
+    const anomalousClean = yield* service.recordDelivery(merged.item.id, anomalous.version, {
+      ...anomalous.delivery!,
+      evidence: { ...anomalous.delivery!.evidence, anomaly: null },
+    });
+    const skipped = yield* service.mutate({
+      type: "skip_release",
+      commandId: command("skip-valid-cmd"),
+      id: merged.item.id,
+      expectedVersion: anomalousClean.version,
+      scopeRevision: merged.revision,
+    });
+    assert.equal(skipped.item.delivery?.releaseSkippedRevision, merged.revision);
+    assert.isNull(skipped.item.delivery?.syncError ?? null);
+    assert.equal(skipped.item.status, "todo");
+    yield* expectRejected(
+      service.mutate({
+        type: "skip_release",
+        commandId: command("skip-repeat-cmd"),
+        id: merged.item.id,
+        expectedVersion: skipped.item.version,
+        scopeRevision: merged.revision,
+      }),
+      "Release was already skipped for this delivery.",
+    );
+    yield* expectRejected(
+      service.mutate({
+        type: "start",
+        commandId: command("skip-start-cmd"),
+        id: merged.item.id,
+        specRevision: skipped.item.specRevision,
+        deliveryRevision: merged.revision,
+        participants: [{ ...participant }],
+      }),
+      "Release was skipped for this delivery.",
+    );
+    const scopedAgain = yield* service.mutate({
+      type: "delivery_scope",
+      commandId: command("skip-rescope-cmd"),
+      id: merged.item.id,
+      expectedVersion: skipped.item.version,
+      requiredPullRequests: [merged.pr],
+      changedServices: [{ appkey: "acme.api", target: "prod", revision: merged.pr }],
+    });
+    assert.isUndefined(scopedAgain.item.delivery?.releaseSkippedRevision);
+    assert.equal(scopedAgain.item.delivery?.scope.revision, merged.revision + 1);
+
+    const done = yield* createMeituanDelivery(service, "skip-done", { issueId: "5" });
+    const closed = yield* service.recordDelivery(done.item.id, done.item.version, {
+      ...done.item.delivery!,
+      syncedRevision: done.revision,
+      externalStateCategory: "done",
+    });
+    assert.equal(closed.status, "done");
+    yield* expectRejected(
+      service.mutate({
+        type: "skip_release",
+        commandId: command("skip-done-cmd"),
+        id: done.item.id,
+        expectedVersion: closed.version,
+        scopeRevision: done.revision,
+      }),
+      "This task is already complete.",
+    );
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect.each([
+  {
+    label: "meituanIntegrationEnabled=false",
+    overrides: { meituanIntegrationEnabled: false },
+  },
+  {
+    label: "meituanRequirementsEnabled=false",
+    overrides: { meituanIntegrationEnabled: true, meituanRequirementsEnabled: false },
+  },
+] as const)(
+  "rejects skip_release when the Meituan requirements integration is disabled ($label)",
+  ({ label, overrides }) => {
+    const test = setup(undefined, undefined, ServerSettings.layerTest(overrides));
+    return Effect.gen(function* () {
+      const service = yield* WorkItems.WorkItemService;
+      const merged = yield* createMeituanDelivery(service, `skip-disabled-${label}`, {
+        issueId: "9",
+      });
+      const result = yield* Effect.result(
+        service.mutate({
+          type: "skip_release",
+          commandId: command(`skip-disabled-cmd-${label}`),
+          id: merged.item.id,
+          expectedVersion: merged.item.version,
+          scopeRevision: merged.revision,
+        }),
+      );
+      assert.equal(result._tag, "Failure");
+      if (result._tag === "Failure") {
+        assert.equal(result.failure.code, "invalid_state");
+        assert.equal(result.failure.message, "Enable the Meituan requirements integration first.");
+      }
+      const current = yield* service.get(merged.item.id);
+      assert.isUndefined(current.delivery?.releaseSkippedRevision);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect(
+  "skip_release stops active MCM runs, cancels queued launches, and reports delivery summaries",
+  () => {
+    const test = setup(
+      undefined,
+      undefined,
+      ServerSettings.layerTest({ meituanIntegrationEnabled: true }),
+    );
+    return Effect.gen(function* () {
+      const service = yield* WorkItems.WorkItemService;
+      const sql = yield* SqlClient.SqlClient;
+      const merged = yield* createMeituanDelivery(service, "skip-active", { issueId: "1" });
+      yield* service.mutate({
+        type: "start",
+        commandId: command("skip-active-start"),
+        id: merged.item.id,
+        specRevision: merged.item.specRevision,
+        deliveryRevision: merged.revision,
+        participants: [{ ...participant, assignment: "Create MCM plan" }],
+      });
+      yield* service.drain();
+      const execution = (yield* service.get(merged.item.id)).executions[0]!;
+      const before = (yield* service.list({ projectId, id: merged.item.id })).items[0]!
+        .deliverySummary;
+      assert.equal(before?.progress, "awaiting_plan");
+      assert.equal(before?.activeMcmThreadId, execution.threadId);
+      assert.isUndefined(before?.releaseSkipped);
+
+      const current = yield* service.get(merged.item.id);
+      const skipped = yield* service.mutate({
+        type: "skip_release",
+        commandId: command("skip-active-cmd"),
+        id: merged.item.id,
+        expectedVersion: current.version,
+        scopeRevision: merged.revision,
+      });
+      assert.equal(skipped.item.executions[0]?.status, "stopping");
+      assert.isTrue(skipped.item.executions[0]?.stopRequested);
+      assert.equal(skipped.item.status, "in_progress");
+      const afterSkip = (yield* service.list({ projectId, id: merged.item.id })).items[0]!
+        .deliverySummary;
+      assert.equal(afterSkip?.progress, "delivery_complete");
+      assert.equal(afterSkip?.releaseSkipped, true);
+      assert.equal(afterSkip?.synced, false);
+
+      yield* service.drain();
+      assert.ok(test.stopped.includes(execution.threadId));
+      const drained = yield* service.get(merged.item.id);
+      assert.equal(drained.executions[0]?.status, "cancelled");
+      assert.equal(
+        (yield* sql<{
+          found: number;
+        }>`SELECT 1 AS found FROM work_item_outbox WHERE execution_id = ${execution.id}`).length,
+        0,
+      );
+      const afterDrain = (yield* service.list({ projectId, id: merged.item.id })).items[0]!
+        .deliverySummary;
+      assert.isUndefined(afterDrain?.activeMcmThreadId);
+
+      const launchedBeforeQueued = test.launched.length;
+      const queued = yield* createMeituanDelivery(service, "skip-queued", { issueId: "2" });
+      const marked = yield* service.mutate({
+        type: "skip_release",
+        commandId: command("skip-queued-cmd"),
+        id: queued.item.id,
+        expectedVersion: queued.item.version,
+        scopeRevision: queued.revision,
+      });
+      const executionId = WorkItemExecutionId.make("queued-mcm");
+      const seeded: WorkItem = {
+        ...marked.item,
+        version: marked.item.version + 1,
+        executions: [
+          {
+            id: executionId,
+            workItemId: queued.item.id,
+            threadId: ThreadId.make("queued-mcm-thread"),
+            runId: null,
+            assignment: "Create MCM plan",
+            prompt: "Create MCM plan",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            specRevision: marked.item.specRevision,
+            deliveryRevision: queued.revision,
+            specSnapshot: {
+              description: marked.item.description,
+              constraints: marked.item.constraints,
+              acceptanceCriteria: marked.item.acceptanceCriteria,
+            },
+            status: "queued",
+            summary: "",
+            artifacts: [],
+            submitted: false,
+            stopRequested: false,
+            error: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      };
+      yield* sql`UPDATE work_items SET item_json = ${yield* encodeWorkItemForTest(seeded)}, active_count = 1 WHERE id = ${queued.item.id}`;
+      yield* sql`INSERT INTO work_item_outbox (execution_id, work_item_id, effect_type, command_id) VALUES (${executionId}, ${queued.item.id}, 'launch', 'work-item:queued-mcm:launch')`;
+      yield* service.drain();
+      const queuedAfter = yield* service.get(queued.item.id);
+      assert.equal(queuedAfter.executions[0]?.status, "cancelled");
+      assert.equal(queuedAfter.executions[0]?.error, "Release was skipped for this delivery.");
+      assert.equal(test.launched.length, launchedBeforeQueued);
+      assert.equal(
+        (yield* sql<{
+          found: number;
+        }>`SELECT 1 AS found FROM work_item_outbox WHERE execution_id = ${executionId}`).length,
+        0,
+      );
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+const meituanAutomationSetup = () => {
+  const test = setup(
+    undefined,
+    undefined,
+    ServerSettings.layerTest({ meituanIntegrationEnabled: true }),
+    [proposalProvider],
+  );
+  return {
+    test,
+    layer: DeliveryAutomation.layer.pipe(
+      Layer.provide(test.dependencies),
+      Layer.provide(
+        Layer.succeed(Issues.IssueService, {} as unknown as Issues.IssueService["Service"]),
+      ),
+      Layer.provideMerge(test.layer),
+    ),
+  };
+};
+
+it.effect("creates MCM plans explicitly and reuses active and completed sessions", () => {
+  const { test, layer } = meituanAutomationSetup();
+  return Effect.gen(function* () {
+    const service = yield* WorkItems.WorkItemService;
+    const automation = yield* DeliveryAutomation.DeliveryAutomationService;
+    const sourceId = ThreadId.make("mcm-source");
+    test.projections.set(sourceId, projection(sourceId));
+    const merged = yield* createMeituanDelivery(service, "mcm-create", {
+      issueId: "1",
+      sources: [{ threadId: sourceId, title: "Source" }],
+    });
+    const withError = yield* service.recordDelivery(merged.item.id, merged.item.version, {
+      ...merged.item.delivery!,
+      syncError: "Could not synchronize delivery: MCM plan missing.",
+    });
+
+    const first = yield* automation.createMcmPlan({ id: merged.item.id });
+    assert.isFalse(first.reused);
+    assert.equal(first.item.delivery?.syncError, null);
+    assert.equal(first.item.executions.length, 1);
+    const execution = first.item.executions[0]!;
+    assert.equal(execution.deliveryRevision, merged.revision);
+    assert.isTrue(execution.assignment.includes("Use the mcm-cli skill"));
+    assert.isTrue(execution.assignment.includes(merged.item.delivery!.issue.url));
+    assert.isTrue(execution.assignment.includes(merged.item.id));
+    assert.equal(execution.interactionMode, "default");
+    assert.deepEqual(execution.workspaceStrategy, { type: "root" });
+
+    const reusedActive = yield* automation.createMcmPlan({ id: merged.item.id });
+    assert.isTrue(reusedActive.reused);
+    assert.equal(reusedActive.threadId, execution.threadId);
+    assert.equal(reusedActive.item.executions.length, 1);
+
+    yield* service.drain();
+    test.projections.set(execution.threadId, projection(execution.threadId));
+    const current = yield* service.get(merged.item.id);
+    const completed: WorkItem = {
+      ...current,
+      version: current.version + 1,
+      executions: current.executions.map((entry) =>
+        entry.id === execution.id ? { ...entry, status: "completed" as const } : entry,
+      ),
+    };
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE work_items SET item_json = ${yield* encodeWorkItemForTest(completed)} WHERE id = ${completed.id}`;
+    const reusedCompleted = yield* automation.createMcmPlan({ id: merged.item.id });
+    assert.isTrue(reusedCompleted.reused);
+    assert.equal(reusedCompleted.threadId, execution.threadId);
+    assert.equal(reusedCompleted.item.executions.length, 1);
+    assert.equal(
+      withError.delivery?.syncError,
+      "Could not synchronize delivery: MCM plan missing.",
+    );
+  }).pipe(Effect.provide(layer), Effect.scoped);
+});
+
+it.effect("retries MCM plans after failed, cancelled, or deleted-thread sessions", () => {
+  const { test, layer } = meituanAutomationSetup();
+  return Effect.gen(function* () {
+    const service = yield* WorkItems.WorkItemService;
+    const automation = yield* DeliveryAutomation.DeliveryAutomationService;
+    const sql = yield* SqlClient.SqlClient;
+    const merged = yield* createMeituanDelivery(service, "mcm-retry", {
+      issueId: "1",
+      planIds: ["123"],
+    });
+    const first = yield* automation.createMcmPlan({ id: merged.item.id });
+    const firstExecution = first.item.executions[0]!;
+    yield* service.drain();
+
+    const setLatestStatus = (status: "failed" | "cancelled" | "completed") =>
+      Effect.gen(function* () {
+        const current = yield* service.get(merged.item.id);
+        const latest = current.executions.at(-1)!;
+        const next: WorkItem = {
+          ...current,
+          version: current.version + 1,
+          executions: current.executions.map((entry) =>
+            entry.id === latest.id ? { ...entry, status } : entry,
+          ),
+        };
+        yield* sql`UPDATE work_items SET item_json = ${yield* encodeWorkItemForTest(next)} WHERE id = ${next.id}`;
+        return { latest, next };
+      });
+
+    const { latest: failed } = yield* setLatestStatus("failed");
+    const retried = yield* automation.createMcmPlan({ id: merged.item.id });
+    assert.isFalse(retried.reused);
+    assert.equal(retried.item.executions.length, 2);
+    assert.equal(retried.item.executions.at(-1)?.deliveryRevision, merged.revision);
+    const action = yield* sql<{
+      payload_json: string;
+    }>`SELECT payload_json FROM work_item_delivery_actions WHERE work_item_id = ${merged.item.id} AND scope_revision = ${merged.revision} AND kind = 'create_mcm'`;
+    assert.equal(action.length, 1);
+    assert.equal(
+      JSON.parse(action[0]!.payload_json).commandId,
+      `delivery:mcm:${merged.item.id}:${merged.revision}:retry:${failed.id}`,
+    );
+    yield* service.drain();
+
+    const { latest: cancelled } = yield* setLatestStatus("cancelled");
+    const retriedAgain = yield* automation.createMcmPlan({ id: merged.item.id });
+    assert.isFalse(retriedAgain.reused);
+    assert.equal(retriedAgain.item.executions.length, 3);
+    const secondAction = yield* sql<{
+      payload_json: string;
+    }>`SELECT payload_json FROM work_item_delivery_actions WHERE work_item_id = ${merged.item.id} AND scope_revision = ${merged.revision} AND kind = 'create_mcm'`;
+    assert.equal(secondAction.length, 1);
+    assert.equal(
+      JSON.parse(secondAction[0]!.payload_json).commandId,
+      `delivery:mcm:${merged.item.id}:${merged.revision}:retry:${cancelled.id}`,
+    );
+    yield* service.drain();
+
+    const { latest: completed } = yield* setLatestStatus("completed");
+    test.projections.delete(completed.threadId);
+    const retriedDeleted = yield* automation.createMcmPlan({ id: merged.item.id });
+    assert.isFalse(retriedDeleted.reused);
+    assert.equal(retriedDeleted.item.executions.length, 4);
+    assert.equal(
+      JSON.parse(
+        (yield* sql<{
+          payload_json: string;
+        }>`SELECT payload_json FROM work_item_delivery_actions WHERE work_item_id = ${merged.item.id} AND scope_revision = ${merged.revision} AND kind = 'create_mcm'`)[0]!
+          .payload_json,
+      ).commandId,
+      `delivery:mcm:${merged.item.id}:${merged.revision}:retry:${completed.id}`,
+    );
+    assert.equal(retriedDeleted.threadId, retriedDeleted.item.executions.at(-1)?.threadId);
+    assert.notEqual(retriedDeleted.threadId, firstExecution.threadId);
+  }).pipe(Effect.provide(layer), Effect.scoped);
+});
+
+it.effect(
+  "uses the fallback bot model when no live source thread exists and replays interrupted actions",
+  () => {
+    const { layer } = meituanAutomationSetup();
+    return Effect.gen(function* () {
+      const service = yield* WorkItems.WorkItemService;
+      const automation = yield* DeliveryAutomation.DeliveryAutomationService;
+      const sql = yield* SqlClient.SqlClient;
+      const merged = yield* createMeituanDelivery(service, "mcm-fallback", { issueId: "1" });
+      const created = yield* automation.createMcmPlan({ id: merged.item.id });
+      assert.isFalse(created.reused);
+      const execution = created.item.executions[0]!;
+      assert.equal(execution.modelSelection.instanceId, modelSelection.instanceId);
+      assert.equal(execution.modelSelection.model, modelSelection.model);
+      assert.equal(execution.runtimeMode, "approval-required");
+      assert.deepEqual(execution.workspaceStrategy, { type: "root" });
+
+      const replayTarget = yield* createMeituanDelivery(service, "mcm-replay", { issueId: "2" });
+      const saved = {
+        type: "start",
+        commandId: `delivery:mcm:${replayTarget.item.id}:${replayTarget.revision}`,
+        id: replayTarget.item.id,
+        specRevision: replayTarget.item.specRevision,
+        deliveryRevision: replayTarget.revision,
+        participants: [
+          {
+            assignment: "Replay the saved MCM assignment",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+          },
+        ],
+      };
+      yield* sql`INSERT INTO work_item_delivery_actions (work_item_id, scope_revision, kind, payload_json) VALUES (${replayTarget.item.id}, ${replayTarget.revision}, 'create_mcm', ${JSON.stringify(saved)})`;
+      const replayed = yield* automation.createMcmPlan({ id: replayTarget.item.id });
+      assert.isFalse(replayed.reused);
+      assert.equal(replayed.item.executions.length, 1);
+      assert.equal(replayed.item.executions[0]?.assignment, "Replay the saved MCM assignment");
+      const row = yield* sql<{
+        payload_json: string;
+      }>`SELECT payload_json FROM work_item_delivery_actions WHERE work_item_id = ${replayTarget.item.id} AND scope_revision = ${replayTarget.revision} AND kind = 'create_mcm'`;
+      assert.equal(JSON.parse(row[0]!.payload_json).commandId, saved.commandId);
+    }).pipe(Effect.provide(layer), Effect.scoped);
+  },
+);
+
+it.effect("replays an interrupted MCM plan action at the current spec revision", () => {
+  const { layer } = meituanAutomationSetup();
+  return Effect.gen(function* () {
+    const service = yield* WorkItems.WorkItemService;
+    const automation = yield* DeliveryAutomation.DeliveryAutomationService;
+    const sql = yield* SqlClient.SqlClient;
+    const merged = yield* createMeituanDelivery(service, "mcm-spec-drift", { issueId: "2" });
+    const saved = {
+      type: "start",
+      commandId: `delivery:mcm:${merged.item.id}:${merged.revision}`,
+      id: merged.item.id,
+      specRevision: merged.item.specRevision,
+      deliveryRevision: merged.revision,
+      participants: [
+        {
+          assignment: "Replay at the current spec revision",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+        },
+      ],
+    };
+    yield* sql`INSERT INTO work_item_delivery_actions (work_item_id, scope_revision, kind, payload_json) VALUES (${merged.item.id}, ${merged.revision}, 'create_mcm', ${JSON.stringify(saved)})`;
+    const current = yield* service.get(merged.item.id);
+    const updated = yield* service.mutate({
+      type: "update",
+      commandId: command("mcm-spec-drift-update"),
+      id: current.id,
+      expectedVersion: current.version,
+      title: current.title,
+      description: "Revised requirements",
+      constraints: current.constraints,
+      acceptanceCriteria: current.acceptanceCriteria,
+      priority: current.priority,
+      sources: current.sources,
+    });
+    assert.equal(updated.item.specRevision, saved.specRevision + 1);
+
+    const replayed = yield* automation.createMcmPlan({ id: merged.item.id });
+    assert.isFalse(replayed.reused);
+    assert.equal(replayed.item.executions.length, 1);
+    assert.equal(replayed.item.executions[0]?.specRevision, updated.item.specRevision);
+    assert.equal(replayed.item.executions[0]?.assignment, "Replay at the current spec revision");
+    const row = yield* sql<{
+      payload_json: string;
+    }>`SELECT payload_json FROM work_item_delivery_actions WHERE work_item_id = ${merged.item.id} AND scope_revision = ${merged.revision} AND kind = 'create_mcm'`;
+    assert.equal(JSON.parse(row[0]!.payload_json).specRevision, updated.item.specRevision);
+  }).pipe(Effect.provide(layer), Effect.scoped);
+});
+
+it.effect("rejects creating MCM plans outside eligible Meituan delivery states", () => {
+  const { layer } = meituanAutomationSetup();
+  return Effect.gen(function* () {
+    const service = yield* WorkItems.WorkItemService;
+    const automation = yield* DeliveryAutomation.DeliveryAutomationService;
+    const expectRejected = (id: WorkItem["id"], message: string, code = "invalid_state") =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(automation.createMcmPlan({ id }));
+        assert.equal(result._tag, "Failure");
+        if (result._tag === "Failure") {
+          assert.equal(result.failure.message, message);
+          assert.equal(result.failure.code, code);
+        }
+      });
+
+    const unmerged = yield* createMeituanDelivery(service, "mcm-unmerged", {
+      issueId: "1",
+      merged: false,
+    });
+    yield* expectRejected(
+      unmerged.item.id,
+      "Wait for every required pull request to merge before creating an MCM plan.",
+    );
+
+    const github = yield* createGithubDelivery(service, "mcm-github", "2");
+    yield* expectRejected(
+      github.item.id,
+      "Creating an MCM plan is only available for ONES deliveries.",
+    );
+
+    const skipped = yield* createMeituanDelivery(service, "mcm-skipped", { issueId: "3" });
+    const skippedItem = yield* service.mutate({
+      type: "skip_release",
+      commandId: command("mcm-skipped-cmd"),
+      id: skipped.item.id,
+      expectedVersion: skipped.item.version,
+      scopeRevision: skipped.revision,
+    });
+    yield* expectRejected(skippedItem.item.id, "This delivery is already complete.");
+
+    const done = yield* createMeituanDelivery(service, "mcm-done", { issueId: "4" });
+    yield* service.recordDelivery(done.item.id, done.item.version, {
+      ...done.item.delivery!,
+      syncedRevision: done.revision,
+      externalStateCategory: "done",
+    });
+    yield* expectRejected(done.item.id, "This task is already complete.");
+
+    const missing = yield* Effect.result(
+      automation.createMcmPlan({ id: WorkItemId.make("missing-item") }),
+    );
+    assert.equal(missing._tag, "Failure");
+    if (missing._tag === "Failure") assert.equal(missing.failure.code, "not_found");
+  }).pipe(Effect.provide(layer), Effect.scoped);
+});

@@ -1116,6 +1116,9 @@ export const BotRouterInboxDeliveryPayload = Schema.Struct({
   releasedServices: NonNegativeInt,
   canConfirmScope: Schema.Boolean,
   canRefreshDelivery: Schema.Boolean,
+  canCreateMcm: Schema.optional(Schema.Boolean),
+  canSkipRelease: Schema.optional(Schema.Boolean),
+  activeMcmThreadId: Schema.optional(ThreadId),
 });
 export type BotRouterInboxDeliveryPayload = typeof BotRouterInboxDeliveryPayload.Type;
 

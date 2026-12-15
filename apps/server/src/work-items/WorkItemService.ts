@@ -14,6 +14,7 @@ import {
   WorkItemError,
   WorkItemExecutionId,
   WorkItemId,
+  isMeituanServiceEnabled,
   parseBranchIssueUrl,
   IssueTrackerKind,
   type BranchIssueRef,
@@ -60,6 +61,7 @@ import { workItemCodeEvidence } from "./codeEvidence.ts";
 import {
   decideDelivery,
   isDeliverySynced,
+  isReleaseSkipped,
   resolveDeliveryWorkItemStatus,
 } from "./deliveryDecision.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -156,12 +158,18 @@ const encodeItem = Schema.encodeEffect(Schema.fromJsonString(WorkItem));
 const decodeItem = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkItem));
 const sameExecution = Schema.toEquivalence(WorkItemExecution);
 const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
-const summarizeDelivery = (delivery: WorkItemDelivery) => {
+const summarizeDelivery = (item: Pick<WorkItem, "executions">, delivery: WorkItemDelivery) => {
+  const releaseSkipped = isReleaseSkipped(delivery);
   const decision = decideDelivery(
     delivery.issue.provider,
     delivery.scope,
     delivery.evidence,
     delivery.externalStateCategory,
+    { releaseSkipped },
+  );
+  const activeMcmExecution = item.executions.findLast(
+    (execution) =>
+      execution.deliveryRevision === delivery.scope.revision && executionIsActive(execution),
   );
   return {
     revision: delivery.scope.revision,
@@ -182,6 +190,8 @@ const summarizeDelivery = (delivery: WorkItemDelivery) => {
     changedServices: delivery.scope.changedServices.length,
     synced: isDeliverySynced(delivery, decision.progress),
     error: delivery.syncError ?? delivery.evidence.anomaly ?? null,
+    ...(releaseSkipped ? { releaseSkipped: true } : {}),
+    ...(activeMcmExecution !== undefined ? { activeMcmThreadId: activeMcmExecution.threadId } : {}),
   };
 };
 
@@ -284,7 +294,7 @@ const make = Effect.gen(function* () {
           ? {}
           : {
               issue: item.delivery.issue,
-              deliverySummary: summarizeDelivery(item.delivery),
+              deliverySummary: summarizeDelivery(item, item.delivery),
             }),
       })),
       ...((input.id === undefined && input.issueUrl === undefined) || page[0] === undefined
@@ -697,6 +707,7 @@ const make = Effect.gen(function* () {
                 if (
                   execution.deliveryRevision !== undefined &&
                   (item.delivery?.externalStateCategory === "done" ||
+                    item.delivery?.releaseSkippedRevision === execution.deliveryRevision ||
                     item.delivery?.scope.revision !== execution.deliveryRevision ||
                     item.delivery.scope.confirmedRevision !== execution.deliveryRevision)
                 ) {
@@ -705,7 +716,9 @@ const make = Effect.gen(function* () {
                     error:
                       item.delivery?.externalStateCategory === "done"
                         ? "The external issue is already completed."
-                        : "The delivery scope changed before this automatic action started.",
+                        : item.delivery?.releaseSkippedRevision === execution.deliveryRevision
+                          ? "Release was skipped for this delivery."
+                          : "The delivery scope changed before this automatic action started.",
                   });
                   yield* sql`DELETE FROM work_item_outbox WHERE execution_id = ${execution.id} AND effect_type = 'launch'`;
                   return;
@@ -1026,6 +1039,7 @@ const make = Effect.gen(function* () {
                 "completion_state",
                 "reopen_delivery",
                 "unlink_issue_thread",
+                "skip_release",
               ].includes(input.type)
             ) {
               return yield* new WorkItemError({
@@ -1033,6 +1047,14 @@ const make = Effect.gen(function* () {
                 message: "This action requires the task owner's client.",
               });
             }
+            if (
+              input.type === "skip_release" &&
+              !isMeituanServiceEnabled(yield* settings.getSettings, "requirements")
+            )
+              return yield* new WorkItemError({
+                code: "invalid_state",
+                message: "Enable the Meituan requirements integration first.",
+              });
             const now = yield* nowIso;
             let next: WorkItem;
             if (input.type === "create") {
@@ -1155,7 +1177,11 @@ const make = Effect.gen(function* () {
                 for (const execution of executions) {
                   yield* sql`INSERT INTO work_item_outbox (execution_id, work_item_id, effect_type, command_id, caller_thread_id, caller_limits_json) VALUES (${execution.id}, ${item.id}, 'launch', ${`work-item:${execution.id}:launch`}, ${callerThreadId ?? null}, ${savedLimitsJson})`;
                 }
-              if (input.type === "stop" || input.type === "delivery_scope")
+              if (
+                input.type === "stop" ||
+                input.type === "delivery_scope" ||
+                input.type === "skip_release"
+              )
                 for (const execution of next.executions.filter(
                   (entry) =>
                     entry.stopRequested &&

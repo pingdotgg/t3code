@@ -196,13 +196,14 @@ export type BotInboxPrimaryActionKind =
   | "add_todo"
   | "ignore"
   | "confirm_scope"
+  | "create_mcm"
   | "refresh_delivery"
   | "confirm_create"
   | "recover_now"
   | "reset_circuit";
 
 /** Every action a card can run, including the icon-only dismiss. */
-export type BotInboxActionKind = BotInboxPrimaryActionKind | "dismiss";
+export type BotInboxActionKind = BotInboxPrimaryActionKind | "dismiss" | "skip_release";
 
 export interface BotInboxPrimaryPermissions {
   readonly canAct: boolean;
@@ -210,6 +211,7 @@ export interface BotInboxPrimaryPermissions {
   readonly canRefreshDelivery: boolean;
   readonly canConfirmIssueCreate: boolean;
   readonly canActOnTriage: boolean;
+  readonly canCreateMcm?: boolean;
 }
 
 /**
@@ -229,6 +231,14 @@ export function resolveBotInboxPrimaryKind(
   }
   if (item.kind === "delivery_attention" && item.delivery !== undefined) {
     if (item.delivery.canConfirmScope && permissions.canMutateWorkItem) return "confirm_scope";
+    if (
+      item.delivery.activeMcmThreadId !== undefined ||
+      (item.delivery.canCreateMcm === true &&
+        (permissions.canCreateMcm ??
+          (permissions.canMutateWorkItem && permissions.canRefreshDelivery)))
+    ) {
+      return "create_mcm";
+    }
     if (item.delivery.canRefreshDelivery && permissions.canRefreshDelivery) {
       return "refresh_delivery";
     }

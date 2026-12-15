@@ -8445,6 +8445,23 @@
   "db60450b1e45f4ff": "Choose what to show",
   "e6720d8d5c524542": "ONES",
   "0438e13b334d9ae7": "GitHub",
+  "dbeaf897cd7b5927": [
+    "An MCM plan session is running for #",
+    ["issueId"],
+    "; open the session or skip release to finish."
+  ],
+  "05b1bc843ddd2910": [
+    "All required pull requests for #",
+    ["issueId"],
+    " are merged; create an MCM plan for 1 changed service or skip release to finish."
+  ],
+  "8856cd7bb343ad70": [
+    "All required pull requests for #",
+    ["issueId"],
+    " are merged; create an MCM plan for ",
+    ["count"],
+    " changed services or skip release to finish."
+  ],
   "2e56ba8fc428aa2e": "PR",
   "846d65b7edc5677a": "Services",
   "85f2afb9966fef6f": "Problem",
@@ -8455,6 +8472,7 @@
   "85d44068a0e17b34": "Branch",
   "ec4b20d74a3ac8a8": "Reason",
   "2b1dcd1530e89cf8": "Active thread",
+  "9141b29cdb41c5fd": "Skip release & finish",
   "88520f583bd9918c": "Hide details",
   "c1e424b1544bf550": "Details",
   "b9c9d152dd18f43c": "View requirement",
@@ -8538,9 +8556,14 @@
   "e28620d739dabd57": "To do",
   "9f6c523d5c8281ea": "In progress",
   "5664e5b41918f53b": "In review",
+  "512c0fd8ae5f4b68": "Archived",
   "40e87b26054f143d": "Close panel",
   "1158ccee433d49e4": "Could not confirm the delivery scope",
   "b08cb9566845b8b2": "Could not refresh delivery",
+  "ea623708e11a1143": "Could not create the MCM plan",
+  "d4a8b34b68827fb4": "Could not skip release",
+  "cc77c26c4fff0e27": "Choose the completed ONES state",
+  "a13e1625ea3f1e9e": "Release was skipped. Select a completed state to finish this delivery.",
   "93e7a1cb3567fa04": "Could not create the todo",
   "d40d5e662aac7067": "Could not archive the todo",
   "77c0f975e83753fb": "Issues",
@@ -8549,6 +8572,8 @@
   "703f8a045112e432": "Confirm scope",
   "91d4bb5c268624f3": "Refresh",
   "e327ecc8b1eb9cfb": "Needs refresh",
+  "8cf39f11c15ef69d": "Open MCM session",
+  "8c81ba1f66ceb935": "Create MCM",
   "3da73251e71a30f9": "Archive",
   "ea7d90463b05ea0c": "Active deliveries",
   "77b1b09327c0e6d6": "No active deliveries.",
@@ -8720,6 +8745,8 @@
   "f52c17681e1de219": "It will not be proposed again.",
   "3be42e33c3fa1bac": "Confirmed recovery",
   "f00737e8510b1e45": "Confirmed scope",
+  "dfce191b4c1b7a9e": "Started MCM plan",
+  "a8cb4fd2446588a4": "Skipped release",
   "47f0145b467d7539": "Refreshed delivery",
   "1508c86c6877667f": "Created issue",
   "2044b47ca5c69eb8": "Continued in thread",
@@ -17297,6 +17324,5 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide",
-  "512c0fd8ae5f4b68": "Archived"
+  "f105ebba00bd4f07": "Could not start a review guide"
 }

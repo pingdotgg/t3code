@@ -56,7 +56,11 @@ describe("RPC authorization scopes", () => {
     }
   });
   it("protects delivery automation with source-control write access", () => {
-    for (const method of [WS_METHODS.workItemsCreateIssue, WS_METHODS.workItemsRefreshDelivery])
+    for (const method of [
+      WS_METHODS.workItemsCreateIssue,
+      WS_METHODS.workItemsRefreshDelivery,
+      WS_METHODS.workItemsCreateMcmPlan,
+    ])
       expect(requiredScopeForRpcMethod(method)).toBe(AuthSourceControlWriteScope);
   });
 

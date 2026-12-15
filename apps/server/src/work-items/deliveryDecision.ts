@@ -7,11 +7,18 @@ import type {
   WorkItemDelivery,
 } from "@t3tools/contracts";
 
+export function isReleaseSkipped(
+  delivery: Pick<WorkItemDelivery, "scope" | "releaseSkippedRevision">,
+): boolean {
+  return delivery.releaseSkippedRevision === delivery.scope.revision;
+}
+
 export function decideDelivery(
   provider: IssueProvider,
   scope: DeliveryScope,
   evidence: DeliveryEvidence,
   externalStateCategory?: RequirementIssueStateCategory,
+  options?: { readonly releaseSkipped?: boolean },
 ) {
   if (evidence.anomaly !== null)
     return { progress: "delivery_exception", nextAction: "none" } as const;
@@ -40,12 +47,14 @@ export function decideDelivery(
   ).length;
   if (covered === scope.changedServices.length)
     return { progress: "delivery_complete", nextAction: "complete_external" } as const;
+  if (options?.releaseSkipped === true)
+    return { progress: "delivery_complete", nextAction: "complete_external" } as const;
   if (externalStateCategory === "done")
     return { progress: "delivery_complete", nextAction: "none" } as const;
-  if (covered > 0) return { progress: "partially_released", nextAction: "create_mcm" } as const;
+  if (covered > 0) return { progress: "partially_released", nextAction: "none" } as const;
   if (evidence.planIds.length > 0 || evidence.releases.length > 0)
-    return { progress: "awaiting_release", nextAction: "create_mcm" } as const;
-  return { progress: "awaiting_plan", nextAction: "create_mcm" } as const;
+    return { progress: "awaiting_release", nextAction: "none" } as const;
+  return { progress: "awaiting_plan", nextAction: "none" } as const;
 }
 
 export function isDeliverySynced(
@@ -69,6 +78,7 @@ function deliveryCompletion(delivery: WorkItemDelivery) {
     delivery.scope,
     delivery.evidence,
     delivery.externalStateCategory,
+    { releaseSkipped: isReleaseSkipped(delivery) },
   );
   const synced = isDeliverySynced(delivery, decision.progress);
   const completeAndSynced =

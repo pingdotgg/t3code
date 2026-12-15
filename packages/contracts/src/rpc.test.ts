@@ -24,12 +24,14 @@ import {
   AuthSourceControlWriteScope,
 } from "./auth.ts";
 import { RequirementIssueError } from "./issues.ts";
+import { WorkItemCreateMcmPlanInput } from "./workItem.ts";
 
 const decodeIssueError = Schema.decodeUnknownSync(RequirementIssueError);
 const encodeIssueError = Schema.encodeSync(RequirementIssueError);
 const decodeReadChunk = Schema.decodeSync(AttachmentReadChunkResult);
 const decodeReadRange = Schema.decodeSync(AttachmentReadChunkInput);
 const decodeWorkspaceRange = Schema.decodeUnknownExit(WorkspaceFileReadChunkInput);
+const decodeCreateMcmPlanInput = Schema.decodeUnknownSync(WorkItemCreateMcmPlanInput);
 
 describe("WebSocket RPC contracts", () => {
   it("requires provider management and browser control for quota sign-in", () => {
@@ -96,7 +98,8 @@ describe("WebSocket RPC contracts", () => {
     const both = [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];
     expect(clientRpcRequiredScopes(WS_METHODS.workItemsCreateIssue, undefined)).toEqual(both);
     expect(clientRpcRequiredScopes(WS_METHODS.workItemsRefreshDelivery, undefined)).toEqual(both);
-    for (const type of ["confirm_scope", "completion_state", "reopen_delivery"])
+    expect(clientRpcRequiredScopes(WS_METHODS.workItemsCreateMcmPlan, undefined)).toEqual(both);
+    for (const type of ["confirm_scope", "completion_state", "reopen_delivery", "skip_release"])
       expect(clientRpcRequiredScopes(WS_METHODS.workItemsMutate, { type })).toEqual(both);
     expect(clientRpcRequiredScopes(WS_METHODS.workItemsMutate, { type: "move" })).toEqual([
       AuthOrchestrationOperateScope,
@@ -104,6 +107,10 @@ describe("WebSocket RPC contracts", () => {
     expect(clientRpcRequiredScopes(WS_METHODS.workItemsAssociateIssue, undefined)).toEqual([
       AuthOrchestrationOperateScope,
     ]);
+    const createMcmPlan = WsRpcGroup.requests.get(WS_METHODS.workItemsCreateMcmPlan);
+    expect(createMcmPlan).toBeDefined();
+    expect(createMcmPlan!.payloadSchema).toBe(WorkItemCreateMcmPlanInput);
+    expect(decodeCreateMcmPlanInput({ id: "item-1" })).toEqual({ id: "item-1" });
   });
   it("bounds attachment bytes on the JSON wire and permits a zero-length metadata read", () => {
     const payload = { attachmentId: "pending-1", offset: 0 };

@@ -833,6 +833,7 @@ function UnifiedRequirementBoard({
                 key={`${environmentId}/${selectedId}`}
                 item={detail.data.item}
                 environmentId={environmentId}
+                deliverySummary={detail.data.items[0]?.deliverySummary}
                 disabled={!canOperate || busy || Boolean(detail.error)}
                 busy={busy}
                 run={run}

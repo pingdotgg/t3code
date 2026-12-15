@@ -1,9 +1,13 @@
 import {
   CommandId,
+  DeliveryScope,
+  isMeituanServiceEnabled,
   WorkItem,
   WorkItemCommandInput,
   IssueSource,
   type WorkItemCreateIssueInput,
+  type WorkItemCreateMcmPlanInput,
+  type WorkItemCreateMcmPlanResult,
   WorkItemError,
   WorkItemIssueInput,
   WorkItemIssueResult,
@@ -20,6 +24,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as Issues from "../sourceControl/IssueService.ts";
@@ -29,11 +34,14 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
 import { resolveBotModelSelection } from "../assistant/BotService.ts";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
+import { executionIsActive } from "./decide.ts";
+import { decideDelivery, isReleaseSkipped } from "./deliveryDecision.ts";
 
 const decodeItemJson = Schema.decodeEffect(Schema.fromJsonString(WorkItem));
 const encodeSourceJson = Schema.encodeEffect(Schema.fromJsonString(IssueSource));
 const encodeCommandJson = Schema.encodeEffect(Schema.fromJsonString(WorkItemCommandInput));
 const decodeCommandJson = Schema.decodeEffect(Schema.fromJsonString(WorkItemCommandInput));
+const encodeScopeJson = Schema.encodeEffect(Schema.fromJsonString(DeliveryScope));
 const isWorkItemError = Schema.is(WorkItemError);
 const isRequirementIssueError = Schema.is(RequirementIssueError);
 const decodeSourceJson = Schema.decodeEffect(Schema.fromJsonString(IssueSource));
@@ -69,6 +77,9 @@ export class DeliveryAutomationService extends Context.Service<
       input: WorkItemIssueInput,
       callerThreadId: ThreadId,
     ) => Effect.Effect<typeof WorkItemIssueResult.Type, WorkItemError>;
+    readonly createMcmPlan: (
+      input: WorkItemCreateMcmPlanInput,
+    ) => Effect.Effect<WorkItemCreateMcmPlanResult, WorkItemError>;
   }
 >()("t3/work-items/DeliveryAutomationService") {}
 
@@ -82,6 +93,7 @@ export const layer = Layer.effect(
     const providers = yield* Providers.ProviderInstanceRegistry;
     const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
     const settings = yield* Settings.ServerSettingsService;
+    const mcmSerial = yield* Semaphore.make(1);
     const mepGuidanceFor = Effect.fnUntraced(function* (source: IssueSource) {
       if (source.provider !== "meituan") return "";
       const mis = yield* settings.getSettings.pipe(
@@ -535,6 +547,193 @@ export const layer = Layer.effect(
             }),
       ),
     );
-    return { createIssue, createIssueFromProposal, issueAction };
+    const mcmAssignment = (itemId: string, issueUrl: string, scopeJson: string) =>
+      `Use the mcm-cli skill to find or create draft MCM plans for ${issueUrl}. Delivery scope: ${scopeJson}. All necessary PRs have merged. Only create plans; do not submit, approve or execute them. First check existing plans covering these exact PRs and services. Reuse matching plans. If a creation result is uncertain, investigate before retrying. Ask the user for missing information. Report plan IDs using work_item_report_release for work item ${itemId}, reading its latest version first. Do not edit code or expand the delivery scope.`;
+    const createMcmPlan = Effect.fn("DeliveryAutomationService.createMcmPlan")(
+      function* (input: WorkItemCreateMcmPlanInput) {
+        return yield* mcmSerial.withPermits(1)(
+          Effect.gen(function* () {
+            const item = yield* items.get(input.id);
+            const delivery = item.delivery;
+            if (item.archived)
+              return yield* new WorkItemError({
+                code: "invalid_state",
+                message: "Restore this task before changing it.",
+              });
+            if (delivery === undefined)
+              return yield* new WorkItemError({
+                code: "invalid_state",
+                message: "Link an external issue first.",
+              });
+            if (delivery.issue.provider !== "meituan")
+              return yield* new WorkItemError({
+                code: "invalid_state",
+                message: "Creating an MCM plan is only available for ONES deliveries.",
+              });
+            if (!isMeituanServiceEnabled(yield* settings.getSettings, "requirements"))
+              return yield* new WorkItemError({
+                code: "invalid_state",
+                message: "Enable the Meituan requirements integration first.",
+              });
+            if (item.status === "done")
+              return yield* new WorkItemError({
+                code: "invalid_state",
+                message: "This task is already complete.",
+              });
+            const scope = delivery.scope;
+            const decision = decideDelivery(
+              delivery.issue.provider,
+              scope,
+              delivery.evidence,
+              delivery.externalStateCategory,
+              { releaseSkipped: isReleaseSkipped(delivery) },
+            );
+            if (
+              decision.progress !== "awaiting_plan" &&
+              decision.progress !== "awaiting_release" &&
+              decision.progress !== "partially_released"
+            )
+              return yield* new WorkItemError({
+                code: "invalid_state",
+                message:
+                  decision.progress === "needs_confirmation"
+                    ? "Confirm the delivery scope first."
+                    : decision.progress === "awaiting_merge"
+                      ? "Wait for every required pull request to merge before creating an MCM plan."
+                      : decision.progress === "delivery_exception"
+                        ? "Resolve the delivery exception first."
+                        : "This delivery is already complete.",
+              });
+            const deliveryExecutions = item.executions.filter(
+              (execution) => execution.deliveryRevision === scope.revision,
+            );
+            const activeExecution = deliveryExecutions.findLast(executionIsActive);
+            if (activeExecution !== undefined)
+              return { item, threadId: activeExecution.threadId, reused: true } as const;
+            const resolveParticipant = Effect.fnUntraced(function* () {
+              for (const source of item.sources) {
+                const thread = yield* threads.getThreadShell(source.threadId);
+                if (thread !== null && thread.deletedAt === null)
+                  return {
+                    modelSelection: thread.modelSelection,
+                    runtimeMode: thread.runtimeMode,
+                    interactionMode: "default" as const,
+                    workspaceStrategy: { type: "root" as const },
+                  };
+              }
+              const providersList = yield* providerRegistry.getProviders;
+              const modelSelection = resolveBotModelSelection({
+                settings: yield* settings.getSettings,
+                providers: providersList,
+                projectId: item.projectId,
+                now: DateTime.toEpochMillis(yield* DateTime.now),
+              });
+              if (modelSelection === null)
+                return yield* new WorkItemError({
+                  code: "invalid_request",
+                  message: "No provider or model is available to create the MCM plan.",
+                });
+              return {
+                modelSelection,
+                runtimeMode: "approval-required" as const,
+                interactionMode: "default" as const,
+                workspaceStrategy: { type: "root" as const },
+              };
+            });
+            const buildCommand = (
+              commandId: CommandId,
+              participant: Omit<
+                Extract<WorkItemCommandInput, { type: "start" }>["participants"][number],
+                "assignment"
+              >,
+              scopeJson: string,
+            ): WorkItemCommandInput => ({
+              type: "start",
+              commandId,
+              id: item.id,
+              specRevision: item.specRevision,
+              deliveryRevision: scope.revision,
+              participants: [
+                {
+                  ...participant,
+                  assignment: mcmAssignment(item.id, delivery.issue.url, scopeJson),
+                },
+              ],
+            });
+            const savedAction = yield* sql<{
+              payload_json: string;
+            }>`SELECT payload_json FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND scope_revision = ${scope.revision} AND kind = 'create_mcm'`;
+            const latest = deliveryExecutions.at(-1);
+            let command: WorkItemCommandInput;
+            if (latest !== undefined) {
+              if (latest.status === "completed") {
+                const thread = yield* threads.getThreadShell(latest.threadId);
+                if (thread !== null && thread.deletedAt === null)
+                  return { item, threadId: latest.threadId, reused: true } as const;
+              }
+              const scopeJson = yield* encodeScopeJson(scope);
+              const participant = yield* resolveParticipant();
+              command = buildCommand(
+                CommandId.make(`delivery:mcm:${item.id}:${scope.revision}:retry:${latest.id}`),
+                participant,
+                scopeJson,
+              );
+              yield* sql`INSERT INTO work_item_delivery_actions (work_item_id, scope_revision, kind, payload_json) VALUES (${item.id}, ${scope.revision}, 'create_mcm', ${yield* encodeCommandJson(command)}) ON CONFLICT(work_item_id, scope_revision, kind) DO UPDATE SET payload_json = excluded.payload_json`;
+            } else if (savedAction[0] !== undefined) {
+              command = yield* decodeCommandJson(savedAction[0].payload_json);
+              if (command.type === "start" && command.specRevision !== item.specRevision) {
+                command = { ...command, specRevision: item.specRevision };
+                yield* sql`UPDATE work_item_delivery_actions SET payload_json = ${yield* encodeCommandJson(command)} WHERE work_item_id = ${item.id} AND scope_revision = ${scope.revision} AND kind = 'create_mcm'`;
+              }
+            } else {
+              const scopeJson = yield* encodeScopeJson(scope);
+              const participant = yield* resolveParticipant();
+              const initial = buildCommand(
+                CommandId.make(`delivery:mcm:${item.id}:${scope.revision}`),
+                participant,
+                scopeJson,
+              );
+              yield* sql`INSERT OR IGNORE INTO work_item_delivery_actions (work_item_id, scope_revision, kind, payload_json) VALUES (${item.id}, ${scope.revision}, 'create_mcm', ${yield* encodeCommandJson(initial)})`;
+              const saved = yield* sql<{
+                payload_json: string;
+              }>`SELECT payload_json FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND scope_revision = ${scope.revision} AND kind = 'create_mcm'`;
+              if (!saved[0])
+                return yield* new WorkItemError({
+                  code: "persistence",
+                  message: "The MCM plan action was not saved.",
+                });
+              command = yield* decodeCommandJson(saved[0].payload_json);
+            }
+            yield* items.mutate(command);
+            let current = yield* items.get(item.id);
+            if (current.delivery?.scope.revision === scope.revision && current.delivery.syncError) {
+              current = yield* items.recordDelivery(current.id, current.version, {
+                ...current.delivery,
+                syncError: null,
+              });
+            }
+            const execution = current.executions.findLast(
+              (entry) => entry.deliveryRevision === scope.revision,
+            );
+            if (execution === undefined)
+              return yield* new WorkItemError({
+                code: "execution",
+                message: "The MCM plan session did not start.",
+              });
+            return { item: current, threadId: execution.threadId, reused: false } as const;
+          }),
+        );
+      },
+      Effect.mapError((cause) =>
+        isWorkItemError(cause)
+          ? cause
+          : new WorkItemError({
+              code: "execution",
+              message: "Could not create the MCM plan. Check the issue and provider.",
+              cause,
+            }),
+      ),
+    );
+    return { createIssue, createIssueFromProposal, issueAction, createMcmPlan };
   }),
 );

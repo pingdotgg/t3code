@@ -370,6 +370,17 @@ function setup(
         const json = yield* encodeItemJson(item);
         yield* sql`UPDATE work_items SET item_json = ${json} WHERE id = ${item.id}`;
       }),
+    setDelivery: (patch: Partial<WorkItemDelivery>) =>
+      Effect.gen(function* () {
+        item = {
+          ...item,
+          delivery: { ...item.delivery!, ...patch },
+          version: item.version + 1,
+        };
+        const sql = yield* SqlClient.SqlClient;
+        const json = yield* encodeItemJson(item);
+        yield* sql`UPDATE work_items SET item_json = ${json} WHERE id = ${item.id}`;
+      }),
     enableMeituan: (value: boolean) => {
       enabled = value;
     },
@@ -1459,20 +1470,207 @@ it.effect(
   },
 );
 
-it.effect("creates an MCM action while an ONES issue is still open", () => {
+it.effect("does not create MCM plans automatically and polls awaiting_plan every 5 minutes", () => {
   const test = setup("meituan", 2, false, "meituanIntegrationEnabled", { planIds: [] });
   return Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const sync = yield* DeliverySync.DeliverySyncReactor;
+    yield* TestClock.adjust("0 seconds");
     const item = test.item();
-    const json = yield* encodeItemJson(item);
-    yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+    yield* insertWorkItem(item);
     yield* sync.drain();
-    const actions = yield* sql<{
-      found: number;
-    }>`SELECT 1 AS found FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND kind = 'create_mcm'`;
-    expect(actions).toHaveLength(1);
-    expect(test.mutates()).toBe(1);
+    expect(test.closed()).toBe(0);
+    expect(test.mutates()).toBe(0);
+    expect(
+      yield* sql<{
+        found: number;
+      }>`SELECT 1 AS found FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND kind = 'create_mcm'`,
+    ).toHaveLength(0);
+
+    const baselineReads = test.reads();
+    const baselineMcmReads = test.mcmReads();
+    const gets = yield* Queue.unbounded<WorkItemId>();
+    const issueReads = yield* Queue.unbounded<number>();
+    test.onGet((id) => Queue.offer(gets, id));
+    test.onRead(() => Queue.offer(issueReads, test.reads()));
+
+    for (let minute = 1; minute <= 4; minute++) {
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.take(gets)).toBe(item.id);
+    }
+    expect(test.reads()).toBe(baselineReads);
+    expect(test.mcmReads()).toBe(baselineMcmReads);
+
+    yield* TestClock.adjust("1 minute");
+    expect(yield* Queue.take(gets)).toBe(item.id);
+    yield* Queue.take(issueReads);
+    expect(test.reads()).toBe(baselineReads + 1);
+    expect(test.mcmReads()).toBe(baselineMcmReads);
+    expect(test.closed()).toBe(0);
+    expect(test.mutates()).toBe(0);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect(
+  "bypasses the issue cache for both reads when a background drain closes a skipped release",
+  () => {
+    const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+      planIds: [],
+      delivery: { releaseSkippedRevision: 1 },
+    });
+    return Effect.gen(function* () {
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+      yield* insertWorkItem(test.item());
+      yield* sync.drain();
+      const calls = test.issueReadCalls();
+      expect(calls.map((call) => call.includeTransitions).slice(0, 2)).toEqual([false, true]);
+      expect(calls.every((call) => call.forceRefresh === true)).toBe(true);
+      expect(test.closed()).toBe(1);
+      expect(test.item().status).toBe("done");
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect("closes an already done ONES issue after release is skipped", () => {
+  const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+    planIds: [],
+    detail: { state: "已上线", stateCategory: "done" },
+    delivery: { releaseSkippedRevision: 1 },
+  });
+  return Effect.gen(function* () {
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    yield* insertWorkItem(test.item());
+    yield* sync.drain();
+    expect(test.closed()).toBe(0);
+    expect(test.mcmReads()).toBe(0);
+    expect(test.issueReadCalls()[0]?.forceRefresh).toBe(true);
+    const updated = test.item();
+    expect(updated.status).toBe("done");
+    expect(updated.acceptedAt).toBeNull();
+    expect(updated.delivery?.syncedRevision).toBe(1);
+    expect(updated.delivery?.externalStateCategory).toBe("done");
+    expect(updated.delivery?.syncError).toBeNull();
+    expect(updated.delivery?.releaseSkippedRevision).toBe(1);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect(
+  "closes an open ONES issue after release is skipped and ignores failing MCM plans",
+  () => {
+    const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+      planIds: ["404-missing"],
+      delivery: { releaseSkippedRevision: 1 },
+      readMcm: () =>
+        Effect.fail(
+          new Mcm.McmReleaseError({
+            reason: "not-found",
+            cause: new Error("MCM plan was not found"),
+          }),
+        ),
+    });
+    return Effect.gen(function* () {
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+      yield* insertWorkItem(test.item());
+      yield* sync.drain();
+      expect(test.mcmReads()).toBe(0);
+      expect(test.closed()).toBe(1);
+      const updated = test.item();
+      expect(updated.status).toBe("done");
+      expect(updated.acceptedAt).toBeNull();
+      expect(updated.delivery?.syncedRevision).toBe(1);
+      expect(updated.delivery?.externalState).toBe("completed");
+      expect(updated.delivery?.externalStateCategory).toBe("done");
+      expect(updated.delivery?.syncError).toBeNull();
+      expect(updated.delivery?.evidence.releases).toEqual([]);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect(
+  "asks for a completion state on multi-DONE workflows before closing a skipped release",
+  () => {
+    const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+      planIds: [],
+      detail: {
+        transitions: [
+          { value: "resolved", label: "Resolved", category: "DONE" },
+          { value: "closed", label: "Closed", category: "DONE" },
+        ],
+      },
+      delivery: { releaseSkippedRevision: 1 },
+    });
+    return Effect.gen(function* () {
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+      yield* insertWorkItem(test.item());
+      yield* sync.drain();
+      expect(test.closed()).toBe(0);
+      expect(test.item().status).not.toBe("done");
+      expect(test.item().delivery?.syncedRevision).toBeUndefined();
+      expect(test.item().delivery?.syncError).toBe(
+        "Choose the completed state for this ONES workflow.",
+      );
+
+      yield* test.setDelivery({ completionState: "closed" });
+      yield* sync.drain();
+      expect(test.closed()).toBe(1);
+      expect(test.item().status).toBe("done");
+      expect(test.item().delivery?.syncedRevision).toBe(1);
+      expect(test.item().delivery?.externalStateCategory).toBe("done");
+      expect(test.item().delivery?.syncError).toBeNull();
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect("flags an external reopen after release was skipped", () => {
+  const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+    planIds: [],
+    detail: { state: "已上线", stateCategory: "done" },
+    delivery: { releaseSkippedRevision: 1 },
+  });
+  return Effect.gen(function* () {
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    yield* insertWorkItem(test.item());
+    yield* sync.drain();
+    expect(test.item().status).toBe("done");
+    expect(test.item().delivery?.syncedRevision).toBe(1);
+
+    test.reopen();
+    yield* sync.drain();
+    expect(test.item().delivery?.evidence.anomaly).toContain("reopened");
+    expect(test.item().delivery?.externalStateCategory).toBe("todo");
+    expect(test.item().status).toBe("in_progress");
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect("clears releaseSkippedRevision when a reopen request is completed", () => {
+  const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+    planIds: [],
+    detail: { state: "已上线", stateCategory: "done" },
+    delivery: {
+      syncedRevision: 1,
+      releaseSkippedRevision: 1,
+      externalStateCategory: "done",
+      reopenRequest: { scopeRevision: 1, state: "open" },
+      evidence: {
+        pullRequests: [],
+        releases: [],
+        planIds: [],
+        anomaly: "The external issue was reopened. Confirm before resuming automatic completion.",
+      },
+    },
+  });
+  return Effect.gen(function* () {
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    yield* insertWorkItem(test.item());
+    yield* sync.drain();
+    expect(test.closed()).toBe(1);
+    const delivery = test.item().delivery;
+    expect(delivery?.reopenRequest).toBeUndefined();
+    expect(delivery?.releaseSkippedRevision).toBeUndefined();
+    expect(delivery?.syncedRevision).toBeUndefined();
+    expect(delivery?.evidence.anomaly).toBeNull();
+    expect(delivery?.externalStateCategory).toBe("todo");
+    expect(delivery?.scope.confirmedRevision).toBeNull();
   }).pipe(Effect.provide(test.layer), Effect.scoped);
 });
 

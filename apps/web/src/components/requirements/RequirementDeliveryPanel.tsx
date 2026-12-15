@@ -1,6 +1,6 @@
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { useAtomValue } from "@effect/atom-react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   CommandId,
   isMeituanServiceEnabled,
@@ -11,15 +11,23 @@ import {
   type IssueOption,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { DELIVERY_PROGRESS_LABELS, pullRequestLabel } from "@t3tools/client-runtime/work-item";
+import {
+  canManageMeituanRelease,
+  DELIVERY_PROGRESS_LABELS,
+  pullRequestLabel,
+  workItemExecutionIsActive,
+} from "@t3tools/client-runtime/work-item";
 import { useState } from "react";
 import { randomUUID } from "~/lib/utils";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import { IssueSelect } from "./IssueSelect";
 import { RefreshCwIcon, UnlinkIcon, MessageSquareIcon } from "lucide-react";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -39,24 +47,117 @@ export function RequirementDeliveryPanel({
   panelRef?: ScopedThreadRef | undefined;
 }) {
   const t = useUiTranslation();
+  const navigate = useNavigate();
   const openChangeRequest = useOpenChangeRequestLink(undefined, panelRef);
-  const allowed = useAtomValue(
+  const canRefresh = useAtomValue(
     serverEnvironment.refreshWorkItemDelivery.permissionAtom(environmentId),
+  );
+  const canCreateMcm = useAtomValue(
+    serverEnvironment.createWorkItemMcmPlan.permissionAtom(environmentId),
+  );
+  const canSkipRelease = useAtomValue(
+    serverEnvironment.mutateWorkItem.permissionAtom(environmentId, { type: "skip_release" }),
   );
   const mutate = useAtomCommand(serverEnvironment.mutateWorkItem);
   const refresh = useAtomCommand(serverEnvironment.refreshWorkItemDelivery);
-  const [busy, setBusy] = useState(false);
+  const createMcmPlan = useAtomCommand(serverEnvironment.createWorkItemMcmPlan);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
   const [state, setState] = useState("");
   const delivery = item.delivery;
   const meituanEnabled = useEnvironmentSettings(environmentId, (settings) =>
     isMeituanServiceEnabled(settings, "requirements"),
   );
   const enabled = delivery?.issue.provider !== "meituan" || meituanEnabled;
+  const needsCompletionState =
+    delivery !== undefined &&
+    delivery.issue.provider === "meituan" &&
+    Boolean(delivery.syncError && /completed state/iu.test(delivery.syncError));
+  const fallbackIssueDetail = useEnvironmentQuery(
+    delivery !== undefined &&
+      transitions.length === 0 &&
+      enabled &&
+      delivery.issue.provider === "meituan" &&
+      (needsCompletionState || Boolean(delivery.evidence.anomaly))
+      ? sourceControlEnvironment.issueDetail({
+          environmentId,
+          input: {
+            projectId: item.projectId,
+            provider: delivery.issue.provider,
+            scope: delivery.issue.repository,
+            id: delivery.issue.id,
+          },
+        })
+      : null,
+  );
   if (!delivery) return null;
-  const run = async (input: WorkItemCommandInput) => {
-    setBusy(true);
+  const effectiveTransitions =
+    transitions.length > 0 ? transitions : (fallbackIssueDetail.data?.transitions ?? []);
+  const releaseSkipped = delivery.releaseSkippedRevision === delivery.scope.revision;
+  const activeMcmExecution = item.executions.findLast(
+    (execution) =>
+      execution.deliveryRevision === delivery.scope.revision &&
+      workItemExecutionIsActive(execution),
+  );
+  const activeMcmThreadId = activeMcmExecution?.threadId ?? summary?.activeMcmThreadId;
+  const canManageRelease =
+    enabled &&
+    !item.archived &&
+    item.status !== "done" &&
+    !releaseSkipped &&
+    delivery.evidence.anomaly === null &&
+    canManageMeituanRelease(delivery.issue.provider, summary);
+  const run = async (action: string, input: WorkItemCommandInput) => {
+    setBusyAction(action);
     await mutate({ environmentId, input });
-    setBusy(false);
+    setBusyAction(null);
+  };
+  const handleCreateMcm = async () => {
+    if (!canCreateMcm || busyAction !== null || !enabled) return;
+    setBusyAction("create_mcm");
+    const result = await createMcmPlan({ environmentId, input: { id: item.id } });
+    setBusyAction(null);
+    if (result._tag === "Success" && result.value.reused) {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId, threadId: result.value.threadId },
+      });
+    }
+  };
+  const handleSkipRelease = async () => {
+    if (!canSkipRelease || !canRefresh || busyAction !== null || !enabled) return;
+    setBusyAction("skip_release");
+    const result = await mutate({
+      environmentId,
+      input: {
+        type: "skip_release",
+        commandId: CommandId.make(randomUUID()),
+        id: item.id,
+        expectedVersion: item.version,
+        scopeRevision: delivery.scope.revision,
+      },
+    });
+    if (result._tag === "Success") {
+      await refresh({ environmentId, input: { id: item.id } });
+    }
+    setBusyAction(null);
+  };
+  const handleCompletionState = async () => {
+    if (busyAction !== null || !state) return;
+    setBusyAction("completion_state");
+    const result = await mutate({
+      environmentId,
+      input: {
+        type: "completion_state",
+        commandId: CommandId.make(randomUUID()),
+        id: item.id,
+        expectedVersion: item.version,
+        state,
+      },
+    });
+    if (result._tag === "Success") {
+      await refresh({ environmentId, input: { id: item.id } });
+    }
+    setBusyAction(null);
   };
   return (
     <section className="space-y-4">
@@ -69,16 +170,16 @@ export function RequirementDeliveryPanel({
                 size="icon-xs"
                 variant="ghost"
                 aria-label={t("Refresh delivery")}
-                disabled={!allowed || busy || !enabled}
+                disabled={!canRefresh || busyAction !== null || !enabled}
                 onClick={async () => {
-                  setBusy(true);
+                  setBusyAction("refresh");
                   await refresh({ environmentId, input: { id: item.id } });
-                  setBusy(false);
+                  setBusyAction(null);
                 }}
               />
             }
           >
-            <RefreshCwIcon />
+            {busyAction === "refresh" ? <Spinner size="xs" /> : <RefreshCwIcon />}
           </TooltipTrigger>
           <TooltipPopup>{t("Refresh delivery")}</TooltipPopup>
         </Tooltip>
@@ -105,20 +206,20 @@ export function RequirementDeliveryPanel({
           {t(delivery.evidence.anomaly)}
         </p>
       ) : null}
-      {enabled && delivery.evidence.anomaly && transitions.length > 0 ? (
+      {enabled && delivery.evidence.anomaly && effectiveTransitions.length > 0 ? (
         <div className="space-y-2">
           <IssueSelect
             label={t("Reopen issue")}
             value={state}
-            options={[{ value: "", label: t("Choose reopened state") }, ...transitions]}
+            options={[{ value: "", label: t("Choose reopened state") }, ...effectiveTransitions]}
             onChange={setState}
           />
           <Button
             size="sm"
             variant="outline"
-            disabled={!allowed || busy || !state}
+            disabled={!canRefresh || busyAction !== null || !state}
             onClick={async () => {
-              setBusy(true);
+              setBusyAction("reopen_delivery");
               const result = await mutate({
                 environmentId,
                 input: {
@@ -131,9 +232,10 @@ export function RequirementDeliveryPanel({
               });
               if (result._tag === "Success")
                 await refresh({ environmentId, input: { id: item.id } });
-              setBusy(false);
+              setBusyAction(null);
             }}
           >
+            {busyAction === "reopen_delivery" ? <Spinner size="xs" /> : null}
             {t("Confirm reopen")}
           </Button>
         </div>
@@ -160,9 +262,9 @@ export function RequirementDeliveryPanel({
                   variant="ghost"
                   aria-label={t("Unlink")}
                   title={t("Unlink")}
-                  disabled={!allowed || busy}
+                  disabled={!canRefresh || busyAction !== null}
                   onClick={() =>
-                    void run({
+                    void run(`unlink:${source.threadId}`, {
                       type: "unlink_issue_thread",
                       id: item.id,
                       expectedVersion: item.version,
@@ -171,7 +273,11 @@ export function RequirementDeliveryPanel({
                     })
                   }
                 >
-                  <UnlinkIcon />
+                  {busyAction === `unlink:${source.threadId}` ? (
+                    <Spinner size="xs" />
+                  ) : (
+                    <UnlinkIcon />
+                  )}
                 </Button>
               </div>
             ))}
@@ -239,7 +345,9 @@ export function RequirementDeliveryPanel({
                       release.revision === service.revision,
                   )
                     ? "Released"
-                    : "Awaiting release",
+                    : releaseSkipped
+                      ? "Release skipped"
+                      : "Awaiting release",
                 )}
               </span>
             </div>
@@ -249,6 +357,44 @@ export function RequirementDeliveryPanel({
               {t("MCM #{id}", { id })}
             </p>
           ))}
+          {canManageRelease ? (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {activeMcmThreadId !== undefined ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busyAction !== null}
+                  onClick={() =>
+                    void navigate({
+                      to: "/$environmentId/$threadId",
+                      params: { environmentId, threadId: activeMcmThreadId },
+                    })
+                  }
+                >
+                  {t("Open MCM session")}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="default"
+                  disabled={!canCreateMcm || busyAction !== null || !enabled}
+                  onClick={() => void handleCreateMcm()}
+                >
+                  {busyAction === "create_mcm" ? <Spinner size="xs" /> : null}
+                  {t("Create MCM")}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!canSkipRelease || !canRefresh || busyAction !== null || !enabled}
+                onClick={() => void handleSkipRelease()}
+              >
+                {busyAction === "skip_release" ? <Spinner size="xs" /> : null}
+                {t("Skip release & finish")}
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {delivery.scope.confirmedRevision !== delivery.scope.revision &&
@@ -256,9 +402,9 @@ export function RequirementDeliveryPanel({
         <Button
           size="sm"
           variant="outline"
-          disabled={!allowed || busy}
+          disabled={!canRefresh || busyAction !== null}
           onClick={() =>
-            void run({
+            void run("confirm_scope", {
               type: "confirm_scope",
               commandId: CommandId.make(randomUUID()),
               id: item.id,
@@ -267,11 +413,16 @@ export function RequirementDeliveryPanel({
             })
           }
         >
+          {busyAction === "confirm_scope" ? <Spinner size="xs" /> : null}
           {t("Confirm delivery scope")}
         </Button>
       ) : null}
-      {enabled && delivery.issue.provider === "meituan" && transitions.length > 0 ? (
-        <details className="border-t border-border/60 pt-3">
+      {enabled && delivery.issue.provider === "meituan" && effectiveTransitions.length > 0 ? (
+        <details
+          key={needsCompletionState ? "completion-required" : "completion-optional"}
+          open={needsCompletionState || undefined}
+          className="border-t border-border/60 pt-3"
+        >
           <summary className="cursor-pointer text-xs font-medium">
             {t("Completed workflow state")}
           </summary>
@@ -281,23 +432,16 @@ export function RequirementDeliveryPanel({
               value={state}
               options={[
                 { value: "", label: t("Choose completed state") },
-                ...transitions.filter((transition) => transition.category === "DONE"),
+                ...effectiveTransitions.filter((transition) => transition.category === "DONE"),
               ]}
               onChange={setState}
             />
             <Button
               size="xs"
-              disabled={!allowed || busy || !state}
-              onClick={() =>
-                void run({
-                  type: "completion_state",
-                  commandId: CommandId.make(randomUUID()),
-                  id: item.id,
-                  expectedVersion: item.version,
-                  state,
-                })
-              }
+              disabled={!canRefresh || busyAction !== null || !state}
+              onClick={() => void handleCompletionState()}
             >
+              {busyAction === "completion_state" ? <Spinner size="xs" /> : null}
               {t("Save")}
             </Button>
           </div>
