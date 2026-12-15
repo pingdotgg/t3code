@@ -1,6 +1,6 @@
 import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
 import { msg, useGT, useMessages } from "gt-react";
-import { BotIcon, BotOffIcon, ListIcon, ListTreeIcon } from "lucide-react";
+import { BotIcon, BotOffIcon, FolderGit2Icon, ListIcon } from "lucide-react";
 
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -98,7 +98,7 @@ export function SidebarBoringSidebarToggle() {
       aria-pressed={enabled}
       onClick={() => updateClientSettings({ boringSidebarEnabled: !enabled })}
     >
-      {enabled ? <ListTreeIcon className="size-4" /> : <ListIcon className="size-4" />}
+      {enabled ? <FolderGit2Icon className="size-4" /> : <ListIcon className="size-4" />}
     </SidebarHeaderIconButton>
   );
 }
