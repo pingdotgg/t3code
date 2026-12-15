@@ -12,6 +12,7 @@ import {
   isWindowsDrivePath,
   normalizeProjectPathForComparison,
 } from "@t3tools/shared/path";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -38,9 +39,9 @@ const LIMITS = { runtimeMode: "full-access", interactionMode: "default" } as con
 // T3 Connect's edge drops a request that is idle for about 100 s, and t3_thread_wait caps at 45 s.
 const WAIT_PIECE = Duration.seconds(45);
 
-// What an ended turn last said is a hint. Reading the rest of a long reply must not hold up the
-// ending, which the step's own time limit would turn into a timeout.
-const LAST_SAID_WAIT = Duration.seconds(2);
+// What an ended turn last said is a hint: reading the rest of a long reply must not hold up the
+// ending.
+const LAST_SAID_WAIT_MS = 2_000;
 const LAST_SAID_LINES = 3;
 const LAST_SAID_CHARS = 300;
 
@@ -275,7 +276,7 @@ export const make = Effect.gen(function* () {
   const result = Effect.fn("WorkflowAgentLinks.result")(function* (
     turn: AgentTurn,
     environment: string,
-    options?: { readonly quiet?: Duration.Duration | undefined },
+    options?: Parameters<Service["result"]>[1],
   ): Effect.fn.Return<AgentResult, WorkflowAgentError> {
     const ended = new Set(["completed", "failed", "interrupted", "cancelled", "rolled_back"]);
     /** The result a later turn submits, or nothing once the thread has been quiet. */
@@ -356,14 +357,19 @@ export const make = Effect.gen(function* () {
         const known = reason ? `${status}: ${reason}` : status;
         const message = last("assistant_message");
         // Only a reply the read cut off costs more calls. When they fail or are slow, what is
-        // already known is the detail.
+        // already known is the detail. A caller that gives up first would lose the ending and
+        // report a timeout, so they get half of its time left, which leaves room to return.
+        const left = (options?.deadline ?? Infinity) - (yield* Clock.currentTimeMillis);
+        const wait = Math.min(LAST_SAID_WAIT_MS, left / 2);
         const text =
           message === undefined || !message.textTruncated
             ? Option.some(message?.text ?? "")
-            : yield* wholeText(turn.threadId, message, environment).pipe(
-                Effect.timeoutOption(LAST_SAID_WAIT),
-                Effect.orElseSucceed(() => Option.none<string>()),
-              );
+            : wait <= 0
+              ? Option.none<string>()
+              : yield* wholeText(turn.threadId, message, environment).pipe(
+                  Effect.timeoutOption(Duration.millis(wait)),
+                  Effect.orElseSucceed(() => Option.none<string>()),
+                );
         const said = lastSaid(Option.getOrElse(text, () => ""));
         return {
           ending: status === "failed" ? "failed" : "stopped",

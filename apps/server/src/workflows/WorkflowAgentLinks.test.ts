@@ -1,5 +1,6 @@
 import { EnvironmentId, OrchestratorMcpFailure } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,6 +10,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
+import { WorkflowAgents } from "./WorkflowAgents.ts";
+import { settleTurn } from "./workflowAgent.ts";
 
 const isFailure = Schema.is(OrchestratorMcpFailure);
 
@@ -481,6 +484,56 @@ it.effect("a turn that failed there reports its error and what it last said", ()
     assert.deepStrictEqual(stalled.result, failed(known));
     const gone = new OrchestratorMcpFailure({ code: "thread_not_found", message: "gone" });
     assert.deepStrictEqual((yield* ended([cut], gone)).result, failed(known));
+  }),
+);
+
+it.effect("a step out of time still reports its turn's error when the reply's rest stalls", () =>
+  Effect.gen(function* () {
+    const page = readPage({
+      recentRuns: [threadRun("turn-1", "failed")],
+      items: [
+        assistant(2, "turn-1", "One\nTwo", { textTruncated: true, nextTextOffset: 7 }),
+        timelineItem(3, "turn-1", "error", "connection reset"),
+      ],
+    });
+    const settle = (startedAt: number, read: unknown) => {
+      const there = peer({
+        t3_thread_wait: [{ ...waited, timedOut: false }],
+        t3_thread_read: [read, late(60_000, readPage({}))],
+        t3_thread_interrupt: [{ threadId: "thread-1", runId: "turn-1", status: "failed" }],
+      });
+      const agents = Effect.map(WorkflowAgentLinks.make, (links) =>
+        WorkflowAgents.of({
+          start: () => Effect.die(new Error("Unexpected start")),
+          result: (turn, options) => links.result(turn, "env-b", options),
+          interrupt: (thread, options) =>
+            links.interrupt(thread.threadId, "env-b", thread.turnId, options),
+        }),
+      );
+      return settleTurn({
+        agent: {
+          step: "write",
+          turn: { threadId: "thread-1", turnId: "turn-1", environment: "env-b" },
+          startedAt,
+          timeoutMs: 60_000,
+          owesOutput: false,
+          onFailure: "return",
+        },
+      }).pipe(
+        Effect.provideServiceEffect(WorkflowAgents, agents),
+        Effect.provide(there.layer),
+        Effect.raceFirst(Effect.forever(TestClock.adjust("250 millis"))),
+      );
+    };
+    const known = {
+      result: { ending: "failed" as const, detail: "failed: connection reset", reply: "" },
+    };
+    const now = yield* Clock.currentTimeMillis;
+
+    // One second of the step's own time is left when its turn is found failed.
+    assert.deepStrictEqual(yield* settle(now - 59_000, page), known);
+    // The step's time was up long ago, and the read of what the turn left has five seconds.
+    assert.deepStrictEqual(yield* settle(now - 120_000, late(4_000, page)), known);
   }),
 );
 
