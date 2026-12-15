@@ -115,3 +115,17 @@ it("shows slide names and page numbers in text extracted from ODP attachments", 
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps placeholder field text in RTF attachments", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-rtf-placeholders-"));
+  try {
+    const path = NodePath.join(folder, "placeholder-fields.rtf");
+    await NodeFSP.writeFile(
+      path,
+      String.raw`{\rtf1\ansi Name: {\field{\*\fldinst MACROBUTTON  None fill me}} {\v{\field{\*\fldinst MACROBUTTON  None secret}}}{\field{\*\fldinst MACROBUTTON NoMacro [old]}{\fldrslt [shown]}}{\field{\*\fldinst MACROBUTTON NoMacro}{\fldrslt  once}}\par}`,
+    );
+    expect(await extractDocumentText(path, ".rtf")).toBe("Name: fill me [shown] once");
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
