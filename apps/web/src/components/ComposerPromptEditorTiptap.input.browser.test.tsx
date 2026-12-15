@@ -15,7 +15,7 @@ import {
 import { type ServerProviderSkill } from "@t3tools/contracts";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
-import { TextSelection } from "@tiptap/pm/state";
+import { AllSelection, TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -310,6 +310,51 @@ it.each([true])(
       editor.view.dom.dispatchEvent(new CompositionEvent("compositionend", { data: "ö" }));
     });
     expect(serializeEditorDoc(editor.state.doc).value).toBe("ö");
+  },
+);
+
+it.each([
+  { richText: false, prefix: "", key: "a" },
+  { richText: true, prefix: "---\n**bold** ", key: "Process" },
+])(
+  "selects the whole draft on the first composing Cmd+A (rich text: $richText)",
+  async ({ richText, prefix, key: selectKey }) => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    await using screen = await mountEditor(prefix, richText);
+    const { editor } = screen;
+    const { dom } = editor.view;
+    using _timers = fakeTimers();
+    const chord = { code: "KeyA", metaKey: true, keyCode: 229, isComposing: true };
+    const compose = async (data: string, key: string, release = false) => {
+      await act(async () => {
+        editor.view.focus();
+        dom.dispatchEvent(new CompositionEvent("compositionstart"));
+        const text = document.createTextNode(data);
+        dom.querySelector("p")!.append(text);
+        window.getSelection()?.collapse(text, 1);
+      });
+      await act(async () => {
+        const press = new KeyboardEvent("keydown", { ...chord, key, cancelable: true });
+        expect(dom.dispatchEvent(press)).toBe(true);
+        if (release) dom.dispatchEvent(new KeyboardEvent("keyup", { key }));
+        // Blink CommitText dispatches compositionupdate before compositionend.
+        dom.dispatchEvent(new CompositionEvent("compositionupdate", { data }));
+        dom.dispatchEvent(new CompositionEvent("compositionend", { data }));
+      });
+    };
+    await compose("가", "q"); // Cmd+Q on AZERTY
+    expect(editor.state.selection.empty).toBe(true);
+    await compose("나", selectKey, true);
+    expect(editor.state.selection.empty).toBe(true);
+    await compose("다", selectKey);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`${prefix}가나다`);
+    expect(editor.state.selection).toBeInstanceOf(AllSelection);
+    await act(async () => {
+      vi.runOnlyPendingTimers();
+    });
+    expect(editor.state.selection).toBeInstanceOf(AllSelection);
+    await userEvent.keyboard("{Backspace}");
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("");
   },
 );
 
@@ -890,6 +935,8 @@ it.each([true])(
 // regression: #55105 pasting lines into an empty item kept only the first pasted line in the list
 it.each([
   ["- a\n- b\n- c", "- a\n- b\n- c"],
+  ["- a\n- b\n", "- a\n- b\n- "],
+  ["- a\n- b\n\n", "- a\n- b\n- \n- "],
   [
     "First example line.\nSecond example line.\nThird example line.\nFourth example line.",
     "- First example line.\n- Second example line.\n- Third example line.\n- Fourth example line.",
@@ -911,6 +958,27 @@ it.each([
     editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
   });
   expect(serializeEditorDoc(editor.state.doc).value).toBe(`- test\n- test\n${items}\n- test`);
+});
+
+it.each([
+  ["1. a\n2. b\n   - c", "8. x\n9. a\n10. b\n    - c\n11. y\n    - z"],
+  ["1. a\n2. b\n   - c\n3. d", "8. x\n9. a\n10. b\n    - c\n11. d\n12. y\n    - z"],
+])("pastes %j into item 9 with nested items kept under item 10", async (pasted, expected) => {
+  await using screen = await mountEditor("8. x\n9. \n10. y\n    - z");
+  const { editor } = screen;
+  let emptyItemAt = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (emptyItemAt === -1 && node.type.name === "paragraph" && node.content.size === 0) {
+      emptyItemAt = pos + 1;
+    }
+  });
+  await act(async () => {
+    editor.commands.setTextSelection(emptyItemAt);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", pasted);
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
 });
 
 it.each([
@@ -974,4 +1042,52 @@ it("detects visual start and end edges for prompt history in a thread pop-out", 
     expect(editorRef.current!.isCaretOnVisualEdge("start")).toBe(false);
     expect(editorRef.current!.isCaretOnVisualEdge("end")).toBe(true);
   });
+});
+
+describe("Backspace at the start of a nested item", () => {
+  it.each([
+    ["9. a\n   - y\n   - z", "9. a\n10. y\n    - z"],
+    ["9. a\n   - x\n   - y\n   - z\n     - deep", "9. a\n   - x\n10. y\n    - z\n      - deep"],
+  ])("keeps the items after it nested when it becomes item 10 in %j", async (value, expected) => {
+    await using screen = await mountEditor(value);
+    const { editor } = screen;
+    let caret = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (caret < 0 && node.isText && node.text === "y") caret = pos;
+    });
+    await focusAt(editor, caret);
+    await userEvent.keyboard("{Backspace}");
+    await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
+  });
+});
+
+it("moves the caret to the line start and end with Home and End in a thread pop-out", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  await using _screen = await render(
+    createPortal(
+      <OwnerWindowContext value={popoutWindow}>
+        <Composer value="alpha beta" richTextEnabled={false} skills={[]} editorRef={editorRef} />
+      </OwnerWindowContext>,
+      popoutWindow.document.body,
+    ),
+  );
+  await act(async () => {
+    editorRef.current!.focusAt(5);
+  });
+  const press = (key: string) =>
+    act(async () => {
+      const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
+      popoutWindow.document.activeElement?.dispatchEvent(
+        new PopoutKeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
+
+  await press("Home");
+  expect(editorRef.current!.readSelectionRange()).toEqual({ start: 0, end: 0 });
+  await press("End");
+  expect(editorRef.current!.readSelectionRange()).toEqual({ start: 10, end: 10 });
 });

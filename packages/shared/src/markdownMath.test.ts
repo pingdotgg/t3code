@@ -100,6 +100,14 @@ describe("chat math parsing", () => {
       ["Escaped \\\\(x\\\\) stays.", "Escaped \\(x\\) stays."],
       ["See [docs](https://example.com/\\(a\\)) here.", "See docs here."],
       ["As shown in \\[1\\] and \\[2, 3\\].", "As shown in [1] and [2, 3]."],
+      [
+        "Edit [routes/$id.tsx](/repo/routes/$id.tsx) and [a/$b.ts](/repo/a/$b.ts).",
+        "Edit routes/$id.tsx and a/$b.ts.",
+      ],
+      [
+        "Pay $10 to edit [\\_app.$id.tsx](/repo/_app.$id.tsx) and [&#91;$slug&#93;.tsx](/repo/%5B$slug%5D.tsx).",
+        "Pay $10 to edit _app.$id.tsx and [$slug].tsx.",
+      ],
     ] as const) {
       expect(formulas(markdown), markdown).toEqual([]);
       expect(text(markdown), markdown).toBe(rendered);
@@ -114,7 +122,7 @@ describe("chat math parsing", () => {
   });
 
   it("keeps source offsets of the original message", () => {
-    const markdown = "- [ ] check \\(x\\)\n- [x] then $y$";
+    const markdown = "- [ ] check \\(x\\)\n- [x] [$id.ts](/r/$id.ts) then $y$";
     const offsets = collect(parse(markdown)).flatMap((node) =>
       node.type === "inlineMath" || node.type === "listItem"
         ? [[node.type, node.position?.start.offset]]

@@ -1,9 +1,16 @@
 // oxlint-disable effecttsgo/node-builtin-import -- pure synchronous path containment helpers with no Effect context to yield Path from
 import * as NodePath from "node:path";
 
+export function hasVersionedText(extension: string) {
+  return extension === ".rtf" || extension === ".odp";
+}
+
 export function extractedTextPath(path: string) {
   // Keep the sidecar under <attachment id>.<extension>.txt for the pending-upload sweep.
-  return /\.rtf$/i.test(path) ? `${path.slice(0, -4)}.rtf-v2.txt` : `${path}.txt`;
+  const extension = NodePath.extname(path).toLowerCase();
+  return hasVersionedText(extension)
+    ? `${path.slice(0, -extension.length)}${extension}-v2.txt`
+    : `${path}.txt`;
 }
 
 export function attachmentStoragePaths(path: string) {
