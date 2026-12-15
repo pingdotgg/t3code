@@ -11354,6 +11354,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               active.run_id AS active_run_id,
               active.status AS active_run_status,
               activity.status AS activity_run_status,
+              -- Mirrors orchestrationV2RunWorkStartedAt.
               COALESCE(
                 json_extract(activity.payload_json, '$.workStartedAt'),
                 json_extract(activity.payload_json, '$.startedAt'),
