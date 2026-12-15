@@ -13356,8 +13356,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ) {
             if (message.subtype === "status" && context.compaction?.status === "running") return;
             // Native compaction owns this turn, even if it finishes before the watcher catches up.
-            if (adoptedCompaction?.nativeThreadId === context.nativeThreadId)
-              adoptedCompaction = undefined;
             yield* Deferred.succeed(context.canPrepareCompaction, false);
             const now = yield* DateTime.now;
             const nativeItemId = message.uuid;
@@ -13401,6 +13399,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               });
               return;
             }
+            // A failed or interrupted attempt leaves the retained context in place.
+            if (adoptedCompaction?.nativeThreadId === context.nativeThreadId)
+              adoptedCompaction = undefined;
             const budget = pdfBudgets.get(context.nativeThreadId);
             if (budget !== undefined) {
               // Aggregate persisted usage cannot identify attachments in a
