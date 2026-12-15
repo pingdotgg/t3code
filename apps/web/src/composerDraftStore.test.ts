@@ -595,11 +595,13 @@ describe("composerDraftStore context persistence", () => {
       thisTab.useComposerDraftStore.getState().setPrompt(alphaRef, "alpha draft");
       await vi.advanceTimersByTimeAsync(300);
 
-      const saved = (ref: ScopedThreadRef) =>
+      const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      expect(saved.state.draftsByThreadKey[scopedThreadKey(betaRef)]?.prompt).toBe("beta draft");
+      expect(saved.state.draftsByThreadKey[scopedThreadKey(alphaRef)]?.prompt).toBe("alpha draft");
+
+      const savedAlpha = () =>
         JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string).state
-          .draftsByThreadKey[scopedThreadKey(ref)];
-      expect(saved(betaRef)?.prompt).toBe("beta draft");
-      expect(saved(alphaRef)?.prompt).toBe("alpha draft");
+          .draftsByThreadKey[scopedThreadKey(alphaRef)];
 
       vi.resetModules();
       const editor = (await import("./composerDraftStore")).useComposerDraftStore.getState();
@@ -616,12 +618,12 @@ describe("composerDraftStore context persistence", () => {
       editor.setPrompt(alphaRef, "");
       editor.setPrompt(alphaRef, "edited draft");
       await vi.advanceTimersByTimeAsync(300);
-      expect(saved(alphaRef)).toMatchObject({ prompt: "edited draft", attachments: [image] });
+      expect(savedAlpha()).toMatchObject({ prompt: "edited draft", attachments: [image] });
 
       editor.clearComposerContent(alphaRef);
       editor.setPrompt(alphaRef, "edited draft");
       await vi.advanceTimersByTimeAsync(300);
-      expect(saved(alphaRef)).toMatchObject({ prompt: "edited draft", attachments: [] });
+      expect(savedAlpha()).toMatchObject({ prompt: "edited draft", attachments: [] });
 
       editor.setRuntimeMode(alphaRef, "approval-required");
       editor.clearComposerContent(alphaRef);
@@ -631,7 +633,7 @@ describe("composerDraftStore context persistence", () => {
       editor.setPrompt(alphaRef, "send immediately");
       editor.clearComposerContent(alphaRef);
       await vi.advanceTimersByTimeAsync(300);
-      expect(saved(alphaRef)?.prompt).toBe("another draft");
+      expect(savedAlpha()?.prompt).toBe("another draft");
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

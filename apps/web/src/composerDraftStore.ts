@@ -238,15 +238,12 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   }
   const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
   const stored = baseline ? readStoredComposerDraftState() : null;
-  const state = value.state.capturedState;
-  const local = partializeComposerDraftStoreState(state, baseline, stored);
+  const local = partializeComposerDraftStoreState(value.state.capturedState, baseline, stored);
+  const { sendingDraftsByThreadKey, draftsByThreadKey } = value.state.capturedState;
   const cleared = new Set(pendingComposerClears);
   for (const key of cleared) {
     // An in-flight send still persists the old message until it finishes or typing resumes.
-    if (
-      state.sendingDraftsByThreadKey[key] &&
-      !composerDraftHasUserContent(state.draftsByThreadKey[key])
-    )
+    if (sendingDraftsByThreadKey[key] && !composerDraftHasUserContent(draftsByThreadKey[key]))
       cleared.delete(key);
   }
   const merged =
