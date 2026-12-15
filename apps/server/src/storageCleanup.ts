@@ -4242,7 +4242,6 @@ const make = Effect.gen(function* () {
       }).pipe(
         Effect.catch((error) =>
           Effect.sync(() => {
-            waitingOnSession = true;
             entries.push({
               ...projectEntry,
               reason: cleanupFailureReason(error),

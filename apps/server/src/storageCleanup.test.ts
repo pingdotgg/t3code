@@ -7350,6 +7350,77 @@ it.effect(
     ),
 );
 
+it.effect(
+  "does not re-sweep on unrelated session stops after a repository-level merged-branch git failure",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture(disabledCleanup, { autoDeleteMergedBranches: true });
+        yield* fixture.command(fixture.repo, [
+          "remote",
+          "add",
+          "origin",
+          `${fixture.repo}/missing-remote`,
+        ]);
+
+        const release = yield* Deferred.make<void>();
+        const delivered = yield* Deferred.make<void>();
+        const stopped: OrchestrationV2DomainEvent = {
+          id: EventId.make("event:repo-failure-unrelated-session-stop"),
+          type: "provider-session.updated",
+          threadId: ThreadId.make("thread-1"),
+          occurredAt: at(0),
+          payload: {
+            id: ProviderSessionId.make("session-1"),
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            status: "stopped",
+            cwd: fixture.worktree,
+            model: null,
+            capabilities: CodexProviderCapabilitiesV2,
+            createdAt: at(-DAY_MS),
+            updatedAt: at(0),
+            lastError: null,
+          },
+        };
+
+        yield* fixture.activate(
+          Stream.fromEffect(Deferred.await(release)).pipe(
+            Stream.flatMap(() => Stream.make(stopped)),
+            Stream.concat(
+              Stream.fromEffect(Deferred.succeed(delivered, undefined)).pipe(Stream.drain),
+            ),
+          ),
+        );
+        yield* fixture.service.reports.pipe(
+          Stream.filter((report) => report !== null),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        yield* fixture.service.drain;
+
+        const initialReport = yield* fixture.service.latestReport;
+        expect(initialReport?.entries).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              kind: "branch",
+              outcome: "failed",
+              path: null,
+              projectPath: fixture.repo,
+            }),
+          ]),
+        );
+
+        const readsAfterStartup = fixture.snapshotReads();
+        yield* Deferred.succeed(release, undefined);
+        yield* Deferred.await(delivered);
+        yield* fixture.service.drain;
+        expect(fixture.snapshotReads()).toBe(readsAfterStartup);
+      }),
+    ),
+);
+
 it.effect("skips local status inspection for unmerged workspace checkouts", () =>
   runCleanupTest(
     Effect.gen(function* () {
