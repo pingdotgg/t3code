@@ -39,5 +39,6 @@ describe("workspace editors", () => {
     expect(target("/notes/md", true)).toEqual(["vscode"]);
     expect(target("/tmp/report.md", true)).toEqual(["vscode"]);
     expect(target("/notes-archive/Daily.md", true)).toEqual(["vscode"]);
+    expect(target("/notes/../tmp/report.md", true)).toEqual(["vscode"]);
   });
 });

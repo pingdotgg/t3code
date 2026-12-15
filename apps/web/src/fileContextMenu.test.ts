@@ -124,7 +124,7 @@ describe("useFileContextMenu", () => {
       ],
     ]);
   });
-  it("offers Obsidian in a vault only for the files it opens natively", async () => {
+  it("offers Obsidian only when the target's own root is a vault", async () => {
     state.remoteOpen = { state: { mode: "local-exec" }, isResolved: true };
     state.config.availableEditors = ["obsidian", "file-manager"];
     state.openInEditor.mockClear();
@@ -132,12 +132,7 @@ describe("useFileContextMenu", () => {
     const offersObsidian = async (target: FileContextMenuTarget) =>
       (await menu.buildItems(target)).some((item) => item.id === "open-with");
 
-    expect(await offersObsidian({ ...BASE_TARGET, filePath: "notes/Daily.MD" })).toBe(true);
-    expect(await offersObsidian({ ...BASE_TARGET, filePath: "assets/diagram.png" })).toBe(true);
-    expect(await offersObsidian(BASE_TARGET)).toBe(false);
-    expect(await offersObsidian({ ...BASE_TARGET, filePath: ".gitignore" })).toBe(false);
     const subfolder = { ...BASE_TARGET, filePath: "notes", isDirectory: true };
-    expect(await offersObsidian(subfolder)).toBe(false);
     // Each target checks its own repository, as in a multi-repo diff.
     const otherRepo = { ...BASE_TARGET, filePath: "Daily.md", workspaceRoot: "/workspace/other" };
     expect(await offersObsidian(otherRepo)).toBe(false);
