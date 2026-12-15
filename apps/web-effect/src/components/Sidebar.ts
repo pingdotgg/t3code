@@ -2429,21 +2429,6 @@ export const SidebarNoDeps = SidebarDef.make({
           model.error !== null && ErrorNotice(h, m, model.error),
 
           h.div.class("relative z-10 flex shrink-0 flex-col gap-2 px-2 pt-1 pb-2").children(
-            model.hostPressures.length > 0 &&
-              SidebarHostPressureWarning(h, {
-                key: "host-pressure",
-                props: {
-                  entries: model.hostPressures,
-                  threadTitles: hostPressureThreadTitles(model.hostPressures, h.props.threads),
-                },
-                onEmit: (event) =>
-                  SidebarMessage.ClickedThread({
-                    thread: event.thread,
-                    meta: false,
-                    ctrl: false,
-                    shift: false,
-                  }),
-              }),
             SidebarProviderUpdatePill(h, {
               key: "provider-update",
               props: {
@@ -2537,6 +2522,24 @@ export const SidebarNoDeps = SidebarDef.make({
                       : null,
                     // In a browser it shows only while connected machines or providers can update.
                     SidebarUpdatePill(h, {}),
+                    model.hostPressures.length > 0 &&
+                      SidebarHostPressureWarning(h, {
+                        key: "host-pressure",
+                        props: {
+                          entries: model.hostPressures,
+                          threadTitles: hostPressureThreadTitles(
+                            model.hostPressures,
+                            h.props.threads,
+                          ),
+                        },
+                        onEmit: (event) =>
+                          SidebarMessage.ClickedThread({
+                            thread: event.thread,
+                            meta: false,
+                            ctrl: false,
+                            shift: false,
+                          }),
+                      }),
                   ),
             }),
           ),

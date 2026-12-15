@@ -24,7 +24,13 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { TriangleAlert, X } from "lucide";
+import {
+  CalendarClock,
+  CircleCheck,
+  Clock as ClockIcon,
+  type IconNode,
+  TriangleAlert,
+} from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -32,7 +38,15 @@ import * as Environments from "../../services/Environments.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import * as T3Rpc from "../../services/T3Rpc.ts";
-import { Button, InlineButton, LucideIcon, Popover, Toast, Tooltip } from "../../ui/index.ts";
+import {
+  Button,
+  InlineButton,
+  LucideIcon,
+  PlainButton,
+  Popover,
+  Toast,
+  Tooltip,
+} from "../../ui/index.ts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   HostPressureEntry,
@@ -295,17 +309,27 @@ export const SidebarHostPressureWarning = Html.component({
         h.reads.dismissals,
         nowOf(h.reads.now),
       );
-      // A box-less element, so the footer's gap does not count it.
+      // A box-less element, so the footer's row does not count it.
       if (strained.length === 0) return h.div.class("contents");
       const only = strained.length === 1 ? strained[0]! : null;
-      // One notice however many machines are strained, so the sidebar never fills with warnings.
-      const pillTitle =
+      // One icon in the footer's utility row, so warnings never shift the thread list above.
+      const fullTitle =
         only === null ? machinesTitle(m, strained) : kindTitle(m, only.kinds[0]!, only.label);
       const canHideUntilClear = canHideHostPressureUntilClear(strained);
       const rows: AgentRows = { titles: h.props.threadTitles, stopping: model.stopping };
+      const hideChoice = (
+        choice: "untilClear" | "hour" | "tomorrow",
+        icon: IconNode,
+        label: string,
+      ) =>
+        Button(h, {
+          variant: "ghost",
+          size: "compact",
+          onPress: WarningMessage.PressedHide({ choice }),
+        }).children(LucideIcon(h, icon, { size: 14 }), h.span.class("me-auto").children(label));
       return Popover.Root(h, {
         key: "host-pressure",
-        props: { open: model.open, side: "top", align: "start" },
+        props: { open: model.open, side: "top", align: "end" },
         onEmit: Popover.events(h, {
           onOpen: () => (model.open ? undefined : WarningMessage.RequestedOpen()),
           onClose: () => WarningMessage.RequestedClose(),
@@ -314,74 +338,51 @@ export const SidebarHostPressureWarning = Html.component({
           // Built here, not in the tooltip's `render`: the tooltip redraws its trigger on hover
           // with the parts it last got, and a stale `popover.trigger` numbers a new trigger id
           // and reads the popover closed, so the first open anchored to nothing at the origin.
-          const pill = Button(h, {
-            variant: "warning-outline",
-            size: "compact",
-            align: "start",
-            element: popover.trigger({ element: h.button }),
-          })
+          const icon = PlainButton(h, { element: popover.trigger({ element: h.button }) })
+            .attr("aria-label", fullTitle)
             .attr("data-host-pressure", strained.map((entry) => entry.environmentId).join(" "))
-            .class("w-full")
-            .children(
-              LucideIcon(h, TriangleAlert, { size: 14 }),
-              h.span.class("mr-5 min-w-0 truncate").children(pillTitle),
-            );
-          return h.div
-            .class("group/host-pressure relative mx-(--sidebar-row-content-inset) shrink-0")
-            .children(
-              Tooltip.Trigger(h, {
-                key: "host-pressure-tip",
-                label: pillTitle,
-                side: "top",
-                align: "start",
-                render: (trigger) => trigger(pill),
-              }),
-              // Same default as mobile's swipe; the popover still offers every duration.
-              h.span
-                .class(
-                  "absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/host-pressure:opacity-100 pointer-coarse:opacity-100",
-                )
-                .children(
-                  Button(h, {
-                    variant: "ghost-warning",
-                    size: "icon-tiny",
-                    onPress: WarningMessage.PressedHide({
-                      choice: canHideUntilClear ? "untilClear" : "hour",
-                    }),
-                  })
-                    .attr("aria-label", m(msg("Dismiss notice")))
-                    .children(LucideIcon(h, X, { size: 12 })),
-                ),
-              Popover.Content(h, popover, {
-                padding: "none",
-                popupClass: "w-max max-w-[calc(100vw-2rem)] px-3 py-2",
-                children: [
-                  only === null
-                    ? machinesDetails(h, m, popover, strained, rows)
-                    : h.div.children(
-                        kindExplanations(h, m, popover, only.kinds, only.pressure, only.label),
-                        agentList(h, m, only, rows),
-                      ),
-                  h.div
-                    .class(
-                      "mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 pt-2 text-xs",
-                    )
-                    .children(
-                      h.span.class("text-muted-foreground").children(m(msg("Dismiss notice"))),
-                      canHideUntilClear &&
-                        InlineButton(h, {
-                          onPress: WarningMessage.PressedHide({ choice: "untilClear" }),
-                        }).children(m(msg("Until it clears"))),
-                      InlineButton(h, {
-                        onPress: WarningMessage.PressedHide({ choice: "hour" }),
-                      }).children(m(msg("For 1 hour"))),
-                      InlineButton(h, {
-                        onPress: WarningMessage.PressedHide({ choice: "tomorrow" }),
-                      }).children(m(msg("Until tomorrow"))),
+            .class(
+              "relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--control-radius)] text-warning-foreground ring-ring transition-colors hover:bg-sidebar-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset",
+            )
+            .children(LucideIcon(h, TriangleAlert, { size: 16 }));
+          return h.div.class("ms-auto shrink-0").children(
+            Tooltip.Trigger(h, {
+              key: "host-pressure-tip",
+              label: fullTitle,
+              side: "top",
+              render: (trigger) => trigger(icon),
+            }),
+            Popover.Content(h, popover, {
+              padding: "none",
+              popupClass: "w-max max-w-[min(28rem,calc(100vw-2rem))] px-3 py-2",
+              children: [
+                only === null
+                  ? machinesDetails(h, m, popover, strained, rows)
+                  : h.div.children(
+                      kindExplanations(h, m, popover, only.kinds, only.pressure, only.label),
+                      agentList(h, m, only, rows),
                     ),
-                ],
-              }),
-            );
+                h.div
+                  .attr("role", "group")
+                  .attr("aria-labelledby", "host-pressure-dismiss")
+                  .class("mt-3 border-t border-border/60 pt-2")
+                  .children(
+                    h.p
+                      .attr("id", "host-pressure-dismiss")
+                      .class("text-xs text-muted-foreground")
+                      .children(m(msg("Dismiss notice"))),
+                    h.div
+                      .class("-mx-2 mt-1 flex flex-col")
+                      .children(
+                        canHideUntilClear &&
+                          hideChoice("untilClear", CircleCheck, m(msg("Until it clears"))),
+                        hideChoice("hour", ClockIcon, m(msg("For 1 hour"))),
+                        hideChoice("tomorrow", CalendarClock, m(msg("Until tomorrow"))),
+                      ),
+                  ),
+              ],
+            }),
+          );
         },
       });
     },

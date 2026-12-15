@@ -91,5 +91,8 @@ it.effect("opens its details anchored to the pill on the first press", () =>
     yield* play.expect(HtmlLocator.role("button", { name: "Until it clears" })).toExist();
     yield* play.expect(pill).toHaveAttribute("aria-expanded", "true");
     yield* play.expect(pill).toHaveAttribute("aria-controls", /./);
+    // apps/web: one icon in the footer row, its name only in the label, and no inline dismiss.
+    yield* play.expect(pill).toHaveText("");
+    yield* play.expect(HtmlLocator.role("group", { name: "Dismiss notice" })).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
