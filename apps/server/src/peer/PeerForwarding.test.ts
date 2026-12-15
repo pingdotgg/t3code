@@ -22,11 +22,13 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -51,6 +53,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
+import * as AmbientConnections from "./AmbientConnections.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
@@ -601,7 +604,12 @@ const makeLaptop = Effect.gen(function* () {
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
-  return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
+  return {
+    links: Context.get(linking, PeerLinks.PeerLinks),
+    ambient: Context.get(linking, AmbientConnections.AmbientConnections),
+    call,
+    callAsClient,
+  };
 });
 
 const setupLinked = (access: AuthMcpClientAccess = "auto") =>
@@ -1018,6 +1026,54 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
         expect(failureOf(relayed), name).toMatchObject({ code: "capability_denied" });
       }
       expect(yield* Ref.get(b.bearers)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("reads an unlinked environment the app lends, and only reads", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const b = yield* serveBox(seen, yield* Ref.make(""));
+      const a = yield* makeLaptop;
+
+      const token = yield* AmbientConnections.issueAmbientToken(b.auth);
+      const ready = yield* Deferred.make<void>();
+      yield* a.ambient
+        .serve([{ environmentId: box.environmentId, label: "Box", url: b.url, token: token.token }])
+        .pipe(
+          Stream.tap(() => Deferred.succeed(ready, undefined)),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      yield* Deferred.await(ready);
+
+      const listed = yield* a.call("thread:laptop-full", "t3_environment_links", {});
+      expect(listed.structuredContent).toMatchObject({
+        environmentId: laptop.environmentId,
+        links: [],
+        appConnected: [{ environmentId: box.environmentId, label: "Box", access: "read-only" }],
+      });
+
+      const threads = yield* a.call("thread:laptop-full", "t3_thread_list", {
+        environmentId: box.environmentId,
+        projectId: boxProject,
+      });
+      expect(threads.isError).toBe(false);
+      expect(threads.structuredContent).toMatchObject({
+        projectId: boxProject,
+        threads: [{ threadId: boxThread }],
+      });
+
+      const sent = yield* a.call("thread:laptop-full", "t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        message: "Carry on there.",
+      });
+      expect(failureOf(sent)).toMatchObject({ code: "capability_denied" });
+      expect(yield* Ref.get(seen)).toMatchObject({ sends: [], launches: [] });
+      // Lending a connection creates no peer link.
+      expect(yield* a.links.list).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

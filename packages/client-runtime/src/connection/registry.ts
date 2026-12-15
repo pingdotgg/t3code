@@ -37,6 +37,7 @@ import type {
   SupervisorConnectionState,
 } from "./model.ts";
 import { ConnectionBlockedError } from "./model.ts";
+import type * as RpcSession from "../rpc/session.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionDriver from "./driver.ts";
@@ -104,6 +105,14 @@ interface RegistrationOptions {
   readonly directPairing?: { readonly generation: number; readonly routeId: string };
 }
 
+/** An environment this client is connected to right now: prepared transport and live RPC session. */
+export interface ConnectedEnvironment {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly httpBaseUrl: string;
+  readonly session: RpcSession.RpcSession;
+}
+
 export class EnvironmentRegistry extends Context.Service<
   EnvironmentRegistry,
   {
@@ -111,6 +120,10 @@ export class EnvironmentRegistry extends Context.Service<
       ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
     >;
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
+    /** Connected environments, kept current from each supervisor's prepared connection and session. */
+    readonly connectedEnvironments: SubscriptionRef.SubscriptionRef<
+      ReadonlyMap<EnvironmentId, ConnectedEnvironment>
+    >;
     readonly start: Effect.Effect<void>;
     /**
      * Succeeds with `false` and changes nothing for a platform-managed environment. `adopt` is the
@@ -302,6 +315,9 @@ export const make = Effect.gen(function* () {
   const entries =
     yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(initialEntries);
   const networkStatus = yield* SubscriptionRef.make(yield* connectivity.status);
+  const connectedEnvironments = yield* SubscriptionRef.make<
+    ReadonlyMap<EnvironmentId, ConnectedEnvironment>
+  >(new Map());
   const serviceScopes = yield* SubscriptionRef.make<
     ReadonlyMap<EnvironmentId, EnvironmentServiceScope>
   >(new Map());
@@ -390,6 +406,12 @@ export const make = Effect.gen(function* () {
     const next = new Map(current);
     next.delete(environmentId);
     yield* SubscriptionRef.set(serviceScopes, next);
+    yield* SubscriptionRef.update(connectedEnvironments, (connected) => {
+      if (!connected.has(environmentId)) return connected;
+      const remaining = new Map(connected);
+      remaining.delete(environmentId);
+      return remaining;
+    });
     yield* Scope.close(lease.scope, Exit.void);
   });
 
@@ -417,6 +439,47 @@ export const make = Effect.gen(function* () {
             next.set(environmentId, { entry, supervisor, scope });
             return next;
           });
+          const publishConnected = Effect.gen(function* () {
+            const session = Option.getOrUndefined(yield* SubscriptionRef.get(supervisor.session));
+            const prepared = Option.getOrUndefined(yield* SubscriptionRef.get(supervisor.prepared));
+            const nextConnected: ConnectedEnvironment | undefined =
+              session === undefined || prepared === undefined
+                ? undefined
+                : {
+                    environmentId,
+                    label: prepared.label,
+                    httpBaseUrl: prepared.httpBaseUrl,
+                    session,
+                  };
+            yield* SubscriptionRef.update(connectedEnvironments, (connected) => {
+              const existing = connected.get(environmentId);
+              if (nextConnected === undefined) {
+                if (existing === undefined) return connected;
+                const next = new Map(connected);
+                next.delete(environmentId);
+                return next;
+              }
+              if (
+                existing !== undefined &&
+                existing.session === nextConnected.session &&
+                existing.label === nextConnected.label &&
+                existing.httpBaseUrl === nextConnected.httpBaseUrl
+              ) {
+                return connected;
+              }
+              const next = new Map(connected);
+              next.set(environmentId, nextConnected);
+              return next;
+            });
+          });
+          yield* publishConnected;
+          yield* Stream.merge(
+            SubscriptionRef.changes(supervisor.session),
+            SubscriptionRef.changes(supervisor.prepared),
+          ).pipe(
+            Stream.runForEach(() => publishConnected),
+            Effect.forkIn(scope),
+          );
           yield* SubscriptionRef.changes(supervisor.state).pipe(
             Stream.runForEach((state) =>
               state.phase === "blocked" && state.lastFailure?.reason === "unsupported"
@@ -1365,6 +1428,7 @@ export const make = Effect.gen(function* () {
   return EnvironmentRegistry.of({
     entries,
     networkStatus,
+    connectedEnvironments,
     start,
     register,
     relayGeneration: Ref.get(relayGeneration),

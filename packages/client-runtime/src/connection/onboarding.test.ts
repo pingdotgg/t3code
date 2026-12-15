@@ -819,6 +819,9 @@ describe("pairing directly over T3 Connect", () => {
             Layer.mock(EnvironmentRegistry.EnvironmentRegistry)({
               entries,
               networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
+              connectedEnvironments: yield* SubscriptionRef.make<
+                ReadonlyMap<EnvironmentId, EnvironmentRegistry.ConnectedEnvironment>
+              >(new Map()),
               run: (_environmentId, effect) =>
                 effect.pipe(
                   Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),

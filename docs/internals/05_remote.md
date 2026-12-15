@@ -45,6 +45,21 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.
 
+## App-connected read-through
+
+A client lends the environments it is connected to for read-only agent reads, without a link.
+[`connection/ambient.ts`](../../packages/client-runtime/src/connection/ambient.ts) asks each
+connected environment for a short-lived read-only MCP token (`ambientConnections.issue`, needs
+`access:write` and `orchestration:read`) and offers it with that environment's base URL to every
+other connected environment on a serve stream (`ambientConnections.serve`); closing the stream
+withdraws the offer, and the token expires on its own. [`PeerForwarding`](../../apps/server/src/peer/PeerForwarding.ts)
+uses an explicit [peer link](#peer-links) first and falls back to these offers when the target is
+not linked, listing them under `appConnected` in `t3_environment_links`. The target's `/mcp`
+enforces the token's read-only access, so write tools are refused, and it is the target's own
+address the caller must reach: a route that exists only on the client (a loopback tunnel) works
+only when the calling server shares that host. No link record, synced store, or thread copy is
+created; an offline app or target simply leaves the call unanswered.
+
 ## Hosted web is a client
 
 The hosted web app stores its connection catalog in the browser and connects directly to each

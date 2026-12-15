@@ -12,6 +12,7 @@ import {
   requiredScopesForProjectMutation,
   ProjectMutation,
   SecretRequestAnswerInput,
+  AuthAccessWriteScope,
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
   AuthEnvironmentMaintainScope,
@@ -109,6 +110,9 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.peerLinksList]: AuthAccessReadScope,
   // Names only, so a client that reads threads can open a linked environment's.
   [WS_METHODS.peerLinksNames]: AuthOrchestrationReadScope,
+  // Minting and lending a read-only credential requires access:write and the scope it carries.
+  [WS_METHODS.ambientConnectionsIssue]: AuthAccessWriteScope,
+  [WS_METHODS.ambientConnectionsServe]: AuthAccessWriteScope,
   // A linked environment's thread is read as this one's own are.
   [WS_METHODS.peerLinksSubscribeThread]: AuthOrchestrationReadScope,
   [WS_METHODS.peerLinksThreadHistoryPage]: AuthOrchestrationReadScope,
@@ -339,6 +343,12 @@ const requiredScopesForRpcCall = (
 ): ReadonlyArray<AuthEnvironmentScope> => {
   if (method === WS_METHODS.serverRetryResourceTelemetry) {
     return [AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope];
+  }
+  if (
+    method === WS_METHODS.ambientConnectionsIssue ||
+    method === WS_METHODS.ambientConnectionsServe
+  ) {
+    return [AuthAccessWriteScope, AuthOrchestrationReadScope];
   }
   if (method === WS_METHODS.assetsCreateUrl) {
     const { resource } = decodeAssetCreateUrlInput(payload);

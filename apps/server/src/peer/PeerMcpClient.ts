@@ -50,6 +50,11 @@ export class PeerMcpClient extends Context.Service<
       readonly limits: PeerCallLimits;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
+      /**
+       * An app-connected environment's address and read-only MCP token, used
+       * instead of a peer link. Only reads pass its `/mcp`; no link is recorded.
+       */
+      readonly route?: { readonly url: string; readonly token: string };
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
@@ -191,11 +196,23 @@ const make = Effect.gen(function* () {
       },
     );
 
+  type CallRoute = {
+    readonly url: string;
+    readonly token: string;
+    readonly link: PeerLinks.ResolvedPeerLink["link"] | undefined;
+  };
+
+  const accessGone = (route: CallRoute) =>
+    new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message:
+        route.link === undefined
+          ? "Access to the app-connected environment expired or was revoked. Keep the T3 Code app connected to it, then retry."
+          : "The linked environment no longer accepts this link. It may have been revoked there; link it again.",
+    });
+
   const openSession = Effect.fn("PeerMcpClient.openSession")(
-    function* (
-      { link, url, token }: PeerLinks.ResolvedPeerLink,
-      limitHeader: Record<string, string>,
-    ) {
+    function* ({ link, url, token }: CallRoute, limitHeader: Record<string, string>) {
       const initialized = yield* post(
         url,
         token,
@@ -221,11 +238,11 @@ const make = Effect.gen(function* () {
           code: initialized.status === 401 ? "capability_denied" : "orchestration_error",
           message:
             initialized.status === 401
-              ? "The linked environment no longer accepts this link. It may have been revoked there; link it again."
+              ? accessGone({ link, url, token }).message
               : `The linked environment refused to start an MCP session (HTTP ${initialized.status}).`,
         });
       }
-      yield* recordLinkExpiry(link, initialized.headers);
+      if (link !== undefined) yield* recordLinkExpiry(link, initialized.headers);
       const notified = yield* post(
         url,
         token,
@@ -250,7 +267,10 @@ const make = Effect.gen(function* () {
 
   const call: PeerMcpClient["Service"]["call"] = Effect.fn("PeerMcpClient.call")(
     function* (input) {
-      const resolved = yield* links.resolve(input.environmentId);
+      const resolved: CallRoute =
+        input.route === undefined
+          ? yield* links.resolve(input.environmentId)
+          : { url: input.route.url, token: input.route.token, link: undefined };
       const limitHeader = {
         [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
       };
@@ -305,13 +325,7 @@ const make = Effect.gen(function* () {
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, renewed));
         response = yield* callOnce(renewed);
       }
-      if (response.status === 401) {
-        return yield* new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message:
-            "The linked environment no longer accepts this link. It may have been revoked there; link it again.",
-        });
-      }
+      if (response.status === 401) return yield* accessGone(resolved);
       if (response.status === 403) return yield* linkedEnvironmentsOffThere;
       if (response.status >= 500) {
         return yield* new PeerGatewayError({ status: response.status, toolRequestSent: true });
@@ -322,7 +336,7 @@ const make = Effect.gen(function* () {
           message: `The linked environment answered HTTP ${response.status}.`,
         });
       }
-      yield* recordLinkExpiry(resolved.link, response.headers);
+      if (resolved.link !== undefined) yield* recordLinkExpiry(resolved.link, response.headers);
       const body = yield* decodeToolCallResponse(
         responseJson(response.headers["content-type"], yield* response.text),
       ).pipe(
@@ -380,7 +394,9 @@ const make = Effect.gen(function* () {
       effect.pipe(
         Effect.tapError((error) =>
           // Listing checks again whether the peer answers, so a stored
-          // "did not answer" would only outlast the peer waking up.
+          // "did not answer" would only outlast the peer waking up. Ambient
+          // routes are lent by the app and leave no link record behind.
+          input.route !== undefined ||
           error._tag === "HttpClientError" ||
           error._tag === "PeerSessionNotStarted" ||
           error._tag === "PeerGatewayError" ||
@@ -389,7 +405,11 @@ const make = Effect.gen(function* () {
             : links.recordOutcome(input.environmentId, { error: error.message }),
         ),
         // A refusal is still an answer: the link works, so only this call fails.
-        Effect.tap(() => links.recordOutcome(input.environmentId, { error: null })),
+        Effect.tap(() =>
+          input.route === undefined
+            ? links.recordOutcome(input.environmentId, { error: null })
+            : Effect.void,
+        ),
         Effect.catchTags({
           PeerLinkError: (error) => Effect.fail(fromLinkError(error)),
           PeerSessionNotStarted: () => Effect.fail(transportFailure.sessionNotStarted),
