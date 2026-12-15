@@ -748,6 +748,7 @@ it("links each of two absolute paths joined by punctuation without a space", () 
     "file:///C:/Users/me/a.md",
     "file:///D:/work/b.md",
   ]);
+  expect(links("/tmp/notes,a:/x.md")).toEqual(["/tmp/notes,a:/x.md"]);
 });
 
 // Stored media sizes are keyed on the server from this parse and read back by each client's renderer.
