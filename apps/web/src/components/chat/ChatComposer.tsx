@@ -357,6 +357,7 @@ import {
   cancelHeldComposerSend,
   composerAttachmentCancelGeneration,
   countPreparingComposerImages,
+  invalidatePendingSubmit,
   useComposerSendHeld,
   usePreparingComposerImages,
   useSubmitAfterPreparingImages,
@@ -3322,12 +3323,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       )
     : bannerItems;
 
-  const canInsertComposerText =
+  const acceptsComposerText =
     !activePendingIsResponding &&
     !isChoiceOnlyPendingQuestion &&
     (pendingUserInputs.length === 0 || Boolean(activePendingProgress?.activeQuestion)) &&
-    !projectSelectionRequired &&
-    !speechInput.freezesEditor;
+    !projectSelectionRequired;
+  const canInsertComposerText = acceptsComposerText && !speechInput.freezesEditor;
 
   const readLiveComposerSelection = (): { start: number; end: number } => {
     const prompt = promptRef.current;
@@ -3358,13 +3359,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     options?: {
       ensureLeadingBoundary?: boolean;
       citationCommentAnchor?: AssistantCitationSourceAnchor;
+      reservedDraftKey?: string;
       clipboardPaste?: PastedComposerClipboard;
       focus?: boolean;
     },
   ): boolean => {
     if (
       text.length === 0 ||
-      !canInsertComposerText ||
+      !acceptsComposerText ||
+      (speechInput.freezesEditor && options?.reservedDraftKey !== attachmentTargetKey) ||
       (options?.citationCommentAnchor && !composerEditorRef.current)
     ) {
       return false;
@@ -3468,7 +3471,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       runtimeModeLimits,
       // Writing to customAnswer clears selected options and is ignored when selections are required.
       canInsertComposerText:
-        canInsertComposerText &&
+        acceptsComposerText &&
         (activePendingProgress?.selectedOptionValues.length ?? 0) === 0 &&
         !(
           activePendingProgress?.activeQuestion?.multiSelect === true &&
@@ -3582,6 +3585,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           ? { insertedCount: paths.length, failedEntries }
           : { insertedCount: 0, failedEntries: entries };
       })
+      .then((result) => {
+        if (
+          result.insertedCount + result.failedEntries.filter((entry) => entry.file).length <
+          entries.length
+        ) {
+          invalidatePendingSubmit(options.originTargetKey);
+        }
+        return result;
+      })
       .finally(() => {
         pendingDraftWork.end(options.originTargetKey);
       });
@@ -3636,7 +3648,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     () => resolveActiveComposerTrigger().trigger?.kind === "path",
   );
 
-  const insertComposerTextAtEnd: ChatComposerHandle["insertTextAtEnd"] = (text, options) => {
+  const insertComposerTextAtEnd = (
+    text: string,
+    options?: Parameters<typeof insertComposerText>[2],
+  ) => {
     const inserted = insertComposerText(text, "end", options);
     if (inserted && isComposerCollapsedMobile) {
       // Reveal the mobile editor before its focus frame.
@@ -3651,11 +3666,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     target: FolderDropTarget,
     draftKey: string,
   ) => {
-    let insertedAny = false;
+    let insertedCount = 0;
     for (const folder of folders) {
       const path = folder.path === null ? null : await resolveBackendPath(folder.path, target);
       // ChatView is reused across threads, so a slow conversion must not land in the next draft.
-      if (!composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey) return;
+      if (!composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey) return false;
       if (path === null) {
         toastManager.add({
           type: "error",
@@ -3666,6 +3681,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       const inserted = insertComposerTextAtEndStable(`${serializeComposerFileLink(path)} `, {
         ensureLeadingBoundary: true,
+        reservedDraftKey: draftKey,
       });
       if (!inserted) {
         toastManager.add({
@@ -3675,23 +3691,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         break;
       }
-      insertedAny = true;
+      insertedCount += 1;
     }
     // An insert focuses the editor next frame; focusing now would write the old prompt back.
-    if (!insertedAny) focusComposer();
+    if (insertedCount === 0) focusComposer();
+    return insertedCount === folders.length;
   };
 
-  const addFolderPaths = (
-    folders: readonly { readonly name: string; readonly path: string | null }[],
-    target: FolderDropTarget,
-    draftKey: string,
-  ) => {
-    // Hold send until every conversion lands, or the folder misses the message.
-    pendingDraftWork.begin(draftKey);
-    void insertComposerFolders(folders, target, draftKey).finally(() =>
-      pendingDraftWork.end(draftKey),
-    );
-  };
+  const addFolderPaths = useStableCallback(
+    (
+      folders: readonly { readonly name: string; readonly path: string | null }[],
+      target: FolderDropTarget,
+      draftKey: string,
+    ) => {
+      if (speechInput.freezesEditor || attachmentTargetKeyRef.current !== draftKey) return;
+      // Hold send until every conversion lands, or the folder misses the message.
+      pendingDraftWork.begin(draftKey);
+      void insertComposerFolders(folders, target, draftKey)
+        .catch(() => false)
+        .then((inserted) => {
+          if (!inserted) invalidatePendingSubmit(draftKey);
+          pendingDraftWork.end(draftKey);
+        });
+    },
+  );
 
   const addComposerFolders = (folders: File[]) => {
     if (speechInput.freezesEditor) return;
@@ -3868,7 +3891,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
   });
 
-  const attachDroppedThreadFile = useEffectEvent((file: File) => addComposerAttachments([file]));
+  const attachDroppedThreadFile = useEffectEvent(
+    async (file: File) => (await stageComposerAttachments([file])).staged > 0,
+  );
   const importDroppedThread = useEffectEvent(
     async (ref: ScopedThreadRef, isActive: () => boolean) => {
       const targetKey = attachmentTargetKey;
@@ -3912,6 +3937,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           },
         }),
       );
+      if (importResult._tag === "Failure" || !importResult.value)
+        invalidatePendingSubmit(targetKey);
       if (importResult._tag === "Failure" && isActive()) {
         const error = squashAtomCommandFailure(importResult);
         toastManager.add({
