@@ -3788,6 +3788,51 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
       if (run === undefined) return yield* Effect.die(new Error("Run missing."));
 
+      if (action === "archive") {
+        const messageId = MessageId.make("archive-steer");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("archive-queue"),
+          threadId,
+          messageId,
+          text: "Archive this thread when done.",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const queued = yield* orchestrator.getThreadProjection(threadId);
+        const pending = queued.runs[1]!;
+        const message = queued.messages.find((item) => item.id === messageId)!;
+        const sentAt = yield* DateTime.now;
+        yield* eventSink.write({
+          commandId: CommandId.make("archive-send-now"),
+          events: [
+            {
+              id: EventId.make("archive-cancel-queued"),
+              type: "run.updated",
+              threadId,
+              runId: pending.id,
+              occurredAt: sentAt,
+              payload: {
+                ...pending,
+                status: "cancelled",
+                queuePosition: null,
+                completedAt: sentAt,
+              },
+            },
+            {
+              id: EventId.make("archive-steered"),
+              type: "message.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: sentAt,
+              payload: { ...message, runId: run.id },
+            },
+          ],
+        });
+      }
+
       const applied = yield* orchestrator
         .streamStoredEventsFrom({
           threadId,

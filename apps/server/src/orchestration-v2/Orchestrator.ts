@@ -5286,7 +5286,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       if (
         latest?.id !== command.expectedLatestRunId ||
-        latest.status !== "completed" ||
+        latestExecutedRun(archive?.runs ?? [])?.status !== "completed" ||
         archive?.runs.some((run) => isActiveRun(run) || run.status === "queued")
       ) {
         return yield* new OrchestratorDispatchError({
