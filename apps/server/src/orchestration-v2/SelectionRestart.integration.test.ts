@@ -15,6 +15,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   type RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -1187,4 +1188,236 @@ it.live.each(accountSwitchModes)(
         assert.deepEqual(messages, ["first", "second", "third"]);
       }).pipe(Effect.provide(ProviderReplayHarness.layerWithRegistry({ name }, layerRegistry)));
     }),
+);
+
+it.live("keeps the preceding scheduled question through a refused reply until acceptance", () =>
+  Effect.gen(function* () {
+    const name = "scheduled-question-followup";
+    const cwd = yield* checkpointWorkspace(name);
+    const threadId = ThreadId.make(`thread:${name}`);
+    const selection = {
+      instanceId: providerInstanceId,
+      model: "complete",
+    } satisfies ModelSelection;
+    const prompts: string[] = [];
+    let threadSeq = 0;
+    let refuseNextYes = true;
+    const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      instanceId: providerInstanceId,
+      driver,
+      getCapabilities: () => Effect.succeed(pooledCapabilities),
+      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" } as const),
+      openSession: (sessionInput) =>
+        Effect.gen(function* () {
+          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const now = yield* DateTime.now;
+          return {
+            instanceId: providerInstanceId,
+            driver,
+            providerSessionId: sessionInput.providerSessionId,
+            providerSession: {
+              id: sessionInput.providerSessionId,
+              driver,
+              providerInstanceId,
+              status: "ready",
+              cwd: sessionInput.runtimePolicy.cwd ?? cwd,
+              model: sessionInput.modelSelection.model,
+              capabilities: pooledCapabilities,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+            events: Stream.fromQueue(events),
+            ensureThread: (threadInput) =>
+              Effect.gen(function* () {
+                const createdAt = yield* DateTime.now;
+                const seq = ++threadSeq;
+                return {
+                  id: ProviderThreadId.make(`provider-thread:${threadInput.threadId}:${seq}`),
+                  driver,
+                  providerInstanceId,
+                  providerSessionId: sessionInput.providerSessionId,
+                  appThreadId: threadInput.threadId,
+                  ownerNodeId: null,
+                  nativeThreadRef: {
+                    driver,
+                    nativeId: `native-thread:${threadInput.threadId}:${seq}`,
+                    strength: "strong",
+                  },
+                  nativeConversationHeadRef: null,
+                  status: "idle",
+                  firstRunOrdinal: null,
+                  lastRunOrdinal: null,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  createdAt,
+                  updatedAt: createdAt,
+                } satisfies OrchestrationV2ProviderThread;
+              }),
+            resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+            startTurn: (input) =>
+              Effect.gen(function* () {
+                prompts.push(input.message.text);
+                if (refuseNextYes && input.message.text.endsWith("yes")) {
+                  refuseNextYes = false;
+                  return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+                    driver,
+                    providerThreadId: input.providerThread.id,
+                    cause: "rate limit exceeded",
+                    refusedBeforePrompt: true,
+                  });
+                }
+                const occurredAt = yield* DateTime.now;
+                const providerTurnId = ProviderTurnId.make(`provider-turn:${input.attemptId}`);
+                const reply = input.message.text.includes("Check the draft")
+                  ? "Should I publish the draft?"
+                  : input.message.text.includes("Check the build")
+                    ? "Should I retry the build?"
+                    : "Which action do you mean?";
+                yield* Queue.offer(events, {
+                  type: "provider_turn.updated",
+                  driver,
+                  providerTurn: {
+                    id: providerTurnId,
+                    providerThreadId: input.providerThread.id,
+                    nodeId: input.rootNodeId,
+                    runAttemptId: input.attemptId,
+                    nativeTurnRef: {
+                      driver,
+                      nativeId: `native:${providerTurnId}`,
+                      strength: "strong",
+                    },
+                    ordinal: input.providerTurnOrdinal,
+                    status: "completed",
+                    startedAt: occurredAt,
+                    completedAt: occurredAt,
+                  },
+                });
+                yield* Queue.offer(events, {
+                  type: "turn_item.updated",
+                  driver,
+                  turnItem: {
+                    id: TurnItemId.make(`turn-item:assistant:${input.attemptId}`),
+                    threadId: input.threadId,
+                    runId: input.runId,
+                    nodeId: input.rootNodeId,
+                    providerThreadId: input.providerThread.id,
+                    providerTurnId,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: input.runOrdinal * 10,
+                    type: "assistant_message",
+                    status: "completed",
+                    title: null,
+                    messageId: MessageId.make(`assistant:${input.attemptId}`),
+                    text: reply,
+                    streaming: false,
+                    startedAt: occurredAt,
+                    completedAt: occurredAt,
+                    updatedAt: occurredAt,
+                  },
+                });
+                yield* Queue.offer(events, {
+                  type: "turn.terminal",
+                  driver,
+                  providerThreadId: input.providerThread.id,
+                  providerTurnId,
+                  runOrdinal: input.runOrdinal,
+                  status: "completed",
+                  failure: null,
+                  threadDisposition: "reusable",
+                });
+              }),
+            steerTurn: () => Effect.void,
+            interruptTurn: () => Effect.void,
+          };
+        }),
+    };
+    const layerRegistry = Layer.succeed(ProviderAdapterRegistry.ProviderAdapterRegistryV2, {
+      get: () => Effect.succeed(adapter),
+      list: () => Effect.succeed([providerInstanceId]),
+      getMetadata: () =>
+        Effect.succeed({
+          driver,
+          continuationKey: "codex:home:/scheduled",
+          enabled: true,
+          capabilities: pooledCapabilities,
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${name}:create`),
+        threadId,
+        projectId: ProjectId.make(`project:${name}`),
+        title: name,
+        modelSelection: selection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const send = (
+        step: string,
+        text: string,
+        expectedStatus: "completed" | "failed",
+        extra?: { readonly freshContext?: boolean; readonly scheduledTaskId?: ScheduledTaskId },
+      ) =>
+        Effect.gen(function* () {
+          const terminal = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.threadId === threadId &&
+                event.type === "run.updated" &&
+                event.payload.status === expectedStatus,
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`${name}:${step}`),
+            threadId,
+            messageId: MessageId.make(`${name}:${step}`),
+            text,
+            attachments: [],
+            modelSelection: selection,
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+            ...(extra?.freshContext === undefined ? {} : { freshContext: extra.freshContext }),
+            ...(extra?.scheduledTaskId === undefined
+              ? {}
+              : { scheduledTaskId: extra.scheduledTaskId }),
+          });
+          yield* worker.drain();
+          yield* Fiber.join(terminal);
+          yield* worker.drain();
+          return yield* orchestrator.getThreadProjection(threadId);
+        });
+
+      yield* send("1", "Check the draft", "completed");
+      yield* send("2", "Check the build", "completed", {
+        freshContext: true,
+        scheduledTaskId: ScheduledTaskId.make("task:build"),
+      });
+      yield* send("3", "yes", "failed");
+      yield* send("4", "yes", "completed");
+      const final = yield* send("5", "Retry the build", "completed");
+
+      assert.lengthOf(prompts, 5);
+      assert.match(prompts[2]!, /Should I retry the build\?[\s\S]*User message:\nyes$/);
+      assert.match(prompts[3]!, /Should I retry the build\?[\s\S]*yes$/);
+      assert.equal(prompts[4], "Retry the build");
+      assert.notEqual(final.runs[0]?.providerThreadId, final.runs[1]?.providerThreadId);
+      assert.equal(final.runs[0]?.providerThreadId, final.runs[2]?.providerThreadId);
+      assert.equal(final.runs[0]?.providerThreadId, final.runs[3]?.providerThreadId);
+      assert.equal(final.runs[0]?.providerThreadId, final.runs[4]?.providerThreadId);
+    }).pipe(Effect.provide(ProviderReplayHarness.layerWithRegistry({ name }, layerRegistry)));
+  }),
 );
