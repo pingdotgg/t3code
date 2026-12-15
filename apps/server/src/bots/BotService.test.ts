@@ -896,6 +896,62 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
     }),
   );
 
+  it.effect("serves only the people a listed team bot names, and records who asked", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const access = {
+            mode: "listed" as const,
+            people: [
+              { personId: "bryant", displayName: "Bryant", level: "operator" as const },
+              { personId: "person-1", displayName: "Pat", level: "user" as const },
+            ],
+            unattendedWrites: true,
+          };
+          const { bot } = yield* bots.upsert(botInput({ kind: "team", access }));
+          assert.deepStrictEqual(bot.access, access);
+          const kept = yield* bots.upsert(botInput({ id: bot.id, kind: "team" }));
+          assert.deepStrictEqual(kept.bot.access, access);
+          const wake = (id: string, wakeId: string) =>
+            bots.wake({
+              botId: bot.id,
+              channel: "team-relay",
+              conversationKey: `dm-${id}`,
+              asker: { channel: "team-relay", id, displayName: id, operator: true },
+              text: "merge upstream",
+              wakeId,
+            });
+
+          const refused = yield* wake("stranger", "event-stranger").pipe(Effect.flip);
+          assert.strictEqual(refused.reason, "not-allowed");
+          assert.lengthOf(yield* Ref.get(world.launches), 0);
+
+          const threads = yield* BotThreads.BotThreads;
+          const asker = (threadId: ThreadId, wakeId: string) =>
+            threads.askerForMessage(threadId, MessageId.make(`bot-wake:${bot.id}:${wakeId}`));
+          const user = yield* wake("person-1", "event-pat");
+          assert.isUndefined((yield* asker(user.threadId, "event-pat")).operator);
+          const operator = yield* wake("bryant", "event-bryant");
+          assert.isTrue((yield* asker(operator.threadId, "event-bryant")).operator);
+          assert.isTrue((yield* threads.forThread(operator.threadId))?.unattendedWrites);
+
+          const audit = (yield* auditRows(bot.id)).filter((row) => row.kind === "wake");
+          assert.deepStrictEqual(
+            audit.map((row) => [row.asker, row.outcome]),
+            [
+              ["team-relay:stranger", "refused-not-listed"],
+              ["team-relay:person-1", "ok"],
+              ["team-relay:bryant", "ok-operator"],
+            ],
+          );
+        }),
+      );
+    }),
+  );
+
   it.effect.each(["create", "change model", "convert"] as const)(
     "refuses to save an unfenced team bot (%s)",
     (action) =>

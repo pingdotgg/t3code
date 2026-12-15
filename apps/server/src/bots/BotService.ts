@@ -1,6 +1,7 @@
 import {
   BOT_T3_CHANNEL,
   Bot,
+  BotAccess,
   BotAsker,
   BotBehaviours,
   BotError,
@@ -64,6 +65,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { scrubSecretsText } from "../feedback/scrubFeedback.ts";
+import * as BotAccessList from "./BotAccess.ts";
 import * as BotActivity from "./BotActivity.ts";
 import * as BotBehaviourRunner from "./BotBehaviourRunner.ts";
 import * as BotChannel from "./BotChannel.ts";
@@ -215,6 +217,7 @@ interface BotRow {
   readonly created_at: string;
   readonly updated_at: string;
   readonly gateway_json: string | null;
+  readonly access_json: string | null;
   readonly latest_thread_id: string | null;
 }
 
@@ -224,6 +227,8 @@ const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 const encodeAsker = Schema.encodeSync(Schema.fromJsonString(BotAsker));
 const encodeGateway = Schema.encodeUnknownEffect(Schema.fromJsonString(BotGatewaySettings));
 const decodeGateway = Schema.decodeUnknownEffect(Schema.fromJsonString(BotGatewaySettings));
+const encodeAccess = Schema.encodeUnknownEffect(Schema.fromJsonString(BotAccess));
+const decodeAccess = Schema.decodeUnknownEffect(Schema.fromJsonString(BotAccess));
 const newBotBehavioursJson = Schema.encodeSync(Schema.fromJsonString(BotBehaviours))(
   BotBehaviourRunner.NEW_BOT_BEHAVIOURS,
 );
@@ -363,6 +368,9 @@ const make = Effect.gen(function* () {
               clientSecretSet: yield* gateways.hasClientSecret(BotId.make(row.bot_id)),
             },
           }),
+      ...(row.kind === "team" && row.access_json !== null
+        ? { access: yield* decodeAccess(row.access_json) }
+        : {}),
       wake: yield* decodeJson(row.wake_json),
       enabled: row.enabled === 1,
       ...(row.latest_thread_id === null ? {} : { latestThreadId: row.latest_thread_id }),
@@ -574,6 +582,19 @@ const make = Effect.gen(function* () {
         existingGatewayJson !== gatewayJson ||
         (clientSecret !== undefined && clientSecret !== "") ||
         (yield* encodeJson(existing.toolPolicy).pipe(Effect.orDie)) !== toolPolicyJson);
+    // Only team bots have a list. A save that leaves it out keeps the stored one.
+    const access = input.kind === "team" ? (input.access ?? existing?.access) : undefined;
+    const accessJson =
+      access === undefined
+        ? null
+        : yield* encodeAccess(access).pipe(
+            Effect.mapError((cause) => fail("invalid", "The access list is not valid.", id, cause)),
+          );
+    const accessChanged =
+      existing !== undefined &&
+      (existing.access === undefined
+        ? null
+        : yield* encodeAccess(existing.access).pipe(Effect.orDie)) !== accessJson;
     const rulesRev = existing === undefined ? 1 : existing.rulesRev + (rulesChanged ? 1 : 0);
     const {
       avatar = existing?.avatar,
@@ -595,6 +616,7 @@ const make = Effect.gen(function* () {
       projectId,
       workspaceStrategy,
       toolPolicy,
+      ...(access === undefined ? {} : { access }),
       wake: input.wake,
       enabled: input.enabled,
       createdAt: existing?.createdAt ?? now,
@@ -620,11 +642,11 @@ const make = Effect.gen(function* () {
       INSERT INTO bot (bot_id, name, kind, avatar, avatar_color, avatar_character, owner,
         instructions, rules_rev, model_selection_json, runtime_mode, project_id,
         workspace_strategy_json, tool_policy_json, wake_json, enabled, created_at, updated_at,
-        gateway_json)
+        gateway_json, access_json)
       VALUES (${bot.id}, ${bot.name}, ${bot.kind}, ${bot.avatar ?? null}, ${bot.avatarColor ?? null},
         ${bot.avatarCharacter ?? null}, ${bot.owner}, ${bot.instructions}, ${bot.rulesRev}, ${modelSelectionJson}, ${bot.runtimeMode},
         ${bot.projectId}, ${workspaceStrategyJson}, ${toolPolicyJson}, ${wakeJson},
-        ${bot.enabled ? 1 : 0}, ${bot.createdAt}, ${bot.updatedAt}, ${gatewayJson})
+        ${bot.enabled ? 1 : 0}, ${bot.createdAt}, ${bot.updatedAt}, ${gatewayJson}, ${accessJson})
       ON CONFLICT (bot_id) DO UPDATE SET name = excluded.name, kind = excluded.kind,
         avatar = excluded.avatar, avatar_color = excluded.avatar_color,
         avatar_character = excluded.avatar_character,
@@ -632,7 +654,8 @@ const make = Effect.gen(function* () {
         model_selection_json = excluded.model_selection_json, runtime_mode = excluded.runtime_mode,
         project_id = excluded.project_id, workspace_strategy_json = excluded.workspace_strategy_json,
         tool_policy_json = excluded.tool_policy_json, wake_json = excluded.wake_json,
-        enabled = excluded.enabled, updated_at = excluded.updated_at, gateway_json = excluded.gateway_json
+        enabled = excluded.enabled, updated_at = excluded.updated_at, gateway_json = excluded.gateway_json,
+        access_json = excluded.access_json
     `;
     const seedBehaviours = sql`
       INSERT INTO bot_behaviour (bot_id, behaviours_json)
@@ -649,6 +672,11 @@ const make = Effect.gen(function* () {
       subject: existing === undefined ? "create" : rulesChanged ? `rules:${rulesRev}` : "update",
       outcome: "ok",
     }).pipe(Effect.mapError(failed("Could not record the change.", id)));
+    if (accessChanged) {
+      yield* audit({ botId: id, kind: "admin", subject: "access", outcome: "ok" }).pipe(
+        Effect.mapError(failed("Could not record the change.", id)),
+      );
+    }
     if (existing !== undefined && existing.enabled !== bot.enabled) {
       yield* recordBotSwitch(id, bot.enabled, { by: "person", reason: "disabled" }).pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
@@ -839,10 +867,23 @@ const make = Effect.gen(function* () {
     return { botId: input.botId, ...written };
   });
 
-  const wake: BotService["Service"]["wake"] = Effect.fn("BotService.wake")(function* (input) {
+  const wake: BotService["Service"]["wake"] = Effect.fn("BotService.wake")(function* (wanted) {
     yield* requireEnabledInSettings;
-    const bot = yield* getBot(input.botId);
+    const bot = yield* getBot(wanted.botId);
     if (!bot.enabled) return yield* fail("bot-disabled", "This bot is turned off.", bot.id);
+    const decision = BotAccessList.decideBotAccess(bot, wanted.asker);
+    if (decision._tag === "refused") {
+      yield* audit({
+        botId: bot.id,
+        kind: "wake",
+        subject: `${wanted.channel}:${wanted.conversationKey}`,
+        outcome: "refused-not-listed",
+        asker: wanted.asker,
+        ...(wanted.wakeId === undefined ? {} : { ref: `not-listed:${wanted.wakeId}` }),
+      }).pipe(Effect.mapError(failed("Could not record the wake.", bot.id)));
+      return yield* fail("not-allowed", BotAccessList.BOT_NOT_LISTED_REFUSAL, bot.id);
+    }
+    const input = { ...wanted, asker: decision.asker };
     yield* requireBotProvider(bot, input.asker);
     // Puts back a brain folder or seed file someone removed, before the bot runs in it.
     const brain = yield* ensureBrain(bot);
@@ -954,7 +995,7 @@ const make = Effect.gen(function* () {
       botId: bot.id,
       kind: "wake",
       subject: `thread:${threadId}`,
-      outcome: "ok",
+      outcome: input.asker.operator === true ? "ok-operator" : "ok",
       asker: input.asker,
       ref: messageId,
     }).pipe(Effect.mapError(failed("Could not record the wake.", bot.id)));

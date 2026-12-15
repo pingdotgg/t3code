@@ -29,6 +29,7 @@ import {
 } from "@t3tools/contracts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { BOT_NOT_LISTED_REFUSAL, decideBotAccess } from "../bots/BotAccess.ts";
 import { BotChannelError, type BotChannel } from "../bots/BotChannel.ts";
 import type { BotService } from "../bots/BotService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -339,7 +340,8 @@ const make = Effect.gen(function* () {
         ref: event.id,
       });
     }
-    if (bot.kind === "personal" && person.personId !== (yield* owner)) {
+    const isOwner = person.personId === (yield* owner);
+    if (bot.kind === "personal" && !isOwner) {
       return yield* audit({
         botId: bot.id,
         kind: "wake",
@@ -347,6 +349,35 @@ const make = Effect.gen(function* () {
         outcome: "refused-not-owner",
         askerId: person.personId,
         ref: event.id,
+      });
+    }
+    const listed = decideBotAccess(bot, {
+      channel: TEAM_RELAY_BOT_CHANNEL,
+      id: person.personId,
+      displayName: "Team Relay user",
+      ...(isOwner ? { verifiedOwnerDm: true as const } : {}),
+    });
+    if (listed._tag === "refused") {
+      // One polite answer per person; every refused message is still recorded.
+      const told = yield* sql`SELECT 1 FROM bot_audit WHERE bot_id = ${bot.id}
+        AND asker = ${`${TEAM_RELAY_BOT_CHANNEL}:${person.personId}`}
+        AND outcome = 'refused-not-listed' LIMIT 1`;
+      yield* audit({
+        botId: bot.id,
+        kind: "wake",
+        subject: `group:${groupId}`,
+        outcome: "refused-not-listed",
+        askerId: person.personId,
+        ref: event.id,
+      });
+      if (told.length > 0) return;
+      return yield* publishChat(session, {
+        tags: [
+          ["h", groupId],
+          ...(rootId === null ? [] : threadReplyTags({ rootId, alsoToChannel: false })),
+        ],
+        text: BOT_NOT_LISTED_REFUSAL,
+        onBehalfOf: undefined,
       });
     }
     // A bot without a manual gateway uses the server's one TruSphere gateway client, if enrolled.
@@ -359,7 +390,8 @@ const make = Effect.gen(function* () {
     const asker: BotAsker = {
       channel: TEAM_RELAY_BOT_CHANNEL,
       id: person.personId,
-      ...(bot.kind === "personal" ? { verifiedOwnerDm: true as const } : {}),
+      // The signed sender is this server's own person: the owner, for either kind of bot.
+      ...(isOwner ? { verifiedOwnerDm: true as const } : {}),
       ...(email ? { email } : {}),
       displayName: person.displayName.trim() || "Team Relay user",
     };
@@ -382,7 +414,7 @@ const make = Effect.gen(function* () {
     const botThread = yield* host.ensureBotThread(threadId, session.pubkey);
     yield* sql`UPDATE team_relay_bot_thread SET bot_thread_group_id = ${botThread}
       WHERE thread_id = ${threadId}`;
-    if (person.personId === (yield* owner)) return;
+    if (isOwner) return;
     const shared = yield* sql`SELECT 1 FROM team_relay_bot_share
       WHERE thread_id = ${threadId} AND person_id = ${person.personId}`;
     if (shared.length > 0) return;

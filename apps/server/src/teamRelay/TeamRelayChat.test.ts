@@ -2186,6 +2186,47 @@ describe("TeamRelayBots", () => {
     ),
   );
 
+  it.effect("a listed team bot answers someone it doesn't name once, politely, and logs each", () =>
+    withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
+      Effect.gen(function* () {
+        const listed: Bot = {
+          ...bot("team"),
+          access: { mode: "listed", people: [], unattendedWrites: false },
+        };
+        yield* save(bots, waker, listed);
+        const helper = botKeyOf(fake, "team");
+        fake.approveBot(helper);
+        yield* save(bots, waker, listed);
+        const bob = yield* bobConnection(fake);
+        yield* bob.publish(
+          signEvent(BOB_KEY, {
+            kind: KIND.groupCreate,
+            created_at: NOW,
+            tags: [["h", "launch"]],
+            content: "",
+          }),
+        );
+        yield* fake.addMember("launch", helper);
+        yield* post(fake, BOB_KEY, "launch", "@Helper merge upstream", [["p", helper]]);
+        yield* post(fake, BOB_KEY, "launch", "@Helper please?", [["p", helper]]);
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const { groupId } = yield* chat.act({ _tag: "startDm", people: [helper] });
+        yield* chat.act({ _tag: "post", groupId: groupId!, content: "sync now" });
+        // The owner is always an operator, listed or not.
+        expect(yield* Queue.take(waker.wakes)).toMatchObject({
+          asker: { id: "p-alice", verifiedOwnerDm: true },
+        });
+        expect(yield* Queue.size(waker.wakes)).toBe(0);
+        const refusals = fake.events.filter(
+          (event) => event.pubkey === helper && event.content.startsWith("Sorry, I only work"),
+        );
+        expect(refusals).toHaveLength(1);
+        const outcomes = (yield* auditOutcomes).map((row) => row.outcome);
+        expect(outcomes.filter((outcome) => outcome === "refused-not-listed")).toHaveLength(2);
+      }),
+    ),
+  );
+
   it.effect("a mention wakes a team bot, and its reply carries the root and a thread link", () =>
     withBots({ checkLevels: true }, ({ fake, waker, bots }) =>
       Effect.gen(function* () {
