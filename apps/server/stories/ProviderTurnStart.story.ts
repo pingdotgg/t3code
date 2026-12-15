@@ -162,6 +162,39 @@ describe("Spec: Provider turn startup", () => {
     },
   );
 
+  it.effect("[#55369] a failed head fork leaves out the parent's history before a clear", () => {
+    const parent = Thread.ref("cleared-head-parent");
+    const side = Thread.ref("cleared-head-side");
+    return story(
+      Story.when(Thread.create(parent), Thread.send(parent, "OLD_PROMPT")),
+      ...Story.turnStarts(parent, "OLD_PROMPT"),
+      Story.emit(
+        Provider.commandItem(parent, {
+          id: "cmd:old",
+          command: "cat OLD_MARKER.txt",
+          status: "completed",
+        }),
+      ),
+      Story.emit(Provider.turnInterrupted(parent)),
+      Story.when(Thread.send(parent, "NEW_PROMPT", { freshContext: true })),
+      ...Story.turnStarts(parent, "NEW_PROMPT"),
+      Story.emit(Provider.assistantMessage(parent, "NEW_FINDING")),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "What did the parent find?")),
+      ...Array.from({ length: 4 }, () => [
+        Story.call(Provider.forkThread, { threadId: side }),
+        Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
+        Story.advance("1 second"),
+      ]).flat(),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
+      ...Story.turnStarts(
+        side,
+        /^(?![\s\S]*OLD_MARKER)[\s\S]*NEW_FINDING[\s\S]*What did the parent find\?$/,
+      ),
+    );
+  });
+
   it.effect("[#55369] does not fork a side chat from before a starting fresh-context run", () => {
     const parent = Thread.ref("cleared-parent");
     const side = Thread.ref("cleared-side");

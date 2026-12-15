@@ -2375,39 +2375,13 @@ export const layer: Layer.Layer<
             };
           }
           const nativeForkFailed = nativeForkFailure !== undefined;
-          // A head fork records no source runs, so its fallback reads the parent's started runs.
-          const sourceItems = headFork
-            ? [
-                ...(yield* ContextHandoffService.readInheritedHandoffItems(
-                  projectionStore,
-                  sourceProjection.thread,
-                )),
-                ...ContextHandoffService.visibleConversationItems(
-                  sourceProjection,
-                  (yield* projectionStore.getThreadRecords(
-                    sourceProjection.thread.id,
-                    ["turnItems"],
-                    {
-                      turnItemRunIds: [
-                        ...sourceProjection.runs
-                          .filter(
-                            (candidate) =>
-                              candidate.ordinal <= sourceRun.ordinal &&
-                              candidate.status !== "queued",
-                          )
-                          .map((candidate) => candidate.id),
-                        ...(sourceProjection.thread.historyOrigin === "v1_import" ? [null] : []),
-                      ],
-                    },
-                  )).turnItems,
-                ),
-              ]
-            : yield* ContextHandoffService.readForkHistoryItems(
-                projectionStore,
-                sourceProjection,
-                sourceRun,
-                projection.thread,
-              );
+          const sourceItems = yield* ContextHandoffService.readForkHistoryItems(
+            projectionStore,
+            sourceProjection,
+            sourceRun,
+            // A head fork records no source runs; its fallback reads every started parent run.
+            headFork ? null : projection.thread,
+          );
           const createdAt = yield* DateTime.now;
           const handoff = yield* contextHandoffService.prepareProviderHandoff({
             threadId: projection.thread.id,
