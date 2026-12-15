@@ -70,8 +70,16 @@ import {
   joinableThreadGroups,
   type SidebarThread,
   sidebarThreadOf,
+  threadActivityTimestamp,
   wokeAtUnseen,
 } from "./sidebarLogic.ts";
+import {
+  openSwitcher,
+  recentThreadList,
+  type SwitcherEvent,
+  tapTarget,
+  updateSwitcher,
+} from "./recentThreadSwitcher.ts";
 import {
   buildBulkMenuItems,
   buildDraftMenuItems,
@@ -2479,3 +2487,72 @@ export const advanceFromThread = (seq: number, from: ScopedThreadRef, wrap: bool
       SidebarEvents.AdvancedFromThread({ seq, from, next: forwardFrom(ctxFor($), from, wrap) }),
     ),
   );
+
+/** The threads Ctrl+Tab can open, by `threadKey`. */
+const recentOpenable = (props: SidebarProps) =>
+  new Map(props.threads.map((thread) => [threadKey(thread.ref), thread]));
+
+/**
+ * apps/web's RecentThreadSwitcher readList: this window's visits, topped up by recent activity.
+ * The first row is covered unless this window is on its thread.
+ */
+const recentListOf = (props: SidebarProps, visits: ReadonlyArray<string>, backwards: boolean) => {
+  const threads = recentOpenable(props);
+  const { keys, ownCount } = recentThreadList(visits, new Set(threads.keys()), () =>
+    [...threads].map(([key, thread]) => ({
+      key,
+      recentUse: Date.parse(threadActivityTimestamp(thread) ?? "") || 0,
+    })),
+  );
+  const selected = props.selectedThread;
+  const covered = keys[0] === undefined || selected === null || keys[0] !== threadKey(selected);
+  return { keys, options: { backwards, covered, ownCount } };
+};
+
+export const visitedThread = (key: string) =>
+  SidebarDef.update(($) =>
+    $.model.recentVisits[0] === key
+      ? $.model
+      : $.evolve({ recentVisits: [key, ...$.model.recentVisits.filter((visit) => visit !== key)] }),
+  );
+
+/** Ctrl+Tab: a tap flips back at once; held, the list opens while Ctrl stays down. */
+export const pressedRecentThreads = (backwards: boolean, ctrl: boolean) =>
+  SidebarDef.update(($) => {
+    if ($.model.recentSwitcher !== null) return $.model;
+    const list = recentListOf($.props, $.model.recentVisits, backwards);
+    // Only Ctrl is held for the list; any other binding switches at once.
+    if (!ctrl) {
+      const target = tapTarget(list.keys, list.options);
+      const thread = target === null ? undefined : recentOpenable($.props).get(target);
+      return thread === undefined
+        ? $.model
+        : $.emit(SidebarEvents.SelectedThread({ thread: thread.ref }));
+    }
+    const { state } = openSwitcher(list.keys, list.options);
+    return state === null
+      ? $.model
+      : $.evolve({
+          jumpHints: false,
+          recentSwitcher: { ...state, order: [...state.order], now: ctxFor($).derived.now },
+        });
+  });
+
+export const steppedRecentSwitcher = (event: SwitcherEvent) =>
+  SidebarDef.update(($) => {
+    const open = $.model.recentSwitcher;
+    if (open === null) return $.model;
+    const result = updateSwitcher(open, event);
+    const next = $.evolve({
+      recentSwitcher:
+        result.state === null
+          ? null
+          : { ...result.state, order: [...result.state.order], now: open.now },
+    });
+    // A thread archived or deleted while the list was open is not opened.
+    const thread =
+      result.switchTo === null ? undefined : recentOpenable($.props).get(result.switchTo);
+    return thread === undefined
+      ? next
+      : next.emit(SidebarEvents.SelectedThread({ thread: thread.ref }));
+  });

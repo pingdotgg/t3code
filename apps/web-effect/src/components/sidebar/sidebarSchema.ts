@@ -302,6 +302,18 @@ export const SidebarModel = Schema.Struct({
     Schema.Struct({ row: Schema.String, edge: Schema.Literals(["top", "bottom"]) }),
   ),
   jumpHints: Schema.Boolean,
+  /** apps/web's recentThreadVisitsStore: this window's thread visits, most recent first. */
+  recentVisits: Schema.Array(Schema.String),
+  /** apps/web's Ctrl+Tab switcher while Ctrl is held, with the time it opened at. */
+  recentSwitcher: Schema.NullOr(
+    Schema.Struct({
+      order: Schema.Array(Schema.String),
+      highlight: Schema.Number,
+      shown: Schema.Boolean,
+      covered: Schema.Boolean,
+      now: Schema.String,
+    }),
+  ),
   /** The last page outside the utility pages (projects, PRs, issues, workflows), for Back. */
   mainAppUrl: Schema.NullOr(Schema.String),
   /** The width while the edge is dragged; the saved width applies otherwise. */
@@ -525,6 +537,18 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PressedEscape: {},
   HeldJumpModifier: {},
   ReleasedJumpModifier: {},
+  VisitedThread: { key: Schema.String },
+  PressedRecentThreads: { backwards: Schema.Boolean, ctrl: Schema.Boolean },
+  PressedRecentSwitcherKey: {
+    key: Schema.String,
+    ctrl: Schema.Boolean,
+    shift: Schema.Boolean,
+    command: Schema.NullOr(Schema.String),
+  },
+  ReleasedRecentSwitcherControl: {},
+  ElapsedRecentSwitcherDelay: {},
+  CancelledRecentSwitcher: {},
+  ChoseRecentThread: { index: Schema.Number },
   StartedThreadDrag: { thread: ScopedThreadRef, section: Schema.String },
   EndedThreadDrag: {},
   StartedGroupDrag: { groupId: Schema.String, section: Schema.String },

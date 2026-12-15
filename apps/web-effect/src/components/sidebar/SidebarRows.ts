@@ -10,6 +10,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-layout";
 import type { View } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { msg, n, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -2214,5 +2215,146 @@ export function SearchResultRow(
         delay: 600,
         closeDelay: 200,
       }),
+    );
+}
+
+/** The Ctrl+Tab list as the model holds it while Ctrl is down. */
+interface RecentSwitcherView {
+  readonly order: ReadonlyArray<string>;
+  readonly highlight: number;
+  readonly covered: boolean;
+}
+
+/**
+ * apps/web's RecentThreadSwitcher list: the recent threads, the highlighted one read out, opened
+ * as Ctrl is released. Focus stays where it was, so a live region speaks the highlight.
+ */
+export function RecentThreadsOverlay(h: H, ctx: RowContext, switcher: RecentSwitcherView) {
+  const { m } = ctx;
+  const threads = new Map(ctx.props.threads.map((thread) => [threadKey(thread.ref), thread]));
+  const rows = switcher.order.flatMap((key, index) => {
+    const thread = threads.get(key);
+    return thread === undefined ? [] : [{ key, index, thread }];
+  });
+  const count = switcher.order.length;
+  const spokenOf = (row: (typeof rows)[number], top: ReturnType<typeof topStatusOf>) =>
+    [
+      row.thread.title,
+      ctx.derived.projectByKey.get(projectKey(row.thread.groupProject))?.title,
+      top?.label,
+      row.index === 0 && !switcher.covered
+        ? m(msg({ context: "the thread you are on now" })`current`)
+        : null,
+      m(msg`${{ position: row.index + 1 }} of ${{ count }}`),
+    ]
+      .filter(Boolean)
+      .join(", ");
+  let spokenHighlight = "";
+  const options = rows.map((row) => {
+    const view = rowViewOf(ctx, row.thread, -1);
+    const top = topStatusOf(view, row.thread);
+    const spoken = spokenOf(row, top);
+    const selected = row.index === switcher.highlight;
+    if (selected) spokenHighlight = spoken;
+    const current = row.index === 0 && !switcher.covered;
+    const project = ctx.derived.projectByKey.get(projectKey(row.thread.groupProject));
+    return (
+      h.div
+        .key(row.key)
+        .attr("role", "option")
+        .attr("aria-selected", selected ? "true" : "false")
+        .attr("aria-label", spoken)
+        .class(
+          "flex cursor-default select-none items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm aria-selected:bg-accent aria-selected:text-accent-foreground",
+        )
+        .on("click", SidebarMessage.ChoseRecentThread({ index: row.index }))
+        // On macOS a primary click with Ctrl held, as the list is, is a context menu.
+        .on(
+          "contextmenu",
+          ({ button }) =>
+            button === 0 ? SidebarMessage.ChoseRecentThread({ index: row.index }) : undefined,
+          { preventDefault: true },
+        )
+        .children(
+          project !== undefined && ProjectBadge(h, project),
+          h.span
+            .attr("aria-hidden", "true")
+            .class("flex min-w-0 flex-1 flex-col")
+            .children(
+              h.span
+                .class("flex h-5 min-w-0 items-center gap-1.5")
+                .children(
+                  h.span.class("min-w-0 flex-1 truncate font-medium").children(row.thread.title),
+                  h.span
+                    .class("flex shrink-0 items-center text-xs tabular-nums text-muted-foreground")
+                    .children(
+                      top !== null
+                        ? topStatusNode(h, top, 12)
+                        : current
+                          ? m(msg({ context: "the thread you are on now" })`Current`)
+                          : view.age,
+                    ),
+                ),
+              project !== undefined &&
+                h.span
+                  .class("flex h-4 min-w-0 items-center text-xs text-secondary-label")
+                  .children(h.span.class("min-w-0 truncate").children(project.title)),
+            ),
+        )
+    );
+  });
+  const control = isMacPlatform(navigator.platform) ? "⌃" : "Ctrl";
+  return h.div
+    .key("recent-threads")
+    .class("contents")
+    .children(
+      // Once shown, the backdrop takes outside presses; focus stays where it was.
+      h.div
+        .class("fixed inset-0 z-[130] [-webkit-app-region:no-drag]")
+        .on("pointerdown", SidebarMessage.CancelledRecentSwitcher(), { preventDefault: true }),
+      h.div
+        .attr("aria-live", "polite")
+        .attr("aria-atomic", "true")
+        .class("sr-only")
+        .children(spokenHighlight),
+      h.div
+        .class(
+          "pointer-events-none fixed inset-0 z-[131] flex flex-col items-center px-4 pt-[max(1rem,10vh)] pb-[10vh] [-webkit-app-region:no-drag]",
+        )
+        .children(
+          h.div
+            .class(
+              "dialog-glass pointer-events-auto relative flex max-h-full min-h-0 w-full max-w-xl min-w-0 flex-col overflow-hidden rounded-2xl border text-popover-foreground",
+            )
+            .children(
+              h.div.class("flex min-h-0 flex-col p-2").children(
+                h.div
+                  .attr("id", "recent-threads-heading")
+                  .class("px-2 py-1.5 text-xs font-medium text-muted-foreground")
+                  .children(m(msg("Recent threads"))),
+                h.div
+                  .attr("role", "listbox")
+                  .attr("aria-labelledby", "recent-threads-heading")
+                  .class("min-h-0 overflow-y-auto overscroll-contain")
+                  .children(options),
+              ),
+              h.div
+                .attr("data-slot", "command-footer")
+                .class(
+                  "relative flex items-center gap-x-3 gap-y-1.5 rounded-b-[calc(var(--radius-2xl)-1px)] border-t border-foreground/[0.07] bg-foreground/[0.025] px-4 py-2.5 text-sm font-medium text-muted-foreground",
+                )
+                .children(
+                  h.span
+                    .class("inline-flex items-center gap-1")
+                    .children(
+                      Kbd(h, { tone: "strong" }).children(control),
+                      m(msg("Release to open")),
+                    ),
+                  h.span
+                    .class("inline-flex items-center gap-1")
+                    .children(Kbd(h, { tone: "strong" }).children("Esc"), m(msg("Cancel"))),
+                ),
+            ),
+        ),
     );
 }

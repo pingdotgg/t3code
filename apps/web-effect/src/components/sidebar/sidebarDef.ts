@@ -159,6 +159,7 @@ export const SidebarDef = Html.component({
     draggingGroup: null,
     dropSlot: null,
     jumpHints: false,
+    recentSwitcher: null,
     error: null,
   }),
 });

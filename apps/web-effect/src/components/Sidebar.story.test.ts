@@ -262,6 +262,41 @@ describe("Sidebar", () => {
     assert.isNull(s.model.dragging);
   });
 
+  it("Ctrl+Tab flips back to the previous thread, and held, picks from the recent list, as apps/web", () => {
+    const third = sidebarThreadOf(
+      thread("thread-3", "Wire keybindings", "2026-11-26T01:00:00.000Z"),
+    );
+    const s = story({ ...props, threads: [...threads, third] })
+      .send(SidebarMessage.VisitedThread({ key: threadKey(second!.ref) }))
+      .send(SidebarMessage.VisitedThread({ key: threadKey(first!.ref) }));
+    // A tap goes straight back to the thread visited before this one.
+    s.send(SidebarMessage.PressedRecentThreads({ backwards: false, ctrl: false })).emitted(
+      SidebarEvents.SelectedThread({ thread: second!.ref }),
+    );
+    // Held, the list opens on the previous thread and shows once the tap delay passes.
+    s.send(SidebarMessage.PressedRecentThreads({ backwards: false, ctrl: true }));
+    assert.deepStrictEqual(s.model.recentSwitcher?.order, [
+      threadKey(first!.ref),
+      threadKey(second!.ref),
+      threadKey(third.ref),
+    ]);
+    assert.strictEqual(s.model.recentSwitcher?.highlight, 1);
+    s.send(SidebarMessage.ElapsedRecentSwitcherDelay());
+    assert.isTrue(s.model.recentSwitcher?.shown);
+    s.send(
+      SidebarMessage.PressedRecentSwitcherKey({
+        key: "Tab",
+        ctrl: true,
+        shift: false,
+        command: "thread.recent.next",
+      }),
+    );
+    s.send(SidebarMessage.ReleasedRecentSwitcherControl()).emitted(
+      SidebarEvents.SelectedThread({ thread: third.ref }),
+    );
+    assert.isNull(s.model.recentSwitcher);
+  });
+
   it("opens the thread on its running terminal from the row's terminal badge", () => {
     story()
       .send(SidebarMessage.PressedTerminalBadge({ thread: second!.ref, terminalId: "term-2" }))

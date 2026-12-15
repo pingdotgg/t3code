@@ -102,6 +102,7 @@ import {
   StageBackdrop,
 } from "./sidebar/StageBackdrop.ts";
 import { currentSnoozePresets } from "./sidebar/sidebarMenus.ts";
+import { switcherKeyEvent } from "./sidebar/recentThreadSwitcher.ts";
 import { sameProjectRef, sameThreadRef } from "../model.ts";
 import { projectOf, type SidebarDerived, threadOf } from "./sidebar/sidebarDerive.ts";
 import {
@@ -131,6 +132,7 @@ import {
   FolderHeader,
   FolderShowMore,
   ProjectBadge,
+  RecentThreadsOverlay,
   type RowContext,
   rowLayoutOf,
   GroupHeading,
@@ -182,6 +184,9 @@ import { finalsOf, livePullRequestLookup, SidebarRowLeases } from "./sidebar/sid
 import {
   archiveThread,
   clickedThread,
+  pressedRecentThreads,
+  steppedRecentSwitcher,
+  visitedThread,
   selectedThreadEvent,
   commitRename,
   confirmDialog,
@@ -523,6 +528,12 @@ const scanUnsentDrafts = (keys: ReadonlyArray<string>) =>
 
 const THREAD_TRAVERSAL_COMMANDS: ReadonlySet<string> = new Set(["thread.previous", "thread.next"]);
 const THREAD_UNDO_COMMAND: ReadonlySet<string> = new Set(["thread.undo"]);
+const RECENT_THREAD_COMMANDS: ReadonlySet<string> = new Set([
+  "thread.recent.next",
+  "thread.recent.previous",
+]);
+/** apps/web's SHOW_DELAY_MS: a quick Ctrl+Tab flips back without showing the list. */
+const RECENT_SWITCHER_SHOW_DELAY = "200 millis";
 
 /** How long the undo notice stays, as apps/web's `showThreadUndoNotice`. */
 const UNDO_LIFETIME = "5 seconds";
@@ -979,6 +990,8 @@ export const SidebarNoDeps = SidebarDef.make({
       draggingGroup: null,
       dropSlot: null,
       jumpHints: false,
+      recentVisits: [],
+      recentSwitcher: null,
       mainAppUrl: null,
       resizingWidth: null,
       undoHeldKey: null,
@@ -1220,8 +1233,24 @@ export const SidebarNoDeps = SidebarDef.make({
         ? $.run(startWithoutProject($.props.selectedThread?.environmentId))
         : $.combine(pressedShortcut(command)),
     PressedEscape: ($) => $.combine(pressedEscape),
-    HeldJumpModifier: ($) => ($.model.jumpHints ? $.model : $.evolve({ jumpHints: true })),
+    // The recent threads list hides the jump hints, as apps/web's.
+    HeldJumpModifier: ($) =>
+      $.model.jumpHints || $.model.recentSwitcher !== null
+        ? $.model
+        : $.evolve({ jumpHints: true }),
     ReleasedJumpModifier: ($) => ($.model.jumpHints ? $.evolve({ jumpHints: false }) : $.model),
+    VisitedThread: ($, { key }) => $.combine(visitedThread(key)),
+    PressedRecentThreads: ($, { backwards, ctrl }) =>
+      $.combine(pressedRecentThreads(backwards, ctrl)),
+    PressedRecentSwitcherKey: ($, { key, ctrl, shift, command }) => {
+      const event = switcherKeyEvent({ key, ctrlKey: ctrl, shiftKey: shift }, command);
+      return event === null ? $.model : $.combine(steppedRecentSwitcher(event));
+    },
+    ReleasedRecentSwitcherControl: ($) => $.combine(steppedRecentSwitcher({ type: "commit" })),
+    ElapsedRecentSwitcherDelay: ($) => $.combine(steppedRecentSwitcher({ type: "show" })),
+    CancelledRecentSwitcher: ($) => $.combine(steppedRecentSwitcher({ type: "cancel" })),
+    ChoseRecentThread: ($, { index }) =>
+      $.combine(steppedRecentSwitcher({ type: "choose", index })),
     StartedThreadDrag: ($, { thread, section }) =>
       $.evolve({ dragging: { thread, section }, menu: null }),
     EndedThreadDrag: ($) => $.evolve({ dragging: null, dropSlot: null, threadMoveOver: null }),
@@ -1546,6 +1575,11 @@ export const SidebarNoDeps = SidebarDef.make({
             ),
           ),
         ),
+      // apps/web's recentThreadVisitsStore: each thread this window shows counts as a visit.
+      props.selectedThread != null &&
+        Subscription.make("recent-visit", threadKey(props.selectedThread), (key) =>
+          Stream.make(SidebarMessage.VisitedThread({ key })),
+        ),
       // apps/web's threadShortcutContext for the shown thread's panels.
       props.selectedThread != null &&
         Subscription.make("shortcut-context", props.selectedThread.threadId, (threadId) =>
@@ -1677,7 +1711,9 @@ export const SidebarNoDeps = SidebarDef.make({
         HtmlSubscription.onDocument(
           "keydown",
           (press) => {
-            if (press.composing || press.defaultPrevented) return undefined;
+            if (press.composing || press.defaultPrevented || model.recentSwitcher !== null) {
+              return undefined;
+            }
             // apps/web: a held undo key's repeats can't fall through to a field's own undo.
             if (press.repeat) {
               return press.code === model.undoHeldKey
@@ -1698,6 +1734,19 @@ export const SidebarNoDeps = SidebarDef.make({
               });
               if (undo !== null) return SidebarMessage.PressedUndoKey({ code: press.code });
             }
+            const recent =
+              openFloatingLayer() === null
+                ? resolveHandledCommand(press, RECENT_THREAD_COMMANDS, {
+                    keybindings,
+                    context: threadPanelsContext(model.shortcutContext),
+                  })
+                : null;
+            if (recent !== null) {
+              return SidebarMessage.PressedRecentThreads({
+                backwards: recent === "thread.recent.previous",
+                ctrl: press.ctrl,
+              });
+            }
             const command = resolveHandledCommand(press, THREAD_TRAVERSAL_COMMANDS, {
               keybindings,
               context: threadPanelsContext(model.shortcutContext),
@@ -1706,6 +1755,47 @@ export const SidebarNoDeps = SidebarDef.make({
           },
           { preventDefault: true, capture: true },
         ),
+      // apps/web's switcher takes every key while its list lasts, as long as Ctrl is held.
+      model.recentSwitcher !== null &&
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) =>
+            SidebarMessage.PressedRecentSwitcherKey({
+              key: press.key,
+              ctrl: press.ctrl,
+              shift: press.shift,
+              command: resolveHandledCommand(press, RECENT_THREAD_COMMANDS, {
+                keybindings,
+                context: threadPanelsContext(model.shortcutContext),
+              }),
+            }),
+          { preventDefault: true, capture: true },
+        ),
+      model.recentSwitcher !== null &&
+        HtmlSubscription.onDocument(
+          "keyup",
+          (press) =>
+            press.key === "Control" ? SidebarMessage.ReleasedRecentSwitcherControl() : undefined,
+          { capture: true },
+        ),
+      model.recentSwitcher !== null &&
+        HtmlSubscription.onWindow("blur", () => SidebarMessage.CancelledRecentSwitcher()),
+      // A quick tap never flashes the list; until it shows, a press anywhere cancels it.
+      model.recentSwitcher !== null &&
+        !model.recentSwitcher.shown &&
+        Subscription.make("recent-switcher-show", model.recentSwitcher.now, () =>
+          Stream.fromEffect(
+            Effect.as(
+              Effect.sleep(RECENT_SWITCHER_SHOW_DELAY),
+              SidebarMessage.ElapsedRecentSwitcherDelay(),
+            ),
+          ),
+        ),
+      model.recentSwitcher !== null &&
+        !model.recentSwitcher.shown &&
+        HtmlSubscription.onDocument("mousedown", () => SidebarMessage.CancelledRecentSwitcher(), {
+          capture: true,
+        }),
       props.shortcutsDisabled !== true &&
         HtmlSubscription.onDocument(
           "keydown",
@@ -2500,6 +2590,8 @@ export const SidebarNoDeps = SidebarDef.make({
                 previewCardOptions(h, m, model, derived, previewThread, previewAvatar),
               )
             : null,
+          model.recentSwitcher?.shown === true &&
+            RecentThreadsOverlay(h, rows, model.recentSwitcher),
           snoozeThread !== undefined &&
             SnoozePresetMenu(
               h,
