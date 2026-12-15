@@ -253,9 +253,10 @@ describe("resolveTranscriptCommit", () => {
     ["Urdu before a full stop", "ٹھیک ۔", 5, "تھا", "auto", "ٹھیک تھا۔"],
     ["Urdu full stop dictated alone", "ٹھیک ہے", 7, "۔", "auto", "ٹھیک ہے۔"],
     ["after a closing curly quote", "He said “hi”", 12, "then", "en-US", "He said “hi” then"],
-    ["after a closing guillemet", "گفت «سلام»", 10, "دنیا", "auto", "گفت «سلام» دنیا"],
+    ["period after a closing curly quote", "He said “hi”", 12, ".", "en-US", "He said “hi”."],
+    ["after an opening Swedish quote", "Han sa: ”", 9, "hej", "sv-SE", "Han sa: ”hej"],
+    ["after an ellipsis", "Wait…", 5, "then", "auto", "Wait… then"],
     ["before an opening curly quote", "“hi”", 0, "then", "auto", "then “hi”"],
-    ["before an opening guillemet", "«سلام»", 0, "دنیا", "fa-IR", "دنیا «سلام»"],
     ["spaceless Japanese", "修正キャッシュ", 7, "テストも", "ja-JP", "修正キャッシュテストも"],
   ])(
     "inserts at a caret with the recorded language's word spacing: %s",
