@@ -1536,7 +1536,15 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         return "defer_reply";
       }
       if (phase === "in_tools" && activeTools.size > 0) return "defer_step";
-      if (phase !== "idle" || hasPendingSteers || !previousPromptSettled) return "defer";
+      if (
+        phase === "streaming" ||
+        phase === "in_tools" ||
+        hasPendingSteers ||
+        !previousPromptSettled
+      ) {
+        return "defer";
+      }
+      phase = "idle";
       answeringSteer = true;
       pendingSteerAnswer = false;
       return "none";
