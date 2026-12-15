@@ -281,12 +281,12 @@ it.effect("Tools shows in the rail and search once the MCP gateway is on", () =>
 it.effect("appearance's thread details menu toggles an item and resets to the default", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("appearance"));
-    yield* play.expect(HtmlLocator.label("Thread details: 11 of 15 on")).toExist();
-    yield* play.click(HtmlLocator.label("Thread details: 11 of 15 on"));
+    yield* play.expect(HtmlLocator.label("Thread details: 12 of 16 on")).toExist();
+    yield* play.click(HtmlLocator.label("Thread details: 12 of 16 on"));
     yield* play.click(HtmlLocator.label("Machine load"));
-    yield* play.expect(HtmlLocator.label("Thread details: 12 of 15 on")).toExist();
+    yield* play.expect(HtmlLocator.label("Thread details: 13 of 16 on")).toExist();
     yield* play.click(HtmlLocator.label("Reset thread details to default"));
-    yield* play.expect(HtmlLocator.label("Thread details: 11 of 15 on")).toExist();
+    yield* play.expect(HtmlLocator.label("Thread details: 12 of 16 on")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
 

@@ -1398,10 +1398,25 @@ export const ThreadDetailsCard = Html.component({
       const density = model.density;
       const full = density === "full";
       const blocks = {
+        // apps/web shows the workspace row for a folder that offers worktrees, or when the
+        // machine row is hidden; otherwise the machine row's icon carries the workspace mode.
         environment: [
           full &&
             visible.environment &&
-            environmentRow(h, m, props.environmentLabel, props.worktreePath, isRepo),
+            environmentRow(
+              h,
+              m,
+              props.environmentLabel,
+              props.worktreePath,
+              isRepo,
+              !visible.workspace && isRepo,
+            ),
+        ],
+        workspace: [
+          full &&
+            visible.workspace &&
+            (isRepo || !visible.environment) &&
+            workspaceRow(h, m, props.worktreePath, isRepo),
         ],
         openIn: [density !== "essential" && visible.openIn && editorRow(h, m, model)],
         scripts: [
@@ -1970,32 +1985,63 @@ function issueRows(h: H, m: M, issues: ReadonlyArray<ThreadIssueLink>, expanded:
   );
 }
 
+// apps/web's resolveLockedWorkspaceLabel.
+const workspaceModeLabel = (m: M, worktreePath: string | null) =>
+  (worktreePath === null ? undefined : worktreePath.split(/[\\/]/).findLast(Boolean)) ??
+  m(msg("Local checkout"));
+
+const RUN_CONTEXT_ROW =
+  "inline-flex h-8 w-full min-w-0 items-center justify-start gap-2.5 rounded-lg border border-transparent px-2.5 text-left text-[13px] font-medium text-foreground/80 dark:text-muted-foreground";
+
+/** apps/web's machine row; `badge` marks its icon with the workspace mode when no workspace row shows. */
 function environmentRow(
   h: H,
   m: M,
   environmentLabel: string,
   worktreePath: string | null,
   isRepo: boolean,
+  badge: boolean,
 ) {
-  // apps/web's resolveLockedWorkspaceLabel and its worktree-mode icon.
-  const mode =
-    (worktreePath === null ? undefined : worktreePath.split(/[\\/]/).findLast(Boolean)) ??
-    m(msg("Local checkout"));
+  const mode = workspaceModeLabel(m, worktreePath);
   return h.span
     .attr(
       "aria-label",
-      m(msg`Run context: ${{ context: [environmentLabel, mode].filter(Boolean).join(", ") }}`),
+      badge
+        ? m(msg`Run context: ${{ context: [environmentLabel, mode].filter(Boolean).join(", ") }}`)
+        : environmentLabel,
     )
-    .class(
-      "inline-flex h-8 w-full min-w-0 items-center justify-start gap-2.5 rounded-lg border border-transparent px-2.5 text-left text-[13px] font-medium text-foreground/80 dark:text-muted-foreground",
-    )
+    .class(RUN_CONTEXT_ROW)
     .children(
-      LucideIcon(h, Laptop, { size: 18 }).attr(
+      h.span.class("relative inline-flex shrink-0").children(
+        LucideIcon(h, Laptop, { size: 18 }).attr(
+          "class",
+          "-mx-px size-4.5 shrink-0 text-muted-foreground",
+        ),
+        badge &&
+          LucideIcon(h, worktreePath !== null && isRepo ? FolderGit2 : Folder, {
+            size: 10,
+            strokeWidth: 2.5,
+          }).attr(
+            "class",
+            "absolute -end-1 -bottom-1 size-2.5 rounded-xs bg-popover text-muted-foreground",
+          ),
+      ),
+      h.span.class("min-w-0 flex-1 truncate", LABEL).children(environmentLabel),
+    );
+}
+
+/** apps/web's workspace row: the local checkout, or the worktree the thread runs in. */
+function workspaceRow(h: H, m: M, worktreePath: string | null, isRepo: boolean) {
+  const mode = workspaceModeLabel(m, worktreePath);
+  return h.span
+    .attr("aria-label", mode)
+    .class(RUN_CONTEXT_ROW)
+    .children(
+      LucideIcon(h, worktreePath !== null && isRepo ? FolderGit2 : Folder, { size: 18 }).attr(
         "class",
         "-mx-px size-4.5 shrink-0 text-muted-foreground",
       ),
-      h.span.class("min-w-0 flex-1 truncate", LABEL).children(environmentLabel),
-      icon(h, worktreePath !== null && isRepo ? FolderGit2 : Folder),
+      h.span.class("min-w-0 flex-1 truncate", LABEL).children(mode),
     );
 }
 

@@ -7,7 +7,8 @@ import { msg } from "gt-i18n";
 
 // Ids are stored in client settings, so never rename one.
 export const THREAD_DETAILS_ITEMS = [
-  { id: "environment", label: msg("Environment and worktree"), defaultVisible: true },
+  { id: "environment", label: msg("Environment"), defaultVisible: true },
+  { id: "workspace", label: msg("Local checkout or worktree"), defaultVisible: true },
   { id: "openIn", label: msg("Open in editor"), defaultVisible: true },
   { id: "scripts", label: msg("Project scripts"), defaultVisible: true },
   { id: "branch", label: msg("Branch and pull request"), defaultVisible: true },
@@ -59,11 +60,14 @@ export const itemSettingsOf = (settings: ClientSettings): ThreadDetailsItemSetti
 
 type ThreadDetailsItem = (typeof THREAD_DETAILS_ITEMS)[number];
 
+// Items split out of an older one start as that one was set, until changed here.
+const SPLIT_FROM = { repositories: "gitActions", workspace: "environment" } as const;
+
 // People who turned on the retired Labs toggle keep Usage and Context until they change them here.
-// Repositories follows Git actions until it is set, as it once shared that toggle.
 const defaultVisible = (item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) => {
   if (item.id === "usage" || item.id === "context") return settings.threadDetailsUsageEnabled;
-  if (item.id === "repositories") return settings.threadDetailsItems.gitActions ?? true;
+  if (item.id === "repositories" || item.id === "workspace")
+    return settings.threadDetailsItems[SPLIT_FROM[item.id]] ?? true;
   return item.defaultVisible;
 };
 
@@ -74,20 +78,21 @@ export function resolveThreadDetailsVisibility(
     settings.threadDetailsItems[item.id] ?? defaultVisible(item, settings);
   return {
     environment: visible(THREAD_DETAILS_ITEMS[0]),
-    openIn: visible(THREAD_DETAILS_ITEMS[1]),
-    scripts: visible(THREAD_DETAILS_ITEMS[2]),
-    branch: visible(THREAD_DETAILS_ITEMS[3]),
-    gitActions: visible(THREAD_DETAILS_ITEMS[4]),
-    repositories: visible(THREAD_DETAILS_ITEMS[5]),
-    changes: visible(THREAD_DETAILS_ITEMS[6]),
-    servers: visible(THREAD_DETAILS_ITEMS[7]),
-    automations: visible(THREAD_DETAILS_ITEMS[8]),
-    lineage: visible(THREAD_DETAILS_ITEMS[9]),
-    sideChats: visible(THREAD_DETAILS_ITEMS[10]),
-    tasks: visible(THREAD_DETAILS_ITEMS[11]),
-    usage: visible(THREAD_DETAILS_ITEMS[12]),
-    context: visible(THREAD_DETAILS_ITEMS[13]),
-    machineLoad: visible(THREAD_DETAILS_ITEMS[14]),
+    workspace: visible(THREAD_DETAILS_ITEMS[1]),
+    openIn: visible(THREAD_DETAILS_ITEMS[2]),
+    scripts: visible(THREAD_DETAILS_ITEMS[3]),
+    branch: visible(THREAD_DETAILS_ITEMS[4]),
+    gitActions: visible(THREAD_DETAILS_ITEMS[5]),
+    repositories: visible(THREAD_DETAILS_ITEMS[6]),
+    changes: visible(THREAD_DETAILS_ITEMS[7]),
+    servers: visible(THREAD_DETAILS_ITEMS[8]),
+    automations: visible(THREAD_DETAILS_ITEMS[9]),
+    lineage: visible(THREAD_DETAILS_ITEMS[10]),
+    sideChats: visible(THREAD_DETAILS_ITEMS[11]),
+    tasks: visible(THREAD_DETAILS_ITEMS[12]),
+    usage: visible(THREAD_DETAILS_ITEMS[13]),
+    context: visible(THREAD_DETAILS_ITEMS[14]),
+    machineLoad: visible(THREAD_DETAILS_ITEMS[15]),
   };
 }
 
@@ -101,11 +106,13 @@ export function setThreadDetailsItem(
   if (item === undefined) return {};
   const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
   const next = visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
-  // Turning Git actions off or on keeps Repositories as it was shown.
+  // Changing the older item would otherwise change the split one's default with it.
+  const split =
+    item.id === "gitActions" ? "repositories" : item.id === "environment" ? "workspace" : null;
   return {
     threadDetailsItems:
-      item.id === "gitActions" && rest.repositories === undefined
-        ? { ...next, repositories: settings.threadDetailsItems.gitActions ?? true }
+      split !== null && rest[split] === undefined
+        ? { ...next, [split]: settings.threadDetailsItems[item.id] ?? true }
         : next,
   };
 }
@@ -117,7 +124,8 @@ export const isDefaultThreadDetailsVisibility = (visibility: ThreadDetailsVisibi
 // with group neighbors next to it. Ids are stored in client settings, so never rename one; the
 // list keeps apps/web's blocks this card does not draw yet, so an order saved here keeps them.
 export const THREAD_DETAILS_BLOCKS = [
-  { id: "environment", group: "workspace", label: msg("Environment and worktree") },
+  { id: "environment", group: "workspace", label: msg("Environment") },
+  { id: "workspace", group: "workspace", label: msg("Local checkout or worktree") },
   { id: "openIn", group: "workspace", label: msg("Open in editor") },
   { id: "scripts", group: "workspace", label: msg("Project scripts") },
   { id: "branch", group: "versionControl", label: msg("Branch and pull request") },

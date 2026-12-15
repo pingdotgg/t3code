@@ -85,9 +85,10 @@ it.effect("draws blocks in the saved order and saves a dropped or arrow-key move
         threadDetailsOrder: ["scripts", "environment", "openIn", "branch", ...REST],
       })
       .expectMount(FitDetailsDensity({ density: "full" }));
-    assert.deepStrictEqual(grips(s.current.root).slice(0, 4), [
+    assert.deepStrictEqual(grips(s.current.root).slice(0, 5), [
       "Project scripts",
-      "Environment and worktree",
+      "Environment",
+      "Local checkout or worktree",
       "Open in editor",
       "Branch and pull request",
     ]);
@@ -99,10 +100,19 @@ it.effect("draws blocks in the saved order and saves a dropped or arrow-key move
       .expectExact(UpdateItemSettings.make({ patch: { threadDetailsOrder: [] } }))
       .resolve(UpdateItemSettings, Component.noop);
 
-    s.keydown(HtmlLocator.role("button", { name: "Move Environment and worktree" }), "ArrowDown")
+    s.keydown(HtmlLocator.role("button", { name: "Move Environment" }), "ArrowDown")
       .expectExact(
         UpdateItemSettings.make({
-          patch: { threadDetailsOrder: ["scripts", "openIn", "environment", "branch", ...REST] },
+          patch: {
+            threadDetailsOrder: [
+              "scripts",
+              "workspace",
+              "environment",
+              "openIn",
+              "branch",
+              ...REST,
+            ],
+          },
         }),
       )
       .resolve(UpdateItemSettings, Component.noop);
@@ -146,6 +156,55 @@ it.effect(
       s.loaded("tracksFolders", false)
         .expect(HtmlLocator.role("button", { name: "Initialize Git" }))
         .toExist();
+    }),
+);
+
+it.effect(
+  "splits the environment from the worktree, and a plain folder shows no workspace block, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadDetailsCard, props);
+      const workspaceBlock = HtmlLocator.role("button", {
+        name: "Move Local checkout or worktree",
+      });
+      s.shared(I18n, { locale: "en" })
+        .shared(StoredLastInvokedScripts, {})
+        .shared(ThreadDetailsPullRequestsExpanded, false)
+        .shared(ThreadDetailsIssuesExpanded, false)
+        .keepPending("access")
+        .keepPending("config")
+        .keepPending("remoteOpen")
+        .keepPending("remoteEditors")
+        .keepPending("relations")
+        .keepPending("facts")
+        .keepPending("vcs")
+        .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+        .expectMount(FitDetailsDensity({ density: "full" }))
+        .expect(workspaceBlock)
+        .toExist()
+        .expect(HtmlLocator.label("Local"))
+        .toExist();
+      // Hidden, the worktree's mode moves onto the machine row's icon.
+      s.loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, threadDetailsItems: { workspace: false } })
+        .expect(workspaceBlock)
+        .toBeAbsent()
+        .expect(HtmlLocator.label("Run context: Local, Local checkout"))
+        .toExist();
+      s.loaded("settings", DEFAULT_CLIENT_SETTINGS)
+        .loaded("vcs", {
+          isRepo: false,
+          hasPrimaryRemote: false,
+          isDefaultRef: false,
+          refName: null,
+          hasWorkingTreeChanges: false,
+          workingTree: { files: [], insertions: 0, deletions: 0 },
+          hasUpstream: false,
+          aheadCount: 0,
+          behindCount: 0,
+          pr: null,
+        })
+        .expect(workspaceBlock)
+        .toBeAbsent();
     }),
 );
 
