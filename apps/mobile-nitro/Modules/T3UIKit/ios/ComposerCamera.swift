@@ -206,8 +206,8 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
     }
   }
 
-  private func timeout(_ expected: Phase, after seconds: Double = 15) {
-    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+  private func timeout(_ expected: Phase) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
       guard let self, self.phase == expected else { return }
       self.send(.failure)
     }
@@ -235,7 +235,6 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
       AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
         DispatchQueue.main.async { self?.send(.permission(granted)) }
       }
-      timeout(next, after: 60)
     case .preparing:
       queue.async { [session, output, movie] in
         let ready = Self.configureMovie(session, output, movie)

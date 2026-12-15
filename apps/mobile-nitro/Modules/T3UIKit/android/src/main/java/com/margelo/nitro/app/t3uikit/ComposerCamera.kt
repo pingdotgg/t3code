@@ -239,7 +239,6 @@ internal class ComposerCamera(
         Phase.Opening, Phase.Ready, Phase.Recording -> Unit
         Phase.Pressed -> handler.postDelayed({ hold() }, 400)
         Phase.RequestingMic -> {
-          timeout()
           permission = activity.activityResultRegistry.register(
             "t3_camera_mic_${video.name}", ActivityResultContracts.RequestPermission(),
           ) { granted ->

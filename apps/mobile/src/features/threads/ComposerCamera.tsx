@@ -230,13 +230,10 @@ function ComposerCamera({ request }: { request: Capture }) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- CameraX can stay pending without sending Expo a mount error.
   useEffect(() => {
-    if (phase === "ready" || phase === "recording") return;
-    const timeout = setTimeout(
-      () => {
-        request.reject(new Error(`Timed out during ${phase} on the ${facing} camera`));
-      },
-      phase === "permission" ? 60_000 : 15_000,
-    );
+    if (phase === "ready" || phase === "permission" || phase === "recording") return;
+    const timeout = setTimeout(() => {
+      request.reject(new Error(`Timed out during ${phase} on the ${facing} camera`));
+    }, 15_000);
     return () => clearTimeout(timeout);
   }, [facing, phase, request]);
 
