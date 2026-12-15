@@ -432,7 +432,9 @@ const restartAfterInterruptedFixedTimeRun = (options: {
         status: "running",
         scheduleJson: '{"type":"fixed_time","timeOfDay":"09:00"}',
       },
-      options.rescheduledForTomorrow ? DateTime.formatIso(DateTime.toUtc(at(8, 30, 9))) : slotIso,
+      options.rescheduledForTomorrow
+        ? DateTime.formatIso(DateTime.toUtc(at(9, 0, 9, 30)))
+        : slotIso,
     );
     yield* sql`
       UPDATE scheduled_tasks
