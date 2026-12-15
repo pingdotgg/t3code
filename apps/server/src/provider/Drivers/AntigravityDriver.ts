@@ -57,6 +57,7 @@ import {
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
 import {
+  antigravityExpandsSkillsConfigHome,
   antigravityServesT3Code,
   antigravitySessionMode,
   legacyAntigravityFamily,
@@ -894,7 +895,16 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
       snapshotForCwd: (cwd) =>
         !enabled
           ? provider.snapshot.getSnapshot
-          : discoverAntigravitySkills({ cwd, userHome, profileDirectory }).pipe(
+          : discoverAntigravitySkills({
+              cwd,
+              userHome,
+              profileDirectory,
+              // Only the version the last health check read from this executable counts: the
+              // cached status may describe a binary that has since been replaced.
+              expandsHome: antigravityExpandsSkillsConfigHome(
+                activeObservation?.executable.version,
+              ),
+            }).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
               Effect.flatMap((skills) => provider.snapshotForCwd(cwd, skills)),
