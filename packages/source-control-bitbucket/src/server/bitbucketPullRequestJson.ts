@@ -245,9 +245,7 @@ function toReviews(raw: typeof RawPullRequestSchema.Type): ReadonlyArray<PullReq
   });
 }
 
-function toReviewDecision(
-  raw: typeof RawPullRequestSchema.Type,
-): PullRequestReviewDecision | null {
+function toReviewDecision(raw: typeof RawPullRequestSchema.Type): PullRequestReviewDecision | null {
   const authorId = trimmed(raw.author?.uuid);
   const votes = (raw.participants ?? []).filter(
     (participant) =>

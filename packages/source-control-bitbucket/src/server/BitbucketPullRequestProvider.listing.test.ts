@@ -282,12 +282,20 @@ it.effect.each([401, 403, 404, 429, 500])(
   (status) =>
     Effect.gen(function* () {
       let failing = true;
-      const error = new BitbucketApi.BitbucketResponseError({
-        operation: "request",
-        status,
-        responseBodyLength: 0,
-        retryAt: 120_000,
-      });
+      // Main reports a 401 as an authentication error, not a plain response error.
+      const error =
+        status === 401
+          ? new BitbucketApi.BitbucketAuthenticationError({
+              operation: "request",
+              status,
+              credentialed: true,
+            })
+          : new BitbucketApi.BitbucketResponseError({
+              operation: "request",
+              status,
+              responseBodyLength: 0,
+              retryAt: 120_000,
+            });
       const provider = yield* BitbucketPullRequestProvider.make.pipe(
         Effect.provide(
           BitbucketPullRequestApi.layer.pipe(
