@@ -715,14 +715,18 @@ describe("rankSearchGroups", () => {
     const bounded = rankSearchGroups(
       [
         { group: "actions", items: ["Open settings", "New thread"], limit: 1 },
-        { group: "threads", items: ["Settings sync rewrite", "Thread settings"], limit: 1 },
+        {
+          group: "threads",
+          items: ["Settings sync rewrite", "Thread settings", "Settings"],
+          limit: 1,
+        },
         { group: "projects", items: ["Settings app"], limit: 1 },
       ],
       (item, options) => scoreSearchTerms("settings", [item], options),
     );
     expect(bounded.map(({ group, ranked }) => [group, ranked.map(({ item }) => item)])).toEqual([
+      ["threads", ["Settings"]],
       ["actions", ["Open settings"]],
-      ["threads", ["Settings sync rewrite"]],
       ["projects", ["Settings app"]],
     ]);
   });

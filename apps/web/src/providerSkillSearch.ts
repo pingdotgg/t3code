@@ -6,13 +6,10 @@ import {
   providerSkillSearchText,
 } from "@t3tools/client-runtime/providerSkills";
 import {
-  compareRankedSearchResults,
   insertRankedSearchResult,
   normalizeSearchQuery,
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
-
-const SKILL_NAME_BOUNDARY_MARKERS = ["-", "_", "/"] as const;
 
 export function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string): number | null {
   const query = providerSkillSearchText(rawQuery);
@@ -22,14 +19,7 @@ export function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string)
   const normalizedDescription = providerSkillSearchText(skill.description);
   const normalizedScope = providerSkillSearchText(skill.scope);
 
-  let best: number | null = null;
-  const updateBest = (score: number | null) => {
-    if (score !== null && (best === null || score < best)) {
-      best = score;
-    }
-  };
-
-  updateBest(
+  const scores = [
     scoreQueryMatch({
       value: normalizedName,
       query,
@@ -38,10 +28,8 @@ export function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string)
       boundaryBase: 4,
       includesBase: 6,
       fuzzyBase: 100,
-      boundaryMarkers: SKILL_NAME_BOUNDARY_MARKERS,
+      boundaryMarkers: ["-", "_", "/"],
     }),
-  );
-  updateBest(
     scoreQueryMatch({
       value: normalizedLabel,
       query,
@@ -51,8 +39,6 @@ export function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string)
       includesBase: 7,
       fuzzyBase: 110,
     }),
-  );
-  updateBest(
     scoreQueryMatch({
       value: normalizedShortDescription,
       query,
@@ -61,8 +47,6 @@ export function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string)
       boundaryBase: 24,
       includesBase: 26,
     }),
-  );
-  updateBest(
     scoreQueryMatch({
       value: normalizedDescription,
       query,
@@ -71,8 +55,6 @@ export function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string)
       boundaryBase: 34,
       includesBase: 36,
     }),
-  );
-  updateBest(
     scoreQueryMatch({
       value: normalizedScope,
       query,
@@ -80,9 +62,13 @@ export function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string)
       prefixBase: 42,
       includesBase: 44,
     }),
-  );
+  ].filter((score): score is number => score !== null);
 
-  return best;
+  if (scores.length === 0) {
+    return null;
+  }
+
+  return Math.min(...scores);
 }
 
 export function searchProviderSkills(
@@ -97,37 +83,27 @@ export function searchProviderSkills(
     return enabledSkills;
   }
 
-  if (limit <= 0) {
-    return [];
-  }
-
   const ranked: Array<{
     item: ServerProviderSkill;
     score: number;
     tieBreaker: string;
   }> = [];
 
-  const useBoundedInsert = Number.isFinite(limit) && limit < enabledSkills.length;
   for (const skill of enabledSkills) {
     const score = scoreProviderSkill(skill, normalizedQuery);
     if (score === null) {
       continue;
     }
 
-    const candidate = {
-      item: skill,
-      score,
-      tieBreaker: `${formatProviderSkillDisplayName(skill).toLowerCase()}\u0000${skill.name}`,
-    };
-    if (useBoundedInsert) {
-      insertRankedSearchResult(ranked, candidate, limit);
-    } else {
-      ranked.push(candidate);
-    }
-  }
-
-  if (!useBoundedInsert) {
-    ranked.sort(compareRankedSearchResults);
+    insertRankedSearchResult(
+      ranked,
+      {
+        item: skill,
+        score,
+        tieBreaker: `${formatProviderSkillDisplayName(skill).toLowerCase()}\u0000${skill.name}`,
+      },
+      limit,
+    );
   }
 
   return ranked.map((entry) => entry.item);

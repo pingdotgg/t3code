@@ -54,6 +54,7 @@ describe("insertRankedSearchResult", () => {
     insertRankedSearchResult(ranked, { item: "a", score: 10, tieBreaker: "a" }, 2);
     insertRankedSearchResult(ranked, { item: "c", score: 30, tieBreaker: "c" }, 2);
     insertRankedSearchResult(ranked, { item: "b-late", score: 20, tieBreaker: "b" }, 2);
+    expect(ranked.map((entry) => entry.item)).toEqual(["a", "b"]);
     insertRankedSearchResult(ranked, { item: "b-better", score: 20, tieBreaker: "a" }, 2);
 
     expect(ranked.map((entry) => entry.item)).toEqual(["a", "b-better"]);

@@ -148,7 +148,7 @@ export function scoreQueryMatch(input: {
   return null;
 }
 
-export function compareRankedSearchResults<T>(
+function compareRankedSearchResults<T>(
   left: RankedSearchResult<T>,
   right: RankedSearchResult<T>,
 ): number {
@@ -161,12 +161,13 @@ export function compareRankedSearchResults<T>(
 function findInsertionIndex<T>(
   rankedEntries: RankedSearchResult<T>[],
   candidate: RankedSearchResult<T>,
+  highBound = rankedEntries.length,
 ): number {
   let low = 0;
-  let high = rankedEntries.length;
+  let high = highBound;
 
   while (low < high) {
-    const middle = low + Math.floor((high - low) / 2);
+    const middle = (low + high) >>> 1;
     const current = rankedEntries[middle];
     if (!current) {
       break;
@@ -191,14 +192,30 @@ export function insertRankedSearchResult<T>(
     return;
   }
 
+  const length = rankedEntries.length;
   // A full list rejects most candidates with one comparison against its last entry.
   const last = rankedEntries[limit - 1];
-  if (last !== undefined && compareRankedSearchResults(candidate, last) >= 0) {
+  if (last !== undefined) {
+    if (compareRankedSearchResults(candidate, last) >= 0) {
+      return;
+    }
+    const insertionIndex = findInsertionIndex(rankedEntries, candidate, limit - 1);
+    for (let index = length - 1; index > insertionIndex; index -= 1) {
+      rankedEntries[index] = rankedEntries[index - 1]!;
+    }
+    rankedEntries[insertionIndex] = candidate;
     return;
   }
 
-  rankedEntries.splice(findInsertionIndex(rankedEntries, candidate), 0, candidate);
-  if (rankedEntries.length > limit) {
-    rankedEntries.pop();
+  if (length === 0 || compareRankedSearchResults(candidate, rankedEntries[length - 1]!) >= 0) {
+    rankedEntries.push(candidate);
+    return;
   }
+
+  const insertionIndex = findInsertionIndex(rankedEntries, candidate, length - 1);
+  rankedEntries.push(rankedEntries[length - 1]!);
+  for (let index = length - 1; index > insertionIndex; index -= 1) {
+    rankedEntries[index] = rankedEntries[index - 1]!;
+  }
+  rankedEntries[insertionIndex] = candidate;
 }

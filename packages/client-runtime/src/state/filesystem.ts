@@ -95,103 +95,61 @@ export function getFilesystemBrowsePath(query: string, platform = "", enabled = 
   };
 }
 
-// Position penalties stay under 1000 for 255-character names, so tiers never overlap.
-const BROWSE_SCORE_TIERS = {
-  exactBase: 0,
-  prefixBase: 1000,
-  boundaryBase: 2000,
-  includesBase: 3000,
-  fuzzyBase: 4000,
-  boundaryMarkers: [" ", "-", "_", "."],
-} as const;
-
-function isAscii(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    if (value.charCodeAt(index) > 0x7f) {
-      return false;
-    }
-  }
-  return true;
-}
-
 export function filterFilesystemBrowseEntries(
   entries: ReadonlyArray<FilesystemBrowseEntry>,
   query: string,
 ) {
   // macOS Finder stores names decomposed (NFD), while typed text is composed (NFC).
-  const queryIsAscii = isAscii(query);
-  const normalizedQuery = queryIsAscii ? query : query.normalize("NFC");
+  const normalizedQuery = query.normalize("NFC");
   const lowerQuery = query.toLowerCase();
-  const lowerNormalizedQuery = queryIsAscii ? lowerQuery : normalizedQuery.toLowerCase();
+  const lowerNormalizedQuery = normalizedQuery.toLowerCase();
   const showHidden = query.startsWith(".");
-
-  let visibleEntries: FilesystemBrowseEntry[];
-  if (lowerQuery.length === 0) {
-    visibleEntries = entries.filter((entry) => showHidden || !entry.name.startsWith("."));
-  } else {
-    const matches: Array<{ entry: FilesystemBrowseEntry; score: number }> = [];
-    for (const entry of entries) {
-      if (!showHidden && entry.name.startsWith(".")) {
-        continue;
-      }
-      const lowerName = entry.name.toLowerCase();
-      const rawScore = scoreQueryMatch({
-        ...BROWSE_SCORE_TIERS,
-        value: lowerName,
-        query: lowerQuery,
-      });
-      let score = rawScore;
-      const nameIsAscii = isAscii(entry.name);
-      if (!queryIsAscii || !nameIsAscii) {
-        const lowerNormalizedName = nameIsAscii
-          ? lowerName
-          : entry.name.normalize("NFC").toLowerCase();
-        if (lowerNormalizedName !== lowerName || lowerNormalizedQuery !== lowerQuery) {
-          const normalizedScore = scoreQueryMatch({
-            ...BROWSE_SCORE_TIERS,
-            value: lowerNormalizedName,
-            query: lowerNormalizedQuery,
-          });
-          score =
-            rawScore === null
-              ? normalizedScore
-              : normalizedScore === null
-                ? rawScore
-                : Math.min(rawScore, normalizedScore);
-        }
-      }
-      if (score !== null) {
-        matches.push({ entry, score });
-      }
-    }
-    matches.sort((left, right) => left.score - right.score);
-    visibleEntries = matches.map((match) => match.entry);
-  }
-
-  let exactEntry: FilesystemBrowseEntry | null = null;
-  if (query.length > 0) {
-    exactEntry = visibleEntries.find((entry) => entry.name === query) ?? null;
-    if (exactEntry === null) {
-      let normalizedMatch: FilesystemBrowseEntry | null = null;
-      let normalizedMatchCount = 0;
-      for (const entry of visibleEntries) {
-        const nameIsAscii = isAscii(entry.name);
-        if (queryIsAscii && nameIsAscii) {
-          continue;
-        }
-        const normalizedName = nameIsAscii ? entry.name : entry.name.normalize("NFC");
-        if (normalizedName === normalizedQuery) {
-          normalizedMatchCount += 1;
-          if (normalizedMatchCount > 1) {
-            normalizedMatch = null;
-            break;
-          }
-          normalizedMatch = entry;
-        }
-      }
-      exactEntry = normalizedMatch;
-    }
-  }
+  const candidates = entries.filter((entry) => showHidden || !entry.name.startsWith("."));
+  const visibleEntries =
+    lowerQuery.length === 0
+      ? candidates
+      : candidates
+          .map((entry) => {
+            const options = {
+              // Position penalties stay under 1000 for 255-character names, so tiers never overlap.
+              query: lowerNormalizedQuery,
+              exactBase: 0,
+              prefixBase: 1000,
+              boundaryBase: 2000,
+              includesBase: 3000,
+              fuzzyBase: 4000,
+              boundaryMarkers: [" ", "-", "_", "."],
+            };
+            const rawScore = scoreQueryMatch({
+              ...options,
+              value: entry.name.toLowerCase(),
+              query: lowerQuery,
+            });
+            const normalizedScore = scoreQueryMatch({
+              ...options,
+              value: entry.name.normalize("NFC").toLowerCase(),
+            });
+            const score =
+              rawScore === null
+                ? normalizedScore
+                : normalizedScore === null
+                  ? rawScore
+                  : Math.min(rawScore, normalizedScore);
+            return { entry, score };
+          })
+          .filter((match): match is { entry: FilesystemBrowseEntry; score: number } => {
+            return match.score !== null;
+          })
+          .sort((left, right) => left.score - right.score)
+          .map((match) => match.entry);
+  const normalizedMatches = visibleEntries.filter(
+    (entry) => entry.name.normalize("NFC") === normalizedQuery,
+  );
+  const exactEntry =
+    query.length > 0
+      ? (visibleEntries.find((entry) => entry.name === query) ??
+        (normalizedMatches.length === 1 ? normalizedMatches[0] : null))
+      : null;
 
   return { visibleEntries, exactEntry };
 }
@@ -201,19 +159,13 @@ export function getFilesystemBrowseTabCompletion(
   visibleEntries: ReadonlyArray<FilesystemBrowseEntry>,
   filterQuery: string,
 ): { readonly name: string; readonly isComplete: boolean } | null {
-  const queryIsAscii = isAscii(filterQuery);
   const lowerQuery = filterQuery.toLowerCase();
-  const lowerNormalizedQuery = queryIsAscii
-    ? lowerQuery
-    : filterQuery.normalize("NFC").toLowerCase();
-  const prefixEntries = visibleEntries.filter((entry) => {
-    const lowerName = entry.name.toLowerCase();
-    if (lowerName.startsWith(lowerQuery)) return true;
-    const nameIsAscii = isAscii(entry.name);
-    if (queryIsAscii && nameIsAscii) return false;
-    const lowerNormalizedName = nameIsAscii ? lowerName : entry.name.normalize("NFC").toLowerCase();
-    return lowerNormalizedName.startsWith(lowerNormalizedQuery);
-  });
+  const lowerNormalizedQuery = filterQuery.normalize("NFC").toLowerCase();
+  const prefixEntries = visibleEntries.filter(
+    (entry) =>
+      entry.name.toLowerCase().startsWith(lowerQuery) ||
+      entry.name.normalize("NFC").toLowerCase().startsWith(lowerNormalizedQuery),
+  );
   const [first, ...rest] = prefixEntries;
   if (first === undefined) return null;
   if (rest.length === 0) return { name: first.name, isComplete: true };
