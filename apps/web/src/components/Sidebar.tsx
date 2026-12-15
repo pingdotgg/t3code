@@ -203,12 +203,8 @@ import {
   isThreadTriageAction,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
-import {
-  closeThreadPopout,
-  isThreadPoppedOut,
-  openThreadPopout,
-  threadPopoutsSupported,
-} from "../threadPopoutStore";
+import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
+import { popOutThread } from "../threadPopoutActions";
 import {
   applySidebarThreadDrop,
   groupSidebarThreadsByProject,
@@ -3367,7 +3363,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canMoveWorkspace: thread.workspace === undefined && canMoveThreadWorkspace(thread),
                 canTurnIntoProject: canTurnThreadIntoProject(threadRef),
                 canRename: !fromSearch,
-                canPopout: threadPopoutWindowsEnabled && threadPopoutsSupported,
+                // With Labs off, an open window still offers its way back.
+                canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
                 isPoppedOut: wasPoppedOut,
                 ...(threadKey === routeThreadKey
                   ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
@@ -3416,7 +3413,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "popout":
             if (wasPoppedOut) closeThreadPopout(threadRef);
-            else void openThreadPopout(threadRef);
+            else popOutThread(threadRef);
             return;
           case "settle":
             attemptSettle(threadRef);

@@ -116,9 +116,7 @@ export function useAssistantCitationTarget({
       const onWheel = (event: WheelEvent) => {
         if (event.deltaY !== 0) dismiss(true);
       };
-      const onNavigation = () => {
-        dismiss(true);
-      };
+      const onNavigation = () => dismiss(true);
       doc.addEventListener("keydown", onKeyDown);
       doc.addEventListener("pointerdown", onNavigation, true);
       citationViewport?.addEventListener("wheel", onWheel, { passive: true });

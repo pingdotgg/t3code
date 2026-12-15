@@ -269,5 +269,5 @@ export function focusTerminalViewport(input: {
   if (!input.canOperate || !input.visible) return false;
   input.mount.focus({ preventScroll: true });
   input.surface?.focus();
-  return input.mount.contains(document.activeElement);
+  return input.mount.contains(input.mount.ownerDocument.activeElement);
 }
