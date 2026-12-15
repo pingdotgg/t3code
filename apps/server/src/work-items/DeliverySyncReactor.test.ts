@@ -4,8 +4,11 @@ import {
   SourceControlProviderKind,
   WorkItemId,
   WorkItem,
+  type DeliveryEvidence,
+  type DeliveryScope,
   type RequirementIssueDetail,
   type IssueProvider,
+  type WorkItemDelivery,
   type PullRequestRef,
   type PullRequestSummary,
   WorkItemError,
@@ -37,6 +40,7 @@ import * as WorkItems from "./WorkItemService.ts";
 import * as Mcm from "./McmReleaseService.ts";
 import * as DeliverySync from "./DeliverySyncReactor.ts";
 import * as Settings from "../serverSettings.ts";
+import { resolveDeliveryWorkItemStatus } from "./deliveryDecision.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 const encodeItemJson = Schema.encodeEffect(Schema.fromJsonString(WorkItem));
 const isWorkItemError = Schema.is(WorkItemError);
@@ -63,6 +67,15 @@ interface SetupOptions {
   readonly linkUrl?: (url: string, index: number) => string;
   readonly settled?: boolean;
   readonly reopen?: boolean;
+  readonly planIds?: ReadonlyArray<string>;
+  readonly detail?: Partial<RequirementIssueDetail>;
+  readonly delivery?: Partial<WorkItemDelivery>;
+  readonly item?: Partial<Pick<WorkItem, "status" | "acceptedAt" | "version">>;
+  readonly readMcm?: (input: {
+    readonly planId: string;
+    readonly services: DeliveryScope["changedServices"];
+    readonly published: number;
+  }) => Effect.Effect<DeliveryEvidence["releases"], Mcm.McmReleaseError> | undefined;
   readonly summary?: PullRequestService.PullRequestService["Service"]["summary"];
   readonly issueProjectSources?: Record<
     string,
@@ -105,6 +118,7 @@ function setup(
     executions: [],
     submission: null,
     acceptedAt: null,
+    ...options.item,
     createdAt: "2026-11-13T00:00:00.000Z",
     updatedAt: "2026-11-13T00:00:00.000Z",
     delivery: {
@@ -132,11 +146,12 @@ function setup(
       evidence: {
         pullRequests: [],
         releases: [],
-        planIds: provider === "meituan" ? ["123"] : [],
+        planIds: options.planIds ?? (provider === "meituan" ? ["123"] : []),
         anomaly: null,
       },
       completionState: invalidCompletion ? "open" : "completed",
       ...(options.reopen ? { reopenRequest: { scopeRevision: 1, state: "open" } } : {}),
+      ...options.delivery,
     },
   };
   let closed = 0;
@@ -168,7 +183,9 @@ function setup(
     body: "",
     bodyFormat: "markdown",
     transitions: [{ value: "completed", label: "Complete", category: "DONE" }],
+    ...options.detail,
   };
+  let mutateCalls = 0;
   const settingsLayer = Layer.mock(Settings.ServerSettingsService)({
     getSettings: Effect.sync(() => ({
       ...DEFAULT_SERVER_SETTINGS,
@@ -199,14 +216,18 @@ function setup(
                 });
                 return detail;
               }).pipe(Effect.tap(() => (onReadHandler ? onReadHandler() : Effect.void))),
-            setState: () =>
+            setState: (input) =>
               failWrite
                 ? Effect.fail(
                     new RequirementIssueError({ operation: "setState", reason: "unavailable" }),
                   )
                 : Effect.sync(() => {
                     closed++;
-                    detail = { ...detail, state: "closed", stateCategory: "done" };
+                    detail = {
+                      ...detail,
+                      state: input.state,
+                      stateCategory: input.state === "open" ? "todo" : "done",
+                    };
                     return detail;
                   }),
           });
@@ -244,11 +265,15 @@ function setup(
             }),
         }),
         Layer.mock(Mcm.McmReleaseService)({
-          read: (_planId, _services, readOptions) =>
+          read: (planId, services, readOptions) =>
             Effect.gen(function* () {
               mcmReads++;
               mcmReadForceRefresh.push(readOptions?.forceRefresh);
               if (onMcmReadHandler) yield* onMcmReadHandler();
+              if (options.readMcm !== undefined) {
+                const custom = options.readMcm({ planId, services, published });
+                if (custom !== undefined) return yield* custom;
+              }
               if (mcmFailure !== undefined) {
                 return yield* new Mcm.McmReleaseError({
                   reason: mcmFailure,
@@ -257,18 +282,27 @@ function setup(
               }
               return (item.delivery?.scope.changedServices ?? [])
                 .slice(0, published)
-                .map((service) => ({ ...service, planId: "123", completed: true }));
+                .map((service) => ({ ...service, planId, completed: true }));
             }),
         }),
         Layer.mock(WorkItems.WorkItemService)({
           get: (id) =>
             onGetHandler ? onGetHandler(id).pipe(Effect.as(item)) : Effect.succeed(item),
-          mutate: () => Effect.succeed({ item, replayed: false }),
+          mutate: () =>
+            Effect.sync(() => {
+              mutateCalls++;
+              return { item, replayed: false };
+            }),
           recordDelivery: (_id, version, delivery) =>
             Effect.gen(function* () {
               if (version !== item.version)
                 return yield* new WorkItemError({ code: "conflict", message: "Changed" });
-              item = { ...item, delivery, version: item.version + 1 };
+              item = {
+                ...item,
+                status: resolveDeliveryWorkItemStatus(item, delivery),
+                delivery,
+                version: item.version + 1,
+              };
               const json = yield* encodeItemJson(item);
               yield* sql`UPDATE work_items SET item_json = ${json} WHERE id = ${item.id}`;
               if (onRecordHandler) yield* onRecordHandler(item);
@@ -303,6 +337,7 @@ function setup(
     item: () => item,
     detail: () => detail,
     closed: () => closed,
+    mutates: () => mutateCalls,
     reads: () => reads,
     readTransitions: () => readTransitions,
     issueReadCalls: () => issueReadCalls,
@@ -317,6 +352,20 @@ function setup(
     edit: () =>
       Effect.gen(function* () {
         item = { ...item, title: "Changed title", version: item.version + 1 };
+        const sql = yield* SqlClient.SqlClient;
+        const json = yield* encodeItemJson(item);
+        yield* sql`UPDATE work_items SET item_json = ${json} WHERE id = ${item.id}`;
+      }),
+    setPlanIds: (planIds: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        item = {
+          ...item,
+          delivery: {
+            ...item.delivery!,
+            evidence: { ...item.delivery!.evidence, planIds: [...planIds] },
+          },
+          version: item.version + 1,
+        };
         const sql = yield* SqlClient.SqlClient;
         const json = yield* encodeItemJson(item);
         yield* sql`UPDATE work_items SET item_json = ${json} WHERE id = ${item.id}`;
@@ -378,7 +427,12 @@ function backlog(read: (id: string) => Effect.Effect<void, RequirementIssueError
               const current = items.get(id)!;
               if (current.version !== version)
                 return yield* new WorkItemError({ code: "conflict", message: "Changed" });
-              const updated = { ...current, version: version + 1, delivery };
+              const updated = {
+                ...current,
+                status: resolveDeliveryWorkItemStatus(current, delivery),
+                version: version + 1,
+                delivery,
+              };
               const json = yield* encodeItemJson(updated);
               yield* sql`UPDATE work_items SET item_json = ${json} WHERE id = ${id}`;
               items.set(id, updated);
@@ -551,14 +605,18 @@ it.effect(
       yield* sync.drain();
       expect(test.closed()).toBe(1);
       expect(test.item().delivery?.syncedRevision).toBe(1);
+      expect(test.item().status).toBe("done");
+      expect(test.item().acceptedAt).toBeNull();
       yield* sync.drain();
       const stableVersion = test.item().version;
       yield* sync.drain();
       expect(test.item().version).toBe(stableVersion);
+      expect(test.item().status).toBe("done");
       test.reopen();
       yield* sync.drain();
       expect(test.closed()).toBe(1);
       expect(test.item().delivery?.evidence.anomaly).toContain("reopened");
+      expect(test.item().status).toBe("in_progress");
     }).pipe(Effect.provide(test.layer), Effect.scoped);
   },
 );
@@ -733,6 +791,11 @@ it.effect(
       yield* sync.drain();
       expect(test.mcmReads()).toBe(1);
       expect(test.item().delivery?.syncError).toBeTruthy();
+      expect(test.item().delivery?.externalState).toBe("open");
+      expect(test.item().delivery?.externalStateCategory).toBe("todo");
+      expect(test.item().delivery?.evidence.pullRequests).toEqual(
+        test.item().delivery?.scope.requiredPullRequests.map((url) => ({ url, merged: true })),
+      );
 
       // A remote "not found" may be a transient lookup or a missing dependency, so the same item
       // version probes again once the one-minute backoff elapses instead of parking forever.
@@ -1239,77 +1302,91 @@ it.effect("reopenRequest forces issue reads to bypass the cache", () => {
   }).pipe(Effect.provide(test.layer), Effect.scoped);
 });
 
+type RealIssueOptions = Pick<SetupOptions, "issueProjectSources" | "issueService">;
+
+function realIssueProgressSource(initial: Pick<RequirementIssueDetail, "state" | "stateCategory">) {
+  const projectId = ProjectId.make("project-1");
+  let detail: RequirementIssueDetail = {
+    id: "1",
+    url: "https://mep.sankuai.com/app/ones/space/123/workItem/requirement/detail/1",
+    title: "Deliver feature",
+    ...initial,
+    type: "issue",
+    assignees: [],
+    priority: "",
+    updatedAt: "",
+    body: "",
+    bodyFormat: "markdown",
+    transitions: [{ value: "completed", label: "Complete", category: "DONE" }],
+  };
+  const provider = fakeSourceControlProvider("meituan", {
+    issueBoard: {
+      read: (readInput) =>
+        Effect.sync(() =>
+          readInput.includeTransitions === false ? { ...detail, transitions: [] } : detail,
+        ),
+      people: () => Effect.die("unexpected people"),
+      metadata: () => Effect.die("unexpected metadata"),
+      create: () => Effect.die("unexpected create"),
+      setState: () =>
+        Effect.sync(() => {
+          detail = { ...detail, state: "closed", stateCategory: "done" };
+        }),
+      search: () => Effect.succeed({ issues: [], hasMore: false }),
+    },
+  });
+  const options: RealIssueOptions = {
+    issueProjectSources: {
+      [projectId]: [{ provider: "meituan", host: "mep.sankuai.com", scope: "123" }],
+    },
+    issueService: ({ cacheLayer, settingsLayer }) =>
+      Layer.effect(Issues.IssueService, Issues.make).pipe(
+        Layer.provideMerge(cacheLayer),
+        Layer.provide(
+          Layer.mergeAll(
+            KeyValueStore.layerMemory,
+            NodeCrypto.layer,
+            settingsLayer,
+            Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+              namedProjectsRoot: "/projects",
+              scratchRoot: Effect.succeedNone,
+            } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"]),
+            Layer.succeed(Projects.ProjectService, {
+              getShell: () =>
+                Effect.succeedSome({
+                  id: projectId,
+                  title: "project",
+                  workspaceRoot: "/project",
+                  defaultModelSelection: null,
+                  scripts: [],
+                  createdAt: "2026-01-01T00:00:00Z",
+                  updatedAt: "2026-01-01T00:00:00Z",
+                }),
+            } as unknown as Projects.ProjectService["Service"]),
+            Layer.succeed(Providers.SourceControlProviderRegistry, {
+              resolveLink: () => Effect.undefined,
+              get: () => Effect.succeed(provider),
+              resolveHandle: () => Effect.succeed({ provider, context: null }),
+            } as unknown as Providers.SourceControlProviderRegistry["Service"]),
+          ),
+        ),
+      ),
+  };
+  return {
+    projectId,
+    options,
+    reopen: () => {
+      detail = { ...detail, state: "open", stateCategory: "todo" };
+    },
+  };
+}
+
 it.effect(
   "settled background poll detects a reopened MEP ONES issue through the real IssueService cache",
   () => {
-    const projectId = ProjectId.make("project-1");
-    let detail: RequirementIssueDetail = {
-      id: "1",
-      url: "https://mep.sankuai.com/app/ones/space/123/workItem/requirement/detail/1",
-      title: "Deliver feature",
-      state: "open",
-      stateCategory: "todo",
-      type: "issue",
-      assignees: [],
-      priority: "",
-      updatedAt: "",
-      body: "",
-      bodyFormat: "markdown",
-      transitions: [{ value: "completed", label: "Complete", category: "DONE" }],
-    };
-    const provider = fakeSourceControlProvider("meituan", {
-      issueBoard: {
-        read: (readInput) =>
-          Effect.sync(() =>
-            readInput.includeTransitions === false ? { ...detail, transitions: [] } : detail,
-          ),
-        people: () => Effect.die("unexpected people"),
-        metadata: () => Effect.die("unexpected metadata"),
-        create: () => Effect.die("unexpected create"),
-        setState: () =>
-          Effect.sync(() => {
-            detail = { ...detail, state: "closed", stateCategory: "done" };
-          }),
-        search: () => Effect.succeed({ issues: [], hasMore: false }),
-      },
-    });
-    const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
-      issueProjectSources: {
-        [projectId]: [{ provider: "meituan", host: "mep.sankuai.com", scope: "123" }],
-      },
-      issueService: ({ cacheLayer, settingsLayer }) =>
-        Layer.effect(Issues.IssueService, Issues.make).pipe(
-          Layer.provideMerge(cacheLayer),
-          Layer.provide(
-            Layer.mergeAll(
-              KeyValueStore.layerMemory,
-              NodeCrypto.layer,
-              settingsLayer,
-              Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-                namedProjectsRoot: "/projects",
-                scratchRoot: Effect.succeedNone,
-              } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"]),
-              Layer.succeed(Projects.ProjectService, {
-                getShell: () =>
-                  Effect.succeedSome({
-                    id: projectId,
-                    title: "project",
-                    workspaceRoot: "/project",
-                    defaultModelSelection: null,
-                    scripts: [],
-                    createdAt: "2026-01-01T00:00:00Z",
-                    updatedAt: "2026-01-01T00:00:00Z",
-                  }),
-              } as unknown as Projects.ProjectService["Service"]),
-              Layer.succeed(Providers.SourceControlProviderRegistry, {
-                resolveLink: () => Effect.undefined,
-                get: () => Effect.succeed(provider),
-                resolveHandle: () => Effect.succeed({ provider, context: null }),
-              } as unknown as Providers.SourceControlProviderRegistry["Service"]),
-            ),
-          ),
-        ),
-    });
+    const source = realIssueProgressSource({ state: "open", stateCategory: "todo" });
+    const { projectId } = source;
+    const test = setup("meituan", 2, false, "meituanIntegrationEnabled", source.options);
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const sync = yield* DeliverySync.DeliverySyncReactor;
@@ -1337,10 +1414,541 @@ it.effect(
       ).toBe("done");
 
       // Reopen externally; the 15-minute steady settled poll must detect it despite the warm cache.
-      detail = { ...detail, state: "open", stateCategory: "todo" };
+      source.reopen();
       yield* TestClock.adjust("1 minute");
       const updated = yield* Queue.take(recorded);
       expect(updated.delivery?.evidence.anomaly).toContain("reopened");
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect(
+  "completes an externally done ONES issue without scheduling MCM work and settles its polling",
+  () => {
+    const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+      planIds: [],
+      detail: { state: "已上线", stateCategory: "done" },
+    });
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+      yield* TestClock.adjust("0 seconds");
+      const item = test.item();
+      const json = yield* encodeItemJson(item);
+      yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+      yield* sync.drain();
+      const actions = yield* sql<{
+        found: number;
+      }>`SELECT 1 AS found FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND kind = 'create_mcm'`;
+      expect(actions).toHaveLength(0);
+      expect(test.mutates()).toBe(0);
+      expect(test.item().delivery?.externalStateCategory).toBe("done");
+      expect(test.item().delivery?.syncedRevision).toBeUndefined();
+
+      const baselineReads = test.reads();
+      const baselineMcmReads = test.mcmReads();
+      const gets = yield* Queue.unbounded<WorkItemId>();
+      test.onGet((id) => Queue.offer(gets, id));
+      for (let minute = 1; minute <= 14; minute++) {
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.take(gets)).toBe(item.id);
+      }
+      expect(test.reads()).toBe(baselineReads);
+      expect(test.mcmReads()).toBe(baselineMcmReads);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect("creates an MCM action while an ONES issue is still open", () => {
+  const test = setup("meituan", 2, false, "meituanIntegrationEnabled", { planIds: [] });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    const item = test.item();
+    const json = yield* encodeItemJson(item);
+    yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+    yield* sync.drain();
+    const actions = yield* sql<{
+      found: number;
+    }>`SELECT 1 AS found FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND kind = 'create_mcm'`;
+    expect(actions).toHaveLength(1);
+    expect(test.mutates()).toBe(1);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect("still reads MCM evidence when plans are reported after the ONES issue is done", () => {
+  const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+    planIds: [],
+    detail: { state: "已上线", stateCategory: "done" },
+  });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    const item = test.item();
+    const json = yield* encodeItemJson(item);
+    yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+    yield* sync.drain();
+    expect(test.item().delivery?.syncedRevision).toBeUndefined();
+    const readsBefore = test.reads();
+    const mcmReadsBefore = test.mcmReads();
+    yield* test.setPlanIds(["123"]);
+    test.publish(2);
+    yield* sync.refresh(item.id);
+    expect(test.reads()).toBe(readsBefore + 1);
+    expect(test.mcmReads()).toBe(mcmReadsBefore + 1);
+    expect(test.item().delivery?.syncedRevision).toBe(1);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect("settled poll detects a reopened externally done ONES issue despite a warm cache", () => {
+  const source = realIssueProgressSource({ state: "已上线", stateCategory: "done" });
+  const { projectId } = source;
+  const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+    ...source.options,
+    planIds: [],
+  });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    const issueService = yield* Issues.IssueService;
+    const recorded = yield* Queue.unbounded<WorkItem>();
+    test.onRecord((updated) => Queue.offer(recorded, updated));
+    yield* TestClock.adjust("0 seconds");
+    const item = test.item();
+    const json = yield* encodeItemJson(item);
+    yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+    yield* sync.drain();
+    expect(test.item().delivery?.externalStateCategory).toBe("done");
+    expect(test.item().delivery?.syncedRevision).toBeUndefined();
+    expect(
+      yield* sql<{
+        found: number;
+      }>`SELECT 1 AS found FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND kind = 'create_mcm'`,
+    ).toHaveLength(0);
+    yield* Queue.takeAll(recorded);
+
+    // Simulate a UI read shortly before the 15-minute settled poll, while the issue is still done.
+    yield* TestClock.adjust("14 minutes");
+    expect(
+      (yield* issueService.read({
+        projectId,
+        provider: "meituan",
+        scope: "123",
+        id: "1",
+      })).stateCategory,
+    ).toBe("done");
+
+    source.reopen();
+    yield* TestClock.adjust("1 minute");
+    const updated = yield* Queue.take(recorded);
+    expect(updated.delivery?.evidence.anomaly).toContain("reopened");
+    expect(test.mutates()).toBe(0);
+    expect(
+      yield* sql<{
+        found: number;
+      }>`SELECT 1 AS found FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND kind = 'create_mcm'`,
+    ).toHaveLength(0);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect("reopens an externally done ONES issue on an explicit reopen request", () => {
+  const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+    planIds: [],
+    reopen: true,
+    detail: { state: "已上线", stateCategory: "done" },
+    delivery: {
+      syncedRevision: 1,
+      externalStateCategory: "done",
+      evidence: {
+        pullRequests: [],
+        releases: [],
+        planIds: [],
+        anomaly: "The external issue was reopened. Confirm before resuming automatic completion.",
+      },
+    },
+  });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    const item = test.item();
+    const json = yield* encodeItemJson(item);
+    yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+    yield* sync.drain();
+    expect(test.closed()).toBe(1);
+    const delivery = test.item().delivery;
+    expect(delivery?.reopenRequest).toBeUndefined();
+    expect(delivery?.syncedRevision).toBeUndefined();
+    expect(delivery?.evidence.anomaly).toBeNull();
+    expect(delivery?.externalStateCategory).toBe("todo");
+    expect(delivery?.externalState).toBe("open");
+    expect(delivery?.scope.confirmedRevision).toBeNull();
+    expect(test.issueReadCalls().every((call) => call.forceRefresh === true)).toBe(true);
+    expect(
+      yield* sql<{
+        found: number;
+      }>`SELECT 1 AS found FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND kind = 'create_mcm'`,
+    ).toHaveLength(0);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+const insertWorkItem = (item: WorkItem) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const json = yield* encodeItemJson(item);
+    yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, 0, ${json})`;
+  });
+
+it.effect("promotes a legacy synced delivery item to done and keeps later drains stable", () => {
+  const prs = ["https://github.com/acme/app/pull/1", "https://github.com/acme/app/pull/2"];
+  const test = setup("github", 2, false, "meituanIntegrationEnabled", {
+    item: { status: "todo", acceptedAt: null },
+    detail: { state: "closed", stateCategory: "done" },
+    delivery: {
+      syncedRevision: 1,
+      externalState: "closed",
+      externalStateCategory: "done",
+      syncError: null,
+      evidence: {
+        pullRequests: prs.map((url) => ({ url, merged: true })),
+        releases: [],
+        planIds: [],
+        anomaly: null,
+      },
+    },
+  });
+  return Effect.gen(function* () {
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    yield* insertWorkItem(test.item());
+    yield* sync.drain();
+    expect(test.closed()).toBe(0);
+    expect(test.item().status).toBe("done");
+    expect(test.item().acceptedAt).toBeNull();
+    const version = test.item().version;
+    yield* sync.drain();
+    expect(test.item().version).toBe(version);
+    expect(test.item().status).toBe("done");
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect(
+  "does not flag a reopened anomaly when an unfinished delivery briefly turns done externally",
+  () => {
+    const test = setup("meituan", 1, false, "meituanIntegrationEnabled", {
+      detail: { state: "已上线", stateCategory: "done" },
+    });
+    return Effect.gen(function* () {
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+      yield* insertWorkItem(test.item());
+      yield* sync.drain();
+      expect(test.item().delivery?.externalStateCategory).toBe("done");
+      expect(test.item().delivery?.syncedRevision).toBeUndefined();
+      expect(test.item().status).not.toBe("done");
+
+      test.reopen();
+      yield* sync.drain();
+      const delivery = test.item().delivery;
+      expect(delivery?.evidence.anomaly).toBeNull();
+      expect(delivery?.externalStateCategory).toBe("todo");
+      expect(delivery?.syncedRevision).toBeUndefined();
+      expect(test.item().status).not.toBe("done");
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect("wakes an externally done delivery immediately when its last PR merges", () => {
+  const test = setup("meituan", 1, false, "meituanIntegrationEnabled", {
+    detail: { state: "已上线", stateCategory: "done" },
+  });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    const item = test.item();
+    yield* TestClock.adjust("0 seconds");
+    yield* insertWorkItem(item);
+    test.publish(2);
+    yield* sync.drain();
+    expect(test.closed()).toBe(0);
+    expect(test.item().delivery?.syncedRevision).toBeUndefined();
+
+    const gets = yield* Queue.unbounded<WorkItemId>();
+    test.onGet((id) => Queue.offer(gets, id));
+    const readsBefore = test.reads();
+    test.setMergedCount(2);
+    yield* TestClock.adjust("1 minute");
+    expect(yield* Queue.take(gets)).toBe(item.id);
+    expect(test.reads()).toBeGreaterThan(readsBefore);
+    expect(test.item().status).toBe("done");
+    expect(test.item().delivery?.syncedRevision).toBe(1);
+    expect(
+      yield* sql<{
+        found: number;
+      }>`SELECT 1 AS found FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND kind = 'create_mcm'`,
+    ).toHaveLength(0);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect(
+  "keeps verified release evidence when a known MCM plan turns transiently not-found",
+  () => {
+    const test = setup("meituan", 2, false, "meituanIntegrationEnabled", { planIds: ["123"] });
+    return Effect.gen(function* () {
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+      yield* TestClock.adjust("0 seconds");
+      const item = test.item();
+      yield* insertWorkItem(item);
+      test.publish(2);
+      yield* sync.drain();
+      expect(test.closed()).toBe(1);
+      expect(test.item().delivery?.syncedRevision).toBe(1);
+      const releases = test.item().delivery?.evidence.releases;
+      expect(releases).toHaveLength(2);
+
+      test.failMcm("not-found");
+      const refreshed = yield* sync.refresh(item.id);
+      expect(refreshed.item.delivery?.evidence.releases).toEqual(releases);
+      expect(refreshed.item.status).toBe("done");
+      expect(refreshed.item.delivery?.evidence.anomaly).toBeNull();
+      expect(refreshed.item.delivery?.syncError).toBeNull();
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect(
+  "rolls back an automatically closed ONES item when a completed release disappears",
+  () => {
+    const test = setup("meituan", 2);
+    return Effect.gen(function* () {
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+      yield* insertWorkItem(test.item());
+      test.publish(2);
+      yield* sync.drain();
+      expect(test.closed()).toBe(1);
+      expect(test.item().status).toBe("done");
+      expect(test.item().acceptedAt).toBeNull();
+      test.publish(0);
+      yield* sync.drain();
+      expect(test.item().delivery?.evidence.anomaly).toContain("no longer covers");
+      expect(test.item().status).toBe("in_progress");
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect("rolls back an automatically closed item when the external issue is reopened", () => {
+  const test = setup("github", 2);
+  return Effect.gen(function* () {
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    yield* insertWorkItem(test.item());
+    yield* sync.drain();
+    expect(test.closed()).toBe(1);
+    expect(test.item().status).toBe("done");
+    test.reopen();
+    yield* sync.drain();
+    expect(test.item().delivery?.evidence.anomaly).toContain("reopened");
+    expect(test.item().status).toBe("in_progress");
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect("rolls back an automatically closed item once a reopen request is completed", () => {
+  const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+    reopen: true,
+    item: { status: "done", acceptedAt: null },
+  });
+  return Effect.gen(function* () {
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    yield* insertWorkItem(test.item());
+    yield* sync.drain();
+    expect(test.item().delivery?.reopenRequest).toBeUndefined();
+    expect(test.item().delivery?.externalStateCategory).toBe("todo");
+    expect(test.item().status).toBe("in_progress");
+    expect(test.item().acceptedAt).toBeNull();
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect(
+  "isolates a missing MCM plan when the external issue is already done and settles its polling",
+  () => {
+    const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+      planIds: ["404-missing"],
+      detail: { state: "已上线", stateCategory: "done" },
+      readMcm: ({ planId }) =>
+        planId === "404-missing"
+          ? Effect.fail(
+              new Mcm.McmReleaseError({
+                reason: "not-found",
+                cause: new Error("MCM plan was not found"),
+              }),
+            )
+          : undefined,
+    });
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+      yield* TestClock.adjust("0 seconds");
+      const item = test.item();
+      yield* insertWorkItem(item);
+      yield* sync.drain();
+      const delivery = test.item().delivery;
+      expect(delivery?.externalState).toBe("已上线");
+      expect(delivery?.externalStateCategory).toBe("done");
+      expect(delivery?.evidence.pullRequests).toEqual(
+        delivery?.scope.requiredPullRequests.map((url) => ({ url, merged: true })),
+      );
+      expect(delivery?.evidence.releases).toEqual([]);
+      expect(delivery?.syncError).toBeNull();
+      expect(delivery?.syncedRevision).toBeUndefined();
+      expect(test.item().status).toBe("done");
+      expect(test.mutates()).toBe(0);
+      expect(
+        yield* sql<{
+          found: number;
+        }>`SELECT 1 AS found FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND kind = 'create_mcm'`,
+      ).toHaveLength(0);
+
+      const baselineReads = test.reads();
+      const baselineMcmReads = test.mcmReads();
+      const gets = yield* Queue.unbounded<WorkItemId>();
+      test.onGet((id) => Queue.offer(gets, id));
+      for (let minute = 1; minute <= 14; minute++) {
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.take(gets)).toBe(item.id);
+      }
+      expect(test.reads()).toBe(baselineReads);
+      expect(test.mcmReads()).toBe(baselineMcmReads);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect("completes delivery through a valid plan when another MCM plan is missing", () => {
+  const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+    planIds: ["404-missing", "123-valid"],
+    readMcm: ({ planId }) =>
+      planId === "404-missing"
+        ? Effect.fail(
+            new Mcm.McmReleaseError({
+              reason: "not-found",
+              cause: new Error("MCM plan was not found"),
+            }),
+          )
+        : undefined,
+  });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    const item = test.item();
+    yield* insertWorkItem(item);
+    test.publish(2);
+    yield* sync.drain();
+    const updated = test.item();
+    expect(test.closed()).toBe(1);
+    expect(updated.status).toBe("done");
+    expect(updated.acceptedAt).toBeNull();
+    expect(updated.delivery?.syncedRevision).toBe(1);
+    expect(updated.delivery?.syncError).toBeNull();
+    expect(updated.delivery?.evidence.releases).toHaveLength(2);
+    expect(updated.delivery?.evidence.pullRequests).toEqual(
+      updated.delivery?.scope.requiredPullRequests.map((url) => ({ url, merged: true })),
+    );
+    expect(test.mutates()).toBe(0);
+    expect(
+      yield* sql<{
+        found: number;
+      }>`SELECT 1 AS found FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND kind = 'create_mcm'`,
+    ).toHaveLength(0);
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect("persists valid evidence for a partial MCM plan set and backs off a missing plan", () => {
+  const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+    planIds: ["404-missing", "123-valid"],
+    readMcm: ({ planId }) =>
+      planId === "404-missing"
+        ? Effect.fail(
+            new Mcm.McmReleaseError({
+              reason: "not-found",
+              cause: new Error("MCM plan was not found"),
+            }),
+          )
+        : undefined,
+  });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sync = yield* DeliverySync.DeliverySyncReactor;
+    const item = test.item();
+    yield* insertWorkItem(item);
+    test.publish(1);
+    yield* sync.drain();
+    const updated = test.item();
+    expect(updated.status).toBe("todo");
+    expect(updated.delivery?.externalState).toBe("open");
+    expect(updated.delivery?.externalStateCategory).toBe("todo");
+    expect(updated.delivery?.evidence.pullRequests).toEqual(
+      updated.delivery?.scope.requiredPullRequests.map((url) => ({ url, merged: true })),
+    );
+    expect(updated.delivery?.evidence.releases).toHaveLength(1);
+    expect(updated.delivery?.syncError).toBe(
+      "Could not synchronize delivery: MCM plan #404-missing was not found. Check the plan identifier.",
+    );
+    expect(test.mutates()).toBe(0);
+    expect(
+      yield* sql<{
+        found: number;
+      }>`SELECT 1 AS found FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND kind = 'create_mcm'`,
+    ).toHaveLength(0);
+
+    const readsAfterFailure = test.mcmReads();
+    expect(readsAfterFailure).toBe(2);
+    yield* sync.drain();
+    expect(test.mcmReads()).toBe(readsAfterFailure);
+
+    const refreshed = yield* sync.refresh(item.id);
+    expect(test.mcmReads()).toBe(readsAfterFailure + 2);
+    expect(refreshed.item.status).toBe("todo");
+    expect(refreshed.item.delivery?.externalState).toBe("open");
+    expect(refreshed.item.delivery?.evidence.pullRequests).toHaveLength(2);
+    expect(refreshed.item.delivery?.evidence.releases).toHaveLength(1);
+    expect(refreshed.item.delivery?.syncError).toContain("#404-missing");
+  }).pipe(Effect.provide(test.layer), Effect.scoped);
+});
+
+it.effect.each(["unauthenticated", "forbidden", "command-failed"] as const)(
+  "keeps %s MCM failures fail-fast instead of isolating them as missing plans",
+  (reason) => {
+    const test = setup("meituan", 2, false, "meituanIntegrationEnabled", {
+      planIds: ["123"],
+      readMcm: () =>
+        Effect.fail(
+          new Mcm.McmReleaseError({
+            reason,
+            cause: new Error("MCM access failed"),
+          }),
+        ),
+    });
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const sync = yield* DeliverySync.DeliverySyncReactor;
+      const item = test.item();
+      yield* insertWorkItem(item);
+      test.publish(2);
+      yield* sync.drain();
+      const updated = test.item();
+      expect(updated.delivery?.syncError).toContain("Could not synchronize delivery:");
+      expect(updated.delivery?.externalState).toBeUndefined();
+      expect(updated.delivery?.evidence.pullRequests).toEqual([]);
+      expect(updated.status).not.toBe("done");
+      expect(test.closed()).toBe(0);
+      expect(test.mutates()).toBe(0);
+      expect(
+        yield* sql<{
+          found: number;
+        }>`SELECT 1 AS found FROM work_item_delivery_actions WHERE work_item_id = ${item.id} AND kind = 'create_mcm'`,
+      ).toHaveLength(0);
+
+      const manual = yield* Effect.result(sync.refresh(item.id));
+      expect(manual._tag).toBe("Failure");
+      if (manual._tag === "Failure") {
+        expect(isWorkItemError(manual.failure)).toBe(true);
+        expect(manual.failure.code).toBe("execution");
+      }
     }).pipe(Effect.provide(test.layer), Effect.scoped);
   },
 );

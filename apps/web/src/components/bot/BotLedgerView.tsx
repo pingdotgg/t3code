@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  botLedgerItemDisplayStatus,
   partitionBotLedgerItems,
   type BotLedgerDelivery,
+  type BotLedgerDisplayStatus,
 } from "@t3tools/client-runtime/bot-ledger";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -19,7 +21,7 @@ import {
   type WorkItemSummary,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -834,12 +836,13 @@ export function BotLedgerView({
   );
 }
 
-const LEDGER_STATUS_LABELS = {
+const LEDGER_STATUS_LABELS: Readonly<Record<BotLedgerDisplayStatus, string | Msg>> = {
   todo: msg`To do`,
   in_progress: msg`In progress`,
   in_review: msg`In review`,
   done: msg`Done`,
-} as const;
+  archived: msg`Archived`,
+};
 
 function DeliveryRow({
   delivery,
@@ -935,7 +938,7 @@ function DeliveryRow({
       </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="rounded-full border border-border/60 px-1.5 text-2xs text-muted-foreground">
-          {m(LEDGER_STATUS_LABELS[item.status])}
+          {m(LEDGER_STATUS_LABELS[botLedgerItemDisplayStatus(item)])}
         </span>
         <span className="text-2xs tabular-nums text-muted-foreground">
           {gt`PR`} {summary.mergedPullRequests}/{summary.requiredPullRequests}
@@ -986,7 +989,7 @@ function TodoRow({
         </span>
         <span className="shrink-0 text-2xs text-muted-foreground">{projectTitle}</span>
         <span className="shrink-0 rounded-full border border-border/60 px-1.5 text-2xs text-muted-foreground">
-          {m(LEDGER_STATUS_LABELS[item.status])}
+          {m(LEDGER_STATUS_LABELS[botLedgerItemDisplayStatus(item)])}
         </span>
       </button>
       <div className="flex shrink-0 items-center gap-1">
@@ -1213,7 +1216,7 @@ function LedgerBody({
                       {item.issue ? `#${item.issue.id}` : projectTitle(item.projectId)}
                     </span>
                     <span className="shrink-0 rounded-full border border-border/60 px-1.5 text-2xs text-muted-foreground">
-                      {m(LEDGER_STATUS_LABELS[item.status])}
+                      {m(LEDGER_STATUS_LABELS[botLedgerItemDisplayStatus(item)])}
                     </span>
                   </button>
                 </div>

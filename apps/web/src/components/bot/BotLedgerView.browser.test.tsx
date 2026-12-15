@@ -6,7 +6,10 @@ const ENV = EnvironmentId.make("env:local");
 const OTHER_ENV = EnvironmentId.make("env:remote");
 const PROJECT = ProjectId.make("proj:1");
 
-const queryState = vi.hoisted(() => ({ isPending: true }));
+const queryState = vi.hoisted(() => ({
+  isPending: true,
+  items: null as ReadonlyArray<unknown> | null,
+}));
 
 const noop = () => {};
 
@@ -34,8 +37,9 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
   // Cold start: the ledger has no loaded items yet, which used to hand the deep-link effect a new
   // empty array on every render.
-  useEnvironmentQuery: (() => ({
-    data: null,
+  useEnvironmentQuery: ((atom: { readonly kind?: string } | null) => ({
+    data:
+      atom?.kind === "workItems" && queryState.items !== null ? { items: queryState.items } : null,
     isPending: queryState.isPending,
     error: null,
     refresh: noop,
@@ -45,7 +49,7 @@ vi.mock(import("../../state/server"), async (importOriginal) => ({
   ...(await importOriginal()),
   primaryServerKeybindingsAtom: {} as never,
   serverEnvironment: {
-    workItemsLive: () => ({}),
+    workItemsLive: () => ({ kind: "workItems" }),
     mutateWorkItem: { permissionAtom: () => ({}) },
     refreshWorkItemDelivery: { permissionAtom: () => ({}) },
     configValueAtom: () => ({}),
@@ -93,6 +97,7 @@ vi.mock(import("../issue/IssuesPage"), () => ({
 vi.mock(import("../pullRequest/PullRequestDetailPanel"), () => ({
   PullRequestDetailPanel: () => <div />,
 }));
+import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import {
   REQUIREMENTS_PANEL_REF,
@@ -108,8 +113,9 @@ function renderLedger(search: BotSearch) {
   );
 }
 
-function resetLedgerState() {
-  queryState.isPending = true;
+function resetLedgerState(items?: ReadonlyArray<unknown>) {
+  queryState.isPending = items === undefined;
+  queryState.items = items ?? null;
   useRightPanelStore.setState({
     byThreadKey: {},
     threadPanelVisibilityByThreadKey: {},
@@ -184,4 +190,84 @@ it("opens a cross-environment issue URL as an issue instead of borrowing this le
       REQUIREMENTS_PANEL_REF,
     ),
   ).toMatchObject({ kind: "issue", environmentId: OTHER_ENV, key: "17" });
+});
+
+it("shows Done for closed deliveries and Archived for archived items in the closed section", async () => {
+  const now = "2099-01-01T00:00:00.000Z";
+  const baseItem = {
+    projectId: PROJECT,
+    description: "",
+    specRevision: 1,
+    version: 1,
+    priority: "P2",
+    createdAt: now,
+    updatedAt: now,
+    executionCount: 0,
+    activeExecutionCount: 0,
+  };
+  resetLedgerState([
+    {
+      ...baseItem,
+      id: WorkItemId.make("legacy-closed"),
+      title: "Legacy closed delivery",
+      status: "todo",
+      archived: false,
+      issue: {
+        provider: "meituan",
+        repository: "123",
+        id: "7",
+        url: "https://example.com/7",
+      },
+      deliverySummary: {
+        revision: 1,
+        progress: "delivery_complete",
+        mergedPullRequests: 1,
+        requiredPullRequests: 1,
+        releasedServices: 1,
+        changedServices: 1,
+        synced: true,
+        error: null,
+      },
+    },
+    {
+      ...baseItem,
+      id: WorkItemId.make("archived-active"),
+      title: "Archived active delivery",
+      status: "in_progress",
+      archived: true,
+      issue: {
+        provider: "github",
+        repository: "acme/app",
+        id: "9",
+        url: "https://example.com/9",
+      },
+      deliverySummary: {
+        revision: 1,
+        progress: "awaiting_merge",
+        mergedPullRequests: 0,
+        requiredPullRequests: 1,
+        releasedServices: 0,
+        changedServices: 0,
+        synced: false,
+        error: null,
+      },
+    },
+  ]);
+  const screen = await renderLedger({});
+  try {
+    await userEvent.click(page.getByRole("button", { name: /Closed & archived/ }));
+    const rowText = (title: string) =>
+      [...screen.container.querySelectorAll("button")].find((button) =>
+        button.textContent?.includes(title),
+      )?.textContent ?? "";
+    expect(rowText("Legacy closed delivery")).toContain("Legacy closed delivery");
+    expect(rowText("Legacy closed delivery")).toContain("Done");
+    expect(rowText("Legacy closed delivery")).not.toContain("To do");
+    expect(rowText("Archived active delivery")).toContain("Archived active delivery");
+    expect(rowText("Archived active delivery")).toContain("Archived");
+    expect(rowText("Archived active delivery")).not.toContain("In progress");
+  } finally {
+    await screen.unmount();
+    screen.container.remove();
+  }
 });

@@ -52,7 +52,15 @@ export function deliveryStages(
       key: "release",
       label: t("Release"),
       state:
-        provider === "github" ? "skipped" : released ? "complete" : merged ? "active" : "pending",
+        provider === "github"
+          ? "skipped"
+          : released
+            ? "complete"
+            : complete
+              ? "unknown"
+              : merged
+                ? "active"
+                : "pending",
     },
     { key: "complete", label: t("Complete"), state: complete ? "complete" : "pending" },
   ] as const;

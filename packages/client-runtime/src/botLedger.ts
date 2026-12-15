@@ -31,17 +31,32 @@ function updatedAtMs(item: WorkItemSummary): number | null {
   return Number.isNaN(parsed) ? null : parsed;
 }
 
+function isDeliveryClosed(item: WorkItemSummary): boolean {
+  const summary = item.deliverySummary;
+  return (
+    summary !== undefined &&
+    summary.progress === "delivery_complete" &&
+    summary.synced &&
+    summary.error === null
+  );
+}
+
 /**
  * A delivery closed itself once it synced every required pull request and release. An archived or
  * finished Todo likewise belongs in history, not in the active columns.
  */
 function isClosed(item: WorkItemSummary): boolean {
   if (item.archived) return true;
-  if (item.deliverySummary) {
-    const summary = item.deliverySummary;
-    return summary.progress === "delivery_complete" && summary.synced && summary.error === null;
-  }
+  if (item.deliverySummary !== undefined) return isDeliveryClosed(item);
   return item.issue === undefined && item.status === "done";
+}
+
+export type BotLedgerDisplayStatus = WorkItemSummary["status"] | "archived";
+
+export function botLedgerItemDisplayStatus(item: WorkItemSummary): BotLedgerDisplayStatus {
+  if (item.status === "done" || isDeliveryClosed(item)) return "done";
+  if (item.archived) return "archived";
+  return item.status;
 }
 
 function isActiveDelivery(item: WorkItemSummary): boolean {

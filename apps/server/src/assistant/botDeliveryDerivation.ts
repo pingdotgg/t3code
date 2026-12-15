@@ -1,6 +1,6 @@
 import type { BotDeliveryAttentionReason, DeliverySummary, WorkItem } from "@t3tools/contracts";
 
-import { decideDelivery } from "../work-items/deliveryDecision.ts";
+import { decideDelivery, isDeliveryCompleteAndSynced } from "../work-items/deliveryDecision.ts";
 
 export interface BotDeliveryAttention {
   readonly reason: BotDeliveryAttentionReason;
@@ -24,17 +24,10 @@ export function deriveDeliveryAttention(item: WorkItem): BotDeliveryAttention | 
   const delivery = item.delivery;
   const { provider } = delivery.issue;
   const { scope, evidence } = delivery;
-  const decision = decideDelivery(provider, scope, evidence);
-  const synced = delivery.syncedRevision === scope.revision;
+  const decision = decideDelivery(provider, scope, evidence, delivery.externalStateCategory);
   const syncError = delivery.syncError ?? null;
 
-  if (
-    decision.progress === "delivery_complete" &&
-    synced &&
-    syncError === null &&
-    evidence.anomaly === null
-  )
-    return null;
+  if (isDeliveryCompleteAndSynced(delivery)) return null;
 
   const requiredPullRequests = scope.requiredPullRequests.length;
   const mergedPullRequests = scope.requiredPullRequests.filter((url) =>
@@ -88,6 +81,7 @@ export function deriveDeliveryAttention(item: WorkItem): BotDeliveryAttention | 
       provider === "meituan" &&
       decision.progress === "delivery_complete" &&
       delivery.syncedRevision === undefined &&
+      delivery.externalStateCategory !== "done" &&
       /completed state/iu.test(syncError);
     if (missingCompletionState)
       return attention(

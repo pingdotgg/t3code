@@ -124,12 +124,14 @@ export const IssueOption = Schema.Struct({
   category: Schema.optional(Schema.String),
 });
 export type IssueOption = typeof IssueOption.Type;
+export const RequirementIssueStateCategory = Schema.Literals(["todo", "doing", "done", "other"]);
+export type RequirementIssueStateCategory = typeof RequirementIssueStateCategory.Type;
 export const Issue = Schema.Struct({
   id: TrimmedNonEmptyString,
   url: TrimmedNonEmptyString,
   title: Schema.String,
   state: Schema.String,
-  stateCategory: Schema.Literals(["todo", "doing", "done", "other"]),
+  stateCategory: RequirementIssueStateCategory,
   type: Schema.String,
   assignees: Schema.Array(IssueOption),
   priority: Schema.String,

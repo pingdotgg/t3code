@@ -23,6 +23,8 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ServerCommand,
   type WorkItemListResult,
+  WorkItem,
+  WorkItemExecutionId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -33,6 +35,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { McpSchema, McpServer } from "effect/ai";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -2718,6 +2721,294 @@ it.effect(
         completedEmission.items.find((entry) => entry.id === active.id)?.activeExecutionCount,
         0,
       );
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect(
+  "treats an externally completed ONES issue as complete and blocks automatic delivery launches",
+  () => {
+    const test = setup();
+    return Effect.gen(function* () {
+      const service = yield* WorkItems.WorkItemService;
+      const sql = yield* SqlClient.SqlClient;
+      const { item } = yield* create(service, "external-done");
+      const linked = yield* service.mutate({
+        type: "link_issue",
+        commandId: command("external-done-link"),
+        id: item.id,
+        expectedVersion: item.version,
+        issue: {
+          provider: "meituan",
+          repository: "123",
+          id: "1",
+          url: "https://mep.sankuai.com/app/ones/space/123/workItem/requirement/detail/1",
+        },
+      });
+      const pr = "https://github.com/acme/app/pull/1";
+      const scoped = yield* service.mutate({
+        type: "delivery_scope",
+        commandId: command("external-done-scope"),
+        id: item.id,
+        expectedVersion: linked.item.version,
+        requiredPullRequests: [pr],
+        changedServices: [{ appkey: "acme.api", target: "prod", revision: pr }],
+      });
+      const confirmed = yield* service.mutate({
+        type: "confirm_scope",
+        commandId: command("external-done-confirm"),
+        id: item.id,
+        expectedVersion: scoped.item.version,
+        scopeRevision: scoped.item.delivery!.scope.revision,
+      });
+      const recorded = yield* service.recordDelivery(item.id, confirmed.item.version, {
+        ...confirmed.item.delivery!,
+        externalStateCategory: "done",
+        evidence: {
+          ...confirmed.item.delivery!.evidence,
+          pullRequests: [{ url: pr, merged: true }],
+        },
+      });
+      const listed = yield* service.list({ projectId, id: item.id });
+      const summary = listed.items[0]?.deliverySummary;
+      assert.equal(summary?.progress, "delivery_complete");
+      assert.equal(summary?.synced, true);
+      assert.equal(summary?.error, null);
+      assert.equal(summary?.releasedServices, 0);
+      assert.equal(summary?.changedServices, 1);
+
+      const refused = yield* Effect.result(
+        service.mutate({
+          type: "start",
+          commandId: command("external-done-start"),
+          id: item.id,
+          specRevision: recorded.specRevision,
+          deliveryRevision: recorded.delivery!.scope.revision,
+          participants: [{ ...participant }],
+        }),
+      );
+      assert.equal(refused._tag, "Failure");
+      if (refused._tag === "Failure") {
+        assert.equal(refused.failure.code, "invalid_state");
+        assert.equal(refused.failure.message, "The external issue is already completed.");
+      }
+      assert.equal((yield* service.get(item.id)).executions.length, 0);
+
+      const executionId = WorkItemExecutionId.make("residual-mcm");
+      const seeded: WorkItem = {
+        ...recorded,
+        executions: [
+          {
+            id: executionId,
+            workItemId: item.id,
+            threadId: ThreadId.make("residual-mcm-thread"),
+            runId: null,
+            assignment: "Create MCM plan",
+            prompt: "Create MCM plan",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            specRevision: recorded.specRevision,
+            deliveryRevision: recorded.delivery!.scope.revision,
+            specSnapshot: {
+              description: recorded.description,
+              constraints: recorded.constraints,
+              acceptanceCriteria: recorded.acceptanceCriteria,
+            },
+            status: "queued",
+            summary: "",
+            artifacts: [],
+            submitted: false,
+            stopRequested: false,
+            error: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+        version: recorded.version + 1,
+      };
+      const encodeItem = Schema.encodeEffect(Schema.fromJsonString(WorkItem));
+      yield* sql`UPDATE work_items SET item_json = ${yield* encodeItem(seeded)}, active_count = 1 WHERE id = ${item.id}`;
+      yield* sql`INSERT INTO work_item_outbox (execution_id, work_item_id, effect_type, command_id) VALUES (${executionId}, ${item.id}, 'launch', 'work-item:residual-mcm:launch')`;
+      yield* service.drain();
+      const afterDrain = yield* service.get(item.id);
+      assert.equal(afterDrain.executions[0]?.status, "cancelled");
+      assert.equal(afterDrain.executions[0]?.error, "The external issue is already completed.");
+      assert.equal(test.launched.length, 0);
+      const outbox = yield* sql<{
+        found: number;
+      }>`SELECT 1 AS found FROM work_item_outbox WHERE execution_id = ${executionId}`;
+      assert.equal(outbox.length, 0);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+const autoCloseDeliveryItem = (
+  service: WorkItems.WorkItemService["Service"],
+  suffix: string,
+  issueId = "1",
+) =>
+  Effect.gen(function* () {
+    const { item } = yield* create(service, suffix);
+    const linked = yield* service.mutate({
+      type: "link_issue",
+      commandId: command(`${suffix}-link`),
+      id: item.id,
+      expectedVersion: item.version,
+      issue: {
+        provider: "github",
+        repository: "acme/app",
+        id: issueId,
+        url: `https://github.com/acme/app/issues/${issueId}`,
+      },
+    });
+    const pr = "https://github.com/acme/app/pull/1";
+    const scoped = yield* service.mutate({
+      type: "delivery_scope",
+      commandId: command(`${suffix}-scope`),
+      id: item.id,
+      expectedVersion: linked.item.version,
+      requiredPullRequests: [pr],
+      changedServices: [],
+    });
+    const confirmed = yield* service.mutate({
+      type: "confirm_scope",
+      commandId: command(`${suffix}-confirm`),
+      id: item.id,
+      expectedVersion: scoped.item.version,
+      scopeRevision: scoped.item.delivery!.scope.revision,
+    });
+    const closed = yield* service.recordDelivery(item.id, confirmed.item.version, {
+      ...confirmed.item.delivery!,
+      syncedRevision: confirmed.item.delivery!.scope.revision,
+      externalStateCategory: "done",
+      evidence: {
+        ...confirmed.item.delivery!.evidence,
+        pullRequests: [{ url: pr, merged: true }],
+      },
+    });
+    return { item, pr, closed };
+  });
+
+it.effect(
+  "closes delivery work items as done without faking acceptance and rolls back anomalies",
+  () => {
+    const test = setup();
+    return Effect.gen(function* () {
+      const service = yield* WorkItems.WorkItemService;
+      const { item, pr, closed } = yield* autoCloseDeliveryItem(service, "auto-close");
+      assert.equal(closed.status, "done");
+      assert.equal(closed.acceptedAt, null);
+
+      const anomaly = yield* service.recordDelivery(item.id, closed.version, {
+        ...closed.delivery!,
+        evidence: {
+          ...closed.delivery!.evidence,
+          anomaly: "Deployment rolled back",
+        },
+      });
+      assert.equal(anomaly.status, "in_progress");
+      assert.equal(anomaly.acceptedAt, null);
+
+      const recovered = yield* service.recordDelivery(item.id, anomaly.version, {
+        ...anomaly.delivery!,
+        evidence: { ...anomaly.delivery!.evidence, anomaly: null },
+      });
+      assert.equal(recovered.status, "done");
+
+      const reopened = yield* service.recordDelivery(item.id, recovered.version, {
+        ...recovered.delivery!,
+        syncedRevision: undefined,
+        externalStateCategory: "todo",
+        scope: { ...recovered.delivery!.scope, confirmedRevision: null },
+        evidence: {
+          ...recovered.delivery!.evidence,
+          pullRequests: [{ url: pr, merged: false }],
+        },
+      });
+      assert.equal(reopened.status, "in_progress");
+      assert.equal(reopened.acceptedAt, null);
+    }).pipe(Effect.provide(test.layer), Effect.scoped);
+  },
+);
+
+it.effect(
+  "rolls back automatically closed items on delivery commands and allows a later start",
+  () => {
+    const test = setup();
+    return Effect.gen(function* () {
+      const service = yield* WorkItems.WorkItemService;
+      const sql = yield* SqlClient.SqlClient;
+
+      const scoped = yield* autoCloseDeliveryItem(service, "cmd-scope", "2");
+      const afterScope = yield* service.mutate({
+        type: "delivery_scope",
+        commandId: command("cmd-scope-change"),
+        id: scoped.item.id,
+        expectedVersion: scoped.closed.version,
+        requiredPullRequests: ["https://github.com/acme/app/pull/2"],
+        changedServices: [],
+      });
+      assert.equal(afterScope.item.status, "in_progress");
+      const startedAfterScope = yield* service.mutate({
+        type: "start",
+        commandId: command("cmd-scope-start"),
+        id: scoped.item.id,
+        specRevision: afterScope.item.specRevision,
+        participants: [{ ...participant }],
+      });
+      assert.equal(startedAfterScope.item.executions.length, 1);
+
+      const exception = yield* autoCloseDeliveryItem(service, "cmd-exception", "3");
+      const afterException = yield* service.mutate({
+        type: "delivery_exception",
+        commandId: command("cmd-exception-report"),
+        id: exception.item.id,
+        expectedVersion: exception.closed.version,
+        reason: "Deployment rolled back",
+      });
+      assert.equal(afterException.item.status, "in_progress");
+      assert.ok(afterException.item.delivery?.evidence.anomaly);
+      const startedAfterException = yield* service.mutate({
+        type: "start",
+        commandId: command("cmd-exception-start"),
+        id: exception.item.id,
+        specRevision: afterException.item.specRevision,
+        participants: [{ ...participant }],
+      });
+      assert.equal(startedAfterException.item.executions.length, 1);
+
+      const reopen = yield* autoCloseDeliveryItem(service, "cmd-reopen", "4");
+      const encodeItem = Schema.encodeEffect(Schema.fromJsonString(WorkItem));
+      const seeded: WorkItem = {
+        ...reopen.closed,
+        version: reopen.closed.version + 1,
+        delivery: {
+          ...reopen.closed.delivery!,
+          evidence: {
+            ...reopen.closed.delivery!.evidence,
+            anomaly: "The external issue was reopened.",
+          },
+        },
+      };
+      yield* sql`UPDATE work_items SET item_json = ${yield* encodeItem(seeded)} WHERE id = ${seeded.id}`;
+      const afterReopen = yield* service.mutate({
+        type: "reopen_delivery",
+        commandId: command("cmd-reopen-delivery"),
+        id: seeded.id,
+        expectedVersion: seeded.version,
+        state: "open",
+      });
+      assert.equal(afterReopen.item.status, "in_progress");
+      const startedAfterReopen = yield* service.mutate({
+        type: "start",
+        commandId: command("cmd-reopen-start"),
+        id: seeded.id,
+        specRevision: afterReopen.item.specRevision,
+        participants: [{ ...participant }],
+      });
+      assert.equal(startedAfterReopen.item.executions.length, 1);
     }).pipe(Effect.provide(test.layer), Effect.scoped);
   },
 );

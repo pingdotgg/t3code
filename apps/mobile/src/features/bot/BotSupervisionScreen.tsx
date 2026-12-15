@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { BOT_SUPERVISION_VIEWS, type BotSupervisionView } from "@t3tools/client-runtime/bot-inbox";
 import {
+  botLedgerItemDisplayStatus,
   partitionBotLedgerItems,
   type BotLedgerDelivery,
+  type BotLedgerDisplayStatus,
 } from "@t3tools/client-runtime/bot-ledger";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -60,11 +62,12 @@ const TAB_LABELS: Readonly<Record<BotSupervisionView, string | Msg>> = {
   ledger: msg`Ledger`,
 };
 
-const LEDGER_STATUS_LABELS: Readonly<Record<WorkItemSummary["status"], string | Msg>> = {
+const LEDGER_STATUS_LABELS: Readonly<Record<BotLedgerDisplayStatus, string | Msg>> = {
   todo: msg`To do`,
   in_progress: msg`In progress`,
   in_review: msg`In review`,
   done: msg`Done`,
+  archived: msg`Archived`,
 };
 
 const WATCHDOG_STATUS_LABELS: Readonly<Record<string, string | Msg>> = {
@@ -506,7 +509,7 @@ export function BotSupervisionScreen({
                         {delivery.item.title}
                       </Text>
                       <Text className="rounded-full border border-border/60 px-2 text-2xs text-foreground-muted">
-                        {m(LEDGER_STATUS_LABELS[delivery.item.status])}
+                        {m(LEDGER_STATUS_LABELS[botLedgerItemDisplayStatus(delivery.item)])}
                       </Text>
                     </View>
                     <Text className="text-xs text-foreground-muted tabular-nums">
@@ -622,7 +625,7 @@ export function BotSupervisionScreen({
                         {item.title}
                       </Text>
                       <Text className="text-2xs text-foreground-muted">
-                        {projectTitle} · {m(LEDGER_STATUS_LABELS[item.status])}
+                        {projectTitle} · {m(LEDGER_STATUS_LABELS[botLedgerItemDisplayStatus(item)])}
                       </Text>
                     </View>
                     {canCreateWorkItem ? (
@@ -659,7 +662,7 @@ export function BotSupervisionScreen({
                       {item.title}
                     </Text>
                     <Text className="text-2xs text-foreground-muted">
-                      {m(LEDGER_STATUS_LABELS[item.status])}
+                      {m(LEDGER_STATUS_LABELS[botLedgerItemDisplayStatus(item)])}
                     </Text>
                     {item.issue === undefined && item.archived && canCreateWorkItem ? (
                       <Button

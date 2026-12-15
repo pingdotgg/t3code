@@ -33,7 +33,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import * as WorkItems from "./WorkItemService.ts";
 import * as Mcm from "./McmReleaseService.ts";
-import { decideDelivery } from "./deliveryDecision.ts";
+import { decideDelivery, resolveDeliveryWorkItemStatus } from "./deliveryDecision.ts";
 import * as Settings from "../serverSettings.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
@@ -66,6 +66,14 @@ const evidencePrKey = (delivery: WorkItemDelivery): string =>
 // missing dependency, so it keeps the bounded backoff, as does a disabled integration.
 const isNonRetryableForVersion = (cause: unknown): boolean =>
   isMcmError(cause) && cause.reason === "invalid-plan";
+
+type RefreshOutcome =
+  | { readonly kind: "skipped" }
+  | { readonly kind: "synced" }
+  | {
+      readonly kind: "partial_missing_plans";
+      readonly error: Mcm.McmReleaseError;
+    };
 
 // A missing or unauthorized plan may be a transient lookup or a stale dependency, so it retries a
 // few times. A plan that stays missing or forbidden is unlikely to recover without a new version
@@ -177,15 +185,16 @@ export const layer = Layer.effect(
     ) {
       const forceRefresh = options?.forceRefresh === true;
       let item = initial;
-      if (item.delivery === undefined || item.archived) return false;
+      if (item.delivery === undefined || item.archived) return { kind: "skipped" } as const;
       if (
         item.delivery.issue.provider === "meituan" &&
         !isMeituanServiceEnabled(yield* settings.getSettings, "requirements")
       )
-        return false;
+        return { kind: "skipped" } as const;
       let delivery: WorkItemDelivery = item.delivery;
       const scope = delivery.scope;
-      if (scope.confirmedRevision !== scope.revision && !delivery.reopenRequest) return false;
+      if (scope.confirmedRevision !== scope.revision && !delivery.reopenRequest)
+        return { kind: "skipped" } as const;
       const target = {
         projectId: item.projectId,
         provider: delivery.issue.provider,
@@ -197,14 +206,16 @@ export const layer = Layer.effect(
         includeTransitions: false,
         ...(forceRefresh ||
         delivery.reopenRequest !== undefined ||
-        delivery.syncedRevision !== undefined
+        delivery.syncedRevision !== undefined ||
+        delivery.externalStateCategory === "done"
           ? { forceRefresh: true }
           : {}),
       });
       if (delivery.reopenRequest) {
-        if (delivery.reopenRequest.scopeRevision !== scope.revision) return false;
+        if (delivery.reopenRequest.scopeRevision !== scope.revision)
+          return { kind: "skipped" } as const;
         const current = yield* items.get(item.id);
-        if (current.version !== item.version) return false;
+        if (current.version !== item.version) return { kind: "skipped" } as const;
         if (detail.stateCategory === "done")
           yield* issues.setState({ ...target, state: delivery.reopenRequest.state });
         const verified = yield* issues.read({
@@ -222,21 +233,51 @@ export const layer = Layer.effect(
           reopenRequest: undefined,
           syncedRevision: undefined,
           externalState: verified.state,
+          externalStateCategory: verified.stateCategory,
           syncError: null,
           scope: { ...scope, confirmedRevision: null },
           evidence: { ...delivery.evidence, anomaly: null },
         });
         if (item.delivery) delivery = item.delivery;
         onWritten?.(item);
-        return true;
+        return { kind: "synced" } as const;
       }
       const sourceThreads = yield* Effect.forEach(item.sources, (source) =>
         threads.getThreadShell(source.threadId),
       );
-      const releases = yield* Effect.forEach(
+      const planResults = yield* Effect.forEach(
         delivery.evidence.planIds,
-        (planId) => mcm.read(planId, scope.changedServices, { forceRefresh }),
+        (planId) =>
+          mcm.read(planId, scope.changedServices, { forceRefresh }).pipe(
+            Effect.map((releases) => ({
+              releases,
+              missing: null as {
+                readonly planId: string;
+                readonly error: Mcm.McmReleaseError;
+              } | null,
+            })),
+            Effect.catchIf(
+              (cause) => isMcmError(cause) && cause.reason === "not-found",
+              (cause) =>
+                Effect.logWarning("delivery.mcm-plan-not-found", {
+                  id: item.id,
+                  planId,
+                  cause,
+                }).pipe(
+                  Effect.as({
+                    releases: delivery.evidence.releases.filter(
+                      (release) => release.planId === planId,
+                    ),
+                    missing: { planId, error: cause },
+                  }),
+                ),
+            ),
+          ),
         { concurrency: 2 },
+      );
+      const releases = planResults.flatMap((entry) => entry.releases);
+      const missingPlans = planResults.flatMap((entry) =>
+        entry.missing === null ? [] : [entry.missing],
       );
       const hadCompleteRelease = delivery.evidence.releases.length > 0;
       const evidence = {
@@ -249,19 +290,34 @@ export const layer = Layer.effect(
             ),
           { concurrency: 2 },
         ),
-        releases: releases.flat(),
+        releases,
       };
       if (
         delivery.syncedRevision !== undefined &&
         hadCompleteRelease &&
+        missingPlans.length === 0 &&
         evidence.releases.length < delivery.evidence.releases.length
       )
         evidence.anomaly =
           "A previously completed deployment no longer covers this delivery. Confirm whether to reopen the issue.";
-      if (delivery.syncedRevision !== undefined && detail.stateCategory !== "done")
+      const wasExternallyCompleted =
+        delivery.syncedRevision !== undefined ||
+        (delivery.externalStateCategory === "done" &&
+          decideDelivery(
+            delivery.issue.provider,
+            scope,
+            delivery.evidence,
+            delivery.externalStateCategory,
+          ).progress === "delivery_complete");
+      if (wasExternallyCompleted && detail.stateCategory !== "done")
         evidence.anomaly =
           "The external issue was reopened. Confirm before resuming automatic completion.";
-      const decision = decideDelivery(delivery.issue.provider, scope, evidence);
+      const decision = decideDelivery(
+        delivery.issue.provider,
+        scope,
+        evidence,
+        detail.stateCategory,
+      );
       // ONES needs the full transition list only when it is about to close the issue, so that the
       // completed-state choice and the write can be derived from the current workflow.
       if (
@@ -284,22 +340,37 @@ export const layer = Layer.effect(
         (state === undefined ||
           (delivery.issue.provider === "meituan" &&
             !completedTransitions.some((transition) => transition.value === state)));
+      const missingPlanIds = missingPlans.map((plan) => plan.planId);
+      const missingPlanSyncError =
+        missingPlanIds.length > 0 && decision.progress !== "delivery_complete"
+          ? missingPlanIds.length === 1
+            ? `Could not synchronize delivery: MCM plan #${missingPlanIds[0]} was not found. Check the plan identifier.`
+            : `Could not synchronize delivery: MCM plans ${missingPlanIds.map((id) => `#${id}`).join(", ")} were not found. Check the plan identifiers.`
+          : null;
       const updated = {
         ...delivery,
         evidence,
         externalState: detail.state,
+        externalStateCategory: detail.stateCategory,
         syncError: missingCompletionState
           ? "Choose the completed state for this ONES workflow."
-          : decision.nextAction !== "none" && delivery.syncedRevision === undefined
-            ? (delivery.syncError ?? null)
-            : null,
+          : missingPlanSyncError !== null
+            ? missingPlanSyncError
+            : decision.nextAction !== "none" && delivery.syncedRevision === undefined
+              ? (delivery.syncError ?? null)
+              : null,
       };
-      if (!sameDelivery(updated, delivery)) {
+      if (
+        !sameDelivery(updated, delivery) ||
+        resolveDeliveryWorkItemStatus(item, updated) !== item.status
+      ) {
         delivery = { ...updated, lastSyncedAt: DateTime.formatIso(yield* DateTime.now) };
         item = yield* items.recordDelivery(item.id, item.version, delivery);
         onWritten?.(item);
       }
-      if (decision.nextAction === "create_mcm") {
+      if (missingPlans.length > 0 && decision.progress !== "delivery_complete")
+        return { kind: "partial_missing_plans", error: missingPlans[0]!.error } as const;
+      if (decision.nextAction === "create_mcm" && detail.stateCategory !== "done") {
         const source = sourceThreads.find((thread) => thread !== null);
         if (source === undefined)
           return yield* new WorkItemError({
@@ -357,21 +428,21 @@ export const layer = Layer.effect(
           });
           if (item.delivery) delivery = item.delivery;
           onWritten?.(item);
-          return true;
+          return { kind: "synced" } as const;
         }
         if (
           state === undefined ||
           (delivery.issue.provider === "meituan" &&
             !completedTransitions.some((transition) => transition.value === state))
         ) {
-          return true;
+          return { kind: "synced" } as const;
         }
         const current = yield* items.get(item.id);
         if (
           current.version !== item.version ||
           current.delivery?.scope.confirmedRevision !== scope.revision
         )
-          return false;
+          return { kind: "skipped" } as const;
         yield* issues.setState({ ...target, state });
         const verified = yield* issues.read({
           ...target,
@@ -387,12 +458,13 @@ export const layer = Layer.effect(
           ...delivery,
           syncedRevision: scope.revision,
           externalState: verified.state,
+          externalStateCategory: verified.stateCategory,
           syncError: null,
         });
         if (item.delivery) delivery = item.delivery;
         onWritten?.(item);
       }
-      return true;
+      return { kind: "synced" } as const;
     });
 
     const SYNC_FAILURE_BASE_BACKOFF_MS = 60_000;
@@ -400,15 +472,13 @@ export const layer = Layer.effect(
     const STEADY_SETTLED_POLL_INTERVAL_MS = 15 * 60_000;
     const STEADY_AWAITING_MERGE_POLL_INTERVAL_MS = 5 * 60_000;
     const STEADY_AWAITING_RELEASE_POLL_INTERVAL_MS = 5 * 60_000;
-    const failureBackoffByItemId = new Map<
-      WorkItemId,
-      {
-        readonly attempts: number;
-        readonly consecutiveTerminalMcmAttempts: number;
-        readonly nextAttemptAtMs: number;
-        readonly version: number;
-      }
-    >();
+    type SyncFailureBackoff = {
+      readonly attempts: number;
+      readonly consecutiveTerminalMcmAttempts: number;
+      readonly nextAttemptAtMs: number;
+      readonly version: number;
+    };
+    const failureBackoffByItemId = new Map<WorkItemId, SyncFailureBackoff>();
     const steadyPollByItemId = new Map<
       WorkItemId,
       {
@@ -419,6 +489,44 @@ export const layer = Layer.effect(
       }
     >();
     let lastDrainedId: WorkItemId | undefined;
+
+    const recordFailureBackoff = Effect.fnUntraced(function* (
+      id: WorkItemId,
+      initialVersion: number,
+      currentVersion: number,
+      backoff: SyncFailureBackoff | undefined,
+      cause: unknown,
+    ) {
+      const attempts = backoff?.version === initialVersion ? backoff.attempts + 1 : 1;
+      const consecutiveTerminalMcmAttempts = isConfirmableTerminalMcmFailure(cause)
+        ? (backoff?.version === initialVersion ? backoff.consecutiveTerminalMcmAttempts : 0) + 1
+        : 0;
+      // Only a new item version can fix a permanently invalid plan, and an MCM plan that stays
+      // missing or forbidden is unlikely to recover on its own, so park this version instead of
+      // polling it forever.
+      if (
+        isNonRetryableForVersion(cause) ||
+        consecutiveTerminalMcmAttempts >= MAX_TERMINAL_MCM_FAILURE_ATTEMPTS
+      ) {
+        failureBackoffByItemId.set(id, {
+          attempts,
+          consecutiveTerminalMcmAttempts,
+          nextAttemptAtMs: Number.POSITIVE_INFINITY,
+          version: currentVersion,
+        });
+        return;
+      }
+      const delayMs = Math.min(
+        SYNC_FAILURE_MAX_BACKOFF_MS,
+        SYNC_FAILURE_BASE_BACKOFF_MS * Math.pow(2, attempts - 1),
+      );
+      failureBackoffByItemId.set(id, {
+        attempts,
+        consecutiveTerminalMcmAttempts,
+        nextAttemptAtMs: (yield* Clock.currentTimeMillis) + delayMs,
+        version: currentVersion,
+      });
+    });
 
     // Runs inside drainOnce's span to avoid per-item span overhead when checking local PR snapshots.
     const loadMergedPullRequestKey = Effect.fnUntraced(function* (item: WorkItem) {
@@ -465,8 +573,12 @@ export const layer = Layer.effect(
       }
       const scope = delivery.scope;
       const now = yield* Clock.currentTimeMillis;
+      const allPullRequestsMerged = scope.requiredPullRequests.every((url) =>
+        delivery.evidence.pullRequests.some((pr) => pullRequestUrlsMatch(pr.url, url) && pr.merged),
+      );
       if (
         delivery.syncedRevision === scope.revision ||
+        (allPullRequestsMerged && delivery.externalStateCategory === "done") ||
         delivery.evidence.anomaly !== null ||
         scope.requiredPullRequests.length === 0 ||
         (delivery.issue.provider === "meituan" && scope.changedServices.length === 0)
@@ -479,9 +591,6 @@ export const layer = Layer.effect(
         });
         return;
       }
-      const allPullRequestsMerged = scope.requiredPullRequests.every((url) =>
-        delivery.evidence.pullRequests.some((pr) => pullRequestUrlsMatch(pr.url, url) && pr.merged),
-      );
       if (!allPullRequestsMerged) {
         steadyPollByItemId.set(latest.id, {
           version: latest.version,
@@ -556,7 +665,7 @@ export const layer = Layer.effect(
                         // Track the latest version this attempt itself wrote. A version beyond it
                         // can only come from a concurrent external edit.
                         const attempt = { item };
-                        const synced = yield* refresh(
+                        const outcome: RefreshOutcome = yield* refresh(
                           item,
                           (written) => {
                             attempt.item = written;
@@ -574,7 +683,8 @@ export const layer = Layer.effect(
                               // The user may have fixed the item while this attempt was in flight.
                               // A newer version owns its own state, so never stamp this failure on it
                               // or park it behind the old version's backoff.
-                              if (current.version !== attempt.item.version) return false;
+                              if (current.version !== attempt.item.version)
+                                return { kind: "skipped" as const };
                               if (
                                 current.delivery !== undefined &&
                                 current.delivery.syncError !== syncError
@@ -584,45 +694,30 @@ export const layer = Layer.effect(
                                   syncError,
                                 });
                               }
-                              const attempts =
-                                backoff?.version === item.version ? backoff.attempts + 1 : 1;
-                              const consecutiveTerminalMcmAttempts =
-                                isConfirmableTerminalMcmFailure(cause)
-                                  ? (backoff?.version === item.version
-                                      ? backoff.consecutiveTerminalMcmAttempts
-                                      : 0) + 1
-                                  : 0;
-                              // Only a new item version can fix a permanently invalid plan, and an
-                              // MCM plan that stays missing or forbidden is unlikely to recover on
-                              // its own, so park this version instead of polling it forever.
-                              if (
-                                isNonRetryableForVersion(cause) ||
-                                consecutiveTerminalMcmAttempts >= MAX_TERMINAL_MCM_FAILURE_ATTEMPTS
-                              ) {
-                                failureBackoffByItemId.set(item.id, {
-                                  attempts,
-                                  consecutiveTerminalMcmAttempts,
-                                  nextAttemptAtMs: Number.POSITIVE_INFINITY,
-                                  version: current.version,
-                                });
-                                return false;
-                              }
-                              const delayMs = Math.min(
-                                SYNC_FAILURE_MAX_BACKOFF_MS,
-                                SYNC_FAILURE_BASE_BACKOFF_MS * Math.pow(2, attempts - 1),
+                              yield* recordFailureBackoff(
+                                item.id,
+                                item.version,
+                                current.version,
+                                backoff,
+                                cause,
                               );
-                              failureBackoffByItemId.set(item.id, {
-                                attempts,
-                                consecutiveTerminalMcmAttempts,
-                                nextAttemptAtMs: (yield* Clock.currentTimeMillis) + delayMs,
-                                version: current.version,
-                              });
-                              return false;
+                              return { kind: "skipped" as const };
                             }),
                           ),
                         );
-                        if (synced) {
+                        if (outcome.kind === "synced") {
                           yield* recordSteadyPoll(attempt.item);
+                        } else if (outcome.kind === "partial_missing_plans") {
+                          const current = yield* items.get(WorkItemId.make(item.id));
+                          if (current.version === attempt.item.version) {
+                            yield* recordFailureBackoff(
+                              item.id,
+                              item.version,
+                              current.version,
+                              backoff,
+                              outcome.error,
+                            );
+                          }
                         }
                       }).pipe(Effect.ignoreCause({ log: true })),
                     { concurrency: 2 },
@@ -642,14 +737,14 @@ export const layer = Layer.effect(
             failureBackoffByItemId.delete(id);
             steadyPollByItemId.delete(id);
             const attempt = { item: yield* items.get(id) };
-            const synced = yield* refresh(
+            const outcome: RefreshOutcome = yield* refresh(
               attempt.item,
               (written) => {
                 attempt.item = written;
               },
               { forceRefresh: true },
             );
-            if (synced) {
+            if (outcome.kind === "synced") {
               yield* recordSteadyPoll(attempt.item);
             }
           }),

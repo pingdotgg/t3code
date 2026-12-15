@@ -1,9 +1,17 @@
-import type { DeliveryEvidence, DeliveryScope, IssueProvider } from "@t3tools/contracts";
+import type {
+  DeliveryEvidence,
+  DeliveryScope,
+  IssueProvider,
+  RequirementIssueStateCategory,
+  WorkItem,
+  WorkItemDelivery,
+} from "@t3tools/contracts";
 
 export function decideDelivery(
   provider: IssueProvider,
   scope: DeliveryScope,
   evidence: DeliveryEvidence,
+  externalStateCategory?: RequirementIssueStateCategory,
 ) {
   if (evidence.anomaly !== null)
     return { progress: "delivery_exception", nextAction: "none" } as const;
@@ -32,8 +40,61 @@ export function decideDelivery(
   ).length;
   if (covered === scope.changedServices.length)
     return { progress: "delivery_complete", nextAction: "complete_external" } as const;
+  if (externalStateCategory === "done")
+    return { progress: "delivery_complete", nextAction: "none" } as const;
   if (covered > 0) return { progress: "partially_released", nextAction: "create_mcm" } as const;
   if (evidence.planIds.length > 0 || evidence.releases.length > 0)
     return { progress: "awaiting_release", nextAction: "create_mcm" } as const;
   return { progress: "awaiting_plan", nextAction: "create_mcm" } as const;
+}
+
+export function isDeliverySynced(
+  delivery: Pick<
+    WorkItemDelivery,
+    "scope" | "syncedRevision" | "externalStateCategory" | "reopenRequest"
+  >,
+  progress: ReturnType<typeof decideDelivery>["progress"],
+): boolean {
+  return (
+    delivery.syncedRevision === delivery.scope.revision ||
+    (progress === "delivery_complete" &&
+      delivery.externalStateCategory === "done" &&
+      delivery.reopenRequest === undefined)
+  );
+}
+
+function deliveryCompletion(delivery: WorkItemDelivery) {
+  const decision = decideDelivery(
+    delivery.issue.provider,
+    delivery.scope,
+    delivery.evidence,
+    delivery.externalStateCategory,
+  );
+  const synced = isDeliverySynced(delivery, decision.progress);
+  const completeAndSynced =
+    decision.progress === "delivery_complete" &&
+    synced &&
+    (delivery.syncError ?? null) === null &&
+    delivery.evidence.anomaly === null;
+  return { decision, synced, completeAndSynced };
+}
+
+export function isDeliveryCompleteAndSynced(delivery: WorkItemDelivery): boolean {
+  return deliveryCompletion(delivery).completeAndSynced;
+}
+
+export function resolveDeliveryWorkItemStatus(
+  item: Pick<WorkItem, "status" | "archived" | "acceptedAt">,
+  delivery: WorkItemDelivery,
+): WorkItem["status"] {
+  if (item.archived) return item.status;
+  const { decision, synced, completeAndSynced } = deliveryCompletion(delivery);
+  if (completeAndSynced) return "done";
+  if (
+    item.status === "done" &&
+    item.acceptedAt === null &&
+    (decision.progress !== "delivery_complete" || !synced)
+  )
+    return "in_progress";
+  return item.status;
 }
