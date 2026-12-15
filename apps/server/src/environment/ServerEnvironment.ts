@@ -21,6 +21,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { resolveServerInstallation } from "../cli/invocation.ts";
 import { readAlwaysOn } from "../cloud/alwaysOn.ts";
+import { keepsProducts, showsExampleWork } from "../moorage/products/home.ts";
 import { readAgentActivityPublishingActive } from "../cloud/config.ts";
 import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
@@ -240,6 +241,8 @@ export const make = Effect.gen(function* () {
       gitLabIssueSummaries: true,
       issueTrackerAccounts: true,
       moorageArtifacts: true,
+      ...((yield* keepsProducts) ? { moorageProducts: true } : {}),
+      ...((yield* showsExampleWork) ? { moorageExampleWork: true } : {}),
       sideChats: true,
       vcsBranchStatus: true,
       inlineMessageContext: true,

@@ -84,7 +84,7 @@ describe("RPC authorization scopes", () => {
     }
   });
 
-  it("lets only a session that operates threads change kept artifacts", () => {
+  it("lets only a session that operates threads change kept artifacts and Products", () => {
     // Emptying the bin cannot be undone. Guest links and MCP clients have no RPC session.
     for (const method of [
       WS_METHODS.moorageArtifactsAddFile,
@@ -94,6 +94,12 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.moorageArtifactsRemove,
       WS_METHODS.moorageArtifactsBringBack,
       WS_METHODS.moorageArtifactsEmptyBin,
+      WS_METHODS.moorageProductsAddProduct,
+      WS_METHODS.moorageProductsChangeProduct,
+      WS_METHODS.moorageProductsRemoveProduct,
+      WS_METHODS.moorageProductsAddProject,
+      WS_METHODS.moorageProductsChangeProject,
+      WS_METHODS.moorageProductsRemoveProject,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
     }
