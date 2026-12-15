@@ -165,17 +165,21 @@ interface HarnessOptions {
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
 
-const layerBaseSupport = McpToolkitSupport.makeMcpTestBaseLayer({
-  prefix: "t3-mcp-prs-",
-  name: "mcp-pull-requests",
-  environmentDescriptor: {
-    environmentId: EnvironmentId.make("environment-1"),
-    label: "Test",
-    platform: { os: "linux", arch: "x64" },
-    serverVersion: "0.0.0",
-    capabilities: { repositoryIdentity: false },
-  },
-});
+const layerBaseSupport = WorkspaceFolders.layer.pipe(
+  Layer.provideMerge(
+    McpToolkitSupport.makeMcpTestBaseLayer({
+      prefix: "t3-mcp-prs-",
+      name: "mcp-pull-requests",
+      environmentDescriptor: {
+        environmentId: EnvironmentId.make("environment-1"),
+        label: "Test",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "0.0.0",
+        capabilities: { repositoryIdentity: false },
+      },
+    }),
+  ),
+);
 
 const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   options: HarnessOptions = {},
@@ -183,6 +187,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const realProjects = yield* ProjectService.ProjectService;
   const realOrchestrator = yield* Orchestrator.OrchestratorV2;
   const realThreads = yield* ThreadManagement.ThreadManagementService;
+  const realWorkspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
   const thread = options.thread ?? makeThread([]);
@@ -279,6 +284,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     Layer.succeed(
       WorkspaceFolders.WorkspaceFolders,
       WorkspaceFolders.WorkspaceFolders.of({
+        ...realWorkspaceFolders,
         forThread: () =>
           Effect.succeed({
             folders: (project.trackedFolders ?? []).map((folder) => ({
@@ -288,9 +294,6 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
             })),
             extraRoots: [],
           }),
-        submodules: () => Effect.succeed([]),
-        list: () => Effect.die("unused"),
-        scan: () => Effect.die("unused"),
       }),
     ),
     NodeServices.layer,
