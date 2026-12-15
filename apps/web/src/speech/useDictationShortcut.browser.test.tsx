@@ -182,6 +182,25 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
   expect(speech.cancel).toHaveBeenCalledTimes(2);
 });
 
+it("leaves Escape to an open drawer inside the dictating form", async () => {
+  const speech = recording();
+  const formRef = createRef<HTMLFormElement>();
+  await using screen = await render(
+    <>
+      <Probe speech={speech} targetRef={formRef} />
+      <form ref={formRef}>
+        <textarea aria-label="Composer" />
+        <div data-composer-stash-drawer="true" />
+      </form>
+    </>,
+  );
+  const composer = screen.getByRole("textbox", { name: "Composer" }).element();
+  if (!(composer instanceof HTMLElement)) throw new Error("expected the composer");
+  composer.focus();
+  expect(composer.dispatchEvent(escape())).toBe(true);
+  expect(speech.cancel).not.toHaveBeenCalled();
+});
+
 it("routes pop-out Escape to dictation and leaves Enter to the focused editor", async () => {
   const view = window.open("about:blank", "", "popup,width=480,height=320");
   if (!view) throw new Error("expected a pop-out window");
