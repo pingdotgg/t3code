@@ -1,0 +1,510 @@
+import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import { FetchHttpClient, type HttpClient } from "effect/http";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Socket from "effect/socket/Socket";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
+import { AtomRegistry } from "effect/reactivity";
+
+export class ClientStoryStepError extends Schema.TaggedError<ClientStoryStepError>()(
+  "ClientStoryStepError",
+  {
+    message: Schema.String,
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {}
+
+import * as RemoteEnvironmentAuthorization from "../../src/authorization/service.ts";
+import * as ConnectionLayer from "../../src/connection/layer.ts";
+import type {
+  ConnectionTarget,
+  NetworkStatus,
+  PreparedConnection,
+  SupervisorConnectionState,
+} from "../../src/connection/model.ts";
+import * as ConnectionOnboarding from "../../src/connection/onboarding.ts";
+import * as EnvironmentRegistry from "../../src/connection/registry.ts";
+import * as ConnectionResolver from "../../src/connection/resolver.ts";
+import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
+import * as RelayEnvironmentDiscovery from "../../src/relay/discovery.ts";
+import * as ManagedRelay from "../../src/relay/managedRelay.ts";
+import * as RpcHttp from "../../src/rpc/http.ts";
+import { makeFakeHost, type FakeHost, type FakeHostOptions } from "../FakeHost.ts";
+import {
+  layerDeterministicRandom,
+  makeFakePlatform,
+  makeInMemoryStorage,
+  type FakePlatform,
+  type InMemoryStorage,
+} from "../FakePlatform.ts";
+import {
+  makeFakeDpopSigner,
+  makeFakeRelay,
+  TEST_RELAY_URL,
+  type FakeDpopSigner,
+  type FakeRelay,
+} from "../FakeRelay.ts";
+
+export interface HostRef {
+  readonly _tag: "HostRef";
+  readonly environmentId: EnvironmentId;
+  readonly options: FakeHostOptions;
+}
+
+export interface ClientStoryOptions {
+  readonly name: string;
+  readonly connection?: ConnectionLayer.ConnectionLayerOptions;
+  readonly initialNetworkStatus?: NetworkStatus;
+  readonly initialCloudAccount?: { readonly accountId: string; readonly clerkToken?: string };
+  readonly withDpopSigner?: boolean;
+  readonly dpopThumbprint?: string;
+  readonly hosts?: ReadonlyArray<HostRef>;
+  /** Seed persisted storage before the client boots (e.g. saved targets, credentials, caches). */
+  readonly seedStorage?: (storage: InMemoryStorage) => void;
+  /** Optional custom Effect layer merged into the client runtime (e.g. Tracer, Logger). */
+  readonly extraLayer?: Layer.Layer<never>;
+}
+
+export interface ClientStoryState {
+  readonly hosts: Map<EnvironmentId, FakeHost>;
+  readonly relay: FakeRelay;
+  readonly platform: FakePlatform;
+  readonly storage: InMemoryStorage;
+  readonly dpopSigner: FakeDpopSigner;
+  readonly atomRegistry: AtomRegistry.AtomRegistry;
+  readonly fetchFn: typeof globalThis.fetch;
+  readonly webSocketConstructor: Socket.WebSocketConstructor["Service"];
+  readonly host: (ref: HostRef) => FakeHost;
+  readonly registerHost: (ref: HostRef) => Effect.Effect<FakeHost>;
+  readonly registry: () => EnvironmentRegistry.EnvironmentRegistry["Service"];
+  readonly onboarding: () => ConnectionOnboarding.ConnectionOnboarding["Service"];
+  readonly discovery: () => RelayEnvironmentDiscovery.RelayEnvironmentDiscovery["Service"];
+  readonly auth: () => RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"];
+  readonly resolver: () => ConnectionResolver.ConnectionResolver["Service"];
+  readonly managedRelay: () => ManagedRelay.ManagedRelayClient["Service"];
+  readonly runtimeContext: () => Context.Context<
+    | EnvironmentRegistry.EnvironmentRegistry
+    | ConnectionOnboarding.ConnectionOnboarding
+    | RelayEnvironmentDiscovery.RelayEnvironmentDiscovery
+    | RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization
+    | ConnectionResolver.ConnectionResolver
+    | ManagedRelay.ManagedRelayClient
+    | ManagedRelay.ManagedRelayDpopSigner
+    | HttpClient.HttpClient
+  >;
+  /** Restart the client runtime cleanly against the exact same persisted `storage`. */
+  readonly restart: (
+    overrideConnection?: ConnectionLayer.ConnectionLayerOptions,
+  ) => Effect.Effect<void, ClientStoryStepError>;
+  /** Wait deterministically for an environment's supervisor state to match `predicate`. */
+  readonly awaitState: (
+    environmentId: EnvironmentId,
+    predicate: (state: SupervisorConnectionState) => boolean,
+    label?: string,
+  ) => Effect.Effect<SupervisorConnectionState, ClientStoryStepError>;
+  /** Read current connection state for an environment (or undefined if not registered). */
+  readonly currentState: (
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<SupervisorConnectionState | undefined>;
+  /** Read current PreparedConnection from an environment's supervisor (or undefined). */
+  readonly currentPrepared: (
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<PreparedConnection | undefined>;
+  /** Read current ServerConfig from an active session (or undefined). */
+  readonly currentServerConfig: (
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<ServerConfig | undefined>;
+}
+
+export interface StoryStep {
+  readonly label: string;
+  readonly run: (state: ClientStoryState) => Effect.Effect<void, ClientStoryStepError, Scope.Scope>;
+}
+
+export type Steps = ReadonlyArray<StoryStep | false | null | undefined>;
+
+export interface StoryRunner {
+  (...steps: Steps): Effect.Effect<void, ClientStoryStepError>;
+}
+
+const normalizeOrigin = (url: string): string => {
+  const parsed = new URL(url);
+  if (parsed.protocol === "ws:") parsed.protocol = "http:";
+  if (parsed.protocol === "wss:") parsed.protocol = "https:";
+  return parsed.origin;
+};
+
+const formatFailure = (
+  storyName: string,
+  completed: ReadonlyArray<string>,
+  failedStep: string,
+  state: ClientStoryState,
+  cause: unknown,
+): ClientStoryStepError => {
+  const hostSummary = Array.from(state.hosts.values())
+    .map(
+      (h) =>
+        `  - ${h.environmentId} (${h.httpBaseUrl}): http=${h.httpRequests.length}, sockets=${h.sockets.length}, activity=${h.activityReports.length}`,
+    )
+    .join("\n");
+  const trace = completed.map((s, idx) => `  ${idx + 1}. ✓ ${s}`).join("\n");
+  const detail = cause instanceof Error ? cause.message : String(cause);
+  return new ClientStoryStepError({
+    message:
+      `[ClientStory:${storyName}] failed at step "${failedStep}": ${detail}\n` +
+      `Completed steps:\n${trace || "  (none)"}\n` +
+      `Hosts:\n${hostSummary || "  (none)"}\n` +
+      `Relay: lists=${state.relay.listCalls.length}, statuses=${state.relay.statusCalls.length}, connects=${state.relay.connectCalls.length}`,
+    cause,
+  });
+};
+
+const runStory = Effect.fn("ClientStory.run")(function* (
+  options: ClientStoryOptions,
+  steps: Steps,
+) {
+  const outerScope = yield* Effect.scope;
+  const storage = makeInMemoryStorage();
+  options.seedStorage?.(storage);
+
+  const platform = yield* makeFakePlatform({
+    ...(options.initialNetworkStatus === undefined
+      ? {}
+      : { initialNetworkStatus: options.initialNetworkStatus }),
+    ...(options.initialCloudAccount === undefined
+      ? {}
+      : { initialCloudAccount: options.initialCloudAccount }),
+    storage,
+  });
+
+  const relay = yield* makeFakeRelay(TEST_RELAY_URL);
+  const dpopSigner = makeFakeDpopSigner(options.dpopThumbprint ?? "thumbprint-1");
+
+  const hosts = new Map<EnvironmentId, FakeHost>();
+  const hostByOrigin = new Map<string, FakeHost>();
+
+  const registerHost = Effect.fn("ClientStory.registerHost")(function* (ref: HostRef) {
+    const existing = hosts.get(ref.environmentId);
+    if (existing !== undefined) return existing;
+    const created = yield* makeFakeHost(ref.options).pipe(Scope.provide(outerScope));
+    hosts.set(ref.environmentId, created);
+    for (const origin of created.origins) {
+      hostByOrigin.set(origin, created);
+    }
+    return created;
+  });
+
+  for (const ref of options.hosts ?? []) {
+    yield* registerHost(ref);
+  }
+
+  const fetchFn: typeof globalThis.fetch = (input, init) => {
+    const rawUrl =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const url = new URL(rawUrl);
+    if (url.origin === relay.origin) {
+      return relay.handleFetch(url, init ?? {});
+    }
+    const host = hostByOrigin.get(url.origin);
+    if (host !== undefined) {
+      return host.handleFetch(url, init ?? {});
+    }
+    // Check if an origin was added dynamically via `host.endpointBehavior(origin)`
+    for (const candidate of hosts.values()) {
+      if (candidate.origins.has(url.origin)) {
+        hostByOrigin.set(url.origin, candidate);
+        return candidate.handleFetch(url, init ?? {});
+      }
+    }
+    return Promise.reject(
+      new Error(`ClientStory: no FakeHost or FakeRelay registered for ${rawUrl}`),
+    );
+  };
+
+  const webSocketConstructor: Socket.WebSocketConstructor["Service"] = (url, wsOptions) => {
+    const origin = normalizeOrigin(url);
+    let host = hostByOrigin.get(origin);
+    if (host === undefined) {
+      for (const candidate of hosts.values()) {
+        if (candidate.origins.has(origin)) {
+          host = candidate;
+          hostByOrigin.set(origin, candidate);
+          break;
+        }
+      }
+    }
+    if (host === undefined) {
+      throw new Error(`ClientStory: no FakeHost registered for WebSocket ${url}`);
+    }
+    const headers =
+      wsOptions !== undefined &&
+      typeof wsOptions === "object" &&
+      "headers" in wsOptions &&
+      wsOptions.headers !== undefined
+        ? (wsOptions.headers as Readonly<Record<string, string>>)
+        : undefined;
+    return host.openSocket(url, headers) as unknown as globalThis.WebSocket;
+  };
+
+  const atomRegistry = AtomRegistry.make();
+  yield* Effect.addFinalizer(() => Effect.sync(() => atomRegistry.dispose()));
+
+  type BuiltServices =
+    | EnvironmentRegistry.EnvironmentRegistry
+    | ConnectionOnboarding.ConnectionOnboarding
+    | RelayEnvironmentDiscovery.RelayEnvironmentDiscovery
+    | RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization
+    | ConnectionResolver.ConnectionResolver
+    | ManagedRelay.ManagedRelayClient
+    | ManagedRelay.ManagedRelayDpopSigner
+    | HttpClient.HttpClient;
+
+  let runtimeScope: Scope.Closeable | undefined;
+  let builtContext: Context.Context<BuiltServices> | undefined;
+
+  const bootRuntime = Effect.fn("ClientStory.bootRuntime")(function* (
+    connectionOptions: ConnectionLayer.ConnectionLayerOptions = options.connection ?? {},
+  ) {
+    if (runtimeScope !== undefined) {
+      yield* Scope.close(runtimeScope, Exit.void);
+      runtimeScope = undefined;
+      builtContext = undefined;
+    }
+    const nextScope = yield* Scope.make();
+    const layerHttp = RpcHttp.layerRemoteHttpClient(fetchFn);
+    const layerFetch = Layer.succeed(FetchHttpClient.Fetch, fetchFn);
+    const layerWs = Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor);
+    const layerRelayClient = relay.layerClient.pipe(
+      Layer.provide(Layer.mergeAll(layerHttp, dpopSigner.layer)),
+    );
+    const includeDpopSigner = options.withDpopSigner !== false;
+    const baseDeps = Layer.mergeAll(
+      platform.makeLayer(),
+      layerHttp,
+      layerFetch,
+      layerWs,
+      ...(includeDpopSigner ? [dpopSigner.layer] : []),
+      layerRelayClient,
+      layerDeterministicRandom,
+      ...(options.extraLayer === undefined ? [] : [options.extraLayer]),
+    );
+    const fullLayer = ConnectionLayer.layerWithOptions(connectionOptions).pipe(
+      Layer.provideMerge(baseDeps),
+    );
+    const ctx = yield* Layer.buildWithScope(fullLayer, nextScope).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ClientStoryStepError({
+            message: `Failed to boot client runtime: ${String(cause)}`,
+            cause,
+          }),
+      ),
+    );
+    runtimeScope = nextScope;
+    builtContext = ctx as unknown as Context.Context<BuiltServices>;
+    // Yield so forked startup fibers (registry.start, platformSource, discovery) register cleanly.
+    yield* Effect.yieldNow;
+    yield* Effect.yieldNow;
+  });
+
+  yield* Scope.addFinalizer(
+    outerScope,
+    Effect.suspend(() =>
+      runtimeScope === undefined ? Effect.void : Scope.close(runtimeScope, Exit.void),
+    ),
+  );
+
+  yield* bootRuntime();
+
+  const requireContext = (): Context.Context<BuiltServices> => {
+    if (builtContext === undefined) {
+      throw new Error("ClientStory runtime is not booted");
+    }
+    return builtContext;
+  };
+
+  const getRegistry = () => Context.get(requireContext(), EnvironmentRegistry.EnvironmentRegistry);
+
+  const currentState = Effect.fn("ClientStory.currentState")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    return yield* getRegistry()
+      .state(environmentId)
+      .pipe(
+        Effect.catchTags({
+          EnvironmentNotRegisteredError: () => Effect.undefined,
+        }),
+      );
+  });
+
+  const awaitState = Effect.fn("ClientStory.awaitState")(function* (
+    environmentId: EnvironmentId,
+    predicate: (state: SupervisorConnectionState) => boolean,
+    label?: string,
+  ) {
+    // Wait until the environment is registered in `entries` first if needed.
+    const registry = getRegistry();
+    const initialEntries = yield* SubscriptionRef.get(registry.entries);
+    if (!initialEntries.has(environmentId)) {
+      yield* SubscriptionRef.changes(registry.entries).pipe(
+        Stream.filter((entries) => entries.has(environmentId)),
+        Stream.runHead,
+      );
+    }
+    const existing = yield* currentState(environmentId);
+    if (existing !== undefined && predicate(existing)) return existing;
+    const matched = yield* registry.stateChanges(environmentId).pipe(
+      Stream.filter(predicate),
+      Stream.runHead,
+      Effect.mapError(
+        (cause) =>
+          new ClientStoryStepError({
+            message: `Failed awaiting state for '${environmentId}': ${String(cause)}`,
+            cause,
+          }),
+      ),
+    );
+    if (Option.isNone(matched)) {
+      return yield* new ClientStoryStepError({
+        message: `Stream closed before environment '${environmentId}' matched state${label ? ` (${label})` : ""}`,
+      });
+    }
+    return matched.value;
+  });
+
+  const currentPrepared = Effect.fn("ClientStory.currentPrepared")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    const registry = getRegistry();
+    return yield* registry
+      .run(
+        environmentId,
+        Effect.gen(function* () {
+          const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+          return Option.getOrUndefined(yield* SubscriptionRef.get(supervisor.prepared));
+        }),
+      )
+      .pipe(Effect.catch(() => Effect.undefined));
+  });
+
+  const currentServerConfig = Effect.fn("ClientStory.currentServerConfig")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    const registry = getRegistry();
+    return yield* registry
+      .run(
+        environmentId,
+        Effect.gen(function* () {
+          const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+          const sessionOpt = yield* SubscriptionRef.get(supervisor.session);
+          if (Option.isNone(sessionOpt)) return undefined;
+          return yield* sessionOpt.value.initialConfig;
+        }),
+      )
+      .pipe(Effect.catch(() => Effect.undefined));
+  });
+
+  const state: ClientStoryState = {
+    hosts,
+    relay,
+    platform,
+    storage,
+    dpopSigner,
+    atomRegistry,
+    fetchFn,
+    webSocketConstructor,
+    host: (ref) => {
+      const found = hosts.get(ref.environmentId);
+      if (found === undefined) {
+        throw new Error(
+          `Host '${ref.environmentId}' was not registered in story '${options.name}'. Pass it in Story.make({ hosts: [...] }) or register via Story.Host.add.`,
+        );
+      }
+      return found;
+    },
+    registerHost,
+    registry: getRegistry,
+    onboarding: () => Context.get(requireContext(), ConnectionOnboarding.ConnectionOnboarding),
+    discovery: () =>
+      Context.get(requireContext(), RelayEnvironmentDiscovery.RelayEnvironmentDiscovery),
+    auth: () =>
+      Context.get(requireContext(), RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization),
+    resolver: () => Context.get(requireContext(), ConnectionResolver.ConnectionResolver),
+    managedRelay: () => Context.get(requireContext(), ManagedRelay.ManagedRelayClient),
+    runtimeContext: requireContext,
+    restart: bootRuntime,
+    awaitState,
+    currentState,
+    currentPrepared,
+    currentServerConfig,
+  };
+
+  const completed: Array<string> = [];
+  for (const step of steps) {
+    if (!step) continue;
+    const exit = yield* Effect.exit(
+      step.run(state).pipe(
+        Effect.provide(requireContext()),
+        Effect.onInterrupt(() =>
+          Effect.gen(function* () {
+            const envStates: Array<string> = [];
+            for (const envId of state.hosts.keys()) {
+              const s = yield* currentState(envId);
+              envStates.push(
+                `  - ${envId}: phase=${s?.phase ?? "unregistered"} gen=${s?.generation ?? 0} stage=${s?.stage ?? "none"} fail=${s?.lastFailure ? `${s.lastFailure._tag}(${s.lastFailure.reason}:${s.lastFailure.message})` : "none"}`,
+              );
+            }
+            yield* Effect.logError(
+              `[ClientStory:${options.name}] interrupted at step "${step.label}" (after ${completed.length} steps)\n${envStates.join("\n")}`,
+            ).pipe(Effect.provide(Logger.layer([Logger.consolePretty()])));
+          }),
+        ),
+      ),
+    );
+    if (Exit.isFailure(exit)) {
+      const squashed = exit.cause.reasons[0];
+      const err =
+        squashed?._tag === "Fail"
+          ? squashed.error
+          : squashed?._tag === "Die"
+            ? squashed.defect
+            : exit.cause;
+      return yield* formatFailure(options.name, completed, step.label, state, err);
+    }
+    completed.push(step.label);
+  }
+});
+
+export const make = (options: ClientStoryOptions): StoryRunner => {
+  return (...steps: Steps) => Effect.scoped(runStory(options, steps));
+};
+
+export const advance = (duration: Duration.Input): StoryStep => ({
+  label: `advance clock by ${String(duration)}`,
+  run: () =>
+    TestClock.adjust(duration).pipe(
+      Effect.andThen(Effect.yieldNow),
+      Effect.andThen(Effect.yieldNow),
+    ),
+});
+
+export const settle = (turns = 6): StoryStep => ({
+  label: "settle fibers",
+  run: () =>
+    Effect.gen(function* () {
+      for (let i = 0; i < turns; i += 1) {
+        yield* Effect.yieldNow;
+      }
+    }),
+});
+
+export const expectTarget = (target: ConnectionTarget) => target;
