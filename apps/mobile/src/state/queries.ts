@@ -232,7 +232,9 @@ export function useComposerPullRequestSearch(input: {
   })();
   return {
     entries,
-    isPending: input.query !== null && (query !== input.query || list.isPending || exact.isPending),
+    isPending:
+      input.query !== null &&
+      (query !== input.query || list.isPending || baseline.isPending || exact.isPending),
     error: list.error ?? list.data?.errors[0]?.message ?? exact.error,
   };
 }

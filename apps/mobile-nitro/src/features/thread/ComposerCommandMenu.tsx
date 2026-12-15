@@ -579,7 +579,7 @@ function usePullRequestSearch(input: {
       query: input.query,
       limit: 20,
     }),
-    pending,
+    pending: pending || AsyncResult.isInitial(baseline) || baseline.waiting,
   };
 }
 

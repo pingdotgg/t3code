@@ -349,7 +349,7 @@ export function PullRequestsScreen() {
             title: m(msg("Connect an environment")),
             detail: m(msg("Add an environment in Settings to browse its pull requests.")),
           }
-        : list.waiting && listing === null
+        : (list.waiting && listing === null) || baseline.waiting
           ? null
           : serving.length === 0 || (listing === null && connectedIds.size === 0)
             ? {
@@ -375,6 +375,7 @@ export function PullRequestsScreen() {
       environments.length,
       list.failures,
       list.waiting,
+      baseline.waiting,
       listing,
       m,
       query,
