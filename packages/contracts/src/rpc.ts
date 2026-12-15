@@ -23,6 +23,10 @@ import {
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
 import {
+  AmbientConnectionError,
+  AmbientConnectionOffer,
+  AmbientConnectionsEvent,
+  AmbientConnectionToken,
   PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
@@ -654,6 +658,10 @@ export const WS_METHODS = {
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
   peerLinksNames: "peerLinks.names",
+  /** Issue this app a short-lived read-only MCP token for other connected environments. */
+  ambientConnectionsIssue: "ambientConnections.issue",
+  /** Offer other environments this app is connected to, for read-only forwarding; stays open. */
+  ambientConnectionsServe: "ambientConnections.serve",
   threadHandoffOptions: "threadHandoff.options",
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
@@ -1105,6 +1113,24 @@ const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {
   payload: Schema.Struct({}),
   error: Schema.Union([DatabaseReclaimError, EnvironmentAuthorizationError]),
+});
+
+/** A read-only ambient token: only an app connection holding access:write and read may mint one. */
+const WsAmbientConnectionsIssueRpc = Rpc.make(WS_METHODS.ambientConnectionsIssue, {
+  payload: Schema.Struct({}),
+  success: AmbientConnectionToken,
+  error: Schema.Union([AmbientConnectionError, EnvironmentAuthorizationError]),
+});
+
+/**
+ * Kept open by the app for as long as it lends these connections; closing it
+ * withdraws them. Emits `ready` once registered, then nothing.
+ */
+const WsAmbientConnectionsServeRpc = Rpc.make(WS_METHODS.ambientConnectionsServe, {
+  payload: AmbientConnectionOffer,
+  success: AmbientConnectionsEvent,
+  error: Schema.Union([AmbientConnectionError, EnvironmentAuthorizationError]),
+  stream: true,
 });
 
 const WsPeerLinksListRpc = Rpc.make(WS_METHODS.peerLinksList, {
@@ -2797,6 +2823,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
+  WsAmbientConnectionsIssueRpc,
+  WsAmbientConnectionsServeRpc,
   WsThreadHandoffOptionsRpc,
   WsThreadHandoffStartRpc,
   WsThreadHandoffCancelRpc,

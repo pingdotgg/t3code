@@ -11,6 +11,7 @@ import { RelayConnectionTarget } from "./model.ts";
 
 import * as ConnectionResolver from "./resolver.ts";
 import * as ConnectionDriver from "./driver.ts";
+import { runAmbientConnectionsHost } from "./ambient.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionOnboarding from "./onboarding.ts";
 import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
@@ -218,6 +219,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
+      yield* runAmbientConnectionsHost().pipe(Effect.forkScoped);
       yield* wakeBackedOffDiscoveredEnvironments().pipe(Effect.forkScoped);
       // Platform environments are applied first, or this machine's own environment, which the
       // account also lists, would be saved as a T3 Connect one. An empty scan is a local backend

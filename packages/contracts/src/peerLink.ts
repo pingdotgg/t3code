@@ -1,7 +1,57 @@
 import * as Schema from "effect/Schema";
 
 import { AuthEnvironmentScope, AuthMcpClientAccess } from "./auth.ts";
-import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import {
+  EnvironmentId,
+  IsoDateTime,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./baseSchemas.ts";
+
+/**
+ * Another environment the T3 Code app using this server is connected to right
+ * now. The app lends its own connection for read-only tool calls, so an agent
+ * here can read that environment's sessions without a peer link there.
+ */
+export const AmbientConnection = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: TrimmedNonEmptyString,
+  /** The base URL the app reaches the environment at, reachable from this server. */
+  url: TrimmedNonEmptyString,
+  /** A read-only MCP credential the target environment issued to the app. */
+  token: TrimmedNonEmptyString,
+});
+export type AmbientConnection = typeof AmbientConnection.Type;
+
+export const AmbientConnectionOffer = Schema.Struct({
+  connections: Schema.Array(AmbientConnection),
+});
+export type AmbientConnectionOffer = typeof AmbientConnectionOffer.Type;
+
+export const AmbientConnectionToken = Schema.Struct({
+  token: TrimmedNonEmptyString,
+  expiresAt: IsoDateTime,
+});
+export type AmbientConnectionToken = typeof AmbientConnectionToken.Type;
+
+export const AmbientConnectionsEvent = Schema.Struct({
+  type: Schema.Literal("ready"),
+});
+export type AmbientConnectionsEvent = typeof AmbientConnectionsEvent.Type;
+
+/** An app-connected environment as agents see it in `t3_environment_links`. */
+export const AppConnectedEnvironment = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  access: Schema.Literal("read-only"),
+});
+export type AppConnectedEnvironment = typeof AppConnectedEnvironment.Type;
+
+export class AmbientConnectionError extends Schema.TaggedError<AmbientConnectionError>()(
+  "AmbientConnectionError",
+  { message: Schema.String },
+) {}
 
 /**
  * A link from this environment to another one (the peer). This environment

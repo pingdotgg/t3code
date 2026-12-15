@@ -131,6 +131,9 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
       new Map(),
     ),
     networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
+    connectedEnvironments: yield* SubscriptionRef.make<
+      ReadonlyMap<EnvironmentId, EnvironmentRegistry.ConnectedEnvironment>
+    >(new Map()),
     start: Effect.void,
     register: () => Effect.die("Unexpected environment registration"),
     relayGeneration: Effect.succeed(0),

@@ -32,6 +32,7 @@ import {
   validateThreadWaitTimeoutMs,
 } from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as AmbientConnections from "./AmbientConnections.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 
@@ -115,6 +116,8 @@ const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function
 const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const links = yield* PeerLinks.PeerLinks;
+  // Optional so environments without the ambient layer (and tests that only link) still build.
+  const ambient = yield* Effect.serviceOption(AmbientConnections.AmbientConnections);
   const crypto = yield* Digest.Digest;
   const threads = yield* ThreadManagement.ThreadManagementService;
 
@@ -178,7 +181,14 @@ const make = Effect.gen(function* () {
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
-    yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
+    // An explicit link always wins. Without one, an app-connected environment
+    // can be reached read-only through the connection the T3 Code app already has.
+    const linked = yield* links.get(environmentId).pipe(Effect.mapError(linkStorageFailure));
+    if (Option.isSome(linked)) yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
+    const ambientTarget =
+      Option.isNone(linked) && Option.isSome(ambient)
+        ? yield* ambient.value.resolve(environmentId)
+        : Option.none<AmbientConnections.AmbientConnectionTarget>();
     // A pending upload lives here, so it cannot go with the call.
     if (Array.isArray(args.attachments) && args.attachments.length > 0) {
       return yield* new OrchestratorMcpFailure({
@@ -204,6 +214,9 @@ const make = Effect.gen(function* () {
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
+      ...(Option.isSome(ambientTarget)
+        ? { route: { url: ambientTarget.value.url, token: ambientTarget.value.token } }
+        : {}),
       success: success as Schema.Decoder<A>,
     });
   });
@@ -291,13 +304,14 @@ const make = Effect.gen(function* () {
    * empty list reads as a dead end and agents go looking elsewhere.
    */
   const NOT_LISTED =
-    "Not listed: not linked yet. Call t3_environment_link with a hint from the user's words.";
+    "Not listed: not linked yet. Call t3_environment_link with a hint from the user's words. Environments under appConnected are reachable now through the T3 Code app without a link (read-only).";
 
   const listLinks: PeerForwarding["Service"]["links"] = Effect.fn("PeerForwarding.listLinks")(
     function* (scope) {
       yield* forwardingCaller(scope);
       yield* requireEnabled;
       const listed = yield* links.list.pipe(Effect.mapError(linkStorageFailure));
+      const appConnected = Option.isSome(ambient) ? yield* ambient.value.list : ([] as const);
       return {
         environmentId: scope.environmentId,
         links: listed.map((link) => ({
@@ -308,6 +322,7 @@ const make = Effect.gen(function* () {
           expiresAt: DateTime.formatIso(link.expiresAt),
           lastError: link.lastError,
         })),
+        appConnected: [...appConnected],
         notListed: NOT_LISTED,
       };
     },

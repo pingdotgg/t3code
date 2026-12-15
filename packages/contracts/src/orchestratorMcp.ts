@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
+import { AppConnectedEnvironment } from "./peerLink.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -885,6 +886,12 @@ export type OrchestratorMcpEnvironmentLink = typeof OrchestratorMcpEnvironmentLi
 export const OrchestratorMcpEnvironmentLinksResult = Schema.Struct({
   environmentId: EnvironmentId,
   links: Schema.Array(OrchestratorMcpEnvironmentLink),
+  /**
+   * Other environments the T3 Code app is connected to right now, readable
+   * through it without a link. Read-only; absent on servers without ambient
+   * connections.
+   */
+  appConnected: Schema.optionalKey(Schema.Array(AppConnectedEnvironment)),
   /** What to do when the machine the user means is not among `links`. */
   notListed: Schema.String,
 });
