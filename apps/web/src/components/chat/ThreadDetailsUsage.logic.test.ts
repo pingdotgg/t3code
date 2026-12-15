@@ -8,7 +8,11 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
+import {
+  poolSources,
+  resolveThreadDetailsLimits,
+  resolveThreadHttpQuotas,
+} from "./ThreadDetailsUsage.logic";
 
 const now = Date.parse("2026-10-30T12:00:00.000Z");
 const checkedAt = "2026-10-30T11:59:00.000Z";
@@ -110,6 +114,58 @@ function shown(
     })),
   };
 }
+
+describe("resolveThreadHttpQuotas", () => {
+  it("returns quota windows for every provider bound to a shared account", () => {
+    const window = {
+      id: "daily",
+      kind: "other" as const,
+      label: "Daily",
+      usedPercent: 35,
+    };
+    const source: UsageLimitSourceSnapshot = {
+      id: UsageLimitSourceId.make("http-quota"),
+      kind: "http",
+      label: "Quota",
+      checkedAt,
+      accounts: [],
+      quotaAccounts: [
+        {
+          id: "shared",
+          label: "Shared quota",
+          providerInstanceId: ProviderInstanceId.make("claude"),
+          providerInstanceIds: [
+            ProviderInstanceId.make("claude"),
+            ProviderInstanceId.make("codex"),
+            ProviderInstanceId.make("gemini"),
+          ],
+          windows: [window],
+        },
+        {
+          id: "legacy",
+          label: "Legacy quota",
+          providerInstanceId: ProviderInstanceId.make("legacy"),
+          windows: [{ ...window, id: "monthly" }],
+        },
+      ],
+    };
+    for (const providerId of ["claude", "codex", "gemini"]) {
+      expect(resolveThreadHttpQuotas(ProviderInstanceId.make(providerId), [source])).toEqual([
+        {
+          key: JSON.stringify(["http-quota", "shared", "daily"]),
+          accountLabel: "Shared quota",
+          window,
+        },
+      ]);
+    }
+    expect(
+      resolveThreadHttpQuotas(ProviderInstanceId.make("legacy"), [source]).map(
+        (entry) => entry.window.id,
+      ),
+    ).toEqual(["monthly"]);
+    expect(resolveThreadHttpQuotas(ProviderInstanceId.make("unbound"), [source])).toEqual([]);
+  });
+});
 
 describe("resolveThreadDetailsLimits", () => {
   it("pools only the accounts the hub routes the model to, even of another driver", () => {

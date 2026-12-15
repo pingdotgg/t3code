@@ -12,12 +12,19 @@ import {
 import { useId, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
-import { RefreshCwIcon } from "lucide-react";
+import {
+  ownHttpQuotaBinding,
+  readHttpQuotaAccountBindings,
+  resolveHttpQuotaBindingAccounts,
+  serializeHttpQuotaAccountBindings,
+} from "@t3tools/shared/usageLimits";
+import { RefreshCwIcon, XIcon } from "lucide-react";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -30,7 +37,22 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItemLabel,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+  SelectButton,
+} from "../ui/select";
 import {
   DEFAULT_MEITUAN_OIDC_URL,
   DEFAULT_OPENAI_COSTS_URL,
@@ -41,7 +63,6 @@ import {
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 
 const NO_PROVIDER_INSTANCE = "__none__";
-const SOURCE_PROVIDER_INSTANCE = "__source__";
 /** Mirrors the server's SECRET_REDACTED marker for saved secrets sent to older clients. */
 const REDACTED_SECRET_MARKER = "••••••";
 
@@ -96,14 +117,11 @@ export function AddUsageLimitSourceDialog({
   const [providerInstanceId, setProviderInstanceId] = useState<string>(
     editing?.source.providerInstanceId ?? NO_PROVIDER_INSTANCE,
   );
-  const [accountBindings, setAccountBindings] = useState<
-    NonNullable<UsageLimitSourceConfig["accountBindings"]>
-  >(editing?.source.accountBindings ?? {});
+  const [accountBindings, setAccountBindings] = useState<Record<string, ProviderInstanceId[]>>(() =>
+    readHttpQuotaAccountBindings(editing?.source),
+  );
   const quotaAccounts =
     config?.usageLimitSources?.find((source) => source.id === editing?.id)?.quotaAccounts ?? [];
-  const bindingAccountIds = [
-    ...new Set([...quotaAccounts.map((account) => account.id), ...Object.keys(accountBindings)]),
-  ];
   const secretSources = useSecretSources(environmentId);
   const savedManagementKey = editing?.source.managementKey;
   const savedKeyIsReference =
@@ -148,6 +166,36 @@ export function AddUsageLimitSourceDialog({
     instanceLabels.set(id, instance.displayName?.trim() || instanceLabels.get(id) || id);
   }
   const instanceOptions = [...instanceLabels].map(([id, label]) => ({ id, label }));
+  const canBind =
+    http &&
+    (format === "quota" || format === "meituanOidc") &&
+    (editing !== undefined || meituanOidc) &&
+    config?.environment.capabilities.httpQuotaAccountBindings === true;
+  const bindingAccounts = resolveHttpQuotaBindingAccounts({
+    quotaAccounts,
+    bindings: accountBindings,
+    savedSource: editing?.source,
+    meituanOidc,
+  });
+
+  const setSourceDefault = (accountId: string) => {
+    setAccountBindings((current) => {
+      const next = { ...current };
+      delete next[accountId];
+      return next;
+    });
+  };
+  const toggleProvider = (accountId: string, instanceId: ProviderInstanceId, checked: boolean) => {
+    setAccountBindings((current) => {
+      const existing = ownHttpQuotaBinding(current, accountId) ?? [];
+      const next = checked
+        ? existing.includes(instanceId)
+          ? existing
+          : [...existing, instanceId]
+        : existing.filter((id) => id !== instanceId);
+      return { ...current, [accountId]: next };
+    });
+  };
 
   const reset = () => {
     setFormat(editing?.source.format ?? "quota");
@@ -159,7 +207,7 @@ export function AddUsageLimitSourceDialog({
         : DEFAULT_OPENAI_MONTHLY_BUDGET_USD,
     );
     setProviderInstanceId(editing?.source.providerInstanceId ?? NO_PROVIDER_INSTANCE);
-    setAccountBindings(editing?.source.accountBindings ?? {});
+    setAccountBindings(readHttpQuotaAccountBindings(editing?.source));
     setKeyDraft(initialKeyDraft);
     setKeyValid(true);
   };
@@ -189,7 +237,11 @@ export function AddUsageLimitSourceDialog({
       ...(http && format === "quota" && editing?.source.cookieDomains?.length
         ? { cookieDomains: editing.source.cookieDomains }
         : {}),
-      ...(http && (format === "quota" || format === "meituanOidc") ? { accountBindings } : {}),
+      ...(http &&
+      (format === "quota" || format === "meituanOidc") &&
+      (editing !== undefined || meituanOidc)
+        ? serializeHttpQuotaAccountBindings(accountBindings)
+        : {}),
       ...(openAiCosts && parsedBudget !== null ? { monthlyBudgetUsd: parsedBudget } : {}),
       ...(openAiCosts && providerInstanceId !== NO_PROVIDER_INSTANCE
         ? { providerInstanceId: ProviderInstanceId.make(providerInstanceId) }
@@ -384,87 +436,121 @@ export function AddUsageLimitSourceDialog({
                 ) : null}
               </>
             ) : null}
-            {http &&
-            (format === "quota" || format === "meituanOidc") &&
-            editing &&
-            config?.environment.capabilities.httpQuotaAccountBindings === true ? (
+            {canBind ? (
               <div className="grid gap-3">
                 <div className="flex items-center justify-between">
                   <Label>{t("Account bindings")}</Label>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    title={t("Refresh")}
-                    aria-label={t("Refresh")}
-                    onClick={() =>
-                      void refreshUsageLimits(environmentId, () =>
-                        refreshProviders({ environmentId, input: { limitsOnly: true } }),
-                      )
-                    }
-                  >
-                    <RefreshCwIcon className="size-4" />
-                  </Button>
+                  {editing ? (
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      title={t("Refresh")}
+                      aria-label={t("Refresh")}
+                      onClick={() =>
+                        void refreshUsageLimits(environmentId, () =>
+                          refreshProviders({ environmentId, input: { limitsOnly: true } }),
+                        )
+                      }
+                    >
+                      <RefreshCwIcon className="size-4" />
+                    </Button>
+                  ) : null}
                 </div>
-                {bindingAccountIds.map((accountId) => {
-                  const account = quotaAccounts.find((item) => item.id === accountId);
-                  const binding = Object.hasOwn(accountBindings, accountId)
-                    ? accountBindings[accountId]
-                    : undefined;
-                  const value =
+                {bindingAccounts.map((account) => {
+                  const accountId = account.id;
+                  const accountLabel = account.label;
+                  const binding = ownHttpQuotaBinding(accountBindings, accountId);
+                  const defaultLabels = account.defaultProviderInstanceIds.map(
+                    (id) => instanceLabels.get(id) ?? String(id),
+                  );
+                  const displayLabel =
                     binding === undefined
-                      ? SOURCE_PROVIDER_INSTANCE
-                      : (binding ?? NO_PROVIDER_INSTANCE);
-                  const sourceLabel = t("Source default");
+                      ? defaultLabels.length > 0
+                        ? `${t("Source default")} · ${defaultLabels.join(", ")}`
+                        : t("Source default")
+                      : binding.length === 0
+                        ? t("None")
+                        : binding.map((id) => instanceLabels.get(id) ?? String(id)).join(", ");
+                  const accountInstanceOptions = [
+                    ...instanceOptions,
+                    ...(binding ?? [])
+                      .filter((id) => !instanceLabels.has(id))
+                      .map((id) => ({ id: String(id), label: String(id) })),
+                  ];
                   return (
                     <div className="grid gap-1.5" key={accountId}>
-                      <Label htmlFor={`${formId}-${accountId}`}>
-                        {account?.label ?? accountId}
-                      </Label>
-                      <Select
-                        value={value}
-                        modal={false}
-                        onValueChange={(next) => {
-                          if (next === null) return;
-                          if (next === SOURCE_PROVIDER_INSTANCE) {
-                            const nextBindings = { ...accountBindings };
-                            delete nextBindings[accountId];
-                            setAccountBindings(nextBindings);
-                          } else {
-                            setAccountBindings({
-                              ...accountBindings,
-                              [accountId]:
-                                next === NO_PROVIDER_INSTANCE
-                                  ? null
-                                  : ProviderInstanceId.make(next),
-                            });
+                      <Label htmlFor={`${formId}-${accountId}`}>{accountLabel}</Label>
+                      <Menu modal={false}>
+                        <MenuTrigger
+                          render={
+                            <SelectButton
+                              id={`${formId}-${accountId}`}
+                              aria-label={t("Provider for {account}", { account: accountLabel })}
+                            />
                           }
-                        }}
-                      >
-                        <SelectTrigger
-                          id={`${formId}-${accountId}`}
-                          aria-label={t("Provider for {account}", {
-                            account: account?.label ?? accountId,
-                          })}
                         >
-                          <SelectValue>
-                            {value === SOURCE_PROVIDER_INSTANCE
-                              ? sourceLabel
-                              : value === NO_PROVIDER_INSTANCE
-                                ? t("None")
-                                : (instanceOptions.find((item) => item.id === value)?.label ??
-                                  value)}
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectPopup>
-                          <SelectItem value={SOURCE_PROVIDER_INSTANCE}>{sourceLabel}</SelectItem>
-                          <SelectItem value={NO_PROVIDER_INSTANCE}>{t("None")}</SelectItem>
-                          {instanceOptions.map((item) => (
-                            <SelectItem key={item.id} value={item.id}>
-                              {item.label}
-                            </SelectItem>
-                          ))}
-                        </SelectPopup>
-                      </Select>
+                          {displayLabel}
+                        </MenuTrigger>
+                        <MenuPopup align="start" className="w-(--anchor-width)">
+                          <MenuCheckboxItem
+                            checked={binding === undefined}
+                            onCheckedChange={() => setSourceDefault(accountId)}
+                          >
+                            {t("Source default")}
+                          </MenuCheckboxItem>
+                          <MenuCheckboxItem
+                            checked={binding !== undefined && binding.length === 0}
+                            onCheckedChange={() =>
+                              setAccountBindings((current) => ({ ...current, [accountId]: [] }))
+                            }
+                          >
+                            {t("None")}
+                          </MenuCheckboxItem>
+                          {accountInstanceOptions.length > 0 ? (
+                            <>
+                              <MenuSeparator />
+                              {accountInstanceOptions.map((item) => {
+                                const instanceId = ProviderInstanceId.make(item.id);
+                                return (
+                                  <MenuCheckboxItem
+                                    key={item.id}
+                                    checked={binding?.includes(instanceId) === true}
+                                    closeOnClick={false}
+                                    onCheckedChange={(checked) =>
+                                      toggleProvider(accountId, instanceId, checked)
+                                    }
+                                  >
+                                    <MenuItemLabel>{item.label}</MenuItemLabel>
+                                  </MenuCheckboxItem>
+                                );
+                              })}
+                            </>
+                          ) : null}
+                        </MenuPopup>
+                      </Menu>
+                      {binding && binding.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {binding.map((instanceId) => {
+                            const providerLabel =
+                              instanceLabels.get(instanceId) ?? String(instanceId);
+                            return (
+                              <Badge
+                                key={instanceId}
+                                variant="outline"
+                                size="control"
+                                render={<button type="button" />}
+                                aria-label={t("Remove {name}", {
+                                  name: `${providerLabel} · ${accountLabel}`,
+                                })}
+                                onClick={() => toggleProvider(accountId, instanceId, false)}
+                              >
+                                <span className="max-w-44 truncate">{providerLabel}</span>
+                                <XIcon className="size-3" aria-hidden />
+                              </Badge>
+                            );
+                          })}
+                        </div>
+                      ) : null}
                     </div>
                   );
                 })}
