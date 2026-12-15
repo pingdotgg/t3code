@@ -10,6 +10,7 @@ import {
   cliReleaseChannelOf,
   cliReleaseIndexPageUrl,
   newestCliReleaseVersion,
+  parseGitHubReleaseAtomTags,
 } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { msg } from "gt-react-native";
@@ -75,12 +76,10 @@ export async function findEnvironmentUpdate(currentVersion: string, signal: Abor
   const releases =
     channel === "stable"
       ? [decodeRelease(await response.json())]
-      : Array.from(
-          (await response.text()).matchAll(
-            /<id>tag:github\.com,2008:Repository\/\d+\/([^<]+)<\/id>/g,
-          ),
-          ([, tag_name = ""]) => ({ tag_name }),
-        );
+      : parseGitHubReleaseAtomTags(await response.text());
+  if (releases === null) {
+    throw new Error(m(msg`Could not check releases (${{ status: response.status }}). Try again.`));
+  }
   let version = newestCliReleaseVersion(releases, channel);
 
   // The feed only includes ten releases, so later nightlies can displace a published preview.
