@@ -812,6 +812,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         ? runStopNow
         : (backgroundWorkNow?.userAction ?? childInputNow),
     workNow: runStop?.state === "stopping" ? runStopNow : (backgroundWorkNow?.background ?? null),
+    isStoppingRun: runStopNow !== null && !runStop?.background,
     // Without the background row, its Stop belongs in the composer once the live turn ends.
     isStoppingBackgroundWork,
     stopBackgroundFromComposer:

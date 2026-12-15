@@ -1663,6 +1663,7 @@ function deriveThreadFeedRunFolds(
   resolve: M,
   retainedAnswerIds: ReadonlySet<string>,
   foldAgents: boolean,
+  visibility: ToolCallVisibility,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const { groupsByRunId, runlessKey, wakeEntryIds } = groupFeedEntriesByRun(
     feed,
@@ -1700,6 +1701,9 @@ function deriveThreadFeedRunFolds(
       group.entries
         .filter((entry, index) => {
           if (entry === terminalEntry) return false;
+          if (entry.type === "message" && hidesToolActivity(visibility)) {
+            if (!isConversationHistory(entry.message.projectedItem, visibility)) return false;
+          }
           if (foldAgents && isAgentGroup(entry)) return true;
           const isCompaction =
             entry.type === "activity-group" && isContextCompactionActivityGroup(entry);
@@ -2372,10 +2376,11 @@ export function deriveThreadFeedPresentation(
         hideActivity
           ? sourceFeed.filter(
               (entry) =>
-                entry.type === "activity-group" &&
-                entry.activities.some(({ projectedItem }) =>
-                  isConversationHistory(projectedItem, toolCallVisibility),
-                ),
+                entry.type === "message" ||
+                (entry.type === "activity-group" &&
+                  entry.activities.some(({ projectedItem }) =>
+                    isConversationHistory(projectedItem, toolCallVisibility),
+                  )),
             )
           : sourceFeed,
         latestRun,
@@ -2383,6 +2388,7 @@ export function deriveThreadFeedPresentation(
         resolve,
         new Set([...finalAnswerIds(sourceFeed), ...foldRetainedAssistantIds]),
         showAgents === true,
+        toolCallVisibility,
       );
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {

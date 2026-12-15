@@ -277,6 +277,7 @@ interface MessagesTimelineProps {
   onAskAssistantTextInSideChat?: (citation: AssistantCitation) => boolean;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
   isWorking: boolean;
+  isStoppingRun?: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
   syncing?: boolean;
   runlessWorkActive?: boolean;
@@ -417,6 +418,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onAskAssistantTextInSideChat,
   onReplyToResponse,
   isWorking,
+  isStoppingRun = false,
   syncing = false,
   runlessWorkActive = false,
   activeTurnStartedAt = null,
@@ -770,6 +772,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
     isWorking,
+    isStoppingRun,
     runlessWorkActive,
     activeTurnStartedAt,
     turnDiffSummaries,

@@ -271,7 +271,9 @@ export type ComposerSettings = {
   readonly runtimeMode?: RuntimeMode;
 };
 
-export const dispatchStartedAtAtom = Atom.family((_key: string) => Atom.make<number | null>(null));
+export const pendingDispatchAtom = Atom.family((_key: string) =>
+  Atom.make<{ messageId: MessageId; startedAt: number; sequence?: number } | null>(null),
+);
 
 const composerSettingsFamily = Atom.family((_key: string) =>
   Atom.make<ComposerSettings>({}).pipe(Atom.keepAlive),
@@ -393,13 +395,14 @@ export function sendMessage(
         },
       })
     : null;
+  const messageId = MessageId.make(randomUUID());
   const send = () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
       environmentId: input.environmentId,
       input: {
         threadId: input.threadId,
         message: {
-          messageId: MessageId.make(randomUUID()),
+          messageId,
           role: "user",
           text: restoreAttachmentOnlyBootstrapPrompt(
             input.text,
@@ -415,18 +418,18 @@ export function sendMessage(
         ...(input.freshContext ? { freshContext: true } : {}),
       },
     });
-  const dispatch = dispatchMode === "auto" ? dispatchStartedAtAtom(scopedThreadKey(input)) : null;
-  const startedAt = Date.now();
-  if (dispatch) appAtomRegistry.set(dispatch, startedAt);
+  const dispatch = dispatchMode === "auto" ? pendingDispatchAtom(scopedThreadKey(input)) : null;
+  const pending = { messageId, startedAt: Date.now() };
+  if (dispatch) appAtomRegistry.set(dispatch, pending);
   return (
     compaction === null
-      ? send().finally(() => {
-          if (dispatch && appAtomRegistry.get(dispatch) === startedAt) {
-            appAtomRegistry.set(dispatch, null);
-          }
-        })
+      ? send()
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   ).then((result) => {
+    if (dispatch && appAtomRegistry.get(dispatch) === pending) {
+      const sequence = result._tag === "Success" ? result.value.sequence : undefined;
+      appAtomRegistry.set(dispatch, sequence === undefined ? null : { ...pending, sequence });
+    }
     if (result._tag === "Success" && pick !== undefined) {
       updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
         current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },

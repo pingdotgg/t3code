@@ -2906,6 +2906,7 @@ export default function ChatView(props: ChatViewProps) {
     activeBranchMismatchKey,
     attentionNow,
     workNow,
+    isStoppingRun,
     isStoppingBackgroundWork,
     stopBackgroundFromComposer,
     childInputNow,
@@ -4169,6 +4170,7 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
                   isWorking={isWorking}
+                  isStoppingRun={isStoppingRun}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting}
                   awaitingUser={

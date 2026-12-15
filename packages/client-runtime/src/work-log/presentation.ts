@@ -431,14 +431,14 @@ export function isConversationHistory(
 ): boolean {
   if (!row) return false;
   const { item, workAnchorId } = row;
+  if (item.type === "assistant_message" && workAnchorId)
+    return visibility === "hideAll" || visibility === "thinkingOnly";
   // A command can anchor a range that also contains reasoning.
   if (visibility === "thinkingOnly")
     return !!item.deferredWork || (item.type === "reasoning" && !!workAnchorId);
-  if (visibility === "hideSuccessful") return item.deferredWork?.deferredTurn === true;
   return (
-    visibility === "hideAll" &&
-    (item.deferredWork?.deferredTurn === true ||
-      (item.type === "assistant_message" && !!workAnchorId))
+    (visibility === "hideAll" || visibility === "hideSuccessful") &&
+    item.deferredWork?.deferredTurn === true
   );
 }
 

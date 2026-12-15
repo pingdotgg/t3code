@@ -1850,8 +1850,7 @@ function foldableEntries(entries: ReadonlyArray<TimelineEntry>, visibility?: Too
   return entries.filter((entry) =>
     entry.kind === "work"
       ? isConversationHistory(entry.entry.projectedItem, visibility)
-      : visibility === "hideAll" &&
-        entry.kind === "message" &&
+      : entry.kind === "message" &&
         (timelineEntryIsSteer(entry) || isConversationHistory(entry.projectedItem, visibility)),
   );
 }
@@ -1910,6 +1909,7 @@ export function deriveMessagesTimelineRows(
     expandedAttemptIds?: ReadonlySet<RunAttemptId>;
     expandedWorkGroupIds?: ReadonlySet<string>;
     isWorking: boolean;
+    isStoppingRun?: boolean;
     /** Native subagent work has no app run; runless entries form the live response. */
     runlessWorkActive?: boolean;
     activeTurnStartedAt?: string | null;
@@ -2120,8 +2120,7 @@ export function deriveMessagesTimelineRows(
     input.toolCallVisibility !== undefined &&
     input.toolCallVisibility !== "showAll" &&
     entry.projectedItem?.item.deferredWork !== undefined &&
-    (hidesToolActivity(input.toolCallVisibility) ||
-      workEntryHiddenByToolCallVisibility(entry, input.toolCallVisibility));
+    workEntryHiddenByToolCallVisibility(entry, input.toolCallVisibility);
 
   const activeToolEntries: Array<Extract<TimelineEntry, { kind: "work" }>> = [];
   if (
@@ -2834,7 +2833,12 @@ export function deriveMessagesTimelineRows(
   if (input.isWorking && !hasWorkingRow && activeTurnHeaderIndex === timelineEntries.length) {
     appendWorkingRow();
   }
-  if (hideActivity && input.isWorking && input.latestRun?.turnEnded !== true) {
+  if (
+    hideActivity &&
+    input.isWorking &&
+    !input.isStoppingRun &&
+    input.latestRun?.turnEnded !== true
+  ) {
     const startedAt = input.activeTurnStartedAt ?? input.latestRun?.startedAt;
     if (startedAt) {
       nextRows.push({

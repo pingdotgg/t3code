@@ -4659,7 +4659,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   stopTarget={stopTarget}
                   stopShortcutLabel={stopShortcutLabel}
                   runId={activeThread?.runtime?.activeRunId ?? null}
-                  hasSendableContent={hasMessageToSend}
+                  hasSendableContent={
+                    hasMessageToSend || (showResumeAction && stopTarget !== "run")
+                  }
                   isEditingQueuedMessage={isEditingQueuedMessage}
                   onInterrupt={handleInterruptPrimaryActionStable}
                 >

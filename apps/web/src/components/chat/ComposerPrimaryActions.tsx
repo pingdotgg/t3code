@@ -398,6 +398,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   if (
     (canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") &&
     !hasSendableContent &&
+    (!canResume || stopTarget === "run") &&
     !isEditingQueuedMessage &&
     !isSendHeld
   ) {
