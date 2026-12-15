@@ -155,10 +155,11 @@ const readPage = (overrides: {
 const run = (status: string) => readPage({ recentRuns: [threadRun("turn-1", status)] });
 const waited = { threadId: "thread-1", runId: "turn-1", status: "idle" };
 
-const assistant = (
+const timelineItem = (
   position: number,
   runId: string,
-  text: string,
+  type: string,
+  text: string | null,
   overrides: {
     readonly itemId?: string;
     readonly textTruncated?: boolean;
@@ -173,7 +174,7 @@ const assistant = (
   messageId: null,
   createdBy: "agent",
   creationSource: "provider",
-  type: "assistant_message",
+  type,
   status: "completed",
   title: null,
   text,
@@ -181,6 +182,17 @@ const assistant = (
   ...(overrides.nextTextOffset === undefined ? {} : { nextTextOffset: overrides.nextTextOffset }),
   updatedAt: TIMESTAMP,
 });
+
+const assistant = (
+  position: number,
+  runId: string,
+  text: string,
+  overrides: {
+    readonly itemId?: string;
+    readonly textTruncated?: boolean;
+    readonly nextTextOffset?: number | null;
+  } = {},
+) => timelineItem(position, runId, "assistant_message", text, overrides);
 
 it.effect("starts a thread there by the project's folder, with the step's key as the request", () =>
   Effect.gen(function* () {
@@ -363,7 +375,7 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
   Effect.gen(function* () {
     const stopped = peer({
       t3_thread_wait: [{ ...waited, timedOut: false }],
-      t3_thread_read: [run("interrupted")],
+      t3_thread_read: [run("interrupted"), readPage({})],
       t3_thread_interrupt: [{ threadId: "thread-1", runId: "turn-1", status: "interrupted" }],
     });
     const result = yield* Effect.provide(
@@ -395,6 +407,72 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
     ).pipe(Effect.flip);
     assert.match(error.reason, /link revoked/);
     assert.equal(revoked.calls.length, 1);
+  }),
+);
+
+it.effect("a failed or stopped turn there includes its error reason and last reply lines", () =>
+  Effect.gen(function* () {
+    const failed = peer({
+      t3_thread_wait: [{ ...waited, status: "failed", timedOut: false }],
+      t3_thread_read: [
+        run("failed"),
+        readPage({
+          items: [
+            assistant(0, "turn-0", "older turn text"),
+            assistant(1, "turn-1", "Line 1\nLine 2\nLine 3\nLine 4"),
+            timelineItem(2, "turn-1", "error", "Provider process exited with code 1"),
+          ],
+        }),
+      ],
+    });
+    const failedResult = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+      ),
+      failed.layer,
+    );
+    assert.deepStrictEqual(failedResult, {
+      ending: "failed",
+      detail: "failed: Provider process exited with code 1 (last said: Line 2\nLine 3\nLine 4)",
+      reply: "",
+    });
+    assert.equal(failed.calls.at(-1)?.arguments.view, "activity");
+
+    const interrupted = peer({
+      t3_thread_wait: [{ ...waited, status: "interrupted", timedOut: false }],
+      t3_thread_read: [
+        run("interrupted"),
+        readPage({
+          items: [timelineItem(1, "turn-1", "run_interrupt_result", "Stopped by user")],
+        }),
+      ],
+    });
+    const interruptedResult = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+      ),
+      interrupted.layer,
+    );
+    assert.deepStrictEqual(interruptedResult, {
+      ending: "stopped",
+      detail: "interrupted: Stopped by user",
+      reply: "",
+    });
+
+    const detailReadFailed = peer({
+      t3_thread_wait: [{ ...waited, status: "failed", timedOut: false }],
+      t3_thread_read: [
+        run("failed"),
+        new OrchestratorMcpFailure({ code: "thread_not_found", message: "gone" }),
+      ],
+    });
+    const fallbackResult = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+      ),
+      detailReadFailed.layer,
+    );
+    assert.deepStrictEqual(fallbackResult, { ending: "failed", detail: "failed", reply: "" });
   }),
 );
 

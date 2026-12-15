@@ -37,6 +37,34 @@ const LIMITS = { runtimeMode: "full-access", interactionMode: "default" } as con
 
 // T3 Connect's edge drops a request that is idle for about 100 s, and t3_thread_wait caps at 45 s.
 const WAIT_PIECE = Duration.seconds(45);
+const MAX_REASON_CHARS = 500;
+const MAX_LAST_SAID_CHARS = 300;
+const MAX_LAST_SAID_LINES = 3;
+
+function lastReplyLines(text: string): string {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .slice(-MAX_LAST_SAID_LINES)
+    .join("\n");
+  return lines.length > MAX_LAST_SAID_CHARS ? lines.slice(-MAX_LAST_SAID_CHARS) : lines;
+}
+
+function formatEndedDetail(
+  status: string,
+  reason: string | undefined,
+  lastReply: string | undefined,
+): string {
+  const trimmedReason = reason?.trim();
+  const boundedReason =
+    trimmedReason && trimmedReason.length > MAX_REASON_CHARS
+      ? trimmedReason.slice(0, MAX_REASON_CHARS)
+      : trimmedReason;
+  const said = lastReply ? lastReplyLines(lastReply) : "";
+  const base = boundedReason ? `${status}: ${boundedReason}` : status;
+  return said.length > 0 ? `${base} (last said: ${said})` : base;
+}
 
 /** The link is gone or the thread is: asking again cannot help. */
 const isFinal = (error: OrchestratorMcpFailure) =>
@@ -249,6 +277,35 @@ export const make = Effect.gen(function* () {
     return { threadId: launched.threadId, turnId: launched.runId, environment };
   });
 
+  const endedDetail = Effect.fn("WorkflowAgentLinks.endedDetail")(function* (
+    threadId: string,
+    turnId: string,
+    status: string,
+    environment: string,
+  ) {
+    const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
+      threadId,
+      view: "activity",
+      limit: 100,
+      runLimit: 1,
+      maxCharsPerItem: 2_000,
+    });
+    const textOf = (types: ReadonlyArray<string>) =>
+      read.items.findLast(
+        (item) =>
+          item.runId === turnId &&
+          types.includes(item.type) &&
+          typeof item.text === "string" &&
+          item.text.trim().length > 0,
+      )?.text ?? undefined;
+    const errorText = textOf(["error"]);
+    const interruptText = textOf(["run_interrupt_result", "run_interrupt_request"]);
+    const lastReply = textOf(["assistant_message"]);
+    const reason =
+      status === "failed" ? (errorText ?? interruptText) : (interruptText ?? errorText);
+    return formatEndedDetail(status, reason, lastReply);
+  });
+
   const result = Effect.fn("WorkflowAgentLinks.result")(function* (
     turn: AgentTurn,
     environment: string,
@@ -322,7 +379,10 @@ export const make = Effect.gen(function* () {
         status === "cancelled" ||
         status === "rolled_back"
       ) {
-        return { ending: status === "failed" ? "failed" : "stopped", detail: status, reply: "" };
+        const detail = yield* endedDetail(turn.threadId, turnId, status, environment).pipe(
+          Effect.orElseSucceed(() => status),
+        );
+        return { ending: status === "failed" ? "failed" : "stopped", detail, reply: "" };
       }
       // The wait answered for a turn that has not ended. Asking again at once would spin.
       yield* Effect.sleep("5 seconds");
