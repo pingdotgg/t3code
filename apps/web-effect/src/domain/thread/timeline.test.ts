@@ -976,6 +976,10 @@ it("draws subagents one provider turn launched together as one group row", () =>
   // apps/web: the Thinking row says the turn waits on its running children.
   const thinking = rows.at(-1);
   assert.strictEqual(thinking?._tag === "Thinking" ? thinking.waitingOn : undefined, 2);
+  // apps/web WorkDisclosure: the Working row of a turn that launched agents counts the live ones.
+  const working = rows.find((row) => row._tag === "Working");
+  assert.strictEqual(working?._tag === "Working" ? working.agents : undefined, 2);
+  assert.strictEqual(groups[0]?._tag === "Subagent" ? groups[0].runId : undefined, "run-1");
 });
 
 it("names a model divider's models from the catalog, by slug without one", () => {

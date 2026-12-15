@@ -34,7 +34,6 @@ import {
   resolveSubagentMetadata,
   subagentCardDetail,
   subagentDetailPreview,
-  summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
 import { waitingOnSubagentsLabel } from "@t3tools/client-runtime/state/subagentRuntime";
 import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
@@ -88,6 +87,7 @@ import {
   Paintbrush,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Ellipsis,
   Eraser,
   ExternalLink,
@@ -230,8 +230,15 @@ import {
   SubagentHoverCard,
   subagentBrand,
   subagentAvatar,
+  subagentMark,
   subagentStatusText,
 } from "./SubagentHoverCard.ts";
+import {
+  activeAgentsLabel,
+  type AgentRequest,
+  SubagentRowView,
+  workDisclosureId,
+} from "./timelineAgents.ts";
 import { WorkingTimer } from "./WorkingTimer.ts";
 import { collapsedPlanPreview, planExportMarkdown, planFileName } from "./proposedPlan.ts";
 import { WorktreeSetupCard } from "./WorktreeSetupCard.ts";
@@ -294,6 +301,10 @@ export const TimelineRowProps = Schema.Struct({
   modelNames: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   /** False when Read Aloud is off: skips per-reply ReadAloudButton/ReadAloudRoot mounts. */
   readAloudEnabled: Schema.optional(Schema.Boolean),
+  /** A subagent row's agents its turn folds away, and its "Show N more" toggle. */
+  subagentView: Schema.optional(SubagentRowView),
+  /** A Working row over a turn that launched agents: whether the turn's work is folded. */
+  workCollapsed: Schema.optional(Schema.Boolean),
 });
 type TimelineRowProps = typeof TimelineRowProps.Type;
 
@@ -346,6 +357,7 @@ type SubagentTarget = typeof SubagentTarget.Type;
 export const TimelineRowMessage = UiSchema.TaggedEnum({
   FailedReadAloud: { id: Schema.String, error: Schema.String },
   ToggledItem: { disclosure: Schema.String, open: Schema.Boolean },
+  PressedAgentDisclosure: { groupId: Schema.String, stored: Schema.Boolean },
   ToggledCitedPlan: { open: Schema.Boolean },
   PressedCopy: {
     id: Schema.String,
@@ -468,6 +480,8 @@ export const TimelineRowEvents = UiSchema.TaggedEnum({
   RequestedCitedPlanOpen: { open: Schema.Boolean },
   /** A section opened or closed; its growth must not pull the timeline to its end. */
   ToggledDisclosure: {},
+  /** A turn's agent list or work fold, which the timeline keeps, was toggled to `stored`. */
+  ToggledAgentDisclosure: { groupId: Schema.String, stored: Schema.Boolean },
 });
 
 const CopyText = Command.make(
@@ -3491,6 +3505,7 @@ function subagentLink(
   member: SubagentMember,
   props: TimelineRowProps,
   brand: SubagentBrand,
+  request?: AgentRequest,
 ) {
   const settled = SETTLED_SUBAGENT.has(member.status);
   const detail = subagentCardDetail(
@@ -3513,67 +3528,82 @@ function subagentLink(
             },
           }
         : null;
-  const open = target !== null;
+  const attention =
+    request === "approval"
+      ? m(msg("Needs approval"))
+      : request === "user_input"
+        ? m(msg("Needs input"))
+        : null;
+  const ariaStatus = attention ?? statusLabel;
+  // apps/web SubagentTimelineLink as a WorkLogRow: avatar, title, then what it is doing.
   const content = [
-    subagentAvatar(h, member, brand, true),
-    h.span
-      .class("min-w-0 flex-1")
-      .children(
+    h.span.class(WORK_LINE).children(
+      h.span.class("flex min-w-0 flex-1 items-center gap-1.5").children(
         h.span
-          .class("flex items-baseline gap-2")
+          .attr("aria-hidden", "true")
+          .class("flex size-6 shrink-0 items-center justify-center")
+          .children(subagentMark(h, brand, { size: 16, badge: "initials" })),
+        h.span
+          .class("flex min-w-0 flex-1 items-baseline gap-2 text-secondary-label")
           .children(
-            h.span
-              .class("min-w-0 truncate text-xs font-medium text-foreground")
-              .children(member.title),
+            h.span.class("min-w-0 truncate font-medium text-foreground").children(member.title),
             member.remoteLabel !== null &&
               h.span
-                .class("shrink-0 text-xs text-muted-foreground")
+                .class("max-w-1/3 truncate text-muted-foreground")
                 .children(m(msg`on ${{ environment: member.remoteLabel }}`)),
+            attention !== null
+              ? h.span.class("shrink-0 text-xs text-warning").children(attention)
+              : detail !== null &&
+                  detail !== member.title &&
+                  detail !== statusLabel &&
+                  h.span
+                    .class("min-w-0 flex-1 truncate", failed ? "text-destructive" : "")
+                    .children(detail),
           ),
-        h.span
-          .class(
-            "block truncate text-2xs leading-relaxed",
-            failed ? "text-destructive" : "text-muted-foreground",
-          )
-          .children(detail ?? statusLabel),
       ),
-    detail !== null &&
-      member.status !== "completed" &&
       h.span
-        .class("shrink-0 text-xs", failed ? "text-destructive" : "text-muted-foreground")
-        .children(statusLabel),
-    h.span.class("shrink-0 text-xs text-muted-foreground tabular-nums").children(
-      AgentElapsed(h, {
-        key: `elapsed:${member.id}`,
-        props: {
-          status: member.status,
-          startedAt: member.startedAt,
-          completedAt: member.completedAt,
-        },
-      }),
+        .class("flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums")
+        .children(
+          AgentElapsed(h, {
+            key: `elapsed:${member.id}`,
+            props: {
+              status: member.status,
+              startedAt: member.startedAt,
+              completedAt: member.completedAt,
+            },
+          }),
+          failed
+            ? h.span
+                .attr("aria-hidden", "true")
+                .class("flex text-destructive")
+                .children(LucideIcon(h, X, { size: 14 }))
+            : member.status === "completed"
+              ? h.span
+                  .attr("aria-hidden", "true")
+                  .class("flex text-success")
+                  .children(LucideIcon(h, Check, { size: 14 }))
+              : settled || member.status === "idle"
+                ? h.span
+                    .attr("aria-hidden", "true")
+                    .class("flex")
+                    .children(LucideIcon(h, CircleStop, { size: 14 }))
+                : Spinner(h, { size: 12, tone: "muted", resolve: m }).attr(
+                    "aria-label",
+                    ariaStatus,
+                  ),
+        ),
     ),
-    open &&
-      h.span
-        .attr("aria-hidden", "true")
-        .class(
-          "flex shrink-0 text-muted-foreground/60 transition-colors group-hover/subagent:text-foreground",
-        )
-        .children(LucideIcon(h, ChevronRight, { size: 14 })),
   ];
-  const className =
-    "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left";
   if (target === null) {
     return h.div
       .key(member.id)
       .attr("data-v2-item-type", "subagent")
-      .attr("aria-description", statusLabel)
-      .class(className)
+      .attr("aria-description", ariaStatus)
+      .attr("tabindex", "0")
+      .class(WORK_ROW, "cursor-default")
       .children(...content);
   }
-  const linkClass = [
-    className,
-    "cursor-pointer transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-  ];
+  const linkClass = [WORK_ROW, "cursor-pointer hover:bg-accent/20"];
   const label = m(msg`Open ${{ title: member.title }}`);
   // The hover card reads the thread's machine; the guest page has none to read.
   if (environmentId === undefined) {
@@ -3581,7 +3611,7 @@ function subagentLink(
       .key(member.id)
       .attr("data-v2-item-type", "subagent")
       .attr("aria-label", label)
-      .attr("aria-description", statusLabel)
+      .attr("aria-description", ariaStatus)
       .class(...linkClass)
       .children(...content);
   }
@@ -3595,7 +3625,7 @@ function subagentLink(
           .trigger(subagentTrigger(h, target))
           .attr("data-v2-item-type", "subagent")
           .attr("aria-label", label)
-          .attr("aria-description", statusLabel)
+          .attr("aria-description", ariaStatus)
           .class(...linkClass)
           .children(...content),
         Tooltip.Content(h, tooltip, {
@@ -3610,19 +3640,6 @@ function subagentLink(
         }),
       ),
   });
-}
-
-/** apps/web subagentGroupTiming: from the first start to the last finish, live while any runs. */
-function subagentGroupTiming(members: ReadonlyArray<SubagentMember>) {
-  const starts = members.flatMap((member) => (member.startedAt ? [member.startedAt] : []));
-  const ends = members.flatMap((member) => (member.completedAt ? [member.completedAt] : []));
-  const live = members.some((member) => isOrchestrationV2WorkActive(member.status));
-  return {
-    status: live ? ("running" as const) : ("completed" as const),
-    startedAt: starts.length === 0 ? null : starts.toSorted()[0]!,
-    completedAt:
-      live || ends.length < members.length || ends.length === 0 ? null : ends.toSorted().at(-1)!,
-  };
 }
 
 const FOLDED_SCRIPT_MASK = "linear-gradient(to bottom,black calc(100% - 1.75rem),transparent)";
@@ -3889,7 +3906,42 @@ function renderWorkflowOpening(
     );
 }
 
-/** apps/web V2EventTimelineRow for subagents: one agent's row, or several as a group. */
+/** apps/web WorkDisclosure on the Working row: folds the running turn's work and agents. */
+function workDisclosure(
+  h: H,
+  m: M,
+  rowId: string,
+  startedAt: string,
+  running: number,
+  collapsed: boolean,
+) {
+  return PlainButton(h, {
+    onPress: TimelineRowMessage.PressedAgentDisclosure({
+      groupId: workDisclosureId(rowId),
+      stored: !collapsed,
+    }),
+  })
+    .attr("aria-expanded", collapsed ? "false" : "true")
+    .attr("data-scroll-anchor-ignore", "")
+    .class(
+      "flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+    )
+    .children(
+      h.span.children(
+        WorkingTimer(h, { props: { startedAt, activity: "working" } }),
+        collapsed && running > 0 ? ` · ${activeAgentsLabel(m, running)}` : "",
+      ),
+      h.span
+        .attr("aria-hidden", "true")
+        .class("flex shrink-0")
+        .children(LucideIcon(h, collapsed ? ChevronRight : ChevronDown, { size: 14 })),
+    );
+}
+
+/**
+ * apps/web V2EventTimelineRow for subagents: the agents one provider turn launched, each a line of
+ * the work log, less the ones their turn folds away, then the turn's "Show N more" toggle.
+ */
 function renderSubagent(
   h: H,
   m: M,
@@ -3897,81 +3949,37 @@ function renderSubagent(
   props: TimelineRowProps,
   model: Model,
 ) {
-  const [first] = row.members;
-  if (first === undefined) return null;
-  if (row.members.length === 1) {
-    return h.div
-      .attr("data-timeline-row", "subagent")
-      .children(subagentLink(h, m, first, props, brandOf(model, first)));
-  }
-  // apps/web V2SubagentGroup.
-  const state = toggle(model, "subagents", false);
-  const count = row.members.length;
-  const statuses = row.members.map((member) => member.status);
-  const active = statuses.some(isOrchestrationV2WorkActive);
-  const failed = statuses.some((status) => status === "failed");
-  const label = m(
-    msg`${plural({ count }, { one: gtPart`${{ count }} subagent`, other: gtPart`${{ count }} subagents` })}`,
-  );
-  const statusSummary = summarizeSubagentStatuses(statuses, m);
-  return h.div
-    .attr("data-timeline-row", "subagent")
-    .attr("data-subagent-group", "")
-    .children(
-      PlainButton(h, { onPress: state.onPress })
-        .attr("aria-expanded", state.open ? "true" : "false")
-        .attr("aria-label", label)
-        .attr("aria-description", statusSummary)
+  const view = props.subagentView;
+  const hidden = new Set(view?.hidden ?? []);
+  const members = row.members.filter((member) => !hidden.has(member.id));
+  const disclosure = view?.disclosure;
+  if (members.length === 0 && disclosure === undefined) return null;
+  return h.div.attr("data-timeline-row", "subagent").children(
+    members.map((member) =>
+      subagentLink(h, m, member, props, brandOf(model, member), view?.requests[member.id]),
+    ),
+    disclosure !== undefined &&
+      PlainButton(h, {
+        onPress: TimelineRowMessage.PressedAgentDisclosure({
+          groupId: disclosure.groupId,
+          stored: !disclosure.expanded,
+        }),
+      })
+        .attr("aria-expanded", disclosure.expanded ? "true" : "false")
+        .attr("data-scroll-anchor-ignore", "")
         .class(
-          "flex w-full min-w-0 cursor-pointer items-center gap-2.5 py-2 pr-3.25 text-left transition-opacity hover:opacity-100",
-          state.open || active ? "text-foreground opacity-100" : "text-muted-foreground opacity-55",
+          "ms-7 flex min-h-6 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
         )
         .children(
+          disclosure.expanded
+            ? m(msg("Show less"))
+            : m(msg`Show ${{ count: disclosure.count }} more`),
           h.span
             .attr("aria-hidden", "true")
-            .class("flex shrink-0 items-center -space-x-1.5")
-            .children(
-              row.members
-                .slice(0, 3)
-                .map((member) => subagentAvatar(h, member, brandOf(model, member), false)),
-              count > 3 &&
-                h.span
-                  .class(
-                    "relative inline-flex size-6 items-center justify-center rounded-full bg-muted text-3xs font-medium text-muted-foreground ring-2 ring-background",
-                  )
-                  .children(`+${count - 3}`),
-            ),
-          h.span
-            .class("min-w-0 flex-1")
-            .children(
-              h.span.class("block text-xs font-semibold").children(label),
-              h.span
-                .class(
-                  "block truncate text-3xs text-muted-foreground",
-                  active ? "text-info" : failed ? "text-destructive" : "",
-                )
-                .children(statusSummary),
-            ),
-          h.span
-            .class("shrink-0 text-xs text-muted-foreground tabular-nums")
-            .children(
-              AgentElapsed(h, { key: "group-elapsed", props: subagentGroupTiming(row.members) }),
-            ),
-          h.span
-            .attr("aria-hidden", "true")
-            .class(
-              "flex shrink-0 text-muted-foreground transition-transform",
-              state.open ? "rotate-180" : "",
-            )
-            .children(LucideIcon(h, ChevronDown, { size: 14 })),
+            .class("flex shrink-0")
+            .children(LucideIcon(h, disclosure.expanded ? ChevronUp : ChevronDown, { size: 14 })),
         ),
-      state.open &&
-        h.div
-          .class("mt-1 mb-1 rounded-lg border border-border/60 bg-card/30 p-1")
-          .children(
-            row.members.map((member) => subagentLink(h, m, member, props, brandOf(model, member))),
-          ),
-    );
+  );
 }
 
 /**
@@ -4700,27 +4708,42 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
         .children(
           h.div
             .class(
-              "flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums",
+              "flex min-w-0 gap-2 text-sm leading-relaxed text-muted-foreground tabular-nums",
+              row.agents === undefined ? "h-6 items-baseline px-1" : "min-h-6 items-center",
             )
             .children(
-              // apps/web shimmers the label while a worktree is set up or history compacts.
-              row.preparing === true || row.compacting
-                ? withShimmer(h, "relative shrink-0 overflow-hidden whitespace-nowrap", (copy) => [
-                    row.preparing === true
-                      ? m(msg("Setting up worktree…"))
-                      : h.span.class("inline-flex items-center gap-1.5").children(
-                          LucideIcon(h, Minimize2, { size: 12 }),
-                          WorkingTimer(h, {
-                            key: copy,
-                            props: { startedAt: row.startedAt, activity: "compacting" },
-                          }),
-                        ),
-                  ])
-                : h.span.class("relative shrink-0 overflow-hidden whitespace-nowrap").children(
-                    WorkingTimer(h, {
-                      props: { startedAt: row.startedAt, activity: "working" },
-                    }),
-                  ),
+              // apps/web WorkDisclosure: a turn that launched agents can fold its work away.
+              row.agents !== undefined
+                ? workDisclosure(
+                    h,
+                    m,
+                    row.id,
+                    row.startedAt,
+                    row.agents,
+                    props.workCollapsed === true,
+                  )
+                : // apps/web shimmers the label while a worktree is set up or history compacts.
+                  row.preparing === true || row.compacting
+                  ? withShimmer(
+                      h,
+                      "relative shrink-0 overflow-hidden whitespace-nowrap",
+                      (copy) => [
+                        row.preparing === true
+                          ? m(msg("Setting up worktree…"))
+                          : h.span.class("inline-flex items-center gap-1.5").children(
+                              LucideIcon(h, Minimize2, { size: 12 }),
+                              WorkingTimer(h, {
+                                key: copy,
+                                props: { startedAt: row.startedAt, activity: "compacting" },
+                              }),
+                            ),
+                      ],
+                    )
+                  : h.span.class("relative shrink-0 overflow-hidden whitespace-nowrap").children(
+                      WorkingTimer(h, {
+                        props: { startedAt: row.startedAt, activity: "working" },
+                      }),
+                    ),
               row.backgroundSetup !== undefined &&
                 !props.readOnly &&
                 backgroundSetupChip(h, m, row.backgroundSetup, props, model),
@@ -5131,6 +5154,8 @@ const timelineRowCommonUpdate = defineCommonUpdate({
     );
   },
   ToggledCitedPlan: ($, { open }) => $.emit(TimelineRowEvents.RequestedCitedPlanOpen({ open })),
+  PressedAgentDisclosure: ($, { groupId, stored }) =>
+    $.emit(TimelineRowEvents.ToggledAgentDisclosure({ groupId, stored })),
   PressedOpenThread: ($, { threadId }) =>
     $.emit(TimelineRowEvents.RequestedOpenThread({ threadId })),
   PressedStatusAction: ($, { action }) =>

@@ -1,4 +1,4 @@
-import { ProviderInstanceId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { ProviderInstanceId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { HtmlScene } from "effect/ui/html/testing";
@@ -9,6 +9,7 @@ import { ThreadTimeline, ThreadTimelineEvents, ThreadTimelineMessage } from "./T
 import { TimelineRowEvents } from "./TimelineRow.ts";
 import { PrefetchEarlierHistory, TrackTimelineNavigation } from "./mounts.ts";
 import { FollowReadAloudTimeline } from "./ReadAloud.ts";
+import { agentLayout } from "./timelineAgents.ts";
 
 const threadId = ThreadId.make("thread-1");
 
@@ -204,5 +205,84 @@ describe("ThreadTimeline", () => {
       s.send(ThreadTimelineMessage.RequestedReadAloudReveal({ messageId: "gone" }));
       assert.strictEqual(s.model.readAloudReveal?.nonce, 1);
     }),
+  );
+
+  it.effect(
+    "lists a turn's first three agents, keeps one that needs the user, and folds the turn's work from its Working row, as apps/web (#54172)",
+    () =>
+      Effect.gen(function* () {
+        const agent = (id: string, childThreadId: string | null = null) => ({
+          id,
+          title: id,
+          driver: "codex",
+          status: "running" as const,
+          result: "",
+          progress: "",
+          startedAt: null,
+          completedAt: null,
+          childThreadId: childThreadId === null ? null : ThreadId.make(childThreadId),
+          remoteLabel: null,
+          remote: null,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          origin: "provider_native" as const,
+          model: null,
+          modelSelection: null,
+        });
+        const runId = RunId.make("run-1");
+        const agentRows = [
+          ThreadRow.Working({
+            id: "working:run-1",
+            startedAt: "2026-11-01T12:00:00.000Z",
+            compacting: false,
+            agents: 5,
+          }),
+          ThreadRow.Subagent({
+            id: "a",
+            foldId: null,
+            runId,
+            members: [agent("a"), agent("b"), agent("c")],
+          }),
+          ThreadRow.Subagent({
+            id: "d",
+            foldId: null,
+            runId,
+            members: [agent("d", "child-d"), agent("e")],
+          }),
+        ];
+        const requests = { "child-d": "user_input" as const };
+        const shut = agentLayout(agentRows, {}, requests);
+        assert.deepStrictEqual(shut.subagents.get("d")?.hidden, ["e"]);
+        assert.deepStrictEqual(shut.subagents.get("d")?.disclosure, {
+          groupId: "agents:run-1",
+          count: 1,
+          expanded: false,
+        });
+
+        const s = yield* Story.make(ThreadTimeline, { ...props, rows: agentRows });
+        s.send(
+          ThreadTimelineMessage.EmittedRow({
+            event: TimelineRowEvents.ToggledAgentDisclosure({
+              groupId: "agents:run-1",
+              stored: true,
+            }),
+          }),
+        );
+        assert.deepStrictEqual(
+          agentLayout(agentRows, s.model.expanded, requests).subagents.get("d")?.hidden,
+          [],
+        );
+        s.send(
+          ThreadTimelineMessage.EmittedRow({
+            event: TimelineRowEvents.ToggledAgentDisclosure({
+              groupId: "collapsed-work:run-1",
+              stored: true,
+            }),
+          }),
+        );
+        const folded = agentLayout(agentRows, s.model.expanded, requests);
+        assert.strictEqual(folded.collapsedWorking, "working:run-1");
+        assert.isTrue(folded.hiddenRows.has("a"));
+        assert.deepStrictEqual(folded.subagents.get("d")?.hidden, ["e"]);
+      }),
   );
 });

@@ -16,6 +16,7 @@ import { Icons } from "../Icons.ts";
 import { AnchorEndSpace, PrefetchEarlierHistory, TrackTimelineNavigation } from "./mounts.ts";
 import { LoadThreadFindText } from "../../queries/LoadThreadFindText.ts";
 import { findInRows } from "./threadFind.ts";
+import { activeAgentsLabel, AgentRequest, agentLayout } from "./timelineAgents.ts";
 import { assistantShowsMeta, ThreadRow } from "../../domain/thread/timeline.ts";
 import {
   formatTime,
@@ -88,6 +89,8 @@ export const ThreadTimelineProps = Schema.Struct({
   modelNames: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   /** False while Read Aloud is off so assistant replies skip ReadAloud mounts. */
   readAloudEnabled: Schema.optional(Schema.Boolean),
+  /** Child threads waiting on the user, by thread id: their agents' rows say so and stay listed. */
+  subagentRequests: Schema.optional(Schema.Record(Schema.String, AgentRequest)),
 });
 export type ThreadTimelineProps = typeof ThreadTimelineProps.Type;
 
@@ -331,6 +334,7 @@ function rowsAwaitUser(rows: ReadonlyArray<ThreadRow>) {
 /** apps/web timelineRowIsWorkLog: rows that read as one work log sit close. */
 const continuesWorkLog = (row: ThreadRow | undefined) =>
   row?._tag === "WorkGroup" ||
+  row?._tag === "Subagent" ||
   row?._tag === "Notification" ||
   (row?._tag === "Divider" && row.workRow === true);
 
@@ -350,6 +354,7 @@ function rowSpacing(row: ThreadRow, next: ThreadRow | undefined): string {
       // apps/web: the user's own messages in a row sit close.
       return isOwnMessage(row) && isOwnMessage(next) ? "pb-1" : "pb-4";
     case "WorkGroup":
+    case "Subagent":
     case "Notification":
       return continuesWorkLog(next) ? "pb-1" : "pb-2";
     case "Divider":
@@ -373,13 +378,19 @@ function nextRow(items: ReadonlyArray<TimelineItem>, index: number): ThreadRow |
   return next === undefined ? undefined : next._tag === "Row" ? next.row : next.header;
 }
 
+const NO_REQUESTS: Readonly<Record<string, AgentRequest>> = {};
+
 function row(
   h: H,
   value: ThreadRow,
   props: ThreadTimelineProps,
+  expanded: Readonly<Record<string, boolean>>,
   hits: ReadonlySet<string>,
   collapsedCitation: number | null,
 ) {
+  const agents = agentLayout(props.rows, expanded, props.subagentRequests ?? NO_REQUESTS);
+  if (agents.hiddenRows.has(value.id)) return null;
+  const subagentView = agents.subagents.get(value.id);
   const layout = timelineLayout(props.rows);
   const continuesSteer = layout.continuesSteer.has(value.id);
   const RowComponent = needsTimelineRowQueries(value) ? TimelineRowCore : SimpleTimelineRowCore;
@@ -414,6 +425,10 @@ function row(
         ? { readAloudEnabled: false }
         : {}),
       ...(continuesSteer ? { continuesSteer: true } : {}),
+      ...(subagentView === undefined ? {} : { subagentView }),
+      ...(value._tag === "Working" && value.agents !== undefined
+        ? { workCollapsed: agents.collapsedWorking === value.id }
+        : {}),
       ...(layout.groupedWithNext.has(value.id) ? { groupedWithNext: true } : {}),
       ...(layout.groupedWithPrevious.has(value.id) ? { groupedWithPrevious: true } : {}),
       ...(props.citation?.rowId === value.id
@@ -532,7 +547,8 @@ function fold(
         ),
       );
     }
-    return spaced.children(row(h, value, props, hits, collapsedCitation));
+    const drawn = row(h, value, props, expanded, hits, collapsedCitation);
+    return drawn === null ? false : spaced.children(drawn);
   });
   if (header._tag === "AttemptFold") {
     return h.div.key(header.id).children(attemptFold(h, m, header, open, stored), rows);
@@ -560,6 +576,9 @@ function fold(
               h.span.children(
                 foldLabel(header, m),
                 header.workFailed ? ` · ${m(msg("Couldn't load work. Click to retry."))}` : "",
+                !open && (header.agents ?? 0) > 0
+                  ? ` · ${activeAgentsLabel(m, header.agents ?? 0)}`
+                  : "",
               ),
               open ? Icons.chevronDown(h, 14) : Icons.chevronRight(h, 14),
             ),
@@ -591,7 +610,7 @@ function item(
   // A superseded attempt's row away from its fold row still hides while that fold is shut.
   const attempt = attemptFoldOf(value.row, timelineLayout(props.rows));
   if (attempt !== undefined && !foldOpen(attempt, props.rows, expanded, hits)) return null;
-  return row(h, value.row, props, hits, collapsedCitation);
+  return row(h, value.row, props, expanded, hits, collapsedCitation);
 }
 
 /**
@@ -695,12 +714,17 @@ export const ThreadTimeline = Html.component({
             })
           : event._tag === "ToggledDisclosure"
             ? $.evolve({ followHeld: true })
-            : event._tag === "ChangedAppFullscreen"
+            : event._tag === "ToggledAgentDisclosure"
               ? $.evolve({
-                  fullscreenRowId: (current) =>
-                    event.fullscreen ? event.rowId : current === event.rowId ? null : current,
-                }).emit(event)
-              : $.emit(event),
+                  expanded: (map) => ({ ...map, [event.groupId]: event.stored }),
+                  followHeld: true,
+                })
+              : event._tag === "ChangedAppFullscreen"
+                ? $.evolve({
+                    fullscreenRowId: (current) =>
+                      event.fullscreen ? event.rowId : current === event.rowId ? null : current,
+                  }).emit(event)
+                : $.emit(event),
       NavigatedUp: ($) =>
         $.model.released
           ? $

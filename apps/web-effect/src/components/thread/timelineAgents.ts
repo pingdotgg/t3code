@@ -1,0 +1,134 @@
+import * as Schema from "effect/Schema";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { M } from "gt-i18n";
+
+import type { ThreadRow } from "../../domain/thread/timeline.ts";
+
+/** apps/web MessagesTimeline.logic INLINE_AGENT_LIMIT: a turn lists this many agents in place. */
+export const INLINE_AGENT_LIMIT = 3;
+
+export const AgentRequest = Schema.Literals(["approval", "user_input"]);
+export type AgentRequest = typeof AgentRequest.Type;
+
+/** What a subagent row shows of its agents: the ones its turn folds away, and the list's toggle. */
+export const SubagentRowView = Schema.Struct({
+  hidden: Schema.Array(Schema.String),
+  /** Agents waiting on the user, by member id: they never fold away. */
+  requests: Schema.Record(Schema.String, AgentRequest),
+  disclosure: Schema.optional(
+    Schema.Struct({ groupId: Schema.String, count: Schema.Number, expanded: Schema.Boolean }),
+  ),
+});
+export type SubagentRowView = typeof SubagentRowView.Type;
+
+/** The running turn's work disclosure, stored as collapsed, as apps/web's `collapsed-work:`. */
+export const workDisclosureId = (workingRowId: string) =>
+  `collapsed-work:${workingRowId.replace(/^working:/, "")}`;
+
+/** apps/web WorkDisclosure's count of a folded turn's running agents. */
+export const activeAgentsLabel = (m: M, count: number) =>
+  m(
+    msg`${plural({ count }, { one: gtPart`${{ count }} active agent`, other: gtPart`${{ count }} active agents` })}`,
+  );
+
+export const agentListId = (runId: string) => `agents:${runId}`;
+
+export interface AgentLayout {
+  readonly subagents: ReadonlyMap<string, SubagentRowView>;
+  /** Rows the running turn's folded work hides. */
+  readonly hiddenRows: ReadonlySet<string>;
+  /** The running turn's Working row, when its work is folded. */
+  readonly collapsedWorking: string | null;
+}
+
+const EMPTY_LAYOUT: AgentLayout = {
+  subagents: new Map(),
+  hiddenRows: new Set(),
+  collapsedWorking: null,
+};
+
+const cache = new WeakMap<ReadonlyArray<ThreadRow>, { key: string; layout: AgentLayout }>();
+
+/**
+ * apps/web deriveMessagesTimelineRows' agent disclosures: each turn lists its first few agents
+ * and a "Show N more" toggle; one that failed, waits or needs the user always shows. The running
+ * turn's Working row can fold the turn's work and agents away.
+ */
+export function agentLayout(
+  rows: ReadonlyArray<ThreadRow>,
+  expanded: Readonly<Record<string, boolean>>,
+  requests: Readonly<Record<string, AgentRequest>>,
+): AgentLayout {
+  const subagentRows = rows.filter(
+    (row): row is Extract<ThreadRow, { _tag: "Subagent" }> => row._tag === "Subagent",
+  );
+  if (subagentRows.length === 0) return EMPTY_LAYOUT;
+  const workingAt = rows.findIndex((row) => row._tag === "Working" && row.agents !== undefined);
+  const working = rows[workingAt];
+  const collapsedWorking =
+    working !== undefined && expanded[workDisclosureId(working.id)] === true ? working.id : null;
+  const collapsedRun = collapsedWorking?.replace(/^working:/, "") ?? null;
+  const runs = [...new Set(subagentRows.flatMap((row) => (row.runId === null ? [] : [row.runId])))];
+  const key = JSON.stringify([
+    collapsedWorking,
+    runs.map((runId) => expanded[agentListId(runId)] === true),
+    requests,
+  ]);
+  const hit = cache.get(rows);
+  if (hit?.key === key) return hit.layout;
+
+  const subagents = new Map<string, SubagentRowView>();
+  const hiddenRows = new Set<string>();
+  const byRun = new Map<string | null, Array<Extract<ThreadRow, { _tag: "Subagent" }>>>();
+  for (const row of subagentRows) byRun.set(row.runId, [...(byRun.get(row.runId) ?? []), row]);
+  for (const [runId, runRows] of byRun) {
+    const listed: Array<string> = [];
+    const rowRequests = new Map<string, Record<string, AgentRequest>>();
+    for (const row of runRows) {
+      const attention: Record<string, AgentRequest> = {};
+      for (const member of row.members) {
+        const request = member.childThreadId === null ? undefined : requests[member.childThreadId];
+        if (request !== undefined) attention[member.id] = request;
+        if (request === undefined && member.status !== "failed" && member.status !== "waiting") {
+          listed.push(member.id);
+        }
+      }
+      rowRequests.set(row.id, attention);
+    }
+    const collapsed = runId !== null && runId === collapsedRun;
+    const listId = runId === null ? null : agentListId(runId);
+    const listExpanded = listId !== null && expanded[listId] === true;
+    const count = listed.length - INLINE_AGENT_LIMIT;
+    const hidden = new Set(
+      collapsed
+        ? listed
+        : count > 0 && !listExpanded && listId !== null
+          ? listed.slice(INLINE_AGENT_LIMIT)
+          : [],
+    );
+    const lastShown = runRows.findLast((row) =>
+      row.members.some((member) => !hidden.has(member.id)),
+    );
+    for (const row of runRows) {
+      const rowHidden = row.members.flatMap((member) => (hidden.has(member.id) ? [member.id] : []));
+      if (rowHidden.length === row.members.length) hiddenRows.add(row.id);
+      subagents.set(row.id, {
+        hidden: rowHidden,
+        requests: rowRequests.get(row.id) ?? {},
+        ...(!collapsed && count > 0 && listId !== null && row === lastShown
+          ? { disclosure: { groupId: listId, count, expanded: listExpanded } }
+          : {}),
+      });
+    }
+  }
+  if (collapsedWorking !== null) {
+    for (const row of rows.slice(workingAt + 1)) {
+      if ((row._tag === "WorkGroup" && !row.hasFailure) || row._tag === "Thinking") {
+        hiddenRows.add(row.id);
+      }
+    }
+  }
+  const layout = { subagents, hiddenRows, collapsedWorking };
+  cache.set(rows, { key, layout });
+  return layout;
+}

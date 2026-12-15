@@ -1862,6 +1862,25 @@ const threadAwaitsUser = (snapshot: ThreadSnapshot | null) =>
   snapshot?.rows.some((row) => row._tag === "ApprovalRequest") === true ||
   (snapshot?.meta.pendingQuestions.length ?? 0) > 0;
 
+const EMPTY_CHILD_INPUTS: ReadonlyArray<ChildThreadInput> = [];
+
+const subagentRequestsCache = new WeakMap<
+  ReadonlyArray<ChildThreadInput>,
+  Readonly<Record<string, "approval" | "user_input">>
+>();
+
+/** apps/web ChatView subagentRequests: each child waiting on the user, by its thread. */
+function subagentRequestsOf(childInputs: ReadonlyArray<ChildThreadInput>) {
+  const hit = subagentRequestsCache.get(childInputs);
+  if (hit !== undefined) return hit;
+  const requests: Record<string, "approval" | "user_input"> = {};
+  for (const child of childInputs) {
+    if (!child.sideChat) requests[child.threadId] = child.approval ? "approval" : "user_input";
+  }
+  subagentRequestsCache.set(childInputs, requests);
+  return requests;
+}
+
 /**
  * What "Scroll to end" names as waiting past the view, as apps/web's: subagents or side chats
  * waiting on the user, unless this thread itself waits on them, then queued messages.
@@ -4400,6 +4419,12 @@ const ThreadViewBase = Html.component({
                                               ...(!readAloudEnabled
                                                 ? { readAloudEnabled: false }
                                                 : {}),
+                                              subagentRequests: subagentRequestsOf(
+                                                Option.getOrElse(
+                                                  AsyncResult.value(h.queries.childInputs),
+                                                  () => EMPTY_CHILD_INPUTS,
+                                                ),
+                                              ),
                                               modelNames: modelNamesOf(
                                                 Option.getOrNull(
                                                   AsyncResult.value(h.queries.config),

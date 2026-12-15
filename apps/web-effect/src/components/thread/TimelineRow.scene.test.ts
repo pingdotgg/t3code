@@ -327,13 +327,14 @@ describe("TimelineRow", () => {
         row: ThreadRow.Subagent({
           id: "sub-1",
           foldId: null,
+          runId: null,
           members: [member("sub-1", "Check the tests", childThreadId)],
         }),
       });
       const row = HtmlLocator.role("button", { name: "Open Check the tests" });
       // apps/web useSideThreadTrigger: the modifier (Cmd on a Mac, Ctrl elsewhere) or a middle
       // click opens it in the place the setting does not name.
-      s.expect(Locator.text("Running"))
+      s.expect(HtmlLocator.role("status", { name: "Running" }))
         .toExist()
         .click(row)
         .emitted(
@@ -363,6 +364,7 @@ describe("TimelineRow", () => {
         row: ThreadRow.Subagent({
           id: "sub-1",
           foldId: null,
+          runId: null,
           members: [
             {
               ...member("sub-1", "Check the tests", null),
@@ -412,6 +414,7 @@ describe("TimelineRow", () => {
         row: ThreadRow.Subagent({
           id: "sub-1",
           foldId: null,
+          runId: null,
           members: [
             {
               ...member("sub-1", "Check the tests", null),
@@ -448,27 +451,62 @@ describe("TimelineRow", () => {
     }),
   );
 
-  it.effect("groups subagents launched together and lists them when opened", () =>
+  it.effect(
+    "lists subagents launched together inline, past its turn's first few, as apps/web (#54172)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TimelineRow, {
+          ...base,
+          row: ThreadRow.Subagent({
+            id: "sub-1",
+            foldId: null,
+            runId: null,
+            members: [
+              member("sub-1", "Check the tests", ThreadId.make("child-1")),
+              member("sub-2", "Check the docs", null),
+              member("sub-3", "Check the types", null),
+            ],
+          }),
+          subagentView: {
+            hidden: ["sub-3"],
+            requests: { "sub-1": "approval" },
+            disclosure: { groupId: "agents:run-1", count: 1, expanded: false },
+          },
+        });
+        s.expect(Locator.text("Check the docs"))
+          .toExist()
+          .expect(Locator.text("Needs approval"))
+          .toExist()
+          .expect(Locator.text("Check the types"))
+          .toBeAbsent()
+          .click(HtmlLocator.role("button", { name: "Show 1 more" }))
+          .emitted(
+            TimelineRowEvents.ToggledAgentDisclosure({ groupId: "agents:run-1", stored: true }),
+          );
+      }),
+  );
+
+  it.effect("folds a running turn's work from its Working row and counts its agents", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, {
         ...base,
-        row: ThreadRow.Subagent({
-          id: "sub-1",
-          foldId: null,
-          members: [
-            member("sub-1", "Check the tests", null),
-            member("sub-2", "Check the docs", null),
-          ],
+        row: ThreadRow.Working({
+          id: "working:run-1",
+          startedAt: "2026-01-01T00:00:00.000Z",
+          compacting: false,
+          agents: 2,
         }),
+        workCollapsed: true,
       });
-      s.expect(Locator.text("2 working"))
+      s.expect(Locator.text("2 active agents"))
         .toExist()
-        .expect(Locator.text("Check the docs"))
-        .toBeAbsent()
-        .click(HtmlLocator.role("button", { name: "2 subagents" }))
-        .emitted(TimelineRowEvents.ToggledDisclosure())
-        .expect(Locator.text("Check the docs"))
-        .toExist();
+        .click(HtmlLocator.role("button", { expanded: false }))
+        .emitted(
+          TimelineRowEvents.ToggledAgentDisclosure({
+            groupId: "collapsed-work:run-1",
+            stored: false,
+          }),
+        );
     }),
   );
 

@@ -460,6 +460,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     deferredWork: Schema.Array(TurnItemId),
     /** Loading the deferred work failed; pressing the fold row retries. */
     workFailed: Schema.Boolean,
+    /** Set when the turn launched agents: how many still run, which the shut fold counts. */
+    agents: Schema.optional(Schema.Number),
   },
   /**
    * apps/web AttemptFoldTimelineRow: output of an attempt a steer cut off, folded under this row.
@@ -575,6 +577,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
   Subagent: {
     id: Schema.String,
     foldId: FoldId,
+    /** The run that launched them: a turn lists its first few agents and folds the rest. */
+    runId: Schema.NullOr(RunId),
     members: Schema.Array(SubagentMember),
   },
   /** apps/web HandoffRequestCard: an agent's ask to move its thread to another machine. */
@@ -755,6 +759,11 @@ export const ThreadRow = UiSchema.TaggedEnum({
     backgroundSetup: Schema.optional(WorktreeSetupSnapshot),
     /** The run's worktree is still being prepared: the row says so instead of timing work. */
     preparing: Schema.optional(Schema.Boolean),
+    /**
+     * Set when the running turn launched agents: how many still run. The row then folds the turn's
+     * work, and counts them while folded.
+     */
+    agents: Schema.optional(Schema.Number),
   },
   /** apps/web WorktreeSetupCard; `embedded` is the folded form once the agent has started. */
   WorktreeSetup: { id: Schema.String, snapshot: WorktreeSetupSnapshot, embedded: Schema.Boolean },
@@ -2432,6 +2441,20 @@ const foldsWork = (entry: Entry) =>
 
 const isSubagentCard = (entry: Entry) => "row" in entry && entry.row._tag === "Subagent";
 
+/** A turn's agents for its fold or working row: how many still run, when it launched any. */
+function agentsOf(entries: ReadonlyArray<Entry>): { agents?: number } {
+  let launched = false;
+  let running = 0;
+  for (const entry of entries) {
+    if (entry.kind !== "card" || entry.row._tag !== "Subagent") continue;
+    launched = true;
+    running += entry.row.members.filter((member) =>
+      isOrchestrationV2WorkActive(member.status),
+    ).length;
+  }
+  return launched ? { agents: running } : {};
+}
+
 const subagentGroupCache = new WeakMap<
   ThreadRow,
   { readonly members: ReadonlyArray<ThreadRow>; readonly row: ThreadRow }
@@ -2460,6 +2483,7 @@ function groupSubagents(entries: ReadonlyArray<Entry>): Array<Entry> {
           : ThreadRow.Subagent({
               id: first.row.id,
               foldId: null,
+              runId: first.runId,
               members: rows.flatMap((member) => (member._tag === "Subagent" ? member.members : [])),
             });
       subagentGroupCache.set(first.row, { members: rows, row });
@@ -3105,7 +3129,7 @@ export function projectThreadSnapshot(
           modelSelection: live?.modelSelection ?? null,
         };
         card("card", JSON.stringify(member), () =>
-          ThreadRow.Subagent({ id: item.id, foldId: null, members: [member] }),
+          ThreadRow.Subagent({ id: item.id, foldId: null, runId: item.runId, members: [member] }),
         );
         continue;
       }
@@ -3474,6 +3498,18 @@ export function projectThreadSnapshot(
   );
   const runOf = (entry: Entry) =>
     entry.runId === null ? null : (wakeTargets.get(entry.runId) ?? entry.runId);
+  // apps/web: the launching turn already shows the result of every task a finished wake reports.
+  for (const wake of wakes) {
+    const item = wake.item;
+    if (
+      item.type === "notification" &&
+      item.outcome === "completed" &&
+      item.source.kind === "delegated_task"
+    ) {
+      const at = entries.indexOf(wake);
+      if (at !== -1) entries.splice(at, 1);
+    }
+  }
 
   // Split into run segments and fold settled turns behind "Worked for", as apps/web
   // MessagesTimeline.logic deriveTurnFolds; zen folds none.
@@ -3591,6 +3627,7 @@ export function projectThreadSnapshot(
             createdAt: boundary ?? "",
             variant: latest?.status === "interrupted" ? "stopped" : "worked",
             ...foldWork(hidden),
+            ...agentsOf(body),
           }),
         );
       } else if (lead !== undefined && hidden.some(foldsWork)) {
@@ -3607,6 +3644,7 @@ export function projectThreadSnapshot(
             createdAt: lead.at,
             variant: "continued",
             ...foldWork(hidden),
+            ...agentsOf(body),
           }),
         );
       }
@@ -3640,6 +3678,7 @@ export function projectThreadSnapshot(
         startedAt: iso(activeRun.workStartedAt ?? activeRun.startedAt ?? activeRun.requestedAt),
         ...(activeRun.status === "preparing" ? { preparing: true } : {}),
         compacting: compactingOnReturn !== null,
+        ...agentsOf(entries.filter((entry) => runOf(entry) === activeRun.id)),
       }),
     );
   }
