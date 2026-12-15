@@ -1489,3 +1489,61 @@ it.effect("a task paused while the scheduler checks for a queued run does not st
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect(
+  "a worktree task in a plain folder that holds tracked repositories keeps its worktree",
+  () =>
+    Effect.gen(function* () {
+      const launched = yield* Ref.make<Array<{ readonly type: string }>>([]);
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              isNonGitProject: () => Effect.succeed(true),
+              childWorktreeRepositories: () =>
+                Effect.succeed([{ path: "/work/web" }, { path: "/work/api" }]),
+              resolveClientWorkspaceStrategy: (input) =>
+                Effect.succeed(input.workspaceStrategy as never),
+              launch: (input) =>
+                Ref.update(launched, (all) => [...all, input.workspaceStrategy]).pipe(
+                  Effect.as({
+                    threadId: ThreadId.make("thread:plain-folder"),
+                    resumed: false,
+                  } as never),
+                ),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:plain-folder"),
+          title: "Nightly check",
+          prompt: "Check the repositories.",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: ProjectId.make("project:plain-folder"),
+          workspaceStrategy: { type: "worktree", baseRef: "main", startFromOrigin: true },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        assert.equal(task.workspaceStrategy.type, "worktree");
+        yield* service.runNow({ id: task.id });
+        assert.deepEqual(
+          (yield* Ref.get(launched)).map((strategy) => strategy.type),
+          ["worktree"],
+        );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

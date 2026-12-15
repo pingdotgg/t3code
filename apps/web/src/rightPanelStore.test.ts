@@ -416,6 +416,37 @@ describe("rightPanelStore", () => {
     expect(panel.activeSurfaceId).toBe("thread:child");
   });
 
+  // regression: #56014 a starting subagent switched an active side chat to the Subagents tab
+  it("keeps an active side chat in front when subagents are offered proactively", () => {
+    const store = useRightPanelStore.getState();
+    store.openThread(refA, ThreadId.make("side"));
+    const revisionAtTurnStart = store.getUserActionRevision(refA);
+    store.openProactive(refA, { kind: "subagents", key: "c1" }, revisionAtTurnStart);
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "thread:side",
+    );
+  });
+
+  it("adds the subagents tab behind an active side chat, and in front of one that shows no composer", () => {
+    const store = useRightPanelStore.getState();
+    store.openThread(refA, ThreadId.make("side"));
+    const revision = store.getUserActionRevision(refA);
+    expect(store.openProactive(refA, { kind: "subagents", key: "c1" }, revision)).toBe(true);
+    const behind = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(behind.surfaces.map((surface) => surface.id)).toEqual(["thread:side", "subagents"]);
+    expect(behind.activeSurfaceId).toBe("thread:side");
+
+    store.closeSurface(refA, "subagents");
+    store.openProactive(
+      refA,
+      { kind: "subagents", key: "c1,c2", activeThreadYields: true },
+      store.getUserActionRevision(refA),
+    );
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "subagents",
+    );
+  });
+
   // regression: a Source PR in a GitHub checkout opened as a GitHub PR "not found"
   it("takes a host-less pull request's host from its URL", () => {
     const sourcePullRequest = {

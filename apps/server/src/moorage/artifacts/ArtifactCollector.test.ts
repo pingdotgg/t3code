@@ -30,7 +30,7 @@ import {
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
-} from "../../orchestration-v2/testkit/PersistenceFixtures.ts";
+} from "../../../testkit/PersistenceFixtures.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import * as MoorageDatabase from "../MoorageDatabase.ts";
 import * as ArtifactCollector from "./ArtifactCollector.ts";

@@ -550,6 +550,11 @@ describe("pasting into a path query", () => {
       expect(serializeEditorDoc(doc).value).toBe(`Open @${path}`);
     },
   );
+
+  it("sends pasted double underscores as pasted", () => {
+    const pasted = "#if defined(__i386__) || defined(__x86_64__)";
+    expect(serializeEditorDoc(paste("", pasted, false)).value).toBe(pasted);
+  });
 });
 
 describe("caret stops at styled edges", () => {
