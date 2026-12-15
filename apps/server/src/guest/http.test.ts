@@ -2,13 +2,18 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  GUEST_ACTION_ROUTE,
   GUEST_HISTORY_ROUTE,
   GUEST_ROUTE_PREFIX,
   GUEST_SHARE_PARAM,
+  type GuestActionRequest,
   GuestShareId,
+  type GuestSubmitRequest,
   GuestStreamEvent,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2TurnItem,
+  ProviderInstanceId,
+  RunId,
   ThreadId,
   guestSessionCookieName,
 } from "@t3tools/contracts";
@@ -22,7 +27,7 @@ import { HttpRouter } from "effect/http";
 
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { buildBoundedThreadStreamSnapshot } from "../orchestration-v2/ThreadStream.ts";
-import { GuestShareService } from "./GuestShareService.ts";
+import { GuestShareAccessError, GuestShareService } from "./GuestShareService.ts";
 import * as GuestHttp from "./http.ts";
 
 const decodeGuestStreamEvent = Schema.decodeUnknownSync(
@@ -32,6 +37,8 @@ const decodeHistoryPage = Schema.decodeUnknownSync(
   Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
 );
 const decodeTurnItem = Schema.decodeUnknownEffect(OrchestrationV2TurnItem);
+
+const unused = (method: string) => () => Effect.die("Unused guest HTTP method " + method);
 
 it.effect("negotiates compact guest SSE snapshots and history pages on the wire", () =>
   Effect.scoped(
@@ -74,17 +81,17 @@ it.effect("negotiates compact guest SSE snapshots and history pages on the wire"
         ],
       };
       const seenStreamOptions: Array<Parameters<GuestShareService["Service"]["stream"]>[1]> = [];
-      const unused = (method: string) =>
-        Effect.die(`GuestShareService.${method} is not used in guest HTTP wire test`);
       const layerApp = GuestHttp.layer.pipe(
         Layer.provideMerge(
           Layer.succeed(
             GuestShareService,
             GuestShareService.of({
-              create: () => unused("create"),
-              redeem: () => unused("redeem"),
-              check: () => unused("check"),
-              submit: () => unused("submit"),
+              create: unused("create"),
+              redeem: unused("redeem"),
+              check: unused("check"),
+              submit: unused("submit"),
+              act: unused("act"),
+              skills: unused("skills"),
               stream: (_session, options) => {
                 seenStreamOptions.push(options);
                 return Effect.succeed(
@@ -100,8 +107,8 @@ it.effect("negotiates compact guest SSE snapshots and history pages on the wire"
                   }),
                 );
               },
-              render: () => unused("render"),
-              item: () => unused("item"),
+              render: unused("render"),
+              item: unused("item"),
               history: () =>
                 Effect.succeed({
                   snapshotSequence: 4,
@@ -109,9 +116,9 @@ it.effect("negotiates compact guest SSE snapshots and history pages on the wire"
                   nextCursor: null,
                   hasMoreHistory: false,
                 }),
-              commandOutput: () => unused("commandOutput"),
-              attachment: () => unused("attachment"),
-              media: () => unused("media"),
+              commandOutput: unused("commandOutput"),
+              attachment: unused("attachment"),
+              media: unused("media"),
             }),
           ),
         ),
@@ -214,4 +221,168 @@ it.effect("negotiates compact guest SSE snapshots and history pages on the wire"
       assert.strictEqual(decodedHistory.items[0]?.item.id, turnItem.id);
     }),
   ),
+);
+
+it.effect(
+  "renews the guest cookie and decodes large messages and actions only for the named share",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const shareId = GuestShareId.make("guest-wire");
+        const token = "guest-session";
+        const cookie = `${guestSessionCookieName(shareId)}=${token}`;
+        const legacyExpiry = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 90 }));
+        const messages: GuestSubmitRequest[] = [];
+        const actions: GuestActionRequest[] = [];
+        const layer = GuestHttp.layer.pipe(
+          Layer.provideMerge(
+            Layer.succeed(
+              GuestShareService,
+              GuestShareService.of({
+                create: unused("create"),
+                stream: unused("stream"),
+                render: unused("render"),
+                item: unused("item"),
+                history: unused("history"),
+                commandOutput: unused("commandOutput"),
+                attachment: unused("attachment"),
+                media: unused("media"),
+                skills: unused("skills"),
+                redeem: ({ credential }) =>
+                  Effect.succeed({
+                    shareId,
+                    token,
+                    permission: "full" as const,
+                    expiresAt: credential === "legacy" ? legacyExpiry : null,
+                  }),
+                check: (session) =>
+                  session === token
+                    ? Effect.succeed({ permission: "full" as const, expiresAt: null })
+                    : Effect.fail(new GuestShareAccessError({ reason: "invalid" })),
+                submit: (_, fields) =>
+                  fields.text.length > 120_000
+                    ? Effect.fail(new GuestShareAccessError({ reason: "too_long" }))
+                    : Effect.sync(() => {
+                        messages.push(fields);
+                      }),
+                act: (_, fields) =>
+                  fields.type === "queue.hold"
+                    ? Effect.fail(new GuestShareAccessError({ reason: "forbidden" }))
+                    : Effect.sync(() => {
+                        actions.push(fields);
+                      }),
+              }),
+            ),
+          ),
+          Layer.provideMerge(
+            Layer.mergeAll(NodeHttpPlatform.layer, NodeServices.layer, NodeCrypto.layerDigest),
+          ),
+        );
+        const { handler, dispose } = HttpRouter.toWebHandler(layer, { disableLogger: true });
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const context = yield* Effect.context<never>();
+        const send = (path: string, body?: FormData | object, authenticated = true) =>
+          Effect.promise(() =>
+            handler(
+              new Request(`http://localhost${path}?share=${shareId}`, {
+                method: body === undefined ? "GET" : "POST",
+                headers: {
+                  ...(authenticated ? { cookie } : {}),
+                  ...(body instanceof FormData ? {} : { "content-type": "application/json" }),
+                },
+                ...(body === undefined
+                  ? {}
+                  : { body: body instanceof FormData ? body : JSON.stringify(body) }),
+              }),
+              context,
+            ),
+          );
+        const redeem = `${GUEST_ROUTE_PREFIX}/redeem`;
+        for (const response of [
+          yield* send(redeem, { credential: "invite", name: "Sam" }, false),
+          yield* send(`${GUEST_ROUTE_PREFIX}/session`),
+        ]) {
+          assert.equal(response.status, 204);
+          const header = response.headers.get("set-cookie") ?? "";
+          for (const part of [
+            cookie,
+            "max-age=34560000",
+            "path=/api/guest",
+            "httponly",
+            "secure",
+            "samesite=strict",
+          ]) {
+            assert.include(header.toLowerCase(), part);
+          }
+        }
+        const legacy = yield* send(redeem, { credential: "legacy", name: "Sam" }, false);
+        assert.include(legacy.headers.get("set-cookie")?.toLowerCase() ?? "", "max-age=90;");
+        const text = "x".repeat(80_000);
+        const expectTooLarge = Effect.fn(function* (response: Response) {
+          assert.equal(response.status, 400);
+          assert.propertyVal(yield* Effect.promise(() => response.json()), "reason", "too_large");
+        });
+        yield* expectTooLarge(yield* send(redeem, { credential: text, name: "Sam" }, false));
+        yield* expectTooLarge(
+          yield* Effect.promise(() =>
+            handler(
+              new Request("http://localhost" + redeem, {
+                method: "POST",
+                headers: { "content-length": String(64 * 1024 + 1) },
+              }),
+            ),
+          ),
+        );
+        const path = `${GUEST_ROUTE_PREFIX}/messages`;
+        assert.equal((yield* send(path, { shareId, text })).status, 204);
+        assert.equal((yield* send(path, { shareId: "other", text })).status, 400);
+        assert.equal((yield* send(path, {}, false)).status, 403);
+        const oversized = "x".repeat(16 * 1024 * 1024);
+        yield* expectTooLarge(yield* send(path, { shareId, text: oversized }));
+        yield* expectTooLarge(
+          yield* send(GUEST_ACTION_ROUTE, {
+            shareId,
+            type: "queued_run.edit",
+            runId: "run",
+            text: oversized,
+          }),
+        );
+        const data = new FormData();
+        data.set("shareId", shareId);
+        data.set("text", text);
+        data.set("dispatchMode", "queue_after_active");
+        data.set("explicitQueue", "true");
+        const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "test" };
+        data.set("modelSelection", JSON.stringify(modelSelection));
+        assert.equal((yield* send(path, data)).status, 204);
+        assert.deepEqual(
+          messages.map((message) => message.text),
+          [text, text],
+        );
+        assert.deepInclude(messages[1], {
+          dispatchMode: "queue_after_active",
+          explicitQueue: true,
+          modelSelection,
+        });
+        data.set("modelSelection", "{");
+        assert.equal((yield* send(path, data)).status, 400);
+        const large = yield* send(path, { shareId, text: text + text });
+        assert.equal(large.status, 400);
+        assert.propertyVal(yield* Effect.promise(() => large.json()), "reason", "too_long");
+        const edit: GuestActionRequest = {
+          shareId,
+          type: "queued_run.edit",
+          runId: RunId.make("run"),
+          text,
+        };
+        assert.equal((yield* send(GUEST_ACTION_ROUTE, edit)).status, 204);
+        assert.equal((yield* send(GUEST_ACTION_ROUTE, { ...edit, shareId: "other" })).status, 400);
+        assert.equal(
+          (yield* send(GUEST_ACTION_ROUTE, { shareId, type: "queue.hold" })).status,
+          403,
+        );
+        assert.equal((yield* send(GUEST_ACTION_ROUTE, {}, false)).status, 403);
+        assert.deepEqual(actions, [edit]);
+      }),
+    ),
 );

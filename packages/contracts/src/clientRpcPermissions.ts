@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
   AuthAccessWriteScope,
+  AuthFilesystemReadScope,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -145,7 +146,16 @@ export function clientRpcRequiredScopes(
     return [AuthAccessWriteScope, ...held];
   }
   if (method === WS_METHODS.guestShareCreate) {
-    if (input !== undefined && decodeGuestShare(input).permission === "trusted") {
+    const permission = input === undefined ? undefined : decodeGuestShare(input).permission;
+    if (permission === "full") {
+      return [
+        AuthAccessWriteScope,
+        AuthOrchestrationReadScope,
+        AuthOrchestrationOperateScope,
+        AuthFilesystemReadScope,
+      ];
+    }
+    if (permission === "trusted") {
       return [AuthAccessWriteScope, AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
     }
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];

@@ -154,6 +154,7 @@ import {
   goalCommandStopsActiveRun,
   isActiveRun,
   isNativeMaintenanceCommand,
+  isProviderSignOutPrompt,
   providerSwitchWaitsForTurn,
   providerTurnCapabilities,
   resolveMessageDispatch,
@@ -194,6 +195,9 @@ import {
 import { EventSinkV2 } from "./EventSink.ts";
 import {
   decideGuestMessageSend,
+  fullGuestCommand,
+  GUEST_FAILURE,
+  verifyFullGuestShare,
   guestShareAfterCancelledSend,
   releasedGuestAttachmentIds,
   withoutGuestAttribution,
@@ -767,6 +771,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.guest-share.open":
     case "thread.guest-share.redeem":
     case "thread.guest-share.close":
+    case "thread.guest-message.send-direct":
+    case "thread.guest-share.act":
     case "thread.guest-message.submit":
     case "thread.guest-message.dismiss":
     case "thread.settle":
@@ -4131,7 +4137,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const ensureLaunchWorktree = Effect.fn("Orchestrator.ensureLaunchWorktree")(function* (
     command: Extract<
       DispatchCommand,
-      { readonly type: "message.dispatch" | "thread.guest-message.submit" }
+      {
+        readonly type:
+          | "message.dispatch"
+          | "thread.guest-message.submit"
+          | "thread.guest-message.send-direct";
+      }
     >,
   ) {
     yield* awaitLaunchWorktree(command.threadId);
@@ -14490,6 +14501,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "queued-run.edit" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    guestShareId: GuestShareId | undefined,
   ) {
     if (command.text.trim().length === 0) {
       return yield* new OrchestratorDispatchError({
@@ -14530,8 +14542,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "Automatic completion deliveries cannot be edited.",
       });
     }
-    // The agent text and the shown text of a guest message must stay the guest's words.
-    if (queuedMessage.context?.guest !== undefined) {
+    const guest = queuedMessage.context?.guest;
+    if (guestShareId !== undefined) {
+      if (
+        guest?.shareId !== guestShareId ||
+        isProviderSignOutPrompt({ text: command.text, attachments: queuedMessage.attachments })
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: GUEST_FAILURE.forbidden,
+        });
+      }
+    } else if (guest !== undefined) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -14590,6 +14613,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: updatedRun,
       });
     }
+    const context =
+      queuedMessage.context?.guest === undefined
+        ? withoutGuestAttribution(command).context
+        : {
+            ...queuedMessage.context,
+            guest: { ...queuedMessage.context.guest, text: command.text },
+          };
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
@@ -14600,13 +14630,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
       providerInstanceId: queuedRun.providerInstanceId,
       occurredAt: now,
-      payload: withoutGuestAttribution({
+      payload: {
         ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
         text: command.text,
         ...editedAttachments,
-        ...(command.context ? { context: command.context } : {}),
+        ...(context ? { context } : {}),
         updatedAt: now,
-      }),
+      },
     });
     if (queuedTurnItem !== undefined && queuedTurnItem.type === "user_message") {
       yield* emitEvent({
@@ -14616,13 +14646,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
-        payload: withoutGuestAttribution({
+        payload: {
           ...queuedTurnItem,
           text: command.text,
           ...editedAttachments,
-          ...(command.context ? { context: command.context } : {}),
+          ...(context ? { context } : {}),
           updatedAt: now,
-        }),
+        },
       });
     }
     // Thread deletion only cleans files the thread still references.
@@ -18519,7 +18549,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
     const dispatched =
       guestSend === undefined
-        ? withoutGuestAttribution(command)
+        ? command
         : {
             ...command,
             text: guestSend.text,
@@ -18536,6 +18566,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: DispatchCommand,
     cascadeIds: ReadonlyArray<ThreadId>,
     pendingRestartStop: PendingRestartStop | undefined,
+    guestShareId: GuestShareId | undefined,
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -18875,7 +18906,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `A later Stop superseded Resume ${command.stopResume.commandId}.`,
           });
         }
-        cancelUnsettledEffects = yield* dispatchUserMessage(command, events, effects);
+        cancelUnsettledEffects = yield* dispatchUserMessage(
+          guestShareId === undefined ? withoutGuestAttribution(command) : command,
+          events,
+          effects,
+        );
         break;
       }
       case "notification.delivery.accept":
@@ -19181,7 +19216,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchQueuedRunCancel(command, events);
         break;
       case "queued-run.edit":
-        yield* dispatchQueuedRunEdit(command, events, effects);
+        yield* dispatchQueuedRunEdit(command, events, effects, guestShareId);
         break;
       case "run.output.submit":
         yield* dispatchRunOutputSubmit(command, events);
@@ -19324,11 +19359,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * subagents for a delete, side chats for an archive or unarchive.
    */
   const dispatchCommandWithReceipt = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
-    command: DispatchCommand,
+    input: DispatchCommand,
     cascadeIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
     pendingRestartStop?: PendingRestartStop,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
+    // Verify under the thread lock before replay or queue work. The inner command then uses
+    // the same policy checks, receipt and post-commit work as an owner's command.
+    const isFullGuest =
+      input.type === "thread.guest-share.act" || input.type === "thread.guest-message.send-direct";
+    let command: DispatchCommand = input;
+    if (isFullGuest) {
+      const { thread } = yield* loadProjectionForCommand(input, []);
+      const verified = verifyFullGuestShare({
+        thread,
+        shareId: input.shareId,
+        now: yield* DateTime.now,
+      });
+      if (Result.isFailure(verified)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: input.commandId,
+          commandType: input.type,
+          cause: verified.failure,
+        });
+      }
+      command = fullGuestCommand(input, verified.success.guestName);
+    }
     // Invalidate before planning: a turn may start while this command holds the lock.
     if (
       command.type === "message.dispatch" ||
@@ -19384,7 +19440,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* mapDispatchError(command)(prepareMessageQueue(command.threadId));
     }
 
-    const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop).pipe(
+    const plan = yield* dispatchOnce(
+      command,
+      cascadeIds,
+      pendingRestartStop,
+      isFullGuest ? input.shareId : undefined,
+    ).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.filterOrFail(
         (planned) =>
@@ -19725,7 +19786,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.type === "thread.guest-message.submit" ||
-      (command.type === "message.dispatch" &&
+      ((command.type === "message.dispatch" ||
+        command.type === "thread.guest-message.send-direct") &&
         (command.dispatchMode.type === "start_immediately" ||
           command.dispatchMode.type === "queue_after_active"))
     ) {
@@ -19787,18 +19849,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // place ahead of later messages to the same thread.
     const message =
       command.type === "thread.metadata.update" ? metadataUpdateContinuation(command) : command;
-    // Guest access is checked under the lock. A trusted submission can start a follow-up.
-    if (message?.type === "message.dispatch" || message?.type === "thread.guest-message.submit")
+    if (
+      message?.type === "message.dispatch" ||
+      message?.type === "thread.guest-message.submit" ||
+      message?.type === "thread.guest-message.send-direct"
+    ) {
       return yield* messageIntake.withLock(
         message.threadId,
-        message.type === "thread.guest-message.submit" || subagentFollowupIntake(message) !== "none"
+        message.type !== "message.dispatch" || subagentFollowupIntake(message) !== "none"
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );
+    }
     // Answering a message-mode question can also start a follow-up.
-    return yield* command.type === "runtime-request.respond"
-      ? withSubagentParentLock(command.threadId, dispatch)
-      : dispatch;
+    if (
+      command.type === "runtime-request.respond" ||
+      (command.type === "thread.guest-share.act" &&
+        (command.action.type === "approval.respond" ||
+          command.action.type === "user_input.respond"))
+    ) {
+      return yield* withSubagentParentLock(command.threadId, dispatch);
+    }
+    return yield* dispatch;
   });
 
   const interruptRunFollowingRestart: OrchestratorV2Shape["interruptRunFollowingRestart"] =

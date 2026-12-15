@@ -3554,6 +3554,17 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
 ]);
 export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJson.Type;
 
+const MessageDispatchMode = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("defer_start"),
+    workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+  }),
+  Schema.Struct({ type: Schema.Literal("steer_active"), targetRunId: RunId }),
+  Schema.Struct({ type: Schema.Literal("restart_active"), targetRunId: RunId }),
+  Schema.Struct({ type: Schema.Literal("queue_after_active") }),
+  Schema.Struct({ type: Schema.Literal("start_immediately") }),
+]);
+
 export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread.stop"),
@@ -3935,16 +3946,7 @@ export const OrchestrationV2Command = Schema.Union([
         taskIds: Schema.Array(NodeId),
       }),
     ),
-    dispatchMode: Schema.Union([
-      Schema.Struct({
-        type: Schema.Literal("defer_start"),
-        workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
-      }),
-      Schema.Struct({ type: Schema.Literal("steer_active"), targetRunId: RunId }),
-      Schema.Struct({ type: Schema.Literal("restart_active"), targetRunId: RunId }),
-      Schema.Struct({ type: Schema.Literal("queue_after_active") }),
-      Schema.Struct({ type: Schema.Literal("start_immediately") }),
-    ]),
+    dispatchMode: MessageDispatchMode,
   }),
   Schema.Struct({
     type: Schema.Literal("prepared-run.release"),
@@ -4146,6 +4148,46 @@ export const OrchestrationV2Command = Schema.Union([
 ]);
 export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
+export const GuestAction = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("approval.respond"),
+    requestId: RuntimeRequestId,
+    decision: ProviderApprovalDecision,
+    feedback: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("user_input.respond"),
+    requestId: RuntimeRequestId,
+    answers: ProviderUserInputAnswers,
+  }),
+  Schema.Struct({ type: Schema.Literal("user_input.dismiss"), requestId: RuntimeRequestId }),
+  Schema.Struct({
+    type: Schema.Literal("run.interrupt"),
+    runId: RunId,
+    holdQueue: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({ type: Schema.Literal("queued_run.cancel"), runId: RunId }),
+  Schema.Struct({
+    type: Schema.Literal("queued_run.steer"),
+    queuedRunId: RunId,
+    targetRunId: RunId,
+  }),
+  Schema.Struct({ type: Schema.Literal("queued_run.start"), runId: RunId }),
+  Schema.Struct({ type: Schema.Literal("queued_run.edit"), runId: RunId, text: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("queue.hold") }),
+  Schema.Struct({ type: Schema.Literal("queue.resume") }),
+  Schema.Struct({
+    type: Schema.Literal("thread.model_selection.set"),
+    modelSelection: ModelSelection,
+  }),
+  Schema.Struct({ type: Schema.Literal("thread.runtime_mode.set"), runtimeMode: RuntimeMode }),
+  Schema.Struct({
+    type: Schema.Literal("thread.interaction_mode.set"),
+    interactionMode: ProviderInteractionMode,
+  }),
+]);
+export type GuestAction = typeof GuestAction.Type;
+
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
   // The server issues this after checking the value against the run's declared schema.
@@ -4164,7 +4206,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     shareId: GuestShareId,
     host: TrimmedNonEmptyString,
-    expiresAt: IsoDateTime,
+    expiresAt: Schema.NullOr(IsoDateTime),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.guest-share.redeem"),
@@ -4181,6 +4223,27 @@ const OrchestrationV2InternalCommand = Schema.Union([
     guestMessageId: GuestMessageId,
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.guest-message.send-direct"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    shareId: GuestShareId,
+    guestMessageId: GuestMessageId,
+    messageId: MessageId,
+    text: Schema.String,
+    attachments: Schema.Array(ChatAttachment),
+    dispatchMode: MessageDispatchMode,
+    deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
+    explicitQueue: Schema.optional(Schema.Literal(true)),
+    modelSelection: Schema.optional(ModelSelection),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.guest-share.act"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    shareId: GuestShareId,
+    action: GuestAction,
   }),
   /** Resumes the queued runs a server restart held, and starts the next one. */
   Schema.Struct({

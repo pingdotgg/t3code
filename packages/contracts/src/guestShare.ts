@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { ModelSelection } from "./modelSelection.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import {
   GuestMessageId,
@@ -10,19 +11,14 @@ import {
   TrimmedString,
 } from "./baseSchemas.ts";
 
-/**
- * One guest browser joins one live thread. The thread stores the permission for this link.
- * Only the server derives credentials from the share id.
- */
-export const GUEST_SHARE_TTL_MS = 24 * 60 * 60 * 1000;
-export const GUEST_MESSAGE_MAX_LENGTH = 4_000;
 export const GUEST_NAME_MAX_LENGTH = 40;
 export const GUEST_PENDING_MESSAGE_LIMIT = 3;
 /** Resolved messages kept so the guest can see what happened to what they sent. */
 export const GUEST_RESOLVED_MESSAGE_LIMIT = 20;
-/** Files a guest can attach to one message, and their total size. */
+/** File count and total size for approval and trusted messages. */
 export const GUEST_MESSAGE_MAX_ATTACHMENTS = 4;
 export const GUEST_MESSAGE_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const GUEST_FULL_MESSAGE_MAX_TOTAL_ATTACHMENT_BYTES = 256 * 1024 * 1024;
 /** Total size of the files in a share's waiting messages, so a guest cannot fill the disk. */
 export const GUEST_PENDING_ATTACHMENT_BYTES_LIMIT = 20 * 1024 * 1024;
 
@@ -39,7 +35,7 @@ export const ThreadGuestMessage = Schema.Struct({
 });
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 
-export const GuestSharePermission = Schema.Literals(["view", "approval", "trusted"]);
+export const GuestSharePermission = Schema.Literals(["view", "approval", "trusted", "full"]);
 export type GuestSharePermission = typeof GuestSharePermission.Type;
 
 export const ThreadGuestShare = Schema.Struct({
@@ -49,12 +45,30 @@ export const ThreadGuestShare = Schema.Struct({
   /** The T3 Connect tunnel hostname the link points at. Guest routes require it to still serve. */
   host: TrimmedNonEmptyString,
   createdAt: IsoDateTime,
-  expiresAt: IsoDateTime,
+  expiresAt: Schema.NullOr(IsoDateTime),
   /** Set once, when the guest redeems the link. */
   guestName: Schema.NullOr(TrimmedNonEmptyString),
   messages: Schema.Array(ThreadGuestMessage),
 });
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
+
+export const guestSharePermission = (share: {
+  readonly permission?: GuestSharePermission | undefined;
+}): GuestSharePermission => share.permission ?? "approval";
+
+export const isGuestShareExpired = (
+  share: Pick<ThreadGuestShare, "expiresAt">,
+  nowMs: number,
+): boolean => share.expiresAt !== null && nowMs >= Date.parse(share.expiresAt);
+
+export const formatGuestAttributedMessage = (
+  permission: "approval" | "trusted",
+  guestName: string,
+  text: string,
+): string =>
+  permission === "trusted"
+    ? `Message from guest ${guestName}:\n\n${text}`
+    : `Message from guest ${guestName}, sent by the owner:\n\n${text}`;
 
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
@@ -119,7 +133,11 @@ export const GuestSubmitRequest = Schema.Struct({
   /** The share the page shows, so a message from a page for a replaced link is refused instead
       of reaching the new one. */
   shareId: GuestShareId,
-  text: TrimmedString.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
+  text: TrimmedString,
+  dispatchMode: Schema.optional(Schema.Literals(["start_immediately", "queue_after_active"])),
+  deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
+  explicitQueue: Schema.optional(Schema.Literal(true)),
+  modelSelection: Schema.optional(ModelSelection),
 });
 export type GuestSubmitRequest = typeof GuestSubmitRequest.Type;
 
@@ -133,6 +151,7 @@ export const GuestSkills = Schema.Array(
 export type GuestSkills = typeof GuestSkills.Type;
 
 export const GUEST_ROUTE_PREFIX = "/api/guest";
+export const GUEST_ACTION_ROUTE = `${GUEST_ROUTE_PREFIX}/action`;
 export const GUEST_SKILLS_ROUTE = `${GUEST_ROUTE_PREFIX}/skills`;
 /** The guest page and guest routes name the share they mean with this query parameter. */
 export const GUEST_SHARE_PARAM = "share";
