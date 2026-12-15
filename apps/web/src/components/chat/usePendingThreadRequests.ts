@@ -34,7 +34,6 @@ import {
   refreshExpiredAttachmentUploads,
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
-import { hasExplicitComposerModelSelection } from "../../lib/chatThreadActions";
 import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   buildPendingUserInputAnswers,
@@ -422,8 +421,10 @@ export function usePendingThreadRequests(input: {
       const providerAnswers = { ...answers };
       const threadDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       const pick =
-        typeof composerDraftTarget !== "string" && hasExplicitComposerModelSelection(threadDraft)
-          ? composerRef.current?.getSendContext().selectedModelSelection
+        typeof composerDraftTarget !== "string" &&
+        threadDraft?.modelSelectionExplicit &&
+        threadDraft.activeProvider
+          ? threadDraft.modelSelectionByProvider[threadDraft.activeProvider]
           : undefined;
       const questionDrafts = pendingInput.questions.map((question) => {
         const target = questionAttachmentDraftId(

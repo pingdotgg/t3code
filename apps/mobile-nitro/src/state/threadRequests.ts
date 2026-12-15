@@ -29,7 +29,7 @@ import { appAtomRegistry } from "./registry.ts";
 import {
   composerSettingsAtom,
   environmentThreadDetails,
-  environmentThreadShells,
+  reconcileAnswerModel,
   threadEnvironment,
 } from "./threads.ts";
 
@@ -166,19 +166,24 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
   if (answers === null || request.responseCapability === "not_resumable") {
     return Promise.resolve(undefined);
   }
-  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
   const pick = appAtomRegistry.get(composerSettingsAtom(ref)).modelSelection;
-  return whileResponding(request.requestId, () =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, {
+  const selection = questionAnswerModel(request, thread?.projection.thread.modelSelection, pick);
+  return whileResponding(request.requestId, async () => {
+    const result = await runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, {
       environmentId: ref.environmentId,
       input: {
         threadId: ref.threadId,
         requestId: request.requestId,
         answers,
-        ...questionAnswerModel(request, shell?.modelSelection, pick),
+        ...selection,
       },
-    }),
-  );
+    });
+    if (result._tag === "Success" && selection.modelSelection) {
+      reconcileAnswerModel(ref, selection.modelSelection, result.value.sequence);
+    }
+    return result;
+  });
 }
 
 export function dismissUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {
