@@ -65,7 +65,6 @@ const fixture = vi.hoisted(() => ({
       readonly cols?: number;
       readonly rows?: number;
       readonly error?: string;
-      readonly exitCode?: number;
     },
   ) => {},
   surfaceOptions: [] as GhosttyTerminalSurfaceOptions[],
@@ -206,7 +205,7 @@ vi.mock("../state/terminalSessions", async () => {
         ...(type === "closed"
           ? { type }
           : type === "exited"
-            ? { type, exitCode: options.exitCode ?? 0, exitSignal: null }
+            ? { type, exitCode: 0, exitSignal: 0 }
             : type === "output"
               ? {
                   type,
@@ -409,15 +408,21 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
 }
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {
-  const { original, other } = setup();
+  const { original, other } = setup("running");
   const onCloseTerminal = vi.fn();
   await using screen = await render(
     <Drawer threadRef={original} onCloseTerminal={onCloseTerminal} />,
   );
   using _timers = fakeTimers();
-  // The exit is seen once the surface loads, and its close waits for the next task.
   await act(async () => {
     fixture.pendingSurfaces.shift()?.();
+  });
+  await act(async () => {
+    fixture.typeIntoSurface?.("exit\r");
+  });
+  // The close waits for the next task.
+  await act(async () => {
+    fixture.sessionEvent(original, "exited");
   });
   await screen.rerender(<Drawer threadRef={other} onCloseTerminal={onCloseTerminal} />);
   await act(async () => {
@@ -426,7 +431,7 @@ it("closes an exited terminal on its own thread after navigating to one reusing 
   expect(onCloseTerminal.mock.calls).toEqual([["term-1", original]]);
 });
 
-it("keeps the drawer and its history when a shell fails before any input", async () => {
+it("keeps the drawer and its history when a shell exits before any input", async () => {
   const { original } = setup("running");
   const onCloseTerminal = vi.fn();
   await using _screen = await render(
@@ -437,21 +442,21 @@ it("keeps the drawer and its history when a shell fails before any input", async
     fixture.pendingSurfaces.shift()?.();
   });
   await act(async () => {
-    fixture.sessionEvent(original, "exited", 123, { exitCode: 17 });
+    fixture.sessionEvent(original, "exited");
     vi.runOnlyPendingTimers();
   });
   expect(onCloseTerminal).not.toHaveBeenCalled();
   expect(fixture.messages.some((message) => message.includes("Process exited"))).toBe(true);
 
-  // A shell the user typed into closes as before, whatever its exit code.
+  // A shell the user typed into closes as before.
   await act(async () => {
     fixture.sessionEvent(original, "snapshot");
   });
   await act(async () => {
-    fixture.typeIntoSurface?.("exit 1\r");
+    fixture.typeIntoSurface?.("exit\r");
   });
   await act(async () => {
-    fixture.sessionEvent(original, "exited", 123, { exitCode: 1 });
+    fixture.sessionEvent(original, "exited");
     vi.runOnlyPendingTimers();
   });
   expect(onCloseTerminal.mock.calls).toEqual([["term-1", original]]);
