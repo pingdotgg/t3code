@@ -252,10 +252,8 @@ const McpToolUseExpect = Schema.Struct({
   /** No call may match any entry. */
   callsMustNot: Schema.optional(Schema.Array(McpToolUseCallWithAlternatives)),
   notCalls: Schema.optional(Schema.Array(Schema.String)),
-  /** First calls of these tools happen in this order. An entry may pin `args` or `argsAnyOf`, as `calls` does. */
-  order: Schema.optional(
-    Schema.Array(Schema.Union([Schema.String, McpToolUseCallWithAlternatives])),
-  ),
+  /** First calls of these tools happen in this order. An entry may pin `args`, `argsAnyOf` or `success`, as `calls` does. */
+  order: Schema.optional(Schema.Array(Schema.Union([Schema.String, McpToolUseExpectedCall]))),
   /**
    * One `args`-style value per new top-level thread the agent asks for, by `t3_thread_launch` or a
    * `create_threads` entry. Each matches a different thread's request; no other thread is asked for.
@@ -2896,10 +2894,11 @@ export const gradeSample = (
     const entries = expect.order.map((entry) =>
       typeof entry === "string" ? { tool: entry, args: undefined } : entry,
     );
-    const firsts = entries.map(({ tool, args = {}, argsAnyOf }) =>
+    const firsts = entries.map(({ tool, args = {}, argsAnyOf, success }) =>
       calls.findIndex(
         (call) =>
           call.tool === tool &&
+          (success === undefined || call.failed === false) &&
           matches(args, call.input) &&
           (argsAnyOf === undefined ||
             argsAnyOf.some((alternative) => matches(alternative, call.input))),
