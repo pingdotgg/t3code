@@ -474,8 +474,14 @@ describe("ProjectSetupScriptRunner", () => {
       const sentinel = submitted.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
       yield* emitOutput(`\x1b[?2004h\x1b[?2004l\r\n${sentinel}0\r\n$ `);
       const done = yield* completion.pipe(Effect.forkChild({ startImmediately: true }));
+      // Short of the 1-second prompt fallback, so only the prompt can end the wait. Closing the
+      // idle terminal still writes its history to disk, so wait on the real clock, not a poll.
       yield* TestClock.adjust("999 millis");
-      expect(done.pollUnsafe()).toBeDefined();
+      const completed = yield* Fiber.join(done).pipe(
+        Effect.timeout("5 seconds"),
+        TestClock.withLive,
+      );
+      expect(completed).toMatchObject({ exitCode: 0 });
     }),
   );
 

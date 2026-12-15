@@ -10,6 +10,16 @@ import {
 } from "nitro-ui-navigation";
 
 import pullRequestIcon from "./assets/pull-request.png";
+import barChartFillIcon from "./ui/icons/pierre/bar-chart-fill.svg";
+import barChartIcon from "./ui/icons/pierre/bar-chart.svg";
+import commentFillIcon from "./ui/icons/pierre/comment-fill.svg";
+import commentIcon from "./ui/icons/pierre/comment.svg";
+import gearFillIcon from "./ui/icons/pierre/gear-fill.svg";
+import gearIcon from "./ui/icons/pierre/gear.svg";
+import pierrePullRequestFillIcon from "./ui/icons/pierre/pull-request-fill.svg";
+import pierrePullRequestIcon from "./ui/icons/pierre/pull-request.svg";
+import squircleDotFillIcon from "./ui/icons/pierre/squircle-dot-fill.svg";
+import squircleDotIcon from "./ui/icons/pierre/squircle-dot.svg";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
@@ -51,7 +61,7 @@ import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
 import { startThreadOutbox } from "./state/threadOutbox.ts";
 import { t3Platform } from "./platform/native.ts";
-import { androidSymbolIcons } from "./ui/icons/androidSymbols.ts";
+import { useAppearanceTypography } from "./ui/fonts.ts";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
 import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
 
@@ -194,6 +204,7 @@ export function App() {
 function NativeChromeSync() {
   const theme = useTheme();
   const navPreference = useAtomValue(preferencesAtom, (prefs) => prefs.androidNavigationStyle);
+  const { uiFonts } = useAppearanceTypography();
   const hasConnections = useAtomValue(
     workspaceConnections.environmentsAtom,
     (envs) => envs.length > 0,
@@ -207,12 +218,14 @@ function NativeChromeSync() {
           theme,
           style,
           hasConnections,
+          uiFont: uiFonts.regular,
+          uiFontMedium: uiFonts.medium,
         }),
       );
     } catch {
       // Non-fatal on stub runtimes.
     }
-  }, [theme, navPreference, hasConnections]);
+  }, [theme, navPreference, hasConnections, uiFonts]);
   return null;
 }
 
@@ -272,7 +285,11 @@ function TabsScreen() {
                     title: m(NAVIGATION_TAB_LABELS.threads),
                     tabBarIcon: Platform.select({
                       ios: { sfSymbol: "text.bubble" },
-                      android: androidSymbolIcons["text.bubble"],
+                      android: commentIcon,
+                    }),
+                    tabBarSelectedIcon: Platform.select({
+                      ios: undefined,
+                      android: commentFillIcon,
                     }),
                   }}
                 />
@@ -285,7 +302,14 @@ function TabsScreen() {
                   component={PullRequestsTab}
                   options={{
                     title: m(NAVIGATION_TAB_LABELS.pullRequests),
-                    tabBarIcon: pullRequestIcon,
+                    tabBarIcon: Platform.select({
+                      ios: pullRequestIcon,
+                      android: pierrePullRequestIcon,
+                    }),
+                    tabBarSelectedIcon: Platform.select({
+                      ios: undefined,
+                      android: pierrePullRequestFillIcon,
+                    }),
                   }}
                 />
               );
@@ -299,7 +323,11 @@ function TabsScreen() {
                     title: m(NAVIGATION_TAB_LABELS.issues),
                     tabBarIcon: Platform.select({
                       ios: { sfSymbol: "smallcircle.filled.circle" },
-                      android: androidSymbolIcons["smallcircle.filled.circle"],
+                      android: squircleDotIcon,
+                    }),
+                    tabBarSelectedIcon: Platform.select({
+                      ios: undefined,
+                      android: squircleDotFillIcon,
                     }),
                   }}
                 />
@@ -314,7 +342,11 @@ function TabsScreen() {
                     title: m(NAVIGATION_TAB_LABELS.usage),
                     tabBarIcon: Platform.select({
                       ios: { sfSymbol: "chart.bar.xaxis" },
-                      android: androidSymbolIcons["chart.bar.xaxis"],
+                      android: barChartIcon,
+                    }),
+                    tabBarSelectedIcon: Platform.select({
+                      ios: undefined,
+                      android: barChartFillIcon,
                     }),
                   }}
                 />
@@ -329,7 +361,11 @@ function TabsScreen() {
             title: m(msg("Settings")),
             tabBarIcon: Platform.select({
               ios: { sfSymbol: "gearshape" },
-              android: androidSymbolIcons["gearshape"],
+              android: gearIcon,
+            }),
+            tabBarSelectedIcon: Platform.select({
+              ios: undefined,
+              android: gearFillIcon,
             }),
           }}
         />

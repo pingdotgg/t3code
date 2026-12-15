@@ -110,6 +110,7 @@ export function PullRequestInlineCommentScreen() {
         }}
       />
       <ScrollPage
+        lazy
         gap={12}
         paddingTop={16}
         paddingBottom={24}
