@@ -19,7 +19,7 @@ import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as LegacyV1ThreadImporter from "./LegacyV1ThreadImporter.ts";
 import * as ProjectionMaintenance from "../ProjectionMaintenance.ts";
-import * as ProjectionReplay from "../testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 
 import { layerReaderDatabase } from "../../persistence/testkit/SqliteRouting.ts";
