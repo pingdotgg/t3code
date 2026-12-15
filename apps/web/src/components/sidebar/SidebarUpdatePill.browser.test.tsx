@@ -5,7 +5,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
-import type { UpdateEverythingRow } from "./updateEverything.logic";
+import type { UpdateEverythingRow, UpdateEverythingRun } from "./updateEverything.logic";
 
 const mocks = vi.hoisted(() => {
   const listeners = new Set<() => void>();
@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => {
     update: null as DesktopUpdateState | null,
     hasUpdates: false,
     rows: [] as ReadonlyArray<UpdateEverythingRow>,
+    run: null as UpdateEverythingRun | null,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -38,6 +39,10 @@ vi.mock("../../env", async (importOriginal) => ({
   get isElectron() {
     return mocks.isElectron;
   },
+}));
+vi.mock("./updateEverythingRun", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./updateEverythingRun")>()),
+  useUpdateEverythingRun: () => mocks.run,
 }));
 vi.mock("./useUpdateEverything", async () => {
   const { useSyncExternalStore } = await import("react");
@@ -94,6 +99,7 @@ function setup(
   mocks.update = update;
   mocks.hasUpdates = hasUpdates;
   mocks.rows = rows;
+  mocks.run = null;
 }
 
 describe("SidebarUpdatePill update everything", () => {
@@ -155,5 +161,34 @@ describe("SidebarUpdatePill update everything", () => {
 
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
     expect(checkForUpdate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the release notes on hover while an update everything run downloads this app", async () => {
+    setup(
+      {
+        ...nightlyUpdate([
+          {
+            version: "0.0.50-nightly.2",
+            items: ["**Faster sidebar** It opens sooner."],
+            totalItems: 1,
+          },
+        ]),
+        status: "downloading",
+        downloadPercent: 12,
+      },
+      { hasUpdates: true },
+    );
+    mocks.run = {
+      localVersion: "0.0.50-nightly.2",
+      phase: "providers",
+      restartAt: null,
+      machines: [],
+    };
+    await using _screen = await render(<SidebarUpdatePill />);
+    await userEvent.hover(
+      page.elementLocator(document.querySelector("[data-sidebar-update] button")!),
+    );
+
+    await expect.element(page.getByText("Faster sidebar")).toBeVisible();
   });
 });
