@@ -1171,6 +1171,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("enter return command ctrl multiline prompt new line composer")],
   },
   {
+    id: "resize-image-attachments",
+    title: msg("Resize image attachments"),
+    to: "/settings/chat",
+    searchTerms: [
+      msg("downscale scale 2000px original full resolution photo screenshot upload composer"),
+    ],
+  },
+  {
     id: "follow-up-behavior",
     title: msg("Follow-up behavior"),
     to: "/settings/chat",

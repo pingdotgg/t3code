@@ -311,10 +311,13 @@ export function readComposerImageThumbnail(file: File): string | null | undefine
   return settledComposerThumbnails.get(file);
 }
 
-export function createComposerImageThumbnail(file: File): Promise<string | null> {
+export function createComposerImageThumbnail(
+  file: File,
+  options?: { resize?: boolean },
+): Promise<string | null> {
   return (
     composerThumbnails.get(file) ??
-    cacheComposerImageThumbnail(file, renderComposerImageThumbnail(file))
+    cacheComposerImageThumbnail(file, renderComposerImageThumbnail(file, options?.resize ?? true))
   );
 }
 
@@ -335,8 +338,8 @@ export async function inheritComposerImageThumbnail(source: File, target: File):
   if (src) settledComposerThumbnails.set(target, src);
 }
 
-async function renderComposerImageThumbnail(file: File): Promise<string | null> {
-  if (isHeicImageFile(file)) return prepareHeicImage(file).thumbnail;
+async function renderComposerImageThumbnail(file: File, resize = true): Promise<string | null> {
+  if (isHeicImageFile(file)) return prepareHeicImage(file, resize).thumbnail;
   // Placeholders thumbnail the uncompressed source, which can be big enough to OOM the decode.
   if (!canRecompress() || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) return null;
   try {
@@ -405,6 +408,7 @@ async function reencodeWithinBudget(
   file: File,
   budgetChars: number,
   preferredMimeType?: "image/jpeg",
+  resize = true,
 ): Promise<ReencodeResult> {
   if (!canRecompress()) {
     return { ok: false, reason: "too-large" };
@@ -421,10 +425,21 @@ async function reencodeWithinBudget(
 
   try {
     // Shrink the previous target; using MAX_DIMENSION leaves smaller images unchanged.
-    const baseDimension = Math.min(MAX_DIMENSION, Math.max(bitmap.width, bitmap.height));
+    const originalDimension = Math.max(bitmap.width, bitmap.height);
+    const baseDimension = resize ? Math.min(MAX_DIMENSION, originalDimension) : originalDimension;
+    const targetDimensions = [1, ...FALLBACK_SCALE_STEPS].map((dimensionScale) =>
+      Math.max(1, Math.round(baseDimension * dimensionScale)),
+    );
+    if (!resize && originalDimension > MAX_DIMENSION) {
+      for (const dimensionScale of [1, ...FALLBACK_SCALE_STEPS]) {
+        const targetDimension = Math.max(1, Math.round(MAX_DIMENSION * dimensionScale));
+        if (targetDimension < (targetDimensions.at(-1) ?? Number.POSITIVE_INFINITY)) {
+          targetDimensions.push(targetDimension);
+        }
+      }
+    }
     let encodeFailed = false;
-    for (const dimensionScale of [1, ...FALLBACK_SCALE_STEPS]) {
-      const targetDimension = Math.max(1, Math.round(baseDimension * dimensionScale));
+    for (const targetDimension of targetDimensions) {
       let encoded: Awaited<ReturnType<typeof encodeWithinBudget>>;
       try {
         encoded = await encodeWithinBudget(
@@ -457,6 +472,7 @@ async function reencodeWithinBudget(
 export async function compressImageForStash(
   file: File,
   budgetChars: number = MAX_STASH_IMAGE_DATA_URL_CHARS,
+  options?: { resize?: boolean },
 ): Promise<CompressStashImageResult> {
   try {
     if (dataUrlLength(file) <= budgetChars) {
@@ -470,7 +486,12 @@ export async function compressImageForStash(
         },
       };
     }
-    const reencoded = await reencodeWithinBudget(file, budgetChars);
+    const reencoded = await reencodeWithinBudget(
+      file,
+      budgetChars,
+      undefined,
+      options?.resize ?? true,
+    );
     if (!reencoded.ok) {
       return reencoded;
     }
@@ -527,10 +548,11 @@ async function isDecodableImage(file: File): Promise<boolean> {
 export async function compressImageToByteLimit(
   file: File,
   maxBytes: number,
-  options?: { preferredMimeType?: "image/jpeg"; sourceSizeBytes?: number },
+  options?: { preferredMimeType?: "image/jpeg"; sourceSizeBytes?: number; resize?: boolean },
 ): Promise<CompressImageFileResult> {
   if (file.size === 0) return { ok: false, reason: "unreadable" };
-  const fitted = await fitImageFileToMaxEdge(file);
+  const resize = options?.resize ?? true;
+  const fitted = resize ? await fitImageFileToMaxEdge(file) : null;
   if (fitted && fitted.file.size <= maxBytes) {
     return { ok: true, file: fitted.file, recompressed: true, imageSize: fitted.imageSize };
   }
@@ -547,6 +569,7 @@ export async function compressImageToByteLimit(
     fitted?.file ?? file,
     budgetChars,
     options?.preferredMimeType,
+    resize,
   );
   if (!reencoded.ok) {
     return reencoded;
@@ -565,26 +588,30 @@ export async function compressImageToByteLimit(
 
 const heicPreparations = new WeakMap<
   File,
-  { image: Promise<CompressImageFileResult>; thumbnail: Promise<string | null> }
+  {
+    resize: boolean;
+    image: Promise<CompressImageFileResult>;
+    thumbnail: Promise<string | null>;
+  }
 >();
 // Preparing tiles share full-size decodes, so keep only one HEIC bitmap alive at a time.
 let heicPreparationQueue = Promise.resolve();
 
-function prepareHeicImage(file: File) {
+function prepareHeicImage(file: File, resize = true) {
   const cached = heicPreparations.get(file);
-  if (cached) return cached;
+  if (cached && cached.resize === resize) return cached;
   let resolveThumbnail!: (src: string | null) => void;
   const thumbnail = new Promise<string | null>((resolve) => {
     resolveThumbnail = resolve;
   });
   const image = heicPreparationQueue
-    .then(() => convertHeicImage(file, resolveThumbnail))
+    .then(() => convertHeicImage(file, resolveThumbnail, resize))
     .finally(() => resolveThumbnail(null));
   heicPreparationQueue = image.then(
     () => undefined,
     () => undefined,
   );
-  const preparation = { image, thumbnail };
+  const preparation = { resize, image, thumbnail };
   heicPreparations.set(file, preparation);
   return preparation;
 }
@@ -603,6 +630,7 @@ async function readPixelsAsDisplayP3(
 async function convertHeicImage(
   file: File,
   onThumbnail: (src: string | null) => void,
+  resize = true,
 ): Promise<CompressImageFileResult> {
   if (file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) {
     return { ok: false, reason: "too-large" };
@@ -621,7 +649,7 @@ async function convertHeicImage(
       const { heicTo } = await loadHeicDecoder();
       bitmap = await heicTo({ blob: file, type: "bitmap" });
     }
-    const imageSize = fitImageAttachmentSize(bitmap) ?? {
+    const imageSize = (resize ? fitImageAttachmentSize(bitmap) : null) ?? {
       width: bitmap.width,
       height: bitmap.height,
     };
@@ -660,13 +688,16 @@ async function convertHeicImage(
 export async function prepareImageForAttachment(
   file: File,
   maxBytes: number,
+  options?: { resize?: boolean },
 ): Promise<CompressImageFileResult> {
-  if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes);
-  const prepared = await prepareHeicImage(file).image;
+  const resize = options?.resize ?? true;
+  if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes, { resize });
+  const prepared = await prepareHeicImage(file, resize).image;
   if (!prepared.ok || prepared.file.size <= maxBytes) return prepared;
   const result = await compressImageToByteLimit(prepared.file, maxBytes, {
     preferredMimeType: "image/jpeg",
     sourceSizeBytes: file.size,
+    resize,
   });
 
   return result.ok ? { ...result, recompressed: true } : result;
