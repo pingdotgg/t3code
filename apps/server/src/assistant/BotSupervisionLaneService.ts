@@ -145,6 +145,9 @@ export interface BotSupervisionResolveInboxInput {
   readonly dedupeKey?: string | undefined;
   readonly detail?: string | undefined;
   readonly excludeDetail?: string | undefined;
+  readonly excludeDedupeKeys?: ReadonlyArray<string> | undefined;
+  readonly createdAtOrBeforeMs?: number | undefined;
+  readonly terminalPullRequestRefs?: ReadonlyArray<string> | undefined;
   readonly excludeDedupeKeyPrefixes?: ReadonlyArray<string> | undefined;
   readonly dedupeKeyPrefixes?: ReadonlyArray<string> | undefined;
 }
@@ -222,6 +225,25 @@ function isSettledTarget(
   return (
     shell.settledOverride === "settled" ||
     (shell.settledOverride !== "active" && shell.settledAt !== null)
+  );
+}
+
+function detailMatchesTerminalPullRequestRefs(
+  detail: string | null,
+  terminalRefs: ReadonlyArray<string>,
+): boolean {
+  if (detail === null || terminalRefs.length === 0) return false;
+  const terminalSet = new Set(terminalRefs.map((ref) => ref.trim().toLowerCase()));
+  const parts = detail
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter((part) => part.length > 0);
+  return parts.length > 0 && parts.every((part) => terminalSet.has(part));
+}
+
+function usesLiveThreadTitle(kind: BotRouterInboxItemKind): boolean {
+  return (
+    kind !== "issue_create_confirm" && kind !== "delivery_attention" && kind !== "triage_proposal"
   );
 }
 
@@ -1445,6 +1467,14 @@ const make = Effect.gen(function* () {
         message: `Thread "${String(targetThreadId)}" is not supervised by the Bot.`,
       } satisfies BotLaneEscalateResult;
     }
+    if (isSettledTarget(targetShell)) {
+      return {
+        escalated: false,
+        reason: "superseded",
+        targetThreadId,
+        message: `Thread "${targetShell.title}" is already settled; this escalation is outdated.`,
+      } satisfies BotLaneEscalateResult;
+    }
     const botShell = yield* projections
       .getThreadShell(botThreadId)
       .pipe(Effect.orElseSucceed(() => null));
@@ -1457,7 +1487,7 @@ const make = Effect.gen(function* () {
       } satisfies BotLaneEscalateResult;
     }
 
-    const effectiveRunId = input.sourceRunId ?? targetShell.latestRunId;
+    const effectiveRunId = input.sourceRunId ?? targetShell.activeRunId ?? targetShell.latestRunId;
     if (input.kind === "milestone_ready") {
       const superseded =
         targetShell.activeRunId !== null ||
@@ -1643,6 +1673,11 @@ const make = Effect.gen(function* () {
       (input.dedupeKey === undefined || entry.dedupeKey === input.dedupeKey) &&
       (input.detail === undefined || entry.detail === input.detail) &&
       (input.excludeDetail === undefined || entry.detail !== input.excludeDetail) &&
+      (input.excludeDedupeKeys === undefined ||
+        !input.excludeDedupeKeys.includes(entry.dedupeKey)) &&
+      (input.createdAtOrBeforeMs === undefined || entry.createdAtMs <= input.createdAtOrBeforeMs) &&
+      (input.terminalPullRequestRefs === undefined ||
+        detailMatchesTerminalPullRequestRefs(entry.detail, input.terminalPullRequestRefs)) &&
       (input.excludeDedupeKeyPrefixes === undefined ||
         !input.excludeDedupeKeyPrefixes.some((prefix) => entry.dedupeKey.startsWith(prefix))) &&
       (input.dedupeKeyPrefixes === undefined ||
@@ -1759,23 +1794,34 @@ const make = Effect.gen(function* () {
       return ensured === null ? result : { ...result, laneThreadId: ensured.laneThreadId };
     });
 
-  const toInboxItemOf = (entry: InboxEntry): BotRouterInboxItem => ({
-    id: entry.id,
-    kind: entry.kind,
-    targetThreadId: entry.targetThreadId,
-    targetTitle: entry.targetTitle,
-    laneThreadId: entry.laneThreadId,
-    summary: entry.summary,
-    detail: entry.detail,
-    requestId: entry.requestId,
-    createdAt: IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(entry.createdAtMs))),
-    resolvedAt:
-      entry.resolvedAtMs === null
-        ? null
-        : IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(entry.resolvedAtMs))),
-    ...(entry.delivery === undefined ? {} : { delivery: entry.delivery }),
-    ...(entry.issueCreate === undefined ? {} : { issueCreate: entry.issueCreate }),
-  });
+  const toInboxItemOf = (
+    entry: InboxEntry,
+    byId?: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>,
+  ): BotRouterInboxItem => {
+    const liveTitle =
+      byId !== undefined && entry.targetThreadId !== null && usesLiveThreadTitle(entry.kind)
+        ? byId.get(entry.targetThreadId)?.title.trim()
+        : undefined;
+    const targetTitle =
+      liveTitle !== undefined && liveTitle.length > 0 ? liveTitle : entry.targetTitle;
+    return {
+      id: entry.id,
+      kind: entry.kind,
+      targetThreadId: entry.targetThreadId,
+      targetTitle,
+      laneThreadId: entry.laneThreadId,
+      summary: entry.summary,
+      detail: entry.detail,
+      requestId: entry.requestId,
+      createdAt: IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(entry.createdAtMs))),
+      resolvedAt:
+        entry.resolvedAtMs === null
+          ? null
+          : IsoDateTime.make(DateTime.formatIso(DateTime.makeUnsafe(entry.resolvedAtMs))),
+      ...(entry.delivery === undefined ? {} : { delivery: entry.delivery }),
+      ...(entry.issueCreate === undefined ? {} : { issueCreate: entry.issueCreate }),
+    };
+  };
 
   const laneSummaryFor = Effect.fnUntraced(function* (
     shell: OrchestrationV2ThreadShell,
@@ -1846,7 +1892,7 @@ const make = Effect.gen(function* () {
       snapshot !== null && settings !== null
         ? new Set(
             threads
-              .filter((shell) => isSupervisedTarget(shell, settings))
+              .filter((shell) => isSupervisedTarget(shell, settings) && !isSettledTarget(shell))
               .map((shell) => String(shell.id)),
           )
         : null;
@@ -1980,7 +2026,9 @@ const make = Effect.gen(function* () {
           }
         }
       }
-      return inbox.filter((entry) => entry.resolvedAtMs === null).map(toInboxItemOf);
+      return inbox
+        .filter((entry) => entry.resolvedAtMs === null)
+        .map((entry) => toInboxItemOf(entry, byId));
     });
 
     const inboxItems = [...activeInboxEntries, ...deliveryItems, ...triageItems].toSorted(

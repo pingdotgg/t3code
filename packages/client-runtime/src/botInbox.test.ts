@@ -26,6 +26,7 @@ import {
   parseBotMemoryEntries,
   partitionBotRouterInboxItems,
   rankBotRouterInboxItems,
+  reconcileBotRouterInboxItemsWithShells,
   reconcileBotRouterOverviewWithShells,
   reconcileBotSupervisionLanesWithShells,
   resolveBotHeaderBadgeState,
@@ -791,5 +792,165 @@ describe("bot supervision lane shell reconciliation", () => {
     const lanes = [missing];
     expect(reconcileBotSupervisionLanesWithShells(lanes, ENV, [])).toBe(lanes);
     expect(reconcileBotSupervisionLanesWithShells([], ENV, shells)).toEqual([]);
+  });
+});
+
+describe("bot router inbox shell reconciliation", () => {
+  const ENV = EnvironmentId.make("env:1");
+  const botThreadId = ThreadId.make("bot:router");
+  const targetId = ThreadId.make("thread:target");
+  const supervisionKinds = [
+    "milestone_ready",
+    "approval",
+    "user_input",
+    "watchdog_circuit_open",
+    "watchdog_confirmation",
+    "lane_attention",
+    "mention",
+  ] as const satisfies ReadonlyArray<BotRouterInboxItemKind>;
+
+  const card = (
+    id: string,
+    kind: BotRouterInboxItemKind,
+    overrides?: Partial<BotRouterInboxItem>,
+  ): BotRouterInboxItem => ({
+    ...item(id, kind),
+    targetThreadId: targetId,
+    targetTitle: "Old title",
+    ...overrides,
+  });
+
+  it("updates supervision card titles live and leaves specialized cards untouched", () => {
+    const cards = [
+      ...supervisionKinds.map((kind) => card(`card-${kind}`, kind)),
+      card("issue", "issue_create_confirm", { targetTitle: "Proposed issue" }),
+      card("delivery", "delivery_attention", { targetTitle: "Ship it" }),
+      card("triage", "triage_proposal", { targetTitle: "Triage title" }),
+    ];
+    const shells = [liveShell({ id: String(targetId), title: "  Renamed  " })];
+    const reconciled = reconcileBotRouterInboxItemsWithShells(cards, ENV, shells, botThreadId);
+    expect(reconciled).not.toBe(cards);
+    for (const kind of supervisionKinds) {
+      const entry = reconciled.find((candidate) => candidate.id === `card-${kind}`);
+      expect(entry?.targetTitle).toBe("Renamed");
+    }
+    expect(reconciled.find((entry) => entry.id === "issue")?.targetTitle).toBe("Proposed issue");
+    expect(reconciled.find((entry) => entry.id === "delivery")?.targetTitle).toBe("Ship it");
+    expect(reconciled.find((entry) => entry.id === "triage")?.targetTitle).toBe("Triage title");
+    expect(reconcileBotRouterInboxItemsWithShells(reconciled, ENV, shells, botThreadId)).toBe(
+      reconciled,
+    );
+  });
+
+  it("drops settled, archived, and deleted supervision cards and protects Bot self-health cards", () => {
+    const settledId = ThreadId.make("thread:settled");
+    const archivedId = ThreadId.make("thread:archived");
+    const deletedId = ThreadId.make("thread:deleted");
+    const liveId = ThreadId.make("thread:live");
+    const cards = [
+      card("settled", "milestone_ready", { targetThreadId: settledId }),
+      card("archived", "lane_attention", { targetThreadId: archivedId }),
+      card("deleted", "mention", { targetThreadId: deletedId }),
+      card("live", "approval", { targetThreadId: liveId, targetTitle: "Before" }),
+      card("bot-self", "watchdog_circuit_open", {
+        targetThreadId: botThreadId,
+        targetTitle: "Bot self-heal",
+      }),
+      card("bot-mention", "mention", {
+        targetThreadId: botThreadId,
+        targetTitle: "Bot mention",
+      }),
+    ];
+    const shells = [
+      liveShell({ id: String(settledId), settledOverride: "settled", title: "Settled" }),
+      liveShell({
+        id: String(archivedId),
+        archivedAt: "2026-01-01T00:00:00.000Z",
+        title: "Archived",
+      }),
+      liveShell({
+        id: String(deletedId),
+        deletedAt: "2026-01-01T00:00:00.000Z",
+        title: "Deleted",
+      }),
+      liveShell({ id: String(liveId), title: "After" }),
+      liveShell({
+        id: String(botThreadId),
+        settledOverride: "settled",
+        archivedAt: "2026-01-01T00:00:00.000Z",
+        title: "Bot renamed",
+      }),
+    ];
+    const reconciled = reconcileBotRouterInboxItemsWithShells(cards, ENV, shells, botThreadId);
+    expect(reconciled.map((entry) => entry.id)).toEqual(["live", "bot-self", "bot-mention"]);
+    expect(reconciled.find((entry) => entry.id === "live")?.targetTitle).toBe("After");
+    expect(reconciled.find((entry) => entry.id === "bot-self")?.targetTitle).toBe("Bot renamed");
+    expect(reconciled.find((entry) => entry.id === "bot-mention")?.targetTitle).toBe("Bot renamed");
+  });
+
+  it("keeps existing titles for blank shell names and isolates environments", () => {
+    const cards = [card("blank", "milestone_ready")];
+    const blank = [liveShell({ id: String(targetId), title: "   " })];
+    expect(reconcileBotRouterInboxItemsWithShells(cards, ENV, blank, null)).toBe(cards);
+    const otherEnv = [
+      liveShell({
+        id: String(targetId),
+        title: "Other env",
+        environmentId: EnvironmentId.make("env:2"),
+      }),
+    ];
+    expect(reconcileBotRouterInboxItemsWithShells(cards, ENV, otherEnv, null)).toBe(cards);
+    expect(reconcileBotRouterInboxItemsWithShells(cards, ENV, [], null)).toBe(cards);
+  });
+
+  it("reconciles overview inbox items with live shells and preserves references when unchanged", () => {
+    const settledId = ThreadId.make("thread:overview-settled");
+    const liveId = ThreadId.make("thread:overview-live");
+    const inboxItems = [
+      card("settled-card", "milestone_ready", {
+        targetThreadId: settledId,
+        targetTitle: "Settled",
+      }),
+      card("live-card", "approval", { targetThreadId: liveId, targetTitle: "Before" }),
+    ];
+    const overview: BotRouterOverviewSnapshot = {
+      enabled: true,
+      botThreadId,
+      routerContextTokens: null,
+      routerContextWindowTokens: null,
+      totalBypassedEventCount: NonNegativeInt.make(0),
+      totalEscalatedEventCount: NonNegativeInt.make(0),
+      inboxItems,
+      lanes: [],
+      updatedAt: CREATED_AT,
+    };
+    const shells = [
+      liveShell({ id: String(settledId), settledAt: "2026-01-01T00:00:00.000Z" }),
+      liveShell({ id: String(liveId), title: "After" }),
+    ];
+    const reconciled = reconcileBotRouterOverviewWithShells(overview, ENV, shells);
+    expect(reconciled).not.toBe(overview);
+    expect(reconciled?.lanes).toBe(overview.lanes);
+    expect(reconciled?.inboxItems.map((entry) => entry.id)).toEqual(["live-card"]);
+    expect(reconciled?.inboxItems[0]?.targetTitle).toBe("After");
+    expect(reconcileBotRouterOverviewWithShells(reconciled, ENV, shells)).toBe(reconciled);
+  });
+
+  it("keeps a non-empty group title when partition sees a blank newest title", () => {
+    const newer = {
+      ...item("newer", "mention"),
+      targetThreadId: targetId,
+      targetTitle: "   ",
+      createdAt: "2026-08-21T00:00:00.000Z" as IsoDateTime,
+    };
+    const older = {
+      ...item("older", "mention"),
+      targetThreadId: targetId,
+      targetTitle: "Real title",
+      createdAt: "2026-08-20T00:00:00.000Z" as IsoDateTime,
+    };
+    const buckets = partitionBotRouterInboxItems([newer, older]);
+    expect(buckets.updates).toHaveLength(1);
+    expect(buckets.updates[0]?.targetTitle).toBe("Real title");
   });
 });
