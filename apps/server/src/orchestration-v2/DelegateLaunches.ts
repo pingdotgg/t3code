@@ -5,6 +5,7 @@ import type {
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { exhaustedUsageWindow, planUsageWindows } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -214,29 +215,33 @@ const make = Effect.gen(function* () {
     yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
   );
   const accounts = new Map<string, Account>();
+  const knownAccounts = new WeakMap<ProviderInstance, string>();
   const starting = new Map<Job, { account: Account; expires: number }>();
   const wake = yield* Queue.sliding<void>(1);
   const signal = Queue.offer(wake, undefined).pipe(Effect.asVoid);
   const accountKey = Effect.fn("DelegateLaunches.accountKey")(function* (id: ProviderInstanceId) {
     const instance = yield* instances.getInstance(id);
     const binding = instance?.auth?.credentialBinding;
-    if (instance && binding) {
-      const { auth } = yield* instance.snapshot.getSnapshot;
-      // A CLI home identifies the shared login, but instances can override it
-      // with their own API key, cloud credentials or gateway.
-      if (
-        binding.owner === "t3" ||
-        (!auth.endpoint &&
-          auth.type !== "apiKey" &&
-          auth.type !== "customEndpoint" &&
-          auth.type !== "bedrock" &&
-          auth.type !== "vertex" &&
-          (auth.status === "unknown" || auth.email || auth.workspaceId || auth.profileId))
-      ) {
-        return `binding:\0${instance.driverKind}\0${binding.owner}\0${binding.key}`;
-      }
-    }
-    return `instance:\0${id}`;
+    const individual = `instance:\0${id}`;
+    if (!instance || !binding) return individual;
+    const shared = `binding:\0${instance.driverKind}\0${binding.owner}\0${binding.key}`;
+    if (binding.owner === "t3") return shared;
+    const { auth } = yield* instance.snapshot.getSnapshot;
+    // A failed probe omits the auth type. Keep the last known override for
+    // this instance so a missing API key classification cannot bypass a retry.
+    if (auth.status === "unknown" && !auth.type && !auth.endpoint)
+      return knownAccounts.get(instance) ?? shared;
+    const key =
+      !auth.endpoint &&
+      auth.type !== "apiKey" &&
+      auth.type !== "customEndpoint" &&
+      auth.type !== "bedrock" &&
+      auth.type !== "vertex" &&
+      (auth.status === "unknown" || auth.email || auth.workspaceId || auth.profileId)
+        ? shared
+        : individual;
+    knownAccounts.set(instance, key);
+    return key;
   });
   const accountFor = (key: string) => {
     const existing = accounts.get(key);
