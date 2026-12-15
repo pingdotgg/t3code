@@ -100,9 +100,10 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+shift+a", command: "appearance.cycle", when: "!terminalFocus" },
   { key: "mod+alt+shift+t", command: "themeEditor.toggle" },
   // TruCode sections, in the switcher's order. Mod+1..9 and Mod+Shift+B stay with threads.
+  // On macOS the Usage page takes Mod+Alt+3 (Cmd+Shift+3 is the screenshot key), so Bots yields there.
   { key: "mod+alt+1", command: "code.open", when: "!terminalFocus" },
   { key: "mod+alt+2", command: "teamRelay.open", when: "!terminalFocus" },
-  { key: "mod+alt+3", command: "bots.open", when: "!terminalFocus" },
+  { key: "mod+alt+3", command: "bots.open", when: "!terminalFocus && !usagePageOpen" },
   { key: "mod+alt+f", command: "sidebar.search", when: "!terminalFocus" },
   { key: "mod+alt+shift+b", command: "bots.new", when: "!terminalFocus" },
   // TruCode universal split view shortcuts.
