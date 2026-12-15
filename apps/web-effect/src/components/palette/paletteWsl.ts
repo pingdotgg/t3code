@@ -23,7 +23,8 @@ const WSL_DEFAULT_BACKEND_ID = "wsl:default";
 export function parseWslUncPath(
   input: string,
 ): { readonly distro: string; readonly linuxPath: string } | null {
-  const normalized = input.trim().replaceAll("/", "\\");
+  // Trailing whitespace belongs to the picked folder's name; trimming it would name a sibling.
+  const normalized = input.trimStart().replaceAll("/", "\\");
   const prefix = WSL_UNC_PREFIXES.find((candidate) =>
     normalized.toLowerCase().startsWith(candidate.toLowerCase()),
   );

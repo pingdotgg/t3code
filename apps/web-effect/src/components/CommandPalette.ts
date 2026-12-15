@@ -25,6 +25,7 @@ import {
   hasTrailingPathSeparator,
   isExplicitRelativeProjectPath,
   isFilesystemBrowseQuery,
+  isUnrepresentablePickedProjectPath,
   isUnsupportedWindowsProjectPath,
   isWindowsPlatform,
   resolveProjectPathForDispatch,
@@ -3361,10 +3362,26 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
           ? $.combine(submitWorkspaceFolder(path))
           : $.evolve({ error: m(msg("Choose a folder on the thread's machine.")) });
       }
+      const input = browseInputOf($.props, $.model, $.queries.configs);
       if ($.model.inputMode !== "clone-destination") {
+        // A picked folder named `demo ` can't be kept: the trimmed path names its sibling `demo`.
+        const platform = environmentId === input.environmentId ? input.platform : "Linux";
+        if (isUnrepresentablePickedProjectPath(path, platform)) {
+          return $.send(
+            Toast.Owner,
+            errorToast(
+              "palette-picked-folder",
+              m(msg("Failed to add project")),
+              m(
+                msg(
+                  "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
+                ),
+              ),
+            ),
+          );
+        }
         return $.combine(submitPath(path, environmentId));
       }
-      const input = browseInputOf($.props, $.model, $.queries.configs);
       if (environmentId !== input.environmentId) {
         return $.send(
           Toast.Owner,
