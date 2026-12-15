@@ -1294,6 +1294,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --sidebar-stage-fade: var(--sidebar);
   --code-background: color-mix(in srgb, var(--card) 90%, var(--background));
   --code-foreground: var(--foreground);
+  --inline-code: var(--update-foreground);
+  --quote: currentcolor;
   --terminal-background: var(--background);
   --terminal-foreground: var(--foreground);
   --terminal-cursor: rgb(38 56 78);
@@ -1499,6 +1501,8 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --sidebar-stage-fade: var(--app-theme-sidebar);
   --code-background: var(--app-theme-code-background);
   --code-foreground: var(--app-theme-code-foreground);
+  --inline-code: var(--app-theme-inline-code);
+  --quote: var(--app-theme-quote);
   --terminal-background: var(--app-theme-terminal-background);
   --terminal-foreground: var(--app-theme-terminal-foreground);
   --terminal-cursor: var(--app-theme-terminal-cursor);
@@ -1653,19 +1657,6 @@ html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblo
 
 html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
   color: color-mix(in srgb, var(--code-foreground) 72%, transparent);
-}
-
-/* T3 Chat renders inline code with its translucent
-   secondary surface flattened over the light chat canvas. The raw muted and
-   secondary tokens are substantially darker than those visible pixels. */
-html[data-theme-id="t3-chat"] {
-  @variant light {
-    & .chat-markdown :not(pre) > code {
-      background-color: var(--message-surface);
-      border-color: transparent;
-      color: var(--contrast-message-foreground);
-    }
-  }
 }
 
 html[data-theme-id] [data-app-sidebar] {
@@ -2272,13 +2263,21 @@ code {
 }
 
 :is(.chat-markdown, .composer-tiptap) blockquote {
-  border-inline-start: 2px solid color-mix(in srgb, currentcolor 35%, transparent);
-  padding-inline-start: 0.8rem;
+  border-inline-start: 4px solid var(--quote);
+  padding-block: 0.1rem;
+  padding-inline-start: 1rem;
   color: inherit;
+  font-size: 1.1em;
+  font-weight: 500;
+  letter-spacing: -0.01em;
 }
 
 .composer-tiptap blockquote {
   margin: 0.65rem 0;
+}
+
+.chat-markdown.user-message-markdown blockquote {
+  border-inline-start-color: currentcolor;
 }
 
 /* Surface borders can blend into dark message bubbles; rules need a readable color. */
@@ -2336,19 +2335,24 @@ code {
   font-weight: 600;
 }
 
+/* Tinted with the theme's inline code color (the update foreground unless the
+   theme sets one). User bubbles sit on the action color, so they keep the
+   currentcolor chip. */
 .chat-markdown :not(pre) > code {
-  border: 1px solid transparent;
-  border-radius: 0.25rem;
+  border: 1px solid color-mix(in srgb, var(--inline-code) 28%, transparent);
+  border-radius: 0.3rem;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
-  background: color-mix(in srgb, var(--contrast-foreground) 10%, transparent);
-  padding: 0.1em 0.35em;
-  color: var(--contrast-foreground);
+  background: color-mix(in srgb, var(--inline-code) 12%, transparent);
+  padding: 0.05em 0.35em;
+  color: var(--inline-code);
+  font-family: var(--font-mono);
   font-size: 0.85em;
 }
 
 .chat-markdown.user-message-markdown :not(pre) > code {
-  background: color-mix(in srgb, var(--contrast-message-foreground) 10%, transparent);
+  border-color: color-mix(in srgb, currentcolor 14%, transparent);
+  background: color-mix(in srgb, currentcolor 6%, transparent);
   color: var(--contrast-message-foreground);
 }
 
@@ -2464,46 +2468,61 @@ code {
   }
 }
 
-/* Diagnostics-style tables: row separators only, and a scroll-fade container
-   for horizontal overflow. Cells wrap and the table fits its lane. The root
-   chat-markdown wrapping rules (overflow-wrap: anywhere) would let columns
-   shrink to single characters, so restore word-boundary wrapping: the min
-   column width is the longest word, and only wider content scrolls. */
+/* Open tables: a rounded header strip over rows split by faint hairlines, and
+   a scroll-fade container for horizontal overflow. Cells wrap and the table
+   fits its lane. The root chat-markdown wrapping rules (overflow-wrap: anywhere)
+   would let columns shrink to single characters, so restore word-boundary
+   wrapping: the min column width is the longest word, and only wider content
+   scrolls. Separate borders: collapsed tables ignore border-radius. */
 .chat-markdown table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   overflow-wrap: normal;
   word-break: normal;
   /* One step under 15px prose. */
   font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
 }
 
-/* Top-aligned so wrapped rows share a first line, and the outer columns sit
-   flush with the surrounding prose. */
+/* Top-aligned so wrapped rows share a first line. */
 .chat-markdown th,
 .chat-markdown td {
-  padding: 0.45rem 0.75rem;
+  padding: 0.5rem 0.75rem;
   text-wrap: pretty;
   text-align: start;
   vertical-align: top;
 }
 
-.chat-markdown :is(th, td):first-child {
-  padding-inline-start: 0;
-}
-
-.chat-markdown :is(th, td):last-child {
-  padding-inline-end: 0;
-}
-
 .chat-markdown thead th {
-  border-bottom: 1px solid color-mix(in srgb, var(--contrast-border) 60%, transparent);
-  padding-block: 0.55rem;
+  background: color-mix(in srgb, currentcolor 8%, transparent);
+  color: color-mix(in srgb, currentcolor 80%, transparent);
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 
-.chat-markdown tbody td {
-  border-bottom: 1px solid color-mix(in srgb, var(--contrast-border) 60%, transparent);
+.chat-markdown thead th:first-child {
+  border-start-start-radius: 0.5rem;
+  border-end-start-radius: 0.5rem;
+}
+
+.chat-markdown thead th:last-child {
+  border-start-end-radius: 0.5rem;
+  border-end-end-radius: 0.5rem;
+}
+
+.chat-markdown thead + tbody tr:first-child td {
+  padding-top: 0.75rem;
+}
+
+.chat-markdown tbody tr + tr td {
+  border-top: 1px solid color-mix(in srgb, currentcolor 9%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chat-markdown tbody tr:hover td {
+    background: color-mix(in srgb, currentcolor 3%, transparent);
+  }
 }
 
 /* Caps a long path, URL, or chip at 24rem; text past the cap wraps. */

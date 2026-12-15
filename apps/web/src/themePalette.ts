@@ -180,9 +180,26 @@ function lenientThemeColorOverrides(
   return overrides;
 }
 
+/** Themes saved before these roles existed keep the colors they painted with. */
+function withLegacyRoleDefaults(
+  base: ThemeColors,
+  overrides: Partial<Record<ThemeColorRole, string>>,
+): ThemeColors {
+  const colors = { ...base, ...overrides };
+  const text = colors.text;
+  return {
+    ...colors,
+    inlineCode: overrides.inlineCode ?? colors.updateForeground,
+    quote: overrides.quote ?? text,
+  };
+}
+
 function parseStoredThemeColors(value: unknown, appearance: ThemeAppearance): ThemeColors | null {
   if (!isRecord(value)) return null;
-  return { ...getDefaultThemeColors(appearance), ...lenientThemeColorOverrides(value) };
+  return withLegacyRoleDefaults(
+    getDefaultThemeColors(appearance),
+    lenientThemeColorOverrides(value),
+  );
 }
 
 function parseStoredThemeVariants(
@@ -322,7 +339,7 @@ function publishedThemeColors(
     appearance === theme.appearance && theme.canvas !== undefined && theme.accent !== undefined
       ? createVividThemeColors(appearance, theme.canvas, theme.accent)
       : getDefaultThemeColors(appearance);
-  return { ...base, ...lenientThemeColorOverrides(colors ?? {}) };
+  return withLegacyRoleDefaults(base, lenientThemeColorOverrides(colors ?? {}));
 }
 
 function environmentThemeDefinition(theme: EnvironmentTheme): ThemeDefinition {
@@ -993,6 +1010,8 @@ export function createVividThemeColors(
     messageActionHover: themeColor(actionHover),
     codeBackground: themeColor(codeBackground),
     codeForeground: themeRgbToThemeColor(textRgb),
+    inlineCode: foregroundOn(themeOklchToRgb(updateSurface)),
+    quote: themeRgbToThemeColor(textRgb),
     searchMatchBackground: themeRgbToThemeColor(searchMatch),
     searchMatchForeground: themeRgbToThemeColor(readableThemeForeground(searchMatch)),
     searchMatchActiveBackground: themeRgbToThemeColor(searchMatchActive),
@@ -1133,6 +1152,7 @@ export function updateThemeColorFamily(
         text: normalized,
         toolbarForeground: normalized,
         toolbarControlForeground: normalized,
+        quote: colors.quote === colors.text ? normalized : colors.quote,
       };
     case "mutedForeground":
       return {
@@ -1168,13 +1188,17 @@ export function updateThemeColorFamily(
       };
     case "accent": {
       const updateSurface = mixThemeRgbColors(canvas, selectedOnCanvas, canvasIsDark ? 0.32 : 0.16);
+      const updateForeground = selectedToneOn(updateSurface);
       return {
         ...colors,
         accent: normalized,
         accentForeground: foregroundOn(selectedOnCanvas),
         focus: normalized,
         update: normalized,
-        updateForeground: selectedToneOn(updateSurface),
+        updateForeground,
+        // Inline code follows the accent until the theme picks its own color.
+        inlineCode:
+          colors.inlineCode === colors.updateForeground ? updateForeground : colors.inlineCode,
         updateSurface: colorOf(updateSurface),
         terminalCursor: normalized,
       };
@@ -1766,6 +1790,8 @@ const APP_THEME_VARIABLES: Readonly<Record<ThemeColorRole, string>> = {
   messageActionHover: "--app-theme-message-action-hover",
   codeBackground: "--app-theme-code-background",
   codeForeground: "--app-theme-code-foreground",
+  inlineCode: "--app-theme-inline-code",
+  quote: "--app-theme-quote",
   searchMatchBackground: "--app-theme-search-match-background",
   searchMatchForeground: "--app-theme-search-match-foreground",
   searchMatchActiveBackground: "--app-theme-search-match-active-background",
