@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import {
   RelayAgentActivityState,
-  RelayAgentActivityAggregateState,
+  type RelayAgentActivityAggregateRow,
   RelayAgentAwarenessPreferences,
   type RelayDeliveryResult,
 } from "@t3tools/contracts/relay";
@@ -36,6 +36,7 @@ import {
 import {
   alertForActivityRows,
   attentionTransitionRows,
+  isFreshTerminalNotification,
   terminalTransitionRows,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
@@ -53,7 +54,7 @@ const decodePreferences = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentAwarenessPreferences),
 );
 const decodePreviousActivity = Schema.decodeUnknownOption(
-  Schema.fromJsonString(RelayAgentActivityAggregateState),
+  Schema.fromJsonString(LiveActivities.DeliveryBaseline),
 );
 
 export class FcmDeliveryError extends Schema.TaggedError<FcmDeliveryError>()("FcmDeliveryError", {
@@ -81,18 +82,13 @@ export function androidAlertForState(
   };
 }
 
-export function androidAlertForAggregate(input: {
-  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities">;
-  readonly nextAggregate: RelayAgentActivityAggregateState;
-  readonly preferences: RelayAgentAwarenessPreferences;
-  readonly nowMs: number;
-}) {
-  if (!input.preferences.notificationsEnabled) return null;
-  const attention = attentionTransitionRows(input);
-  const activities =
-    attention.length > 0
-      ? attention
-      : terminalTransitionRows({ ...input, includeUnobserved: true });
+function resultKey(
+  row: Pick<RelayAgentActivityState, "environmentId" | "threadId" | "phase" | "updatedAt">,
+) {
+  return JSON.stringify([row.environmentId, row.threadId, row.phase, row.updatedAt]);
+}
+
+function androidAlertForAggregate(activities: ReadonlyArray<RelayAgentActivityAggregateRow>) {
   const first = activities[0];
   const alert = alertForActivityRows(activities);
   if (!first || !alert) return null;
@@ -236,8 +232,9 @@ const make = Effect.gen(function* () {
       const previousAggregate = target.last_aggregate_json
         ? Option.getOrNull(decodePreviousActivity(target.last_aggregate_json))
         : target.last_live_activity_delivery_at && aggregate
-          ? { activities: [] }
+          ? { activities: [], alertedResults: [] }
           : null;
+      const alertedResults = new Set(previousAggregate?.alertedResults);
       let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
@@ -299,12 +296,23 @@ const make = Effect.gen(function* () {
           ) {
             activities.push(aggregateRowForState(state));
           }
-          alert = androidAlertForAggregate({
+          const transition = {
             previousAggregate,
             nextAggregate: { ...aggregate, activities },
             preferences: preferences.value,
             nowMs: now.epochMilliseconds,
-          });
+          };
+          const attention = attentionTransitionRows(transition);
+          const selected =
+            attention.length > 0
+              ? attention
+              : terminalTransitionRows({ ...transition, includeUnobserved: true }).filter(
+                  (row) => !alertedResults.has(resultKey(row)),
+                );
+          alert = androidAlertForAggregate(selected);
+          if (alert && attention.length === 0) {
+            for (const row of selected) alertedResults.add(resultKey(row));
+          }
         } else if (
           deliveryUser?.notificationsEnabled &&
           current &&
@@ -354,12 +362,22 @@ const make = Effect.gen(function* () {
             ),
           );
       } else if (acknowledgeAggregate) {
+        // A retry can regroup the same results under a different Android alert ID.
+        const recent = states
+          .filter(
+            (row) =>
+              isTerminalPhase(row) &&
+              isFreshTerminalNotification(row.updatedAt, now.epochMilliseconds),
+          )
+          .map(resultKey)
+          .filter((key) => alertedResults.has(key));
         yield* devices.markDelivery({
           userId: job.userId,
           deviceId: job.deviceId,
           kind: active ? "live_activity_update" : "live_activity_end",
           // Retain terminal rows as the baseline so finished-card replays cannot alert again.
-          aggregate: preferences.value.liveActivitiesEnabled ? aggregate : null,
+          aggregate:
+            aggregate && recent.length > 0 ? { ...aggregate, alertedResults: recent } : aggregate,
           deliveredAt: DateTime.formatIso(now),
         });
       }

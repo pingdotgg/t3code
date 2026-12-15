@@ -495,6 +495,40 @@ describe("Android delivery routing", () => {
 });
 
 describe("delivery policy regressions", () => {
+  it.effect.each([4, 5])("does not re-alert hidden results with %i active rows", (count) => {
+    const h = harness();
+    const workers = Array.from({ length: count }, (_, index) => ({
+      ...state,
+      threadId: ThreadId.make(`worker-${index}`),
+    }));
+    h.current.otherStates = workers;
+    const first = { ...state, phase: "completed" as const };
+    const second = {
+      ...first,
+      threadId: ThreadId.make("second"),
+      updatedAt: "1970-01-01T00:00:01.000Z",
+    };
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.process(h.job);
+      h.current.state = first;
+      h.current.otherStates = [...workers, second];
+      yield* delivery.process({ ...h.job, state: first });
+      if (count === 4) {
+        // The newer result fits. Retrying the other job must not split the group.
+        expect(h.sent.at(-1)?.data.alert_title).toBe("2 agents finished");
+        yield* delivery.process({ ...h.job, state: first });
+      } else {
+        // Neither result fits. Opening two slots must not group them again.
+        yield* delivery.process({ ...h.job, state: second });
+        expect(h.sent.filter((item) => item.alert)).toHaveLength(2);
+        h.current.otherStates = [...workers.slice(0, 3), second];
+        yield* delivery.process({ ...h.job, state: null });
+        yield* delivery.process({ ...h.job, state: workers[0]! });
+      }
+      expect(h.sent.at(-1)?.alert).toBe(false);
+    }).pipe(Effect.provide(h.layer));
+  });
   it.effect("alerts a completion when another environment fills the card", () => {
     const h = harness();
     h.current.otherStates = Array.from({ length: 5 }, (_, index) => ({

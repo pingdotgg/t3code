@@ -174,7 +174,7 @@ export class LiveActivities extends Context.Service<
       readonly userId: string;
       readonly deviceId: string;
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
-      readonly aggregate: RelayAgentActivityAggregateState | null;
+      readonly aggregate: typeof DeliveryBaseline.Type | null;
       readonly deliveredAt: string;
     }) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
     readonly invalidateDeliveryToken: (input: {
@@ -193,8 +193,13 @@ export class LiveActivities extends Context.Service<
 const decodeJsonString = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJsonValue = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
+// Android can notify about results outside the five rows displayed on the card.
+export const DeliveryBaseline = Schema.Struct({
+  ...RelayAgentActivityAggregateStateSchema.fields,
+  alertedResults: Schema.optional(Schema.Array(Schema.String)),
+});
 const encodeRelayAgentActivityAggregateStateJson = Schema.encodeEffect(
-  Schema.fromJsonString(RelayAgentActivityAggregateStateSchema),
+  Schema.fromJsonString(DeliveryBaseline),
 );
 
 const targetColumns = {
