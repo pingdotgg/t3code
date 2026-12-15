@@ -4,7 +4,7 @@ import { msg } from "gt-react-native";
 import { useCallback, useEffect, useState } from "react";
 import { AppState, Platform, type Permission } from "react-native";
 
-import { m } from "../../i18n/messages";
+import { m } from "../../i18n/forkMessages";
 
 /** Not Termux setup's old 3773, which may still be serving on phones that used it. */
 export const DEVICE_SERVER_PORT = 3774;

@@ -11,7 +11,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
+import { m } from "../../i18n/forkMessages";
 import type { SavedRemoteConnection } from "../../lib/connection";
 
 export class PhoneSharingError extends Schema.TaggedError<PhoneSharingError>()(

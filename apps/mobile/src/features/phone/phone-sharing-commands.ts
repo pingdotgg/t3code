@@ -19,7 +19,7 @@ import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react-native";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { m } from "../../i18n/messages";
+import { m } from "../../i18n/forkMessages";
 import type { SavedRemoteConnection } from "../../lib/connection";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {

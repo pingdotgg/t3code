@@ -7,6 +7,7 @@ export type ThreadListStatus =
   | "offline"
   | "approval"
   | "input"
+  | "action"
   | "request"
   | "preparing"
   | "working"
@@ -27,6 +28,7 @@ export type ThreadListStatusInput = Pick<
   | "remoteWorking"
 > & {
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
+  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
 };
 
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
@@ -52,12 +54,26 @@ export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolea
   return completedAtMs > lastVisitedAtMs;
 }
 
+/** Input with no question to answer: the agent waits on work only the user can finish. */
+export function waitsOnlyOnUserAction(
+  thread: Pick<
+    ThreadListStatusInput,
+    "pendingSubagentRequest" | "source" | "pendingBackgroundTasks"
+  >,
+): boolean {
+  return (
+    thread.pendingSubagentRequest !== "user_input" &&
+    thread.source?.pendingRuntimeRequest?.kind !== "user_input" &&
+    (thread.pendingBackgroundTasks ?? []).some((task) => task.needsUserAction === true)
+  );
+}
+
 export function resolveThreadRequest(thread: ThreadListStatusInput) {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return "approval";
   }
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
-    return "input";
+    return waitsOnlyOnUserAction(thread) ? "action" : "input";
   }
   // A guest is waiting on the owner; the agent's own requests come first.
   if ((thread.pendingGuestMessageCount ?? 0) > 0) {
@@ -113,6 +129,7 @@ export function shouldRecedeThreadListRow(input: {
     input.isActive ||
     input.isSelected ||
     input.status === "input" ||
+    input.status === "action" ||
     input.status === "request"
   ) {
     return false;

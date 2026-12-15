@@ -40,7 +40,7 @@ import { Atom } from "effect/reactivity";
 import { msg, useMessages } from "gt-react-native";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { m } from "../../i18n/messages";
+import { m } from "../../i18n/forkMessages";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { phoneServerSettingsAtom } from "../../state/phone-server-settings";
 import { updatePhoneClaude } from "../phone/phone-provider";

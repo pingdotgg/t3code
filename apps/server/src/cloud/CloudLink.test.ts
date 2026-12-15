@@ -9,12 +9,14 @@ import {
 import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 import { assert, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse, HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
@@ -25,7 +27,8 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
@@ -46,24 +49,23 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 const encode = (value: string) => new TextEncoder().encode(value);
-const decode = (value: Uint8Array | undefined) => new TextDecoder().decode(value);
-const callerSession = AuthSessionId.make("session-phone");
 
-const mintKeys = NodeCrypto.generateKeyPairSync("ed25519", {
-  publicKeyEncoding: { type: "spki", format: "pem" },
-  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+const cloudMintKeys = NodeCrypto.generateKeyPairSync("ed25519", {
+  privateKeyEncoding: { format: "pem", type: "pkcs8" },
+  publicKeyEncoding: { format: "pem", type: "spki" },
 });
+const callerSession = AuthSessionId.make("session-phone");
 let mintProofCount = 0;
 const mintRequest = Effect.gen(function* () {
   mintProofCount += 1;
   const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
   const proof = yield* signRelayJwt({
-    privateKey: mintKeys.privateKey,
+    privateKey: cloudMintKeys.privateKey,
     typ: RELAY_MINT_REQUEST_TYP,
     payload: {
       iss: "https://relay.test",
       aud: "t3-env:environment-1",
-      sub: "user-1",
+      sub: "cloud-user-1",
       jti: `jti-${mintProofCount}`,
       iat: now,
       exp: now + 60,
@@ -77,30 +79,86 @@ const mintRequest = Effect.gen(function* () {
   return { proof };
 }).pipe(Effect.orDie, Effect.provide(NodePlatformCrypto.layerSignature));
 
+const layerTestServerEnvironment = Layer.succeed(
+  ServerEnvironment.ServerEnvironment,
+  ServerEnvironment.ServerEnvironment.of({
+    getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-1")),
+    getDescriptor: Effect.succeed({
+      environmentId: EnvironmentId.make("environment-1"),
+      label: "test-host",
+      platform: { os: "linux", arch: "x64" },
+      serverVersion: "0.0.0",
+      capabilities: { repositoryIdentity: false },
+    }),
+  }),
+);
+
+const layerTestHttpServer = Layer.succeed(
+  HttpServer.HttpServer,
+  HttpServer.HttpServer.of({
+    address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+    serve: () => Effect.void,
+  }),
+);
+
+const makeEndpointRuntimeLayer = (
+  applyConfig: ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"]["applyConfig"] = () =>
+    Effect.succeed({ status: "disabled" }),
+) =>
+  Layer.succeed(
+    ManagedEndpointRuntime.CloudManagedEndpointRuntime,
+    ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
+      applyConfig,
+      inspectConnector: Effect.succeed(null),
+      readinessChanged: Stream.never,
+      recoveryRequests: Stream.never,
+      requestRecovery: () => Effect.void,
+      restartConnector: () => Effect.succeed(false),
+      tunnelConnected: Stream.never,
+      withLinkStateLock: (effect) => effect,
+    }),
+  );
+
+const makeBaseLayer = (prefix: string, managedPolicy = ManagedPolicy.layerTest()) => {
+  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix }).pipe(
+    Layer.provide(NodeServices.layer),
+  );
+  return Layer.mergeAll(
+    NodeServices.layer,
+    NodePlatformCrypto.layer,
+    layerConfig,
+    ServerSettings.ServerSettingsService.layerTest(),
+    managedPolicy,
+    SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer)),
+    ServerEnvironment.layerIdentity.pipe(
+      Layer.provide(layerConfig),
+      Layer.provide(NodeServices.layer),
+      Layer.provide(NodePlatformCrypto.layer),
+    ),
+  );
+};
+
 const withService = <A, E>(
   options: {
-    readonly failHoldWrite?: boolean;
-    readonly failActivityWrite?: boolean;
     readonly failWriteOf?: string;
+    readonly failSecretRead?: string;
     readonly relayFails?: boolean;
-    readonly failActivityRead?: boolean;
-    readonly failHoldRead?: boolean;
-    readonly holdFirstRelayCall?: {
-      readonly started: () => void;
-      readonly released: Promise<void>;
-    };
     readonly auth?: Partial<EnvironmentAuth.EnvironmentAuth["Service"]>;
     readonly initialSecrets?: ReadonlyArray<readonly [string, string]>;
-    readonly failSecretRead?: string;
-    readonly onHttpRequest?: (url: string, stored: Map<string, Uint8Array>) => Response;
+    readonly onHttpRequest?: (
+      url: string,
+      secrets: ServerSecretStore.ServerSecretStore["Service"],
+    ) => Effect.Effect<Response, ServerSecretStore.SecretStoreError>;
   },
   body: (input: {
     readonly preferences: { readonly update: CloudLink.CloudLink["Service"]["updatePreferences"] };
+    readonly mintCredential: CloudLink.CloudLink["Service"]["mintCredential"];
     readonly link: CloudLink.CloudLink["Service"];
     readonly unlink: CloudLink.CloudLink["Service"]["unlink"];
     readonly applyRelayConfig: CloudLink.CloudLink["Service"]["applyRelayConfig"];
     readonly linkFromHostRequest: CloudLink.CloudLink["Service"]["linkFromHostRequest"];
-    readonly stored: Map<string, Uint8Array>;
+    readonly secrets: ServerSecretStore.ServerSecretStore["Service"];
+    readonly listSecretNames: () => Effect.Effect<ReadonlyArray<string>>;
     readonly relayCalls: Array<boolean>;
     readonly connectCredentialRequests: Array<
       Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["issueConnectCredential"]>[0]
@@ -108,162 +166,223 @@ const withService = <A, E>(
   }) => Effect.Effect<A, E, never>,
 ) =>
   Effect.gen(function* () {
-    const stored = new Map<string, Uint8Array>([
-      [RELAY_URL_SECRET, encode("https://relay.test")],
-      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("credential")],
-      [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, encode("false")],
-      [PUBLISH_AGENT_ACTIVITY_SECRET, encode("false")],
-      [CLOUD_MINT_PUBLIC_KEY, encode(mintKeys.publicKey)],
-      [CLOUD_LINKED_USER_ID, encode("user-1")],
-      ...(options.initialSecrets ?? []).map(
-        ([name, value]) => [name, encode(value)] as [string, Uint8Array],
-      ),
-    ]);
     const relayCalls: Array<boolean> = [];
     const connectCredentialRequests: Array<
       Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["issueConnectCredential"]>[0]
     > = [];
-    const fetch: typeof globalThis.fetch = Object.assign(
-      (_input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
-        const payload = JSON.parse(String(init?.body)) as { holdWebhooksWhileOffline: boolean };
-        relayCalls.push(payload.holdWebhooksWhileOffline);
-        if (relayCalls.length === 1 && options.holdFirstRelayCall) {
-          options.holdFirstRelayCall.started();
-          return options.holdFirstRelayCall.released.then(() => Response.json(payload));
-        }
-        return options.relayFails
-          ? Promise.resolve(new Response("unavailable", { status: 503 }))
-          : Promise.resolve(Response.json(payload));
-      },
-      { preconnect: () => {} },
+    const layerBase = makeBaseLayer("t3-cloud-link-");
+    const layerRealSecrets = ServerSecretStore.layer.pipe(
+      Layer.tap((context) => {
+        const store = Context.get(context, ServerSecretStore.ServerSecretStore);
+        const initial: ReadonlyArray<readonly [string, Uint8Array]> = [
+          [RELAY_URL_SECRET, encode("https://relay.test")],
+          [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("credential")],
+          [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, encode("false")],
+          [PUBLISH_AGENT_ACTIVITY_SECRET, encode("false")],
+          [CLOUD_MINT_PUBLIC_KEY, encode(cloudMintKeys.publicKey)],
+          [CLOUD_LINKED_USER_ID, encode("cloud-user-1")],
+          ...(options.initialSecrets ?? []).map(([name, value]) => [name, encode(value)] as const),
+        ];
+        return Effect.forEach(initial, ([name, value]) => store.set(name, value));
+      }),
+      Layer.provide(layerBase),
     );
-    const layerDependencies = Layer.mergeAll(
-      ServerSettings.ServerSettingsService.layerTest(),
-      Layer.mock(ServerSecretStore.ServerSecretStore)({
-        get: (name) =>
-          (options.failActivityRead && name === PUBLISH_AGENT_ACTIVITY_SECRET) ||
-          (options.failHoldRead && name === HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET) ||
-          options.failSecretRead === name
-            ? Effect.fail(
-                new ServerSecretStore.SecretStoreReadError({
-                  resource: name,
-                  cause: new Error("busy"),
-                }),
-              )
-            : Effect.succeed(Option.fromNullishOr(stored.get(name))),
-        set: (name, value) =>
-          (options.failHoldWrite && name === HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET) ||
-          (options.failActivityWrite && name === PUBLISH_AGENT_ACTIVITY_SECRET) ||
-          name === options.failWriteOf
-            ? Effect.fail(
-                new ServerSecretStore.SecretStorePersistError({
-                  resource: name,
-                  cause: new Error("read-only"),
-                }),
-              )
-            : Effect.sync(() => void stored.set(name, value)),
-        create: (name, value) => Effect.sync(() => void stored.set(name, value)),
-        remove: (name) => Effect.sync(() => void stored.delete(name)),
+    const layerSecrets =
+      options.failWriteOf === undefined && options.failSecretRead === undefined
+        ? layerRealSecrets
+        : Layer.effect(
+            ServerSecretStore.ServerSecretStore,
+            Effect.gen(function* () {
+              const real = yield* ServerSecretStore.ServerSecretStore;
+              return ServerSecretStore.ServerSecretStore.of({
+                ...real,
+                get: (name) =>
+                  name === options.failSecretRead
+                    ? Effect.fail(
+                        new ServerSecretStore.SecretStoreReadError({
+                          resource: name,
+                          cause: new Error("busy"),
+                        }),
+                      )
+                    : real.get(name),
+                set: (name, value) =>
+                  name === options.failWriteOf
+                    ? Effect.fail(
+                        new ServerSecretStore.SecretStorePersistError({
+                          resource: name,
+                          cause: new Error("read-only"),
+                        }),
+                      )
+                    : real.set(name, value),
+              });
+            }),
+          ).pipe(Layer.provide(layerRealSecrets));
+    const layerAuth = Layer.effect(
+      EnvironmentAuth.EnvironmentAuth,
+      Effect.gen(function* () {
+        const real = yield* EnvironmentAuth.EnvironmentAuth;
+        return EnvironmentAuth.EnvironmentAuth.of({
+          ...real,
+          // The tests' caller is a fixed session id the store never issued.
+          isSessionActive: () => Effect.succeed(true),
+          issueConnectCredential: (input) =>
+            Effect.sync(() => {
+              connectCredentialRequests.push(input);
+            }).pipe(Effect.andThen(real.issueConnectCredential(input))),
+          ...options.auth,
+        });
       }),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({
-        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-1")),
-        getDescriptor: Effect.succeed({
-          environmentId: EnvironmentId.make("environment-1"),
-          label: "test-host",
-          platform: { os: "linux", arch: "x64" },
-          serverVersion: "0.0.0",
-          capabilities: { repositoryIdentity: false },
-        }),
-      }),
-      Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ requestCatchUp: () => Effect.void }),
-      Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
-        withLinkStateLock: (effect) => effect,
-        applyConfig: () => Effect.succeed({ state: "idle" } as never),
-      }),
-      ManagedPolicy.layerTest(),
-      Layer.mock(ConnectReachability.ConnectReachability)({
-        latest: () => Effect.succeedNone,
-      }),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-        isSessionActive: () => Effect.succeed(true),
-        issueConnectCredential: (input) =>
-          Effect.sync(() => {
-            connectCredentialRequests.push(input);
-            return { credential: "pairing-credential", expiresAt: DateTime.makeUnsafe(120_000) };
-          }),
-        ...options.auth,
-      }),
-      Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
-      Layer.mock(HttpServer.HttpServer)({
-        address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
-      }),
-      Layer.mock(ServerConfig.ServerConfig)({} as ServerConfig.ServerConfig["Service"]),
-      options.onHttpRequest
-        ? Layer.succeed(
-            HttpClient.HttpClient,
-            HttpClient.make((request) =>
-              Effect.succeed(
-                HttpClientResponse.fromWeb(request, options.onHttpRequest!(request.url, stored)),
+    ).pipe(
+      Layer.provide(
+        EnvironmentAuth.layer.pipe(Layer.provide(layerSecrets), Layer.provide(layerBase)),
+      ),
+    );
+    const layerHttpClient = options.onHttpRequest
+      ? Layer.effect(
+          HttpClient.HttpClient,
+          Effect.gen(function* () {
+            const secrets = yield* ServerSecretStore.ServerSecretStore;
+            return HttpClient.make((request) =>
+              options.onHttpRequest!(request.url, secrets).pipe(
+                Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
+                Effect.orDie,
               ),
-            ),
-          )
-        : FetchHttpClient.layer,
-      NodeServices.layer,
-      NodePlatformCrypto.layer,
+            );
+          }),
+        ).pipe(Layer.provide(layerSecrets))
+      : Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              const bodyText =
+                request.body._tag === "Uint8Array"
+                  ? new TextDecoder().decode(request.body.body)
+                  : "";
+              const payload = JSON.parse(bodyText) as { holdWebhooksWhileOffline: boolean };
+              relayCalls.push(payload.holdWebhooksWhileOffline);
+              return HttpClientResponse.fromWeb(
+                request,
+                options.relayFails
+                  ? new Response("unavailable", { status: 503 })
+                  : Response.json(payload),
+              );
+            }),
+          ),
+        );
+    const layerEndpointRuntime = makeEndpointRuntimeLayer();
+    const layerDependencies = Layer.mergeAll(
+      layerBase,
+      layerSecrets,
+      layerTestServerEnvironment,
+      layerEndpointRuntime,
+      ConnectReachability.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(layerEndpointRuntime, layerSecrets, layerHttpClient, layerBase),
+        ),
+      ),
+      layerAuth,
+      CliTokenManager.layer.pipe(
+        Layer.provide(ExternalLauncher.layer),
+        Layer.provide(Layer.mergeAll(layerSecrets, layerHttpClient, layerBase)),
+      ),
+      layerTestHttpServer,
+      layerHttpClient,
     );
     return yield* Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const listSecretNames = () =>
+        fs.readDirectory(config.secretsDir).pipe(
+          Effect.map((entries) => entries.map((entry) => entry.replace(/\.bin$/, ""))),
+          Effect.orElseSucceed(() => []),
+        );
       return yield* body({
         preferences: { update: link.updatePreferences },
+        mintCredential: link.mintCredential,
         link,
         unlink: link.unlink,
         applyRelayConfig: link.applyRelayConfig,
         linkFromHostRequest: link.linkFromHostRequest,
-        stored,
+        secrets,
+        listSecretNames,
         relayCalls,
         connectCredentialRequests,
       });
     }).pipe(
       Effect.provide(
-        CloudLink.layer.pipe(
-          // The mocked secret store can't create a key pair, and no test checks a signature.
-          Layer.provide(
-            Layer.mock(EnvironmentKeys.EnvironmentSigningKey)({
-              publicKey: "",
-              sign: () => Effect.succeed("signed"),
-            }),
-          ),
-          Layer.provide(layerDependencies),
+        CloudLink.layerWithAwarenessCatchUp().pipe(
+          Layer.provideMerge(EnvironmentKeys.layer),
+          Layer.provideMerge(layerDependencies),
         ),
       ),
-      Effect.provideService(FetchHttpClient.Fetch, fetch),
     );
   });
 
+const readSecretText = (secrets: ServerSecretStore.ServerSecretStore["Service"], name: string) =>
+  secrets
+    .get(name)
+    .pipe(
+      Effect.map((value) => (Option.isSome(value) ? new TextDecoder().decode(value.value) : null)),
+    );
+
 it.effect("tells the relay before saving the hold setting locally", () =>
-  withService({}, ({ preferences, stored, relayCalls }) =>
+  withService({}, ({ preferences, secrets, relayCalls }) =>
     Effect.gen(function* () {
       yield* preferences.update({ publishAgentActivity: true, holdWebhooksWhileOffline: true });
       assert.deepEqual(relayCalls, [true]);
-      assert.equal(
-        new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
-        "true",
-      );
+      assert.equal(yield* readSecretText(secrets, HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET), "true");
     }),
   ),
 );
 
 it.effect("keeps both settings unchanged when the relay refuses the hold change", () =>
-  withService({ relayFails: true }, ({ preferences, stored }) =>
+  withService({ relayFails: true }, ({ preferences, secrets }) =>
     Effect.gen(function* () {
       yield* preferences
         .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
         .pipe(Effect.flip);
-      assert.equal(new TextDecoder().decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)), "false");
-      assert.equal(
-        new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
-        "false",
-      );
+      assert.equal(yield* readSecretText(secrets, PUBLISH_AGENT_ACTIVITY_SECRET), "false");
+      assert.equal(yield* readSecretText(secrets, HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET), "false");
+    }),
+  ),
+);
+
+it.effect("mints a T3 Connect credential under the host's device approval setting", () =>
+  withService({}, ({ mintCredential, connectCredentialRequests, listSecretNames }) =>
+    Effect.gen(function* () {
+      const before = new Set(yield* listSecretNames());
+      const proof = yield* signRelayJwt({
+        privateKey: cloudMintKeys.privateKey,
+        typ: RELAY_MINT_REQUEST_TYP,
+        payload: {
+          iss: "https://relay.test",
+          aud: "t3-env:environment-1",
+          sub: "cloud-user-1",
+          // Longer than a file name can be, and not one: the marker is named by a digest.
+          jti: "../mint-jti-1".padEnd(300, "x"),
+          iat: 0,
+          exp: 60,
+          environmentId: "environment-1",
+          clientProofKeyThumbprint: "client-jkt",
+          cnf: { jkt: "client-jkt" },
+          nonce: "mint-nonce-1",
+          scope: ["environment:connect"],
+        },
+      }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
+      yield* mintCredential({ proof });
+      assert.deepEqual(connectCredentialRequests, [
+        {
+          proofKeyThumbprint: "client-jkt",
+          requireApproval: false,
+          scopes: AuthStandardClientScopes,
+        },
+      ]);
+      const markers = (yield* listSecretNames()).filter((name) => !before.has(name)).toSorted();
+      assert.lengthOf(markers, 2);
+      assert.match(markers[0]!, /^cloud-mint-jti-[0-9a-f]{64}$/);
+      assert.match(markers[1]!, /^cloud-mint-nonce-[0-9a-f]{64}$/);
     }),
   ),
 );
@@ -296,37 +415,6 @@ it.effect.each([
   ),
 );
 
-it.effect("names a mint's replay markers by a digest of the proof's jti and nonce", () =>
-  withService({}, ({ link, stored }) =>
-    Effect.gen(function* () {
-      const before = new Set(stored.keys());
-      const proof = yield* signRelayJwt({
-        privateKey: mintKeys.privateKey,
-        typ: RELAY_MINT_REQUEST_TYP,
-        payload: {
-          iss: "https://relay.test",
-          aud: "t3-env:environment-1",
-          sub: "user-1",
-          // Longer than a file name can be, and not one: the marker is named by a digest.
-          jti: "../mint-jti-1".padEnd(300, "x"),
-          iat: 0,
-          exp: 60,
-          environmentId: "environment-1",
-          clientProofKeyThumbprint: "thumbprint",
-          cnf: { jkt: "thumbprint" },
-          nonce: "mint-nonce-1",
-          scope: ["environment:connect"],
-        },
-      }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
-      yield* link.mintCredential({ proof });
-      const markers = [...stored.keys()].filter((name) => !before.has(name)).toSorted();
-      assert.lengthOf(markers, 2);
-      assert.match(markers[0]!, /^cloud-mint-jti-[0-9a-f]{64}$/);
-      assert.match(markers[1]!, /^cloud-mint-nonce-[0-9a-f]{64}$/);
-    }),
-  ),
-);
-
 it.effect("an unreadable mode refuses the mint instead of granting full access", () =>
   withService({ failSecretRead: CLOUD_SHARING_MODE }, ({ link, connectCredentialRequests }) =>
     Effect.gen(function* () {
@@ -338,25 +426,26 @@ it.effect("an unreadable mode refuses the mint instead of granting full access",
 );
 
 it.effect("a mode change stores the mode before signing anyone out", () => {
-  const seenAtRevoke: Array<string> = [];
-  let stored: Map<string, Uint8Array> | undefined;
+  const seenAtRevoke: Array<string | null> = [];
+  let store: ServerSecretStore.ServerSecretStore["Service"] | undefined;
   return withService(
     {
       auth: {
         revokeOtherAccess: (sessionId) =>
-          Effect.sync(() => {
-            seenAtRevoke.push(sessionId, decode(stored?.get(CLOUD_SHARING_MODE)));
-          }),
+          readSecretText(store!, CLOUD_SHARING_MODE).pipe(
+            Effect.orDie,
+            Effect.map((mode) => void seenAtRevoke.push(sessionId, mode)),
+          ),
       },
     },
-    ({ link, stored: secrets }) =>
+    ({ link, secrets }) =>
       Effect.gen(function* () {
-        stored = secrets;
+        store = secrets;
         const state = yield* link.setSharingMode("view-only", callerSession);
         assert.deepEqual(seenAtRevoke, [callerSession, "view-only"]);
         assert.equal(state.sharingMode, "view-only");
         assert.equal(state.sharingModeChangePending, false);
-        assert.isFalse(secrets.has(CLOUD_SHARING_MODE_CHANGE_PENDING));
+        assert.isNull(yield* readSecretText(secrets, CLOUD_SHARING_MODE_CHANGE_PENDING));
       }),
   );
 });
@@ -371,11 +460,11 @@ it.effect("a caller signed out while its change waited can't undo the mode", () 
         revokeOtherAccess: (sessionId) => Effect.sync(() => void revoked.push(sessionId)),
       },
     },
-    ({ link, stored }) =>
+    ({ link, secrets }) =>
       Effect.gen(function* () {
         const failure = yield* link.setSharingMode("full-control", callerSession).pipe(Effect.flip);
         assert.equal(failure._tag, "CloudLinkInternalError");
-        assert.equal(decode(stored.get(CLOUD_SHARING_MODE)), "view-only");
+        assert.equal(yield* readSecretText(secrets, CLOUD_SHARING_MODE), "view-only");
         assert.deepEqual(revoked, []);
       }),
   );
@@ -396,11 +485,11 @@ it.effect("a failed sign-out keeps the new mode and says the change isn't finish
             : Effect.void,
       },
     },
-    ({ link, stored }) =>
+    ({ link, secrets }) =>
       Effect.gen(function* () {
         const failure = yield* link.setSharingMode("view-only", callerSession).pipe(Effect.flip);
         assert.equal(failure._tag, "CloudLinkInternalError");
-        assert.equal(decode(stored.get(CLOUD_SHARING_MODE)), "view-only");
+        assert.equal(yield* readSecretText(secrets, CLOUD_SHARING_MODE), "view-only");
         const pending = yield* link.linkState();
         assert.equal(pending.sharingMode, "view-only");
         assert.equal(pending.sharingModeChangePending, true);
@@ -438,7 +527,7 @@ it.effect("a change the client walks away from still signs the others out", () =
           ),
       },
     },
-    ({ link, stored }) =>
+    ({ link, secrets }) =>
       Effect.gen(function* () {
         const change = yield* link
           .setSharingMode("view-only", callerSession)
@@ -449,7 +538,7 @@ it.effect("a change the client walks away from still signs the others out", () =
         release();
         yield* Fiber.join(interrupted);
         assert.isTrue(revoked);
-        assert.isFalse(stored.has(CLOUD_SHARING_MODE_CHANGE_PENDING));
+        assert.isNull(yield* readSecretText(secrets, CLOUD_SHARING_MODE_CHANGE_PENDING));
       }),
   );
 });
@@ -539,64 +628,78 @@ it.effect("a mint during a mode change waits and gets the new scopes", () => {
 
 it.effect("unlinks on startup and refuses to link when the policy turns Connect off", () =>
   Effect.gen(function* () {
-    const stored = new Map<string, Uint8Array>([
-      [CLOUD_LINKED_USER_ID, encode("user-1")],
-      [RELAY_URL_SECRET, encode("https://relay.test")],
-    ]);
     const appliedConfigs: Array<unknown> = [];
-    const layerDependencies = Layer.mergeAll(
-      ServerSettings.ServerSettingsService.layerTest(),
-      Layer.mock(ServerSecretStore.ServerSecretStore)({
-        get: (name) => Effect.succeed(Option.fromNullishOr(stored.get(name))),
-        set: (name, value) => Effect.sync(() => void stored.set(name, value)),
-        remove: (name) => Effect.sync(() => void stored.delete(name)),
-      }),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-      Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({}),
-      Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
-        withLinkStateLock: (effect) => effect,
-        applyConfig: (config) =>
-          Effect.sync(() => {
-            appliedConfigs.push(config);
-            return { status: "disabled" as const };
-          }),
-      }),
+    const layerBase = makeBaseLayer(
+      "t3-cloud-link-policy-",
       ManagedPolicy.layerTest({
         schemaVersion: 1,
         organization: "Example Corp",
         limits: { connect: false },
       }),
-      Layer.mock(ConnectReachability.ConnectReachability)({}),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-      Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
-      Layer.mock(HttpServer.HttpServer)({
-        address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+    );
+    const layerSecrets = ServerSecretStore.layer.pipe(
+      Layer.tap((context) => {
+        const store = Context.get(context, ServerSecretStore.ServerSecretStore);
+        return Effect.all([
+          store.set(CLOUD_LINKED_USER_ID, encode("user-1")),
+          store.set(RELAY_URL_SECRET, encode("https://relay.test")),
+        ]);
       }),
-      Layer.mock(ServerConfig.ServerConfig)({} as ServerConfig.ServerConfig["Service"]),
-      Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make(() => Effect.die("unused")),
+      Layer.provide(layerBase),
+    );
+    const layerEndpointRuntime = makeEndpointRuntimeLayer((config) =>
+      Effect.sync(() => {
+        appliedConfigs.push(config);
+        return { status: "disabled" as const };
+      }),
+    );
+    const layerHttpClient = Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("unused")),
+    );
+    const layerDependencies = Layer.mergeAll(
+      layerBase,
+      layerSecrets,
+      layerTestServerEnvironment,
+      layerEndpointRuntime,
+      ConnectReachability.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(layerEndpointRuntime, layerSecrets, layerHttpClient, layerBase),
+        ),
       ),
-      NodeServices.layer,
-      NodePlatformCrypto.layer,
+      EnvironmentAuth.layer.pipe(Layer.provide(layerSecrets), Layer.provide(layerBase)),
+      CliTokenManager.layer.pipe(
+        Layer.provide(ExternalLauncher.layer),
+        Layer.provide(Layer.mergeAll(layerSecrets, layerHttpClient, layerBase)),
+      ),
+      layerTestHttpServer,
+      layerHttpClient,
     );
     yield* Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
-      assert.isFalse(stored.has(CLOUD_LINKED_USER_ID));
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      assert.isTrue(Option.isNone(yield* secrets.get(CLOUD_LINKED_USER_ID)));
       assert.deepEqual(appliedConfigs, [null]);
 
-      const applyError = yield* link.applyRelayConfig({} as never).pipe(Effect.flip);
-      const mintError = yield* link.mintCredential({} as never).pipe(Effect.flip);
+      const applyError = yield* link
+        .applyRelayConfig({
+          relayUrl: "https://relay.test",
+          cloudUserId: "user-1",
+          environmentCredential: "credential",
+          cloudMintPublicKey: cloudMintKeys.publicKey,
+          endpointRuntime: null,
+        })
+        .pipe(Effect.flip);
+      const mintError = yield* link.mintCredential({ proof: "unused-proof" }).pipe(Effect.flip);
       const modeError = yield* link.setSharingMode("view-only", callerSession).pipe(Effect.flip);
       assert.equal(applyError.message, "Example Corp's policy does not allow T3 Connect.");
       assert.equal(mintError._tag, "ManagedPolicyRefusedError");
       assert.equal(modeError._tag, "ManagedPolicyRefusedError");
     }).pipe(
       Effect.provide(
-        CloudLink.layer.pipe(
-          // These tests never sign proofs; the mocked secret store cannot create a key pair.
-          Layer.provide(Layer.mock(EnvironmentKeys.EnvironmentSigningKey)({ publicKey: "" })),
-          Layer.provide(layerDependencies),
+        CloudLink.layerWithAwarenessCatchUp().pipe(
+          Layer.provideMerge(EnvironmentKeys.layer),
+          Layer.provideMerge(layerDependencies),
         ),
       ),
     );
@@ -607,35 +710,36 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
   const seenUrls: Array<string> = [];
   return withService(
     {
-      onHttpRequest: (url, stored) => {
-        seenUrls.push(url);
-        if (url.endsWith("/link")) {
-          // Simulate CLI `t3 connect unlink` removing the request while `/link` is in flight.
-          stored.delete(CLOUD_HOST_REQUEST_SECRET);
+      onHttpRequest: (url, secrets) =>
+        Effect.gen(function* () {
+          seenUrls.push(url);
+          if (url.endsWith("/link")) {
+            // Simulate CLI `t3 connect unlink` removing the request while `/link` is in flight.
+            yield* secrets.remove(CLOUD_HOST_REQUEST_SECRET);
+            return Response.json({
+              ok: true,
+              environmentId: "environment-1",
+              cloudUserId: "cloud-user-2",
+              endpoint: {
+                httpBaseUrl: "http://127.0.0.1:3773",
+                wsBaseUrl: "ws://127.0.0.1:3773",
+                providerKind: "manual",
+              },
+              endpointRuntime: null,
+              relayIssuer: "https://relay.test",
+              environmentCredential: "t3env_new_credential",
+              cloudMintPublicKey: cloudMintKeys.publicKey,
+            });
+          }
           return Response.json({
-            ok: true,
-            environmentId: "environment-1",
-            cloudUserId: "cloud-user-2",
-            endpoint: {
-              httpBaseUrl: "http://127.0.0.1:3773",
-              wsBaseUrl: "ws://127.0.0.1:3773",
-              providerKind: "manual",
-            },
-            endpointRuntime: null,
-            relayIssuer: "https://relay.test",
-            environmentCredential: "t3env_new_credential",
-            cloudMintPublicKey: mintKeys.publicKey,
+            requestId: "hr_pending_1",
+            status: "cancelled",
+            expiresAt: "2026-12-12T00:00:00.000Z",
+            challenge: null,
           });
-        }
-        return Response.json({
-          requestId: "hr_pending_1",
-          status: "cancelled",
-          expiresAt: "2026-12-12T00:00:00.000Z",
-          challenge: null,
-        });
-      },
+        }),
     },
-    ({ unlink, linkFromHostRequest, stored }) =>
+    ({ unlink, linkFromHostRequest, secrets }) =>
       Effect.gen(function* () {
         const makeRecord = (requestId: string) =>
           encode(
@@ -649,9 +753,9 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
               lastError: null,
             }),
           );
-        stored.set(CLOUD_HOST_REQUEST_SECRET, makeRecord("hr_pending_1"));
+        yield* secrets.set(CLOUD_HOST_REQUEST_SECRET, makeRecord("hr_pending_1"));
         yield* unlink();
-        assert.isFalse(stored.has(CLOUD_HOST_REQUEST_SECRET));
+        assert.isTrue(Option.isNone(yield* secrets.get(CLOUD_HOST_REQUEST_SECRET)));
         assert.deepEqual(seenUrls, ["https://relay.test/v1/host-requests/hr_pending_1/cancel"]);
 
         // An in-flight host enrollment step that lost the race to unlink must not contact the relay.
@@ -665,7 +769,7 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
         assert.deepEqual(seenUrls, ["https://relay.test/v1/host-requests/hr_pending_1/cancel"]);
 
         // If unlink removes the request while `/link` is in flight, local credentials must not be installed.
-        stored.set(CLOUD_HOST_REQUEST_SECRET, makeRecord("hr_pending_2"));
+        yield* secrets.set(CLOUD_HOST_REQUEST_SECRET, makeRecord("hr_pending_2"));
         assert.isFalse(
           yield* linkFromHostRequest("http://127.0.0.1:3773", {
             relayUrl: "https://relay.test",
@@ -677,26 +781,36 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
           "https://relay.test/v1/host-requests/hr_pending_1/cancel",
           "https://relay.test/v1/host-requests/hr_pending_2/link",
         ]);
-        assert.isFalse(stored.has(CLOUD_LINKED_USER_ID));
-        assert.isFalse(stored.has(RELAY_ENVIRONMENT_CREDENTIAL_SECRET));
+        assert.isTrue(Option.isNone(yield* secrets.get(CLOUD_LINKED_USER_ID)));
+        assert.isTrue(Option.isNone(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)));
       }),
   );
 });
 
 it.effect("keeps a new link retryable when the tunnel config cannot be saved", () =>
-  withService({ failWriteOf: CLOUD_ENDPOINT_RUNTIME_CONFIG }, ({ applyRelayConfig, stored }) =>
+  withService({ failWriteOf: CLOUD_ENDPOINT_RUNTIME_CONFIG }, ({ applyRelayConfig, secrets }) =>
     Effect.gen(function* () {
-      stored.clear();
+      yield* Effect.forEach(
+        [
+          RELAY_URL_SECRET,
+          RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+          HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
+          PUBLISH_AGENT_ACTIVITY_SECRET,
+          CLOUD_MINT_PUBLIC_KEY,
+          CLOUD_LINKED_USER_ID,
+        ],
+        (name) => secrets.remove(name),
+      );
       const error = yield* applyRelayConfig({
         relayUrl: "https://relay.test",
         cloudUserId: "cloud-user-2",
         environmentCredential: "t3env_new_credential",
-        cloudMintPublicKey: mintKeys.publicKey,
+        cloudMintPublicKey: cloudMintKeys.publicKey,
         endpointRuntime: { providerKind: "cloudflare_tunnel", connectorToken: "test-token" },
       }).pipe(Effect.flip);
       assert.strictEqual(error._tag, "CloudLinkInternalError");
-      assert.isTrue(stored.has(RELAY_ENVIRONMENT_CREDENTIAL_SECRET));
-      assert.isFalse(stored.has(CLOUD_LINKED_USER_ID));
+      assert.isTrue(Option.isSome(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)));
+      assert.isTrue(Option.isNone(yield* secrets.get(CLOUD_LINKED_USER_ID)));
     }),
   ),
 );

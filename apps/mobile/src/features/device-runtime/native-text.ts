@@ -1,4 +1,4 @@
-import { mFallback, msg, type Msg, useMessages } from "gt-react-native";
+import { mSource, msg, type Msg, useMessages } from "gt-react-native";
 import { useEffect } from "react";
 
 import { deviceRuntime } from "./device-runtime";
@@ -78,7 +78,7 @@ export function useDeviceRuntimeText() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Android shows the module's notifications and dialogs from its own copy of the text
   useEffect(() => {
     deviceRuntime?.setText(
-      Object.fromEntries(NATIVE_TEXT.map((message) => [mFallback(message), resolve(message)])),
+      Object.fromEntries(NATIVE_TEXT.map((message) => [mSource(message), resolve(message)])),
     );
   }, [resolve]);
 }

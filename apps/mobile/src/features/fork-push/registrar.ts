@@ -5,7 +5,7 @@ import * as SecureStore from "expo-secure-store";
 import { msg } from "gt-react-native";
 import { AppState } from "react-native";
 
-import { m } from "../../i18n/messages";
+import { m } from "../../i18n/forkMessages";
 import { whenProtectedDataAvailable } from "../../lib/protectedData";
 import { loadOrCreateAgentAwarenessDeviceId, loadPreferences } from "../../persistence/imperative";
 import {

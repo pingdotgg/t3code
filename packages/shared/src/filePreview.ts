@@ -107,12 +107,16 @@ export function filePreviewKind(
     if (media?.startsWith("video/")) return "video";
     if (audioMimeTypeFromExtension(extension) !== null) return "audio";
     if (
-      /^\.(txt|log|json|jsonc|json5|jsonl|ndjson|yaml|yml|toml|ini|conf|config|env|csv|tsv|xml|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|mts|cts|py|pyi|rb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|sql|graphql|gql|vue|svelte|r|lua|ex|exs|erl|hs|clj|dart|diff|patch|srt|lock|properties|gradle|ps1|bat|cmd)$/.test(
+      /^\.(txt|log|json|jsonc|json5|jsonl|ndjson|yaml|yml|toml|tf|tfvars|hcl|proto|prisma|ini|conf|config|env|csv|tsv|xml|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|mts|cts|py|pyi|rb|rake|gemspec|podspec|erb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|sql|graphql|gql|vue|svelte|astro|r|lua|ex|exs|erl|hs|clj|dart|nix|pl|pm|zig|jl|nim|cr|gleam|sol|diff|patch|srt|lock|properties|gradle|bzl|bazel|ps1|bat|cmd)$/.test(
         extension,
       ) ||
-      /^(?:\.gitmodules|\.gitconfig|\.git-blame-ignore-revs|codeowners)$/.test(basename) ||
-      /^\.(?:profile|bash_profile|bash_login|zprofile|zshenv|zlogin)$/.test(basename) ||
-      /^(dockerfile|containerfile|jenkinsfile|procfile|vagrantfile|brewfile|justfile|tiltfile|caddyfile|go\.(?:mod|sum|work)|(?:gnu)?makefile|gemfile|pipfile|podfile|rakefile|licen[cs]e(?:-[\w.-]+)?|copying|readme|\.[a-z]*ignore|\.[a-z]+rc|\.gitattributes|\.editorconfig|\.env)(\.|$)/i.test(
+      /^(?:\.gitmodules|\.gitconfig|\.git-blame-ignore-revs|\.mailmap|\.node-version|\.python-version|\.ruby-version|\.tool-versions|\.java-version|\.go-version|\.terraform-version|codeowners|notice|authors|contributors|changelog)$/.test(
+        basename,
+      ) ||
+      /^\.(?:profile|bash_(?:profile|login|logout)|zprofile|zshenv|zlog(?:in|out))$/.test(
+        basename,
+      ) ||
+      /^(dockerfile|containerfile|jenkinsfile|procfile|vagrantfile|brewfile|justfile|tiltfile|caddyfile|go\.(?:mod|sum|work)|(?:gnu)?makefile|gemfile|pipfile|podfile|rakefile|fastfile|appfile|licen[cs]e(?:-[\w.-]+)?|copying|readme|\.[a-z]*ignore|\.[a-z]+rc|\.gitattributes|\.editorconfig|\.env)(\.|$)/i.test(
         basename,
       )
     )
@@ -120,6 +124,7 @@ export function filePreviewKind(
   }
   if (
     mime.startsWith("text/") ||
+    (extension === ".code-workspace" && (generic || mime === "application/x-code-workspace")) ||
     (extension === ".tsx" && mime === "application/x-tiled-tsx") ||
     // Windows labels .csv files as Excel sheets when Excel is installed; some
     // browsers and apps label them application/csv.
