@@ -774,6 +774,8 @@ export const layerWithOptions = (
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
         readonly issued: boolean;
+        /** Another instance holds the thread's credential, so nothing was prepared. */
+        readonly yielded?: true;
       }
       /** ACP and OpenCode consume credentials during openSession; reserve them against revocation until publication. */
       const mcpCredentialReservations = new Map<string, number>();
@@ -837,10 +839,28 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
+        yieldToOtherInstance = false,
       ): Effect.Effect<PreparedMcpCredential> =>
         mcpPrepareLock.withLock(
           threadId,
           Effect.gen(function* () {
+            // Under the per-thread lock, so an open on another instance cannot reserve or publish
+            // its credential between this check and the rotation below.
+            if (yieldToOtherInstance) {
+              const current = yield* mcpSessions.read(threadId);
+              const heldElsewhere =
+                (current !== undefined &&
+                  isMcpCredentialReserved(threadId, current.providerSessionId)) ||
+                Array.from((yield* Ref.get(sessions)).values()).some(
+                  (entry) =>
+                    entry.runtime.instanceId !== providerInstanceId &&
+                    (entry.attachedThreadIds.has(threadId) ||
+                      entry.mcpCredentialIdByThread.has(threadId)),
+                );
+              if (heldElsewhere) {
+                return { mcpCredentialId: undefined, issued: false, yielded: true } as const;
+              }
+            }
             // Live providers build MCP clients once; reuse credentials across workspace handoffs.
             const {
               mcpProject,
@@ -2244,6 +2264,8 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerInstanceId: ProviderInstanceId;
+        /** Leave a credential that a live session on another instance holds alone. */
+        readonly yieldToOtherInstance?: boolean;
       }) =>
         Effect.suspend(() => {
           let attachedTo: ProviderAdapter.ProviderAdapterSessionRuntime | undefined;
@@ -2263,7 +2285,15 @@ export const layerWithOptions = (
               Effect.uninterruptible,
             );
             if (attached !== undefined) {
-              const prepared = yield* prepareMcpSession(input.threadId, input.providerInstanceId);
+              const prepared = yield* prepareMcpSession(
+                input.threadId,
+                input.providerInstanceId,
+                input.yieldToOtherInstance,
+              );
+              if (prepared.yielded === true) {
+                yield* removeThreadAttachment({ ...input, runtime: attached });
+                return;
+              }
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
                 const mcpCredentialId = prepared.mcpCredentialId;
@@ -2911,6 +2941,27 @@ export const layerWithOptions = (
               ),
             ),
           );
+        // MCP app and sign-in calls can resume an unloaded native thread, which must carry the
+        // thread's MCP servers: the provider keeps that config while the thread stays loaded.
+        // A card from before a handoff must not take the credential of the instance now on it.
+        const attachedFor = <A, E>(
+          providerThread: OrchestrationV2ProviderThread,
+          run: Effect.Effect<A, E>,
+        ) =>
+          providerThread.appThreadId === null
+            ? run
+            : observeActivity(
+                providerSessionId,
+                ensureThreadAttached({
+                  providerSessionId,
+                  threadId: providerThread.appThreadId,
+                  providerInstanceId: runtime.instanceId,
+                  yieldToOtherInstance: true,
+                }),
+              ).pipe(Effect.andThen(run));
+        const mcpApps = runtime.mcpApps;
+        const mcpSignIn = runtime.mcpSignIn;
+        const mcpSignInReconnect = mcpSignIn?.reconnect;
         return {
           ...runtime,
           // Pi replaces its session snapshot as metadata changes.
@@ -3085,6 +3136,30 @@ export const layerWithOptions = (
                   .pipe(turnMetrics("runtime-request-response")),
               ),
             ),
+          ...(mcpApps === undefined
+            ? {}
+            : {
+                mcpApps: {
+                  listTools: (input) => attachedFor(input.providerThread, mcpApps.listTools(input)),
+                  callTool: (input) => attachedFor(input.providerThread, mcpApps.callTool(input)),
+                  readResource: (input) =>
+                    attachedFor(input.providerThread, mcpApps.readResource(input)),
+                } satisfies ProviderAdapter.ProviderAdapterMcpApps,
+              }),
+          ...(mcpSignIn === undefined
+            ? {}
+            : {
+                mcpSignIn: {
+                  start: (input) => attachedFor(input.providerThread, mcpSignIn.start(input)),
+                  complete: (input) => attachedFor(input.providerThread, mcpSignIn.complete(input)),
+                  ...(mcpSignInReconnect === undefined
+                    ? {}
+                    : {
+                        reconnect: (input) =>
+                          attachedFor(input.providerThread, mcpSignInReconnect(input)),
+                      }),
+                } satisfies ProviderAdapter.ProviderAdapterMcpSignIn,
+              }),
         };
       };
 
