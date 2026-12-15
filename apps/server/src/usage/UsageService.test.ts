@@ -2008,6 +2008,61 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("persists a small append to one transcript without rewriting idle history", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const dir = NodePath.dirname(transcript);
+      yield* Effect.promise(async () => {
+        for (let file = 0; file < 200; file++) {
+          let lines = "";
+          for (let line = 0; line < 20; line++) {
+            lines += claudeLine(file * 100 + line, 5, "claude-fable-5", `idle-${file}`);
+          }
+          await NodeFSP.writeFile(NodePath.join(dir, `idle-${file}.jsonl`), lines);
+        }
+        await NodeFSP.writeFile(transcript, claudeLine(1_000_000, 5));
+      });
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cacheFiles = () =>
+          Effect.promise(async () => {
+            const files = new Map<string, { ino: number; mtimeMs: number; size: number }>();
+            for (const name of await NodeFSP.readdir(stateDir)) {
+              if (!name.startsWith("usage-scan-cache")) continue;
+              const stat = await NodeFSP.stat(NodePath.join(stateDir, name));
+              if (stat.isFile())
+                files.set(name, { ino: stat.ino, mtimeMs: stat.mtimeMs, size: stat.size });
+            }
+            return files;
+          });
+        const service = yield* UsageService.make;
+        yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+        yield* service.awaitPersisted;
+        const before = yield* cacheFiles();
+        const fullSize = before.get(SCAN_CACHE_FILE_NAME)?.size ?? 0;
+        assert.isAbove(fullSize, 100_000);
+
+        yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(1_000_001, 7)));
+        const refreshed = yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
+        assert.strictEqual(totalOutputTokens(refreshed), 200 * 20 * 5 + 5 + 7);
+        yield* service.awaitPersisted;
+
+        let written = 0;
+        for (const [name, file] of yield* cacheFiles()) {
+          const old = before.get(name);
+          if (old === undefined || old.ino !== file.ino || old.mtimeMs !== file.mtimeMs)
+            written += file.size;
+        }
+        assert.isAbove(written, 0);
+        // One appended line should cost far less than re-encoding 200 idle transcripts.
+        assert.isBelow(written, fullSize / 4);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-service-small-append", home, settings })),
+      );
+    }),
+  );
+
   it.effect("filters original model IDs before aliases, pricing, buckets and session counts", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
