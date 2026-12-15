@@ -15,13 +15,17 @@
   <a href="./.github/CONTRIBUTING.md">Contributing</a>
 </p>
 
+<p align="center">
+  <img src="./fork/branding/readme-hero.webp" width="100%" alt="J4 Code showing a finished pipeline run: the coordinator sums up the Implement, Review and Test steps, which are listed as completed beside it" />
+</p>
+
 J4 Code runs the coding agents on your machine and gives them one interface on desktop, web and phone. It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent, using the subscriptions you are already signed in to.
 
 DIGIMONDO GmbH maintains it. Upstream is merged in every week.
 
 ## What the fork changes
 
-- **Pipelines.** Chain agent steps into a repeatable run, for example implement, review, fix.
+- **Pipelines.** Chain agent steps into a repeatable run, for example implement, review, test.
 - **Issue trackers.** Linear projects and milestones, self-hosted Jira Data Center, and starting a chat or a pipeline from any tracker's issue.
 - **Multi-repo projects.** One project can span several repositories.
 - **Host capacity.** New turns wait in a queue while the machine has no headroom.
