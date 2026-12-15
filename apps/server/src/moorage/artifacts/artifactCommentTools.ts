@@ -19,9 +19,7 @@ import * as ArtifactStore from "./ArtifactStore.ts";
 
 const LISTED = 30;
 
-const ArtifactNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
-  description: "The artifact's number, as `artifact_comments` lists it.",
-});
+const ArtifactNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
 const shared = {
   failure: OrchestratorMcpFailure,
@@ -39,7 +37,7 @@ const ListedArtifact = Schema.Struct({
 const ArtifactCommentsTool = Tool.make("artifact_comments", {
   ...shared,
   description:
-    "Read the comments on an artifact this thread made (a page, picture or file kept from it), with its versions. Without `number`, lists this thread's newest artifacts and their numbers.",
+    "Read the comments and versions of an artifact (a kept page, picture or file) this thread made. Without `number`, list this thread's artifacts.",
   parameters: Schema.Struct({ number: Schema.optional(ArtifactNumber) }),
   success: Schema.Union([
     Schema.Struct({ artifacts: Schema.Array(ListedArtifact) }),
@@ -65,22 +63,14 @@ const ArtifactCommentTool = Tool.make("artifact_comment", {
     ThreadManagementService.ThreadManagementService,
   ],
   description:
-    "Comment on an artifact this thread made, for the user to see beside it. Give `spot` to pin the comment to a place on a picture or page. To resolve or reopen a comment instead, give `resolve` with its id and no text.",
+    "Comment on an artifact this thread made; the user sees it beside it. `spot` pins it to a place (0-1 from the top left). To resolve or reopen a comment, give only `resolve`.",
   parameters: Schema.Struct({
     number: Schema.optional(ArtifactNumber),
     text: Schema.optional(
       TrimmedNonEmptyString.check(Schema.isMaxLength(MOORAGE_ARTIFACT_COMMENT_MAX_LENGTH)),
     ),
-    spot: Schema.optional(
-      MoorageArtifactSpot.annotate({
-        description: "From the top left corner, as parts of the width and height (0 to 1).",
-      }),
-    ),
-    resolve: Schema.optional(
-      Schema.Struct({ id: Schema.Number, resolved: Schema.Boolean }).annotate({
-        description: "A comment's id and whether it is resolved; false reopens it.",
-      }),
-    ),
+    spot: Schema.optional(MoorageArtifactSpot),
+    resolve: Schema.optional(Schema.Struct({ id: Schema.Number, resolved: Schema.Boolean })),
   }),
   success: MoorageArtifactComment,
 })
