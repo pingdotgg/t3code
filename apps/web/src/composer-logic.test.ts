@@ -91,6 +91,60 @@ describe("composerSubmissionIntentForKey", () => {
     },
   );
 
+  it.each([
+    ["Win32", { ctrlKey: true }],
+    ["MacIntel", { metaKey: true }],
+  ] as const)(
+    "sends in the foreground on Mod+Enter inside a code block with enter sendShortcut on %s",
+    (platform, mod) => {
+      const base = {
+        ...input,
+        platform,
+        sendShortcut: "enter" as const,
+        prompt: "```\nchecking\n```",
+        inCodeBlock: true,
+      };
+      expect(composerSubmissionIntentForKey({ ...base, event: enter })).toBeNull();
+      expect(composerSubmissionIntentForKey({ ...base, event: { ...enter, ...mod } })).toBe(
+        "foreground",
+      );
+      expect(
+        composerSubmissionIntentForKey({
+          ...base,
+          isDraftThread: true,
+          event: { ...enter, ...mod },
+        }),
+      ).toBe("foreground");
+      expect(
+        composerSubmissionIntentForKey({
+          ...base,
+          isRunning: true,
+          event: { ...enter, ...mod },
+        }),
+      ).toBe("foreground");
+      expect(
+        composerSubmissionIntentForKey({
+          ...base,
+          event: { ...enter, ...mod, shiftKey: true },
+        }),
+      ).toBe("next");
+      expect(
+        composerSubmissionIntentForKey({
+          ...base,
+          isDraftThread: true,
+          event: { ...enter, ...mod, shiftKey: true },
+        }),
+      ).toBe("background");
+      expect(
+        composerSubmissionIntentForKey({
+          ...base,
+          isRunning: true,
+          event: { ...enter, ...mod, shiftKey: true },
+        }),
+      ).toBe("alternate");
+    },
+  );
+
   it.each(["enter"] as const)(
     "uses remapped keys and removes the old action bindings with %s",
     (sendShortcut) => {

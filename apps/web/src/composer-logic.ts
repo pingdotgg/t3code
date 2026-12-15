@@ -58,8 +58,10 @@ export function formatAssistantCitationForComposer(citation: AssistantCitation, 
 export function composerRequiresModifier(
   sendShortcut: ClientSettings["sendShortcut"] | undefined,
   prompt: string,
+  inCodeBlock = false,
 ) {
   return (
+    inCodeBlock ||
     sendShortcut === "mod-enter" ||
     (sendShortcut === "mod-enter-multiline" && /[\r\n]/.test(prompt))
   );
@@ -78,6 +80,7 @@ export function composerSubmissionIntentForKey(input: {
   isRunning?: boolean;
   sendShortcut?: ClientSettings["sendShortcut"];
   prompt?: string;
+  inCodeBlock?: boolean;
 }): ComposerSubmissionIntent | null {
   const { event } = input;
   if (event.isComposing || event.keyCode === 229 || event.repeat) return null;
@@ -105,7 +108,11 @@ export function composerSubmissionIntentForKey(input: {
       editableFocus: true,
       draftThreadRoute: input.isDraftThread,
       turnRunning: input.isRunning === true,
-      composerRequiresModifier: composerRequiresModifier(input.sendShortcut, input.prompt ?? ""),
+      composerRequiresModifier: composerRequiresModifier(
+        input.sendShortcut,
+        input.prompt ?? "",
+        input.inCodeBlock,
+      ),
     }),
   });
   if (command === "composer.sendAlternate" && input.isRunning) return "alternate";
@@ -122,7 +129,7 @@ export function composerSubmissionIntentForKey(input: {
   )
     return null;
   if (
-    composerRequiresModifier(input.sendShortcut, input.prompt ?? "") &&
+    composerRequiresModifier(input.sendShortcut, input.prompt ?? "", input.inCodeBlock) &&
     !event.metaKey &&
     !event.ctrlKey
   )
