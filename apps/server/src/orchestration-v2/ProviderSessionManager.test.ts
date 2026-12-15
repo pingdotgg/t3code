@@ -3410,42 +3410,33 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
-      const readCount = yield* Ref.make(0);
-      const pauses = yield* Ref.make(
-        new Map<
-          number,
-          { readonly paused: Deferred.Deferred<void>; readonly resume: Deferred.Deferred<void> }
-        >(),
-      );
+      const holderThreadId = ThreadId.make("thread-provider-session-manager-race-holder");
+      const threadId = ThreadId.make("thread-provider-session-manager-race-replacement");
+      const firstSessionId = ProviderSessionId.make("provider-session-race-first");
+      const replacementSessionId = ProviderSessionId.make("provider-session-race-replacement");
+      const replacementPaused = yield* Deferred.make<void>();
+      const replacementResume = yield* Deferred.make<void>();
+      const targetAttaching = yield* Deferred.make<void>();
+      const pausedReplacement = yield* Ref.make(false);
       const setConfigs = yield* Ref.make<
         ReadonlyArray<McpProviderSession.McpProviderSessionConfig>
       >([]);
-      const holderPaused = yield* Deferred.make<void>();
-      const holderResume = yield* Deferred.make<void>();
-      const replacementPaused = yield* Deferred.make<void>();
-      const replacementResume = yield* Deferred.make<void>();
-      yield* Ref.set(
-        pauses,
-        new Map([
-          [4, { paused: holderPaused, resume: holderResume }],
-          [7, { paused: replacementPaused, resume: replacementResume }],
-        ]),
-      );
       const pausingSessionsLayer = Layer.effect(
         McpProviderSessions.McpProviderSessions,
         Effect.gen(function* () {
           const delegate = yield* McpProviderSessions.McpProviderSessions;
           return McpProviderSessions.McpProviderSessions.of({
             ...delegate,
-            read: (threadId) =>
+            read: (readThreadId) =>
               Effect.gen(function* () {
-                const count = yield* Ref.updateAndGet(readCount, (value) => value + 1);
-                const pause = (yield* Ref.get(pauses)).get(count);
-                if (pause !== undefined) {
-                  yield* Deferred.succeed(pause.paused, undefined);
-                  yield* Deferred.await(pause.resume);
+                if (
+                  readThreadId === threadId &&
+                  (yield* Ref.modify(pausedReplacement, (paused) => [!paused, true]))
+                ) {
+                  yield* Deferred.succeed(replacementPaused, undefined);
+                  yield* Deferred.await(replacementResume);
                 }
-                return yield* delegate.read(threadId);
+                return yield* delegate.read(readThreadId);
               }),
             set: (config) =>
               Ref.update(setConfigs, (configs) => [...configs, config]).pipe(
@@ -3454,6 +3445,13 @@ it.effect(
           });
         }),
       ).pipe(Layer.provide(McpProviderSessions.layer));
+      const agentScope = {
+        ...AgentScope.defaultValue(),
+        clear: (clearedThreadId: string) =>
+          clearedThreadId === threadId
+            ? Deferred.succeed(targetAttaching, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+      };
       const settingsBox: { service?: ServerSettings.ServerSettingsService["Service"] } = {};
       const settingsLayer = Layer.effect(
         ServerSettings.ServerSettingsService,
@@ -3470,19 +3468,14 @@ it.effect(
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const registry = yield* McpSessionRegistry.McpSessionRegistry;
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
         const now = yield* DateTime.now;
-        const holderThreadId = ThreadId.make("thread-provider-session-manager-race-holder");
-        const threadId = ThreadId.make("thread-provider-session-manager-race-replacement");
-        const firstSessionId = ProviderSessionId.make("provider-session-race-first");
-        const replacementSessionId = ProviderSessionId.make("provider-session-race-replacement");
         yield* eventSink.write({
           events: [
             yield* makeThreadCreatedEvent({ idAllocator, threadId: holderThreadId, now }),
             yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
           ],
         });
-        const runtime = yield* manager.open({
+        yield* manager.open({
           threadId: holderThreadId,
           providerSessionId: firstSessionId,
           modelSelection,
@@ -3490,40 +3483,8 @@ it.effect(
         });
         const firstCredential = yield* mcpSessions.read(holderThreadId);
         assert.isDefined(firstCredential);
-        const holderProviderThread = makeProviderThread({
-          idAllocator,
-          threadId: holderThreadId,
-          providerSessionId: firstSessionId,
-          now,
-          nativeThreadId: `native-${holderThreadId}`,
-        });
-        const holderRunId = idAllocator.derive.run({ threadId: holderThreadId, ordinal: 1 });
-        const holderTurn = yield* runtime
-          .startTurn({
-            appThread: (yield* projectionStore.getThreadProjection(holderThreadId)).thread,
-            threadId: holderThreadId,
-            runId: holderRunId,
-            runOrdinal: 1,
-            providerTurnOrdinal: 1,
-            attemptId: idAllocator.derive.runAttempt({ runId: holderRunId, attemptOrdinal: 1 }),
-            rootNodeId: idAllocator.derive.rootNode({ runId: holderRunId }),
-            providerThread: holderProviderThread,
-            message: {
-              createdBy: "user",
-              creationSource: "web",
-              messageId: yield* idAllocator.allocate.message({
-                threadId: holderThreadId,
-                ordinal: 1,
-              }),
-              text: "holder",
-              attachments: [],
-            },
-            modelSelection,
-            runtimePolicy,
-          })
-          .pipe(Effect.forkScoped);
-        yield* Deferred.await(holderPaused);
 
+        // Hold threadId's MCP prepare lock inside replacementOpen before attaching threadId to firstSessionId.
         const replacementOpen = yield* manager
           .open({
             threadId,
@@ -3532,6 +3493,8 @@ it.effect(
             runtimePolicy,
           })
           .pipe(Effect.forkScoped);
+        yield* Deferred.await(replacementPaused);
+
         const targetOpen = yield* manager
           .open({
             threadId,
@@ -3540,12 +3503,11 @@ it.effect(
             runtimePolicy,
           })
           .pipe(Effect.forkScoped);
-        for (let index = 0; index < 50; index += 1) yield* Effect.yieldNow;
+        yield* Deferred.await(targetAttaching);
+        // Let targetOpen advance from agentScope.clear through the synchronous attachThread into mcpPrepareLock.
+        yield* Effect.yieldNow;
 
         yield* manager.close(firstSessionId);
-        yield* Fiber.interrupt(holderTurn);
-
-        yield* Deferred.await(replacementPaused);
         const settings = settingsBox.service;
         assert.isDefined(settings);
         yield* settings!.updateSettings({ enableAgentBrowserAccess: false });
@@ -3556,9 +3518,12 @@ it.effect(
 
         assert.isTrue(yield* manager.isLive(replacementSessionId));
         assert.isFalse(yield* manager.isLive(firstSessionId));
-        const replacementConfig = (yield* Ref.get(setConfigs)).at(-1);
+        const threadConfigs = (yield* Ref.get(setConfigs)).filter(
+          (config) => config.providerSessionId !== firstCredential?.providerSessionId,
+        );
+        assert.equal(threadConfigs.length, 1);
+        const replacementConfig = threadConfigs[0];
         assert.isDefined(replacementConfig);
-        assert.notEqual(replacementConfig?.providerSessionId, firstCredential?.providerSessionId);
         const replacementToken = replacementConfig?.authorizationHeader.replace(/^Bearer\s+/, "");
         assert.isDefined(replacementToken);
         assert.isDefined(yield* registry.resolve(replacementToken!));
@@ -3577,6 +3542,7 @@ it.effect(
             mcpProviderSessionsLayer: pausingSessionsLayer,
           }),
         ),
+        Effect.provideService(AgentScope, agentScope),
       );
     }),
 );
