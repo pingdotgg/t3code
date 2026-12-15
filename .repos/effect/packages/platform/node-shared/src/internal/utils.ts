@@ -36,6 +36,10 @@ export const handleErrnoException = (module: SystemError["module"], method: stri
       reason = "Busy"
       break
 
+    case "ENOTEMPTY":
+      reason = "DirectoryNotEmpty"
+      break
+
     case "ELOOP":
       reason = "BadResource"
       break

@@ -40,9 +40,9 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
-import { CodexProviderCapabilitiesV2 } from "./orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapter.ts";
 import { ServerActivation } from "./serverActivation.ts";
-import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
+import { withTurnStartLease } from "./workspace/workspaceLease.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
@@ -376,12 +376,8 @@ const cleanupFixture = (
           Effect.gen(function* () {
             gitInspections++;
             if (input.args[0] === "status") statusCommands++;
-            // Before Git's own clean check: inside `git worktree remove`, or on
-            // Windows the same status check the removal makes before deleting.
-            if (
-              editBeforeRemoval &&
-              (input.args.includes("remove") || input.args.includes("--porcelain"))
-            )
+            // Inject the edit after cleanup's inspections, just before removal checks status.
+            if (editBeforeRemoval && input.args.includes("--porcelain"))
               yield* fs.writeFileString(`${worktree}/tracked.txt`, "late edit\n");
             return yield* git.execute(input);
           }),
@@ -490,7 +486,7 @@ const cleanupFixture = (
                           status: "ready",
                           cwd: openSessionCwd,
                           model: null,
-                          capabilities: CodexProviderCapabilitiesV2,
+                          capabilities: CodexProviderCapabilities,
                           createdAt: "2026-06-01T12:00:00.000Z",
                           updatedAt: "2026-06-01T12:00:00.000Z",
                           lastError: null,
@@ -532,10 +528,12 @@ const cleanupFixture = (
       } as unknown as TerminalManager.TerminalManager["Service"]),
       Effect.provideService(PendingSettleScripts.PendingSettleScripts, {
         has: (threadId) => pendingSettleThreadIds.includes(threadId),
+        isQueued: () => false,
         track: () => (effect) => effect,
         unstarted: [],
-        enqueue: () => Effect.void,
+        enqueue: () => Effect.succeed(false),
         settle: () => Effect.void,
+        isPersisted: () => Effect.succeed(false),
       }),
       Effect.provideService(ServerActivation, Deferred.await(activated)),
       Effect.provideService(TaskFolders.TaskFolders, {
@@ -828,6 +826,115 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
+  it.live("removes a deleted thread's checkpoint rows once its refs are gone", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, sql, addThread } = yield* checkpointCleanupFixture();
+        const ids = ["deleted", "deleted-ancestor", "fork", "active"] as const;
+        yield* addThread("deleted", { deleted: true });
+        yield* addThread("deleted-ancestor", { deleted: true });
+        yield* addThread("fork", { source: "deleted-ancestor" });
+        yield* addThread("active");
+        for (const id of ids) {
+          yield* sql`INSERT INTO orchestration_v2_projection_checkpoints ${sql.insert({
+            checkpoint_id: `checkpoint:${id}`,
+            thread_id: id,
+            scope_id: `scope:${id}`,
+            node_id: `node:${id}`,
+            ordinal_within_scope: 0,
+            status: "ready",
+            captured_at: DateTime.formatIso(at(0)),
+            payload_json: "{}",
+          })}`;
+        }
+        yield* service.runNow;
+        const remaining = (table: "checkpoints" | "checkpoint_scopes") =>
+          sql<{ readonly threadId: string }>`
+            SELECT DISTINCT thread_id AS "threadId"
+            FROM ${sql(`orchestration_v2_projection_${table}`)}
+            ORDER BY thread_id
+          `.pipe(Effect.map((rows) => rows.map((row) => row.threadId)));
+        const kept = ["active", "deleted-ancestor", "fork"];
+        expect(yield* remaining("checkpoints")).toEqual(kept);
+        expect(yield* remaining("checkpoint_scopes")).toEqual(kept);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("keeps a deinitialized submodule's scope until its refs can be listed", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, sql, fs, repo, command, addThread } = yield* checkpointCleanupFixture();
+        const source = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-submodule-" });
+        yield* command(source, ["clone", "--no-hardlinks", repo, "."]);
+        const fileProtocol = ["-c", "protocol.file.allow=always"];
+        yield* command(repo, [...fileProtocol, "submodule", "add", source, "nested"]);
+        yield* command(repo, ["commit", "-m", "add submodule"]);
+        const nested = `${repo}/nested`;
+        const scopeId = CheckpointScopeId.make("scope:nested");
+        const ref = yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 0 });
+        yield* command(nested, ["update-ref", ref, "HEAD"]);
+        yield* addThread("deleted", { deleted: true, legacyOnly: true });
+        yield* sql`INSERT INTO orchestration_v2_projection_checkpoint_scopes ${sql.insert({
+          scope_id: scopeId,
+          thread_id: "deleted",
+          node_id: "node:nested",
+          kind: "manual",
+          ordinal_within_parent: 0,
+          advances_app_run_count: 0,
+          created_at: DateTime.formatIso(at(0)),
+          payload_json: JSON.stringify({ cwd: nested, repositoryPath: nested }),
+        })}`;
+        const scopes = sql<{ readonly scopeId: string }>`
+          SELECT scope_id AS "scopeId" FROM orchestration_v2_projection_checkpoint_scopes
+        `.pipe(Effect.map((rows) => rows.map((row) => row.scopeId)));
+        // Git now answers from the parent repository, which holds none of the scope's refs.
+        yield* command(repo, ["submodule", "deinit", "-f", "nested"]);
+        yield* service.runNow;
+        expect(yield* scopes).toEqual([scopeId]);
+        yield* command(repo, [...fileProtocol, "submodule", "update", "--init", "nested"]);
+        expect((yield* command(nested, ["for-each-ref", "refs/t3/"])).stdout).toContain(ref);
+        yield* service.runNow;
+        expect((yield* command(nested, ["for-each-ref", "refs/t3/"])).stdout).toBe("");
+        expect(yield* scopes).toEqual([]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("keeps checkpoint scopes while the ref listing is cut off", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        let cutOff = true;
+        const { service, sql, addThread, listRefs } = yield* checkpointCleanupFixture().pipe(
+          Effect.provideService(GitVcsDriver.GitVcsDriver, {
+            ...git,
+            execute: (input) =>
+              git.execute(input).pipe(
+                Effect.map((result) => {
+                  if (!cutOff || input.operation !== "StorageCleanup.listCheckpointRefs")
+                    return result;
+                  cutOff = false;
+                  const firstLine = result.stdout.slice(0, result.stdout.indexOf("\n") + 1);
+                  return { ...result, stdout: firstLine, stdoutTruncated: true };
+                }),
+              ),
+          }),
+        );
+        const refs = yield* addThread("deleted", { deleted: true });
+        const scopes = sql<{ readonly scopeId: string }>`
+          SELECT scope_id AS "scopeId" FROM orchestration_v2_projection_checkpoint_scopes
+        `;
+        yield* service.runNow;
+        expect(yield* listRefs()).toHaveLength(refs.length - 1);
+        expect(yield* scopes).toHaveLength(1);
+        yield* service.runNow;
+        expect(yield* listRefs()).toEqual([]);
+        expect(yield* scopes).toEqual([]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
   it.live("cleans many deleted checkpoint scopes without removing live refs", () =>
     runCleanupTest(
       Effect.gen(function* () {
@@ -917,7 +1024,8 @@ const submoduleCleanupFixture = () =>
 it.live("removes a task folder's clean worktrees and keeps the one with uncommitted work", () =>
   runCleanupTest(
     Effect.gen(function* () {
-      const { service, fs, repo, command, setTaskFolders, setThreads } = yield* cleanupFixture();
+      const { service, fs, repo, command, setTaskFolders, setThreads, setPolicy } =
+        yield* cleanupFixture();
       const trackedRepository = Effect.fnUntraced(function* (name: string) {
         const folder = `${repo}/dist/${name}`;
         yield* fs.makeDirectory(folder, { recursive: true });
@@ -1000,9 +1108,21 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       // The thread is alive, so the record keeps the whole layout for when it resumes.
       expect((yield* taskFolders.find(root))?.repositories).toHaveLength(2);
 
-      yield* command(`${root}/dist/api`, ["checkout", "--", "tracked.txt"]);
+      const checkout = `${root}/dist/api`;
+      yield* command(checkout, ["checkout", "--", "tracked.txt"]);
+      setPolicy("tracked-changes");
+      yield* fs.writeFileString(`${checkout}/notes.txt`, "untracked\n");
+      yield* command(api.path, ["worktree", "lock", checkout]);
+      const locked = yield* service.runNow;
+      expect(locked.entries.find((entry) => entry.path === checkout)).toMatchObject({
+        outcome: "kept",
+        reason: expect.stringContaining("locked working tree"),
+      });
+      expect(yield* fs.readFileString(`${checkout}/notes.txt`)).toBe("untracked\n");
+      yield* command(api.path, ["worktree", "unlock", checkout]);
+
       // Git deletes the checkout, then fails on metadata it cannot delete.
-      const adminDir = (yield* command(`${root}/dist/api`, [
+      const adminDir = (yield* command(checkout, [
         "rev-parse",
         "--absolute-git-dir",
       ])).stdout.trim();
@@ -1335,6 +1455,36 @@ it.live.each(["gitlink", "ignored checkout"] as const)(
 
 it.live("finishes deleting a task folder after edits in the outer checkout are reverted", () =>
   mergedTaskFolderWithNestedCheckout(false, undefined, true),
+);
+
+it.live.each(["with", "without"])(
+  "keeps files inside an uninitialized gitlink %s .gitmodules",
+  (declaration) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, worktree, command } = yield* cleanupFixture();
+        const commit = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+        if (declaration === "with") {
+          yield* fs.writeFileString(
+            `${worktree}/.gitmodules`,
+            '[submodule "lib"]\n\tpath = lib\n\turl = ../lib\n',
+          );
+          yield* command(worktree, ["add", ".gitmodules"]);
+        }
+        yield* command(worktree, ["update-index", "--add", "--cacheinfo", `160000,${commit},lib`]);
+        yield* command(worktree, ["commit", "-m", "record gitlink"]);
+        yield* fs.makeDirectory(`${worktree}/lib`);
+        const notes = `${worktree}/lib/notes.txt`;
+        yield* fs.writeFileString(notes, "local work\n");
+        expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
+
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
+        expect(yield* fs.readFileString(notes)).toBe("local work\n");
+        yield* fs.remove(notes);
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+        expect(yield* fs.exists(worktree)).toBe(false);
+      }),
+    ),
 );
 
 it.live("removes clean submodules recursively, including deinitialized repositories", () =>
@@ -2112,7 +2262,7 @@ describe("deleted thread worktrees", () => {
           status: "stopped",
           cwd,
           model: null,
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: at(-DAY_MS),
           updatedAt: at(0),
           lastError: null,
@@ -2676,7 +2826,7 @@ describe("storage cleanup reports and local file policies", () => {
             status: "error",
             cwd: wslRoot,
             model: null,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: timestamp,
             updatedAt: timestamp,
             lastError: null,
@@ -2725,7 +2875,7 @@ describe("storage cleanup reports and local file policies", () => {
         const fixture = yield* pausedMeasurementFixture();
         const cleanup = yield* fixture.service.runNow.pipe(Effect.forkChild);
         yield* Deferred.await(fixture.measuring);
-        yield* withWorkspaceLease(
+        yield* withTurnStartLease(
           fixture.worktree,
           Effect.sync(() => {
             fixture.setThreads([
@@ -2876,6 +3026,20 @@ describe("storage cleanup reports and local file policies", () => {
         expect(removed.entries[0]).toMatchObject({ outcome: "removed" });
         expect(removed.entries[0]?.bytes).toBeGreaterThan(0);
         expect(walked).toContain(root);
+      }),
+    ),
+  );
+  it.live("keeps a branch's merge autostash when git status is clean", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, repo, worktree, command } = yield* cleanupFixture();
+        yield* command(repo, ["commit", "--allow-empty", "-m", "topic"]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "local edit\n");
+        yield* command(worktree, ["merge", "--autostash", "--no-ff", "--no-commit", "main"]);
+        expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
+        yield* command(worktree, ["merge", "--abort"]);
+        expect(yield* fs.readFileString(`${worktree}/tracked.txt`)).toBe("local edit\n");
       }),
     ),
   );
@@ -3076,21 +3240,21 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
-  it.live("preserves tracked edits written after the final status check", () =>
+  it.live("keeps all files when a late tracked edit blocks removal", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const fixture = yield* cleanupFixture();
-        fixture.setPolicy("tracked-changes");
-        fixture.editBeforeRemoval();
-        yield* fixture.fs.writeFileString(`${fixture.worktree}/notes.txt`, "untracked\n");
-        const report = yield* fixture.service.runNow;
+        const { service, fs, worktree, setPolicy, editBeforeRemoval } = yield* cleanupFixture();
+        setPolicy("tracked-changes");
+        editBeforeRemoval();
+        yield* fs.writeFileString(`${worktree}/notes.txt`, "untracked\n");
+        yield* fs.writeFileString(`${worktree}/.env`, "ignored\n");
+        const report = yield* service.runNow;
         expect(report.entries[0]).toMatchObject({ outcome: "failed", bytes: null, files: null });
         expect(report.bytesFreed).toBe(0);
         expect(report.entries[0]?.reason).toContain("contains modified or untracked files");
-        expect(yield* fixture.fs.readFileString(`${fixture.worktree}/tracked.txt`)).toBe(
-          "late edit\n",
-        );
-        expect(yield* fixture.fs.exists(`${fixture.worktree}/notes.txt`)).toBe(false);
+        expect(yield* fs.readFileString(`${worktree}/tracked.txt`)).toBe("late edit\n");
+        expect(yield* fs.readFileString(`${worktree}/notes.txt`)).toBe("untracked\n");
+        expect(yield* fs.readFileString(`${worktree}/.env`)).toBe("ignored\n");
       }),
     ),
   );
@@ -3130,38 +3294,44 @@ describe("storage cleanup reports and local file policies", () => {
         enableFiles();
         yield* fs.makeDirectory(config.browserArtifactsDir, { recursive: true });
         yield* fs.makeDirectory(config.logsDir, { recursive: true });
-        for (const name of ["one.png", "two.webm"]) {
-          const file = config.browserArtifactsDir + "/" + name;
-          yield* fs.writeFileString(file, "capture");
+        const screenshot = `${config.browserArtifactsDir}/one.png`;
+        const video = `${config.browserArtifactsDir}/two.webm`;
+        const currentLog = `${config.logsDir}/server.log`;
+        const rotatedLog = `${currentLog}.1`;
+        yield* fs.writeFileString(screenshot, "capture");
+        yield* fs.writeFileString(video, "start");
+        yield* fs.truncate(video, 1024 * 1024);
+        yield* fs.writeFileString(currentLog, "current");
+        yield* fs.writeFileString(rotatedLog, "log");
+        yield* fs.link(currentLog, `${currentLog}.2`);
+        for (const file of [screenshot, video, currentLog, rotatedLog]) {
           yield* fs.utimes(file, 1, 1);
         }
-        for (const name of ["server.log.1", "server.log.2", "server.log"]) {
-          const file = config.logsDir + "/" + name;
-          yield* fs.writeFileString(file, "log");
-          yield* fs.utimes(file, 1, 1);
-        }
+        const artifactBytes =
+          (yield* allocatedBytes(fs, screenshot)) + (yield* allocatedBytes(fs, video));
+        const logBytes = yield* allocatedBytes(fs, rotatedLog);
         const report = yield* service.runNow;
         expect(report.entries.filter((entry) => entry.kind !== "worktree")).toMatchObject([
           {
             kind: "browser-artifacts",
             outcome: "removed",
             reason: "Removed 2 browser artifacts",
-            bytes: 14,
+            bytes: artifactBytes,
             files: 2,
           },
           {
             kind: "logs",
             outcome: "removed",
             reason: "Removed 2 rotated logs",
-            bytes: 6,
+            bytes: logBytes,
             files: 2,
           },
         ]);
-        expect(report.bytesFreed).toBe(20);
+        expect(report.bytesFreed).toBe(artifactBytes + logBytes);
         expect(yield* fs.readDirectory(config.browserArtifactsDir)).toEqual([]);
-        expect(yield* fs.exists(config.logsDir + "/server.log")).toBe(true);
-        expect(yield* fs.exists(config.logsDir + "/server.log.1")).toBe(false);
-        expect(yield* fs.exists(config.logsDir + "/server.log.2")).toBe(false);
+        expect(yield* fs.readFileString(currentLog)).toBe("current");
+        expect(yield* fs.exists(rotatedLog)).toBe(false);
+        expect(yield* fs.exists(`${currentLog}.2`)).toBe(false);
       }),
     ),
   );
@@ -3219,13 +3389,13 @@ describe("storage cleanup reports and local file policies", () => {
     ),
   );
   it.live(
-    "removes a tracked-changes worktree when git clean removes over 1 MB of path output",
+    "removes a tracked-changes worktree even when listing untracked paths would exceed 1 MB",
     () =>
       runCleanupTest(
         Effect.gen(function* () {
           const { service, fs, worktree, command, setPolicy } = yield* cleanupFixture();
           setPolicy("tracked-changes");
-          // Commit one file in a deep directory so git clean prints every untracked file individually.
+          // A tracked sibling makes normal status list each untracked path individually.
           const deepDir = [
             "deep",
             "a".repeat(180),

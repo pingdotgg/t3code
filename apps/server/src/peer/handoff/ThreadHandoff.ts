@@ -486,17 +486,18 @@ const make = Effect.gen(function* () {
         Effect.flatMap((records) =>
           DateTime.now.pipe(
             Effect.map((now) => {
-              const messages: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+              const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
                 role: "assistant",
                 text,
                 createdAt: DateTime.formatIso(now),
               }));
-              let bytes = messages.reduce(
+              const messages: Array<OrchestratorMcpImportedMessage> = [];
+              let bytes = chunks.reduce(
                 (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
                 0,
               );
               for (const message of records.messages.toReversed()) {
-                if (messages.length === 2_000) break;
+                if (messages.length + chunks.length === 2_000) break;
                 if (
                   message.streaming ||
                   message.notification !== undefined ||
@@ -512,6 +513,12 @@ const make = Effect.gen(function* () {
                 bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
                 if (bytes > 4 * 1024 * 1024) break;
                 messages.push(imported);
+              }
+              if (chunks.length > 0) {
+                // Both import budgets favor recent messages. Keep the last exchange after the reports.
+                const user = messages.findIndex((message) => message.role === "user");
+                const assistant = messages.findIndex((message) => message.role === "assistant");
+                messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
               }
               return messages.reverse();
             }),
@@ -1274,18 +1281,11 @@ const make = Effect.gen(function* () {
   const start_: ThreadHandoff["Service"]["start_"] = () =>
     forkParked(
       Effect.gen(function* () {
-        const snapshot = yield* projections.getShellSnapshot().pipe(Effect.option);
+        const snapshot = yield* projections.getPendingHandoffSnapshot().pipe(Effect.option);
         // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
         yield* Effect.forEach(
-          Option.match(snapshot, {
-            onNone: () => [],
-            onSome: (shells) =>
-              shells.threads.filter(
-                (shell) =>
-                  shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
-              ),
-          }),
-          (shell) => settle(shell.id).pipe(Effect.forkIn(handoffs)),
+          Option.getOrUndefined(snapshot)?.threadIds ?? [],
+          (threadId) => settle(threadId).pipe(Effect.forkIn(handoffs)),
           { discard: true },
         );
         // Turns that ended from the snapshot on, during that sweep included, still settle.

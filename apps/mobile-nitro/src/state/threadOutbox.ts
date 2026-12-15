@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-outbox";
 import {
   AuthOrchestrationOperateScope,
+  type ChatAttachment,
   CommandId,
   EnvironmentId,
   MessageId,
@@ -241,8 +242,10 @@ const inFlight = new Set<MessageId>();
  */
 type DeliveredChat = Pick<
   QueuedNewChat,
-  "environmentId" | "threadId" | "messageId" | "text" | "createdAt"
-> & { readonly attachments: ReadonlyArray<{ readonly name: string }> };
+  "environmentId" | "threadId" | "messageId" | "text" | "createdAt" | "failure"
+> & {
+  readonly attachments: QueuedNewChat["attachments"] | ReadonlyArray<ChatAttachment>;
+};
 const deliveredChatsAtom = Atom.make<ReadonlyArray<DeliveredChat>>([]).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:thread-outbox:delivered"),
@@ -284,11 +287,11 @@ function pruneDelivered() {
   }
 }
 
-function finish(chat: QueuedNewChat) {
+function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] = chat.attachments) {
   attempts.delete(chat.messageId);
   discardAttachmentFiles(chat.attachments);
   releaseSavedModelPick(chat, chat.modelSelection);
-  const { environmentId, threadId, messageId, text, createdAt, attachments } = chat;
+  const { environmentId, threadId, messageId, text, createdAt } = chat;
   appAtomRegistry.set(deliveredChatsAtom, [
     ...appAtomRegistry.get(deliveredChatsAtom),
     { environmentId, threadId, messageId, text, createdAt, attachments },
@@ -331,8 +334,8 @@ async function deliver(chat: QueuedNewChat) {
     }
     const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments);
     if (uploaded._tag === "Failed") {
-      if (readEnvironmentReady(chat.environmentId)) await fail(chat, uploaded.message);
-      else scheduleRetry(chat);
+      if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(chat);
+      else await fail(chat, uploaded.message);
       return;
     }
     const workspace = await pullRequestWorkspace(chat);
@@ -389,7 +392,7 @@ async function deliver(chat: QueuedNewChat) {
       { reportFailure: false },
     );
     if (result._tag === "Success") {
-      await finish(chat);
+      await finish(chat, uploaded.references);
       return;
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
