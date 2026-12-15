@@ -6,6 +6,7 @@ import {
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
   PullRequestDiffResult,
+  PullRequestOperationError,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -30,6 +31,7 @@ it.effect("returns 200 JSON without 304 on POST pull request diffs and enforces 
   Effect.scoped(
     Effect.gen(function* () {
       let allowed = true;
+      let reads = 0;
       const currentDiff: PullRequestDiffResult = {
         patch: "diff --git a/a.ts b/a.ts\n+export const x = 1;\n",
         truncated: false,
@@ -39,7 +41,20 @@ it.effect("returns 200 JSON without 304 on POST pull request diffs and enforces 
         Layer.provide(PullRequestHttp.layer),
         Layer.provide(
           Layer.mock(PullRequestService.PullRequestService)({
-            diff: () => Effect.succeed(currentDiff),
+            withRoutingCredential: (input, operation) =>
+              input.expectedAccountId === undefined || input.expectedAccountId === "101"
+                ? operation
+                : Effect.fail(
+                    new PullRequestOperationError({
+                      operation: "routeIdentity",
+                      detail: "Account changed.",
+                    }),
+                  ),
+            diff: () =>
+              Effect.sync(() => {
+                reads++;
+                return currentDiff;
+              }),
           }),
         ),
         Layer.provide(
@@ -63,7 +78,7 @@ it.effect("returns 200 JSON without 304 on POST pull request diffs and enforces 
       const { handler, dispose } = HttpRouter.toWebHandler(routes, { disableLogger: true });
       yield* Effect.addFinalizer(() => Effect.promise(dispose));
 
-      const postDiff = (headers?: Record<string, string>) =>
+      const postDiff = (headers?: Record<string, string>, expectedAccountId?: string) =>
         Effect.promise(() =>
           handler(
             new Request("http://localhost/api/pull-requests/diff", {
@@ -71,6 +86,8 @@ it.effect("returns 200 JSON without 304 on POST pull request diffs and enforces 
               headers: { "content-type": "application/json", ...headers },
               body: JSON.stringify({
                 projectId: "project-1",
+                host: "github.com",
+                expectedAccountId,
                 repository: "owner/repo",
                 number: 42,
               }),
@@ -78,7 +95,14 @@ it.effect("returns 200 JSON without 304 on POST pull request diffs and enforces 
           ),
         );
 
-      const initial = yield* postDiff();
+      const mismatch = yield* postDiff(undefined, "202");
+      expect(mismatch.status).toBe(503);
+      expect(yield* Effect.promise(() => mismatch.json())).toMatchObject({
+        operation: "routeIdentity",
+      });
+      expect(reads).toBe(0);
+
+      const initial = yield* postDiff(undefined, "101");
       expect(initial.status).toBe(200);
       expect(initial.headers.get("content-type")).toBe("application/json");
       expect(decodeDiff(yield* Effect.promise(() => initial.json()))).toEqual(currentDiff);
@@ -91,7 +115,7 @@ it.effect("returns 200 JSON without 304 on POST pull request diffs and enforces 
       }
 
       allowed = false;
-      const forbidden = yield* postDiff();
+      const forbidden = yield* postDiff(undefined, "202");
       expect(forbidden.status).toBe(403);
     }),
   ),

@@ -1,0 +1,110 @@
+fragment InboxMessage on Comment {
+  createdAt
+  viewerDidAuthor
+  bodyText
+}
+
+fragment InboxPageInfo on PageInfo {
+  hasPreviousPage
+  startCursor
+}
+
+fragment InboxInlineComments on PullRequestReviewCommentConnection {
+  pageInfo {
+    ...InboxPageInfo
+  }
+  nodes {
+    ...InboxMessage
+  }
+}
+
+query InboxActivity($owner: String!, $name: String!, $number: Int!, $before: String) {
+  repository(owner: $owner, name: $name) {
+    issueOrPullRequest(number: $number) {
+      ... on Issue {
+        ...InboxMessage
+        author {
+          login
+          avatarUrl
+        }
+        issueActivity: timelineItems(last: 100, before: $before, itemTypes: [ISSUE_COMMENT]) {
+          pageInfo {
+            ...InboxPageInfo
+          }
+          nodes {
+            ... on IssueComment {
+              ...InboxMessage
+            }
+          }
+        }
+      }
+      ... on PullRequest {
+        ...InboxMessage
+        author {
+          login
+          avatarUrl
+        }
+        headRefOid
+        baseRefOid
+        pullActivity: timelineItems(
+          last: 100
+          before: $before
+          itemTypes: [
+            ISSUE_COMMENT
+            PULL_REQUEST_COMMIT
+            PULL_REQUEST_REVIEW
+            PULL_REQUEST_REVIEW_THREAD
+            REVIEW_REQUESTED_EVENT
+          ]
+        ) {
+          pageInfo {
+            ...InboxPageInfo
+          }
+          nodes {
+            ... on IssueComment {
+              ...InboxMessage
+            }
+            ... on PullRequestReview {
+              ...InboxMessage
+              submittedAt
+            }
+            ... on PullRequestReviewThread {
+              id
+              comments(last: 20) {
+                ...InboxInlineComments
+              }
+            }
+            ... on ReviewRequestedEvent {
+              createdAt
+              requestedReviewer {
+                ... on User {
+                  login
+                }
+              }
+            }
+            ... on PullRequestCommit {
+              commit {
+                committedDate
+                author {
+                  user {
+                    login
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+query InboxThreadActivity($id: ID!, $before: String!) {
+  node(id: $id) {
+    ... on PullRequestReviewThread {
+      comments(last: 100, before: $before) {
+        ...InboxInlineComments
+      }
+    }
+  }
+}

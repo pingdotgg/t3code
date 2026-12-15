@@ -1,4 +1,12 @@
 import {
+  InboxOutboxAction,
+  InboxPatchInput,
+  InboxDoneInput,
+  InboxError,
+  InboxListInput,
+  InboxListResult,
+} from "./inbox.ts";
+import {
   BrokerSandboxStartConversationInput,
   BrokerSandboxStartConversationResult,
   BrokerSandboxCreateInput,
@@ -735,6 +743,12 @@ export const WS_METHODS = {
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
 
+  inboxList: "inbox.list",
+  inboxPatch: "inbox.patch",
+  inboxOpen: "inbox.open",
+  inboxWatch: "inbox.watch",
+  inboxOutbox: "inbox.outbox",
+  inboxDone: "inbox.done",
   pullRequestsList: "pullRequests.list",
   pullRequestsListStats: "pullRequests.listStats",
   pullRequestsFilterOptions: "pullRequests.filterOptions",
@@ -1449,6 +1463,42 @@ const PullRequestRpcError = Schema.Union([
   PullRequestOperationError,
   EnvironmentAuthorizationError,
 ]);
+
+const WsInboxPatchRpc = Rpc.make(WS_METHODS.inboxPatch, {
+  payload: InboxPatchInput,
+  success: Schema.Struct({ patch: Schema.String, truncated: Schema.Boolean }),
+  error: Schema.Union([InboxError, EnvironmentAuthorizationError]),
+});
+const WsInboxOpenRpc = Rpc.make(WS_METHODS.inboxOpen, {
+  payload: Schema.Struct({ expectedAccountId: TrimmedNonEmptyString }),
+  success: ProjectId,
+  error: Schema.Union([InboxError, EnvironmentAuthorizationError]),
+});
+
+const WsInboxListRpc = Rpc.make(WS_METHODS.inboxList, {
+  payload: InboxListInput,
+  success: InboxListResult,
+  error: Schema.Union([InboxError, EnvironmentAuthorizationError]),
+});
+
+const WsInboxWatchRpc = Rpc.make(WS_METHODS.inboxWatch, {
+  payload: InboxListInput,
+  success: InboxListResult,
+  error: Schema.Union([InboxError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsInboxOutboxRpc = Rpc.make(WS_METHODS.inboxOutbox, {
+  payload: InboxOutboxAction,
+  success: Schema.Void,
+  error: Schema.Union([InboxError, EnvironmentAuthorizationError]),
+});
+
+const WsInboxDoneRpc = Rpc.make(WS_METHODS.inboxDone, {
+  payload: InboxDoneInput,
+  success: Schema.Void,
+  error: Schema.Union([InboxError, EnvironmentAuthorizationError]),
+});
 
 const WsPullRequestsListRpc = Rpc.make(WS_METHODS.pullRequestsList, {
   payload: PullRequestListInput,
@@ -2944,6 +2994,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
+  WsInboxPatchRpc,
+  WsInboxOpenRpc,
+  WsInboxListRpc,
+  WsInboxWatchRpc,
+  WsInboxOutboxRpc,
+  WsInboxDoneRpc,
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,
   WsPullRequestsFilterOptionsRpc,

@@ -1963,6 +1963,33 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
+    inboxOpen: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:inbox:open",
+      tag: WS_METHODS.inboxOpen,
+    }),
+    inboxPatch: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:inbox:patch",
+      tag: WS_METHODS.inboxPatch,
+      idleTtlMs: 0,
+    }),
+    inboxList: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:inbox:list",
+      tag: WS_METHODS.inboxList,
+      staleTimeMs: 30_000,
+    }),
+    inboxWatch: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:inbox:watch",
+      tag: WS_METHODS.inboxWatch,
+      idleTtlMs: 0,
+    }),
+    inboxOutbox: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:inbox:outbox",
+      tag: WS_METHODS.inboxOutbox,
+    }),
+    inboxDone: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:inbox:done",
+      tag: WS_METHODS.inboxDone,
+    }),
     list: actionPatchedQuery(
       createEnvironmentRpcQueryAtomFamily(runtime, {
         label: listLabel,

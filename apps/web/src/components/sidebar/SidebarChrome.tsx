@@ -1,5 +1,12 @@
+import { useInboxNavigation } from "../inbox/useInbox";
 import { APP_BASE_NAME, APP_WORDMARK_LABEL } from "../../branding";
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  InboxIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -238,6 +245,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
+  const inbox = useInboxNavigation();
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
@@ -302,6 +310,28 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Settings`}
             onClick={handleSettingsClick}
           />
+          {inbox.available && !hiddenEntries.includes("inbox") ? (
+            <SidebarUtilityItem
+              icon={
+                <>
+                  <InboxIcon />
+                  {inbox.count > 0 ? (
+                    <span
+                      aria-hidden
+                      className="absolute -end-1 -top-1 rounded-full bg-primary px-1 text-3xs font-medium leading-3.5 tabular-nums text-primary-foreground"
+                    >
+                      {inbox.count > 99 ? "99+" : inbox.count + (inbox.hasMore ? "+" : "")}
+                    </span>
+                  ) : null}
+                </>
+              }
+              label={inbox.count ? gt`Inbox (${{ count: inbox.count }})` : gt`Inbox`}
+              onClick={() => {
+                closeMobileSidebar();
+                void navigate({ to: "/inbox" });
+              }}
+            />
+          ) : null}
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}

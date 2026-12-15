@@ -17,6 +17,39 @@ import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
+export const NOTIFICATION_EVENTS = [
+  {
+    id: "agent-comments",
+    key: "notifyAgentComments",
+    title: msg("Agent comments"),
+    description: msg("When an agent leaves comments in a local repository."),
+  },
+  {
+    id: "notify-completions",
+    key: "notifyCompletions",
+    title: msg("Completions"),
+    description: msg("When a thread finishes or a review guide is ready."),
+  },
+  {
+    id: "notify-failures",
+    key: "notifyFailures",
+    title: msg("Failures"),
+    description: msg("When a thread or review guide fails, or a usage limit is reached."),
+  },
+  {
+    id: "notify-input",
+    key: "notifyInputRequests",
+    title: msg("Input requests"),
+    description: msg("When an agent needs input or a guest makes a request."),
+  },
+  {
+    id: "notify-approvals",
+    key: "notifyApprovalRequests",
+    title: msg("Approval requests"),
+    description: msg("When an agent needs approval."),
+  },
+] as const;
+
 export type SettingsPath =
   | "/settings/projects"
   | "/settings/general"
@@ -25,6 +58,8 @@ export type SettingsPath =
   | "/settings/appearance"
   | "/settings/chat"
   | "/settings/diffs"
+  | "/settings/inbox"
+  | "/settings/notifications"
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
@@ -108,6 +143,8 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
   "/settings/diffs": msg("Diffs & pull requests"),
+  "/settings/inbox": msg("Inbox"),
+  "/settings/notifications": msg("Notifications"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
@@ -152,6 +189,8 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/appearance",
       "/settings/chat",
       "/settings/diffs",
+      "/settings/inbox",
+      "/settings/notifications",
       "/settings/keybindings",
       "/settings/voice",
       "/settings/snap-shot",
@@ -850,15 +889,64 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
   },
   {
+    id: "inbox-groups",
+    title: msg("Groups"),
+    to: "/settings/inbox",
+    searchTerms: [msg("GitHub notifications count")],
+  },
+  {
+    id: "inbox-rules",
+    title: msg("Rules"),
+    to: "/settings/inbox",
+    searchTerms: [msg("repository organization author mention review request")],
+  },
+  {
+    id: "inbox-background-sync",
+    title: msg("Background sync"),
+    to: "/settings/inbox",
+  },
+  {
+    id: "inbox-save-previews",
+    title: msg("Save offline previews"),
+    to: "/settings/inbox",
+  },
+  {
+    id: "inbox-own-pull-requests",
+    title: msg("My own pull requests"),
+    to: "/settings/inbox",
+  },
+  {
+    id: "inbox-own-issues",
+    title: msg("My own issues"),
+    to: "/settings/inbox",
+  },
+  {
     id: "thread-notifications",
-    title: msg("Thread notifications"),
-    to: "/settings/general",
+    title: msg("System notifications"),
+    to: "/settings/notifications",
     searchTerms: [msg("notification sound alert completion input approval desktop")],
+  },
+  ...NOTIFICATION_EVENTS.map(({ id, title, description }) => ({
+    id,
+    title,
+    to: "/settings/notifications" as const,
+    searchTerms: [description],
+  })),
+  {
+    id: "inbox-activity",
+    title: msg("Inbox activity"),
+    to: "/settings/notifications",
+    searchTerms: [msg("GitHub notifications count")],
+  },
+  {
+    id: "notification-sound",
+    title: msg("Notification sound"),
+    to: "/settings/notifications",
   },
   {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
-    to: "/settings/general",
+    to: "/settings/notifications",
     searchTerms: [msg("notification toast popup completion input approval failure")],
   },
   {
@@ -1752,6 +1840,8 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/appearance": null,
   "/settings/chat": null,
   "/settings/diffs": null,
+  "/settings/inbox": null,
+  "/settings/notifications": null,
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
@@ -1786,6 +1876,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
 ]);
 // Section anchors that moved but are not search results themselves.
 const MOVED_SECTION_ANCHORS: ReadonlyMap<string, SettingsPath> = new Map([
+  ["notifications", "/settings/notifications"],
   ["authorized-clients", "/settings/access"],
   ["text-generation", "/settings/threads"],
   ["about", "/settings/about"],

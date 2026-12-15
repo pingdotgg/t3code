@@ -277,7 +277,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     );
   });
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
-  const detail = createEnvironmentQueryAtomFamily(runtime, {
+  const detailQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (
@@ -290,22 +290,32 @@ export function createIssueEnvironmentAtoms<R, E>(
       const {
         target: { environmentId },
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-      return yield* readOwing(detail({ environmentId, input }), (refresh) =>
+      return yield* readOwing(detailQuery({ environmentId, input }), (refresh) =>
         request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input),
       );
     }),
   });
-  const detailRef = ({ projectId, tracker, host, scope, key }: IssueRef): IssueRef => ({
+  const detailRef = ({
+    projectId,
+    tracker,
+    host,
+    scope,
+    key,
+    expectedAccountId,
+  }: IssueRef): IssueRef => ({
+    ...(expectedAccountId === undefined ? {} : { expectedAccountId }),
     projectId,
     tracker,
     ...(host === undefined ? {} : { host }),
     scope,
     key,
   });
+  const detail: typeof detailQuery = ({ environmentId, input }, mountScope) =>
+    detailQuery({ environmentId, input: detailRef(input) }, mountScope);
   const refreshDetail = (
-    { environmentId, input }: { readonly environmentId: EnvironmentId; readonly input: IssueRef },
+    target: Parameters<typeof detail>[0],
     registry: AtomRegistry.AtomRegistry,
-  ) => Effect.sync(() => registry.refresh(detail({ environmentId, input: detailRef(input) })));
+  ) => Effect.sync(() => registry.refresh(detail(target)));
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
@@ -374,7 +384,14 @@ export function createIssueEnvironmentAtoms<R, E>(
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId, input }) =>
-          JSON.stringify([environmentId, input.projectId, input.scope, input.key, input.cursor]),
+          JSON.stringify([
+            environmentId,
+            input.projectId,
+            input.scope,
+            input.key,
+            input.cursor,
+            input.expectedAccountId,
+          ]),
       },
     }),
     /** Read when the composer opens: what a scope offers a new issue changes with a commit. */

@@ -1,5 +1,9 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  type ClientSettingsPatch,
+  DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -10,6 +14,7 @@ import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.lo
 
 const state = vi.hoisted(() => ({
   mode: "notifications",
+  preferences: {} as ClientSettingsPatch,
   inApp: false,
   toast: vi.fn(),
   closeToast: vi.fn(),
@@ -86,6 +91,8 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
     return () => state.settingsListeners.delete(listener);
   }) as never,
   getClientSettings: (() => ({
+    ...DEFAULT_CLIENT_SETTINGS,
+    ...state.preferences,
     notificationMode: state.mode,
     inAppNotificationsEnabled: state.inApp,
     sidebarProjectGroupingMode: "repository",
@@ -143,6 +150,7 @@ const thread = {
   title: "Test thread",
   archivedAt: null as string | null,
   hasPendingApprovals: false,
+  latestRunHasAgentComments: false,
   hasPendingUserInput: false,
   pendingRequestId: "request-1",
   session: null as { status: string } | null,
@@ -175,6 +183,7 @@ function toV2ThreadShell(input: typeof thread) {
     createdBy: "user",
     creationSource: "web",
     latestRunId: latestTurn.turnId,
+    latestRunHasAgentComments: input.latestRunHasAgentComments,
     activeRunId: null,
     status:
       latestTurn.state === "completed"
@@ -226,6 +235,7 @@ function setup() {
   const testRegistry = registry;
   stack.defer(() => testRegistry.dispose());
   state.mode = "notifications";
+  state.preferences = {};
   state.inApp = false;
   state.settingsListeners.clear();
   useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
@@ -270,6 +280,44 @@ function setup() {
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
+
+it.each([
+  { comments: true, completions: true, expected: ["Agent comments"] },
+  { comments: true, completions: false, expected: ["Agent comments"] },
+  { comments: false, completions: true, expected: ["Thread completed"] },
+  { comments: false, completions: false, expected: [] },
+])(
+  "sends at most one system alert for a completed review (comments $comments, completions $completions)",
+  async ({ comments, completions, expected }) => {
+    await using app = setup();
+    state.mode = "notifications-and-sound";
+    state.preferences = { notifyAgentComments: comments, notifyCompletions: completions };
+    app.start();
+    const latestTurn = {
+      turnId: "turn",
+      state: "completed",
+      completedAt: "2026-09-13T07:00:01.000Z",
+    };
+    state.shells.set("one", shell({ latestRunHasAgentComments: true, latestTurn }));
+    expect(TestNotification.sent.map(({ title }) => title)).toEqual(expected);
+    state.shells.set("two", shell({ latestTurn }));
+    expect(TestNotification.sent).toHaveLength(expected.length + Number(completions));
+    expect(state.sound).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("filters system alerts by request type without suppressing in-app toasts", async () => {
+  await using app = setup();
+  state.preferences = { notifyApprovalRequests: false };
+  state.inApp = true;
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  state.shells.set("two", shell({ hasPendingUserInput: true }));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Input needed"]);
+  focused = true;
+  state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "request-2" }));
+  expect(state.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Approval needed" }));
+});
 
 it.each(["hasPendingApprovals"] as const)(
   "badges %s and clears when notifications are disabled",

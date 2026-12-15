@@ -1,0 +1,497 @@
+import {
+  InboxError,
+  InboxDoneInput,
+  type InboxEntry,
+  type InboxListInput,
+} from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import type { GraphQLClientError } from "effect/graphql";
+
+import { makeInboxActivity, type ActivityFields } from "./GitHubInboxActivity.ts";
+import { makeInboxPatch } from "./GitHubInboxPatch.ts";
+import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
+import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
+import * as GitHubRest from "./GitHubRest.ts";
+
+const host = "github.com";
+// GitHub notifications require a personal credential before the account is verified and pinned.
+const inboxIdentity = { host, cwd: ".", personal: true } as const;
+const notificationPageSize = 50;
+const searchPageSize = 100;
+const lastSearchPage = 1000 / searchPageSize;
+const isNotificationThreadId = Schema.is(InboxDoneInput.fields.threadId);
+const notification = Schema.Struct({
+  id: Schema.String,
+  reason: Schema.String,
+  updated_at: Schema.String,
+  repository: Schema.optional(Schema.NullOr(Schema.Struct({ full_name: Schema.String }))),
+  subject: Schema.Struct({
+    title: Schema.String,
+    type: Schema.String,
+    url: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+});
+const notifications = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(notification)));
+const thread = Schema.decodeEffect(Schema.fromJsonString(notification));
+
+const authored = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      total_count: Schema.optional(Schema.Int),
+      incomplete_results: Schema.optional(Schema.Boolean),
+      items: Schema.Array(
+        Schema.Struct({
+          number: Schema.Int,
+          title: Schema.String,
+          updated_at: Schema.String,
+          repository_url: Schema.String,
+          user: Schema.optional(
+            Schema.NullOr(Schema.Struct({ avatar_url: Schema.optional(Schema.String) })),
+          ),
+          pull_request: Schema.optional(Schema.Unknown),
+        }),
+      ),
+    }),
+  ),
+);
+
+function inboxError(
+  cause:
+    | GitHubPullRequestApi.GitHubPullRequestApiError
+    | GraphQLClientError.GraphQLClientError
+    | Schema.SchemaError
+    | InboxError,
+) {
+  switch (cause._tag) {
+    case "InboxError":
+      return cause;
+    case "GitHubCliMissingError":
+    case "GitHubHostDisabledError":
+    case "GitHubNotSignedInError":
+    case "GitHubApiAuthenticationError":
+      return new InboxError({ reason: "unavailable", cause });
+    case "GitHubApiRateLimitError":
+    case "SourceControlRateLimitPausedError":
+      return new InboxError({ reason: "rate-limited", cause });
+    case "GitHubApiResponseError":
+      if (GitHubRequestPolicy.isForbiddenResponse(cause))
+        return new InboxError({ reason: "denied", cause });
+  }
+  return new InboxError({ reason: "failed", cause });
+}
+
+function validRepository(repository: string) {
+  return /^[a-z\d-]+\/[a-z\d_.-]+$/i.test(repository) && !/\/\.{1,2}$/.test(repository);
+}
+
+function entry(input: Omit<InboxEntry, "url">): InboxEntry | null {
+  if (
+    !validRepository(input.repository) ||
+    !Number.isSafeInteger(input.number) ||
+    input.number <= 0 ||
+    !input.title.trim() ||
+    !Number.isFinite(Date.parse(input.updatedAt))
+  )
+    return null;
+  const section = input.type === "issue" ? "issues" : "pull";
+  return {
+    ...input,
+    title: input.title.trim(),
+    url: `https://github.com/${input.repository}/${section}/${input.number}`,
+  };
+}
+
+function avatar(url: string | undefined) {
+  return url?.startsWith("https://avatars.githubusercontent.com/") ? { authorAvatarUrl: url } : {};
+}
+
+const itemKey = (item: InboxEntry) => `${item.repository.toLowerCase()}/${item.number}`;
+const hasNext = (response: GitHubRest.GitHubRestResponse) =>
+  response.headers["link"]?.includes('rel="next"') === true;
+
+interface NotificationPage {
+  threadIds: string;
+  entries: InboxEntry[];
+  hasMore: boolean;
+  modified: string | undefined;
+  nextPoll: number;
+}
+
+interface SearchPage {
+  entries: InboxEntry[];
+  hasMore: boolean;
+  truncated: boolean;
+  etag: string;
+}
+
+function makeFeed() {
+  return {
+    gate: Semaphore.makeUnsafe(1),
+    pages: new Map<number, NotificationPage>(),
+    searches: new Map<string, SearchPage>(),
+    activity: new Map<string, { updatedAt: string; fields: ActivityFields }>(),
+  };
+}
+
+function intervalSeconds(response: GitHubRest.GitHubRestResponse) {
+  const interval = Number(response.headers["x-poll-interval"]);
+  return Number.isSafeInteger(interval) && interval > 0 && interval <= 2_147_483 ? interval : 60;
+}
+
+function notificationLink(repository: string, path: string) {
+  const repo = "https://github.com/" + repository;
+  if (/^discussions\/\d+$/.test(path) || /^actions\/runs\/\d+$/.test(path))
+    return repo + "/" + path;
+  if (/^commits\/[0-9a-f]{40}$/i.test(path)) return repo + "/commit/" + path.slice(8);
+  if (/^check-runs\/\d+$/.test(path)) return repo + "/runs/" + path.slice(11);
+  if (/^releases\/\d+$/.test(path)) return repo + "/releases";
+  if (/^security-advisories\/GHSA-[a-z0-9-]+$/i.test(path))
+    return repo + "/security/advisories/" + path.slice(20);
+  return "https://github.com/notifications";
+}
+
+function notificationEntry({
+  subject,
+  repository,
+  id,
+  reason,
+  updated_at,
+}: typeof notification.Type): InboxEntry | null {
+  if (!isNotificationThreadId(id) || !Number.isFinite(Date.parse(updated_at))) return null;
+  const name = repository?.full_name;
+  const fullName = name && validRepository(name) ? name : "GitHub";
+  const prefix = "https://api.github.com/repos/" + fullName + "/";
+  const path = subject.url?.toLowerCase().startsWith(prefix.toLowerCase())
+    ? subject.url.slice(prefix.length)
+    : "";
+  const subjectType = subject.type.trim() || "Notification";
+  const common = {
+    repository: fullName,
+    title: subject.title.trim() || subjectType,
+    updatedAt: updated_at,
+    author: null,
+    reason,
+    threadId: id,
+  };
+  const number = /^(?:pulls|issues)\/(\d+)$/.exec(path)?.[1];
+  if (number && (subjectType === "Issue" || subjectType === "PullRequest")) {
+    const item = entry({
+      ...common,
+      number: Number(number),
+      type: subjectType === "PullRequest" ? "pullRequest" : "issue",
+    });
+    if (item) return item;
+  }
+  return {
+    ...common,
+    type: "notification",
+    subjectType,
+    number: 0,
+    url: notificationLink(fullName, path),
+  };
+}
+
+export const make = Effect.gen(function* () {
+  const api = yield* GitHubRest.GitHubRest;
+  const identity = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+  const readActivity = yield* makeInboxActivity;
+
+  const getCredentialFingerprint = Effect.fn("GitHubInbox.getCredentialFingerprint")(
+    () =>
+      api.credential(host, { personal: true }).pipe(Effect.map(({ fingerprint }) => fingerprint)),
+    Effect.mapError(inboxError),
+  );
+
+  // Different credentials for the same account can see different repositories.
+  const feeds = yield* Cache.make({
+    capacity: 4,
+    lookup: (_key: string) => Effect.sync(makeFeed),
+  });
+
+  const withFeed = <A, E>(
+    use: (
+      feed: ReturnType<typeof makeFeed>,
+      accountId: string,
+      viewer: string,
+      credentialFingerprint: string,
+    ) => Effect.Effect<A, E>,
+  ) =>
+    identity.withVerifiedCredential(inboxIdentity, ({ accountId, viewer, credentialFingerprint }) =>
+      Cache.get(feeds, `${accountId}\0${credentialFingerprint}`).pipe(
+        Effect.flatMap((feed) =>
+          feed.gate.withPermit(use(feed, accountId, viewer, credentialFingerprint)),
+        ),
+      ),
+    );
+
+  const getIdentity = Effect.fn("GitHubInbox.getIdentity")(
+    () =>
+      identity.withVerifiedCredential(
+        inboxIdentity,
+        ({ accountId, viewer, credentialFingerprint }) =>
+          Effect.succeed({ accountId, viewer, credentialFingerprint }),
+      ),
+    Effect.mapError(inboxError),
+  );
+
+  const readNotifications = Effect.fn("GitHubInbox.readNotifications")(function* (
+    pages: Map<number, NotificationPage>,
+    page: number,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const previous = pages.get(page);
+    if (previous && previous.nextPoll > now) return previous;
+    const response = yield* api.rest({
+      host,
+      operation: "inboxNotifications",
+      path: `notifications?all=true&is_done=false&per_page=${notificationPageSize}&page=${page}`,
+      ...(previous?.modified ? { ifModifiedSince: previous.modified } : {}),
+      allowReserve: false,
+    });
+    const nextPoll = (yield* Clock.currentTimeMillis) + intervalSeconds(response) * 1000;
+    const modified = response.headers["last-modified"];
+    if (response.status === 304 && previous) {
+      previous.nextPoll = nextPoll;
+      previous.modified = modified ?? previous.modified;
+      if (response.headers["link"] !== undefined) previous.hasMore = hasNext(response);
+      return previous;
+    }
+    const rows = yield* notifications(response.body);
+    const entries = rows.map(notificationEntry).filter((item) => item !== null);
+    const threadIds = rows.map((row) => row.id).join(",");
+    // Offset pagination shifts after new notifications or Done. Rebuild trailing pages
+    // on their next allowed read even if their newest timestamp did not change.
+    if (previous?.threadIds !== threadIds) {
+      for (const [index, trailing] of pages) if (index > page) trailing.modified = undefined;
+    }
+    const current = { entries, threadIds, hasMore: hasNext(response), modified, nextPoll };
+    pages.delete(page);
+    pages.set(page, current);
+    // Avoid evicting a page until GitHub permits us to fetch it again.
+    if (pages.size > 100) {
+      for (const [index, cached] of pages) {
+        if (index !== 1 && cached.nextPoll <= now) pages.delete(index);
+        if (pages.size <= 100) break;
+      }
+    }
+    return current;
+  });
+
+  const readAuthored = Effect.fn("GitHubInbox.readAuthored")(function* (
+    searches: Map<string, SearchPage>,
+    input: InboxListInput,
+    viewer: string,
+    page: number,
+  ) {
+    const entries: InboxEntry[] = [];
+    // GitHub search exposes at most 1,000 results, regardless of the total count.
+    if ((!input.ownIssues && !input.ownPullRequests) || page > lastSearchPage) return null;
+    const kind =
+      input.ownIssues && input.ownPullRequests ? "" : input.ownIssues ? " is:issue" : " is:pr";
+    const q = encodeURIComponent(`author:${viewer} is:open${kind}`);
+    const path = `search/issues?q=${q}&sort=updated&order=desc&per_page=${searchPageSize}&page=${page}`;
+    const previous = searches.get(path);
+    const response = yield* api.rest({
+      host,
+      operation: "inboxAuthored",
+      path,
+      ...(previous ? { ifNoneMatch: previous.etag } : {}),
+      allowReserve: false,
+    });
+    if (response.status === 304 && previous) return previous;
+    const { items, total_count, incomplete_results } = yield* authored(response.body);
+    for (const row of items) {
+      const repository = /^https:\/\/api\.github\.com\/repos\/(.+)$/.exec(row.repository_url)?.[1];
+      if (!repository) continue;
+      const item = entry({
+        repository,
+        number: row.number,
+        type: row.pull_request ? "pullRequest" : "issue",
+        title: row.title,
+        updatedAt: row.updated_at,
+        author: viewer,
+        ...avatar(row.user?.avatar_url),
+        reason: null,
+        threadId: null,
+      });
+      if (item) entries.push(item);
+    }
+    const current = {
+      entries,
+      hasMore: page < lastSearchPage && hasNext(response),
+      truncated: (total_count ?? 0) > 1000 || incomplete_results === true,
+    };
+    const etag = response.headers["etag"];
+    if (etag && !incomplete_results) searches.set(path, { ...current, etag });
+    else searches.delete(path);
+    return current;
+  });
+
+  const list = Effect.fn("GitHubInbox.list")(
+    (input: InboxListInput, expectedCredential?: string) =>
+      withFeed((feed, accountId, viewer, credentialFingerprint) =>
+        Effect.gen(function* () {
+          if (expectedCredential !== undefined && expectedCredential !== credentialFingerprint)
+            return yield* new InboxError({ reason: "account-changed" });
+          const page = input.page ?? 1;
+          const [notificationsResult, authoredResult] = yield* Effect.all(
+            [readNotifications(feed.pages, page), readAuthored(feed.searches, input, viewer, page)],
+            { concurrency: 2, mode: "result" },
+          );
+          const pending = Result.getOrNull(notificationsResult);
+          const own = Result.getOrNull(authoredResult);
+          if (Result.isFailure(notificationsResult) && !own)
+            return yield* notificationsResult.failure;
+          const extras = new Map(own?.entries.map((item) => [itemKey(item), item]));
+          const rows = (pending?.entries ?? []).map((item) => {
+            const key = itemKey(item);
+            const extra = extras.get(key);
+            if (!extra) return item;
+            extras.delete(key);
+            return {
+              ...item,
+              author: viewer,
+              ...avatar(extra.authorAvatarUrl),
+              updatedAt: extra.updatedAt > item.updatedAt ? extra.updatedAt : item.updatedAt,
+            };
+          });
+          rows.push(...extras.values());
+          const enriched = yield* Effect.all(
+            rows.map((item) => {
+              if (item.type === "notification") return Effect.succeed(item);
+              const key = itemKey(item);
+              const cached = feed.activity.get(key);
+              const combine = (fields: ActivityFields) => ({
+                ...item,
+                ...fields,
+                author: item.author ?? fields.author,
+              });
+              if (cached?.updatedAt === item.updatedAt) {
+                feed.activity.delete(key);
+                feed.activity.set(key, cached);
+                return Effect.succeed(combine(cached.fields));
+              }
+              return readActivity(item, viewer).pipe(
+                // A transient failure must not advance the client's notification watermark.
+                Effect.catchTags({
+                  GitHubApiNotFoundError: () => Effect.succeed({ author: null }),
+                  GitHubApiResponseError: (error) =>
+                    GitHubRequestPolicy.isForbiddenResponse(error)
+                      ? Effect.succeed({ author: null })
+                      : Effect.fail(error),
+                }),
+                Effect.map((fields) => {
+                  feed.activity.set(key, { updatedAt: item.updatedAt, fields });
+                  return combine(fields);
+                }),
+              );
+            }),
+            { concurrency: "unbounded", mode: "result" },
+          );
+          if (feed.activity.size > 5000) {
+            for (const key of feed.activity.keys()) {
+              feed.activity.delete(key);
+              if (feed.activity.size <= 5000) break;
+            }
+          }
+          const authorFailure = enriched.find(Result.isFailure);
+          const partial = {
+            ...(Result.isFailure(notificationsResult) && {
+              notifications: inboxError(notificationsResult.failure).reason,
+            }),
+            ...(Result.isFailure(authoredResult) && {
+              authored: inboxError(authoredResult.failure).reason,
+            }),
+            ...(authorFailure && { authors: inboxError(authorFailure.failure).reason }),
+          };
+          const entries = enriched.map((result, index) =>
+            Result.isSuccess(result) ? result.success : rows[index]!,
+          );
+          return {
+            viewer,
+            accountId,
+            entries,
+            hasMore: Boolean(pending?.hasMore || own?.hasMore),
+            notificationsHaveMore: pending?.hasMore ?? false,
+            pollAfterSeconds: pending
+              ? Math.max(1, Math.ceil((pending.nextPoll - (yield* Clock.currentTimeMillis)) / 1000))
+              : 60,
+            ...(own?.truncated && { truncated: true as const }),
+            ...(Object.keys(partial).length > 0 && { partial }),
+          };
+        }),
+      ),
+    Effect.mapError(inboxError),
+  );
+
+  const complete = Effect.fn("GitHubInbox.complete")(function* (input: InboxDoneInput) {
+    const path = `notifications/threads/${input.threadId}`;
+    if (input.updatedAt !== undefined) {
+      if (!Number.isFinite(Date.parse(input.updatedAt)))
+        return yield* new InboxError({ reason: "failed" });
+      const response = yield* api.rest({
+        host,
+        operation: "inboxThread",
+        path,
+        allowReserve: true,
+      });
+      const current = notificationEntry(yield* thread(response.body));
+      if (
+        !current ||
+        current.threadId !== input.threadId ||
+        (input.repository && input.repository.toLowerCase() !== current.repository.toLowerCase()) ||
+        (input.number !== undefined && input.number !== current.number)
+      ) {
+        return yield* new InboxError({ reason: "failed" });
+      }
+      // GitHub has no conditional Done. Another event can arrive between GET and DELETE,
+      // so versioned actions only acknowledge the snapshot in the local receipt store.
+      return current;
+    }
+    yield* api.rest({
+      host,
+      operation: "inboxDone",
+      method: "DELETE",
+      path,
+      discardSuccessBody: true,
+      allowReserve: true,
+    });
+    return null;
+  });
+
+  const done = Effect.fn("GitHubInbox.done")(
+    (input: InboxDoneInput) =>
+      withFeed((feed, accountId) =>
+        Effect.gen(function* () {
+          if (accountId !== input.expectedAccountId)
+            return yield* new InboxError({ reason: "account-changed" });
+          if (!isNotificationThreadId(input.threadId))
+            return yield* new InboxError({ reason: "failed" });
+          const current = yield* complete(input).pipe(
+            Effect.catchTags({ GitHubApiNotFoundError: () => Effect.succeed(null) }),
+          );
+          for (const cached of feed.pages.values()) {
+            cached.modified = undefined;
+            cached.entries = cached.entries.flatMap((item) => {
+              if (item.threadId !== input.threadId) return item;
+              if (!current) return [];
+              return Date.parse(current.updatedAt) > Date.parse(item.updatedAt) ? current : item;
+            });
+          }
+        }),
+      ),
+    Effect.mapError(inboxError),
+  );
+  return {
+    list,
+    done,
+    getIdentity,
+    getCredentialFingerprint,
+    patch: makeInboxPatch(api, identity),
+  };
+});

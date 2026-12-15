@@ -435,6 +435,11 @@ export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
+  notifyAgentComments: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  notifyCompletions: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  notifyFailures: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  notifyInputRequests: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  notifyApprovalRequests: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   inAppNotificationsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   diffColorScheme: DiffColorScheme.pipe(
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),

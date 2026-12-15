@@ -1,4 +1,10 @@
 import type {
+  InboxDoneInput,
+  InboxError,
+  InboxListInput,
+  InboxListResult,
+  InboxPatchInput,
+  PullRequestDiffResult,
   SourceControlAppAccess,
   SourceControlProviderKind,
   SourceControlSignInError,
@@ -68,6 +74,23 @@ export interface SourceControlDriverInstance {
     HttpClientError.HttpClientError,
     Scope.Scope
   >;
+  readonly inbox?: {
+    readonly getCredentialFingerprint: () => Effect.Effect<string, InboxError>;
+    readonly getIdentity: () => Effect.Effect<
+      {
+        readonly accountId: string;
+        readonly viewer: string;
+        readonly credentialFingerprint: string;
+      },
+      InboxError
+    >;
+    readonly list: (
+      input: InboxListInput,
+      expectedCredential?: string,
+    ) => Effect.Effect<Omit<InboxListResult, "projectId">, InboxError>;
+    readonly patch?: (input: InboxPatchInput) => Effect.Effect<PullRequestDiffResult, InboxError>;
+    readonly done: (input: InboxDoneInput) => Effect.Effect<void, InboxError>;
+  };
   readonly signIn?: SourceControlSignIn;
   /** Whether the server's account on `host` starred `repository` (`owner/name`). */
   readonly isRepositoryStarred?: (host: string, repository: string) => Effect.Effect<boolean>;

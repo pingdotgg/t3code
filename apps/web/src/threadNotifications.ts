@@ -1,17 +1,13 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
-import { msg, type Msg } from "gt-react";
 
 import completionUrl from "./assets/notification-completion.mp3";
 import inputUrl from "./assets/notification-input.mp3";
 
 type NotificationMode = ClientSettings["notificationMode"];
-export const NOTIFICATION_MODE_LABELS = {
-  off: msg({ context: "notification setting, no notifications or sound" })`Off`,
-  notifications: msg("Notifications only"),
-  sound: msg("Sound only"),
-  "notifications-and-sound": msg("Notifications with sound"),
-} satisfies Record<NotificationMode, string | Msg>;
+export function notificationMode(desktop: boolean, sound: boolean): NotificationMode {
+  return desktop ? (sound ? "notifications-and-sound" : "notifications") : sound ? "sound" : "off";
+}
 
 export function hasNotificationSound(mode: NotificationMode) {
   return mode === "sound" || mode === "notifications-and-sound";

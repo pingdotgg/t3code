@@ -1,4 +1,4 @@
-import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
+import { hasAgentReviewComment, makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   isDelegatedAppThread,
@@ -1379,6 +1379,7 @@ export const layer: Layer.Layer<
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
         const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
+        let hasAgentComments = false;
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
         let idleFlushClosed = false;
@@ -1404,7 +1405,10 @@ export const layer: Layer.Layer<
                   ? yield* input.loadDroppedInlineHandoffs()
                   : undefined;
               return yield* writeFinalRunEvents({
-                run: input.run,
+                run:
+                  hasAgentComments && settledTerminal.status === "completed"
+                    ? { ...input.run, hasAgentComments: true }
+                    : input.run,
                 rootNode: input.rootNode,
                 checkpointScope: input.checkpointScope,
                 providerThread,
@@ -1939,6 +1943,14 @@ export const layer: Layer.Layer<
                   }
               : {}),
           });
+          if (
+            !hasAgentComments &&
+            storedEvents.length > 0 &&
+            streamedThreadId(deliveredEvent) === input.run.threadId &&
+            hasAgentReviewComment(deliveredEvent)
+          ) {
+            hasAgentComments = true;
+          }
           if (isRootProviderThreadUpdate && rootTerminalAlreadySeen && storedEvents.length === 0) {
             yield* Ref.set(providerThreadOwnerLost, true);
           }

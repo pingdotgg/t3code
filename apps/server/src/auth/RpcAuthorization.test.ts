@@ -51,6 +51,19 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
+  it("keeps the account-wide inbox and its Done action out of read-only sessions", () => {
+    for (const method of [
+      WS_METHODS.inboxPatch,
+      WS_METHODS.inboxOpen,
+      WS_METHODS.inboxList,
+      WS_METHODS.inboxDone,
+      WS_METHODS.inboxWatch,
+      WS_METHODS.inboxOutbox,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthSourceControlWriteScope);
+    }
+  });
+
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {
     for (const method of [
       WS_METHODS.scheduledTasksListWebhookDeliveries,

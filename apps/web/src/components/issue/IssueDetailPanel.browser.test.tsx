@@ -4,7 +4,12 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "../../index.css";
 import { act, render } from "../../../test/render";
+vi.mock("../inbox/useInbox", () => ({
+  useInboxActivity: (environmentId: string) =>
+    environmentId === "inbox" ? { viewer: "alice", doneAt: undefined } : null,
+}));
 const detail = vi.hoisted(() => ({
   tracker: "github",
   host: "github.com",
@@ -254,4 +259,51 @@ describe("IssueDetailPanel", () => {
       (detail as { title: string }).title = title;
     }
   });
+});
+
+it("navigates new activity across comments and events without interfering with edits", async () => {
+  const actor = { login: "bob", name: null, avatarUrl: null };
+  setComments([
+    {
+      id: "first",
+      author: actor,
+      body: "Their comment",
+      createdAt: "2026-01-01T01:01:00.000Z",
+      url: null,
+    },
+    {
+      id: "mine",
+      author: { ...actor, login: "ALICE" },
+      body: "My comment",
+      createdAt: "2026-01-01T01:02:00.000Z",
+      url: null,
+    },
+  ]);
+  const old = detail.events;
+  (detail as { events: IssueDetail["events"] }).events = [
+    { id: "event", kind: "closed", actor, createdAt: "2026-01-01T01:03:00.000Z", detail: null },
+  ];
+  try {
+    await using screen = await render(
+      <div style={{ height: 600 }}>
+        <IssueDetailPanel environmentId={EnvironmentId.make("inbox")} reference={reference} />
+      </div>,
+    );
+    const dots = screen.getByRole("img", { name: "New activity" });
+    await expect.element(dots.first()).toBeVisible();
+    expect(dots.elements()).toHaveLength(2);
+    await userEvent.keyboard("n");
+    await expect.element(dots.first()).toHaveFocus();
+    await userEvent.keyboard("n");
+    await expect.element(dots.last()).toHaveFocus();
+    await userEvent.keyboard("p");
+    await expect.element(dots.first()).toHaveFocus();
+    await screen.getByRole("button", { name: "Edit title" }).click();
+    const title = screen.getByRole("textbox", { name: "Issue title" });
+    await userEvent.keyboard("np");
+    await expect.element(title).toHaveFocus();
+  } finally {
+    setComments([]);
+    (detail as { events: IssueDetail["events"] }).events = old;
+  }
 });
