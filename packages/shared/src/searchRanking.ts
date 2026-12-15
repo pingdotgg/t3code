@@ -69,27 +69,15 @@ function lengthPenalty(value: string, query: string): number {
   return Math.min(64, Math.max(0, value.length - query.length));
 }
 
-const DEFAULT_BOUNDARY_MARKERS = [" ", "-", "_", "/"] as const;
-
 function findBoundaryMatchIndex(
   value: string,
   query: string,
   boundaryMarkers: readonly string[],
-  firstIncludesIndex: number,
 ): number | null {
-  for (const marker of boundaryMarkers) {
-    if (
-      firstIncludesIndex >= marker.length &&
-      value.startsWith(marker, firstIncludesIndex - marker.length)
-    ) {
-      return firstIncludesIndex;
-    }
-  }
-
-  // Walking every later occurrence is far slower than native search when the query repeats mid-word.
   let bestIndex: number | null = null;
+
   for (const marker of boundaryMarkers) {
-    const index = value.indexOf(`${marker}${query}`, firstIncludesIndex + 1 - marker.length);
+    const index = value.indexOf(`${marker}${query}`);
     if (index === -1) {
       continue;
     }
@@ -139,8 +127,7 @@ export function scoreQueryMatch(input: {
     const boundaryIndex = findBoundaryMatchIndex(
       value,
       query,
-      input.boundaryMarkers ?? DEFAULT_BOUNDARY_MARKERS,
-      includesIndex,
+      input.boundaryMarkers ?? [" ", "-", "_", "/"],
     );
     if (boundaryIndex !== null) {
       return input.boundaryBase + (ignorePosition ? 0 : boundaryIndex * 2) + penalty;
