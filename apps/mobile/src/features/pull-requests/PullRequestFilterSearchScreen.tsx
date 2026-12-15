@@ -35,6 +35,7 @@ import {
 import { PullRequestLabelDot } from "./PullRequestLabelDot";
 import { PullRequestSearchSheet } from "./PullRequestSearchSheet";
 import { usePullRequestListControls } from "./usePullRequestListControls";
+import { useProjectRepositories } from "../../moorage/products";
 
 export type PullRequestFilterSearchParams = {
   readonly kind: PullRequestFilterOptionKind;
@@ -77,6 +78,7 @@ export function PullRequestFilterSearchScreen({
   const typedQuery = !tab || tab.searchMode === "resting" ? "" : tab.query;
   const typedFilters = parsePullRequestQuery(typedQuery).filters;
   const menuFilters = pullRequestMenuFilters(typedFilters, controls.filters);
+  const ownRepositories = useProjectRepositories();
   const [query, setQuery] = useState("");
   const typed = query.trim().slice(0, 100);
   const sent = useDebouncedValue(typed, 250);
@@ -89,7 +91,7 @@ export function PullRequestFilterSearchScreen({
         kind,
         ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
         ...(sent ? { query: sent } : {}),
-        ...withoutForkOriginals(projects),
+        ...withoutForkOriginals(projects, ownRepositories),
       },
     })),
   );

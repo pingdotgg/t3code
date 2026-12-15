@@ -58,6 +58,8 @@ export interface ProductsHome {
   readonly state: "starting" | "none" | "ready";
   readonly server: Server | null;
   readonly connected: boolean;
+  /** The home is a dev version, with made-up Work. */
+  readonly exampleWork: boolean;
 }
 
 const readRemembered = () => {
@@ -86,8 +88,15 @@ const homeAtom = Atom.make((get): ProductsHome => {
     ([id, { entry }]) => ({ id, label: entry.target.label }),
   );
   const primary = get(primaryEnvironmentIdAtom);
+  const catalog = get(environmentCatalog.catalogValueAtom);
+  const enabled = new Set(enabledEnvironmentIds(catalog));
   const { home, waiting } = chooseProductsHome(
-    servers.map(({ id }) => ({ id, keepsProducts: get(keepsProductsAtom(id)) })),
+    servers.map(({ id }) => ({
+      id,
+      keepsProducts: get(keepsProductsAtom(id)),
+      starting: enabled.has(id) && get(environmentStartingAtom(id)),
+      exampleWork: get(exampleWorkAtom(id)),
+    })),
     primary,
     get(rememberedHomeAtom),
   );
@@ -97,14 +106,15 @@ const homeAtom = Atom.make((get): ProductsHome => {
       state: "ready",
       server,
       connected: get(environmentPresentations.connectionPhaseAtom(server.id)) === "connected",
+      exampleWork: get(exampleWorkAtom(server.id)),
     };
-  const catalog = get(environmentCatalog.catalogValueAtom);
-  const starting =
-    !catalog.isReady ||
-    (expectsPrimaryEnvironment() && primary === null) ||
-    (waiting &&
-      Array.from(enabledEnvironmentIds(catalog)).some((id) => get(environmentStartingAtom(id))));
-  return { state: starting ? "starting" : "none", server: null, connected: false };
+  const starting = !catalog.isReady || (expectsPrimaryEnvironment() && primary === null) || waiting;
+  return {
+    state: starting ? "starting" : "none",
+    server: null,
+    connected: false,
+    exampleWork: false,
+  };
 }).pipe(Atom.withLabel("moorage-products-home"));
 
 export interface ProductsState {
@@ -142,7 +152,8 @@ const productsStateAtom = Atom.make((get): ProductsState => {
   const next: ProductsState = {
     products,
     home,
-    loading: list === null && error === null,
+    // A failed first read is no answer either: nothing is gone because the server did not answer.
+    loading: list === null,
     fresh: list !== null && !result.waiting && home.connected,
     error,
   };
@@ -197,6 +208,18 @@ export function findScope(slug: string): WorkScope | undefined {
 
 export function useScope(slug: string): WorkScope | undefined {
   return findWorkScope(useProducts(), slug);
+}
+
+/**
+ * Whether this browser may change Products. While the home is away nobody knows, and a change
+ * then says why it waits.
+ */
+export function useMayChangeProducts(): boolean {
+  const { server, connected } = useProductsState().home;
+  const allowed = useAtomValue(
+    productsEnvironment.changeProject.permissionAtom(server?.id ?? null),
+  );
+  return !connected || allowed;
 }
 
 /** Null when it was kept; otherwise what to tell the person. */

@@ -63,6 +63,7 @@ import { issueListFiltersAtom, issueProjectFilterAtom, issueSearchQuery } from "
 import { issueViewMatches, type IssueSavedViewScope } from "./issueSavedViews";
 import { SavedViewsMenu } from "../layout/workspace/SavedViewsMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { useProjectRepositories } from "../../moorage/products";
 
 const DEFAULT_ISSUE_LIST_INPUT = { state: "open", involvement: "all", limit: 50 } as const;
 const STATES = {
@@ -148,6 +149,7 @@ export function IssuesScreen(
   const navigation = useNavigation();
   const [{ labels, assignee }, setFilters] = useAtom(issueListFiltersAtom);
   const { themeAppearance } = useAppearancePreferences();
+  const ownRepositories = useProjectRepositories();
   const [sort, setSort] = useState<IssueListSort>("updated");
   const listInput: IssueListInput = {
     ...DEFAULT_ISSUE_LIST_INPUT,
@@ -158,7 +160,7 @@ export function IssuesScreen(
     ...(labels.length > 0 ? { labels } : {}),
     ...(assignee === null ? {} : { assignee: assignee.login }),
     ...(sort === "updated" ? {} : { sort }),
-    ...withoutForkOriginals(projects),
+    ...withoutForkOriginals(projects, ownRepositories),
   };
   const capable = environments.filter(
     (environment) =>

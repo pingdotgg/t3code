@@ -66,13 +66,16 @@ export function productEntriesOf(
 export interface ProductsServer {
   readonly id: EnvironmentId;
   readonly keepsProducts: boolean | null;
+  /** Still connecting, so it may yet say that it keeps them. */
+  readonly starting: boolean;
+  /** A dev version, which is chosen only when no other server keeps Products. */
+  readonly exampleWork: boolean;
 }
 
 /**
- * The one server whose Products every page shows: the primary one when it keeps them, else the
- * one used before while it is still in the app, else the first that keeps them. It never moves to
- * another server because the chosen one is away. `waiting` is true while a server that could
- * decide it has not said yet.
+ * The one server whose Products every page shows: the primary when it keeps them (also while it
+ * restarts), else the one used before, else, once none is still connecting, the first keeper that
+ * is not a dev version. It never moves on because the chosen one is away.
  */
 export function chooseProductsHome(
   servers: ReadonlyArray<ProductsServer>,
@@ -83,15 +86,16 @@ export function chooseProductsHome(
     servers.find((server) => server.id === id)?.keepsProducts;
   if (primary !== null) {
     const primaryKeeps = keeps(primary);
-    if (primaryKeeps === true) return { home: primary, waiting: false };
+    if (primaryKeeps === true || (primaryKeeps === null && remembered === primary))
+      return { home: primary, waiting: false };
     if (primaryKeeps === null) return { home: null, waiting: true };
   }
   const rememberedKeeps = keeps(remembered);
   if (remembered !== null && rememberedKeeps !== undefined && rememberedKeeps !== false)
     return { home: remembered, waiting: false };
-  const first = servers.find((server) => server.keepsProducts === true);
-  return {
-    home: first?.id ?? null,
-    waiting: first === undefined && servers.some((server) => server.keepsProducts === null),
-  };
+  if (servers.some((server) => server.keepsProducts === null && server.starting))
+    return { home: null, waiting: true };
+  const keepers = servers.filter((server) => server.keepsProducts === true);
+  const first = keepers.find((server) => !server.exampleWork) ?? keepers[0];
+  return { home: first?.id ?? null, waiting: false };
 }

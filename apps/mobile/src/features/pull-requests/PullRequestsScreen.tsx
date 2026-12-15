@@ -57,6 +57,7 @@ import {
 } from "../layout/workspace/WorkspaceTabsContext";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { useProjectRepositories } from "../../moorage/products";
 
 function PullRequestListError(props: { readonly message: string }) {
   const [expanded, setExpanded] = useState(false);
@@ -157,6 +158,7 @@ export function PullRequestsScreen(
     () => withoutScratchProjectScope(savedControls, allProjects),
     [allProjects, savedControls],
   );
+  const ownRepositories = useProjectRepositories();
   const targets = useMemo(
     () =>
       environments
@@ -170,9 +172,12 @@ export function PullRequestsScreen(
         .sort((left, right) => left.environmentId.localeCompare(right.environmentId))
         .map((environment) => ({
           environmentId: environment.environmentId,
-          input: { ...pullRequestListInput(controls, query), ...withoutForkOriginals(allProjects) },
+          input: {
+            ...pullRequestListInput(controls, query),
+            ...withoutForkOriginals(allProjects, ownRepositories),
+          },
         })),
-    [environments, environmentId, configs, controls, query, allProjects],
+    [environments, environmentId, configs, controls, query, allProjects, ownRepositories],
   );
   const result = usePullRequestList(targets);
   const connectedTargets = targets.filter((target) =>

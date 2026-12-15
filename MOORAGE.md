@@ -100,12 +100,13 @@ fork's file.
   `environment.ts`, `clientRpcPermissions.ts` and `index.ts`; `rpc/client.ts` and `package.json`
   in `packages/client-runtime`.
 - Where Products live. Every app shows the list of one server, its home: the app's primary server
-  when that one keeps Products, else the one it used before while that is still in the app, else
-  the first that keeps them. A server keeps them when it runs on Linux on its own, not inside a
-  desktop app; `T3CODE_MOORAGE_PRODUCTS=true` or `false` overrides that. So the web app the Linux
-  server serves, the phone connected to it and a Windows desktop app that also connects to it show
-  the same list. While the home is away, the last list read stays on screen and changes are
-  refused; an app never takes another server's list instead. Settings > Products names the home.
+  when that one keeps Products (also while it restarts), else the one it used before while that is
+  still in the app, else, once no server is still connecting, the first that keeps them and is not
+  a dev version. A server keeps them when it runs on Linux on its own, not inside a desktop app;
+  `T3CODE_MOORAGE_PRODUCTS=true` or `false` overrides that. So the web app the Linux server serves,
+  the phone connected to it and a Windows desktop app that also connects to it show the same list.
+  While the home is away, the last list read stays on screen and changes are refused; an app never
+  takes another server's list instead. Settings > Products names the home.
 - Made-up Work, Milestones and Goals (`packages/client-runtime/src/moorageSample*.ts`) show only
   on a dev version (`moorageExampleWork`, a server run by the dev runner), joined to its Projects
   by repository. The real app shows their empty states.

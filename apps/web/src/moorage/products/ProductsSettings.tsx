@@ -51,6 +51,7 @@ import {
   repositoryProblem,
   updateProduct,
   updateProject,
+  useMayChangeProducts,
   useProductsState,
   type ProductsState,
 } from "./store";
@@ -99,6 +100,7 @@ function Field({
   readonly onSave: (value: string, revision: number) => Promise<string | null>;
 }) {
   const errorId = useId();
+  const mayChange = useMayChangeProducts();
   const found = useLocation({ select: (location) => id !== undefined && location.hash === id });
   const [draft, setDraft] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -127,6 +129,7 @@ function Field({
   const props = {
     id,
     autoFocus: found,
+    readOnly: !mayChange,
     size: "sm",
     dir: "auto",
     "aria-label": label,
@@ -376,6 +379,7 @@ function RemoveSection({
   /** Resolves with why it was not removed, or null. */
   readonly onRemove: () => Promise<string | null>;
 }) {
+  const mayChange = useMayChangeProducts();
   const confirmRemoval = async () => {
     const api = readLocalApi();
     if (!api) return;
@@ -395,7 +399,12 @@ function RemoveSection({
         title={`Remove ${kind}`}
         description={description}
         control={
-          <Button size="sm" variant="destructive-outline" onClick={() => void confirmRemoval()}>
+          <Button
+            size="sm"
+            variant="destructive-outline"
+            disabled={!mayChange}
+            onClick={() => void confirmRemoval()}
+          >
             <Trash2Icon />
             Remove {kind}
           </Button>
@@ -454,13 +463,14 @@ function ProductFields({
   readonly onPickProject: (slug: string) => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const mayChange = useMayChangeProducts();
   return (
     <>
       <SettingsSection
         title="Projects"
         description={notice ?? "Each project is one repository."}
         headerAction={
-          <Button size="xs" variant="outline" onClick={() => setAdding(true)}>
+          <Button size="xs" variant="outline" disabled={!mayChange} onClick={() => setAdding(true)}>
             <PlusIcon />
             Add project
           </Button>
@@ -628,6 +638,7 @@ function KeptOn({
   readonly home: ProductsState["home"];
   readonly quiet?: boolean;
 }) {
+  const where = home.exampleWork ? `${home.server?.label} (dev version)` : home.server?.label;
   const text =
     quiet && home.connected
       ? null
@@ -636,8 +647,8 @@ function KeptOn({
           ? "No server you are connected to keeps products."
           : null
         : home.connected
-          ? `Kept on ${home.server.label}.`
-          : `Kept on ${home.server.label}, which is away: this is the last list read, and changes wait until it is back.`;
+          ? `Kept on ${where}.`
+          : `Kept on ${where}, which is away: this is the last list read, and changes wait until it is back.`;
   return text === null ? null : (
     <p className="px-1 text-xs text-muted-foreground" role="status">
       {text}
@@ -647,6 +658,7 @@ function KeptOn({
 
 export function ProductsSettings() {
   const state = useProductsState();
+  const mayChange = useMayChangeProducts();
   const { products, home } = state;
   const search = useSearch({ from: "/_chat/settings/products" });
   const hash = useLocation({ select: (location) => location.hash });
@@ -679,7 +691,15 @@ export function ProductsSettings() {
 
   // Until the list is read, an empty page: never "No products yet" for a moment.
   if (state.loading)
-    return <SettingsPageContainer className="min-h-full">{null}</SettingsPageContainer>;
+    return (
+      <SettingsPageContainer className="min-h-full">
+        {state.error === null ? null : (
+          <p className="px-1 text-xs text-destructive-foreground" role="alert">
+            The products could not be read: {state.error}
+          </p>
+        )}
+      </SettingsPageContainer>
+    );
 
   if (missing && choices.length === 1)
     return (
@@ -740,7 +760,7 @@ export function ProductsSettings() {
     );
 
   const addButton = (size: "xs" | "sm") => (
-    <Button size={size} variant="outline" onClick={() => setAdding(true)}>
+    <Button size={size} variant="outline" disabled={!mayChange} onClick={() => setAdding(true)}>
       <PlusIcon />
       Add product
     </Button>
