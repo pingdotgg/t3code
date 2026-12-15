@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Tests use Node's glob matcher to verify electron-builder exclusions.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
+import * as Tar from "tar";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { createPackageWithOptions, extractFile } from "@electron/asar";
@@ -40,8 +41,6 @@ import {
   WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT,
   WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
   WINDOWS_SERVER_ASAR_RESOURCE,
-  WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE,
-  WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_NAME,
   WSL_RUNTIME_ARCHIVE_NAME,
   wslRuntimeArchiveStem,
@@ -112,6 +111,9 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   yield* fs.makeDirectory(path.dirname(nativePath), { recursive: true });
   yield* fs.writeFileString(serverEntryPath, input.serverEntrySource ?? "console.log('server');\n");
   yield* fs.writeFileString(nativePath, "MZ native-binary");
+  const clientDir = path.join(sourceDir, "apps/server/dist/client");
+  yield* fs.makeDirectory(clientDir);
+  yield* fs.writeFileString(path.join(clientDir, "index.html"), "Windows web client");
 
   const generatedAsarPath = path.join(tempDir, WINDOWS_SERVER_ASAR_RESOURCE);
   yield* packWindowsServerAsar({ sourceDir, asarPath: generatedAsarPath, arch: "x64" });
@@ -161,7 +163,13 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
           });
     const archivePath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME);
     const hashPath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME);
-    yield* stageWslRuntimeArchive({ sourceArchivePath, archivePath, hashPath });
+    yield* stageWslRuntimeArchive({
+      sourceArchivePath,
+      asarPath: generatedAsarPath,
+      stem,
+      archivePath,
+      hashPath,
+    });
     if (input.wslRuntime === "bad-digest") {
       yield* fs.writeFileString(hashPath, `${"0".repeat(64)}\n`);
     }
@@ -1035,29 +1043,27 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("stages the Linux CLI archive verbatim with its SHA-256 sidecar", () =>
+  it.effect("replaces the Linux CLI web client with checksums from server.asar for WSL", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wsl-runtime-stage-" });
-        const sourceArchivePath = yield* makeLinuxCliArchiveFixture({
-          root,
-          stem: "t3-1.2.3-linux-x64",
+        const fixture = yield* makeWindowsPayloadFixture({
+          copyUnpackedNatives: true,
+          wslRuntime: "valid",
         });
-        const stageAppDir = path.join(root, "app");
-        const archivePath = path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE.from);
-        const hashPath = path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE.from);
+        const resources = path.join(fixture.packagedAppDir, "resources");
+        const archivePath = path.join(resources, WSL_RUNTIME_ARCHIVE_NAME);
+        const staged = yield* fs.readFile(archivePath);
+        const hash = yield* fs.readFileString(path.join(resources, WSL_RUNTIME_ARCHIVE_HASH_NAME));
+        assert.equal(hash, `${NodeCrypto.createHash("sha256").update(staged).digest("hex")}\n`);
 
-        yield* stageWslRuntimeArchive({ sourceArchivePath, archivePath, hashPath });
-
-        const [source, staged] = yield* Effect.all([
-          fs.readFile(sourceArchivePath),
-          fs.readFile(archivePath),
-        ]);
-        assert.deepStrictEqual(staged, source);
-        const hash = yield* fs.readFileString(hashPath);
-        assert.equal(hash, `${NodeCrypto.createHash("sha256").update(source).digest("hex")}\n`);
+        const cwd = yield* fs.makeTempDirectoryScoped();
+        Tar.extract({ file: archivePath, cwd, sync: true, strip: 1 });
+        assert.isFalse(yield* fs.exists(path.join(cwd, "client")));
+        const manifest = yield* fs.readFileString(path.join(cwd, "client.sha256"));
+        const digest = NodeCrypto.createHash("sha256").update("Windows web client").digest("hex");
+        assert.equal(manifest, `${digest}  client/index.html\n`);
       }),
     ),
   );

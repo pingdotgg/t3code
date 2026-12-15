@@ -526,8 +526,7 @@ jobs:
               convert -version
           fi
 
-      # The WSL backend runs the Linux CLI archive inside the distro, so the
-      # Windows desktop embeds the same-arch archive the release attaches.
+      # Windows builds its WSL runtime from the matching Linux CLI archive.
       # This job starts alongside that Linux job instead of after it, and the
       # Linux job uploads the archive partway through, so the wait is placed
       # after all other setup. It stops early if the Linux job ended without
@@ -661,8 +660,6 @@ jobs:
               echo "macOS signing disabled (missing one or more Apple signing secrets)."
             fi
           elif [[ "${{ inputs.platform }}" == "win" ]]; then
-            # Embed the Linux CLI archive built by the same-arch Linux job as
-            # the WSL runtime. Required for a working WSL backend on Windows.
             args+=(--wsl-runtime "$GITHUB_WORKSPACE"/wsl-runtime/t3-*-linux-${{ inputs.arch }}.tar.gz)
             if has_all \
               "$AZURE_TENANT_ID" \

@@ -103,6 +103,9 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         `printf '%s' ${sh(serverEntry)} > "$stage/t3"`,
         'chmod +x "$stage/t3"',
         `printf '%s' 'pty-native-payload' > "$stage/node_modules/node-pty/build/Release/pty.node"`,
+        'mkdir "$work/client"',
+        'echo web > "$work/client/index.html"',
+        '(cd "$work" && sha256sum client/index.html > "$stage/client.sha256")',
         `tar -czf "$work/wsl-runtime.tar.gz" -C "$work/stage" t3-0.0.0-linux-x64`,
         `printf 'work:%s\\n' "$work"`,
         `printf 'archiveSha:%s\\n' "$(sha256sum "$work/wsl-runtime.tar.gz" | cut -d ' ' -f 1)"`,
@@ -120,7 +123,13 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       [
         `HOME=${sh(`${work}/home`)}`,
         "export HOME",
-        buildWslRuntimeInstallScript(archive, runtimeId, sha, t3Home),
+        `cp -rT ${sh(`${work}/client`)} ${sh(`${work}/transfer`)}`,
+        buildWslRuntimeInstallScript(
+          { archivePath: archive, clientDir: `${work}/transfer` },
+          runtimeId,
+          sha,
+          t3Home,
+        ),
       ].join("\n");
     return {
       work,
@@ -187,6 +196,22 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
 
     expect(warm.status, warm.stderr).toBe(0);
     expect(parseWslRuntimeRoot(warm.stdout)).toBe(fixture.runtimeRoot);
+  });
+
+  it("repairs a missing web client and refuses to publish a mismatched copy", () => {
+    const fixture = createFixture();
+    expect(fixture.install().status).toBe(0);
+    const index = `${fixture.runtimeRoot}/client/index.html`;
+    expect(runShell(`rm ${sh(index)}`).status).toBe(0);
+    expect(fixture.install().status).toBe(0);
+    expect(runShell(`cat ${sh(index)}`).stdout).toBe("web\n");
+    expect(
+      runShell(`rm ${sh(index)} && echo wrong > ${sh(`${fixture.work}/client/index.html`)}`).status,
+    ).toBe(0);
+    const failed = fixture.install();
+    expect(failed.status).not.toBe(0);
+    expect(parseWslRuntimeRoot(failed.stdout)).toBeNull();
+    expect(runShell(`test ! -d ${sh(fixture.runtimeRoot)}`).status).toBe(0);
   });
 
   it("reinstalls a cache whose executable was truncated", () => {

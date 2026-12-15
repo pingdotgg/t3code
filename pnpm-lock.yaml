@@ -556,6 +556,9 @@ importers:
       koffi:
         specifier: 3.3.6
         version: 3.3.6
+      modern-tar:
+        specifier: 0.8.6
+        version: 0.8.6
       playwright-core:
         specifier: 1.64.1
         version: 1.64.1
@@ -2952,6 +2955,9 @@ importers:
       sharp:
         specifier: 0.35.5
         version: 0.35.5(@types/node@24.12.4)
+      tar:
+        specifier: 7.5.22
+        version: 7.5.22
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.0
