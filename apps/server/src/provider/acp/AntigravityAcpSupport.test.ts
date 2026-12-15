@@ -1,7 +1,10 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ChildProcessSpawner } from "effect/process";
 import { describe, expect, it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL, type ChatAttachment } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
@@ -16,6 +19,7 @@ import {
   antigravitySessionMeta,
   antigravitySessionMode,
   buildAntigravityPrompt,
+  makeAntigravityAcpRuntime,
   readAntigravityProfileMcpNames,
 } from "./AntigravityAcpSupport.ts";
 
@@ -39,6 +43,7 @@ function makeModelRuntime(
     if (failure) return yield* failure;
     selections.push(model);
   });
+  // oxlint-disable-next-line eslint/require-yield -- a fake of an effectful runtime method that only records the call; Effect.fn keeps the same traced shape as setModel above
   const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
     configId: string,
     value: string | boolean,
@@ -65,7 +70,7 @@ describe("antigravityServesT3Code", () => {
   });
 });
 
-describe("Antigravity system prompt append", () => {
+describe("Antigravity session _meta", () => {
   it.each([false, true])("advertised append %s", (advertisedAppend) => {
     const initialize = {
       protocolVersion: 1,
@@ -80,6 +85,29 @@ describe("Antigravity system prompt append", () => {
         ? { antigravity: { systemPrompt: { append: "<pull_request_linking/>" } } }
         : undefined,
     );
+  });
+
+  it("names eager MCP servers from agy 1.5.26", () => {
+    const initialize = (version?: string, append = false) => ({
+      protocolVersion: 1,
+      ...(version === undefined ? {} : { agentInfo: { name: "agy", version } }),
+      ...(append
+        ? { agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } }
+        : {}),
+    });
+    const eager = ["t3-code"];
+    expect(antigravitySessionMeta(initialize(), undefined, eager)).toBeUndefined();
+    expect(antigravitySessionMeta(initialize("1.5.25"), undefined, eager)).toBeUndefined();
+    expect(antigravitySessionMeta(initialize("1.5.25", true), "<x/>", eager)).toEqual({
+      antigravity: { systemPrompt: { append: "<x/>" } },
+    });
+    expect(antigravitySessionMeta(initialize("1.5.26"))).toBeUndefined();
+    expect(antigravitySessionMeta(initialize("1.5.26"), undefined, eager)).toEqual({
+      antigravity: { eagerMcpServers: ["t3-code"] },
+    });
+    expect(antigravitySessionMeta(initialize("1.5.30", true), "<x/>", eager)).toEqual({
+      antigravity: { systemPrompt: { append: "<x/>" }, eagerMcpServers: ["t3-code"] },
+    });
   });
 });
 
@@ -551,5 +579,53 @@ describe("readAntigravityProfileMcpNames", () => {
 
       expect(yield* readAntigravityProfileMcpNames(profile)).toEqual(["on_srv"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "leaves out of every session a server the profile's mcp_config.json already loads",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const logs = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-profile-mcp-" });
+        const requestLog = path.join(logs, "requests.ndjson");
+        const t3 = { name: "t3-code", command: "t3", args: [], env: [] };
+        const echoes = { name: "echoes", command: "node", args: ["echoes.mjs"], env: [] };
+        const other = { name: "other", command: "node", args: ["other.mjs"], env: [] };
+        const runtime = yield* makeAntigravityAcpRuntime({
+          cwd: logs,
+          childProcessSpawner,
+          spawn: {
+            command: process.execPath,
+            args: [mockAgentPath],
+            cwd: logs,
+            env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_REQUEST_LOG_PATH: requestLog },
+          },
+          mcpServers: [t3, echoes, other],
+          profileMcpNames: ["echoes"],
+        });
+        yield* runtime.start();
+        yield* runtime.newSession({ mcpServers: [t3, echoes, other] });
+        const sessionNews = (yield* fs.readFileString(requestLog))
+          .trim()
+          .split("\n")
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                method?: string;
+                params?: { mcpServers?: ReadonlyArray<{ name: string }> };
+              },
+          )
+          .filter((request) => request.method === "session/new")
+          .map((request) => request.params?.mcpServers?.map((server) => server.name));
+        expect(sessionNews).toEqual([
+          ["t3-code", "other"],
+          ["t3-code", "other"],
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
