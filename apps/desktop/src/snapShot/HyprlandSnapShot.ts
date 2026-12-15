@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Bundled Wayland helper installed only by explicit setup.
+// oxlint-disable effecttsgo/node-builtin-import -- Bundled Wayland helper installed only by explicit setup.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

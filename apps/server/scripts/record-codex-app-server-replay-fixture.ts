@@ -1,6 +1,6 @@
 import * as NodeOS from "node:os";
 
-import { CODEX_THREAD_CONFIG } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CODEX_THREAD_CONFIG } from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
 import {
   revertCodexThread,
   revertCodexThreadAfterTurn,
@@ -56,14 +56,14 @@ import {
   COMMAND_OUTPUT_STREAMING_PROMPT,
   TURN_INTERRUPT_PROMPT,
   WEB_SEARCH_PROMPT,
-} from "../src/orchestration-v2/testkit/fixtures/shared.ts";
+} from "../testkit/fixtures/shared.ts";
 import { codexReplayRecordingOutputRecords } from "./codexReplayRecordingRecords.ts";
 import { makeReplayRecorderDeferredRegistry } from "./replayRecorderDeferredRegistry.ts";
 
 const CODEX_REPLAY_PLAN_MODE_DEVELOPER_INSTRUCTIONS =
   process.env.T3_CODEX_REPLAY_PLAN_DEVELOPER_INSTRUCTIONS ??
   "You are in Plan mode. Prefer request_user_input for clarifying questions. When presenting a complete plan, wrap it in <proposed_plan> and </proposed_plan>.";
-// Match V2 adapter frames so recordings replay unchanged.
+// Match adapter frames so recordings replay unchanged.
 const CODEX_CLIENT_CAPABILITIES = {
   experimentalApi: true,
   optOutNotificationMethods: ["turn/diff/updated"],
@@ -188,10 +188,7 @@ function readArgValues(name: string): ReadonlyArray<string> {
 }
 
 function defaultTranscriptUrl(scenario: ReplayScenario): URL {
-  return new URL(
-    `../src/orchestration-v2/testkit/fixtures/${scenario.name}/codex_transcript.ndjson`,
-    import.meta.url,
-  );
+  return new URL(`../testkit/fixtures/${scenario.name}/codex_transcript.ndjson`, import.meta.url);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
