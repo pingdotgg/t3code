@@ -13581,12 +13581,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       return yield* unattendedRefusal;
     }
+    // Stopping or steering another provider's turn for a provider whose reset is still ahead
+    // gives that turn up for a message that cannot start.
+    let providerStillLimited = false;
+    if (target !== undefined && target.providerInstanceId !== modelSelection.instanceId) {
+      const limited = latestExecutedRun(
+        projection.runs.filter((run) => run.providerInstanceId === modelSelection.instanceId),
+      );
+      if (limited?.status === "failed") {
+        const failure = yield* loadProjectionForCommand(command, ["turnItems"], {
+          turnItemTypes: ["error"],
+          turnItemStatuses: ["failed"],
+          turnItemRunId: limited.id,
+        });
+        providerStillLimited = usageLimitHoldsQueue(
+          { ...projection, turnItems: failure.turnItems },
+          modelSelection.instanceId,
+          now,
+        );
+      }
+    }
+    const limitedRefusal = new OrchestratorDispatchError({
+      commandId: command.commandId,
+      commandType: command.type,
+      cause: "This message's provider is still over its usage limit, so it stays queued.",
+    });
     // A compacting turn cannot take steering input, so steering skips the compaction instead.
     if (
       target !== undefined &&
       targetMessage !== undefined &&
       isCompactionCommandMessage(targetMessage)
     ) {
+      if (providerStillLimited && isLiveRun(target)) return yield* limitedRefusal;
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
       }
@@ -13661,6 +13687,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
         (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
         !(yield* stopReachedRun(command, command.threadId, target.id));
+      if (stops && providerStillLimited) return yield* limitedRefusal;
       const alreadyFirst =
         queuedRunsInDeliveryOrder(projection).find(
           (run) => !isAutomaticCompletionRun(projection, run),
@@ -13694,32 +13721,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
     }
-    // Steering restarts another provider's turn on this one, which would fail on a reset still ahead.
-    if (target !== undefined && target.providerInstanceId !== modelSelection.instanceId) {
-      const limited = latestExecutedRun(
-        projection.runs.filter((run) => run.providerInstanceId === modelSelection.instanceId),
-      );
-      if (limited?.status === "failed") {
-        const failure = yield* loadProjectionForCommand(command, ["turnItems"], {
-          turnItemTypes: ["error"],
-          turnItemStatuses: ["failed"],
-          turnItemRunId: limited.id,
-        });
-        if (
-          usageLimitHoldsQueue(
-            { ...projection, turnItems: failure.turnItems },
-            modelSelection.instanceId,
-            now,
-          )
-        ) {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: "This message's provider is still over its usage limit, so it stays queued.",
-          });
-        }
-      }
-    }
+    if (providerStillLimited) return yield* limitedRefusal;
     if (
       (target?.status === "preparing" ||
         target?.status === "starting" ||
