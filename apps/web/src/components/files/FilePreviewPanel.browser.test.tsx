@@ -29,6 +29,11 @@ const state = vi.hoisted(() => ({
   browserAssetMints: 0,
   openedBrowserUrls: [] as string[],
   diffWorkersReady: true,
+  downloadFile: vi.fn(),
+}));
+
+vi.mock(import("./useFileDownload"), () => ({
+  useFileDownload: () => state.downloadFile,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
@@ -750,6 +755,19 @@ describe("workspace image previews", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
     await vi.waitFor(() => expect(image()).not.toBe(loaded));
+  });
+});
+
+describe("save file", () => {
+  it("saves a file whose name ends in a colon and zero under its own name", async () => {
+    using _settings = setup();
+    state.downloadFile.mockReset();
+    state.file = { relativePath: "notes:0", contents: "hello", byteLength: 5, truncated: false };
+    await using screen = await render(filePreview("notes:0"));
+
+    await userEvent.click(screen.getByRole("button", { name: "Save file" }));
+
+    expect(state.downloadFile).toHaveBeenCalledExactlyOnceWith("/workspace", "/workspace/notes:0");
   });
 });
 
