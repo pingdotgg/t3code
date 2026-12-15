@@ -1097,6 +1097,8 @@ const layerMakeRoutes = Layer.mergeAll(
       BotBundles.layer,
       // Reads the relay sign-in's email from the Team Relay layers below.
       TruSphereGateway.layerSweeping.pipe(Layer.provide(KevBinding.layerLive)),
+      // Connects to TruSphere with the relay vouching for this server's key, and renews it.
+      TeamRelay.layerRelayTrustRenewal,
     ).pipe(
       Layer.provideMerge(
         Layer.mergeAll(SlackBots.layerLive, RoutineEventRouter.layer, RoutineImportService.layer),

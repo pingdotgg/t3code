@@ -22025,6 +22025,12 @@
   "b2061e9c77718f93": "This server's key changed since it connected. Connect again.",
   "2235d047a1235374": "The TruSphere URL changed since this server connected. Connect again.",
   "021ec540d89000de": "Features that use TruSphere need this server to be connected. You stay signed in to Messaging.",
+  "30061b2e2328ce8d": "The last try failed: Messaging couldn't be reached.",
+  "3e6ec6cf42fe3917": [
+    "The last try failed: Messaging wouldn't vouch for this server (",
+    ["code"],
+    ")."
+  ],
   "d7ec5b74019ac0f9": ["The last try failed: TruSphere refused it (", ["code"], ")."],
   "b521c487b6aa1305": "The last try failed: TruSphere couldn't be reached.",
   "6ee34257b4f48be8": "The last try failed: no TruSphere URL was set.",

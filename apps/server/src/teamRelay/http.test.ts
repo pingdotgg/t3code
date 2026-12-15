@@ -18,11 +18,19 @@ class TeamRelayTestApi extends HttpApi.make("environment").add(
 
 type Form = Parameters<TeamRelay.TeamRelay["Service"]["finishTruSphereSignIn"]>[0];
 
-const handlerFor = (finish: (form: Form) => Effect.Effect<"relay" | "trusphere", TeamRelayError>) =>
+const handlerFor = (
+  finish: (form: Form) => Effect.Effect<"relay" | "trusphere", TeamRelayError>,
+  kind: "relay" | "trusphere" | null = "relay",
+) =>
   HttpRouter.toWebHandler(
     HttpApiBuilder.layer(TeamRelayTestApi).pipe(
       Layer.provide(TeamRelayHttp.layer),
-      Layer.provide(Layer.mock(TeamRelay.TeamRelay)({ finishTruSphereSignIn: finish })),
+      Layer.provide(
+        Layer.mock(TeamRelay.TeamRelay)({
+          finishTruSphereSignIn: finish,
+          truSphereSignInKind: () => Effect.succeed(kind),
+        }),
+      ),
       Layer.provide(
         HttpPlatform.layer.pipe(
           Layer.provideMerge(NodeServices.layer),
@@ -85,6 +93,27 @@ describe("TruSphere return route", () => {
       expect(down.status).toBe(503);
       yield* Effect.promise(unreachable.dispose);
       yield* Effect.promise(dispose);
+    }),
+  );
+
+  it.live("says the TruSphere connection didn't finish when a TruSphere-only connect fails", () =>
+    Effect.gen(function* () {
+      const refuse = () =>
+        Effect.fail(new TeamRelayError({ reason: "refused", detail: "TruSphere refused it." }));
+      const only = handlerFor(refuse, "trusphere");
+      const page = yield* Effect.promise(() =>
+        only.handler(post("state=s4&idToken=t")).then((response) => response.text()),
+      );
+      expect(page).toContain("TruSphere connection didn’t finish");
+      expect(page).not.toContain("Team Relay sign-in");
+      yield* Effect.promise(only.dispose);
+
+      const relay = handlerFor(refuse, "relay");
+      const relayPage = yield* Effect.promise(() =>
+        relay.handler(post("state=s5&idToken=t")).then((response) => response.text()),
+      );
+      expect(relayPage).toContain("Team Relay sign-in didn’t finish");
+      yield* Effect.promise(relay.dispose);
     }),
   );
 

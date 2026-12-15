@@ -45,6 +45,8 @@ export const TruSphereBindingFailure = Schema.Struct({
   reason: Schema.Literals(["refused", "unreachable", "no-trusphere-url", "no-relay-key", "failed"]),
   status: Schema.optionalKey(Schema.Int),
   code: Schema.optionalKey(Schema.String),
+  /** `relay`: the relay, asked to vouch for this key, refused or couldn't be reached. */
+  step: Schema.optionalKey(Schema.Literals(["relay"])),
 });
 export type TruSphereBindingFailure = typeof TruSphereBindingFailure.Type;
 
@@ -58,8 +60,17 @@ export const TruSphereBindingStatus = Schema.Struct({
   expiresAt: Schema.NullOr(Schema.Number),
   /** The last bind attempt's failure since this server started; cleared by a bind that works. */
   lastFailure: Schema.NullOr(TruSphereBindingFailure),
+  /** How the binding was made: a Google sign-in, or the relay vouching for this key. */
+  source: Schema.optionalKey(Schema.Literals(["google", "relay"])),
 });
 export type TruSphereBindingStatus = typeof TruSphereBindingStatus.Type;
+
+/**
+ * Connecting to TruSphere with the relay vouching for this key. `connected: false` means relay
+ * trust isn't available here, and the client goes on with the Google sign-in.
+ */
+export const TeamRelayTruSphereConnect = Schema.Struct({ connected: Schema.Boolean });
+export type TeamRelayTruSphereConnect = typeof TeamRelayTruSphereConnect.Type;
 
 export const TeamRelayStatus = Schema.Struct({
   url: Schema.NullOr(Schema.String),

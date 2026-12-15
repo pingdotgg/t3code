@@ -257,6 +257,7 @@ import {
   TeamRelayTruSphereSignInComplete,
   TeamRelayTruSphereSignInCompleted,
   TeamRelayTruSphereSignInStart,
+  TeamRelayTruSphereConnect,
   TeamRelayComplianceAction,
   TeamRelayComplianceResult,
   TeamRelayError,
@@ -898,6 +899,7 @@ export const WS_METHODS = {
   teamRelayAdmin: "teamRelay.admin",
   teamRelayRotateKey: "teamRelay.rotateKey",
   teamRelayStartTruSphereSignIn: "teamRelay.startTruSphereSignIn",
+  teamRelayConnectTruSphere: "teamRelay.connectTruSphere",
   teamRelayCompleteTruSphereSignIn: "teamRelay.completeTruSphereSignIn",
   teamRelayCancelTruSphereSignIn: "teamRelay.cancelTruSphereSignIn",
   teamRelayOrg: "teamRelay.org",
@@ -1859,6 +1861,13 @@ const WsTeamRelayRotateKeyRpc = Rpc.make(WS_METHODS.teamRelayRotateKey, {
 });
 
 /** Starts binding this server's key through TruSphere's Google login; returns the page to open. */
+/** Connects this server to TruSphere with the relay vouching for its key, before any Google sign-in. */
+const WsTeamRelayConnectTruSphereRpc = Rpc.make(WS_METHODS.teamRelayConnectTruSphere, {
+  payload: Schema.Struct({}),
+  success: TeamRelayTruSphereConnect,
+  error: TeamRelayRpcError,
+});
+
 const WsTeamRelayStartTruSphereSignInRpc = Rpc.make(WS_METHODS.teamRelayStartTruSphereSignIn, {
   payload: TeamRelayTruSphereSignInStart,
   success: TeamRelayTruSphereSignIn,
@@ -3222,6 +3231,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayAdminRpc,
   WsTeamRelayRotateKeyRpc,
   WsTeamRelayStartTruSphereSignInRpc,
+  WsTeamRelayConnectTruSphereRpc,
   WsTeamRelayCompleteTruSphereSignInRpc,
   WsTeamRelayCancelTruSphereSignInRpc,
   WsTeamRelayOrgRpc,

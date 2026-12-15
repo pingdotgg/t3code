@@ -374,15 +374,19 @@ function TruSphereConnectionRow({
   const failureText =
     connected || failure === null
       ? null
-      : failure.reason === "refused"
-        ? gt`The last try failed: TruSphere refused it (${{ code: failure.code ?? `HTTP ${failure.status ?? "?"}` }}).`
-        : failure.reason === "unreachable"
-          ? gt`The last try failed: TruSphere couldn't be reached.`
-          : failure.reason === "no-trusphere-url"
-            ? gt`The last try failed: no TruSphere URL was set.`
-            : failure.reason === "no-relay-key"
-              ? gt`The last try failed: this server had no Messaging key yet.`
-              : gt`The last try failed.`;
+      : failure.step === "relay"
+        ? failure.reason === "unreachable"
+          ? gt`The last try failed: Messaging couldn't be reached.`
+          : gt`The last try failed: Messaging wouldn't vouch for this server (${{ code: failure.code ?? `HTTP ${failure.status ?? "?"}` }}).`
+        : failure.reason === "refused"
+          ? gt`The last try failed: TruSphere refused it (${{ code: failure.code ?? `HTTP ${failure.status ?? "?"}` }}).`
+          : failure.reason === "unreachable"
+            ? gt`The last try failed: TruSphere couldn't be reached.`
+            : failure.reason === "no-trusphere-url"
+              ? gt`The last try failed: no TruSphere URL was set.`
+              : failure.reason === "no-relay-key"
+                ? gt`The last try failed: this server had no Messaging key yet.`
+                : gt`The last try failed.`;
   return (
     <SettingsRow
       {...setting("trusphere-connection")}

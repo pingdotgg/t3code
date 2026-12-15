@@ -98,6 +98,13 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
       tag: WS_METHODS.teamRelayStartTruSphereSignIn,
       scheduler: commandScheduler,
     }),
+    /** Relay trust first; `connected: false` means go on with the Google sign-in. */
+    connectTruSphere: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:connect-trusphere",
+      tag: WS_METHODS.teamRelayConnectTruSphere,
+      scheduler: commandScheduler,
+      onSettled: ({ environmentId }, registry) => refreshAll(environmentId, registry),
+    }),
     /** Redeems the code TruSphere's page showed; the key is bound when it succeeds. */
     completeTruSphereSignIn: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:complete-trusphere-sign-in",

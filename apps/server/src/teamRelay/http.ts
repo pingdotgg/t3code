@@ -27,7 +27,11 @@ const page = (status: number, title: string, detail: string) =>
     { status, contentType: "text/html; charset=utf-8", headers: PAGE_HEADERS },
   );
 
-const NOT_FINISHED = "Team Relay sign-in didn’t finish";
+const NOT_FINISHED = "Sign-in didn’t finish";
+const NOT_FINISHED_FOR = {
+  relay: "Team Relay sign-in didn’t finish",
+  trusphere: "TruSphere connection didn’t finish",
+} as const;
 
 /**
  * Where TruSphere's page posts the Google ID token (team-relay docs/auth.md). It carries no T3
@@ -58,6 +62,8 @@ export const layer = HttpApiBuilder.group(
         if (!state) return page(400, NOT_FINISHED, "TruSphere didn’t say which sign-in this was.");
         const idToken = form.get("idToken");
         const error = form.get("error");
+        // Read before finishing, which uses the sign-in up.
+        const kind = yield* teamRelay.truSphereSignInKind(state);
         const outcome = yield* teamRelay
           .finishTruSphereSignIn({
             state,
@@ -72,7 +78,11 @@ export const layer = HttpApiBuilder.group(
             "You can close this tab and return to T3 Code.",
           );
         const refused = ["refused", "disabled", "not-configured"].includes(outcome.failure.reason);
-        return page(refused ? 400 : 503, NOT_FINISHED, outcome.failure.detail);
+        return page(
+          refused ? 400 : 503,
+          kind === null ? NOT_FINISHED : NOT_FINISHED_FOR[kind],
+          outcome.failure.detail,
+        );
       }),
     );
   }),

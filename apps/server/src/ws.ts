@@ -2729,6 +2729,7 @@ export const layerWsRpc = (
         [WS_METHODS.teamRelayRotateKey]: () => teamRelay.rotateKey,
         [WS_METHODS.teamRelayStartTruSphereSignIn]: (input) =>
           teamRelay.startTruSphereSignIn(input),
+        [WS_METHODS.teamRelayConnectTruSphere]: () => teamRelay.connectTruSphere,
         [WS_METHODS.teamRelayCompleteTruSphereSignIn]: (input) =>
           teamRelay.completeTruSphereSignIn(input),
         [WS_METHODS.teamRelayCancelTruSphereSignIn]: (input) =>

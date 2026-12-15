@@ -40,15 +40,23 @@ const decodeEvent = (header: string | undefined) =>
 const bound = () =>
   Response.json({ success: true, data: { bindingToken: "binding-1", expiresIn: 2_592_000 } });
 
-const harness = (sent: Array<Sent>, bindReply: () => Response | "unreachable" = bound) => {
+const boundByRelay = () =>
+  Response.json({ success: true, data: { bindingToken: "relay-binding-1", expiresIn: 604_800 } });
+
+const harness = (
+  sent: Array<Sent>,
+  bindReply: () => Response | "unreachable" = bound,
+  relayBindReply: () => Response | "unreachable" = boundByRelay,
+) => {
   const http = Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) => {
       const body = request.body._tag === "Uint8Array" ? request.body.body : undefined;
       sent.push({ url: request.url, method: request.method, headers: request.headers, body });
-      if (!request.url.endsWith("/api/v1/kev/bind"))
+      const relay = request.url.endsWith("/api/v1/trucode/bind-relay");
+      if (!request.url.endsWith("/api/v1/kev/bind") && !relay)
         return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ ok: true })));
-      const reply = bindReply();
+      const reply = relay ? relayBindReply() : bindReply();
       return reply === "unreachable"
         ? Effect.fail(
             new HttpClientError.HttpClientError({
@@ -183,5 +191,139 @@ it.effect("says the server isn't connected to TruSphere when no binding exists",
     assert.match(error.message, /isn't connected to TruSphere/u);
     assert.notMatch(error.message, /sign/iu);
     assert.deepStrictEqual(sent, []);
+  }),
+);
+
+const ATTESTATION = { kind: 27241, id: "e".repeat(64), tags: [["aud", BASE]] };
+
+it.effect(
+  "binds with the relay's attestation for TruSphere's origin, signed by the relay key",
+  () =>
+    Effect.gen(function* () {
+      const sent: Array<Sent> = [];
+      const audiences: Array<string> = [];
+      const status = yield* Effect.gen(function* () {
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+        const binding = yield* KevBinding.KevBinding;
+        const outcome = yield* binding.bindRelay((audience) =>
+          Effect.sync(() => (audiences.push(audience), ATTESTATION)),
+        );
+        assert.deepStrictEqual(outcome, { _tag: "bound", expiresAt: 604_800_000 });
+        return yield* binding.status;
+      }).pipe(Effect.provide(harness(sent)));
+
+      assert.deepStrictEqual(audiences, [BASE]);
+      assert.deepStrictEqual(status, {
+        state: "bound",
+        expiresAt: 604_800_000,
+        lastFailure: null,
+        source: "relay",
+      });
+      const [post] = sent;
+      assert.strictEqual(post?.url, `${BASE}/api/v1/trucode/bind-relay`);
+      assert.strictEqual(post?.method, "POST");
+      const body = JSON.parse(new TextDecoder().decode(post?.body));
+      assert.deepStrictEqual(body.attestation, ATTESTATION);
+      assert.isString(body.deviceLabel);
+      const event = decodeEvent(post?.headers.authorization);
+      assert.strictEqual(event.pubkey, bytesToHex(schnorr.getPublicKey(RELAY_KEY)));
+      assert.isTrue(schnorr.verify(event.sig, event.id, event.pubkey));
+      assert.deepStrictEqual(
+        event.tags.filter(([name]) => name !== "nonce"),
+        [
+          ["u", `${BASE}/api/v1/trucode/bind-relay`],
+          ["method", "POST"],
+          ["payload", bytesToHex(sha256(post?.body ?? new Uint8Array()))],
+        ],
+      );
+    }),
+);
+
+it.effect(
+  "asks for relay trust when the binding is missing or stale, and in a relay binding's last 2 days",
+  () =>
+    Effect.gen(function* () {
+      const sent: Array<Sent> = [];
+      yield* Effect.gen(function* () {
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const settings = yield* ServerSettingsService.ServerSettingsService;
+        yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+        const binding = yield* KevBinding.KevBinding;
+        assert.isTrue(yield* binding.needsRelayBind);
+
+        // A Google binding renews itself through /kev/bind; relay trust waits until it lapses.
+        yield* binding.bind("google-id-token");
+        yield* TestClock.adjust("29 days");
+        assert.isFalse(yield* binding.needsRelayBind);
+        yield* TestClock.adjust("2 days");
+        assert.isTrue(yield* binding.needsRelayBind);
+
+        yield* binding.bindRelay(() => Effect.succeed(ATTESTATION));
+        assert.isFalse(yield* binding.needsRelayBind);
+        yield* TestClock.adjust("4 days");
+        assert.isFalse(yield* binding.needsRelayBind);
+        // Signed calls inside the window don't renew a relay binding through /kev/bind.
+        sent.length = 0;
+        yield* binding.authorize({ endpoint: `${BASE}/x`, body: new Uint8Array(), bot: "b" });
+        assert.deepStrictEqual(sent, []);
+        yield* TestClock.adjust("1 day");
+        yield* TestClock.adjust("1 minute");
+        assert.isTrue(yield* binding.needsRelayBind);
+        const headers = yield* binding.authorize({
+          endpoint: `${BASE}/x`,
+          body: new Uint8Array(),
+          bot: "b",
+        });
+        assert.strictEqual(headers._tag, "Some");
+        assert.deepStrictEqual(sent, []);
+
+        yield* settings.updateSettings({ teamRelayTruSphereUrl: "https://other.example.test" });
+        assert.isTrue(yield* binding.needsRelayBind);
+        yield* settings.updateSettings({ teamRelayTruSphereUrl: "" });
+        assert.isFalse(yield* binding.needsRelayBind);
+      }).pipe(Effect.provide(harness(sent)));
+    }),
+);
+
+it.effect("keeps why relay trust failed: the relay's code, TruSphere's code, or unreachable", () =>
+  Effect.gen(function* () {
+    const sent: Array<Sent> = [];
+    let relayReply: () => Response | "unreachable" = () =>
+      Response.json({ success: false, code: "RELAY_TRUST_DISABLED" }, { status: 503 });
+    yield* Effect.gen(function* () {
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set(TEAM_RELAY_KEY_SECRET, RELAY_KEY);
+      const binding = yield* KevBinding.KevBinding;
+
+      const guest = {
+        reason: "refused",
+        status: 403,
+        code: "ATTEST_GUEST",
+        step: "relay",
+      } as const;
+      assert.deepStrictEqual(yield* binding.bindRelay(() => Effect.fail(guest)), {
+        _tag: "failed",
+        failure: guest,
+      });
+      assert.deepStrictEqual((yield* binding.status).lastFailure, guest);
+
+      const disabled = yield* binding.bindRelay(() => Effect.succeed(ATTESTATION));
+      assert.deepStrictEqual(disabled, {
+        _tag: "failed",
+        failure: { reason: "refused", status: 503, code: "RELAY_TRUST_DISABLED" },
+      });
+      assert.deepStrictEqual(
+        (yield* binding.status).lastFailure,
+        disabled._tag === "failed" ? disabled.failure : null,
+      );
+
+      relayReply = () => "unreachable";
+      assert.deepStrictEqual(yield* binding.bindRelay(() => Effect.succeed(ATTESTATION)), {
+        _tag: "failed",
+        failure: { reason: "unreachable" },
+      });
+      assert.strictEqual((yield* binding.status).state, "not-bound");
+    }).pipe(Effect.provide(harness(sent, bound, () => relayReply())));
   }),
 );

@@ -91,6 +91,8 @@ const harness = (world: World, truSphereUrl: string) =>
           KevBinding.KevBinding,
           KevBinding.KevBinding.of({
             bind: () => Effect.succeed({ _tag: "bound", expiresAt: 0 }),
+            bindRelay: () => Effect.succeed({ _tag: "bound", expiresAt: 0 }),
+            needsRelayBind: Effect.succeed(false),
             status: Effect.succeed({ state: "bound", expiresAt: 0, lastFailure: null }),
             forget: Effect.void,
             authorizeRequest: () => Effect.succeedNone,
