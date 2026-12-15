@@ -196,7 +196,7 @@ function normalizeLocalFileHref(href: string): string {
   if (file) {
     // The parser reads `src\a.ts:3` and `~\a.md:3` with `/`; behind `./` the `\` would stay literal.
     const slashed = href.replace(/^[^:]+/, (path) => path.replace(/\\|%5c/gi, "/"));
-    return slashed !== href && !file.path.includes("\\") ? slashed : `./${href}`;
+    return slashed !== href && !/\\|%5c/i.test(file.path) ? slashed : `./${href}`;
   }
   try {
     const url = new URL(href);
