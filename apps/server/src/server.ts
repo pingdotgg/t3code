@@ -117,6 +117,7 @@ import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
+import * as AcpMcpRelay from "./mcp/AcpMcpRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
 import * as McpGateway from "./mcp/McpGateway.ts";
@@ -1403,7 +1404,12 @@ const layerMakeServer = Layer.unwrap(
       ),
       Layer.provideMerge(AgentMcpServers.layer),
       Layer.provideMerge(McpServerIcons.layer),
-      Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
+      Layer.provideMerge(
+        McpSessionRegistry.layer.pipe(
+          Layer.provide(layerServerEnvironment),
+          Layer.provide(AcpMcpRelay.layer),
+        ),
+      ),
       Layer.provide(layerActivation),
       Layer.provideMerge(
         RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),

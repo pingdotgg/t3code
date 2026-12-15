@@ -1336,6 +1336,11 @@ export function acpMcpContext(
   // The MCP gateway serves servers T3 signed in to at `<endpoint>/up/<name>`, with the session's
   // own bearer. Agents without HTTP MCP drop those, so they reach them through the stdio bridge.
   const sourceServers = session.tools?.servers ?? [];
+  // Every bridged server is its own process for the whole session, so prefer the host's light relay.
+  const bridge = session.stdioBridge
+    ? { command: session.stdioBridge.command, args: [...session.stdioBridge.args] }
+    : { command: self.command, args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])] };
+  const bridgeEnv = session.stdioBridge ? [] : [{ name: "ELECTRON_RUN_AS_NODE", value: "1" }];
   const isRouted = (server: ResolvedMcpServer) =>
     isGatewayRoutedHttpMcpServer(server, session.endpoint);
   const bridgedUserServers: ReadonlyArray<EffectAcpSchema.McpServer> = [
@@ -1345,10 +1350,9 @@ export function acpMcpContext(
     ),
     ...sourceServers.filter(isRouted).map((server) => ({
       name: server.name,
-      command: self.command,
-      args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
+      ...bridge,
       env: [
-        { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+        ...bridgeEnv,
         {
           name: "T3_ACP_MCP_ENDPOINT",
           value: server.transport.type === "http" ? server.transport.url : "",
@@ -1362,10 +1366,9 @@ export function acpMcpContext(
     servers: [
       {
         name: "t3-code",
-        command: self.command,
-        args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
+        ...bridge,
         env: [
-          { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+          ...bridgeEnv,
           { name: "T3_ACP_MCP_ENDPOINT", value: session.endpoint },
           { name: "T3_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
           ...(bridgeToolExposure === undefined
