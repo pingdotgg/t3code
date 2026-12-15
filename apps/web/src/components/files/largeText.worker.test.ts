@@ -117,3 +117,17 @@ it("pages plain text with a BOM, lone CRs and control bytes the same way as spli
     vi.unstubAllGlobals();
   }
 });
+
+it("cancels the body of a rejected download", async () => {
+  const cancel = vi.fn();
+  const body = new ReadableStream({ cancel });
+  vi.stubGlobal("fetch", async () => new Response(body, { status: 500 }));
+  try {
+    await expect(openWorker({ src: "/missing.txt", delimiter: null })).rejects.toThrow(
+      "document-unavailable",
+    );
+    expect(cancel).toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
