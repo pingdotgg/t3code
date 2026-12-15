@@ -63,8 +63,8 @@ export function MarkdownMermaidCodeBlock({
         <RenderErrorBoundary resetKeys={[code, theme]} fallback={children}>
           <Suspense
             fallback={
-              <pre className="invisible" aria-hidden>
-                {code}
+              <pre data-thread-find-ignore>
+                <code>{code}</code>
               </pre>
             }
           >
