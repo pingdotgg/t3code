@@ -19,6 +19,7 @@ const access = { httpBase: "http://test", wsBase: "ws://test", query: {}, creden
 function setup() {
   const registry = AtomRegistry.make();
   const touches: unknown[] = [];
+  const scrolls: unknown[] = [];
   const image = vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(() => {});
   // Select MJPEG without starting a WebCodecs decoder. Input uses the real stream client.
   const decoder = stubGlobal("VideoDecoder", undefined);
@@ -45,6 +46,9 @@ function setup() {
         if (typeof message !== "string" && message[0] === 0x03) {
           touches.push(JSON.parse(new TextDecoder().decode(message.subarray(1))));
         }
+        if (typeof message !== "string" && message[0] === 0x0b) {
+          scrolls.push(JSON.parse(new TextDecoder().decode(message.subarray(1))));
+        }
       }
       close() {}
     },
@@ -63,6 +67,7 @@ function setup() {
       decoder[Symbol.dispose]();
     },
     touches,
+    scrolls,
     async configure(inputUnavailable = false) {
       const json = new TextEncoder().encode(
         JSON.stringify({ width: 400, height: 800, orientation: "portrait", inputUnavailable }),
@@ -148,3 +153,29 @@ it.each(["pointerup"])(
     ]);
   },
 );
+
+it("scrolls the device once per frame from wheel input, which is how a touchscreen swipe arrives", async () => {
+  using input = setup();
+  const { configure, scrolls } = input;
+  await using screen = await render(input.view(), options);
+  await act(async () => configure());
+  await expect.element(screen.getByText("Input connected", { exact: true })).toBeVisible();
+  const surface = screen.container.querySelector("canvas")!.parentElement!.parentElement!;
+  surface.getBoundingClientRect = () => new DOMRect(0, 0, 400, 800);
+  const wheel = (deltaY: number, ctrlKey = false) => {
+    const event = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      deltaY,
+      ctrlKey,
+      clientX: 100,
+      clientY: 400,
+    });
+    surface.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(wheel(40)).toBe(true);
+  expect(wheel(40)).toBe(true);
+  expect(wheel(40, true)).toBe(false);
+  await expect.poll(() => scrolls).toEqual([{ dx: 0, dy: 0.1, x: 0.25, y: 0.5 }]);
+});
