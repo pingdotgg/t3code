@@ -1530,6 +1530,20 @@ describe("SSH launch during desktop update", () => {
     }),
   );
 
+  it.effect("probes a managed server its runtime record names only once on reconnect", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncher, {
+        recordedKind: "managed",
+        initialPort: 5999,
+      });
+      assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
+      assert.lengthOf(
+        result.events.filter((event) => event.startsWith("probe ")),
+        1,
+      );
+    }),
+  );
+
   it.effect(
     "starts a server instead of adopting a recorded external port nothing vouches for",
     () =>
