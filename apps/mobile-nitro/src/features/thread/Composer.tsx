@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  formatComposerModelMention,
+  type ComposerModelMentionOccurrence,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import {
   isProviderSkillUserInvocable,
   resolveProviderSkillsForCwd,
@@ -50,6 +53,7 @@ import {
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
@@ -61,16 +65,21 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
-import { isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
+import {
+  buildModelOptions,
+  findModelOption,
+  isModelSelectionUnavailable,
+} from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { armLiveActivityForLocalWork } from "../notifications/pushRegistration.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   addPastedImages,
   addPastedTextAttachment,
+  addVoiceRecording,
   attachmentSendBlockReason,
   clearDraftAttachments,
   type DraftAttachment,
@@ -96,11 +105,12 @@ import {
   useComposerDraftsReady,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom } from "../../state/preferences.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { getNativeVoice } from "../../state/voice.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
 import {
+  armLiveActivityForThread,
   endQueuedRunEdit,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
@@ -109,7 +119,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentProjects, environmentThreadShells, sendMessage } from "../../state/threads.ts";
+import { sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -620,7 +630,8 @@ export function Composer(props: {
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
-  const { followUpBehavior, composerEnterBehavior } = useAtomValue(preferencesAtom);
+  const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
+    useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
   // expanded editor), and the width it had inline, so a draft that fits there collapses again.
   const [textSize, setTextSize] = useState({
@@ -651,6 +662,7 @@ export function Composer(props: {
   );
   const locale = useFormattingLocale();
   const inlineTokens = useRef<ReadonlyArray<ComposerInlineToken>>([]);
+  const modelTokens = useRef<ReadonlyArray<ComposerModelMentionOccurrence>>([]);
   const chipsFor = (text: string) => {
     const result = composerChips({
       text,
@@ -659,10 +671,12 @@ export function Composer(props: {
       modelLabels,
       theme,
       previous: inlineTokens.current,
+      previousModels: modelTokens.current,
       resolve: m,
       locale,
     });
     inlineTokens.current = result.inlineTokens;
+    modelTokens.current = result.models;
     return result.chips;
   };
   const chipInputsKey = `${[...skillLabels].join()}\u0000${[...modelLabels].join()}`;
@@ -747,13 +761,39 @@ export function Composer(props: {
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(composerKey);
   const uploadStatuses = useAttachmentUploadStatuses();
-  const hasServerConfig = useAtomValue(
+  const supportsFiles = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
-    (config) => config !== null,
+    (config) => config?.environment.capabilities.fileAttachments !== undefined,
   );
 
+  const keptAttachments = queuedEdit?.existingAttachments ?? [];
+  const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  const audioModel =
+    queuedEdit && !queuedEdit.followsThreadSelection
+      ? findModelOption(
+          picks.config,
+          buildModelOptions(picks.config, queuedEdit.modelSelection, picks.projectId),
+          queuedEdit.modelSelection,
+        )
+      : picks.current;
+  const acceptsAudio =
+    dictationEnabled && maxAudioBytes !== undefined && audioModel?.supportsAudioInput === true;
+  const editable = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
+    disabled: !editable,
     ownerKey: composerKey,
+    recordingHandler:
+      acceptsAudio && rawAudioEnabled
+        ? async (path, { signal }) =>
+            addVoiceRecording({
+              key: composerKey,
+              environmentId,
+              pcm: await getNativeVoice().decodeRecording(path),
+              signal,
+              maxBytes: maxAudioBytes,
+              existingCount: keptAttachments.length,
+            })
+        : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     read: () => {
       const text = draftRef.current;
@@ -772,6 +812,28 @@ export function Composer(props: {
       }
     },
   });
+  const showingAudioHint = useRef(false);
+  const startVoiceInput = async () => {
+    if (showingAudioHint.current) return;
+    if (!acceptsAudio || rawAudioEnabled !== null) return dictation.start();
+    showingAudioHint.current = true;
+    try {
+      void savePreferences({ rawAudioEnabled: false }).catch(() => {});
+      const choice = await showAlert(
+        m(msg("Raw audio")),
+        m(msg("This model accepts audio. You can turn on raw audio in Voice settings.")),
+        [
+          { title: m(msg("Cancel")), style: "cancel" },
+          { title: m(msg("Voice settings")) },
+          { title: m(msg("Start dictation")) },
+        ],
+      );
+      if (choice === 1) openAppLink({ kind: "settings", screen: { name: "Voice" } });
+      if (choice === 2) dictation.start();
+    } finally {
+      showingAudioHint.current = false;
+    }
+  };
   const phase = dictation.state.phase;
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
@@ -781,7 +843,6 @@ export function Composer(props: {
   const coversDraft = !dictation.draftHadText && (recording || transcribing);
   const levelFloats = dictation.draftHadText && (recording || phase === "transcribing");
   const dictationBusy = phase === "preparing" || transcribing;
-  const keptAttachments = queuedEdit?.existingAttachments ?? [];
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
@@ -805,9 +866,9 @@ export function Composer(props: {
     !uploading &&
     !handingOff;
   const canSend = hasContent && sendOpen && !dictating;
-  // Dictation's send finishes the recording; the draft's content is checked once the transcript lands.
+  // Send stops the microphone. Check the draft again once the recording or transcript lands.
   const canSendDictation =
-    sendOpen && (phase === "recording" || transcribing) && !dictation.sendQueued;
+    sendOpen && (recording || (transcribing && !dictation.rawAudio)) && !dictation.sendQueued;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // `/side`, `/clear`, `/usage` and Codex's `/feedback` run here, so they never queue or steer.
@@ -983,6 +1044,7 @@ export function Composer(props: {
         return;
       }
       settle(null);
+      armLiveActivityForThread(started.ref);
       navigation.push("Thread", {
         ...started.ref,
         title: m(msg("Side chat")),
@@ -1037,21 +1099,10 @@ export function Composer(props: {
     else {
       if (freshContext) setFreshSessionPending(composerKey, false);
       setKeepFullHistory(composerKey, false);
-      const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef));
-      const project = shell
-        ? appAtomRegistry
-            .get(environmentProjects.projectsAtom)
-            .find(
-              (entry) =>
-                entry.environmentId === props.threadRef.environmentId &&
-                entry.id === shell.projectId,
-            )
-        : undefined;
-      armLiveActivityForLocalWork({
-        environmentId: props.threadRef.environmentId,
-        threadTitle: shell?.title || reviewComments.text.split("\n")[0]?.slice(0, 60) || "",
-        projectTitle: project?.title ?? "",
-      });
+      armLiveActivityForThread(
+        props.threadRef,
+        reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
+      );
     }
     settle(failure);
   };
@@ -1060,9 +1111,9 @@ export function Composer(props: {
   const sendDictation = (followUp?: ActiveTurnComposerAction) => {
     if (canSendDictation && dictation.queueSend()) queuedFollowUp.current = followUp;
   };
-  // The voice session commits the transcript outside React; this render holds that draft.
+  // The voice session updates the draft outside React. This render holds the result.
   useEffect(() => {
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- fires once per committed transcript
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- fires once per committed recording or transcript
     if (!dictation.sendReady || !dictation.takeQueuedSend()) return;
     void send(queuedFollowUp.current);
   }, [dictation.sendReady]);
@@ -1086,7 +1137,6 @@ export function Composer(props: {
     (compatibility.status === "unsupported" || compatibility.status === "broken")
       ? { message: compatibility.message, broken: compatibility.status === "broken" }
       : null;
-  const editable = !uploading && !savingEdit && !handingOff;
   const offeredPromptSuggestion =
     draft.length === 0 &&
     editable &&
@@ -1098,6 +1148,10 @@ export function Composer(props: {
       : null;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
   const expanded = textSize.expanded && (draft !== "" || offeredPromptSuggestion !== null);
+  const showAttachmentStrip =
+    keptAttachments.length > 0 ||
+    (expanded && attachments.length > 0) ||
+    attachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const editorHeight = Math.min(
     MAX_INPUT_HEIGHT,
     Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
@@ -1242,7 +1296,7 @@ export function Composer(props: {
     <AttachButton
       size={BUTTON}
       enabled={editable && !dictating}
-      supportsFiles={hasServerConfig}
+      supportsFiles={supportsFiles}
       onPick={(source) => void pickDraftAttachments({ key: composerKey, environmentId, source })}
     />
   );
@@ -1261,14 +1315,13 @@ export function Composer(props: {
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      {/* apps/mobile hides dictation where no transcriber is available. */}
       {dictation.isAvailable || dictating ? (
         <RoundButton
           icon={phase === "recording" ? "stop.fill" : "mic"}
-          onPress={phase === "recording" ? dictation.stop : dictation.start}
+          onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
           filled={false}
           large={usesLargeControls}
-          enabled={!dictation.sendQueued && !handingOff}
+          enabled={!dictation.sendQueued && (recording || editable)}
           busy={dictationBusy}
         />
       ) : null}
@@ -1371,6 +1424,7 @@ export function Composer(props: {
           <Pressable
             onPress={() => {
               if (savingEdit) return;
+              dictation.cancel();
               endQueuedRunEdit(props.threadRef);
               replaceDraft("");
               clearDraftAttachments(composerKey, environmentId);
@@ -1427,12 +1481,16 @@ export function Composer(props: {
       )}
       <ComposerFeedback composerKey={composerKey} />
       {dictation.state.error !== null ? (
-        <ComposerNotice
-          icon="exclamationmark.circle"
-          text={dictation.state.error}
-          tone="danger"
-          onDismiss={dictation.dismissError}
-        />
+        dictation.state.errorCode === "no-speech" ? (
+          <ComposerNotice icon="mic" text={dictation.state.error} />
+        ) : (
+          <ComposerNotice
+            icon="exclamationmark.circle"
+            text={dictation.state.error}
+            tone="danger"
+            onDismiss={dictation.cancel}
+          />
+        )
       ) : message === null ? null : (
         <Text
           fontSize={13}
@@ -1444,8 +1502,7 @@ export function Composer(props: {
         </Text>
       )}
       <ComposerSurface radius={pillRadius}>
-        {/* One-line drafts carry their attachments in the bar, like apps/mobile. */}
-        {(expanded && attachments.length > 0) || keptAttachments.length > 0 ? (
+        {showAttachmentStrip ? (
           <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 2 }}>
             <AttachmentStrip
               environmentId={environmentId}
@@ -1589,7 +1646,7 @@ export function Composer(props: {
             </View>
             {expanded ? null : (
               <>
-                {attachments.length > 0 && keptAttachments.length === 0 ? (
+                {attachments.length > 0 && !showAttachmentStrip ? (
                   <CompactAttachments
                     attachments={attachments}
                     environmentId={environmentId}
