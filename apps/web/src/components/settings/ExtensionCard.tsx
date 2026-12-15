@@ -1,5 +1,4 @@
-import { m } from "../../i18n/messages";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { Link } from "@tanstack/react-router";
 import { Badge } from "../ui/badge";
 import { Switch } from "../ui/switch";
@@ -35,6 +34,7 @@ export function ExtensionCard({
   entry: ExtensionInfo;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const manage = useAtomCommand(extensionEnvironment.manage);
   const settings = useAtomCommand(extensionEnvironment.settings);
   const invoke = useAtomCommand(extensionEnvironment.invoke);

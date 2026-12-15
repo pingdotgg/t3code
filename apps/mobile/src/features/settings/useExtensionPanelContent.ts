@@ -1,4 +1,4 @@
-import { m } from "../../i18n/messages";
+import { useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import type { EnvironmentId, ExtensionInfo } from "@t3tools/contracts";
 import {
@@ -14,11 +14,13 @@ export function useExtensionPanelContent(
   panelId: string | undefined,
 ) {
   const panel = useAtomCommand(extensionEnvironment.panel);
+  const m = useMessages();
   const [state, setState] = useState<{
     data: string | null;
     error: string | null;
     isPending: boolean;
   }>({ data: null, error: null, isPending: Boolean(panelId && entry.status === "running") });
+  const describeError = useEffectEvent((error: unknown) => extensionFailureMessage(error, m));
   const load = useEffectEvent(() =>
     panelId && entry.status === "running"
       ? panel({
@@ -38,8 +40,7 @@ export function useExtensionPanelContent(
         if (active) setState({ data, error: null, isPending: false });
       })
       .catch((error: unknown) => {
-        if (active)
-          setState({ data: null, error: extensionFailureMessage(error, m), isPending: false });
+        if (active) setState({ data: null, error: describeError(error), isPending: false });
       });
     return () => {
       active = false;

@@ -1,5 +1,4 @@
-import { m } from "../../i18n/messages";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
@@ -37,6 +36,7 @@ export function ExtensionInstallForm({
   onInstalled: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const id = useId();
   const permission = useAtomValue(extensionEnvironment.install.permissionAtom(environmentId));
   const install = useAtomCommand(extensionEnvironment.install);

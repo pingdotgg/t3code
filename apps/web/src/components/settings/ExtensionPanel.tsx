@@ -1,4 +1,4 @@
-import { m } from "../../i18n/messages";
+import { useMessages } from "gt-react";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { EnvironmentId, ExtensionInfo } from "@t3tools/contracts";
@@ -38,6 +38,7 @@ export function ExtensionPanel(props: PanelProps) {
 }
 
 function PanelDocument({ environmentId, entry, html, title }: PanelProps) {
+  const m = useMessages();
   const frame = useRef<HTMLIFrameElement>(null);
   const [channel] = useState(() => Math.random().toString(36));
   const theme = useHtmlRenderTheme();

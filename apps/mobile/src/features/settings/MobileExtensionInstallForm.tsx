@@ -1,5 +1,4 @@
-import { m } from "../../i18n/messages";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { View } from "react-native";
@@ -32,6 +31,7 @@ export function MobileExtensionInstallForm({
   onInstalled: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const permission = useAtomValue(extensionEnvironment.install.permissionAtom(environmentId));
   const install = useAtomCommand(extensionEnvironment.install);
   const [source, setSource] = useState("");

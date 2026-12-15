@@ -1,4 +1,4 @@
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 import { WS_METHODS } from "@t3tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -59,7 +59,7 @@ export function extensionCommandValue<A, E>(
   throw squashAtomCommandFailure(result);
 }
 
-export function extensionFailureMessage(error: unknown, resolve: M = mFallback): string {
+export function extensionFailureMessage(error: unknown, resolve: M = mSource): string {
   return error instanceof Error ? error.message : resolve(msg("Extension request failed"));
 }
 

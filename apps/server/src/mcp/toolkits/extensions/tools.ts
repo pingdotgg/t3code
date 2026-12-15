@@ -25,7 +25,7 @@ const shared = {
 export const ExtensionsToolkit = Toolkit.make(
   Tool.make("extensions_settings", {
     ...shared,
-    description: "Patch settings. Omitted keys stay. See extensions_list for keys and values.",
+    description: "Patch settings, keeping omitted keys. See extensions_list.",
     parameters: Schema.Struct({
       ...ExtensionSettingsInput.fields,
       environmentId: OrchestratorMcpEnvironmentTarget,
@@ -34,8 +34,7 @@ export const ExtensionsToolkit = Toolkit.make(
   }),
   Tool.make("extensions_development", {
     ...shared,
-    description:
-      "Load skill and guide paths for T3 extension development, debugging, packaging or testing.",
+    description: "Load T3 extension development skills and guide paths.",
     parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
     success: Schema.Struct({
       path: Schema.String,
@@ -45,13 +44,13 @@ export const ExtensionsToolkit = Toolkit.make(
   }).annotate(Tool.Readonly, true),
   Tool.make("extensions_list", {
     ...shared,
-    description: "List extensions and command/tool schemas; invoke only running entries.",
+    description: "List extensions and schemas. Invoke running entries only.",
     parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
     success: Schema.Array(ExtensionInfo),
   }).annotate(Tool.Readonly, true),
   Tool.make("extensions_invoke", {
     ...shared,
-    description: "Run a command/tool on its server. Get inputs from extensions_list.",
+    description: "Run a server command/tool. See extensions_list for inputs.",
     parameters: Schema.Struct({
       ...ExtensionInvokeInput.fields,
       environmentId: OrchestratorMcpEnvironmentTarget,
@@ -61,7 +60,7 @@ export const ExtensionsToolkit = Toolkit.make(
   Tool.make("extensions_install", {
     ...shared,
     description:
-      "Install a user-requested trusted folder (absolute server path) or npm package. Full host access.",
+      "Install a trusted server folder (absolute path) or npm package on request. Full host access.",
     parameters: Schema.Struct({
       ...ExtensionInstallInput.fields,
       environmentId: OrchestratorMcpEnvironmentTarget,
@@ -70,7 +69,7 @@ export const ExtensionsToolkit = Toolkit.make(
   }),
   Tool.make("extensions_manage", {
     ...shared,
-    description: "Enable, disable, reload, update or uninstall. Uninstall keeps source and data.",
+    description: "Enable, disable, reload, update, uninstall. Uninstall keeps source and data.",
     parameters: Schema.Struct({
       ...ExtensionManageInput.fields,
       environmentId: OrchestratorMcpEnvironmentTarget,

@@ -1,5 +1,4 @@
-import { m } from "../i18n/messages";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   extensionCommandValue,
   extensionFailureMessage,
@@ -57,6 +56,7 @@ export function ExtensionCommandHost() {
 
 function CommandForm({ selection }: { selection: Selection }) {
   const gt = useGT();
+  const m = useMessages();
   const [argumentsText, setArgumentsText] = useState("{}");
   const [output, setOutput] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

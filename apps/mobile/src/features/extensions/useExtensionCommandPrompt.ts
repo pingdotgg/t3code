@@ -1,5 +1,4 @@
-import { m } from "../../i18n/messages";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import type { EnvironmentId, ExtensionInfo, ExtensionInvokeInput } from "@t3tools/contracts";
 import {
   extensionCommandValue,
@@ -11,6 +10,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 
 export function useExtensionCommandPrompt() {
   const gt = useGT();
+  const m = useMessages();
   const invoke = useAtomCommand(extensionEnvironment.invoke);
   return (
     environmentId: EnvironmentId,

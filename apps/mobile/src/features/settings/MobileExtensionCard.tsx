@@ -1,5 +1,4 @@
-import { m } from "../../i18n/messages";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { View } from "react-native";
@@ -29,6 +28,7 @@ export function MobileExtensionCard({
   entry: ExtensionInfo;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const [showSettings, setShowSettings] = useState(false);
   const [advanced, setAdvanced] = useState(false);

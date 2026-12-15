@@ -1,5 +1,4 @@
-import { m } from "../../i18n/messages";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useExtensionPanelContent } from "./useExtensionPanelContent";
 import { useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
@@ -53,6 +52,7 @@ function Page({
   page: NonNullable<ExtensionInfo["manifest"]["settingsPages"]>[number];
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [error, setError] = useState<string | null>(null);
   const settings = useAtomCommand(extensionEnvironment.settings);
   const permission = useAtomValue(extensionEnvironment.settings.permissionAtom(environmentId));

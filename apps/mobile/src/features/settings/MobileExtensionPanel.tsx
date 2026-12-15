@@ -1,4 +1,4 @@
-import { m } from "../../i18n/messages";
+import { useMessages } from "gt-react-native";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEffect, useRef, useState } from "react";
 import { Platform, View } from "react-native";
@@ -40,6 +40,7 @@ export function MobileExtensionPanel(props: PanelProps) {
 }
 
 function PanelDocument({ environmentId, entry, html }: PanelProps) {
+  const m = useMessages();
   const view = useRef<WebView<object>>(null);
   const [channel] = useState(() => `${entry.manifest.id}-${Math.random()}`);
   const { themeId, themeAppearance, themeVariables, systemColorsActive } =
