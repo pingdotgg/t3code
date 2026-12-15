@@ -181,6 +181,7 @@ import {
   SandboxRemoveInput,
   SandboxRemoveProfileInput,
   SandboxRemoveTeamMemberInput,
+  SandboxRunPluginActionInput,
   SandboxSearchSessionsInput,
   SandboxSearchSessionsResult,
   SandboxShowSessionInput,
@@ -825,6 +826,7 @@ export const WS_METHODS = {
   sandboxEnsure: "sandbox.ensure",
   sandboxSleep: "sandbox.sleep",
   sandboxRemove: "sandbox.remove",
+  sandboxRunPluginAction: "sandbox.runPluginAction",
   sandboxSyncSessions: "sandbox.syncSessions",
   sandboxSearchSessions: "sandbox.searchSessions",
   sandboxShowSession: "sandbox.showSession",
@@ -2167,6 +2169,12 @@ const WsSandboxRemoveRpc = Rpc.make(WS_METHODS.sandboxRemove, {
   error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
 });
 
+const WsSandboxRunPluginActionRpc = Rpc.make(WS_METHODS.sandboxRunPluginAction, {
+  payload: SandboxRunPluginActionInput,
+  success: SandboxActionResult,
+  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
+});
+
 const WsSandboxProfileSettingsRpc = Rpc.make(WS_METHODS.sandboxProfileSettings, {
   payload: SandboxProfileSettingsInput,
   success: SandboxProfileSettingsResult,
@@ -3111,6 +3119,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSandboxControlPlaneSignInFinishRpc,
   WsSandboxControlPlaneSignOutRpc,
   WsSandboxRemoveRpc,
+  WsSandboxRunPluginActionRpc,
   WsSandboxSyncSessionsRpc,
   WsSandboxSearchSessionsRpc,
   WsSandboxShowSessionRpc,

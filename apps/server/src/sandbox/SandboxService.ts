@@ -15,6 +15,7 @@ import {
   type SandboxRemoveInput,
   type SandboxRemoveProfileInput,
   type SandboxRemoveTeamMemberInput,
+  type SandboxRunPluginActionInput,
   type SandboxSetProfileSettingInput,
   type SandboxSleepInput,
   type SandboxStatusInput,
@@ -83,6 +84,9 @@ export interface SandboxServiceShape {
   ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
   readonly remove: (
     input: SandboxRemoveInput,
+  ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
+  readonly runPluginAction: (
+    input: SandboxRunPluginActionInput,
   ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
   /**
    * A ticket for linking this server to the awake sandbox's T3 server (sbxctl's `[t3_link]`),
@@ -839,6 +843,7 @@ const make = Effect.gen(function* () {
       return yield* fromControlPlanePromise((signal) =>
         ControlPlaneSandboxes.remove(input.controlPlane!, input.name, true, {
           profile: input.profile,
+          tree: input.tree,
           signal,
         }),
       );
@@ -855,6 +860,7 @@ const make = Effect.gen(function* () {
       "rm",
       name,
       ...(input.force ? ["--force"] : []),
+      ...(input.tree ? ["--tree"] : []),
       "--json",
     ];
     const res = yield* runBuffered(binary, args, cwd);
@@ -868,6 +874,58 @@ const make = Effect.gen(function* () {
       });
     }
     return { ok: true, message: output || `Removed sandbox "${name}".` };
+  });
+
+  const runPluginAction = Effect.fn("SandboxService.runPluginAction")(function* (
+    input: SandboxRunPluginActionInput,
+  ) {
+    if (input.controlPlane) {
+      return yield* fromControlPlanePromise((signal) =>
+        ControlPlaneSandboxes.runPluginAction(
+          input.controlPlane!,
+          {
+            name: input.name,
+            command: input.command,
+            profile: input.profile,
+            tree: input.tree,
+          },
+          { signal },
+        ),
+      );
+    }
+    const name = validateSandboxName(input.name);
+    if (!name) {
+      return yield* new SandboxOperationError({ message: `Invalid sandbox name "${input.name}".` });
+    }
+    const command = yield* Effect.try({
+      try: () => ControlPlaneSandboxes.validatePluginCommandName(input.command),
+      catch: (error) =>
+        new SandboxOperationError({
+          message:
+            error instanceof Error ? error.message : `Invalid plugin command "${input.command}".`,
+        }),
+    });
+    const profile = yield* resolveOptionalProfile(input.profile);
+    const binary = yield* requireBinary;
+    const cwd = yield* resolveExistingCwd(input.projectCwd);
+    const args = [
+      ...(profile ? ["-p", profile] : []),
+      command,
+      name,
+      ...(input.tree ? ["--tree"] : []),
+      "--json",
+    ];
+    const res = yield* runBuffered(binary, args, cwd);
+    const output = lastMeaningfulLines(`${res.stderr}\n${res.stdout}`).replace(
+      /^sbx(ctl)?:\s*/gm,
+      "",
+    );
+    if (res.exitCode !== 0) {
+      return yield* new SandboxOperationError({
+        message: output || `Failed to run ${command} on "${name}".`,
+      });
+    }
+    return { ok: true, message: output || `Completed ${command} on "${name}".` };
   });
 
   const linkTicket = Effect.fn("SandboxService.linkTicket")(function* (input: SandboxRemoveInput) {
@@ -969,6 +1027,7 @@ const make = Effect.gen(function* () {
     ensure,
     sleep,
     remove,
+    runPluginAction,
     linkTicket,
     profileSettings,
     setProfileSetting,

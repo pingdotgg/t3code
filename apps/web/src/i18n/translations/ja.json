@@ -15521,11 +15521,19 @@
   "ab9278401b3b4279": "Could not open sandbox in S3 Code.",
   "723b6f4ff6c104f9": ["[", ["sandbox"], "] 接続しました"],
   "b8fadd4556c35e3f": ["[", ["sandbox"], "] 失敗: ", ["message"]],
+  "da68117a0fc665fb": [
+    "Remove sandbox \"",
+    ["sandbox"],
+    "\" and its child sandboxes (",
+    ["count"],
+    ")? Any unpushed workspace changes inside them may be lost."
+  ],
   "823495f178791f81": [
     "Remove sandbox \"",
     ["sandbox"],
     "\"? Any unpushed workspace changes inside the sandbox may be lost."
   ],
+  "e03b82c2e3a0bb0c": ["Run \"", ["action"], "\" on sandbox \"", ["sandbox"], "\"?"],
   "994985765c9d39a5": [
     [
       "count",
@@ -15536,6 +15544,8 @@
       }
     ]
   ],
+  "1c0e0802eb9d9dbb": ["Parent: ", ["parent"]],
+  "4071e9313d000c5f": [["label"], " (", ["value"], ")"],
   "e29d14c037427951": ["Starting and connecting to ", ["sandbox"], "…"],
   "d45b12ad46830416": "Operation failed",
   "8cef6779ef13db07": [["count"], " 個のサンドボックスをスリープ解除して接続中"],
@@ -15554,6 +15564,7 @@
     ]
   ],
   "bd20debb3e9574ba": "S3 Code でサンドボックスを接続できませんでした。",
+  "62727b5fbcdc875f": ["Could not run ", ["action"], " on ", ["sandbox"]],
   "8860f235e0ed67c1": "Could not sync shared sessions",
   "c6a1263ce3d33997": "Shared sessions are not enabled",
   "3557d1fa7d5da42f": "Enable the sessions plugin in your sbx config.",

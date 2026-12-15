@@ -842,4 +842,46 @@ describe("control plane sandboxes", () => {
     const status = await ControlPlaneSandboxes.status(CONTROL_PLANE, { fetch: cp.fetch });
     expect(status.providers).toEqual([{ name: "exe.dev", description: "exe.dev VMs" }]);
   });
+
+  it("removes sandboxes with --tree when requested and runs plugin remote actions", async () => {
+    const argvLog: string[][] = [];
+    const cp = controlPlane((asked) => {
+      if (asked.path === "/v1/run") {
+        argvLog.push([...asked.body.argv]);
+        return streamed([{ out: JSON.stringify({ ok: true }) + "\n" }, { exit: 0 }]);
+      }
+      return called(1, "", "unexpected");
+    });
+
+    await ControlPlaneSandboxes.remove(CONTROL_PLANE, "root-box", true, {
+      profile: "agents",
+      tree: true,
+      fetch: cp.fetch,
+    });
+    expect(argvLog[0]).toEqual(["rm", "root-box", "--force", "--tree", "--json"]);
+
+    const actionResult = await ControlPlaneSandboxes.runPluginAction(
+      CONTROL_PLANE,
+      {
+        name: "root-box",
+        command: "plugin-revoke",
+        profile: "agents",
+        tree: true,
+      },
+      { fetch: cp.fetch },
+    );
+    expect(actionResult.ok).toBe(true);
+    expect(argvLog[1]).toEqual(["plugin-revoke", "root-box", "--tree", "--json"]);
+
+    await expect(
+      ControlPlaneSandboxes.runPluginAction(
+        CONTROL_PLANE,
+        {
+          name: "root-box",
+          command: "bad command!",
+        },
+        { fetch: cp.fetch },
+      ),
+    ).rejects.toThrow("Invalid plugin command");
+  });
 });

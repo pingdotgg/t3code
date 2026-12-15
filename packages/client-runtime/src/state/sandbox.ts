@@ -8,6 +8,7 @@ import {
   type SandboxRemoveInput,
   type SandboxRemoveProfileInput,
   type SandboxRemoveTeamMemberInput,
+  type SandboxRunPluginActionInput,
   type SandboxSetProfileSettingInput,
   type SandboxSleepInput,
   type SandboxStatusInput,
@@ -110,6 +111,16 @@ export function createSandboxEnvironmentAtoms<R, ER>(
       execute: (input: SandboxRemoveInput) =>
         withControlPlane(input).pipe(
           Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxRemove, payload)),
+        ),
+      onSuccess: (target, registry) =>
+        Effect.sync(() => invalidateStatus(registry, target.environmentId, true)),
+    }),
+    runPluginAction: createEnvironmentRpcCommand(runtime, {
+      label: "sandbox:run-plugin-action",
+      tag: WS_METHODS.sandboxRunPluginAction,
+      execute: (input: SandboxRunPluginActionInput) =>
+        withControlPlane(input).pipe(
+          Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxRunPluginAction, payload)),
         ),
       onSuccess: (target, registry) =>
         Effect.sync(() => invalidateStatus(registry, target.environmentId, true)),

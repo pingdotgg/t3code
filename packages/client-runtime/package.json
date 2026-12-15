@@ -427,6 +427,10 @@
       "types": "./src/state/sandboxMarks.ts",
       "default": "./src/state/sandboxMarks.ts"
     },
+    "./state/sandbox-plugin-ui": {
+      "types": "./src/state/sandboxPluginUi.ts",
+      "default": "./src/state/sandboxPluginUi.ts"
+    },
     "./state/sandbox-logic": {
       "types": "./src/state/sandboxLogic.ts",
       "default": "./src/state/sandboxLogic.ts"

@@ -4367,6 +4367,8 @@ export const layerWsRpc = (
           if (linked !== null) yield* peerLinks.unlink(linked).pipe(Effect.ignore);
           return result;
         }),
+        [WS_METHODS.sandboxRunPluginAction]: (input) =>
+          controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.runPluginAction)),
         [WS_METHODS.sandboxControlPlaneSignInState]: (input) => controlPlaneSignIn.state(input.url),
         [WS_METHODS.sandboxControlPlaneSignInStart]: (input) => controlPlaneSignIn.start(input.url),
         [WS_METHODS.sandboxControlPlaneSignInFinish]: (input) =>

@@ -378,12 +378,23 @@ export async function sleep(
  * Removes a sandbox. The control plane cannot ask whether to, so a caller that already asked
  * passes `force` (the server always has).
  */
+const PLUGIN_COMMAND_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+export function validatePluginCommandName(raw: string): string {
+  const command = raw.trim();
+  if (!PLUGIN_COMMAND_RE.test(command)) {
+    throw failure(`Invalid plugin command "${raw}".`);
+  }
+  return command;
+}
+
 export async function remove(
   controlPlane: SandboxControlPlane,
   name: string,
   force: boolean,
   options?: ControlPlaneSandboxOptions & {
     readonly profile?: string | undefined;
+    readonly tree?: boolean | undefined;
     readonly signal?: AbortSignal | undefined;
   },
 ): Promise<SandboxActionResult> {
@@ -392,9 +403,42 @@ export async function remove(
   return act(
     controlPlane,
     profile,
-    ["rm", validated, ...(force ? ["--force"] : []), "--json"],
+    [
+      "rm",
+      validated,
+      ...(force ? ["--force"] : []),
+      ...(options?.tree ? ["--tree"] : []),
+      "--json",
+    ],
     `Removed sandbox "${validated}".`,
     `Failed to remove sandbox "${validated}".`,
+    options,
+    options?.signal,
+  );
+}
+
+/** Runs a plugin-declared remote command targeting a sandbox on the control plane. */
+export async function runPluginAction(
+  controlPlane: SandboxControlPlane,
+  input: {
+    readonly name: string;
+    readonly command: string;
+    readonly profile?: string | undefined;
+    readonly tree?: boolean | undefined;
+  },
+  options?: ControlPlaneSandboxOptions & {
+    readonly signal?: AbortSignal | undefined;
+  },
+): Promise<SandboxActionResult> {
+  const validated = sandboxNameOrFail(input.name);
+  const command = validatePluginCommandName(input.command);
+  const profile = optionalSandboxProfile(input.profile);
+  return act(
+    controlPlane,
+    profile,
+    [command, validated, ...(input.tree ? ["--tree"] : []), "--json"],
+    `Completed ${command} on "${validated}".`,
+    `Failed to run ${command} on "${validated}".`,
     options,
     options?.signal,
   );

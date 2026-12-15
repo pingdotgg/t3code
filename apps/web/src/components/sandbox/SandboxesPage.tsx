@@ -6,10 +6,18 @@ import {
   selectEnvironmentQueryData,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { type SandboxPluginCatalog } from "@t3tools/client-runtime/state/sandbox-marks";
+import {
+  buildSandboxTree,
+  resolveSandboxPluginDecorations,
+  type ResolvedSandboxPluginAction,
+  type ResolvedSandboxPluginTag,
+} from "@t3tools/client-runtime/state/sandbox-plugin-ui";
 import type {
   EnvironmentId,
   SandboxControlPlaneSignInState,
   SandboxEntry,
+  SandboxProfileInfo,
   SandboxStatusResult,
 } from "@t3tools/contracts";
 import {
@@ -82,7 +90,7 @@ import {
   type SandboxConnectedChatDraftLike,
   type SandboxOwnerIdentity,
 } from "~/state/sandbox.logic";
-import { SandboxProviderLabel } from "./SandboxMark";
+import { SandboxMark, SandboxProviderLabel, useSandboxPluginCatalog } from "./SandboxMark";
 import { SandboxUsageSummary } from "./SandboxUsageSummary";
 import { serverEnvironment } from "~/state/server";
 import { environmentShell } from "~/state/shell";
@@ -132,6 +140,13 @@ interface ActiveSandboxOperation {
 const MAX_LOG_LINES = 80;
 const CONNECT_ALL_CONCURRENCY = 3;
 const DEFAULT_VISIBLE_CONNECTED_CHATS = 3;
+const PLUGIN_TAG_TONE_VARIANT = {
+  neutral: "secondary",
+  info: "info",
+  success: "success",
+  warning: "warning",
+  danger: "destructive",
+} as const satisfies Record<ResolvedSandboxPluginTag["tone"], string>;
 const EMPTY_SANDBOX_STATUS_INPUT = {};
 const NO_SANDBOX_STATUS_ATOM = Atom.make<AsyncResult.AsyncResult<SandboxStatusResult, unknown>>(
   AsyncResult.initial(true),
@@ -150,6 +165,11 @@ function appendLogLine(existing: ReadonlyArray<string>, line: string | undefined
 
 function SandboxCard({
   sandbox,
+  profiles,
+  pluginCatalog,
+  depth = 0,
+  parentName = null,
+  descendantCount = 0,
   isConnectedLive,
   isOwnedByCurrentUser,
   isRecentlyCreated,
@@ -163,9 +183,15 @@ function SandboxCard({
   onCopySshCommand,
   onSleep,
   onRemove,
+  onRunPluginAction,
   onOpenExisting,
 }: {
   readonly sandbox: SandboxEntry;
+  readonly profiles: ReadonlyArray<SandboxProfileInfo>;
+  readonly pluginCatalog: SandboxPluginCatalog;
+  readonly depth?: number;
+  readonly parentName?: string | null;
+  readonly descendantCount?: number;
   readonly isConnectedLive: boolean;
   readonly isOwnedByCurrentUser: boolean;
   readonly isRecentlyCreated: boolean;
@@ -178,7 +204,11 @@ function SandboxCard({
   readonly onOpenConnectedChat: (chat: SandboxConnectedChat) => void;
   readonly onCopySshCommand: (command: string, sandboxName: string) => void;
   readonly onSleep: (sandbox: SandboxEntry) => void;
-  readonly onRemove: (sandbox: SandboxEntry) => void;
+  readonly onRemove: (
+    sandbox: SandboxEntry,
+    options?: { readonly tree?: boolean; readonly descendantCount?: number },
+  ) => void;
+  readonly onRunPluginAction: (sandbox: SandboxEntry, action: ResolvedSandboxPluginAction) => void;
   readonly onOpenExisting: (sandbox: SandboxEntry) => void;
 }) {
   const gt = useGT();
@@ -186,6 +216,7 @@ function SandboxCard({
   const displayName = displaySandboxName(sandbox.name, sandboxNameScript);
   const sshCommand = sandbox.sshHost ? `ssh ${sandbox.sshHost}` : null;
   const urls = normalizeSandboxPublishedUrls(sandbox.urls);
+  const decorations = resolveSandboxPluginDecorations(sandbox, profiles, pluginCatalog);
   const visibleChats = isExpandedChats
     ? connectedChats
     : connectedChats.slice(0, DEFAULT_VISIBLE_CONNECTED_CHATS);
@@ -194,8 +225,10 @@ function SandboxCard({
   return (
     <div
       data-sandbox-highlighted={isRecentlyCreated ? "true" : undefined}
+      style={depth > 0 ? { marginLeft: `${Math.min(depth, 4) * 20}px` } : undefined}
       className={cn(
         "flex flex-col justify-between gap-3 rounded-xl border p-4 transition-colors",
+        depth > 0 && "border-l-2 border-l-primary/35",
         isRecentlyCreated
           ? "border-primary/60 bg-primary/[0.07] ring-1 ring-primary/35 shadow-xs hover:border-primary/80 dark:bg-primary/[0.12]"
           : "border-border bg-card/55 hover:border-border/90",
@@ -211,6 +244,9 @@ function SandboxCard({
                 sandbox.status === "awake" ? "bg-success" : "bg-warning",
               )}
             />
+            {decorations.mark ? (
+              <SandboxMark mark={decorations.mark} className="size-3.5 shrink-0" />
+            ) : null}
             <span className="truncate font-medium text-foreground text-sm">{displayName}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -272,6 +308,21 @@ function SandboxCard({
               ssh
             </Badge>
           ) : null}
+          {parentName ? (
+            <Badge size="sm" variant="outline">
+              {gt`Parent: ${{ parent: displaySandboxName(parentName, sandboxNameScript) }}`}
+            </Badge>
+          ) : null}
+          {decorations.tags.map((tag) => (
+            <Badge
+              key={tag.key}
+              size="sm"
+              variant={PLUGIN_TAG_TONE_VARIANT[tag.tone]}
+              title={`${tag.label}: ${tag.value}`}
+            >
+              {`${tag.label}: ${tag.value}`}
+            </Badge>
+          ))}
         </div>
 
         {sandbox.repo || sandbox.branch ? (
@@ -412,9 +463,33 @@ function SandboxCard({
               </Button>
             );
           })}
+          {decorations.links.map((link) => (
+            <Button
+              key={`${link.label}:${link.url}`}
+              size="xs"
+              variant="ghost-muted"
+              title={link.url}
+              aria-label={gt`${{ label: link.label }} (${{ value: link.value }})`}
+              render={<a href={link.url} target="_blank" rel="noopener noreferrer" />}
+            >
+              <span className="max-w-44 truncate text-2xs">{link.label}</span>
+              <ArrowUpRightIcon className="size-3" aria-hidden="true" />
+            </Button>
+          ))}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
+          {decorations.actions.map((action) => (
+            <Button
+              key={action.command}
+              size="xs"
+              variant={action.tone === "danger" ? "ghost-destructive" : "ghost-muted"}
+              disabled={isMutating || isBusyOpening}
+              onClick={() => onRunPluginAction(sandbox, action)}
+            >
+              {action.label}
+            </Button>
+          ))}
           {sandbox.status === "awake" ? (
             <Button
               size="icon-xs"
@@ -433,7 +508,12 @@ function SandboxCard({
             disabled={isMutating || isBusyOpening}
             aria-label={gt`Remove ${{ sandbox: displayName }}`}
             title={gt`Remove sandbox`}
-            onClick={() => onRemove(sandbox)}
+            onClick={() =>
+              onRemove(sandbox, {
+                tree: descendantCount > 0,
+                descendantCount,
+              })
+            }
           >
             <Trash2Icon className="size-3.5" aria-hidden="true" />
           </Button>
@@ -463,6 +543,9 @@ function SandboxCard({
 
 function SandboxCardGrid({
   sandboxes,
+  allSandboxes,
+  profiles,
+  pluginCatalog,
   mode,
   className,
   catalogEntries,
@@ -478,9 +561,13 @@ function SandboxCardGrid({
   onCopySshCommand,
   onSleep,
   onRemove,
+  onRunPluginAction,
   onOpenExisting,
 }: {
   readonly sandboxes: ReadonlyArray<SandboxEntry>;
+  readonly allSandboxes: ReadonlyArray<SandboxEntry>;
+  readonly profiles: ReadonlyArray<SandboxProfileInfo>;
+  readonly pluginCatalog: SandboxPluginCatalog;
   readonly mode: "page" | "panel";
   readonly className?: string;
   readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
@@ -495,17 +582,26 @@ function SandboxCardGrid({
   readonly onOpenConnectedChat: (chat: SandboxConnectedChat) => void;
   readonly onCopySshCommand: (command: string, sandboxName: string) => void;
   readonly onSleep: (sandbox: SandboxEntry) => void;
-  readonly onRemove: (sandbox: SandboxEntry) => void;
+  readonly onRemove: (
+    sandbox: SandboxEntry,
+    options?: { readonly tree?: boolean; readonly descendantCount?: number },
+  ) => void;
+  readonly onRunPluginAction: (sandbox: SandboxEntry, action: ResolvedSandboxPluginAction) => void;
   readonly onOpenExisting: (sandbox: SandboxEntry) => void;
 }) {
+  const treeNodes = buildSandboxTree(sandboxes, profiles, pluginCatalog, allSandboxes);
+  const hasHierarchy = treeNodes.some((node) => node.depth > 0);
   return (
     <div
       className={cn(
-        mode === "panel" ? "flex flex-col gap-3" : "grid gap-3 md:grid-cols-2 xl:grid-cols-3",
+        mode === "panel" || hasHierarchy
+          ? "flex flex-col gap-3"
+          : "grid gap-3 md:grid-cols-2 xl:grid-cols-3",
         className,
       )}
     >
-      {sandboxes.map((sandbox) => {
+      {treeNodes.map((node) => {
+        const sandbox = node.sandbox;
         const connectedEnvId = matchSandboxConnectedEnvironment(sandbox, catalogEntries);
         const isConnectedLive =
           connectedEnvId !== null &&
@@ -515,6 +611,11 @@ function SandboxCardGrid({
           <SandboxCard
             key={sandbox.name}
             sandbox={sandbox}
+            profiles={profiles}
+            pluginCatalog={pluginCatalog}
+            depth={node.depth}
+            parentName={node.parentName}
+            descendantCount={node.descendantCount}
             isConnectedLive={isConnectedLive}
             isOwnedByCurrentUser={isSandboxOwnedByUser(sandbox, currentOwnerIdentity)}
             isRecentlyCreated={
@@ -530,6 +631,7 @@ function SandboxCardGrid({
             onCopySshCommand={onCopySshCommand}
             onSleep={onSleep}
             onRemove={onRemove}
+            onRunPluginAction={onRunPluginAction}
             onOpenExisting={onOpenExisting}
           />
         );
@@ -835,9 +937,13 @@ export function SandboxesPage({
     : (statusData?.error ?? null);
 
   const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
+  const pluginCatalog = useSandboxPluginCatalog();
 
   const sleepSandbox = useAtomCommand(sandboxEnvironment.sleep, { reportFailure: false });
   const removeSandbox = useAtomCommand(sandboxEnvironment.remove, { reportFailure: false });
+  const runPluginAction = useAtomCommand(sandboxEnvironment.runPluginAction, {
+    reportFailure: false,
+  });
   const syncSessions = useAtomCommand(sandboxEnvironment.syncSessions, { reportFailure: false });
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -970,6 +1076,11 @@ export function SandboxesPage({
       (sandbox.repo?.toLowerCase().includes(normalizedQuery) ?? false) ||
       (sandbox.branch?.toLowerCase().includes(normalizedQuery) ?? false) ||
       (sandbox.sshHost?.toLowerCase().includes(normalizedQuery) ?? false) ||
+      Object.entries(sandbox.tags ?? {}).some(
+        ([key, value]) =>
+          key.toLowerCase().includes(normalizedQuery) ||
+          value.toLowerCase().includes(normalizedQuery),
+      ) ||
       connectedChats.some((chat) => chat.title.toLowerCase().includes(normalizedQuery))
     );
   });
@@ -1151,12 +1262,21 @@ export function SandboxesPage({
     }
   };
 
-  const handleRemove = async (sandbox: SandboxEntry) => {
+  const handleRemove = async (
+    sandbox: SandboxEntry,
+    options?: { readonly tree?: boolean; readonly descendantCount?: number },
+  ) => {
     if (!hostEnvironmentId) return;
+    const descendantCount = options?.descendantCount ?? 0;
+    const useTree = Boolean(options?.tree || descendantCount > 0);
     const confirmed = await readLocalApi()?.dialogs.confirm(
-      m(
-        msg`Remove sandbox "${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}"? Any unpushed workspace changes inside the sandbox may be lost.`,
-      ),
+      useTree
+        ? m(
+            msg`Remove sandbox "${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}" and its child sandboxes (${{ count: descendantCount }})? Any unpushed workspace changes inside them may be lost.`,
+          )
+        : m(
+            msg`Remove sandbox "${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}"? Any unpushed workspace changes inside the sandbox may be lost.`,
+          ),
       { variant: "destructive" },
     );
     if (!confirmed) return;
@@ -1168,6 +1288,7 @@ export function SandboxesPage({
         name: sandbox.name,
         ...(sandbox.profile ? { profile: sandbox.profile } : {}),
         force: true,
+        ...(useTree ? { tree: true } : {}),
       },
     });
     setMutatingSandbox(null);
@@ -1177,6 +1298,53 @@ export function SandboxesPage({
           type: "error",
           title: gt`Could not remove ${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}`,
           description: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
+        }),
+      );
+    }
+  };
+
+  const handleRunPluginAction = async (
+    sandbox: SandboxEntry,
+    action: ResolvedSandboxPluginAction,
+  ) => {
+    if (!hostEnvironmentId) return;
+    if (action.confirm) {
+      const confirmed = await readLocalApi()?.dialogs.confirm(
+        m(
+          msg`Run "${{ action: action.label }}" on sandbox "${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}"?`,
+        ),
+        action.tone === "danger" ? { variant: "destructive" } : undefined,
+      );
+      if (!confirmed) return;
+    }
+
+    setMutatingSandbox(sandbox.name);
+    const result = await runPluginAction({
+      environmentId: hostEnvironmentId,
+      input: {
+        name: sandbox.name,
+        command: action.command,
+        ...(sandbox.profile ? { profile: sandbox.profile } : {}),
+        ...(action.scope === "tree" ? { tree: true } : {}),
+      },
+    });
+    setMutatingSandbox(null);
+    if (result._tag === "Failure") {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not run ${{ action: action.label }} on ${{ sandbox: displaySandboxName(sandbox.name, sandboxNameScript) }}`,
+          description: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
+        }),
+      );
+      return;
+    }
+    if (result._tag === "Success") {
+      toastManager.add(
+        stackedThreadToast({
+          type: "success",
+          title: action.label,
+          description: result.value.message,
         }),
       );
     }
@@ -1724,6 +1892,9 @@ export function SandboxesPage({
               {primaryT3Sandboxes.length > 0 ? (
                 <SandboxCardGrid
                   sandboxes={primaryT3Sandboxes}
+                  allSandboxes={sandboxes}
+                  profiles={profiles}
+                  pluginCatalog={pluginCatalog}
                   mode={mode}
                   catalogEntries={catalogEntries}
                   lastCreatedSandboxName={lastCreatedSandboxName}
@@ -1737,7 +1908,8 @@ export function SandboxesPage({
                   onOpenConnectedChat={openConnectedChat}
                   onCopySshCommand={(command, name) => copyToClipboard(command, name)}
                   onSleep={(entry) => void handleSleep(entry)}
-                  onRemove={(entry) => void handleRemove(entry)}
+                  onRemove={(entry, options) => void handleRemove(entry, options)}
+                  onRunPluginAction={(entry, action) => void handleRunPluginAction(entry, action)}
                   onOpenExisting={(entry) => void handleOpenExisting(entry)}
                 />
               ) : (
@@ -1832,6 +2004,9 @@ export function SandboxesPage({
                   <CollapsiblePanel>
                     <SandboxCardGrid
                       sandboxes={collapsibleSleepingT3Sandboxes}
+                      allSandboxes={sandboxes}
+                      profiles={profiles}
+                      pluginCatalog={pluginCatalog}
                       mode={mode}
                       className="pt-3"
                       catalogEntries={catalogEntries}
@@ -1846,7 +2021,10 @@ export function SandboxesPage({
                       onOpenConnectedChat={openConnectedChat}
                       onCopySshCommand={(command, name) => copyToClipboard(command, name)}
                       onSleep={(entry) => void handleSleep(entry)}
-                      onRemove={(entry) => void handleRemove(entry)}
+                      onRemove={(entry, options) => void handleRemove(entry, options)}
+                      onRunPluginAction={(entry, action) =>
+                        void handleRunPluginAction(entry, action)
+                      }
                       onOpenExisting={(entry) => void handleOpenExisting(entry)}
                     />
                   </CollapsiblePanel>
@@ -1902,6 +2080,9 @@ export function SandboxesPage({
                   <CollapsiblePanel>
                     <SandboxCardGrid
                       sandboxes={filteredOtherSandboxes}
+                      allSandboxes={sandboxes}
+                      profiles={profiles}
+                      pluginCatalog={pluginCatalog}
                       mode={mode}
                       className="pt-3"
                       catalogEntries={catalogEntries}
@@ -1916,7 +2097,10 @@ export function SandboxesPage({
                       onOpenConnectedChat={openConnectedChat}
                       onCopySshCommand={(command, name) => copyToClipboard(command, name)}
                       onSleep={(entry) => void handleSleep(entry)}
-                      onRemove={(entry) => void handleRemove(entry)}
+                      onRemove={(entry, options) => void handleRemove(entry, options)}
+                      onRunPluginAction={(entry, action) =>
+                        void handleRunPluginAction(entry, action)
+                      }
                       onOpenExisting={(entry) => void handleOpenExisting(entry)}
                     />
                   </CollapsiblePanel>

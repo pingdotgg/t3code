@@ -855,6 +855,18 @@ export const sandboxEnvironment = {
         bumpSandboxStatusRevision(registry, target.environmentId, true);
       }),
   }),
+  runPluginAction: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "sandbox:run-plugin-action",
+    tag: WS_METHODS.sandboxRunPluginAction,
+    execute: (input) =>
+      controlPlaneEffect(input).pipe(
+        Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxRunPluginAction, payload)),
+      ),
+    onSuccess: (target, registry) =>
+      Effect.sync(() => {
+        bumpSandboxStatusRevision(registry, target.environmentId, true);
+      }),
+  }),
   syncSessions: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "sandbox:sync-sessions",
     tag: WS_METHODS.sandboxSyncSessions,

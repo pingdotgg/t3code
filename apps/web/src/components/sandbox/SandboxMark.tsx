@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   sandboxMarksAtom,
+  sandboxPluginCatalogAtom,
   type SandboxMarkInfo,
 } from "@t3tools/client-runtime/state/sandbox-marks";
 import { PuzzleIcon, ServerIcon } from "lucide-react";
@@ -11,6 +12,11 @@ import { cn } from "~/lib/utils";
 export function useSandboxMarks() {
   const url = useClientSettings(selectSandboxControlPlaneUrl);
   return useAtomValue(sandboxMarksAtom(url));
+}
+
+export function useSandboxPluginCatalog() {
+  const url = useClientSettings(selectSandboxControlPlaneUrl);
+  return useAtomValue(sandboxPluginCatalogAtom(url));
 }
 
 export function SandboxMark({

@@ -202,8 +202,19 @@ export const SandboxRemoveInput = Schema.Struct({
   profile: Schema.optional(Schema.String),
   projectCwd: Schema.optional(Schema.String),
   force: Schema.optional(Schema.Boolean),
+  tree: Schema.optional(Schema.Boolean),
   controlPlane: Schema.optional(SandboxControlPlane),
 });
+
+export const SandboxRunPluginActionInput = Schema.Struct({
+  name: Schema.String,
+  command: Schema.String,
+  profile: Schema.optional(Schema.String),
+  tree: Schema.optional(Schema.Boolean),
+  projectCwd: Schema.optional(Schema.String),
+  controlPlane: Schema.optional(SandboxControlPlane),
+});
+export type SandboxRunPluginActionInput = typeof SandboxRunPluginActionInput.Type;
 
 /** A profile's settings, as the control plane has them for the signed-in person. */
 export const SandboxProfileSettingsInput = Schema.Struct({

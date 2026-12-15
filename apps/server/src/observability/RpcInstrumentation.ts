@@ -256,6 +256,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.sandboxControlPlaneSignInFinish]: "sandbox",
   [WS_METHODS.sandboxControlPlaneSignOut]: "sandbox",
   [WS_METHODS.sandboxRemove]: "sandbox",
+  [WS_METHODS.sandboxRunPluginAction]: "sandbox",
   [WS_METHODS.sandboxSyncSessions]: "sandbox",
   [WS_METHODS.sandboxSearchSessions]: "sandbox",
   [WS_METHODS.sandboxShowSession]: "sandbox",
