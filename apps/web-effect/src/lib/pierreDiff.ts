@@ -27,6 +27,7 @@ import {
   buildDiffReviewComment,
   relocateDiffReviewComment,
   ReviewCommentContext,
+  stackedSelectionHidesComment,
 } from "../components/panel/reviewCommentContext.ts";
 import { hasCutLines } from "@t3tools/shared/diffCutLines";
 import { CUT_LINES_CSS, markCutLineNotes } from "./cutLineNotes.ts";
@@ -924,6 +925,8 @@ export const RenderCommentableReviewDiff = Mount.makeStream(
             let parsed: { readonly key: string; readonly diff: FileDiffMetadata | null } | null =
               null;
             let instance: FileDiff<undefined> | null = null;
+            /** The user's own selection, as Pierre last reported it. */
+            let selection: SelectedLineRange | null = null;
             let renderedOptionsKey = "";
             let emptySlot: HTMLSlotElement | null = null;
             let drawnDrafting = "null";
@@ -1000,6 +1003,9 @@ export const RenderCommentableReviewDiff = Mount.makeStream(
                 unsafeCSS: DIFF_SURFACE_CSS,
                 enableGutterUtility: open,
                 enableLineSelection: open,
+                onLineSelected: (range: SelectedLineRange | null) => {
+                  selection = range;
+                },
                 onGutterUtilityClick: beginComment,
                 ...(args.expand ? { hunkSeparators: "line-info" as const, loadDiffFiles } : {}),
               };
@@ -1059,6 +1065,17 @@ export const RenderCommentableReviewDiff = Mount.makeStream(
                 );
               } else if (changed) {
                 instance.setOptions(options);
+                // apps/web: a selection kept into stacked view that ends on a context row's
+                // left side has no comment button there, so it is dropped.
+                if (
+                  args.diffStyle === "unified" &&
+                  args.drafting === null &&
+                  selection !== null &&
+                  stackedSelectionHidesComment(fileDiff, selection)
+                ) {
+                  selection = null;
+                  instance.setSelectedLines(null);
+                }
               }
               renderedOptionsKey = optionsKey;
               renderInstance(changed);

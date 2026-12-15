@@ -1,7 +1,11 @@
 import { parsePatchFiles } from "@pierre/diffs";
 import { assert, it } from "@effect/vitest";
 
-import { buildDiffReviewComment, relocateDiffReviewComment } from "./reviewCommentContext.ts";
+import {
+  buildDiffReviewComment,
+  relocateDiffReviewComment,
+  stackedSelectionHidesComment,
+} from "./reviewCommentContext.ts";
 
 const patch = (key: string, hunk: ReadonlyArray<string>) => {
   const file = parsePatchFiles(
@@ -46,4 +50,12 @@ it("a diff comment follows the lines it quotes after a refresh, as apps/web", ()
   // Quoted lines that are gone leave the comment where it was.
   const gone = patch("gone", ["@@ -0,0 +1,1 @@", "+other"]);
   assert.isNull(relocateDiffReviewComment(gone, commentOn(2)));
+});
+
+it("a selection ending on a context row's left side has no comment button in stacked view, as apps/web (#56158)", () => {
+  const diff = patch("stacked", ["@@ -1,3 +1,3 @@", " keep", "-old", "+new", " tail"]);
+  // A split-view selection over the left column's context and deleted rows.
+  assert.isTrue(stackedSelectionHidesComment(diff, { start: 2, side: "deletions", end: 3 }));
+  assert.isFalse(stackedSelectionHidesComment(diff, { start: 1, side: "deletions", end: 2 }));
+  assert.isFalse(stackedSelectionHidesComment(diff, { start: 1, side: "additions", end: 3 }));
 });

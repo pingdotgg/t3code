@@ -317,6 +317,33 @@ function formatDiffReviewRangeLabel(lines: ReadonlyArray<DiffExcerptLine>): stri
     : `${marker}${firstNumber} to ${marker}${lastNumber}`;
 }
 
+/**
+ * apps/web's stacked-view check: Pierre pins the comment button to a selection's lower endpoint,
+ * and stacked context rows have no left-side gutter, so a selection ending on one offers no way
+ * to comment.
+ */
+export function stackedSelectionHidesComment(
+  fileDiff: FileDiffMetadata,
+  range: SelectedLineRange,
+): boolean {
+  const includeExpandedContext = !fileDiff.isPartial;
+  const point = (lineNumber: number, side: SelectionSide | undefined) => ({
+    lineNumber,
+    side,
+    index: findDiffReviewLineIndex(fileDiff, lineNumber, side, includeExpandedContext),
+  });
+  const start = point(range.start, range.side);
+  const end = point(range.end, range.endSide ?? range.side);
+  const bottom = start.index > end.index ? start : end;
+  if (bottom.side !== "deletions") return false;
+  if (bottom.index < 0) return true;
+  const line = buildDiffReviewLines(fileDiff, includeExpandedContext, {
+    startIndex: bottom.index,
+    endIndex: bottom.index,
+  })[0];
+  return line?.change !== "delete" || line.oldLineNumber !== bottom.lineNumber;
+}
+
 /** apps/web's buildDiffReviewComment: the selected rows as a diff excerpt, or null off the diff. */
 export function buildDiffReviewComment(input: {
   readonly id: string;
