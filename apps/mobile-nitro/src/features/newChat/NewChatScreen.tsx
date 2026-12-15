@@ -305,6 +305,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
       });
     } else {
+      setSubmitting(false);
       if (navigation.isFocused()) navigation.goBack();
       alert(
         mNow(msg("Pipeline started")),

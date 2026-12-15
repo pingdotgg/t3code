@@ -20,7 +20,8 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import type { VcsStatusResult } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -51,6 +52,10 @@ import { issueTarget } from "./issueAccess.ts";
 import { useIssueAutoMachine, useIssuePipelineMachines } from "./useIssuePipelineMachines.ts";
 
 type SheetParams = DetailRoutes["IssuePipeline"];
+
+const NO_STATUS = Atom.make(AsyncResult.initial<VcsStatusResult | null>()).pipe(
+  Atom.withLabel("nitro:issue-pipeline:no-vcs-status"),
+);
 
 function PickerRow(props: {
   readonly label: string;
@@ -122,6 +127,8 @@ export function IssuePipelineSheet() {
   const [tab, setTab] = useState<"preview" | "edit">("preview");
   const [edited, setEdited] = useState<string | null>(null);
   const [resets, setResets] = useState(0);
+  // The text the edit started from, so the uncontrolled input keeps its key (and focus) once typed in.
+  const [editSeed, setEditSeed] = useState("");
   const [workspace, setWorkspace] = useState<IssueLaunchWorkspace>("worktree");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -175,18 +182,17 @@ export function IssuePipelineSheet() {
         ) ?? null);
 
   const projectStatus = AsyncResult.getOrElse(
-    useAtomValue(
-      vcsEnvironment.status({
-        environmentId: machine?.environmentId ?? environmentId,
-        input: { cwd: project?.workspaceRoot ?? "" },
-      }),
+    useAtomValue<AsyncResult.AsyncResult<VcsStatusResult | null, unknown>>(
+      machine !== null && project !== null && workspace === "worktree"
+        ? vcsEnvironment.status({
+            environmentId: machine.environmentId,
+            input: { cwd: project.workspaceRoot },
+          })
+        : NO_STATUS,
     ),
     () => null,
   );
-  const baseRef =
-    machine !== null && project !== null && workspace === "worktree"
-      ? (projectStatus?.refName ?? null)
-      : null;
+  const baseRef = projectStatus?.refName ?? null;
 
   // The machine that runs it names the branch and decides who links the run to the issue.
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
@@ -282,7 +288,8 @@ export function IssuePipelineSheet() {
     );
     inFlight.current = false;
     setPending(false);
-    if (shell !== null) {
+    // The sheet may have been swiped away during the wait; never move whatever is on top now.
+    if (shell !== null && navigation.isFocused()) {
       navigation.replace("Thread", {
         environmentId: machine.environmentId,
         threadId: run.parentThreadId,
@@ -290,7 +297,7 @@ export function IssuePipelineSheet() {
         subtitle: "",
       });
     } else {
-      navigation.goBack();
+      if (navigation.isFocused()) navigation.goBack();
       void showAlert(
         mNow(msg("Pipeline started")),
         mNow(msg("The run will appear in your thread list shortly.")),
@@ -426,6 +433,7 @@ export function IssuePipelineSheet() {
                     setEdited(null);
                     setResets((count) => count + 1);
                   }}
+                  layout={{ paddingTop: 12, paddingBottom: 12, paddingLeft: 8 }}
                 >
                   <Text fontSize={14} color={theme.primaryText}>
                     {m(msg("Reset edits"))}
@@ -455,10 +463,13 @@ export function IssuePipelineSheet() {
                 style={{ background: theme.subtle, cornerRadius: 12 }}
               >
                 <TextInput
-                  key={`${resets}:${edited === null ? text : "edited"}`}
+                  key={`${resets}:${edited === null ? text : editSeed}`}
                   multiline
                   defaultValue={text}
-                  onTextChanged={(change) => setEdited(change.text)}
+                  onTextChanged={(change) => {
+                    if (edited === null) setEditSeed(text);
+                    setEdited(change.text);
+                  }}
                   layout={{ minHeight: 128, maxHeight: 256 }}
                 />
               </View>
