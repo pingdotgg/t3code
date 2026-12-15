@@ -321,7 +321,13 @@ export const make = Effect.gen(function* () {
             slice,
             "--property=FragmentPath,DropInPaths",
           ]);
-          if (shown._tag === "None" || shown.value.code !== 0) return new Set<string>();
+          if (shown._tag === "None" || shown.value.code !== 0) {
+            yield* Effect.logWarning("Could not inspect host configuration for an agents slice", {
+              slice,
+              stderr: shown._tag === "Some" ? shown.value.stderr.trim() : undefined,
+            });
+            return undefined;
+          }
           const values = parseKeyValues(shown.value.stdout);
           const fragmentPath = values.get("FragmentPath") ?? "";
           const files = [
@@ -330,10 +336,21 @@ export const make = Effect.gen(function* () {
           ].filter((filePath) => !path.resolve(filePath).startsWith(runtimeControlPrefix));
           const configured = new Set<string>();
           for (const filePath of files) {
-            const text = yield* fileSystem
-              .readFileString(filePath)
-              .pipe(Effect.orElseSucceed(() => ""));
-            for (const key of parseConfiguredSliceProperties(text)) {
+            const read = yield* fileSystem.readFileString(filePath).pipe(
+              Effect.catchIf(
+                (error) => error.reason._tag === "NotFound",
+                () => Effect.succeed(""),
+              ),
+              Effect.option,
+            );
+            if (read._tag === "None") {
+              yield* Effect.logWarning("Could not read host configuration for an agents slice", {
+                slice,
+                filePath,
+              });
+              return undefined;
+            }
+            for (const key of parseConfiguredSliceProperties(read.value)) {
               configured.add(key);
             }
           }
@@ -345,12 +362,19 @@ export const make = Effect.gen(function* () {
         properties: ReadonlyArray<string>,
       ) {
         const configured = yield* readHostConfiguredProperties(slice);
+        if (configured === undefined) {
+          return { applied: false, skipped: new Set<string>() } as const;
+        }
         const toApply: Array<string> = [];
         const skipped = new Set<string>();
+        const hasLegacyMemoryLimit = configured.has("MemoryLimit");
         for (const property of properties) {
           const equals = property.indexOf("=");
           const key = equals > 0 ? property.slice(0, equals) : property;
-          if (configured.has(key)) {
+          const isHostManaged =
+            configured.has(key) ||
+            (hasLegacyMemoryLimit && (key === "MemoryHigh" || key === "MemoryMax"));
+          if (isHostManaged) {
             skipped.add(key);
           } else {
             toApply.push(property);

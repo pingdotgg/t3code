@@ -324,7 +324,7 @@ describe("AgentScope service", () => {
           .map((args) => args.slice(4));
 
       yield* withFakeSystemd(
-        ({ scope, calls, memory }) =>
+        ({ scope, calls, failingVerbs, memory }) =>
           Effect.gen(function* () {
             expect(propertiesFor(calls, "app-t3code.slice")).toEqual([
               ["IOWeight=10", "TasksMax=25%"],
@@ -333,9 +333,17 @@ describe("AgentScope service", () => {
               [`MemoryMax=${12 * GiB}`],
             ]);
 
-            // Live RAM/swap updates still skip host-configured MemoryHigh while updating MemoryMax.
+            // Failed discovery skips writing defaults and retries on the next launch.
             memory.total = 22 * GiB;
             memory.swapKb = 0;
+            failingVerbs.add("show");
+            yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+            expect(propertiesFor(calls, "app-t3code-agents.slice")).toEqual([
+              [`MemoryMax=${12 * GiB}`],
+            ]);
+
+            // Live RAM/swap updates still skip host-configured MemoryHigh while updating MemoryMax.
+            failingVerbs.delete("show");
             yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
             expect(propertiesFor(calls, "app-t3code-agents.slice")).toEqual([
               [`MemoryMax=${12 * GiB}`],
@@ -404,7 +412,7 @@ describe("AgentScope service", () => {
         {
           setupUnits: ({ units, root }) => {
             const dropIn = NodePath.join(root, "override.conf");
-            NodeFS.writeFileSync(dropIn, "[Slice]\nMemoryHigh=infinity\nMemoryMax=8G\n");
+            NodeFS.writeFileSync(dropIn, "[Slice]\nMemoryLimit=8G\n");
             units.set("app-t3code-agents.slice", {
               activeState: "active",
               result: "success",
