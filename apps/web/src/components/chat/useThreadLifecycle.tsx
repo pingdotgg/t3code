@@ -665,8 +665,9 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         {
           environmentId,
           threadId: activeThread.id,
-          tasks: activeBackgroundTasks,
-          hideBackground: hideToolActivity,
+          tasks: hideToolActivity
+            ? activeBackgroundTasks.filter((task) => task.needsUserAction)
+            : activeBackgroundTasks,
           turnItems,
           // Interrupt stops the active run first, not this work; the composer owns that Stop.
           stopDisabled: runIsLive || !canOperateThread || isStoppingBackgroundWork,

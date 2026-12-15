@@ -28,7 +28,7 @@ export const editingQueuedMessageIdsAtom = Atom.make<Readonly<Record<MessageId, 
 
 /** Local start of each in-flight delivery attempt, at most one per thread. */
 export const dispatchingQueuedMessageIdsAtom = Atom.make<
-  Readonly<Partial<Record<MessageId, string>>>
+  Readonly<Partial<Record<MessageId, number>>>
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:dispatching-message-ids"));
 
 /** Messages waiting out a retry backoff, which can repeat for as long as the failure lasts. */

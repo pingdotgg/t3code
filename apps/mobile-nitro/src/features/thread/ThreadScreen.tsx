@@ -1294,8 +1294,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       locale,
     );
     const presented =
-      dispatchStartedAt && activeWorkStartedAt === null && hidesToolActivity(toolCallVisibility)
-        ? appendDispatchTimer(timeline, { environmentId, createdAt: dispatchStartedAt })
+      dispatchStartedAt !== null &&
+      activeWorkStartedAt === null &&
+      hidesToolActivity(toolCallVisibility)
+        ? appendDispatchTimer(timeline, { environmentId, dispatchStartedAt })
         : timeline;
     foldExpansion.syncPresentedFolds(presented);
     const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;

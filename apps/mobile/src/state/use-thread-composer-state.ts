@@ -284,9 +284,9 @@ export function useThreadComposerState(input: {
     for (const message of queuedMessagesByThreadKey[selectedThreadKey] ?? []) {
       if (message.creation !== undefined) continue;
       const dispatchStartedAt = dispatchingQueuedMessageIds[message.messageId];
-      if (dispatchStartedAt) dispatchingQueuedMessageId = message.messageId;
+      if (dispatchStartedAt !== undefined) dispatchingQueuedMessageId = message.messageId;
       selectedThreadQueuedMessages.push(
-        dispatchStartedAt ? { ...message, dispatchStartedAt } : message,
+        dispatchStartedAt !== undefined ? { ...message, dispatchStartedAt } : message,
       );
     }
   }

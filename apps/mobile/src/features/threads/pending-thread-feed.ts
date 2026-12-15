@@ -220,13 +220,7 @@ export function createPendingTurnAppender() {
           !entry.pendingMessage.compactBeforeSend &&
           !isCompactionCommandMessage(entry.message),
       );
-      const message = sending?.pendingMessage;
-      return appendDispatchTimer(
-        feed,
-        message?.dispatchStartedAt
-          ? { environmentId: message.environmentId, createdAt: message.dispatchStartedAt }
-          : undefined,
-      );
+      return appendDispatchTimer(feed, sending?.pendingMessage);
     }
     if (
       last?.type !== "message" ||

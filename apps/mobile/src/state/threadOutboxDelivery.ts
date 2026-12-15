@@ -27,7 +27,6 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -174,7 +173,7 @@ function setQueuedMessageRetrying(queuedMessageId: MessageId, retrying: boolean)
   );
 }
 
-function beginDispatchingQueuedMessage(queuedMessageId: MessageId, startedAt: string): void {
+function beginDispatchingQueuedMessage(queuedMessageId: MessageId, startedAt: number): void {
   // An attempt in flight is sending, even while its retry count is kept.
   setQueuedMessageRetrying(queuedMessageId, false);
   appAtomRegistry.set(dispatchingQueuedMessageIdsAtom, {
@@ -339,13 +338,12 @@ export const completeQueuedMessageDelivery = Effect.fn("ThreadOutbox.completeDel
   yield* forgetCloudQueuedMessage(queuedMessage);
   // Editors can acquire entries during startTurn without bumping revisions; CAS alone would lose unsaved edits.
   if (isEditingQueuedMessage(queuedMessage.messageId)) return "edited" as const;
-  const dispatchStartedAt = appAtomRegistry.get(dispatchingQueuedMessageIdsAtom)[
-    queuedMessage.messageId
-  ];
   retainAcknowledgedThreadMessage({
     ...queuedMessage,
     ...(sequence !== undefined ? { sequence } : {}),
-    ...(dispatchStartedAt !== undefined ? { dispatchStartedAt } : {}),
+    dispatchStartedAt: appAtomRegistry.get(dispatchingQueuedMessageIdsAtom)[
+      queuedMessage.messageId
+    ],
   });
   const removed = yield* storage("remove-delivered", queuedMessage.messageId, () =>
     removeThreadOutboxMessage(
@@ -1545,7 +1543,7 @@ export function createThreadOutboxDelivery(): {
         }
         // A send that started finishes, even when its thread leaves the queue meanwhile; only
         // its wait on a shared upload stops early.
-        beginDispatchingQueuedMessage(step.messageId, DateTime.formatIso(yield* DateTime.now));
+        beginDispatchingQueuedMessage(step.messageId, yield* Clock.currentTimeMillis);
         const sent = yield* step.run.pipe(
           Effect.as(true),
           Effect.catchTags({ DeliveryRetry: () => Effect.succeed(false) }),

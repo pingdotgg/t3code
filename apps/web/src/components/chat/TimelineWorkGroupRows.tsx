@@ -399,23 +399,21 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   const { onToggleWorkGroup } = use(TimelineRowCtx);
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
-  const compacting = row.compacting === true || isCompacting;
-  const shimmer = isPreparingWorktree || compacting;
-  const timer = row.createdAt ? (
+  const compacting = !row.timerOnly && (row.compacting === true || isCompacting);
+  const preparing = !row.timerOnly && isPreparingWorktree;
+  const shimmer = preparing || compacting;
+  const label = preparing ? (
+    <T>Setting up worktree…</T>
+  ) : compacting ? (
+    <CompactingLabel createdAt={row.createdAt} />
+  ) : row.createdAt ? (
     <T>
       Working for <WorkingTimer createdAt={row.createdAt} />
     </T>
   ) : (
     <T>Working...</T>
   );
-  if (row.timerOnly) return <WorkLogRow label={timer} />;
-  const label = isPreparingWorktree ? (
-    <T>Setting up worktree…</T>
-  ) : compacting ? (
-    <CompactingLabel createdAt={row.createdAt} />
-  ) : (
-    timer
-  );
+  if (row.timerOnly) return <WorkLogRow label={label} />;
   const agents = row.agents;
   return (
     <div className="border-b border-border/60 pb-2 pt-1">

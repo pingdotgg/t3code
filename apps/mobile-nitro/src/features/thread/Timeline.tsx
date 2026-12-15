@@ -1898,9 +1898,8 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
           worktreeSetupFold={props.row.worktreeSetupFold}
         />
       );
-    case "working-timer":
-      return <WorkingTimer startedAt={entry.createdAt} />;
     case "thinking":
+      if (entry.timerOnly) return <WorkingTimer startedAt={entry.createdAt} />;
       return <ThinkingRow entry={entry} />;
     case "work-toggle":
       return <WorkToggle entry={entry} />;

@@ -275,7 +275,7 @@ export function resolveThreadOutboxFailureAction(input: {
 }
 
 export type PendingThreadMessage = QueuedThreadMessage & {
-  readonly dispatchStartedAt?: string;
+  readonly dispatchStartedAt?: number | undefined;
 };
 
 export type AcknowledgedThreadMessage = PendingThreadMessage & {

@@ -1810,7 +1810,7 @@ describe("buildThreadFeed", () => {
       return row?.type === "thinking" ? row.label : undefined;
     };
     expect(present([]).map((row) => row.type)).toEqual(["message", "activity-group", "run-fold"]);
-    expect(present([], "zen").map((row) => row.type)).toEqual(["message", "working-timer"]);
+    expect(present([], "zen").at(-1)).toMatchObject({ type: "thinking", timerOnly: true });
     expect(
       thinkingLabel(
         present([
@@ -1899,7 +1899,7 @@ describe("buildThreadFeed", () => {
       ).map((row) =>
         row.type === "activity-group"
           ? row.activities.map((activity) => activity.projectedItem.item.id).join("+")
-          : row.type === "thinking"
+          : row.type === "thinking" && !row.timerOnly
             ? `thinking:${row.label ?? ""}`
             : row.type === "run-fold"
               ? "fold"

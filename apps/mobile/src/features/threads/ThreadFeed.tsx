@@ -2298,7 +2298,7 @@ function renderFeedEntry(
     );
   }
 
-  if (entry.type === "working-timer") {
+  if (entry.type === "thinking" && entry.timerOnly) {
     return (
       <View
         className="justify-center px-1"
@@ -4974,7 +4974,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       case "work-toggle":
         return entry.thought ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
       case "thinking":
-      case "working-timer":
         return WORK_GROUP_TOGGLE_HEIGHT;
       case "activity-group":
         if (entry.activities[0]?.projectedItem.item.type === "subagent") {
