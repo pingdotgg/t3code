@@ -401,11 +401,11 @@ function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord)
   };
 }
 
-// Codex records setup context, `!` shell runs and attached image tags as user
-// text ahead of the real request. Skip these leading blocks when deriving a
-// title; imported messages keep them.
+// Codex records setup context and attached image tags as user text ahead of
+// the real request. Skip these leading blocks when deriving a title; imported
+// messages keep them.
 const CODEX_TITLE_PREAMBLE =
-  /^(?:\s*(?:<(recommended_plugins|environment_context|user_instructions|INSTRUCTIONS|in-app-browser-context|external_codex_apps_open_page|user_shell_command|image)(?:\s[^>]*)?>[\s\S]*?<\/\1>|# AGENTS\.md instructions\b[^\n]*|## My request for Codex:))+/;
+  /^(?:\s*(?:<(recommended_plugins|environment_context|user_instructions|INSTRUCTIONS|in-app-browser-context|external_codex_apps_open_page|image)(?:\s[^>]*)?>[\s\S]*?<\/\1>|# AGENTS\.md instructions\b[^\n]*|## My request for Codex:))+/;
 
 // Codex appends an entry per rename; like Codex, the newest nonempty name wins.
 function parseCodexThreadNames(contents: string): ReadonlyMap<string, string> {
@@ -556,7 +556,12 @@ function piRequestText(text: string): string {
   return skill ? skill[2]?.trim() || `/skill:${skill[1]}` : text;
 }
 
+// Codex records each `!` shell run as a whole user message in this envelope, and
+// recognizes it by the opening tag alone: the output may contain the closing one.
+const CODEX_SHELL_COMMAND = /^\s*<user_shell_command>/;
+
 function deriveTitle(source: AgentSessionSource, text: string): string | undefined {
+  if (source === "codex" && CODEX_SHELL_COMMAND.test(text)) return undefined;
   const request = (
     source === "codex"
       ? text.replace(CODEX_TITLE_PREAMBLE, "")

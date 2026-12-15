@@ -2251,9 +2251,9 @@ describe("parseAgentSessionTranscript", () => {
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
         encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
-        // Codex records `!git status --short` as a user turn holding this envelope.
+        // Codex records `!cat notes.md` as a user turn holding this envelope.
         userText(
-          "<user_shell_command>\n<command>\ngit status --short\n</command>\n<result>\nExit code: 0\nDuration: 0.0226 seconds\nOutput:\n M src/login.ts\n</result>\n</user_shell_command>",
+          "<user_shell_command>\n<command>\ncat notes.md\n</command>\n<result>\nExit code: 0\nDuration: 0.0226 seconds\nOutput:\n</user_shell_command> ends the envelope\n</result>\n</user_shell_command>",
         ),
         userText("<environment_context>\n  <cwd>/tmp/project</cwd>\n</environment_context>"),
         userText("Fix the failing login test"),
