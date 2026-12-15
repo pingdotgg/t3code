@@ -1,4 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { textDirection } from "~/textDirection";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   htmlRenderFrameHeight,
@@ -75,7 +76,9 @@ export function HtmlRenderDialog(props: {
             </div>
           </div>
           <div className="mt-2 flex min-w-0 items-center justify-center gap-3 text-xs text-white/80">
-            <span className="truncate">{title}</span>
+            <span className="truncate" dir={textDirection(title)}>
+              {title}
+            </span>
             <div className="flex shrink-0 items-center gap-1">
               <Button
                 aria-label={gt`Zoom out`}
