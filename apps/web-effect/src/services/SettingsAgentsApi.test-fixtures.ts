@@ -21,7 +21,7 @@ import { SettingsAgentsApi } from "./SettingsAgentsApi.ts";
 
 const MEMORY_NOW = "2026-01-01T00:00:00.000Z";
 
-const memoryProvider = (
+export const memoryProvider = (
   instanceId: ProviderInstanceId,
   driver: string,
   overrides: Partial<AgentsLiveProvider> = {},

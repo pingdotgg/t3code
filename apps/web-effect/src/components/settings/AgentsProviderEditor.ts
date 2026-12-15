@@ -1152,6 +1152,29 @@ const INSTALL_RUNNING = new Set(["downloading", "extracting", "verifying"]);
 
 const megabytes = (bytes: number) => (bytes / 1_048_576).toFixed(1);
 
+/** apps/web ProviderSetupSection's first row: the machine that runs this provider. */
+export const MachineRow = (
+  h: H,
+  m: M,
+  row: AgentsProviderRow,
+  environmentLabel: string,
+  offerEnable: boolean,
+) =>
+  Settings.Row(h, {
+    title: m(msg("Environment")),
+    description: m(msg("Device that runs this provider.")),
+    control: h.div.class("flex min-w-0 flex-col gap-2 sm:items-end").children(
+      h.span.class("text-muted-foreground [overflow-wrap:anywhere]").children(environmentLabel),
+      offerEnable && !row.enabled
+        ? Button(h, {
+            variant: "outline",
+            size: "sm",
+            onPress: Msg.ToggledProviderEnabled({ instanceId: row.instanceId, enabled: true }),
+          }).children(m(msg`Enable ${{ name: row.driverLabel }}`))
+        : null,
+    ),
+  });
+
 export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsModel) => {
   const state = model.install[row.instanceId];
   const running = state !== undefined && INSTALL_RUNNING.has(state.phase);

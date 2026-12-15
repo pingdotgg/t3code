@@ -27,7 +27,7 @@ import {
 } from "../../services/SettingsAgentsApi.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
-import { AccountRow, InstallRow } from "./AgentsProviderEditor.ts";
+import { AccountRow, InstallRow, MachineRow } from "./AgentsProviderEditor.ts";
 import { CodexSetup, codexProviderFacts } from "./AgentsCodexSetup.ts";
 import {
   ACP_REGISTRY_DRIVER,
@@ -389,7 +389,12 @@ const SignInStep = (
         AnimatedHeight.Root(h, {
           children: [
             // apps/web's ProviderSetupSection: installs the provider's CLI first when it is missing.
-            row?.live?.canInstall === true ? InstallRow(h, m, row, model) : null,
+            ...(row?.live?.canInstall === true
+              ? [
+                  MachineRow(h, m, row, environment.environmentLabel, false),
+                  InstallRow(h, m, row, model),
+                ]
+              : []),
             row?.live && (canAuthenticate || signedIn)
               ? AccountRow(h, m, row, model, environment.environmentLabel)
               : Settings.Row(h, {

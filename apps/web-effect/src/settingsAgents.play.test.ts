@@ -242,6 +242,35 @@ it.effect("providers: a link naming an instance opens that instance, as apps/web
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+it.effect("providers: an installable provider names the machine that runs it, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* mount("providers", {
+      ...props,
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+    });
+    yield* play.expect(Locator.text("Device that runs this provider.")).toExist();
+    yield* play.expect(Locator.text("جهاز المختبر")).toExist();
+  }).pipe(
+    Effect.provide(
+      makeTestLayer(
+        SettingsAgentsApiFixtures.makeMemory({
+          environment: {
+            ...SettingsAgentsApiFixtures.defaultAgentsMemoryEnvironment,
+            environmentLabel: "جهاز المختبر",
+            providers: [
+              SettingsAgentsApiFixtures.memoryProvider(
+                ProviderInstanceId.make("claudeAgent"),
+                "claudeAgent",
+                { enabled: false, installed: false, canInstall: true },
+              ),
+            ],
+          },
+        }),
+      ),
+    ),
+  ),
+);
+
 it.effect("access: create a pairing link and revoke other clients", () =>
   Effect.gen(function* () {
     const play = yield* mount("access");

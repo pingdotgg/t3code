@@ -37,6 +37,7 @@ import {
   CommitInput,
   EnvironmentFields,
   InstallRow,
+  MachineRow,
   ModelsList,
   RuntimeFields,
   VariablesEditor,
@@ -1387,9 +1388,9 @@ const Editor = (
         })
       : null,
     // apps/web's ProviderSetupSection: Antigravity, and any agent the server can install itself.
-    row.driver === "antigravity" || (!codexManaged && row.live?.canInstall === true)
-      ? InstallRow(h, m, row, model)
-      : null,
+    ...(row.driver === "antigravity" || (!codexManaged && row.live?.canInstall === true)
+      ? [MachineRow(h, m, row, environment.environmentLabel, true), InstallRow(h, m, row, model)]
+      : []),
     !codexManaged &&
     row.live &&
     (row.live.canAuthenticate || (row.driver === "acpRegistry" && row.live.installed))
