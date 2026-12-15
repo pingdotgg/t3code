@@ -253,6 +253,16 @@ describe("markdownLinksJson", () => {
     expect(entries[1].icon).toBe("file-icons/pierre_markdown.png");
   });
 
+  it("pills root file names with a line suffix, not URL schemes", () => {
+    const entries = JSON.parse(
+      markdownLinksJson("See `Makefile:3`, `index.ts:3` and [mail](mailto:a@b.co).", "#0096af"),
+    );
+    expect(entries.map((entry: { pill: { label: string } }) => entry.pill.label)).toEqual([
+      "Makefile · L3",
+      "index.ts · L3",
+    ]);
+  });
+
   it("uses the default file icon for filenames matching Object.prototype keys", () => {
     const entries = JSON.parse(
       markdownLinksJson(
