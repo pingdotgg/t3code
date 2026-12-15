@@ -23655,5 +23655,11 @@
     ]
   ],
   "c9dfe145a351c5d0": "Widget da Tela de Início",
-  "f50e3d0a2b067ba7": "Widgets da Tela de Início não são compatíveis com esta plataforma. A próxima versão do app T3 Code para celular poderá adicionar este widget."
+  "f50e3d0a2b067ba7": "Widgets da Tela de Início não são compatíveis com esta plataforma. A próxima versão do app T3 Code para celular poderá adicionar este widget.",
+  "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
+  "6bfbb7478e35f0f6": "dicionário",
+  "08af79b31299d04c": [
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+  ]
 }
