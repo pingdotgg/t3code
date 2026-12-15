@@ -184,15 +184,15 @@ private constructor(
   init {
     nativeState.bind(this)
     editor.onTextChanged = {
-      onChange?.callAndForget(state())
+      onChange?.callAndForget(readDocument())
       reportContentSize()
     }
-    editor.onSelection = { onSelectionChange?.callAndForget(state()) }
+    editor.onSelection = { onSelectionChange?.callAndForget(readDocument()) }
     editor.onChipTapped = { chip ->
       onChipPress?.callAndForget(chip.source, chip.start.toDouble(), chip.end.toDouble())
     }
     editor.onLargeTextPaste = { pastedText ->
-      onPasteText?.callAndForget(pastedText, state())
+      onPasteText?.callAndForget(pastedText, readDocument())
     }
     editor.onImagePaste = { urls, providerFailed ->
       onPasteImages?.callAndForget(urls.toTypedArray(), false, providerFailed)
@@ -247,11 +247,14 @@ private constructor(
     }
   }
 
-  private fun state(): ComposerEditorState =
+  private var documentId = 0.0
+
+  override fun readDocument(): ComposerEditorState =
     ComposerEditorState(
       editor.text?.toString() ?: "",
       editor.selectionStart.coerceAtLeast(0).toDouble(),
       editor.selectionEnd.coerceAtLeast(0).toDouble(),
+      documentId,
     )
 
   private fun reportContentSize() {
@@ -276,6 +279,7 @@ private constructor(
 
   override fun setDocument(state: ComposerEditorState, chips: Array<ComposerChip>) {
     editor.applying = true
+    documentId = state.documentId
     editor.setText(state.text)
     editor.applyChipsToCurrentText(state.text, chips)
     val length = state.text.length

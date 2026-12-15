@@ -72,6 +72,7 @@ export type VoiceInputTarget = {
   readonly persistent: boolean;
   readonly open: (() => void) | null;
   readonly waitForDraft?: VoiceInputControllerDependencies["waitForDraft"];
+  readonly waitForSubmission?: VoiceInputControllerDependencies["waitForDraft"];
   readonly readDraft: () => DraftInput | null;
   readonly commitDraft: (text: string, selection: DraftInput["selection"]) => void;
   readonly readContext: () => VoiceRecordingContext;
@@ -257,6 +258,8 @@ export class VoiceInputSession {
         if (!target || !attach) return null;
         return async (uri, options) => {
           await attach(uri, options);
+          const waiting = this.pendingSubmission && target.waitForSubmission?.(options.signal);
+          if (waiting) await waiting;
           if (!options.signal.aborted && this.pendingSubmission?.ownerKey === target.ownerKey) {
             const draft = target.readDraft();
             if (draft) this.pendingSubmission.text = draft.text;
@@ -279,7 +282,14 @@ export class VoiceInputSession {
           description: detail ? `${detail} ${added}` : added,
         });
       },
-      waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
+      waitForDraft: (signal) => {
+        const target = this.target;
+        const waiting = this.pendingSubmission && target?.waitForSubmission?.(signal);
+        if (!waiting) return target?.waitForDraft?.(signal);
+        return waiting.then(() =>
+          signal.aborted ? undefined : this.target?.waitForDraft?.(signal),
+        );
+      },
       readDraft: (): VoiceDraftSnapshot | null => {
         const target = this.target;
         const draft = target?.readDraft();

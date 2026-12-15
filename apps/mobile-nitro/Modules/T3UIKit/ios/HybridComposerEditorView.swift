@@ -43,7 +43,12 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
     didSet { view.textView.maxInputChars = maxInputChars > 0 ? Int(maxInputChars) : Int.max }
   }
 
+  func readDocument() throws -> ComposerEditorState {
+    view.currentState()
+  }
+
   func setDocument(state: ComposerEditorState, chips: [ComposerChip]) throws {
+    view.documentId = state.documentId
     view.setDocument(
       text: state.text, chips: chips,
       selection: (Int(state.selectionStart), Int(state.selectionEnd)))
@@ -489,6 +494,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   private var placeholder = ""
   private var placeholderHint = ""
   private var placeholderColor: UIColor = .placeholderText
+  var documentId: Double = 0
   /// The source text JS last heard about, or set.
   private var value = ""
   private var tokens: [ChipToken] = []
@@ -858,11 +864,11 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     return bounded - collapsed
   }
 
-  private func currentState() -> ComposerEditorState {
+  func currentState() -> ComposerEditorState {
     let selection = sourceSelection()
     return ComposerEditorState(
       text: textView.serializedText(), selectionStart: Double(selection.0),
-      selectionEnd: Double(selection.1))
+      selectionEnd: Double(selection.1), documentId: documentId)
   }
 
   // MARK: UITextViewDelegate

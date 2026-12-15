@@ -355,6 +355,7 @@ import {
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./queuedMessageEdit";
 import {
   cancelHeldComposerSend,
+  composerAttachmentCancelGeneration,
   countPreparingComposerImages,
   useComposerSendHeld,
   usePreparingComposerImages,
@@ -2290,6 +2291,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           // The route, not the draft target: a queued-message edit has a draft id but no route.
           open: openDraftRoute,
         },
+    waitForSubmission: (signal) => pendingDraftWork.wait(attachmentTargetKey, signal),
     waitForDraft: (signal) => composerEditorRef.current?.waitForComposition(signal),
     readDraft: () => {
       const snapshot = readComposerSnapshot();
@@ -2720,6 +2722,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
+      const cancelGeneration = composerAttachmentCancelGeneration(queuedOwnerKey);
       const capturedDraftTarget = composerDraftTarget;
       const resolvedDispatchMode =
         dispatchMode ??
@@ -2735,6 +2738,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         capturedDetachedSend !== null ? (composerRef.current?.getSendContext() ?? null) : null;
       const capturedSubmissionTarget = submissionTarget;
       submitAfterDictation((transcribedText) => {
+        if (composerAttachmentCancelGeneration(queuedOwnerKey) !== cancelGeneration) return;
         const stillLive =
           composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
         if (stillLive) {
@@ -3616,6 +3620,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
 
   const addComposerAttachmentsAndFocus = (files: File[]) => {
+    if (speechInput.freezesEditor) return;
     const draftKey = attachmentTargetKeyRef.current;
     // Inserting a chip refocuses the editor after the draft renders. Intake can finish after a
     // switch to another chat; leave that chat's focus alone.
@@ -3688,6 +3693,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
 
   const addComposerFolders = (folders: File[]) => {
+    if (speechInput.freezesEditor) return;
     const target = resolveFolderTarget();
     if (target === "remote") {
       toastManager.add({
@@ -3745,6 +3751,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     event: React.ClipboardEvent<HTMLElement>,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
   ) => {
+    if (speechInput.freezesEditor) {
+      event.preventDefault();
+      return;
+    }
     const { files, folders, unreadyImages } = splitTransferredFiles(event.clipboardData);
     const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
     if (
@@ -3919,6 +3929,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
 
   useThreadContextDrop(composerFormRef, environmentId, attachmentTargetKey, (refs, isActive) => {
+    if (speechInput.freezesEditor) return;
     const records = refs.flatMap((ref) => {
       // The agent reads a linked machine's thread itself, like the `@` picker's; any other
       // machine's comes in as its transcript.
@@ -4068,7 +4079,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       addDroppedFiles: addComposerAttachmentsAndFocus,
       attachFilesToThread: (threadRef, files, options) => {
-        if (!composerBelongsToThread(threadRef)) return null;
+        if (speechInput.freezesEditor || !composerBelongsToThread(threadRef)) return null;
         const draftKey = attachmentTargetKeyRef.current;
         return stageComposerAttachments(files, options).then(({ inserted, staged }) => {
           // Intake can finish after a switch to another chat; leave that chat's caret alone.
@@ -4090,7 +4101,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           : { maxBytes: fileStagingLimit };
       },
       attachLocalFilePathToThread: (threadRef, path) => {
-        if (!composerBelongsToThread(threadRef)) return null;
+        if (speechInput.freezesEditor || !composerBelongsToThread(threadRef)) return null;
         // The caller can upload instead, so the backend must be known to share this disk.
         if (resolveFolderTarget(false) === "remote") return Promise.resolve(false);
         return insertLocalFileFallbackPathsStable([{ path, fallbackError: "" }], {
@@ -4442,12 +4453,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
-  const composerAttachButton = showComposerAttachAction ? (
-    <ComposerAttachButton
-      onOpenPicker={() => composerAttachInputRef.current?.click()}
-      onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
-    />
-  ) : null;
+  const composerAttachButton =
+    showComposerAttachAction && !speechInput.freezesEditor ? (
+      <ComposerAttachButton
+        onOpenPicker={() => composerAttachInputRef.current?.click()}
+        onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
+      />
+    ) : null;
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
   const alternateSendShortcutLabel = shortcutLabelForCommand(
     keybindings,
@@ -4573,7 +4585,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onToggleMenu={toggleStashMenuStable}
         />
       </ComposerBanner.Dock>
-      {showComposerAttachAction ? (
+      {showComposerAttachAction && !speechInput.freezesEditor ? (
         <ComposerAttachInput
           ref={composerAttachInputRef}
           onPickFiles={addComposerAttachmentsAndFocus}
@@ -4745,18 +4757,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 />
               </DeferredComposerCommandMenuLayer>
 
-              {!isComposerCollapsedMobile && queuedTiles && queuedTiles.length > 0 && (
-                <ComposerQueuedAttachmentRow
-                  attachments={queuedTiles}
-                  environmentId={environmentId}
-                  onOpen={onFileOpen}
-                  onRemove={onRemoveEditingQueuedAttachment}
-                />
-              )}
-
-              {composerAttachmentMediaRow}
-
-              {composerAttachmentFileList}
+              <div className="contents" inert={speechInput.freezesEditor || undefined}>
+                {!isComposerCollapsedMobile && queuedTiles && queuedTiles.length > 0 && (
+                  <ComposerQueuedAttachmentRow
+                    attachments={queuedTiles}
+                    environmentId={environmentId}
+                    onOpen={onFileOpen}
+                    onRemove={onRemoveEditingQueuedAttachment}
+                  />
+                )}
+                {composerAttachmentMediaRow}
+                {composerAttachmentFileList}
+              </div>
 
               <div
                 className={cn(
@@ -4764,7 +4776,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   composerSendHeld && "opacity-65",
                 )}
               >
-                {previewFile ? (
+                {previewFile && !speechInput.freezesEditor ? (
                   <ComposerFilePreviewDialog
                     file={previewFile}
                     onRemove={removeComposerFileFromDraft}

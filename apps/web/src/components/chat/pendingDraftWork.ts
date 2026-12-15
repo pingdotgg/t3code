@@ -1,6 +1,7 @@
 // Count per draft so overlapping pastes cannot release each other and strand chips.
 class PendingDraftWork {
   private readonly counts = new Map<string, number>();
+  private readonly waiters = new Map<string, Set<() => void>>();
 
   begin(draftKey: string): void {
     this.counts.set(draftKey, (this.counts.get(draftKey) ?? 0) + 1);
@@ -9,7 +10,26 @@ class PendingDraftWork {
   end(draftKey: string): void {
     const remaining = (this.counts.get(draftKey) ?? 0) - 1;
     if (remaining > 0) this.counts.set(draftKey, remaining);
-    else this.counts.delete(draftKey);
+    else {
+      this.counts.delete(draftKey);
+      for (const finish of this.waiters.get(draftKey) ?? []) finish();
+    }
+  }
+
+  wait(draftKey: string, signal: AbortSignal) {
+    if (!this.has(draftKey) || signal.aborted) return;
+    return new Promise<void>((resolve) => {
+      const waiters = this.waiters.get(draftKey) ?? new Set<() => void>();
+      const finish = () => {
+        waiters.delete(finish);
+        if (waiters.size === 0) this.waiters.delete(draftKey);
+        signal.removeEventListener("abort", finish);
+        resolve();
+      };
+      this.waiters.set(draftKey, waiters);
+      waiters.add(finish);
+      signal.addEventListener("abort", finish, { once: true });
+    });
   }
 
   has(draftKey: string): boolean {

@@ -43,6 +43,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
+  resolveComposerChipRange,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
 import {
@@ -502,6 +503,7 @@ const draftLoaders = new Map<
   {
     readonly replace: (text: string, start?: number, end?: number) => void;
     readonly selection: RefObject<Selection | null>;
+    readonly editor: RefObject<ComposerEditorHandle | null>;
   }
 >();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
@@ -801,14 +803,18 @@ export function Composer(props: {
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     readDraft: () => {
-      const { text } = readComposerDraft(composerKey);
+      const loader = draftLoaders.get(composerKey);
+      const live = loader?.editor.current?.readDocument();
+      const text = live?.text ?? readComposerDraft(composerKey).text;
       return {
         ownerKey: composerKey,
         text,
-        selection: draftLoaders.get(composerKey)?.selection.current ?? {
-          start: text.length,
-          end: text.length,
-        },
+        selection: live
+          ? { start: live.selectionStart, end: live.selectionEnd }
+          : (loader?.selection.current ?? {
+              start: text.length,
+              end: text.length,
+            }),
       };
     },
     commitDraft: (text, nextSelection) => {
@@ -1242,7 +1248,6 @@ export function Composer(props: {
     if (cited !== undefined) {
       const citation = cited.citation;
       const original = draftRef.current;
-      // A transcript can shift the chip while the sheet is open. Only edit the same marker.
       const liveRange = () => {
         if (
           !editable ||
@@ -1250,14 +1255,7 @@ export function Composer(props: {
           draftLoaders.get(composerKey)?.selection !== selection
         )
           return null;
-        const current = draftRef.current;
-        if (original.slice(start, end) !== source) return null;
-        if (current === original) return { current, start, end };
-        const before = current.startsWith(original.slice(0, end));
-        const after = current.endsWith(original.slice(start));
-        if (before === after) return null;
-        const offset = after ? current.length - original.length : 0;
-        return { current, start: start + offset, end: end + offset };
+        return resolveComposerChipRange(original, draftRef.current, { source, start, end });
       };
       const withComment = (comment: string) => {
         const range = liveRange();
@@ -1399,7 +1397,7 @@ export function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, { replace: replaceDraft, selection });
+        draftLoaders.set(composerKey, { replace: replaceDraft, selection, editor });
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);

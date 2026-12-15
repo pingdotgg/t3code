@@ -124,6 +124,7 @@ type HookInput = {
   /** False keeps the transcript off the cleanup provider even when cleanup is on; the model test uses it. */
   readonly cleanup?: boolean | undefined;
   readonly waitForDraft?: VoiceInputTarget["waitForDraft"];
+  readonly waitForSubmission?: VoiceInputTarget["waitForSubmission"];
   readonly readDraft: () => DraftInput;
   readonly commitDraft: (
     text: string,
@@ -424,6 +425,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       label: latestRef.current.input.label ?? null,
       persistent: persistent !== null,
       open: persistent?.open ?? null,
+      waitForSubmission: latestRef.current.input.waitForSubmission,
       waitForDraft: (signal) =>
         live() ? latestRef.current.input.waitForDraft?.(signal) : undefined,
       readDraft: () => {

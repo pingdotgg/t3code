@@ -88,8 +88,12 @@ const NativeHost = registerView("ComposerEditorView", () => new NativeComposerEd
 
 /** Programmatic control of a mounted editor; calls on an unmounted one do nothing. */
 export interface ComposerEditorHandle {
+  readonly readDocument: () => ComposerEditorState;
   /** Replaces the draft (and its chips) and selects `selection`, without an `onChange`. */
-  readonly setDocument: (state: ComposerEditorState, chips: ReadonlyArray<ComposerChip>) => void;
+  readonly setDocument: (
+    state: Omit<ComposerEditorState, "documentId">,
+    chips: ReadonlyArray<ComposerChip>,
+  ) => void;
   /** The chips for `text`, which the editor drops if its draft has moved on. */
   readonly setChips: (text: string, chips: ReadonlyArray<ComposerChip>) => void;
   readonly setSelection: (start: number, end: number) => void;
@@ -146,8 +150,14 @@ export function ComposerEditor(props: ComposerEditorProps) {
   // Stable, so React attaches each native view once; handlers read the latest props.
   const [attach] = useState(() => (view: NativeComposerEditorView | null) => {
     if (view === null) return;
-    view.setOnChange((state) => handlers.current.onChange(state));
-    view.setOnSelectionChange((state) => handlers.current.onSelectionChange(state));
+    // Native edits queued before a transcript was applied are already in its snapshot.
+    let documentId = 0;
+    view.setOnChange((state) => {
+      if (state.documentId === documentId) handlers.current.onChange(state);
+    });
+    view.setOnSelectionChange((state) => {
+      if (state.documentId === documentId) handlers.current.onSelectionChange(state);
+    });
     view.setOnFocusChange((focused) => handlers.current.onFocusChange?.(focused));
     view.setOnSubmit((alternate) => handlers.current.onSubmit?.(alternate));
     view.setOnPasteImages((urls, loading, providerFailed) =>
@@ -159,13 +169,18 @@ export function ComposerEditor(props: ComposerEditorProps) {
       handlers.current.onContentSizeChange?.(width, height, viewWidth),
     );
     const detach = handlers.current.onAttach?.({
-      setDocument: (state, chips) => view.setDocument(state, [...chips]),
+      readDocument: () => view.readDocument(),
+      setDocument: (state, chips) => {
+        documentId += 1;
+        view.setDocument({ ...state, documentId }, [...chips]);
+      },
       setChips: (text, chips) => view.setChips(text, [...chips]),
       setSelection: (start, end) => view.setSelection(start, end),
       focus: () => view.focusEditor(),
       blur: () => view.blurEditor(),
     });
     return () => {
+      documentId += 1;
       detach?.();
       view.setOnChange(undefined);
       view.setOnSelectionChange(undefined);

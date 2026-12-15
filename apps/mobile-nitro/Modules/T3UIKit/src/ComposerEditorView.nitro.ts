@@ -27,6 +27,8 @@ export interface ComposerEditorState {
   readonly text: string;
   readonly selectionStart: number;
   readonly selectionEnd: number;
+  /** Identifies the programmatic document that produced this edit. */
+  readonly documentId: number;
 }
 
 /**
@@ -63,6 +65,7 @@ export declare class ComposerEditorView extends View {
   textPasteThresholdBytes: number;
   maxInputChars: number;
 
+  readDocument(): ComposerEditorState;
   /** Replaces the draft and its chips, selecting `selectionStart`..`selectionEnd`; reports nothing. */
   setDocument(state: ComposerEditorState, chips: ComposerChip[]): void;
   /** The chips for `text`; ignored once the draft has moved on from it. */
