@@ -28,7 +28,12 @@ export type SurfaceProvenance =
   | { readonly kind: "peer"; readonly linkOrigin: string; readonly remoteAllowed: boolean }
   | { readonly kind: "workflow" }
   | { readonly kind: "scheduled" }
-  | { readonly kind: "external-client" };
+  | {
+      readonly kind: "external-client";
+      /** The client's auth session: what one approval at that client covers. */
+      readonly clientSessionId?: string | undefined;
+      readonly clientLabel?: string | undefined;
+    };
 
 export interface SurfacePolicyInput {
   readonly provenance: SurfaceProvenance;
@@ -283,12 +288,9 @@ export const evaluateSurfacePolicy = (input: SurfacePolicyInput): SurfacePolicyD
     };
   }
 
-  // Unattended runs (workflows, scheduled tasks, external MCP clients) fail closed without a standing grant.
-  if (
-    input.provenance.kind === "workflow" ||
-    input.provenance.kind === "scheduled" ||
-    input.provenance.kind === "external-client"
-  ) {
+  // Unattended runs fail closed without a standing grant. An outside MCP client goes on to the
+  // default profile, then "ask", which the person at that client answers.
+  if (input.provenance.kind === "workflow" || input.provenance.kind === "scheduled") {
     return {
       decision: "deny",
       reason: `Unattended ${input.provenance.kind} runs require an explicit standing grant for this target.`,

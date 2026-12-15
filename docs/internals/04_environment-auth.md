@@ -148,6 +148,13 @@ model.
   there is and is taken as the person's answer.
   What those files go on to run, such as a package script or a file they source, is not part of
   the digest, so an approval is for the named files and not for everything the push executes.
+- **An outside MCP client's Computer Use approval is whatever answers at that client.** Workflows
+  and scheduled runs still need a standing grant, but an outside client follows the default
+  permission profile and is otherwise asked by elicitation
+  ([`makeClientApprovals`](../../apps/server/src/computer/ComputerControlService.ts)). That answer
+  is weaker than a person in T3 Code's own signed-in UI, so hard denies, plan mode and the remote
+  switch are decided first and never asked about, and an approval covers that client session's
+  app at that tier or below, in memory until the server restarts, never as a saved grant.
 - **The user's own browser serves only this environment's threads.** A paired browser carries the
   user's signed-in sessions and may run on another machine, so full access to this environment's
   OS user does not imply it. A preview call reaches one only from a turn in a thread of this

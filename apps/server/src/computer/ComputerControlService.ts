@@ -24,6 +24,7 @@ import {
   type SurfaceAccessTier,
   type SurfaceGrant,
   type SurfaceJournalEntry,
+  type SurfacePolicyDecision,
   type ThreadId,
   CommandId,
   type OrchestrationV2PendingComputerApproval,
@@ -49,6 +50,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as CuaDriver from "../cua/CuaDriver.ts";
+import * as McpClientInput from "../mcp/McpClientInput.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -727,6 +729,79 @@ export interface ComputerCallerContext {
   readonly maxRuntimeMode?: RuntimeMode | undefined;
   readonly provenance: SurfacePolicy.SurfaceProvenance;
 }
+
+const CLIENT_APPROVAL_KEY = "computer-approval";
+const TIER_RANK: Readonly<Record<SurfaceAccessTier, number>> = { view: 1, act: 2, full: 3 };
+const CLIENT_TIER_WORDING: Readonly<Record<SurfaceAccessTier, string>> = {
+  view: "see",
+  act: "use",
+  full: "fully control",
+};
+
+export interface ClientApprovalRequest {
+  readonly clientSessionId?: string | undefined;
+  readonly clientLabel?: string | undefined;
+  readonly target: string;
+  readonly targetLabel: string;
+  readonly tier: SurfaceAccessTier;
+  readonly actionSummary: string;
+}
+
+/**
+ * Settles a policy decision for an outside MCP client: "ask" goes to whoever answers at that
+ * client, by elicitation. That is weaker than T3 Code's own signed-in UI, so it only ever sees
+ * what hard denies, plan mode and the remote switch let through, and an approval lasts for the
+ * client's session in memory, never as a saved grant.
+ */
+export const makeClientApprovals = () => {
+  const approved = new Map<string, SurfaceAccessTier>();
+  return Effect.fn("ComputerControlService.settleForClient")(function* (
+    decision: SurfacePolicyDecision,
+    request: ClientApprovalRequest,
+  ) {
+    if (decision.decision === "allow") return decision.grantId;
+    if (decision.decision === "deny") {
+      return yield* new ComputerControlError({ code: "policy-denied", detail: decision.reason });
+    }
+    const target = request.target.trim().toLowerCase();
+    const sessionKey =
+      request.clientSessionId === undefined ? undefined : `${request.clientSessionId}\n${target}`;
+    const remembered = sessionKey === undefined ? undefined : approved.get(sessionKey);
+    if (remembered !== undefined && TIER_RANK[remembered] >= TIER_RANK[request.tier]) {
+      return undefined;
+    }
+    // A sessionless client's retry carries its reply; askApproval reads it for this state only.
+    const answer = yield* McpClientInput.askApproval({
+      key: CLIENT_APPROVAL_KEY,
+      state: `${request.tier} ${target}`,
+      message: `Allow ${request.clientLabel ?? "this MCP client"} to ${CLIENT_TIER_WORDING[request.tier]} ${request.targetLabel}? (${request.actionSummary})`,
+    }).pipe(
+      Effect.timeoutOption(APPROVAL_TIMEOUT),
+      Effect.map(Option.getOrElse(() => "declined" as const)),
+    );
+    switch (answer) {
+      case "accepted":
+        if (sessionKey !== undefined) approved.set(sessionKey, request.tier);
+        return undefined;
+      case "asked":
+        // Never read: the elicitation request is this call's answer.
+        return yield* new ComputerControlError({
+          code: "approval-denied",
+          detail: "Waiting for approval.",
+        });
+      case "unavailable":
+        return yield* new ComputerControlError({
+          code: "approval-denied",
+          detail: `${request.targetLabel} needs approval and this MCP client cannot ask for it. Add a per-app override for ${request.targetLabel} in Settings → Control, or raise the default permission profile there.`,
+        });
+      default:
+        return yield* new ComputerControlError({
+          code: "approval-denied",
+          detail: `${request.tier} access to ${request.targetLabel} was not approved.`,
+        });
+    }
+  });
+};
 
 export interface ComputerSnapshotOptions {
   readonly app?: string | undefined;
@@ -1761,6 +1836,8 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     resetCaptureBackoff();
   });
 
+  const settleForClient = makeClientApprovals();
+
   const ensurePolicyAndApproval = Effect.fn("ComputerControlService.ensurePolicyAndApproval")(
     function* (
       caller: ComputerCallerContext,
@@ -1798,6 +1875,16 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         projectId: caller.projectId,
       });
 
+      if (provenance.kind === "external-client") {
+        return yield* settleForClient(decision, {
+          clientSessionId: provenance.clientSessionId,
+          clientLabel: provenance.clientLabel,
+          target,
+          targetLabel,
+          tier,
+          actionSummary,
+        });
+      }
       if (decision.decision === "allow") {
         return decision.grantId;
       }

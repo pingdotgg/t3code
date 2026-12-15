@@ -63,7 +63,11 @@ const resolveCallerContext = Effect.fn("ComputerToolkit.resolveCallerContext")(f
       runtimeMode: ceiling.runtimeMode,
       interactionMode: ceiling.interactionMode,
       maxRuntimeMode,
-      provenance: { kind: "external-client" } as SurfaceProvenance,
+      provenance: {
+        kind: "external-client",
+        clientSessionId: scope.client.sessionId,
+        clientLabel: scope.client.label,
+      } as SurfaceProvenance,
     };
   }
 

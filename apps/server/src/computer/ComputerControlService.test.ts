@@ -2,7 +2,11 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeZlib from "node:zlib";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import { McpSchema } from "effect/ai";
+
+import * as McpClientInput from "../mcp/McpClientInput.ts";
 
 import { evaluateSurfacePolicy, checkHardDeny } from "../surface/SurfacePolicy.ts";
 import {
@@ -15,6 +19,7 @@ import {
   filterUserFacingApps,
   isFullAccessKey,
   isLikelyBrowserAppName,
+  makeClientApprovals,
   parsePngDimensions,
   setWindowStackMeta,
 } from "./ComputerControlService.ts";
@@ -378,6 +383,135 @@ describe("SurfacePolicy", () => {
       }).decision,
     ).toBe("deny");
   });
+});
+
+describe("outside MCP client approvals", () => {
+  const external = { kind: "external-client", clientSessionId: "s1" } as const;
+
+  it("follows the default profile, then asks instead of denying", () => {
+    const base = {
+      provenance: external,
+      runtimeMode: "full-access",
+      surface: "computer",
+      target: "Notes",
+      grants: [],
+    } as const;
+    expect(evaluateSurfacePolicy({ ...base, tier: "view", defaultTier: "view" }).decision).toBe(
+      "allow",
+    );
+    expect(evaluateSurfacePolicy({ ...base, tier: "act", defaultTier: "view" }).decision).toBe(
+      "ask",
+    );
+    expect(
+      evaluateSurfacePolicy({ ...base, provenance: { kind: "workflow" }, tier: "view" }),
+    ).toMatchObject({ decision: "deny" });
+  });
+
+  /** A sessionless client: asked by the call's answer, it calls again with the reply. */
+  const asClient = (options: {
+    readonly elicitation: boolean;
+    readonly reply?: { readonly action: "accept" | "decline"; readonly state: string };
+  }) => {
+    const request = Ref.makeUnsafe<McpSchema.InputRequired | undefined>(undefined);
+    const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.provideService(McpClientInput.McpClientInput, { request }),
+        Effect.provideService(
+          McpSchema.McpRequestContext,
+          McpSchema.McpRequestContext.of({
+            clientId: 1,
+            protocolVersion: "2026-07-28",
+            clientCapabilities: new McpSchema.ClientCapabilities(
+              options.elicitation ? { elicitation: {} } : {},
+            ),
+            ...(options.reply === undefined
+              ? {}
+              : {
+                  inputResponses: { "computer-approval": { action: options.reply.action } },
+                  requestState: options.reply.state,
+                }),
+          }),
+        ),
+      );
+    return { request, provide };
+  };
+  const notes = {
+    clientSessionId: "s1",
+    clientLabel: "Claude Desktop",
+    target: "com.apple.Notes",
+    targetLabel: "Notes",
+    actionSummary: "click in Notes",
+  };
+  const decide = (tier: "view" | "act" | "full", target = notes.target) =>
+    evaluateSurfacePolicy({
+      provenance: external,
+      runtimeMode: "approval-required",
+      surface: "computer",
+      target,
+      tier,
+      grants: [],
+    });
+
+  it.effect("asks the person at the client and remembers an approval for its session", () =>
+    Effect.gen(function* () {
+      const settle = makeClientApprovals();
+      const first = asClient({ elicitation: true });
+      yield* settle(decide("act"), { ...notes, tier: "act" }).pipe(first.provide, Effect.flip);
+      const asked = Ref.getUnsafe(first.request);
+      expect(asked?.requestState).toBe("act com.apple.notes");
+      expect(JSON.stringify(asked?.inputRequests)).toContain(
+        "Allow Claude Desktop to use Notes? (click in Notes)",
+      );
+
+      const retry = asClient({
+        elicitation: true,
+        reply: { action: "accept", state: "act com.apple.notes" },
+      });
+      yield* settle(decide("act"), { ...notes, tier: "act" }).pipe(retry.provide);
+
+      // The same session's later calls at that tier or below are not asked again.
+      const later = asClient({ elicitation: true });
+      yield* settle(decide("view"), { ...notes, tier: "view" }).pipe(later.provide);
+      expect(Ref.getUnsafe(later.request)).toBeUndefined();
+      // Another session, or a higher tier, is.
+      yield* settle(decide("act"), { ...notes, clientSessionId: "s2", tier: "act" }).pipe(
+        later.provide,
+        Effect.flip,
+      );
+      expect(Ref.getUnsafe(later.request)?.requestState).toBe("act com.apple.notes");
+    }),
+  );
+
+  it.effect("points a client that cannot ask to Settings", () =>
+    Effect.gen(function* () {
+      const client = asClient({ elicitation: false });
+      const error = yield* makeClientApprovals()(decide("act"), { ...notes, tier: "act" }).pipe(
+        client.provide,
+        Effect.flip,
+      );
+      expect(error.detail).toContain("Settings → Control");
+    }),
+  );
+
+  it.effect("never asks about a hard-denied app", () =>
+    Effect.gen(function* () {
+      const client = asClient({ elicitation: true });
+      const error = yield* makeClientApprovals()(
+        evaluateSurfacePolicy({
+          provenance: external,
+          runtimeMode: "full-access",
+          surface: "computer",
+          target: "1Password",
+          tier: "view",
+          defaultTier: "full",
+          grants: [],
+        }),
+        { ...notes, target: "1Password", targetLabel: "1Password", tier: "view" },
+      ).pipe(client.provide, Effect.flip);
+      expect(error.code).toBe("policy-denied");
+      expect(Ref.getUnsafe(client.request)).toBeUndefined();
+    }),
+  );
 });
 
 describe("SurfaceMediaHub framing & config transitions", () => {
