@@ -15,6 +15,7 @@ import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
+import { setMediaAudible } from "~/lib/documentActivity";
 import { cn } from "~/lib/utils";
 
 import {
@@ -59,8 +60,6 @@ declare global {
     webview: ElectronWebview;
   }
 }
-
-const audibleGuests = new Set<string>();
 
 export function HostedBrowserWebview(props: {
   readonly threadRef: ScopedThreadRef;
@@ -161,13 +160,8 @@ export function HostedBrowserWebview(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Thread pop-outs mirror root attributes but don't host the browser guests.
   useEffect(() => {
     if (!audible) return;
-    const root = document.documentElement;
-    audibleGuests.add(runtimeTabId);
-    root.toggleAttribute("data-browser-audible", true);
-    return () => {
-      audibleGuests.delete(runtimeTabId);
-      root.toggleAttribute("data-browser-audible", audibleGuests.size > 0);
-    };
+    setMediaAudible(runtimeTabId, true);
+    return () => setMediaAudible(runtimeTabId, false);
   }, [audible, runtimeTabId]);
   const reportedShown = useEffectEvent(() => serverDriven && shown);
   const remountCrashedWebview = useEffectEvent(() => {

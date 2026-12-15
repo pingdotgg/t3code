@@ -4,6 +4,7 @@ import { createContext, useContext, useRef, useState } from "react";
 import { audioMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { setMediaAudible } from "~/lib/documentActivity";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { middleTruncateAttachmentName } from "../composerInlineChip";
 import { cn } from "~/lib/utils";
@@ -55,8 +56,8 @@ export function AudioPreview(props: AudioPreviewProps) {
 // Electron does not support the :playing media selector.
 function reflectPlayback({ currentTarget: audio }: { currentTarget: HTMLAudioElement }) {
   const { paused, ended, error, muted, volume, readyState } = audio;
-  audio.toggleAttribute(
-    "data-audible",
+  setMediaAudible(
+    audio,
     !paused && !ended && !error && !muted && volume > 0 && readyState >= audio.HAVE_FUTURE_DATA,
   );
 }
@@ -120,6 +121,7 @@ function StandardAudioPreview(props: AudioPreviewProps) {
 function cancelDetachedAudio(audio: HTMLAudioElement) {
   queueMicrotask(() => {
     if (audio.isConnected) return;
+    setMediaAudible(audio, false);
     audio.removeAttribute("src");
     audio.load();
   });
