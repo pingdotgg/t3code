@@ -14226,5 +14226,14 @@
       }
     ]
   ],
-  "c2b9464a71145c2c": "Välj en widget"
+  "c2b9464a71145c2c": "Välj en widget",
+  "25bccb6a4e3571f5": "Tråden lästes inte in. Kontrollera att dess miljö är ansluten.",
+  "159da61a487ae4d0": ["Skickat till ", ["title"], "."],
+  "200b4b8a0e780bff": "Projektet lästes inte in. Kontrollera att dess miljö är ansluten.",
+  "bde35a67a94a3e42": ["Chatt sparad i ", ["project"], ". Den startar när miljön ansluter."],
+  "6310de4b0aa9e385": ["Chatt startad i ", ["project"], "."],
+  "af14d98ea14638ce": ["Startade ", ["title"], "."],
+  "96443cf98fb8d972": "T3 Code kunde inte göra det.",
+  "d1ff4e050cceab22": "Det tog för lång tid, så T3 Code gjorde det inte. Försök igen.",
+  "62fbb03140bb2a52": "T3 Code kunde inte läsa projektets brancher. Försök igen."
 }

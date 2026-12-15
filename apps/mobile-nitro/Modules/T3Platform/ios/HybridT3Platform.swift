@@ -431,6 +431,18 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     T3AppEvents.shared.setAppShortcutListener(listener)
   }
 
+  func setIntentCatalog(json: String) throws {
+    T3AppEvents.shared.setIntentCatalog(json)
+  }
+
+  func setIntentListener(listener: (any Callback<(String), Void>)?) throws {
+    T3AppEvents.shared.setIntentListener(listener)
+  }
+
+  func resolveIntent(id: String, replyJson: String) throws {
+    T3AppEvents.shared.resolveIntent(id, replyJson)
+  }
+
   private static func describe(_ status: UNAuthorizationStatus) -> String {
     switch status {
     case .authorized, .provisional, .ephemeral: return "granted"

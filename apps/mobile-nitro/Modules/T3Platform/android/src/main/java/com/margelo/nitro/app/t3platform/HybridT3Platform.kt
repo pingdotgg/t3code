@@ -575,6 +575,13 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     T3AndroidAppShortcutsStore.setListener(listener)
   }
 
+  // App Intents are iOS-only.
+  override fun setIntentCatalog(json: String) {}
+
+  override fun setIntentListener(listener: Callback<(envelopeJson: String) -> Unit>?) {}
+
+  override fun resolveIntent(id: String, replyJson: String) {}
+
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
 
