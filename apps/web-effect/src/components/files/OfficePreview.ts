@@ -988,9 +988,9 @@ export const OfficePreviewNoDeps = Html.component({
                 `${m(
                   msg`Sheet ${{ page: String(page + 1) }} of ${{ count: String(count) }}`,
                 )} · ${m(
-                  msg`${plural({ count: sheet.rowCount }, { one: part`${{ formatted: sheet.rowCount.toLocaleString() }} row`, other: part`${{ formatted: sheet.rowCount.toLocaleString() }} rows` })}`,
+                  msg`${plural({ count: sheet.rowCount }, { one: part`${{ formatted: sheet.rowCount.toLocaleString(locale) }} row`, other: part`${{ formatted: sheet.rowCount.toLocaleString(locale) }} rows` })}`,
                 )} · ${m(
-                  msg`${plural({ count: sheet.columns }, { one: part`${{ formatted: sheet.columns.toLocaleString() }} column`, other: part`${{ formatted: sheet.columns.toLocaleString() }} columns` })}`,
+                  msg`${plural({ count: sheet.columns }, { one: part`${{ formatted: sheet.columns.toLocaleString(locale) }} column`, other: part`${{ formatted: sheet.columns.toLocaleString(locale) }} columns` })}`,
                 )}${sizeDetails}`,
               )
           : null,
