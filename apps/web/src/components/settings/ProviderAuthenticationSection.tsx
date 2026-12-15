@@ -275,13 +275,15 @@ export function ProviderAuthenticationSection({
     </T>
   ) : null;
 
+  const status =
+    active || showSignedIn ? (
+      <p role="status" className="min-w-0 text-sm text-muted-foreground">
+        {showSignedIn ? (email ?? accountDescription) : accountDescription}
+      </p>
+    ) : null;
+
   const step = (
     <div className="grid gap-2">
-      {active || showSignedIn ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          {showSignedIn ? (email ?? accountDescription) : accountDescription}
-        </p>
-      ) : null}
       {!active && !showSignedIn && hasMethodChoice ? (
         <label className="grid gap-1.5 text-sm text-foreground">
           <T>Sign-in method</T>
@@ -310,50 +312,55 @@ export function ProviderAuthenticationSection({
         </label>
       ) : null}
       {url ? (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={disabled}
-            onClick={() => void openBrowser()}
-          >
-            <T>Open browser</T>
-          </Button>
-          <SharedTooltipTrigger
-            render={
-              <Button
-                aria-label={gt`Copy sign-in link`}
-                size="icon-sm"
-                variant="ghost-muted"
-                disabled={disabled}
-                onClick={() => {
-                  // Copy during the click to retain clipboard activation; consent must still be
-                  // recorded before use.
-                  const copied = writeTextToClipboard(url, {
-                    target: "Provider sign-in link",
-                    unavailableMessage: msg(
-                      "Clipboard API is unavailable while copying Provider sign-in link.",
-                    ),
-                    failureMessage: msg("Failed to copy Provider sign-in link to the clipboard."),
-                  });
-                  void (async () => {
-                    await copied;
-                    if (interaction?.type === "browser" && interaction.requiresConsent)
-                      await send({ type: "browser", action: "accept" });
-                  })().catch(() => setLinkError(gt`Could not copy the sign-in link.`));
-                }}
-              >
-                <CopyIcon />
-              </Button>
-            }
-            label={
-              <>
-                <T>Copy sign-in link</T>
-              </>
-            }
-          />
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          {status}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => void openBrowser()}
+            >
+              <T>Open browser</T>
+            </Button>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  aria-label={gt`Copy sign-in link`}
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  disabled={disabled}
+                  onClick={() => {
+                    // Copy during the click to retain clipboard activation; consent must still be
+                    // recorded before use.
+                    const copied = writeTextToClipboard(url, {
+                      target: "Provider sign-in link",
+                      unavailableMessage: msg(
+                        "Clipboard API is unavailable while copying Provider sign-in link.",
+                      ),
+                      failureMessage: msg("Failed to copy Provider sign-in link to the clipboard."),
+                    });
+                    void (async () => {
+                      await copied;
+                      if (interaction?.type === "browser" && interaction.requiresConsent)
+                        await send({ type: "browser", action: "accept" });
+                    })().catch(() => setLinkError(gt`Could not copy the sign-in link.`));
+                  }}
+                >
+                  <CopyIcon />
+                </Button>
+              }
+              label={
+                <>
+                  <T>Copy sign-in link</T>
+                </>
+              }
+            />
+          </div>
         </div>
-      ) : null}
+      ) : (
+        status
+      )}
       {interaction?.type === "deviceCode" ? (
         <p className="py-2 text-sm text-muted-foreground">
           <T>
