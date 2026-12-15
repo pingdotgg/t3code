@@ -66,6 +66,9 @@ describe("resolveIssueBranchName", () => {
     expect(resolve("{scope}/{key}-{title}", { scope })).toBe(
       "acme-corporation-engineering-very-long-repository-name-for-api/42",
     );
+    expect(resolve("{title}/{title}", { title: "word ".repeat(40) }).length).toBeLessThanOrEqual(
+      ISSUE_BRANCH_NAME_MAX_CHARS,
+    );
     expect(resolve("{Key}/{issue_key}/{ key }/{key}")).toBe("42");
   });
 

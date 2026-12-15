@@ -15,8 +15,6 @@ import type { ReactNode } from "react";
 import { IssueStateGlyph } from "../issue/issuePresentation";
 import { PullRequestMetaRow } from "../pullRequest/PullRequestSummaryTab";
 
-// IssueDetailPanel imports it from here.
-
 function RelatedIssue({
   issue,
   onOpen,

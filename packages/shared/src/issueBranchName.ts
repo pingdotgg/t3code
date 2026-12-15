@@ -84,6 +84,12 @@ function renderIssueBranchTemplate(template: string, values: IssueBranchValues):
     if (lastBreak > 0) short = short.slice(0, lastBreak);
   }
   const fitted = sanitizeBranchName(render(template, values, short));
+  // A template naming `{title}` twice still fits, since the other parts do.
+  if (
+    fitted.length > ISSUE_BRANCH_NAME_MAX_CHARS &&
+    withoutTitle.length < ISSUE_BRANCH_NAME_MAX_CHARS
+  )
+    return sanitizeBranchName(fitted.slice(0, ISSUE_BRANCH_NAME_MAX_CHARS));
   if (fitted.length <= ISSUE_BRANCH_NAME_HARD_MAX_CHARS) return fitted;
   return sanitizeBranchName(fitted.slice(0, ISSUE_BRANCH_NAME_HARD_MAX_CHARS));
 }
