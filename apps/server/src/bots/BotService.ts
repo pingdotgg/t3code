@@ -329,17 +329,8 @@ const make = Effect.gen(function* () {
     `;
   });
 
-  // Every write a window lets run is on record, with the window and the person who asked.
-  yield* windows.setAuditor(({ grant, toolName, toolUseId }) =>
-    audit({
-      botId: grant.botId,
-      kind: "approval",
-      subject: `tool:${toolName} window:${grant.id}`,
-      outcome: "granted-by-window",
-      asker: grant.asker,
-      ref: `${grant.id}:${toolUseId}`,
-    }).pipe(Effect.orDie),
-  );
+  /** Bot threads besides the opening one that were told about a window, so its end reaches them. */
+  const windowThreads = yield* Ref.make<ReadonlyMap<string, ReadonlySet<ThreadId>>>(new Map());
 
   const tellWindow = (
     change: Parameters<NonNullable<BotChannel.BotChannel["writeWindowChanged"]>>[0],
@@ -364,17 +355,59 @@ const make = Effect.gen(function* () {
   ) {
     const ended = yield* windows.end(botId, which);
     yield* Effect.forEach(ended, (grant) =>
-      audit({
-        botId,
-        kind: "approval",
-        subject: `window:${grant.id}`,
-        outcome: `window-ended:${reason}`,
-        asker: grant.asker,
-        ref: `${grant.id}:ended`,
-      }).pipe(Effect.ignore, Effect.andThen(tellWindow({ _tag: "ended", grant, reason }))),
+      Effect.gen(function* () {
+        yield* audit({
+          botId,
+          kind: "approval",
+          subject: `window:${grant.id}`,
+          outcome: `window-ended:${reason}`,
+          asker: grant.asker,
+          ref: `${grant.id}:ended`,
+        }).pipe(Effect.ignore);
+        const others = yield* Ref.modify(windowThreads, (all) => {
+          const next = new Map(all);
+          next.delete(grant.id);
+          return [[...(all.get(grant.id) ?? [])], next];
+        });
+        yield* Effect.forEach([grant.threadId, ...others], (threadId) =>
+          tellWindow({ _tag: "ended", grant: { ...grant, threadId }, reason }),
+        );
+      }),
     );
     return ended;
   });
+
+  // Every write a window lets run is on record, with the window and the person who asked.
+  yield* windows.setAuditor(({ grant, threadId, toolName, toolUseId }) =>
+    audit({
+      botId: grant.botId,
+      kind: "approval",
+      subject: `tool:${toolName} window:${grant.id}`,
+      outcome: "granted-by-window",
+      asker: grant.asker,
+      ref: `${grant.id}:${toolUseId}`,
+    }).pipe(
+      Effect.orDie,
+      // The window covers the operator's other conversations with the bot too; say so there once.
+      Effect.andThen(
+        Ref.modify(windowThreads, (all) => {
+          const told = all.get(grant.id) ?? new Set<ThreadId>();
+          return threadId === grant.threadId || told.has(threadId)
+            ? [false, all]
+            : [true, new Map(all).set(grant.id, new Set(told).add(threadId))];
+        }),
+      ),
+      Effect.flatMap((first) =>
+        first
+          ? Effect.forkIn(
+              tellWindow({ _tag: "opened", grant: { ...grant, threadId } }),
+              serviceScope,
+            )
+          : Effect.void,
+      ),
+      Effect.asVoid,
+    ),
+  );
 
   /** After a save: windows end for anyone the bot's list no longer makes an operator. */
   const endWindowsNoLongerAllowed = (bot: Bot) =>
@@ -1199,6 +1232,13 @@ const make = Effect.gen(function* () {
           "Only an operator can allow writes for a while, and only up to the owner's limit.",
           policy.botId,
         );
+      }
+      // A window opens only with the Yes that answers a live question, never a late click.
+      const request = yield* projections
+        .getRuntimeRequest(input.threadId, input.requestId)
+        .pipe(Effect.mapError(failed("Could not read the request.", policy.botId)));
+      if (request?.status !== "pending") {
+        return yield* fail("invalid", "This request was already answered.", policy.botId);
       }
     }
     const { writeWindow: _writeWindow, ...answer } = input;

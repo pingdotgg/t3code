@@ -44,8 +44,13 @@ export function useWriteWindowLabels() {
   };
 }
 
+/** This minute's start, re-read every minute. */
+export function useNowMinuteMs() {
+  return Date.parse(`${useNowMinute()}:00.000Z`);
+}
+
 /** Whole minutes until `expiresAtMs`, rounded up, re-read every minute. */
 export function useMinutesLeft(expiresAtMs: number) {
-  const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
+  const nowMs = useNowMinuteMs();
   return Math.max(0, Math.ceil((expiresAtMs - nowMs) / 60_000));
 }

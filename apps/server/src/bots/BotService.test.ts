@@ -1026,11 +1026,17 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
         return { threadId, requestId: request.id };
       });
 
-    const covers = (botId: BotId, asker: typeof bryant, toolUseId: string) =>
+    const covers = (
+      botId: BotId,
+      asker: typeof bryant,
+      toolUseId: string,
+      threadId = ThreadId.make("thread:bot:no-window-expected"),
+    ) =>
       BotWriteWindows.BotWriteWindows.pipe(
         Effect.flatMap((windows) =>
           windows.coversCall({
             botId,
+            threadId,
             askerKey: BotWriteWindows.writeWindowAskerKey(asker),
             toolName: "Bash",
             toolUseId,
@@ -1098,8 +1104,8 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             assert.include(grant, { personId: "bryant", displayName: "Bryant", choice: "1h" });
             assert.include(yield* Ref.get(world.told), "window:opened:Bryant:1h");
 
-            assert.isTrue(yield* covers(bot.id, bryant, "tool-1"));
-            assert.isTrue(yield* covers(bot.id, bryant, "tool-2"));
+            assert.isTrue(yield* covers(bot.id, bryant, "tool-1", asked.threadId));
+            assert.isTrue(yield* covers(bot.id, bryant, "tool-2", asked.threadId));
             assert.isFalse(yield* covers(bot.id, pat, "tool-3"));
             const granted = (yield* auditRows(bot.id)).filter(
               (row) => row.outcome === "granted-by-window",
@@ -1112,8 +1118,33 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
               ],
             );
 
+            const opened = () =>
+              Ref.get(world.told).pipe(
+                Effect.map((all) => all.filter((line) => line === "window:opened:Bryant:1h")),
+              );
+            assert.lengthOf(yield* opened(), 1);
+            // The window covers Bryant's other conversations with the bot, which hear of it once.
+            const elsewhere = ThreadId.make("thread:bot:other-conversation");
+            assert.isTrue(yield* covers(bot.id, bryant, "tool-5", elsewhere));
+            assert.isTrue(yield* covers(bot.id, bryant, "tool-6", elsewhere));
+            yield* TestClock.adjust("1 millis");
+            assert.lengthOf(yield* opened(), 2);
+
             yield* TestClock.adjust("61 minutes");
             assert.isFalse(yield* covers(bot.id, bryant, "tool-4"));
+            assert.lengthOf((yield* bots.writeGrants({ botId: bot.id })).grants, 0);
+
+            // A window choice clicked on a question already answered opens nothing.
+            yield* Ref.update(world.requests, (all) =>
+              new Map(all).set(asked.requestId, {
+                ...all.get(asked.requestId)!,
+                status: "resolved",
+              }),
+            );
+            const late = yield* bots
+              .answerApproval({ ...asked, asker: bryant, decision: "accept", writeWindow: "4h" })
+              .pipe(Effect.exit);
+            assert.isTrue(Exit.isFailure(late));
             assert.lengthOf((yield* bots.writeGrants({ botId: bot.id })).grants, 0);
           }),
         );
@@ -1145,7 +1176,7 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
                 decision: "accept",
                 writeWindow: "4h",
               });
-              assert.isTrue(yield* covers(bot.id, bryant, `tool-${wakes}`));
+              assert.isTrue(yield* covers(bot.id, bryant, `tool-${wakes}`, asked.threadId));
               return (yield* bots.writeGrants({ botId: bot.id })).grants[0]!;
             });
 

@@ -32,6 +32,7 @@ const withWindows = <A, E>(
 
 const call = (askerKey: string, toolUseId: string) => ({
   botId,
+  threadId,
   askerKey,
   toolName: "Bash",
   toolUseId,

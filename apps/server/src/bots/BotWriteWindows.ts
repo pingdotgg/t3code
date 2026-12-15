@@ -73,6 +73,8 @@ export type WriteWindowEndReason =
 /** Records a write a window let run; a window covers nothing when this fails or is missing. */
 export type WriteWindowAuditor = (use: {
   readonly grant: OpenWriteGrant;
+  /** The bot thread the write runs in, which may not be the one that opened the window. */
+  readonly threadId: ThreadId;
   readonly toolName: string;
   readonly toolUseId: string;
 }) => Effect.Effect<void>;
@@ -102,6 +104,7 @@ export class BotWriteWindows extends Context.Service<
      */
     readonly coversCall: (input: {
       readonly botId: BotId;
+      readonly threadId: ThreadId;
       readonly askerKey: string;
       readonly toolName: string;
       readonly toolUseId: string;
@@ -173,7 +176,12 @@ export const make = Effect.gen(function* () {
     const grant = yield* covering(input.botId, input.askerKey);
     const record = yield* Ref.get(auditor);
     if (grant === undefined || record === null) return false;
-    return yield* record({ grant, toolName: input.toolName, toolUseId: input.toolUseId }).pipe(
+    return yield* record({
+      grant,
+      threadId: input.threadId,
+      toolName: input.toolName,
+      toolUseId: input.toolUseId,
+    }).pipe(
       Effect.as(true),
       Effect.catchCause((cause) =>
         Effect.logWarning("auditing a write window's write failed; asking instead", {

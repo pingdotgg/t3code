@@ -14534,6 +14534,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ? Effect.succeed(false)
                   : writeWindows.value.coversCall({
                       botId: BotId.make(holder.botId),
+                      threadId: context.input.threadId,
                       askerKey: holder.asker,
                       toolName,
                       toolUseId: callbackOptions.toolUseID,
