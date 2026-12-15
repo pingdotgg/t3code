@@ -59,6 +59,8 @@ and desktop app.
   (moorage#7039, [#17](https://github.com/herki18/moorage-next/pull/17))
 - Pictures and Snaps an agent made show as thumbnails under its reply. (moorage#7043,
   [#23](https://github.com/herki18/moorage-next/pull/23))
+- A Snap can be taken in the browser too, agents read its marks and words, and it can be marked
+  fixed and reopened. (moorage#7040, [#26](https://github.com/herki18/moorage-next/pull/26))
 
 ## Installation and updates
 
