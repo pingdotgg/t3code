@@ -14577,6 +14577,144 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect(
+    "archives a finished thread once across repeated unloads and re-archives after fork unarchives it",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "archive-once-source";
+        const forkThreadId = "archive-once-fork-target";
+        const forkParams = {
+          threadId: nativeThreadId,
+          lastTurnId: "native-turn-first",
+          excludeTurns: true,
+          config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+        };
+        const exchange = (
+          id: number,
+          method: string,
+          params: unknown,
+          reply: { readonly result: unknown } | { readonly error: unknown },
+        ): Array<CodexReplay.CodexAppServerReplayEntry> => [
+          { type: "expect_outbound", label: method, frame: { id, method, params } },
+          { type: "emit_inbound", label: method, frame: { id, ...reply } },
+        ];
+        const transcript = makeCodexReplayTranscript({
+          scenario: "codex-archive-once-and-rearchive",
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId,
+              nativeTurnId: "archive-once-turn",
+              prompt: "unused",
+            }).slice(0, 5),
+            ...exchange(3, "thread/archive", { threadId: nativeThreadId }, { result: {} }),
+            ...exchange(4, "thread/fork", forkParams, {
+              error: {
+                code: -32600,
+                message: `session ${nativeThreadId} is archived`,
+              },
+            }),
+            ...exchange(
+              5,
+              "thread/unarchive",
+              { threadId: nativeThreadId },
+              { result: codexReplayThreadResult({ nativeThreadId, forkedFromId: null }) },
+            ),
+            ...exchange(6, "thread/fork", forkParams, {
+              result: codexReplayThreadResult({
+                nativeThreadId: forkThreadId,
+                forkedFromId: nativeThreadId,
+              }),
+            }),
+            ...exchange(7, "thread/archive", { threadId: nativeThreadId }, { result: {} }),
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(transcript);
+        const unload = harness.runtime.unloadThread!({
+          providerThread: harness.providerThread,
+          archive: true,
+        });
+        yield* unload;
+        yield* unload;
+        assert.isTrue(harness.runtime.isThreadArchived!(harness.providerThread));
+
+        const now = yield* DateTime.now;
+        const firstTurn = codexReplaySourceTurn({
+          id: "provider-turn-first",
+          ordinal: 1,
+          nativeId: "native-turn-first",
+          providerThreadId: harness.providerThread.id,
+          now,
+        });
+        yield* harness.runtime.forkThread({
+          sourceProviderThread: harness.providerThread,
+          sourceProviderTurns: [firstTurn],
+          providerTurnId: firstTurn.id,
+          targetThreadId: ThreadId.make("thread-rearchive-fork-target"),
+        });
+        assert.isFalse(harness.runtime.isThreadArchived!(harness.providerThread));
+        yield* unload;
+        yield* unload;
+        assert.isTrue(harness.runtime.isThreadArchived!(harness.providerThread));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect("stops archiving a thread whose rollout Codex no longer finds", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "archive-rollout-gone";
+      const transcript = makeCodexReplayTranscript({
+        scenario: "codex-archive-rollout-gone",
+        entries: [
+          ...codexReplayPreamble({
+            nativeThreadId,
+            nativeTurnId: "archive-rollout-gone-turn",
+            prompt: "unused",
+          }).slice(0, 5),
+          {
+            type: "expect_outbound",
+            label: "thread/archive",
+            frame: { id: 3, method: "thread/archive", params: { threadId: nativeThreadId } },
+          },
+          {
+            type: "emit_inbound",
+            label: "thread/archive",
+            frame: {
+              id: 3,
+              error: { code: -32600, message: `no rollout found for thread id ${nativeThreadId}` },
+            },
+          },
+        ],
+      });
+      const harness = yield* makeCodexReplayHarness(transcript);
+      const archive = harness.runtime.unloadThread!({
+        providerThread: harness.providerThread,
+        archive: true,
+      });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(archive)));
+      assert.isTrue(harness.runtime.isThreadArchived!(harness.providerThread));
+      yield* archive;
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     "Codex completes it later",
     "its thread is unloaded",
