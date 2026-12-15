@@ -430,10 +430,10 @@ export function startThreadNotifications(
       void getMessages().then((m) => {
         if (watched.get(environmentId) !== entry) return;
         const current = entry.previous.get(alert.threadId);
+        // Not `latestRunQuiet`: a scheduled run whose only reply was this alert completes quiet.
         if (
           !current ||
           current.thread.archivedAt !== null ||
-          current.raw.latestRunQuiet ||
           current.raw.latestRunStopRequested ||
           isSnoozedForNotification(current.thread, null, Date.now()) ||
           visitedAtMs(current.thread) > visitedAtMs(state.thread)

@@ -14,16 +14,10 @@ const alert = {
 } satisfies AgentAlert;
 
 describe("AgentAlerts", () => {
-  it.effect("reports no delivery when no client is subscribed", () =>
+  it.effect("reports a delivery only while a client is subscribed", () =>
     Effect.gen(function* () {
       const alerts = yield* AgentAlerts.AgentAlerts;
       expect(yield* alerts.offer(alert)).toBe(false);
-    }).pipe(Effect.provide(AgentAlerts.layer)),
-  );
-
-  it.effect("delivers to every subscribed client until it disconnects", () =>
-    Effect.gen(function* () {
-      const alerts = yield* AgentAlerts.AgentAlerts;
       const first = yield* Queue.unbounded<AgentAlert>();
       const second = yield* Queue.unbounded<AgentAlert>();
       const firstClient = yield* alerts.stream.pipe(

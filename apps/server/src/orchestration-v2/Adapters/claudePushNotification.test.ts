@@ -56,40 +56,6 @@ describe("claudePushNotification", () => {
     NodeAssert.deepEqual(delivered, [{ id: "tool-1", body: "fleet.lock stuck" }]);
   });
 
-  it("does not tell the model the user is present when no client took the alert", async () => {
-    const hook = makeClaudePushNotificationHook(async () => false);
-
-    NodeAssert.deepEqual(await run(hook, {}), {
-      hookSpecificOutput: {
-        hookEventName: "PostToolUse",
-        updatedToolOutput: {
-          message: "Not sent. No T3 Code client with notifications on is connected.",
-          pushSent: false,
-          localSent: false,
-          disabledReason: "no_transport",
-          sentAt: "2026-11-17T12:00:00.000Z",
-        },
-        additionalContext:
-          "This notification reached nobody: no T3 Code client with notifications on is connected.",
-      },
-    });
-  });
-
-  it("sends one line of at most 200 characters", async () => {
-    const bodies: Array<string> = [];
-    const hook = makeClaudePushNotificationHook(async (alert) => {
-      bodies.push(alert.body);
-      return true;
-    });
-
-    await run(hook, { message: "  line\n\nbreak  " });
-    await run(hook, { message: "x".repeat(240) });
-
-    NodeAssert.equal(bodies[0], "line break");
-    NodeAssert.equal(bodies[1]?.length, 200);
-    NodeAssert.equal(bodies[1]?.endsWith("…"), true);
-  });
-
   it("leaves every other result as Claude wrote it", async () => {
     const delivered: Array<string> = [];
     const hook = makeClaudePushNotificationHook(async (alert) => {

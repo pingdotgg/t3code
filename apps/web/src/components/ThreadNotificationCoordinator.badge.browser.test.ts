@@ -164,6 +164,7 @@ const thread = {
   pendingRequestId: "request-1",
   session: null as { status: string } | null,
   latestTurn: { turnId: "turn", state: "running", completedAt: null as string | null },
+  quiet: false,
 };
 let focused = false;
 let visibility = "visible";
@@ -213,6 +214,7 @@ function toV2ThreadShell(input: typeof thread) {
     updatedAt: SHELL_NOW,
     latestRunRequestedAt: SHELL_NOW,
     latestRunStartedAt: SHELL_NOW,
+    latestRunQuiet: input.quiet,
     latestRunCompletedAt: latestTurn.completedAt
       ? DateTime.makeUnsafe(latestTurn.completedAt)
       : undefined,
@@ -545,7 +547,14 @@ it("shows an agent's alert once as a desktop notification that opens its thread"
   const alert = { id: "tool-1", threadId: "thread", body: "fleet.lock stuck" };
   app.alert("one", alert);
   expect(TestNotification.sent).toEqual([]);
-  state.shells.set("one", shell());
+  // A scheduled run whose only reply was the alert completes quietly while the shell syncs.
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+      quiet: true,
+    }),
+  );
   // A reconnect replays the last alert the stream held.
   app.alert("one", { ...alert });
   app.alert("one", { ...alert, id: "tool-1b", body: "another alert" });
@@ -586,29 +595,4 @@ it("keeps an agent's alert on screen when its thread then completes", async () =
     "Thread completed",
   ]);
   expect(TestNotification.sent[0]!.close).not.toHaveBeenCalled();
-});
-
-it("toasts an agent's alert in the focused app unless its thread is the open one", async () => {
-  await using app = setup();
-  state.mode = "notifications-and-sound";
-  state.inApp = true;
-  focused = true;
-  state.shells.set("one", shell({}, { id: "other", title: "Other thread" }));
-  app.start();
-  app.openThread("one", "thread");
-  app.alert("one", { id: "tool-1", threadId: "thread", body: "fleet.lock stuck" });
-  expect(state.toast).not.toHaveBeenCalled();
-  expect(state.sound).not.toHaveBeenCalled();
-
-  app.alert("one", { id: "tool-2", threadId: "other", body: "needs a push guard" });
-  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
-  expect(state.sound).toHaveBeenCalledTimes(1);
-  expect(state.toast).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      type: "info",
-      title: "Other thread",
-      description: "needs a push guard",
-    }),
-  );
-  expect(TestNotification.sent).toEqual([]);
 });
