@@ -17,6 +17,7 @@ import { Spinner } from "../../ui/index.ts";
 import { ChunkedMarkdown } from "./ChunkedMarkdown.ts";
 import {
   DelimitedTablePreview,
+  rowHeaderWidth,
   failureText,
   metaText,
   PREVIEW_PAGE_ROWS,
@@ -219,7 +220,6 @@ type ViewerEvent =
   | { readonly _tag: "failed"; readonly failure: PreviewFailure };
 
 const LINE_HEIGHT = 20;
-const GUTTER_WIDTH = 56;
 // Taller spacers stop laying out, so a longer file maps its rows onto this scroll range.
 const MAX_SCROLL_HEIGHT = 8_000_000;
 const MAX_CACHED_PAGES = 12;
@@ -276,7 +276,7 @@ const MountLargeTextWorker = Mount.makeStream(
             cell(
               String(index + 1),
               "sticky left-0 shrink-0 border-r border-border bg-background px-2 text-right text-muted-foreground tabular-nums select-none",
-              GUTTER_WIDTH,
+              rowHeaderWidth(meta?.count ?? 0),
             ),
             cell(cells?.[0] ?? "", "whitespace-pre px-3 text-foreground"),
           );
