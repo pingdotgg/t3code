@@ -1,12 +1,13 @@
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
-  pullRequestListLines,
-  resolveThreadPullRequestChains,
+  openFirstPullRequestListLines,
+  type PullRequestListLine,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import type { IssueState, ThreadIssueLink, ThreadPullRequestLink } from "@t3tools/contracts";
 import { textDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
-import { msg, part as gtPart, plural } from "gt-i18n";
+import { msg, part as gtPart, plural, select } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   CircleCheck,
@@ -63,18 +64,12 @@ function Line<Msg>(
     readonly tone: string | null;
     readonly lead: string;
     readonly title: string;
-    readonly depth?: number;
-    readonly trailing?: string | null;
   },
 ) {
   const node = options.icon === "issue" ? CircleDot : PR_BADGE_ICONS[options.icon];
   return h.li
     .key(key)
     .class("flex min-w-0 items-center gap-2 px-1 py-1")
-    .attr(
-      "style",
-      options.depth ? `padding-left: ${Math.min(options.depth, 3) * 0.75 + 0.25}rem` : undefined,
-    )
     .children(
       LucideIcon(h, node, { size: 12 }).attr(
         "class",
@@ -85,14 +80,48 @@ function Line<Msg>(
         .class("min-w-0 truncate text-foreground/75")
         .attr("dir", textDirection(options.title))
         .children(options.title),
-      options.trailing
-        ? h.span.class("ml-auto shrink-0 pl-1 text-3xs").children(options.trailing)
-        : null,
+    );
+}
+
+/** apps/web's previewChains: the preview's lines, a stack's layers gathered under it. */
+function previewChains(lines: ReadonlyArray<PullRequestListLine>) {
+  const shown: Array<Array<PullRequestListLine>> = [];
+  for (const line of lines.slice(0, PREVIEW_LIMIT)) {
+    const last = shown.at(-1);
+    if (last?.[0] !== undefined && last[0].chainKey === line.chainKey) last.push(line);
+    else shown.push([line]);
+  }
+  return { shown, hiddenCount: lines.length - PREVIEW_LIMIT };
+}
+
+/** apps/web's stack heading: "Stack", then how many it holds, in the host's own noun. */
+function stackHeading<Msg>(h: Html.H<Msg>, m: M, lines: ReadonlyArray<PullRequestListLine>) {
+  const singular = (
+    sourceControlClients.findByChangeRequestUrl(lines[0]?.link.url ?? "") ??
+    sourceControlClients.get(undefined)
+  ).changeRequest.singular;
+  const term = singular === "merge request" ? "mr" : singular === "change request" ? "cr" : "pr";
+  const count = lines.length;
+  return h.div
+    .class("flex min-w-0 items-center gap-2 px-1 text-muted-foreground")
+    .children(
+      LucideIcon(h, Layers, { size: 12 }).attr("class", "size-3 shrink-0"),
+      h.span
+        .class("shrink-0 text-foreground")
+        .children(m(msg({ context: "noun, a stack of pull requests" })`Stack`)),
+      h.span
+        .class("min-w-0 truncate")
+        .children(
+          m(
+            msg`${plural({ count }, { one: gtPart`${{ count }} ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`, other: gtPart`${{ count }} ${select({ term }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}` })}`,
+          ),
+        ),
     );
 }
 
 /**
- * apps/web's ThreadPullRequestsMiniList: the thread's pull requests, stacks indented, for the
+ * apps/web's ThreadPullRequestsMiniList: the thread's pull requests, open ones first and each
+ * stack gathered under one heading, for the
  * badge tooltip and the hover card. Falls back to the one branch pull request the shell knows.
  */
 export function PullRequestMiniList<Msg>(
@@ -104,9 +133,7 @@ export function PullRequestMiniList<Msg>(
   },
   fallbackTitle: string,
 ) {
-  const lines = pullRequestListLines(
-    resolveThreadPullRequestChains(visibleThreadPullRequests(thread.pullRequests ?? [])),
-  );
+  const lines = openFirstPullRequestListLines(visibleThreadPullRequests(thread.pullRequests ?? []));
   if (lines.length === 0) {
     const only = thread.pullRequest;
     return only == null
@@ -120,27 +147,34 @@ export function PullRequestMiniList<Msg>(
           }),
         );
   }
+  const { shown, hiddenCount } = previewChains(lines);
+  const row = (line: PullRequestListLine) => {
+    const state = pullRequestStatePresentation(line.link.snapshot);
+    return Line(h, `${line.link.host}/${line.link.repository}#${line.link.number}`, {
+      icon: state?.icon ?? "pull-request",
+      tone: state?.tone ?? null,
+      lead: `#${line.link.number}`,
+      title: line.link.snapshot?.title ?? line.link.repository,
+    });
+  };
   return h.div.children(
     h.ul.class("flex flex-col gap-1").children(
-      lines.slice(0, PREVIEW_LIMIT).map((line) => {
-        const state = pullRequestStatePresentation(line.link.snapshot);
-        return Line(h, `${line.link.host}/${line.link.repository}#${line.link.number}`, {
-          icon: state?.icon ?? "pull-request",
-          tone: state?.tone ?? null,
-          lead: `#${line.link.number}`,
-          title: line.link.snapshot?.title ?? line.link.repository,
-          depth: line.depth,
-          trailing: line.stack
-            ? `${
-                line.stack.kind === "native"
-                  ? m(msg({ context: "a native stack of pull requests" })`stack`)
-                  : m(msg({ context: "a chain of pull requests based on each other" })`chain`)
-              } · ${line.stack.size}`
-            : null,
-        });
-      }),
+      shown.flatMap((group) =>
+        group.length < 2
+          ? group.map(row)
+          : [
+              h.li
+                .key(group[0]?.chainKey ?? "")
+                .attr("data-pull-request-stack", "")
+                .class("rounded-md py-0.5 outline outline-border/60")
+                .children(
+                  stackHeading(h, m, group),
+                  h.ul.class("mt-1 flex flex-col gap-1").children(group.map(row)),
+                ),
+            ],
+      ),
     ),
-    MoreLine(h, m, lines.length - PREVIEW_LIMIT),
+    MoreLine(h, m, hiddenCount),
   );
 }
 
