@@ -77,6 +77,22 @@ export const isCommentSendKey = (press: {
   readonly alt: boolean;
 }) => press.key === "Enter" && (press.meta || press.ctrl) && !press.shift && !press.alt;
 
+/** apps/web's findStepFromShortcut: Mod+G steps an open find bar forward, Mod+Shift+G back. */
+export const findStepFromShortcut = (
+  press: {
+    readonly key: string;
+    readonly meta: boolean;
+    readonly ctrl: boolean;
+    readonly shift: boolean;
+    readonly alt: boolean;
+  },
+  platform = currentPlatform(),
+): 1 | -1 | null => {
+  if (press.alt || press.key.toLowerCase() !== "g") return null;
+  const mod = isMacPlatform(platform) ? press.meta && !press.ctrl : press.ctrl && !press.meta;
+  return mod ? (press.shift ? -1 : 1) : null;
+};
+
 export function currentPlatform(): string {
   return typeof navigator === "undefined" ? "" : navigator.platform;
 }

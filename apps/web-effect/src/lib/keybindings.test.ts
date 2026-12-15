@@ -4,6 +4,7 @@ import { AsyncResult } from "effect/reactivity";
 
 import {
   commentSendShortcut,
+  findStepFromShortcut,
   DEFAULT_RESOLVED_KEYBINDINGS,
   keybindingsOf,
   resolveHandledCommand,
@@ -100,4 +101,19 @@ it("runs a US Mac Option+letter binding from the physical key, dead keys include
     resolveHandledCommand(optionPress("π", "KeyP"), handled, options),
     "rightPanel.toggle",
   );
+});
+
+it("steps a find bar on Mod+G and back on Mod+Shift+G, as apps/web", () => {
+  const press = (key: string, mods: { meta?: boolean; ctrl?: boolean; shift?: boolean }) => ({
+    key,
+    meta: mods.meta ?? false,
+    ctrl: mods.ctrl ?? false,
+    shift: mods.shift ?? false,
+    alt: false,
+  });
+  assert.strictEqual(findStepFromShortcut(press("g", { meta: true }), "MacIntel"), 1);
+  assert.strictEqual(findStepFromShortcut(press("G", { meta: true, shift: true }), "MacIntel"), -1);
+  assert.strictEqual(findStepFromShortcut(press("g", { ctrl: true }), "MacIntel"), null);
+  assert.strictEqual(findStepFromShortcut(press("g", { ctrl: true }), "Linux x86_64"), 1);
+  assert.strictEqual(findStepFromShortcut(press("g", {}), "Linux x86_64"), null);
 });
