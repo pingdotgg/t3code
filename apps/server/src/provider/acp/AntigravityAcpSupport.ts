@@ -23,8 +23,10 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import {
+  antigravityAuthenticateErrorDetail,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
+  resolveAntigravityAuthenticateMethod,
 } from "../antigravityAuthSupport.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
@@ -44,6 +46,7 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
   | "authMethodId"
   | "authenticateEagerly"
+  | "resolveEagerAuthMethodId"
   | "cancelBehavior"
   | "clientCapabilities"
   | "clientInfo"
@@ -123,6 +126,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   EffectAcpErrors.AcpError,
   SecureRandom.SecureRandom | Scope.Scope
 > {
+  const authMethod = input.authMethod ?? "oauth-personal";
   const profileMcpNames = new Set(input.profileMcpNames);
   const withoutProfileMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
     options: Options,
@@ -143,8 +147,22 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
       ...withoutProfileMcp(input),
-      authMethodId: input.authMethod ?? "oauth-personal",
+      authMethodId: authMethod,
       authenticateEagerly: true,
+      resolveEagerAuthMethodId: (initializeResult) => {
+        const resolved = resolveAntigravityAuthenticateMethod(
+          authMethod,
+          initializeResult.authMethods,
+        );
+        return resolved._tag === "Use"
+          ? Effect.succeed(resolved.methodId)
+          : Effect.fail(
+              new EffectAcpErrors.AcpTransportError({
+                detail: resolved.detail,
+                cause: { authMethod, authMethods: initializeResult.authMethods },
+              }),
+            );
+      },
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
       // agy 1.5.22 advertises no mcpCapabilities but accepts the user's HTTP MCP servers.
@@ -174,9 +192,22 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       ),
     ),
   );
-  const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
+  const nativeRuntime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
     Effect.provide(context),
   );
+  // A runtime that accepts a method in `initialize` can still refuse it; never surface that bare.
+  const runtime: AcpSessionRuntime.AcpSessionRuntime["Service"] = {
+    ...nativeRuntime,
+    start: () =>
+      nativeRuntime.start().pipe(
+        Effect.mapError((error) => {
+          const detail = antigravityAuthenticateErrorDetail(authMethod, error);
+          return detail === undefined
+            ? error
+            : new EffectAcpErrors.AcpTransportError({ detail, cause: error });
+        }),
+      ),
+  };
   if (profileMcpNames.size === 0) return runtime;
   return {
     ...runtime,

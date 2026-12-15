@@ -1421,6 +1421,17 @@ function ProviderInstanceRow({
             enabled={resolveProviderInstanceEnabled(instance)}
             readOnly={readOnly}
             onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
+            onAuthMethodChange={(authMethod) =>
+              actions.updateInstance(instanceId, instance, {
+                ...instance,
+                config: {
+                  ...(instance.config !== null && typeof instance.config === "object"
+                    ? instance.config
+                    : {}),
+                  authMethod,
+                },
+              })
+            }
             displayName={driverOption?.label ?? "Antigravity"}
             managedRuntime
           />

@@ -131,6 +131,10 @@ const advertisedAuthMethodId = process.env.T3_ACP_AUTH_METHOD_ID?.trim();
 const initializeAuthMethodId =
   advertisedAuthMethodId ?? (supportsSessionLifecycle ? "test" : undefined);
 const requiresAuthentication = process.env.T3_ACP_REQUIRE_AUTH === "1";
+// Comma-separated Antigravity auth method IDs, such as a 1.5.30 runtime's (no `oauth-business`).
+const antigravityAuthMethodIds = process.env.T3_ACP_ANTIGRAVITY_AUTH_METHODS?.split(",")
+  .map((id) => id.trim())
+  .filter((id) => id.length > 0);
 const permissionOptionIds = {
   allowOnce: "allow-once",
   allowAlways: "allow-always",
@@ -549,17 +553,25 @@ const program = Effect.gen(function* () {
           },
           ...(supportsV2Management ? { providers: {} } : {}),
         },
-        ...(initializeAuthMethodId
+        ...(antigravityProfile && antigravityAuthMethodIds
           ? {
-              authMethods: [
-                {
-                  type: "agent" as const,
-                  methodId: initializeAuthMethodId,
-                  name: "Mock agent authentication",
-                },
-              ],
+              authMethods: antigravityAuthMethodIds.map((methodId) => ({
+                type: "agent" as const,
+                methodId,
+                name: methodId,
+              })),
             }
-          : {}),
+          : initializeAuthMethodId
+            ? {
+                authMethods: [
+                  {
+                    type: "agent" as const,
+                    methodId: initializeAuthMethodId,
+                    name: "Mock agent authentication",
+                  },
+                ],
+              }
+            : {}),
       };
     }),
   );
@@ -567,7 +579,14 @@ const program = Effect.gen(function* () {
   // Antigravity requires GEMINI_API_KEY for API key authentication.
   yield* agent.handleAuthenticate((request) =>
     Effect.gen(function* () {
-      if (antigravityProfile) {
+      if (antigravityProfile && antigravityAuthMethodIds) {
+        // agy 1.5.30 answers a method it no longer offers with this error.
+        if (!antigravityAuthMethodIds.includes(request.methodId)) {
+          return yield* AcpError.AcpRequestError.invalidParams(
+            `Unsupported auth method: "${request.methodId}"`,
+          );
+        }
+      } else if (antigravityProfile) {
         if (
           request.methodId !== "oauth-personal" &&
           !(request.methodId === "gemini-api-key" && geminiApiKey)
