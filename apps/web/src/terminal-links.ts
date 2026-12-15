@@ -56,7 +56,7 @@ const BARE_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._$+@-]|(?<=[\p{L}\p{N}])’(?=[
 // A parenthesized segment needs a slash after it (compiler locations), unless a Next.js `(..)` route prefix.
 // A bare `name.ext` needs `:line:col`, a TS or C# location, or a line-start Bash `: line N:` after it.
 const FILE_PATH_PATTERN = new RegExp(
-  String.raw`(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)${LINK_CHAR}+|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) (?:TS|CS)\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)`,
+  String.raw`(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)${LINK_CHAR}+|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) (?:TS|CS)\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)`,
   "gu",
 );
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
@@ -78,6 +78,8 @@ const STRING_PREFIX_PATTERN = /(?<![\p{L}\p{N}_])[bfru]{1,2}$/iu;
 // The `:line` or `:line:col` that grep, ripgrep and Ruby backtraces follow with a colon and text.
 const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
 const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
+// The file name before the text that grep prints without `-n`, as in `./src/a.js:function f() {`.
+const NAME_BEFORE_TEXT_PATTERN = /^(?:[A-Za-z]:)?[^:]+?\.[\p{L}\p{N}_-]+(?=:(?:[^\d\\/]|\/[/*]))/u;
 // The `(line)` or `(line,col)` that MSBuild, MSVC and PHP stack frames put right after a file name.
 const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:,(\d+))?\)$/u;
 // The `:[line]` or `:[line,col]` that Maven's compiler plugin puts there instead.
@@ -91,9 +93,16 @@ const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
 const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: )(\d+)\b/u;
 // The `: line 3` of bash, the ` on line 3` of PHP and the ` line 3` of Perl after a bare path.
 const LINE_AFTER_PATH_PATTERN = /^(?::| on)? line (\d+)\b/u;
+// The `: 3: ` of dash, read only when one of dash's own messages runs to the end of the line:
+// `grep -H` prints the same `path: 3: text` for a file line that starts with ` 3:`.
+const DASH_LINE_AFTER_PATH_PATTERN =
+  /^: (\d+): (?:Syntax error: .+|Bad substitution|(?:\.: )?cannot (?:open|create) [^:]+: (?:No such file|Directory nonexistent|Permission denied)|[^:]+: (?:not found|Permission denied|parameter not set))\s*$/u;
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
+// The ` 1:19  ` that Sass stack frames put between a bare path and the member, as in
+// `src/_mix.scss 1:19  m()`.
+const POSITION_BEFORE_MEMBER_PATTERN = /^ (\d+:\d+)(?= {2})/u;
 // Prose runs an en or em dash into the next word, as in `/src/a.ts—the handler`; only the
 // filesystem can tell that from a name such as `draft—final.md`.
 const FILE_BEFORE_DASH_PATTERN = /^(.+?(?:\.[\p{L}\p{N}_-]+|:\d+(?::\d+)?))[\u2013\u2014][^\\/]*$/u;
@@ -249,6 +258,7 @@ function collectMatches(
   kind: TerminalLinkKind,
   candidates: Iterable<LinkCandidate>,
   existing: TerminalLinkMatch[],
+  continues = false,
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
 
@@ -302,10 +312,18 @@ function collectMatches(
       kind === "path" && quotedPath === undefined
         ? POSITION_BEFORE_FUNCTION_PATTERN.exec(text)?.[0]
         : undefined;
+    const name =
+      kind === "path" && quotedPath === undefined
+        ? NAME_BEFORE_TEXT_PATTERN.exec(text)?.[0]
+        : undefined;
+    const afterPath = line.slice(start + trimmed.length);
     const lineAfterPath =
       kind === "path" && !/:\d+(?:-\d+)?$/u.test(trimmed)
-        ? (quotedPath !== undefined ? LINE_AFTER_QUOTE_PATTERN : LINE_AFTER_PATH_PATTERN).exec(
-            line.slice(start + trimmed.length),
+        ? (quotedPath !== undefined
+            ? LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
+            : (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
+              (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
+              POSITION_BEFORE_MEMBER_PATTERN.exec(afterPath))
           )?.[1]
         : undefined;
     const candidate: TerminalLinkMatch = {
@@ -325,7 +343,9 @@ function collectMatches(
                   end: start + frame.length,
                 },
               }
-            : {}),
+            : name !== undefined
+              ? { fallback: { text: name, end: start + name.length } }
+              : {}),
     };
 
     const collides = [...existing, ...matches].some((other) => overlaps(candidate, other));
@@ -375,7 +395,13 @@ function* spacedFolderCandidates(line: string, separatedLine: string, folder: st
   }
 }
 
-export function extractTerminalLinks(line: string, folder?: string): TerminalLinkMatch[] {
+// `continues` says the line goes on past the text given, as a wrapped row cut off by the viewport
+// does, so nothing may be read from where the text ends.
+export function extractTerminalLinks(
+  line: string,
+  folder?: string,
+  continues = false,
+): TerminalLinkMatch[] {
   const promptPath = POWERSHELL_PROMPT_PATH_PATTERN.exec(line)?.[1];
   const promptMatches: TerminalLinkMatch[] = promptPath
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]
@@ -420,16 +446,21 @@ export function extractTerminalLinks(line: string, folder?: string): TerminalLin
   ]).filter((match) => !isProse(match) || isPath(match));
   const folderMatches =
     folder !== undefined && /\s/u.test(folder)
-      ? collectMatches(line, "path", spacedFolderCandidates(line, separatedLine, folder), [
-          ...promptMatches,
-          ...urlMatches,
-        ])
+      ? collectMatches(
+          line,
+          "path",
+          spacedFolderCandidates(line, separatedLine, folder),
+          [...promptMatches, ...urlMatches],
+          continues,
+        )
       : [];
-  const bareMatches = collectMatches(line, "path", separatedLine.matchAll(FILE_PATH_PATTERN), [
-    ...promptMatches,
-    ...urlMatches,
-    ...folderMatches,
-  ]);
+  const bareMatches = collectMatches(
+    line,
+    "path",
+    separatedLine.matchAll(FILE_PATH_PATTERN),
+    [...promptMatches, ...urlMatches, ...folderMatches],
+    continues,
+  );
   const unquotedMatches: TerminalLinkMatch[] = [];
   for (const match of [...folderMatches, ...bareMatches]) {
     const quoted = quotedMatches.find((other) => overlaps(match, other));
