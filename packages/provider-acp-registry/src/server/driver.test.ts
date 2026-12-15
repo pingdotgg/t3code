@@ -33,7 +33,7 @@ import {
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
 import { withAcpRegistryLearnedModelOptions } from "./learnedModelOptions.ts";
-import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
+import { acpRegistryProbeResult, normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -377,6 +377,26 @@ describe("acpRegistrySnapshotReadiness", () => {
     expect(
       optionsFor(withAcpRegistryLearnedModelOptions(reported, new Map([["other", []]])), "other"),
     ).toEqual({ optionDescriptors: [] });
+
+    // The catalog probe says the same through its own snapshot.
+    const probed = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({ agentId: "test-agent" }),
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: { status: "ready", agentId: "test-agent", version: "1.0.0", distribution: "npx" },
+      probe: {
+        probe: acpRegistryProbeResult(identity.instanceId, {
+          sessionId: "probe",
+          initializeResult: { protocolVersion: 1 },
+          sessionSetupResult: { sessionId: "probe", configOptions: [modelSelect] },
+          modelConfigId: "model",
+        }),
+        slashCommands: [],
+        skills: [],
+        modelsFromModelSelect: true,
+      },
+    });
+    expect(optionsFor(probed, "current")).toEqual({ optionDescriptors: [] });
   });
 
   it("projects discovery without claiming authentication when no login methods are advertised", () => {

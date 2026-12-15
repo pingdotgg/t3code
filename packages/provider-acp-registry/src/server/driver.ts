@@ -351,7 +351,13 @@ function baseSnapshot(
     },
     ...(input.message ? { message: input.message } : {}),
     models: withAudioInput(
-      modelsFromDiscovery(input.probe?.probe, input.settings.customModels),
+      modelsFromDiscovery(
+        input.probe && {
+          ...input.probe.probe,
+          modelsFromModelSelect: input.probe.modelsFromModelSelect === true,
+        },
+        input.settings.customModels,
+      ),
       input.probe?.supportsAudioInput === true,
     ),
     ...(input.probe === undefined

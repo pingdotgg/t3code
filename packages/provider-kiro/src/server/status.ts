@@ -13,6 +13,7 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -57,7 +58,7 @@ const KIRO_BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
 const KIRO_API_KEY_ENV = "KIRO_API_KEY";
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 
-type KiroAgentProbe = ProviderOptionDescriptor | "none" | "unprobed";
+export type KiroAgentProbe = ProviderOptionDescriptor | "none" | "unprobed";
 
 /**
  * The agent picker is not a model trait, but the composer reads options per
@@ -375,6 +376,8 @@ const probeKiroAgents = Effect.fn("KiroProvider.probeKiroAgents")(function* (
 export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(function* (
   settings: KiroSettings,
   environment: NodeJS.ProcessEnv,
+  // The last agent list Kiro answered with, offered again when a refresh gets none.
+  lastAgents?: Ref.Ref<KiroAgentProbe>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -446,7 +449,7 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
   // Signed out, `--list-models` starts a browser login instead, and the agent
   // probe fails to start, so both run only once `whoami` has confirmed the
   // account. Without an agent list the composer shows no agent picker.
-  const [listed, agents] =
+  const [listed, probedAgents] =
     auth.status === "authenticated"
       ? yield* Effect.all(
           [
@@ -472,6 +475,13 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
           { concurrency: "unbounded" },
         )
       : [undefined, "unprobed" as const];
+  if (lastAgents !== undefined && probedAgents !== "unprobed") {
+    yield* Ref.set(lastAgents, probedAgents);
+  }
+  const agents =
+    probedAgents === "unprobed" && lastAgents !== undefined
+      ? yield* Ref.get(lastAgents)
+      : probedAgents;
   return snapshot(
     settings,
     checkedAt,
