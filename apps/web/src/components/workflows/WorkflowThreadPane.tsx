@@ -1,11 +1,14 @@
+import { useAtomValue } from "@effect/atom-react";
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react";
 
 import { ComposerHandleContext } from "../../composerHandleContext";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
-import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
+import { environmentThreadShells } from "../../state/threads";
 import { linkedThreadRouteParams, linkedThreadSurface } from "../../linkedThreadSurface";
 import { useThreadPopout } from "../../threadPopoutStore";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -14,6 +17,13 @@ import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { LinkedThread } from "../chat/LinkedThreadPane";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
+
+const threadExistsAtomFamily = Atom.family((key: string) => {
+  const ref = parseScopedThreadKey(key);
+  return Atom.make(
+    (get) => ref !== null && get(environmentThreadShells.threadWorkspaceAtom(ref)) !== null,
+  ).pipe(Atom.setIdleTTL(5 * 60_000));
+});
 
 /** Opens the thread as a full thread view; `linked` reads it through `viaEnvironmentId`. */
 function useOpenThreadPage(): (
@@ -58,7 +68,7 @@ export default function WorkflowThreadPane({
 function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const openThreadPage = useOpenThreadPage();
-  const shell = useQuietThreadShell(threadRef);
+  const hasThread = useAtomValue(threadExistsAtomFamily(scopedThreadKey(threadRef)));
   const snapshotLoaded = useEnvironmentShellHasSnapshot(threadRef.environmentId);
   const poppedOut = useThreadPopout(threadRef) !== undefined;
   const openFull = () => openThreadPage(threadRef);
@@ -69,7 +79,7 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
     runShellCommand: openFull,
   };
   if (poppedOut) return <PoppedOutThreadState threadRef={threadRef} />;
-  return shell === null ? (
+  return !hasThread ? (
     <p className="p-3 text-xs text-muted-foreground" role="status">
       {snapshotLoaded ? gt`This thread is no longer there.` : gt`Loading the thread…`}
     </p>
