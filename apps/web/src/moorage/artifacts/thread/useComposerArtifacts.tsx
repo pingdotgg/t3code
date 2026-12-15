@@ -11,7 +11,7 @@ import { cn } from "~/lib/utils";
 import { useDebouncedValue } from "~/state/queries";
 import { ArtifactPicture } from "../ArtifactPicture";
 import { useArtifactList, useKeepsArtifacts } from "../data";
-import { labelOf, type Artifact, type ArtifactAt } from "../kinds";
+import { isSendable, labelOf, type Artifact, type ArtifactAt } from "../kinds";
 import { ArtifactDialog } from "./ArtifactDialog";
 import { draggedArtifact, readForMessage } from "./artifactFiles";
 import {
@@ -51,11 +51,13 @@ function ArtifactPicker({
     run: async () => onPick(artifact),
   });
   const groups = [
-    { value: "own", label: "In this thread", items: own.artifacts.map(itemOf) },
+    { value: "own", label: "In this thread", items: own.artifacts.filter(isSendable).map(itemOf) },
     {
       value: "others",
       label: "Other artifacts",
-      items: all.artifacts.filter(({ thread }) => thread?.id !== threadId).map(itemOf),
+      items: all.artifacts
+        .filter((artifact) => isSendable(artifact) && artifact.thread?.id !== threadId)
+        .map(itemOf),
     },
   ].filter(({ items }) => items.length > 0);
   return (
