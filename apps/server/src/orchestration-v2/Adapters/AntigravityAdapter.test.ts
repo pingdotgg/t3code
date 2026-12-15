@@ -3328,4 +3328,67 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       assert.deepEqual(ops, [...expectedOps]);
     }).pipe(Effect.provide(layerSession)),
   );
+
+  // regression: #46672 follow-up turn first-call transient 404 auto-resumes on an unchanged model
+  it.effect(
+    "auto-resumes a follow-up turn first-call 404 on the same model but not after a model switch",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("antigravity-followup-404-test");
+        const profile = yield* makeAgyProfile("t3-agy-followup-404-");
+        const promptTexts: Array<string> = [];
+        const notFoundPayload =
+          "Agent execution terminated due to error.\u0012agent executor error: NOT_FOUND (code 404): Requested entity was not found.";
+        const agy = yield* openAgyHarness({
+          instanceId,
+          profileDirectory: profile.dir,
+          runtime: {
+            onPrompt: Effect.fn("followup404.onPrompt")(function* (payload) {
+              const text = payload.prompt
+                .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                .join("\n");
+              promptTexts.push(text);
+              yield* profile.appendStep(14, 3, text);
+              if (promptTexts.length === 1 || promptTexts.length === 3) {
+                yield* profile.appendStep(15, 3, "reply");
+              } else {
+                yield* profile.appendStep(17, 3, notFoundPayload);
+              }
+              return END_TURN;
+            }),
+          },
+        });
+
+        // Turn 1 answers on gemini-test-low.
+        const turn1 = yield* agy.thread.turn("turn 1");
+        assert.equal(turn1.terminal.status, "completed");
+
+        // Turn 2 (unchanged model) hits a first-call 404, auto-resumes once with "continue", and recovers.
+        const turn2 = yield* agy.thread.turn("turn 2");
+        assert.equal(turn2.terminal.status, "completed");
+        assert.equal(promptTexts[2], "continue");
+        const retryTitles = agy.harness
+          .eventsOf("turn_item.updated")
+          .filter(
+            (event) =>
+              event.turnItem.type === "error" &&
+              event.turnItem.retry !== undefined &&
+              event.turnItem.runId === turn2.turn.runId,
+          )
+          .map((event) => event.turnItem.title);
+        assert.deepEqual(retryTitles, ["Provider retry", "Provider recovered"]);
+
+        // Turn 3 switches to gemini-test-high and hits a first-call 404: fails without auto-resuming.
+        const turn3 = yield* agy.thread.turn("turn 3", {
+          modelSelection: {
+            instanceId,
+            model: "gemini-test-high",
+          },
+        });
+        assert.equal(turn3.terminal.status, "failed");
+        assert.equal(turn3.terminal.failure?.code, "NOT_FOUND");
+        assert.equal(turn3.terminal.failure?.retryable, false);
+        assert.lengthOf(promptTexts, 4);
+      }).pipe(Effect.provide(layerSession)),
+  );
 });

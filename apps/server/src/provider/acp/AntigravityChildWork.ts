@@ -1864,7 +1864,11 @@ async function stoppedSwarmWorker(
  * `transcript.jsonl` tail. agy reports the model it ran only there, not over ACP.
  */
 export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedModel")(
-  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sessionId: string;
+    readonly acrossTurns?: boolean;
+  }) {
     if (!NATIVE_ID.test(input.sessionId)) return undefined;
     const read = async (): Promise<string | undefined> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
@@ -1896,7 +1900,7 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
         for (let index = lines.length - 1; index >= 0; index -= 1) {
           const step = Option.getOrUndefined(decodeTranscriptLine(lines[index]!));
           if (step === undefined) continue;
-          if (step.type === "USER_INPUT") return undefined;
+          if (step.type === "USER_INPUT" && input.acrossTurns !== true) return undefined;
           const model = step.type === "PLANNER_RESPONSE" ? step.model?.trim() : undefined;
           if (model) return model;
         }

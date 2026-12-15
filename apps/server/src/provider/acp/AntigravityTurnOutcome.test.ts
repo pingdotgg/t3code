@@ -8,7 +8,10 @@ import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
 
-import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
+import {
+  createAntigravitySessionModelTracker,
+  watchAntigravityPromptOutcome,
+} from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
@@ -609,6 +612,189 @@ describe("watchAntigravityPromptOutcome", () => {
             [USER_INPUT, 3, 0, Buffer.from("Still thinking")],
             [PLANNER_RESPONSE, 2, 0, finalPlannerPayload],
           ]),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "auto-resumes a follow-up turn's first-call 404 only when the same model already answered in the session",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const sessionId = "c4d8e1f2-6a3b-4c5d-9e8f-1a2b3c4d5e6f";
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        const transcriptDir = path.join(
+          profileDirectory,
+          "antigravity-acp",
+          "brain",
+          sessionId,
+          ".system_generated",
+          "logs",
+        );
+        yield* fs.makeDirectory(conversations, { recursive: true });
+        yield* fs.makeDirectory(transcriptDir, { recursive: true });
+        const dbPath = path.join(conversations, `${sessionId}.db`);
+        const transcriptPath = path.join(transcriptDir, "transcript.jsonl");
+        let nextIndex = 0;
+        const appendSteps = (steps: ReadonlyArray<readonly [number, Uint8Array]>) => {
+          const database = new NodeSqlite.DatabaseSync(dbPath);
+          try {
+            database.exec(
+              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+            );
+            const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?)");
+            for (const [type, payload] of steps) {
+              insert.run(nextIndex++, type, payload);
+            }
+          } finally {
+            database.close();
+          }
+        };
+        const input = Buffer.from("hello");
+        const reply = Buffer.from("reply");
+        const runTurn = (
+          modelTracker: ReturnType<typeof createAntigravitySessionModelTracker>,
+          steps: ReadonlyArray<readonly [number, Uint8Array]>,
+        ) =>
+          Effect.gen(function* () {
+            const check = yield* watchAntigravityPromptOutcome(
+              profileDirectory,
+              sessionId,
+              undefined,
+              { modelTracker },
+            );
+            appendSteps(steps);
+            const outcome = yield* check({ stopReason: "end_turn" });
+            return outcome === "completed" ? undefined : outcome;
+          });
+
+        const tracker = createAntigravitySessionModelTracker();
+        tracker.recordSelection(sessionId, { model: "gemini-4-neon", thinkingLevel: "high" });
+
+        // Turn 1 (fresh session, no prior answer): first-call 404 stays non-retryable.
+        assert.equal(
+          (yield* runTurn(tracker, [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+          ]))?.failure.retryable,
+          false,
+        );
+
+        // Turn 2 answers normally on gemini-4-neon (high).
+        assert.isUndefined(
+          yield* runTurn(tracker, [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+          ]),
+        );
+
+        // Turn 3 (unchanged model): first-call 404 auto-resumes with "continue".
+        assert.deepEqual(
+          yield* runTurn(tracker, [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+          ]),
+          {
+            failure: {
+              class: "provider_error",
+              message: "Requested entity was not found.",
+              code: "NOT_FOUND",
+              retryable: true,
+            },
+            threadDisposition: "reusable",
+            resumeWith: "continue",
+          },
+        );
+
+        // Turn 4 (unchanged model): first-call transport drop still does not auto-resume.
+        assert.equal(
+          (yield* runTurn(tracker, [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, REQUEST_EOF_ERROR],
+          ]))?.resumeWith,
+          undefined,
+        );
+
+        // Turn 5 (switched thinking level): first-call 404 does not inherit prior confirmation.
+        tracker.recordSelection(sessionId, { model: "gemini-4-neon", thinkingLevel: "xhigh" });
+        assert.equal(
+          (yield* runTurn(tracker, [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+          ]))?.failure.retryable,
+          false,
+        );
+
+        // Turn 6 (retried still on unconfirmed xhigh): still non-retryable until it answers.
+        assert.equal(
+          (yield* runTurn(tracker, [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+          ]))?.failure.retryable,
+          false,
+        );
+
+        // Turn 7 answers on xhigh; Turn 8 first-call 404 now auto-resumes.
+        assert.isUndefined(
+          yield* runTurn(tracker, [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+          ]),
+        );
+        assert.equal(
+          (yield* runTurn(tracker, [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+          ]))?.resumeWith,
+          "continue",
+        );
+
+        // Cold resume (new tracker) without transcript stays conservative.
+        const coldNoTranscript = createAntigravitySessionModelTracker();
+        coldNoTranscript.recordSelection(sessionId, {
+          model: "gemini-4-neon",
+          thinkingLevel: "xhigh",
+        });
+        assert.equal(
+          (yield* runTurn(coldNoTranscript, [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+          ]))?.failure.retryable,
+          false,
+        );
+
+        // Cold resume with transcript confirming the same model auto-resumes on first-call 404.
+        yield* fs.writeFileString(
+          transcriptPath,
+          `${JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", model: "gemini-4-neon-xhigh" })}\n${JSON.stringify({ step_index: 2, type: "USER_INPUT", content: "follow-up" })}\n`,
+        );
+        const coldMatched = createAntigravitySessionModelTracker();
+        coldMatched.recordSelection(sessionId, {
+          model: "gemini-4-neon",
+          thinkingLevel: "xhigh",
+        });
+        assert.equal(
+          (yield* runTurn(coldMatched, [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+          ]))?.resumeWith,
+          "continue",
+        );
+
+        // Cold resume with a different model than transcript stays non-retryable.
+        const coldMismatched = createAntigravitySessionModelTracker();
+        coldMismatched.recordSelection(sessionId, {
+          model: "gemini-4-neon",
+          thinkingLevel: "high",
+        });
+        assert.equal(
+          (yield* runTurn(coldMismatched, [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+          ]))?.failure.retryable,
+          false,
         );
       }).pipe(Effect.provide(NodeServices.layer)),
   );

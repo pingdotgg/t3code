@@ -26,6 +26,7 @@ import {
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
   antigravitySteersWithPrompt,
+  antigravityThinkingConfig,
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
   type AntigravityAcpRuntimeInput,
@@ -43,7 +44,10 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
-import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
+import {
+  createAntigravitySessionModelTracker,
+  watchAntigravityPromptOutcome,
+} from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
@@ -165,6 +169,7 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterOptions & AntigravityFlavorServices,
 ): AcpAdapterFlavor {
   const { profileDirectory } = options;
+  const sessionModelTracker = createAntigravitySessionModelTracker();
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
@@ -344,16 +349,36 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     applyModelSelection: Effect.fn("AntigravityAdapter.applyModelSelection")(function* ({
       runtime,
+      startResult,
       modelSelection,
     }) {
       const defaultModel = yield* options.defaultModel;
-      return yield* applyAntigravityAcpModelSelection({
+      const applied = yield* applyAntigravityAcpModelSelection({
         runtime,
         model:
           modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
         defaultModel,
         mapError: (cause) => cause,
       });
+      if (applied !== undefined) {
+        const thinkingConfig = antigravityThinkingConfig(yield* runtime.getConfigOptions);
+        const explicitThinking =
+          thinkingConfig === undefined
+            ? undefined
+            : modelSelection.options?.find((option) => option.id === thinkingConfig.id)?.value;
+        const legacySuffix = modelSelection.model.startsWith(`${applied}-`)
+          ? modelSelection.model.slice(applied.length + 1)
+          : undefined;
+        const thinkingLevel =
+          typeof explicitThinking === "string"
+            ? explicitThinking
+            : (thinkingConfig?.currentValue ?? legacySuffix);
+        sessionModelTracker.recordSelection(startResult.sessionId, {
+          model: applied,
+          thinkingLevel,
+        });
+      }
+      return applied;
     }),
     sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,
@@ -395,7 +420,9 @@ export function makeAntigravityAcpAdapterFlavor(
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, {
+              modelTracker: sessionModelTracker,
+            }),
           subagentsOutlivingPrompt: ({
             sessionId,
             nativeTaskIds,
