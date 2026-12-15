@@ -474,6 +474,7 @@ export function threadFeedCompaction(
 ) {
   if (
     entry.type === "message" &&
+    entry.message.runId !== null &&
     isCompactionCommandMessage(entry.message) &&
     !isThreadMoveMessage(entry.message)
   ) {

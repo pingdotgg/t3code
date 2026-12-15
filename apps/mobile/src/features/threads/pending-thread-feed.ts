@@ -252,6 +252,7 @@ export function isCompactionCommandFeedEntry(entry: PendingThreadFeedEntry): boo
   return (
     entry.type === "message" &&
     entry.pendingMessage === undefined &&
+    entry.message.runId !== null &&
     isCompactionCommandMessage(entry.message) &&
     !isThreadMoveMessage(entry.message)
   );
