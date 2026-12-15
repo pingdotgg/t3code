@@ -1610,6 +1610,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
     Effect.gen(function* () {
       let interruptSent = false;
+      let interruptReleased = false;
       const { harness, thread, hasPendingBackgroundWork } = yield* openCodexHarness({
         scenario: "early-stop-await-native-start",
         client: {
@@ -1644,8 +1645,20 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                 readonly turnId: string;
               };
               return ctrl
-                .schedule(ctrl.completeTurn({ threadId, turnId, status: "interrupted" }))
-                .pipe(Effect.as({}));
+                .schedule(
+                  Effect.delay(
+                    ctrl.completeTurn({ threadId, turnId, status: "interrupted" }),
+                    "15 seconds",
+                  ),
+                )
+                .pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      interruptReleased = true;
+                    }),
+                  ),
+                );
             }
             return fallback();
           },
@@ -1662,6 +1675,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.equal((yield* Fiber.join(interrupt))._tag, "ProviderAdapterInterruptTimeoutError");
       yield* TestClock.adjust("60 seconds");
       assert.isTrue(interruptSent);
+      yield* TestClock.adjust("10 seconds");
+      assert.isTrue(interruptReleased);
+      assert.isEmpty(harness.terminals());
+      yield* TestClock.adjust("5 seconds");
       assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       assert.isFalse(yield* hasPendingBackgroundWork);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
@@ -2905,6 +2922,9 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     { mode: "reasoning-only", maxRetries: 2, outcome: "completed" },
     { mode: "stop-preparing", maxRetries: 2, outcome: "interrupted" },
     { mode: "stop-starting", maxRetries: 2, outcome: "interrupted" },
+    { mode: "stop-rejected", maxRetries: 2, outcome: "interrupted" },
+    { mode: "stop-unloaded", maxRetries: 2, outcome: "interrupted" },
+    { mode: "capacity-then-late", maxRetries: 2, outcome: "completed" },
     { mode: "goal-progress", maxRetries: 2, outcome: "completed" },
     { mode: "first-in-goal", maxRetries: 2, outcome: "completed" },
     { mode: "progress-before-goal", maxRetries: 2, outcome: "completed" },
@@ -2915,12 +2935,23 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       Effect.gen(function* () {
         let attempts = 0;
         const err = mode === "recover" || mode === "exhaust" ? capacityError : lateInterruptError;
-        const progress = err === lateInterruptError && maxRetries === 2;
+        const progress =
+          err === lateInterruptError && maxRetries === 2 && mode !== "capacity-then-late";
         const preparing = yield* Deferred.make<void>();
         const { harness, thread, controller } = yield* openCodexHarness({
           scenario: `retry-${mode}`,
           client: {
             onRequest: (method, _params, _ctrl, fallback) => {
+              if (mode === "stop-unloaded" && attempts === 2 && method === "turn/start") {
+                attempts++;
+                return Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Effect.never));
+              }
+              if (mode === "stop-rejected" && attempts === 2 && method === "turn/start") {
+                return Deferred.succeed(preparing, undefined).pipe(
+                  Effect.andThen(Effect.sleep("1 second")),
+                  Effect.andThen(Effect.fail(codexRpcError(method, -32603, "Start failed"))),
+                );
+              }
               if (
                 attempts === 2 &&
                 ((mode === "stop-preparing" && method === "config/read") ||
@@ -2953,6 +2984,22 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                   });
                 }
                 const beforeGoal = mode === "progress-before-goal" && index === 1;
+                if (mode === "stop-starting" && index === 1) {
+                  yield* controller.emitSubagentStarted({
+                    parentThreadId: threadId,
+                    parentTurnId: turnId,
+                    childThreadId: "retry-child",
+                    childTurnId: "retry-child-turn",
+                  });
+                  yield* controller.emitCommand({
+                    threadId: "retry-child",
+                    turnId: "retry-child-turn",
+                    id: "retry-child-cmd",
+                    command: "sleep 30",
+                    processId: "57682",
+                    status: "inProgress",
+                  });
+                }
                 if (mode === "no-progress" && index === 1) {
                   yield* controller.emitAgentText({ threadId, turnId, text: "" });
                   yield* controller.emitNotification("item/plan/delta", {
@@ -3003,18 +3050,19 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                   }
                 }
                 if (index < maxRetries || outcome === "failed") {
+                  const error = mode === "capacity-then-late" && index === 0 ? capacityError : err;
                   yield* controller.emitError({
                     threadId,
                     turnId,
                     willRetry: false,
-                    message: err.message,
-                    codexErrorInfo: err.codexErrorInfo,
+                    message: error.message,
+                    codexErrorInfo: error.codexErrorInfo,
                   });
                   yield* controller.completeTurn({
                     threadId,
                     turnId,
                     status: "failed",
-                    error: err,
+                    error,
                   });
                   return;
                 }
@@ -3030,17 +3078,46 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
               (event) =>
                 event.turnItem.type === "error" &&
                 event.turnItem.status === "running" &&
-                event.turnItem.retry?.attempt === attempt,
+                (mode === "capacity-then-late" && attempt === 2
+                  ? event.turnItem.retry?.maxAttempts === 2
+                  : event.turnItem.retry?.attempt === attempt),
             )
             .pipe(Effect.raceFirst(turn.awaitTerminal()));
           assert.isEmpty(harness.terminals());
-          yield* TestClock.adjust(Math.min(2_000 * 2 ** (attempt - 1), 30_000));
+          yield* TestClock.adjust(
+            mode === "capacity-then-late" ? 2_000 : Math.min(2_000 * 2 ** (attempt - 1), 30_000),
+          );
         }
         if (mode === "no-progress") yield* TestClock.adjust("4 seconds");
         if (outcome === "interrupted") {
           yield* Deferred.await(preparing);
           const stop = yield* turn.interrupt().pipe(Effect.result, Effect.forkScoped);
-          yield* TestClock.adjust("70 seconds");
+          yield* TestClock.adjust("10 seconds");
+          if (mode === "stop-unloaded") {
+            yield* harness.session.unloadThread!({
+              providerThread: thread.currentProviderThread(),
+            });
+            yield* thread.resume();
+            const next = yield* thread.startTurn("Next.");
+            assert.equal((yield* next.awaitTerminal()).status, "completed");
+            assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+            return;
+          }
+          if (mode === "stop-starting") {
+            assert.deepEqual(
+              controller
+                .requests()
+                .filter((r) => r.method === "turn/interrupt")
+                .map((r) => r.params),
+              [{ threadId: "retry-child", turnId: "retry-child-turn" }],
+            );
+            assert.isTrue(
+              controller
+                .requests()
+                .some((r) => r.method === "thread/backgroundTerminals/terminate"),
+            );
+          }
+          yield* TestClock.adjust("60 seconds");
           const result = yield* Fiber.join(stop);
           if (mode === "stop-starting") {
             assert.equal(
@@ -3049,7 +3126,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             );
             assert.lengthOf(
               controller.requests().filter((r) => r.method === "turn/interrupt"),
-              1,
+              2,
             );
           } else {
             assert.equal(result._tag, "Success");

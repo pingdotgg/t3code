@@ -2866,6 +2866,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             readonly context: ActiveCodexTurnContext;
             readonly retry: ActiveCodexProviderRetry;
             readonly stop: Deferred.Deferred<never, ProviderAdapter.ProviderAdapterProtocolError>;
+            readonly unloaded: Deferred.Deferred<
+              never,
+              ProviderAdapter.ProviderAdapterProtocolError
+            >;
           }
         >();
         const goalActivations = new Map<
@@ -3250,11 +3254,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             nativeThreadId == null ? undefined : turnContinuations.get(nativeThreadId);
           if (continuation !== undefined) {
             context.turnRetryAttempts = continuation.context.turnRetryAttempts ?? {};
-            if (
-              continuation.retry.nativeCode === "serverOverloaded" &&
-              continuation.context.modelOutputSinceLateInterrupt
-            ) {
-              context.modelOutputSinceLateInterrupt = true;
+            if (continuation.retry.nativeCode === "serverOverloaded") {
+              if (continuation.context.promptPending === false) context.promptPending = false;
+              if (continuation.context.modelOutputSinceLateInterrupt)
+                context.modelOutputSinceLateInterrupt = true;
             }
             yield* Ref.update(providerRetries, (current) =>
               new Map(current).set(providerTurnId, continuation.retry),
@@ -8527,6 +8530,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 Effect.andThen(
                   Effect.gen(function* () {
                     const nativeThreadId = yield* getNativeThreadId(context.providerThread);
+                    const stop = yield* Deferred.make<
+                      never,
+                      ProviderAdapter.ProviderAdapterProtocolError
+                    >();
                     const claimed = yield* turnTerminalizationPermit.withPermits(1)(
                       Effect.gen(function* () {
                         if (
@@ -8538,7 +8545,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         turnContinuations.set(nativeThreadId, {
                           context,
                           retry: state,
-                          stop: Deferred.makeUnsafe(),
+                          stop,
+                          unloaded: Deferred.makeUnsafe(),
                         });
                         yield* finalizeCodexTurn({ ...terminal, continueRun: true });
                         return true;
@@ -8571,7 +8579,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       Effect.catch((cause) =>
                         Effect.gen(function* () {
                           if (yield* Deferred.isDone(pending)) return;
-                          const status = cause === retryStopped ? "interrupted" : "failed";
+                          const status = Deferred.isDoneUnsafe(stop) ? "interrupted" : "failed";
                           if (status === "failed") {
                             yield* Effect.logWarning(
                               "orchestration-v2.codex-turn-retry-start-failed",
@@ -9085,7 +9093,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ? {}
                   : { clientUserMessageId: turnInput.message.messageId }),
               })
-              .pipe(withAppServerDeadline("turn/start"));
+              .pipe(withAppServerDeadline("turn/start"), (request) =>
+                continuation === undefined
+                  ? request
+                  : Effect.raceFirst(request, Deferred.await(continuation.unloaded)),
+              );
             const previousTurn =
               previousTurns.get(started.turn.id) ??
               (yield* Ref.get(activeTurns)).get(started.turn.id);
@@ -10054,6 +10066,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // No turn/completed arrives for an unloaded thread, so a Stop Codex never
               // confirmed would otherwise keep its turn open for the life of the session.
               yield* endOrphanTurn(nativeThreadId);
+              // Force stop can unload one thread while the shared session stays alive.
+              // A stopped start can no longer register on this attachment.
+              const retry = turnContinuations.get(nativeThreadId);
+              if (
+                retry?.context.turnRetryPending !== undefined &&
+                Deferred.isDoneUnsafe(retry.stop)
+              ) {
+                yield* Deferred.fail(retry.unloaded, retryStopped);
+                yield* Deferred.await(retry.context.turnRetryPending);
+              }
               const interrupting = yield* Ref.get(interruptingNativeTurns);
               const completedAt = yield* DateTime.now;
               for (const context of (yield* Ref.get(activeTurns)).values()) {
@@ -10093,10 +10115,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 latestRunTurnId(requestedInput.providerTurnId)
                   ? continuation
                   : undefined;
-              if (startingRetry?.context.turnRetryPending !== undefined) {
-                // Cancel preparation. Once sent, turn/start must register before we can interrupt it.
+              const pendingRetry = startingRetry?.context.turnRetryPending;
+              if (startingRetry !== undefined) {
                 yield* Deferred.fail(startingRetry.stop, retryStopped);
-                yield* Deferred.await(startingRetry.context.turnRetryPending);
               }
               const { turnInput, goalTurns } = yield* resolveGoalStopTarget(requestedInput);
               const [activeTurnContexts, settledTurnContexts] =
@@ -10141,8 +10162,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       inLineage(candidate)),
                 ),
               ];
-              if (interruptTargetContexts.length === 0) {
-                if (startingRetry !== undefined || turnInput.requestRuntimeRestart === true) return;
+              if (interruptTargetContexts.length === 0 && pendingRetry === undefined) {
+                if (turnInput.requestRuntimeRestart === true) return;
                 return yield* toProtocolError(
                   `Provider turn ${turnInput.providerTurnId} is not active and cannot be interrupted.`,
                 );
@@ -10169,8 +10190,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 yield* Ref.update(interruptingNativeTurns, (current) =>
                   new Set(current).add(context.nativeTurnId),
                 );
-                interruptTargets.push({ context, completion });
+                const target = { context, completion };
+                interruptTargets.push(target);
                 trackedInterruptNativeTurnIds.add(context.nativeTurnId);
+                return target;
               });
               for (const context of interruptTargetContexts) {
                 yield* trackInterruptTarget(context);
@@ -10437,28 +10460,73 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
 
               const unconfirmed = yield* Effect.gen(function* () {
-                for (const target of interruptTargets) {
-                  const context = target.context;
-                  if (context.turnRetryPending !== undefined) {
-                    yield* finalizeCodexTurn({
-                      context,
-                      nativeTurnId: context.nativeTurnId,
-                      status: "interrupted",
-                      completedAt: yield* DateTime.now,
-                    });
-                    continue;
-                  }
-                  // Null start timestamps ACK queued turns; interruption must wait for turn/started.
-                  if (context.nativeStartReady !== undefined) {
-                    yield* Deferred.await(context.nativeStartReady);
-                  }
-                  if ((yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context) {
-                    continue;
-                  }
-                  yield* client.request("turn/interrupt", {
-                    threadId: yield* getNativeThreadId(context.providerThread),
-                    turnId: context.nativeTurnId,
-                  });
+                // A delayed root must not keep already running children or their commands alive.
+                const targets: Array<Effect.Effect<(typeof interruptTargets)[number] | undefined>> =
+                  interruptTargets.map((target) => Effect.succeed(target));
+                if (pendingRetry !== undefined) {
+                  targets.push(
+                    Effect.gen(function* () {
+                      const retry = yield* Deferred.await(pendingRetry);
+                      if (
+                        retry === undefined ||
+                        trackedInterruptNativeTurnIds.has(retry.nativeTurnId)
+                      )
+                        return;
+                      if ((yield* Ref.get(activeTurns)).get(retry.nativeTurnId) !== retry) return;
+                      lineageRoots.push(retry);
+                      return yield* trackInterruptTarget(retry);
+                    }),
+                  );
+                }
+                const waitingForStart =
+                  pendingRetry !== undefined || activeTurn?.nativeStartReady !== undefined;
+                const deliver = Effect.forEach(
+                  targets,
+                  (resolveTarget) =>
+                    Effect.gen(function* () {
+                      const target = yield* resolveTarget;
+                      if (target === undefined) return;
+                      const { context, completion } = target;
+                      if (context.turnRetryPending !== undefined) {
+                        yield* finalizeCodexTurn({
+                          context,
+                          nativeTurnId: context.nativeTurnId,
+                          status: "interrupted",
+                          completedAt: yield* DateTime.now,
+                        });
+                        return;
+                      }
+                      // Null start timestamps ACK queued turns; interruption must wait for turn/started.
+                      if (context.nativeStartReady !== undefined) {
+                        yield* Deferred.await(context.nativeStartReady);
+                      }
+                      if ((yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context) {
+                        return;
+                      }
+                      const request = client.request("turn/interrupt", {
+                        threadId: yield* getNativeThreadId(context.providerThread),
+                        turnId: context.nativeTurnId,
+                      });
+                      // A terminal notification can arrive without an RPC reply. The waiter
+                      // below still requires that notification before confirming Stop.
+                      if (waitingForStart) {
+                        yield* request.pipe(
+                          Effect.raceFirst(Deferred.await(completion)),
+                          Effect.timeoutOption(CODEX_STOP_CONFIRM_TIMEOUT_MS),
+                        );
+                      } else {
+                        yield* request;
+                      }
+                    }).pipe(Effect.result),
+                  { concurrency: waitingForStart ? "unbounded" : 1 },
+                );
+                const results = waitingForStart
+                  ? (yield* Effect.all([deliver, terminateTrackedTerminals(interruptTargets)], {
+                      concurrency: "unbounded",
+                    }))[0]
+                  : yield* deliver;
+                for (const result of results) {
+                  if (result._tag === "Failure") return yield* result.failure;
                 }
                 const [, completed] = yield* Effect.all(
                   [
