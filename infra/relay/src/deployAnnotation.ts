@@ -3,6 +3,7 @@ import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 // The stack lets provider credentials through by this tag; @alchemy.run/axiom does not add it as
 // the Cloudflare, AWS and GitHub packages do, so the Axiom providers' Credentials would not type.
@@ -27,7 +28,13 @@ export const AnnotateDeploy = Alchemy.Action(
   "AnnotateDeploy",
   Effect.gen(function* () {
     const create = yield* Axiom.createAnnotation;
-    const sha = yield* Config.String("GITHUB_SHA").pipe(Config.option);
+    // The checked-out commit, not GITHUB_SHA: a pull_request run deploys the PR head, while
+    // GITHUB_SHA names the synthetic merge commit.
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const sha = yield* spawner.string(ChildProcess.make("git", ["rev-parse", "HEAD"])).pipe(
+      Effect.map((out) => Option.liftPredicate(out.trim(), (value) => value.length > 0)),
+      Effect.orElseSucceed(() => Option.none<string>()),
+    );
     const repository = yield* Config.String("GITHUB_REPOSITORY").pipe(Config.option);
     return Effect.fn(function* (input: DeployAnnotationInput) {
       if (input.versionId === undefined) return { id: undefined };
