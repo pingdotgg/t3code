@@ -7,6 +7,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import { ciFromStatusCheckRollup, deriveMergeQueue, parseLatestGateComment } from "./pr-gates.ts";
+import { collectOtherMacs } from "./macs-wire.ts";
 import { readWorkerList, workerFlag, type WorkerRow } from "./worker-health.ts";
 import { deriveJobCrew, deriveJobProject, deriveJobRunKey, deriveJobSeat } from "./job-facts.ts";
 
@@ -761,6 +762,7 @@ export const collectStatus = async (options: {
     }
     return readings;
   };
+  const mac = config.ok ? config.value.mac : "This Mac";
   const [agents, workers, worktrees, runs, crews, pullRequests] = await Promise.all([
     readRows(run, "orca", ["agent", "list", "--json"], (output) => output.result.agents),
     readWorkerList((args) => run("orca", args)),
@@ -769,9 +771,9 @@ export const collectStatus = async (options: {
     readCrews(),
     readAllPullRequests(),
   ]);
-  return buildStatus({
+  const base = buildStatus({
     now,
-    mac: config.ok ? config.value.mac : "This Mac",
+    mac,
     projects: config.ok ? { ok: true, value: projects } : config,
     agents,
     workers: { ok: true, value: workers.rows },
@@ -782,4 +784,14 @@ export const collectStatus = async (options: {
     crews,
     pullRequests,
   });
+  // Last, and counted against the same limit, so the Macs can never push the document past it.
+  const otherMacs = await collectOtherMacs({
+    run,
+    home,
+    fallbackSelf: mac,
+    now,
+    previous,
+    baseBytes: bytes(base),
+  });
+  return { ...base, ...otherMacs };
 };

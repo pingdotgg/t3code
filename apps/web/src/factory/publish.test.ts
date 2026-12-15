@@ -380,7 +380,12 @@ describe("readOtherMacs", () => {
       ],
       raw: { "mini.json": published("mini", NOW - 120_000), "studio.json": "{not json" },
     });
-    const result = await readOtherMacs({ run, self: "mbp", now: NOW });
+    const result = await readOtherMacs({
+      run,
+      self: "mbp",
+      known: ["mini", "studio"],
+      now: NOW,
+    });
     expect(result.ok && result.macs.map((entry) => [entry.mac.label, entry.ageMs])).toEqual([
       ["mini", 120_000],
     ]);
@@ -446,13 +451,18 @@ describe("readOtherMacs", () => {
       ],
       raw: { "a.json": "[".repeat(60_000), "b.json": published("b", NOW) },
     });
-    const result = await readOtherMacs({ run, self: "mbp", now: NOW });
+    const result = await readOtherMacs({ run, self: "mbp", known: ["a", "b"], now: NOW });
     expect(result.ok && result.macs.map((entry) => entry.mac.label)).toEqual(["b"]);
   });
 
   it("fails by category and rejects a file named for another Mac", async () => {
     expect(
-      await readOtherMacs({ run: fakeGh({ exit: "needs-sign-in" }).run, self: "mbp", now: NOW }),
+      await readOtherMacs({
+        run: fakeGh({ exit: "needs-sign-in" }).run,
+        self: "mbp",
+        known: [],
+        now: NOW,
+      }),
     ).toEqual({
       ok: false,
       errorCategory: "needs-sign-in",

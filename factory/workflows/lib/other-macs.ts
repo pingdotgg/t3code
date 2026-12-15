@@ -61,20 +61,29 @@ export const readOtherMacs = async (options: {
   readonly run: Run;
   /** This Mac's label, which is not read back. */
   readonly self: string;
+  /** The Macs this Mac lists as its own. A file on the branch under any other name is never read. */
+  readonly known: ReadonlyArray<string>;
   readonly now: number;
 }): Promise<
-  | { readonly ok: true; readonly macs: ReadonlyArray<OtherMacReading> }
+  | {
+      readonly ok: true;
+      readonly macs: ReadonlyArray<OtherMacReading>;
+      /** Files on the branch under a valid Mac name that this Mac does not list. */
+      readonly unlisted: number;
+    }
   | { readonly ok: false; readonly errorCategory: ErrorCategory }
 > => {
-  const { run, self, now } = options;
+  const { run, self, now, known } = options;
   try {
     const listing = await listStatusFiles(run);
     if (!listing.ok) return listing;
-    const names = [...listing.files.keys()]
+    const seen = [...listing.files.keys()]
       .filter((name) => name.endsWith(".json") && MAC_LABEL.test(name.slice(0, -5)))
       .filter((name) => name !== `${self}.json`)
-      .sort()
-      .slice(0, MAX_OTHER_MACS);
+      .sort();
+    const listed = new Set(known.map((label) => `${label}.json`));
+    const names = seen.filter((name) => listed.has(name)).slice(0, MAX_OTHER_MACS);
+    const unlisted = seen.length - seen.filter((name) => listed.has(name)).length;
     const read = await Promise.all(
       names.map(async (name) => {
         const output = await run("gh", [
@@ -86,7 +95,7 @@ export const readOtherMacs = async (options: {
         return output?.ok === true ? parseOtherMac(name, output.stdout, now) : undefined;
       }),
     );
-    return { ok: true, macs: read.filter((entry) => entry !== undefined) };
+    return { ok: true, macs: read.filter((entry) => entry !== undefined), unlisted };
   } catch {
     return { ok: false, errorCategory: "failed" };
   }

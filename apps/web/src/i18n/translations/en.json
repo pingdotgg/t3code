@@ -22653,7 +22653,62 @@
   "2803195059fa2d83": "Job",
   "0d21598ffa2f8223": "Worker",
   "d3e8bb7d23e4f51a": "State",
+  "ddbdb2449ffc1097": "GitHub tools are not installed on this Mac",
+  "801963dbd535d291": "No other Macs are listed on this Mac",
+  "ec70fccecf352685": "GitHub settings have a mistake",
+  "a09eb9884b707483": "GitHub needs a sign-in on this Mac",
+  "fda158c14f2f2365": "GitHub did not answer in time",
+  "6248bec065e19622": "GitHub's answer was too large to read",
+  "24494f4c6e65fac4": "GitHub's answer could not be understood",
+  "ead88a79f89452e0": "GitHub could not be read",
+  "1885a2fa11bd7bae": [
+    "Differs from ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "989b1ebb62561978": [
+    "Snapshot",
+    " ",
+    {
+      "t": "time",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "88ddcea80cbd7ecc": "Stale: this Mac has not said when it last published. What follows is its last word.",
+  "7ab1d182ff9c2694": [
+    "Stale: last published ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". This Mac may be asleep or its factory may be stopped. What follows is its last word."
+  ],
+  "8d478724bc667e10": "Kit commit",
+  "b848773fd942cc02": "Install",
+  "412425a73ed633b8": "Not done",
+  "fb6d84853a450f86": "Crews signed in",
+  "a87212dee280b4c9": "None",
+  "7e94725a50b11572": "Orca version",
+  "885d0346d26fbc10": "Live: this Mac, read now",
   "97fe12ee749c43d6": "Macs",
+  "85074eeb9fda6055": "This Mac, then the others as each last published. Read only. This page refreshes every five minutes.",
+  "00f4557e8f274527": "Failed:",
+  "c882621f2b6d252e": "Showing the last snapshots.",
+  "e901738b358c70ea": "Other Macs:",
+  "3cd774cf201ec183": "No other Mac has published a snapshot yet.",
+  "f11d39f1350fc933": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " more were left out: not on this Mac's list, or too large for the page."
+  ],
   "1b7c524fccf06537": "Needs you",
   "3a16e63273d7d383": "Projects",
   "6fa5532fe70c8d54": "PRs and merges",

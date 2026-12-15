@@ -444,12 +444,33 @@
   ],
   "macs": [
     {
-      "label": "Synthetic Studio",
+      "label": "Synthetic Mac",
       "snapshotAt": 1765814040000,
       "kitCommit": "0000000",
       "installDone": true,
       "crewsSignedIn": ["claude", "grok"],
       "orcaVersion": "0.0.0"
     }
-  ]
+  ],
+  "otherMacs": [
+    {
+      "label": "synthetic-studio",
+      "snapshotAt": 1765814040000,
+      "kitCommit": "0000000",
+      "installDone": true,
+      "crewsSignedIn": ["claude", "grok"],
+      "orcaVersion": "0.0.0",
+      "ageMs": 60000
+    },
+    {
+      "label": "synthetic-air",
+      "snapshotAt": 1765810000000,
+      "kitCommit": "1111111",
+      "installDone": false,
+      "crewsSignedIn": ["claude"],
+      "orcaVersion": "0.0.1",
+      "ageMs": 4100000
+    }
+  ],
+  "otherMacsSource": { "ok": true, "at": 1765814100000, "errorCategory": null }
 }
