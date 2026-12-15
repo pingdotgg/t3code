@@ -254,7 +254,7 @@ export function MachineLoadGauges({
                   {gt`${{ free: formatBytes(disk.freeBytes) }} free of ${{ total: formatBytes(disk.totalBytes) }}`}
                 </span>
                 {disk.isT3Storage ? (
-                  <span className="text-muted-foreground">{gt`T3 Code keeps its data here`}</span>
+                  <span className="text-muted-foreground">{gt`${{ product: "T3 Code" }} keeps its data here`}</span>
                 ) : null}
               </>
             }
