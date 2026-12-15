@@ -66,6 +66,7 @@ import {
   RunThreadAction,
   SidebarOpenPreference,
   TerminalStore,
+  SetBoringSidebar,
   UpdateTheme,
 } from "./app/appCommands.ts";
 import { DraftReviewComments } from "./composer/reviewComments.ts";
@@ -1213,6 +1214,7 @@ export const AppNoDeps = Html.component({
         $.run(UpdateTheme.make({ appearanceMode: $.model.theme === "dark" ? "light" : "dark" })),
       SelectedTheme: ($, { theme }) => $.run(UpdateTheme.make({ appearanceMode: theme })),
       ResolvedTheme: ($, { appearance, palette }) => $.evolve({ theme: appearance, palette }),
+      RequestedSetBoringSidebar: ($, { enabled }) => $.run(SetBoringSidebar.make({ enabled })),
       SelectedPalette: ($, { palette }) =>
         $.run(
           UpdateTheme.make({ preference: palette === "default" ? STANDARD_THEME_ID : palette }),
@@ -2340,7 +2342,7 @@ export const AppNoDeps = Html.component({
     ]),
     Component.provide([RunThreadAction.layer, DeleteThread.layer, RevealDesktopWindow.layer]),
     Component.provide([ForkThread.layer, MoveThreadToMachine.layer]),
-    Component.provide(UpdateTheme.layer),
+    Component.provide([UpdateTheme.layer, SetBoringSidebar.layer]),
     Component.provide(LaunchCheckoutThread.layer),
     Component.provide(BackInSession.layer),
     // App-wide, so leaving the page doesn't cancel a slow list read; nothing fetches until a

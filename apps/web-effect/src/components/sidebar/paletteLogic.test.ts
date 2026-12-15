@@ -65,6 +65,18 @@ const ids = (palette: PaletteInput) =>
   buildPaletteGroups(palette).flatMap((group) => group.items.map((item) => item.id));
 
 describe("command palette rows", () => {
+  it("toggle the boring sidebar once Labs is accepted, as apps/web", () => {
+    assert.notInclude(ids(input()), "action:toggle-boring-sidebar");
+    assert.notInclude(ids(input({ boringSidebar: null })), "action:toggle-boring-sidebar");
+    const row = (boringSidebar: boolean) =>
+      buildPaletteGroups(input({ boringSidebar }))
+        .flatMap((group) => group.items)
+        .find((item) => item.id === "action:toggle-boring-sidebar");
+    assert.strictEqual(row(false)?.label, "Turn on boring sidebar");
+    assert.deepStrictEqual(row(false)?.action, { _tag: "SetBoringSidebar", enabled: true });
+    assert.strictEqual(row(true)?.label, "Turn off boring sidebar");
+  });
+
   it("offer only what the servers' configs allow, as apps/web gates them", () => {
     const before = ids(input());
     for (const gated of [

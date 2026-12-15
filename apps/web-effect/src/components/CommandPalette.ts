@@ -296,6 +296,8 @@ export const CommandPaletteProps = Schema.Struct({
   archivedThreads: Schema.optional(Schema.Array(SidebarThread)),
   /** The `sidebarProjectSortOrder` client setting, which the project rows follow. */
   projectSortOrder: Schema.optional(SidebarProjectSortOrder),
+  /** The Labs boring sidebar's setting; null until the Labs warning is accepted. */
+  boringSidebar: Schema.optional(Schema.NullOr(Schema.Boolean)),
   theme: Schema.Literals(["dark", "light"]),
   /** The applied palette and appearance setting, marked "Current" in their submenus. */
   palette: Schema.optional(ThemePaletteId),
@@ -571,6 +573,7 @@ export const CommandPaletteEvents = UiSchema.TaggedEnum({
   RequestedFindInThread: {},
   RequestedFindInPreview: {},
   RequestedSelectPalette: { palette: ThemePaletteId },
+  RequestedSetBoringSidebar: { enabled: Schema.Boolean },
   RequestedForkThread: { thread: ScopedThreadRef },
   RequestedSnoozeThread: { thread: ScopedThreadRef },
   /** The thread was snoozed until a preset; App opens the next one when it was open. */
@@ -1638,6 +1641,7 @@ function buildGroups(
       projects: props.projects,
       threads: props.threads,
       ...(props.projectSortOrder === undefined ? {} : { projectSortOrder: props.projectSortOrder }),
+      boringSidebar: props.boringSidebar ?? null,
       // apps/web's manual order, which only apps/web writes.
       projectOrder: readUiState().projectOrder,
       archivedThreads: props.archivedThreads ?? [],
@@ -1903,6 +1907,8 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
       return events(CommandPaletteEvents.RequestedSelectTheme({ theme: action.theme }));
     case "SelectPalette":
       return events(CommandPaletteEvents.RequestedSelectPalette({ palette: action.palette }));
+    case "SetBoringSidebar":
+      return events(CommandPaletteEvents.RequestedSetBoringSidebar({ enabled: action.enabled }));
     case "SelectInstalledTheme":
       return { kind: "theme", themeId: action.themeId, half: action.half };
     case "FindInThread":
@@ -2017,6 +2023,7 @@ const ACTION_ICONS: Record<string, LucideIconNode> = {
   "action:usage": ChartNoAxesColumn,
   "action:settings": Settings,
   "action:theme": Palette,
+  "action:toggle-boring-sidebar": Folder,
   "action:toggle-theme": Monitor,
   "action:diff": PanelRight,
   "action:terminal": SquareTerminal,

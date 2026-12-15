@@ -1164,6 +1164,7 @@ export function AppView(
               threads: rows.threads,
               archivedThreads: rows.archivedThreads,
               projectSortOrder: model.projectSortOrder,
+              boringSidebar: model.labsAccepted ? model.folderSidebar : null,
               olderSettled: model.olderSettled,
               olderSettledCuts: model.olderSettledCuts,
               theme: model.theme,
@@ -1193,6 +1194,8 @@ export function AppView(
                   return AppMessage.SelectedTheme({ theme: event.theme });
                 case "RequestedSelectPalette":
                   return AppMessage.SelectedPalette({ palette: event.palette });
+                case "RequestedSetBoringSidebar":
+                  return AppMessage.RequestedSetBoringSidebar({ enabled: event.enabled });
                 case "RequestedUnsnoozeThread":
                   return AppMessage.RequestedUnsnoozeThread({ thread: event.thread });
                 case "RequestedTogglePinThread":

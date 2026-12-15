@@ -309,6 +309,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   SelectedTheme: { theme: ThemeMode },
   ResolvedTheme: { appearance: Schema.Literals(["dark", "light"]), palette: ThemePaletteId },
   SelectedPalette: { palette: ThemePaletteId },
+  RequestedSetBoringSidebar: { enabled: Schema.Boolean },
   RequestedToggleSidebar: {},
   /** A hidden thread view's idle time ran out; it unmounts. */
   ExpiredKeptThreadView: { thread: ScopedThreadRef },

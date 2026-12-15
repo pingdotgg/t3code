@@ -146,6 +146,7 @@ export type PaletteAction =
     }
   | { readonly _tag: "SelectTheme"; readonly theme: "system" | "dark" | "light" }
   | { readonly _tag: "SelectPalette"; readonly palette: ThemePaletteId }
+  | { readonly _tag: "SetBoringSidebar"; readonly enabled: boolean }
   | {
       readonly _tag: "SelectInstalledTheme";
       readonly themeId: string;
@@ -476,6 +477,8 @@ export interface PaletteInput {
   readonly projectSortOrder?: SidebarProjectSortOrder | undefined;
   /** apps/web's manual project order, from its UI state. */
   readonly projectOrder?: ReadonlyArray<string> | undefined;
+  /** The Labs boring sidebar's setting; null hides its toggle until Labs is accepted. */
+  readonly boringSidebar?: boolean | null | undefined;
   readonly archivedThreads: ReadonlyArray<SidebarThread>;
   readonly theme: "dark" | "light";
   readonly query: string;
@@ -1152,6 +1155,20 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
         ...(wslEnvironment.primary ? {} : { environmentId: wslEnvironment.id }),
       },
     },
+    input.boringSidebar !== null &&
+      input.boringSidebar !== undefined && {
+        id: "action:toggle-boring-sidebar",
+        label: input.boringSidebar
+          ? m(msg("Turn off boring sidebar"))
+          : m(msg("Turn on boring sidebar")),
+        keywords: [
+          "toggle boring sidebar",
+          "group by project",
+          "project folders",
+          m(msg("Boring sidebar (group by project)")),
+        ],
+        action: { _tag: "SetBoringSidebar", enabled: !input.boringSidebar },
+      },
     {
       id: "action:theme",
       label: m(msg("Change theme")),

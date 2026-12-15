@@ -519,6 +519,20 @@ export class LaunchCheckoutThread extends Command.Service<LaunchCheckoutThread>(
   );
 }
 
+/** apps/web's palette toggle of the Labs boring sidebar: the client setting, as Labs saves it. */
+export class SetBoringSidebar extends Command.Service<SetBoringSidebar>()("t3/SetBoringSidebar", {
+  args: { enabled: Schema.Boolean },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ enabled }) =>
+        api.updateClientSettings({ boringSidebarEnabled: enabled }).pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
 /** The shared theme store (apps/web's keys) is the one source; App only asks it to change. */
 export class UpdateTheme extends Command.Service<UpdateTheme>()("t3/UpdateTheme", {
   args: {
