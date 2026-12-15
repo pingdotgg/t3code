@@ -16,6 +16,7 @@ import {
   findDiffExcerpt,
   formatDiffExcerpt,
 } from "@t3tools/shared/diffExcerpt";
+import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import {
   clampReviewCommentFenceLanguage,
   clampReviewCommentSectionId,
@@ -558,12 +559,9 @@ export function buildReviewCommentRenderablePatch(
   const diff = comment.diff.trimStart().replace(/\n+$/, "");
   if (diff.startsWith("diff --git ")) return diff;
   const normalizedPath = comment.filePath.replaceAll("\\", "/");
-  return [
-    `diff --git a/${normalizedPath} b/${normalizedPath}`,
-    `--- a/${normalizedPath}`,
-    `+++ b/${normalizedPath}`,
-    diff,
-  ].join("\n");
+  const oldPath = quoteGitPatchPath(`a/${normalizedPath}`);
+  const newPath = quoteGitPatchPath(`b/${normalizedPath}`);
+  return [`diff --git ${oldPath} ${newPath}`, `--- ${oldPath}`, `+++ ${newPath}`, diff].join("\n");
 }
 
 /** apps/web's isPullRequestSummaryContext: a pull request named as a whole, not lines of it. */

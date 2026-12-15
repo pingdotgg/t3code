@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 
 import {
   buildDiffReviewComment,
+  buildReviewCommentRenderablePatch,
   relocateDiffReviewComment,
   stackedSelectionHidesComment,
 } from "./reviewCommentContext.ts";
@@ -58,4 +59,15 @@ it("a selection ending on a context row's left side has no comment button in sta
   assert.isTrue(stackedSelectionHidesComment(diff, { start: 2, side: "deletions", end: 3 }));
   assert.isFalse(stackedSelectionHidesComment(diff, { start: 1, side: "deletions", end: 2 }));
   assert.isFalse(stackedSelectionHidesComment(diff, { start: 1, side: "additions", end: 3 }));
+});
+
+it("keeps a decoded tab in the filename of a chat diff excerpt", () => {
+  const filePath = "review\tnotes.ts";
+  const patch = buildReviewCommentRenderablePatch({
+    sectionId: "turn:1",
+    filePath,
+    diff: "@@ -1 +1 @@\n-before\n+after",
+  });
+  const [parsed] = parsePatchFiles(patch, { throwOnError: true });
+  assert.strictEqual(parsed?.files[0]?.name, filePath);
 });
