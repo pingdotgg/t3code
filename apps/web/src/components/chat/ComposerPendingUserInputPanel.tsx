@@ -144,6 +144,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     return clearAutoAdvance;
   }, [activeQuestion?.id, disabled]);
 
+  // The panel's own window: a thread pop-out has its own keys and focus.
+  const ownerDocument = useOwnerWindow().document;
+
   const handleOptionSelection = (questionId: string, optionValue: string) => {
     if (disabled || isResponding) return;
     if (activeQuestion?.multiSelect) {
@@ -157,11 +160,11 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     }
     autoAdvanceTimerRef.current = window.setTimeout(() => {
       autoAdvanceTimerRef.current = null;
-      const hadFocus = optionsRef.current?.contains(document.activeElement) ?? false;
+      const hadFocus = optionsRef.current?.contains(ownerDocument.activeElement) ?? false;
       flushSync(advance);
       // The next question's options replace the focused one, so focus would fall to <body>.
       const options = optionsRef.current;
-      if (!hadFocus || !options || options.contains(document.activeElement)) return;
+      if (!hadFocus || !options || options.contains(ownerDocument.activeElement)) return;
       (
         options.querySelector<HTMLElement>('[aria-pressed="true"]') ??
         options.querySelector<HTMLElement>("button")
@@ -175,8 +178,6 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     activeQuestion && !responseDisabled && !isCollapsed && !backgroundThread
       ? Math.min(activeQuestion.options.length, 9)
       : 0;
-  // The panel's own window: a thread pop-out has its own keys and focus.
-  const ownerDocument = useOwnerWindow().document;
   const answerBoxFocused = useSyncExternalStore(
     (onChange) => subscribeToDocumentFocus(ownerDocument, onChange),
     () => isComposerEditorElement(ownerDocument.activeElement),
