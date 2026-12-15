@@ -653,7 +653,7 @@ describe("AgentAwarenessRelay", () => {
         const { relay, publications } = yield* makeTestRelay({
           respond: (attempt) =>
             attempt === 3
-              ? new Response("unavailable", { status: 503 })
+              ? new Response("failed", { status: 500 })
               : Response.json({ ok: true, deliveries: [] }),
         });
         yield* relay.start();
@@ -826,7 +826,7 @@ describe("AgentAwarenessRelay", () => {
       const { relay, currentShell, publications } = yield* makeTestRelay({
         respond: (attempt) =>
           attempt === 2
-            ? new Response("unavailable", { status: 503 })
+            ? new Response("failed", { status: 500 })
             : Response.json({ ok: true, deliveries: [] }),
       });
       yield* relay.publishThread(THREAD_ID);
@@ -942,6 +942,51 @@ describe("AgentAwarenessRelay", () => {
       });
     }),
   );
+
+  it.effect("pauses all publishing while the relay is unavailable, then publishes once", () =>
+    Effect.gen(function* () {
+      let unavailable = false;
+      const shells = new Map([
+        [THREAD_ID, shell()],
+        [SECOND_THREAD_ID, shell({ id: SECOND_THREAD_ID })],
+      ]);
+      const { relay, publications } = yield* makeTestRelay({
+        respond: () =>
+          unavailable
+            ? new Response(null, { status: 503 })
+            : Response.json({ ok: true, deliveries: [] }),
+        readShell: (threadId) => Effect.sync(() => shells.get(threadId) ?? null),
+      });
+      const publishedTitles = () =>
+        publications.map((publication) => publication.state?.threadTitle);
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(SECOND_THREAD_ID);
+
+      unavailable = true;
+      shells.set(THREAD_ID, shell({ title: "Unavailable" }));
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 3);
+
+      shells.set(THREAD_ID, shell({ title: "Latest" }));
+      shells.set(SECOND_THREAD_ID, shell({ id: SECOND_THREAD_ID, title: "Latest second" }));
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(SECOND_THREAD_ID);
+      yield* TestClock.adjust("59 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 3);
+
+      unavailable = false;
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.deepEqual(publishedTitles(), [
+        "Thread",
+        "Thread",
+        "Unavailable",
+        "Latest",
+        "Latest second",
+      ]);
+    }),
+  );
 });
 
 it.effect("sends a deleted thread's failed removal after a restart", () =>
@@ -950,7 +995,7 @@ it.effect("sends a deleted thread's failed removal after a restart", () =>
     const respond = () =>
       relayReachable
         ? Response.json({ ok: true, deliveries: [] })
-        : new Response("unavailable", { status: 503 });
+        : new Response("failed", { status: 500 });
     const sharedConfigContext = yield* Layer.build(
       ServerConfig.layerTest(process.cwd(), {
         prefix: "t3code-agent-awareness-restart-test-",
