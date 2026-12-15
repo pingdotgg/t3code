@@ -260,7 +260,8 @@ export function markdownHtmlContent(
     result +=
       anchors.open > 0
         ? labelOutput(
-            /[\s[]/.test(result.at(-1) ?? "") ? replacement.replace(/^ /, "") : replacement,
+            // A block tag's lone space is dropped here, but a `<br>` needs both spaces of "  \n".
+            /[\s[]/.test(result.at(-1) ?? "") ? replacement.replace(/^ (?! )/, "") : replacement,
             anchors,
           )
         : replacement;
