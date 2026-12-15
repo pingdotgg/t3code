@@ -47,6 +47,9 @@ import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
+import { useNewChatPipeline } from "./newChatPipeline.ts";
+import { waitForThreadShell } from "../../state/waitForThreadShell.ts";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 // What RN's heading splits on to underline the project in the middle of its sentence.
@@ -62,9 +65,11 @@ function InlineControl(props: {
   readonly onPress?: () => void;
   readonly chevron?: boolean;
   readonly suffix?: React.ReactNode;
+  /** A native menu laid over the control; it opens on tap. */
+  readonly menu?: React.ReactNode;
 }) {
   const theme = useTheme();
-  const enabled = props.onPress !== undefined;
+  const enabled = props.onPress !== undefined || props.menu !== undefined;
   return (
     <Pressable
       onPress={() => props.onPress?.()}
@@ -97,6 +102,7 @@ function InlineControl(props: {
       </Text>
       {props.chevron ? <Icon name="chevron.right" size={11} color={theme.iconMuted} /> : null}
       {props.suffix}
+      {props.menu}
     </Pressable>
   );
 }
@@ -151,6 +157,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
   const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
+  const pipeline = useNewChatPipeline(draft, context);
   // The model chip and picker read the draft's project for its default model.
   useEffect(() => {
     if (draft.projectId === null && fallbackProject !== null) {
@@ -248,6 +255,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
       return m(msg("Still reading the project's branches."));
     setSubmitting(true);
+    if (pipeline.pipelineId !== null) return startPipeline(text, attachments, mentions);
     const result = await startNewChat({
       draft: effective,
       text,
@@ -272,6 +280,36 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
         subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
       });
+    }
+    resetNewChat(draft);
+    return null;
+  };
+
+  const startPipeline = async (
+    text: string,
+    attachments: ReadonlyArray<DraftAttachment>,
+    mentions: OrchestrationMessageContext | undefined,
+  ) => {
+    const started = await pipeline.start(text, attachments, mentions);
+    if (started.failure !== null) {
+      setSubmitting(false);
+      return started.failure;
+    }
+    // The thread route needs the run's parent thread, which follows the command on the shell stream.
+    const shell = await waitForThreadShell(started.parentThread, 5_000);
+    if (shell !== null && navigation.isFocused()) {
+      dismissKeyboard();
+      navigation.replace("Thread", {
+        ...started.parentThread,
+        title: shell.title,
+        subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+      });
+    } else {
+      if (navigation.isFocused()) navigation.goBack();
+      alert(
+        mNow(msg("Pipeline started")),
+        mNow(msg("The run will appear in your thread list shortly.")),
+      );
     }
     resetNewChat(draft);
     return null;
@@ -366,6 +404,20 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       />
     </View>
   );
+  const pipelineControl =
+    pipeline.menu === null ? null : (
+      <InlineControl
+        icon="list.number"
+        label={pipeline.menu.label}
+        menu={
+          <MenuOverlay
+            accessibilityTitle={m(msg("Pipeline"))}
+            items={pipeline.menu.items}
+            onSelect={pipeline.menu.onSelect}
+          />
+        }
+      />
+    );
   const workspaceControls = (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 2 }}>
       <InlineControl
@@ -388,6 +440,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           chevron
         />
       ) : null}
+      {pipelineControl}
       {worktree && !gitRepo ? (
         <View layout={{ height: 44, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}>
           <Text
@@ -415,7 +468,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       // The composer stacks this 6pt above the bar; apps/mobile leaves 4.
       <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
         {editing ? contextControls : null}
-        {isScratchDraft ? null : workspaceControls}
+        {isScratchDraft ? pipelineControl : workspaceControls}
       </View>
     );
   const headingText = { fontSize: 24, fontWeight: "medium", color: theme.foreground } as const;
