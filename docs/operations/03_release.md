@@ -20,10 +20,22 @@ after all builds pass. The manual Actions entry becomes available once the workf
 merged into the default branch. Pushes to `main` that match the workflow's path filters
 run Android cache warmup after a five-minute quiet window. Each new matching push
 cancels the older run and restarts the wait. Tags and manual builds skip the wait.
-Pull requests do not trigger this workflow. Tags with prerelease suffixes are rejected. The workflow builds
+Pull requests do not trigger this workflow. Tags must be plain `vX.Y.Z` or nightly
+`vX.Y.Z-nightly.YYYYMMDD.N`. The workflow builds
 an Apple Silicon arm64 DMG, Linux x64/arm64 AppImages and Debian packages, self-contained CLI runtime
 archives, and a standalone, signed ARM64 Android APK, with `SHA256SUMS` covering
-every asset. CLI archives cover macOS arm64 and Linux x64/arm64. This fork's clients,
+every asset.
+
+For a Nightly pre-release, either dispatch the workflow manually with
+`publish_nightly: true` on any branch (the version is derived as the next patch after the
+highest stable release, e.g. `0.2.8-nightly.YYYYMMDD.<run>`) or push a matching
+`vX.Y.Z-nightly.YYYYMMDD.N` tag. Nightly runs use their own concurrency group and are never
+cancelled mid-run. They publish with `--prerelease --latest=false` (never
+`make_latest=legacy`), skip live AMO signing, disable Android OTA and never publish
+`android-update.json` or touch `hot-update-live`, and upload Linux
+`nightly-linux*.yml` manifests plus `update-feed/nightly.json` so only users who switch
+to the Nightly track in Settings → About see these builds. Stable users and stable
+auto-update feeds are unaffected. CLI archives cover macOS arm64 and Linux x64/arm64. This fork's clients,
 CLI installers, and npm launcher download runtimes from `uiliugang/t3code`,
 independently of desktop update settings. Use a tagged release for SSH connections:
 manual branch builds have temporary versions with no matching published runtime.
@@ -48,7 +60,7 @@ or renaming the old binaries.
 The macOS app is ad hoc signed without Apple notarization, so Gatekeeper can require
 approval in System Settings. It has no automatic update feed: Settings → About →
 Check for Updates reads this fork's GitHub Releases and offers its installer. Linux
-AppImages and Debian packages update in the app using the `latest-linux*.yml` files published beside them. Existing builds
+AppImages and Debian packages update in the app using the `latest-linux*.yml` files published beside them (Nightly users read `nightly-linux*.yml` and `update-feed`). Existing builds
 with updates disabled need one manual install of a release containing this change.
 Release stamping preserves the source version for provider compatibility checks;
 the fork's independent version numbers must not select upstream protocol policies.

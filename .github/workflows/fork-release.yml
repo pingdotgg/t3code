@@ -36,13 +36,17 @@ on:
         description: Publish an emergency Android OTA rollback-to-embedded directive only
         type: boolean
         default: false
+      publish_nightly:
+        description: Build and publish a prerelease Nightly GitHub Release (does not affect stable users)
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: fork-release-${{ github.ref }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'warmup' || inputs.rollback_android_ota && 'ota-rollback' || inputs.verify_cache && 'verify-cache' || inputs.android_only && 'android-only' || 'release' }}
+  group: fork-release-${{ github.ref }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'warmup' || inputs.publish_nightly && 'nightly' || contains(github.ref_name, '-nightly.') && 'nightly' || inputs.rollback_android_ota && 'ota-rollback' || inputs.verify_cache && 'verify-cache' || inputs.android_only && 'android-only' || 'release' }}
   cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || inputs.verify_cache == true || inputs.android_only == true }}
 
 jobs:
@@ -55,6 +59,9 @@ jobs:
       android_mode: ${{ steps.android_plan.outputs.android_mode }}
       android_fingerprint: ${{ steps.android_plan.outputs.android_fingerprint }}
       has_ota_cert: ${{ steps.android_plan.outputs.has_ota_cert }}
+      release_channel: ${{ steps.version.outputs.release_channel }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
+      should_publish: ${{ steps.version.outputs.should_publish }}
     steps:
       - name: Debounce Android cache warmup
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -72,18 +79,87 @@ jobs:
       - id: version
         name: Resolve release version
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           IS_TAG: ${{ github.ref_type == 'tag' }}
+          PUBLISH_NIGHTLY: ${{ inputs.publish_nightly == true }}
+          ANDROID_ONLY: ${{ inputs.android_only == true }}
+          VERIFY_CACHE: ${{ inputs.verify_cache == true }}
+          ROLLBACK_OTA: ${{ inputs.rollback_android_ota == true }}
+          RUN_STARTED_AT: ${{ github.run_started_at }}
         run: |
+          if [[ "$PUBLISH_NIGHTLY" == true ]] && { [[ "$ANDROID_ONLY" == true ]] || [[ "$VERIFY_CACHE" == true ]] || [[ "$ROLLBACK_OTA" == true ]]; }; then
+            echo '::error::publish_nightly cannot be combined with android_only, verify_cache, or rollback_android_ota.' >&2
+            exit 1
+          fi
+
           if [[ "$IS_TAG" == true ]]; then
-            version="${GITHUB_REF_NAME#v}"
-            [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
-              echo 'Release tags must use vX.Y.Z (no prerelease suffix).'; exit 1;
-            }
+            if [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              if [[ "$PUBLISH_NIGHTLY" == true ]]; then
+                echo '::error::publish_nightly cannot publish a stable tag as a nightly release.' >&2
+                exit 1
+              fi
+              release_channel=stable
+              should_publish=true
+              release_tag="$GITHUB_REF_NAME"
+              version="${GITHUB_REF_NAME#v}"
+            elif [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-nightly\.[0-9]{8}\.[1-9][0-9]*$ ]]; then
+              release_channel=nightly
+              should_publish=true
+              release_tag="$GITHUB_REF_NAME"
+              version="${GITHUB_REF_NAME#v}"
+            else
+              echo '::error::Release tags must use vX.Y.Z or vX.Y.Z-nightly.YYYYMMDD.N.' >&2
+              exit 1
+            fi
+          elif [[ "$PUBLISH_NIGHTLY" == true ]]; then
+            package_version="$(jq -r .version apps/desktop/package.json)"
+            package_version="${package_version%%-*}"
+            release_tags="$(gh release list --repo "$GH_REPO" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName)"
+            next_stable="$(RELEASE_TAGS="$release_tags" PACKAGE_VERSION="$package_version" node -e '
+              const tags = JSON.parse(process.env.RELEASE_TAGS ?? "[]");
+              const candidates = [
+                ...tags.map((entry) => String(entry?.tagName ?? "")),
+                process.env.PACKAGE_VERSION ?? "",
+              ]
+                .map((tag) => tag.replace(/^v/, ""))
+                .map((tag) => /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.exec(tag))
+                .filter(Boolean)
+                .map((match) => [Number(match[1]), Number(match[2]), Number(match[3])]);
+              if (candidates.length === 0) {
+                console.error("No stable version available to derive the next nightly version.");
+                process.exit(1);
+              }
+              candidates.sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
+              const [major, minor, patch] = candidates[0];
+              process.stdout.write(`${major}.${minor}.${patch + 1}`);
+            ')"
+            nightly_date="$(RUN_STARTED_AT="$RUN_STARTED_AT" node -e '
+              const raw = process.env.RUN_STARTED_AT ?? "";
+              const date = new Date(raw);
+              if (raw && !Number.isNaN(date.getTime())) {
+                process.stdout.write(date.toISOString().slice(0, 10).replace(/-/g, ""));
+              }
+            ')"
+            nightly_date="${nightly_date:-$(date -u +%Y%m%d)}"
+            version="${next_stable}-nightly.${nightly_date}.${GITHUB_RUN_NUMBER}"
+            release_tag="v${version}"
+            release_channel=nightly
+            should_publish=true
           else
             version="$(jq -r .version apps/desktop/package.json)-pr.fork.${GITHUB_RUN_NUMBER}"
+            release_tag=""
+            release_channel=none
+            should_publish=false
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "version_code=$(node .github/scripts/android-version-code.cjs "${version%%-*}")" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "version=$version"
+            echo "version_code=$(node .github/scripts/android-version-code.cjs "${version%%-*}")"
+            echo "release_channel=$release_channel"
+            echo "release_tag=$release_tag"
+            echo "should_publish=$should_publish"
+          } >> "$GITHUB_OUTPUT"
       - id: ota_cert
         name: Check Android OTA certificate presence
         run: |
@@ -93,7 +169,7 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: ./.github/actions/setup-ci-deps
-        if: steps.ota_cert.outputs.exists == 'true' && (github.ref_type == 'tag' || inputs.rollback_android_ota == true) && !inputs.android_only && !inputs.verify_cache
+        if: steps.ota_cert.outputs.exists == 'true' && (steps.version.outputs.release_channel == 'stable' || inputs.rollback_android_ota == true) && !inputs.android_only && !inputs.verify_cache
         with:
           install-args: --filter=@t3tools/mobile...
       - id: android_plan
@@ -108,8 +184,19 @@ jobs:
           ROLLBACK_OTA: ${{ inputs.rollback_android_ota == true }}
           ANDROID_ONLY: ${{ inputs.android_only == true }}
           VERIFY_CACHE: ${{ inputs.verify_cache == true }}
+          RELEASE_CHANNEL: ${{ steps.version.outputs.release_channel }}
         run: |
           echo "has_ota_cert=$HAS_OTA_CERT" >> "$GITHUB_OUTPUT"
+
+          if [[ "$RELEASE_CHANNEL" == nightly ]]; then
+            echo "android_mode=apk" >> "$GITHUB_OUTPUT"
+            echo "android_fingerprint=" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Android release mode: \`apk\`"
+              echo "- Nightly builds disable Android OTA and never touch \`hot-update-live\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
 
           if [[ "$ROLLBACK_OTA" == true ]]; then
             if [[ "$ANDROID_ONLY" == true ]] || [[ "$VERIFY_CACHE" == true ]]; then
@@ -278,11 +365,11 @@ jobs:
       T3CODE_ANDROID_GOOGLE_SERVICES_FILE: ${{ github.workspace }}/.github/config/google-services.fork.json
       T3CODE_ANDROID_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
       T3CODE_MOBILE_VERSION: ${{ needs.prepare.outputs.version }}
-      T3CODE_MOBILE_UPDATES_ENABLED: ${{ needs.prepare.outputs.has_ota_cert == 'true' && '1' || '0' }}
-      T3CODE_MOBILE_UPDATES_URL: ${{ needs.prepare.outputs.has_ota_cert == 'true' && 'https://ota.uiliugang.site/expo/manifest' || '' }}
-      T3CODE_MOBILE_CODE_SIGNING_CERT: ${{ needs.prepare.outputs.has_ota_cert == 'true' && './certs/fork-ota-certificate.pem' || '' }}
-      T3CODE_ANDROID_APK_UPDATE_URL: ${{ needs.prepare.outputs.has_ota_cert == 'true' && 'https://ota.uiliugang.site/android/apk.json' || format('https://github.com/{0}/releases/latest/download/android-update.json', github.repository) }}
-      MOBILE_VERSION_POLICY: ${{ needs.prepare.outputs.has_ota_cert == 'true' && 'fingerprint' || 'appVersion' }}
+      T3CODE_MOBILE_UPDATES_ENABLED: ${{ needs.prepare.outputs.release_channel == 'nightly' && '0' || (needs.prepare.outputs.has_ota_cert == 'true' && '1' || '0') }}
+      T3CODE_MOBILE_UPDATES_URL: ${{ needs.prepare.outputs.release_channel != 'nightly' && needs.prepare.outputs.has_ota_cert == 'true' && 'https://ota.uiliugang.site/expo/manifest' || '' }}
+      T3CODE_MOBILE_CODE_SIGNING_CERT: ${{ needs.prepare.outputs.release_channel != 'nightly' && needs.prepare.outputs.has_ota_cert == 'true' && './certs/fork-ota-certificate.pem' || '' }}
+      T3CODE_ANDROID_APK_UPDATE_URL: ${{ needs.prepare.outputs.release_channel != 'nightly' && (needs.prepare.outputs.has_ota_cert == 'true' && 'https://ota.uiliugang.site/android/apk.json' || format('https://github.com/{0}/releases/latest/download/android-update.json', github.repository)) || '' }}
+      MOBILE_VERSION_POLICY: ${{ needs.prepare.outputs.release_channel == 'nightly' && 'appVersion' || (needs.prepare.outputs.has_ota_cert == 'true' && 'fingerprint' || 'appVersion') }}
       EXPO_NO_GIT_STATUS: "1"
       NODE_OPTIONS: --max-old-space-size=4096
       CMAKE_C_COMPILER_LAUNCHER: ccache
@@ -397,7 +484,7 @@ jobs:
         working-directory: apps/mobile
         run: vp exec expo prebuild --clean --platform android --no-install
       - name: Assert the APK resolves its runtimeVersion from the fingerprint
-        if: needs.prepare.outputs.android_mode == 'apk' && needs.prepare.outputs.has_ota_cert == 'true'
+        if: needs.prepare.outputs.android_mode == 'apk' && needs.prepare.outputs.has_ota_cert == 'true' && needs.prepare.outputs.release_channel != 'nightly'
         run: |
           # Under the fingerprint policy Expo only writes the file:fingerprint
           # reference here; the resolved hash lands in assets/fingerprint inside
@@ -596,7 +683,7 @@ jobs:
           path: |
             release/*.AppImage
             release/*.deb
-            release/latest-linux*.yml
+            release/${{ needs.prepare.outputs.release_channel == 'nightly' && 'nightly' || 'latest' }}-linux*.yml
             release/t3-*.tar.gz
           if-no-files-found: error
 
@@ -607,7 +694,7 @@ jobs:
     timeout-minutes: 15
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-      IS_TAG: ${{ github.ref_type == 'tag' }}
+      RELEASE_CHANNEL: ${{ needs.prepare.outputs.release_channel }}
       AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
       AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
       AMO_EXTENSION_ID: ${{ vars.AMO_EXTENSION_ID }}
@@ -637,7 +724,7 @@ jobs:
           )
           mkdir -p release
           xpi="release/t3-browser-bridge-${RELEASE_VERSION}.xpi"
-          if [[ "$IS_TAG" == true ]]; then
+          if [[ "$RELEASE_CHANNEL" == stable ]]; then
             for name in AMO_JWT_ISSUER AMO_JWT_SECRET; do
               [[ -n "${!name}" ]] || { echo "Missing AMO signing secret: $name" >&2; exit 1; }
             done
@@ -648,7 +735,7 @@ jobs:
             unzip -l "$xpi" | grep -q " META-INF/mozilla.rsa$" || { echo "Missing Mozilla signature in ${xpi}" >&2; exit 1; }
             unzip -l "$xpi" | grep -q " META-INF/manifest.mf$" || { echo "Missing META-INF/manifest.mf in ${xpi}" >&2; exit 1; }
           else
-            echo "Skipping live AMO signing on non-tag run so version ${ext_version} is not consumed on AMO."
+            echo "Skipping live AMO signing on non-stable run so version ${ext_version} is not consumed on AMO."
             cp apps/browser-extension/dist/t3-browser-bridge.xpi "$xpi"
           fi
           unzip -p "$xpi" manifest.json | jq -e --arg v "$ext_version" --arg id "$expected_gecko_id" \
@@ -663,7 +750,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.ref_type == 'tag' && !inputs.android_only && !inputs.verify_cache && !inputs.rollback_android_ota
+    if: needs.prepare.outputs.should_publish == 'true' && !inputs.android_only && !inputs.verify_cache && !inputs.rollback_android_ota
     needs: [prepare, macos, android, linux, browser-extension]
     runs-on: ubuntu-24.04
     permissions:
@@ -678,7 +765,7 @@ jobs:
           merge-multiple: true
           path: release
       - name: Prepare Android APK update manifest
-        if: needs.prepare.outputs.android_mode == 'apk'
+        if: needs.prepare.outputs.release_channel == 'stable' && needs.prepare.outputs.android_mode == 'apk'
         working-directory: release
         env:
           GH_REPO: ${{ github.repository }}
@@ -704,7 +791,7 @@ jobs:
           writeFileSync('android-update.json', JSON.stringify(update, null, 2) + '\n');
           NODE
       - name: Prepare Android OTA release assets
-        if: needs.prepare.outputs.android_mode == 'ota'
+        if: needs.prepare.outputs.release_channel == 'stable' && needs.prepare.outputs.android_mode == 'ota'
         working-directory: release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -724,9 +811,52 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_CHANNEL: ${{ needs.prepare.outputs.release_channel }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          IS_TAG: ${{ github.ref_type == 'tag' }}
+          TARGET_SHA: ${{ github.sha }}
           RELEASE_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
         run: |
+          if [[ "$RELEASE_CHANNEL" == "nightly" ]]; then
+            test "$(find . -maxdepth 1 -name '*.dmg' | wc -l)" -eq 1
+            test "$(find . -maxdepth 1 -name '*.apk' | wc -l)" -eq 1
+            test "$(find . -maxdepth 1 -name '*.AppImage' | wc -l)" -eq 2
+            test "$(find . -maxdepth 1 -name '*.deb' | wc -l)" -eq 2
+            test -f nightly-linux.yml
+            test -f nightly-linux-arm64.yml
+            test ! -f android-update.json
+            test -f "t3-${RELEASE_VERSION}-darwin-arm64.tar.gz"
+            test -f "t3-${RELEASE_VERSION}-linux-x64.tar.gz"
+            test -f "t3-${RELEASE_VERSION}-linux-arm64.tar.gz"
+            test -f "t3-browser-bridge-${RELEASE_VERSION}.xpi"
+            sha256sum *.dmg *.apk *.AppImage *.deb nightly-linux*.yml t3-*.tar.gz t3-browser-bridge-*.xpi > SHA256SUMS
+            previous_tag=$(gh release list --repo "$GH_REPO" --exclude-drafts --limit 100 \
+              --json tagName --jq 'map(select(.tagName != env.RELEASE_TAG and .tagName != "hot-update-live" and .tagName != "update-feed"))[0].tagName // empty')
+            notes_args=(--generate-notes)
+            if [[ -n "$previous_tag" ]]; then
+              notes_args+=(--notes-start-tag "$previous_tag")
+            fi
+            tag_args=(--target "$TARGET_SHA")
+            if [[ "$IS_TAG" == true ]]; then
+              tag_args=(--verify-tag)
+            fi
+            release_notes='每日构建版（Nightly）预发布，仅供测试 nightly 渠道使用，不影响稳定版用户。本版本提供 Apple Silicon macOS DMG 与 CLI、支持 nightly 自动更新的 Linux x64/arm64 AppImage、DEB 与 CLI、独立签名的 ARM64 Android APK，以及未经 AMO 在线签名的 Zen/Firefox 浏览器扩展（t3-browser-bridge-*.xpi）。macOS 应用采用临时签名，未经 Apple 公证，可从“设置 → 关于”下载安装包更新。'
+            gh release create "$RELEASE_TAG" *.dmg *.apk *.AppImage *.deb nightly-linux*.yml t3-*.tar.gz t3-browser-bridge-*.xpi SHA256SUMS \
+              "${tag_args[@]}" --prerelease --latest=false \
+              --title "T3 Code Nightly $RELEASE_TAG (fork)" \
+              "${notes_args[@]}" \
+              --notes "$release_notes"
+            gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq '{tag_name, name, body}' > nightly.json
+            gh release view update-feed --repo "$GH_REPO" > /dev/null 2>&1 ||
+              gh release create update-feed --repo "$GH_REPO" --prerelease --latest=false --target main \
+                --title "Update feed" \
+                --notes "The desktop updater reads this release to find the newest nightly. Do not delete it."
+            gh release upload update-feed nightly.json --repo "$GH_REPO" --clobber
+            gh release edit update-feed --repo "$GH_REPO" --draft=false --prerelease --latest=false
+            exit 0
+          fi
+
           test "$(find . -maxdepth 1 -name '*.dmg' | wc -l)" -eq 1
           test "$(find . -maxdepth 1 -name '*.AppImage' | wc -l)" -eq 2
           test "$(find . -maxdepth 1 -name '*.deb' | wc -l)" -eq 2

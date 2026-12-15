@@ -1,6 +1,7 @@
 import type {
   BackgroundActivityProfile,
   BackgroundActivitySettings,
+  DesktopUpdateChannel,
   ProviderInstanceConfig,
   PreviewViewportSetting,
   ProviderInstanceId,
@@ -19,6 +20,8 @@ import {
   normalizeServerBackgroundActivitySettings,
   resolveServerBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
+import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import { translateUi, type UiTranslator } from "@t3tools/shared/uiLocale";
 import { virtualModelReference } from "@t3tools/shared/virtualModels";
 import * as Duration from "effect/Duration";
@@ -26,6 +29,7 @@ import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { getDesktopUpdateReleaseUrl } from "../desktopUpdate.logic";
 import {
   isDefaultBotDetailsOrder,
   isDefaultBotDetailsVisibility,
@@ -613,4 +617,32 @@ export function failAutoSettleDaysField(
 ): AutoSettleDaysField {
   if (field.revision !== revision) return field;
   return { ...field, pending: null, draft: field.dirty ? field.draft : String(field.saved) };
+}
+
+export interface ManualAppUpdateAction {
+  readonly offerDownload: boolean;
+  readonly downloadUrl: string;
+}
+
+export function resolveManualAppUpdateAction(input: {
+  readonly appVersion: string;
+  readonly channel: DesktopUpdateChannel;
+  readonly releaseVersion: string | undefined;
+  readonly macArm64: boolean;
+  readonly repositoryUrl: string;
+}): ManualAppUpdateAction {
+  const { appVersion, channel, releaseVersion, macArm64, repositoryUrl } = input;
+  const differentTrack =
+    releaseVersion !== undefined && desktopUpdateChannelOf(appVersion) !== channel;
+  const newer =
+    releaseVersion !== undefined && compareSemverVersions(releaseVersion, appVersion) > 0;
+  const offerDownload = releaseVersion !== undefined && (newer || differentTrack);
+  const fallbackUrl = channel === "nightly" ? repositoryUrl : `${repositoryUrl}/latest`;
+  const downloadUrl =
+    offerDownload && macArm64
+      ? `${repositoryUrl}/download/v${releaseVersion}/T3-Code-${releaseVersion}-arm64.dmg`
+      : releaseVersion
+        ? (getDesktopUpdateReleaseUrl(releaseVersion) ?? fallbackUrl)
+        : fallbackUrl;
+  return { offerDownload, downloadUrl };
 }
