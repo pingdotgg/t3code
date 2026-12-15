@@ -20,7 +20,7 @@ import {
   isImageAttachment,
   isVideoAttachment,
 } from "../../types";
-import { LinearIssueContextChip } from "../LinearIssueContextChip";
+import { IssueContextChip } from "../IssueContextChip";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
@@ -424,7 +424,17 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       canRender: (record) => record.kind === "linear-issue",
       render: (record, context) =>
         record.kind === "linear-issue" ? (
-          <LinearIssueContextChip record={record} copyMarkdown={context.copyMarkdown} />
+          <IssueContextChip record={record} copyMarkdown={context.copyMarkdown} />
+        ) : (
+          <UnavailableUserMessageContextChip {...context} />
+        ),
+    },
+    {
+      kind: "issue",
+      canRender: (record) => record.kind === "issue",
+      render: (record, context) =>
+        record.kind === "issue" ? (
+          <IssueContextChip record={record} copyMarkdown={context.copyMarkdown} />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),

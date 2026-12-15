@@ -20,7 +20,8 @@ import {
   withMessageContext,
   makeThreadErrorSetter,
 } from "../ChatView.logic";
-import { linkLaunchedIssue } from "../linear/linkLaunchedIssue";
+import { issueLaunchRecordKey } from "@t3tools/client-runtime/issue-launch";
+import { linkLaunchedIssue } from "../issueLaunch/linkLaunchedIssue";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import {
@@ -845,7 +846,7 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewComments,
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
-      linearContexts: composerLinearContexts,
+      issueContexts: composerIssueContexts,
       selectedProvider: ctxSelectedProvider,
       selectedModel: ctxSelectedModel,
       selectedProviderModels: ctxSelectedProviderModels,
@@ -904,7 +905,7 @@ export function useComposerSend(input: ComposerSendInput) {
           threadContexts: composerThreadContexts,
           environmentContexts: composerEnvironmentContexts,
           replyTo,
-          linearContexts: composerLinearContexts,
+          issueContexts: composerIssueContexts,
         },
         setThreadError,
         { dispatchMode, submissionIntent },
@@ -925,7 +926,7 @@ export function useComposerSend(input: ComposerSendInput) {
         composerReviewComments.length +
         composerThreadContexts.length +
         composerEnvironmentContexts.length +
-        composerLinearContexts.length,
+        composerIssueContexts.length,
     });
     const feedbackCommand =
       selectedPipelineId === null &&
@@ -937,7 +938,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerReviewComments.length === 0 &&
       composerThreadContexts.length === 0 &&
       composerEnvironmentContexts.length === 0 &&
-      composerLinearContexts.length === 0
+      composerIssueContexts.length === 0
         ? parseCodexFeedbackCommand(trimmed)
         : null;
     if (feedbackCommand && multipleModelSelections === null) {
@@ -1002,7 +1003,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerThreadContexts.length === 0 &&
       composerEnvironmentContexts.length === 0 &&
       replyTo === null &&
-      composerLinearContexts.length === 0;
+      composerIssueContexts.length === 0;
     if (freshSessionAvailable && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
       armFreshSession(routeThreadKey);
       clearComposerDraftContent(composerDraftTarget);
@@ -1052,13 +1053,14 @@ export function useComposerSend(input: ComposerSendInput) {
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
       replyTo,
-      linearContexts: composerLinearContexts,
+      issueContexts: composerIssueContexts,
     });
     // A launch is recorded only while its issue is still attached; removing the chip opts out.
-    const linearIssueIdAtSend =
-      sendSnapshot.linearContexts.find(
-        (record) => record.issueId === draftThread?.linearIssue?.issueId,
-      )?.issueId ?? null;
+    const launchIssueIdAtSend = sendSnapshot.issueContexts.some(
+      (record) => issueLaunchRecordKey(record) === draftThread?.launchIssue?.issueId,
+    )
+      ? (draftThread?.launchIssue?.issueId ?? null)
+      : null;
     const {
       files: composerFilesSnapshot,
       attachments: composerAttachmentsSnapshot,
@@ -1067,7 +1069,7 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewCommentsSnapshot,
       threadContexts: composerThreadContextsSnapshot,
       environmentContexts: composerEnvironmentContextsSnapshot,
-      linearContexts: composerLinearContextsSnapshot,
+      issueContexts: composerIssueContextsSnapshot,
       messageText: messageTextForSend,
     } = sendSnapshot;
     let projectIsGitRepo = knownIsGitRepo;
@@ -1197,7 +1199,7 @@ export function useComposerSend(input: ComposerSendInput) {
           composerReviewCommentsSnapshot.length > 0 ||
           composerThreadContextsSnapshot.length > 0 ||
           composerEnvironmentContextsSnapshot.length > 0 ||
-          composerLinearContextsSnapshot.length > 0,
+          composerIssueContextsSnapshot.length > 0,
         supportsAttachments: pipelineAttachmentsSupported,
       });
       if (pipelineBlock !== null) {
@@ -1216,7 +1218,7 @@ export function useComposerSend(input: ComposerSendInput) {
         threadContexts: composerThreadContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
         replyTo,
-        linearContexts: composerLinearContextsSnapshot,
+        issueContexts: composerIssueContextsSnapshot,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,
           attachmentId: attachmentIds[index] ?? attachment.id,
@@ -1756,11 +1758,11 @@ export function useComposerSend(input: ComposerSendInput) {
                       ...(baseBranchForWorktree === undefined
                         ? plainProjectBaseBranch && { plainProjectBaseBranch }
                         : { baseBranch: baseBranchForWorktree }),
-                      // A launch from a Linear issue names its branch so Linear links the PR.
+                      // A launch from an issue names its branch so the tracker can link the PR.
                       ...(isLocalDraftThread &&
-                      draftThread?.linearIssue?.branchName &&
-                      linearIssueIdAtSend !== null
-                        ? { branch: draftThread.linearIssue.branchName, freeBranchName: true }
+                      draftThread?.launchIssue?.branchName &&
+                      launchIssueIdAtSend !== null
+                        ? { branch: draftThread.launchIssue.branchName, freeBranchName: true }
                         : {}),
                       ...(startFromOrigin ? { startFromOrigin: true } : {}),
                       ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
@@ -1856,15 +1858,15 @@ export function useComposerSend(input: ComposerSendInput) {
             checkoutPullRequestUrl,
           );
         }
-        // The thread now exists, so a draft started from a Linear issue links to it.
+        // The thread now exists, so a draft started from an issue links to it.
         if (
           isLocalDraftThread &&
-          draftThread?.linearIssue &&
-          draftThread.linearIssue.issueId === linearIssueIdAtSend
+          draftThread?.launchIssue &&
+          draftThread.launchIssue.issueId === launchIssueIdAtSend
         ) {
           void linkLaunchedIssue({
             environmentId,
-            issue: draftThread.linearIssue,
+            issue: draftThread.launchIssue,
             threadId: threadIdForSend,
             projectId: activeProject.id,
           });

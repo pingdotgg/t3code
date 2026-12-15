@@ -5,6 +5,7 @@ import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { fileDisplayName } from "@t3tools/shared/path";
 import {
   CircleDashedIcon,
+  CircleDotIcon,
   ImageIcon,
   MessageCircleIcon,
   MessagesSquareIcon,
@@ -42,6 +43,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   thread: () => <MessagesSquareIcon />,
   environment: () => <MonitorIcon />,
   "linear-issue": () => <LinearIcon className="size-[1em]" />,
+  issue: () => <CircleDotIcon />,
 };
 
 // Mirrors the editor's chip: only a draft record of the same kind resolves a reference.

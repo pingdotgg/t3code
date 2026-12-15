@@ -35,7 +35,7 @@ import {
   type ScopedThreadRef,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { buildLinearIssueContextRecord } from "@t3tools/shared/linearLaunch";
+import { buildLegacyLinearIssueContextRecord } from "@t3tools/shared/issueLaunch";
 import { createModelSelection } from "@t3tools/shared/model";
 
 const CODEX_INSTANCE = ProviderInstanceId.make("codex");
@@ -694,11 +694,11 @@ describe("composerDraftStore environment contexts", () => {
   });
 });
 
-describe("composerDraftStore linear issue drafts", () => {
+describe("composerDraftStore issue launch drafts", () => {
   const draftId = DraftId.make("linear-issue-draft");
   const threadId = ThreadId.make("thread-from-linear-issue");
   const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("project-linear"));
-  const record = buildLinearIssueContextRecord({
+  const record = buildLegacyLinearIssueContextRecord({
     tracker: "linear",
     host: "linear.app",
     scope: "ATT",
@@ -731,10 +731,10 @@ describe("composerDraftStore linear issue drafts", () => {
   it("keeps the attached issue and the launch through persistence", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-    store.addLinearContexts(draftId, [record, { ...record, title: "renamed" }]);
-    store.setDraftLinearIssue(draftId, launch);
+    store.addIssueContexts(draftId, [record, { ...record, title: "renamed" }]);
+    store.setDraftLaunchIssue(draftId, launch);
 
-    expect(draftByKey(draftId)?.linearContexts).toEqual([record]);
+    expect(draftByKey(draftId)?.issueContexts).toEqual([record]);
     const merge = useComposerDraftStore.persist.getOptions().merge!;
     const hydrated = merge(
       JSON.parse(
@@ -742,34 +742,53 @@ describe("composerDraftStore linear issue drafts", () => {
       ),
       useComposerDraftStore.getInitialState(),
     );
-    expect(hydrated.draftsByThreadKey[draftId]?.linearContexts).toEqual([record]);
-    expect(hydrated.draftThreadsByThreadKey[draftId]?.linearIssue).toEqual(launch);
+    expect(hydrated.draftsByThreadKey[draftId]?.issueContexts).toEqual([record]);
+    expect(hydrated.draftThreadsByThreadKey[draftId]?.launchIssue).toEqual(launch);
+  });
+
+  it("loads a draft saved under the Linear-only keys", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.addIssueContexts(draftId, [record]);
+    store.setDraftLaunchIssue(draftId, launch);
+    const saved = JSON.stringify(
+      partializeComposerDraftStoreState(useComposerDraftStore.getState()),
+    )
+      .replaceAll('"issueContexts":', '"linearContexts":')
+      .replaceAll('"launchIssue":', '"linearIssue":');
+    expect(saved).toContain('"linearContexts":');
+
+    const merge = useComposerDraftStore.persist.getOptions().merge!;
+    const hydrated = merge(JSON.parse(saved), useComposerDraftStore.getInitialState());
+    expect(hydrated.draftsByThreadKey[draftId]?.issueContexts).toEqual([record]);
+    expect(hydrated.draftThreadsByThreadKey[draftId]?.launchIssue).toEqual(launch);
+    expect(hydrated.draftsByThreadKey[draftId]?.prompt).toContain(record.contextId);
   });
 
   it("keeps the launch when the draft's workspace changes", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-    store.setDraftLinearIssue(draftId, launch);
+    store.setDraftLaunchIssue(draftId, launch);
     store.setDraftThreadContext(draftId, { branch: "develop", envMode: "worktree" });
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.linearIssue).toEqual(launch);
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.launchIssue).toEqual(launch);
   });
 
   it("lets the launch be edited and cleared", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-    store.setDraftLinearIssue(draftId, launch);
-    store.setDraftLinearIssue(draftId, { ...launch, branchName: "jan/att-612-b" });
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.linearIssue?.branchName).toBe(
+    store.setDraftLaunchIssue(draftId, launch);
+    store.setDraftLaunchIssue(draftId, { ...launch, branchName: "jan/att-612-b" });
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.launchIssue?.branchName).toBe(
       "jan/att-612-b",
     );
-    store.setDraftLinearIssue(draftId, null);
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.linearIssue).toBeUndefined();
+    store.setDraftLaunchIssue(draftId, null);
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.launchIssue).toBeUndefined();
   });
 
   it("drops the chip with the record", () => {
     const store = useComposerDraftStore.getState();
-    store.addLinearContexts(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId), [record]);
-    store.setLinearContexts(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId), []);
+    store.addIssueContexts(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId), [record]);
+    store.setIssueContexts(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId), []);
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
   });
 });

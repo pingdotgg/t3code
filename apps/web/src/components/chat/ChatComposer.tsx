@@ -45,7 +45,6 @@ import type {
   PreviewAnnotationPayload,
   ThreadContextRecord,
   EnvironmentContextRecord,
-  LinearIssueContextRecord,
   ResolvedKeybindingsConfig,
   RuntimeMode,
   RuntimeRequestId,
@@ -53,6 +52,7 @@ import type {
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+import type { IssueLaunchContextRecord } from "@t3tools/client-runtime/issue-launch";
 import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
@@ -456,7 +456,7 @@ export interface ChatComposerHandle {
     reviewComments: ReviewCommentContext[];
     threadContexts: ThreadContextRecord[];
     environmentContexts: EnvironmentContextRecord[];
-    linearContexts: LinearIssueContextRecord[];
+    issueContexts: IssueLaunchContextRecord[];
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -940,7 +940,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerReviewComments = composerDraft.reviewComments;
   const composerThreadContexts = attachmentDraft.threadContexts;
   const composerEnvironmentContexts = composerDraft.environmentContexts;
-  const composerLinearContexts = composerDraft.linearContexts;
+  const composerIssueContexts = composerDraft.issueContexts;
   const {
     pendingSnapShotAnimations,
     pendingSnapShotIds,
@@ -1050,7 +1050,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     previewAnnotations: composerPreviewAnnotations,
     threadContexts: composerThreadContexts,
     environmentContexts: composerEnvironmentContexts,
-    linearContexts: composerLinearContexts,
+    issueContexts: composerIssueContexts,
     images: composerImages,
     files: composerFiles,
     existingAttachments: activeEditingQueuedAttachments ?? undefined,
@@ -1666,7 +1666,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
-  const setComposerDraftLinearContexts = useComposerDraftStore((store) => store.setLinearContexts);
+  const setComposerDraftIssueContexts = useComposerDraftStore((store) => store.setIssueContexts);
   const buildContextClipboardFragment = (contextIds: ReadonlyArray<string>): string | null => {
     const wanted = new Set(contextIds);
     const copiedFiles = new Map<string, File>();
@@ -1684,7 +1684,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         .map(terminalContextRecord),
       ...composerThreadContexts.filter((record) => wanted.has(record.contextId)),
       ...composerEnvironmentContexts.filter((record) => wanted.has(record.contextId)),
-      ...composerLinearContexts.filter((record) => wanted.has(record.contextId)),
+      ...composerIssueContexts.filter((record) => wanted.has(record.contextId)),
       ...composerReviewComments
         .filter((c) => wanted.has(reviewCommentContextId(c.id)))
         .map(reviewCommentContextRecord),
@@ -2103,21 +2103,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerDraftEnvironmentContexts(composerDraftTarget, nextEnvironments);
     }
 
-    const liveLinearIds = new Set<string>(composerLinearContexts.map((record) => record.contextId));
-    const restoredLinear = [...referenced].flatMap((contextId) => {
-      if (liveLinearIds.has(contextId)) return [];
-      const record = retained.linear.get(contextId);
+    const liveIssueIds = new Set<string>(composerIssueContexts.map((record) => record.contextId));
+    const restoredIssues = [...referenced].flatMap((contextId) => {
+      if (liveIssueIds.has(contextId)) return [];
+      const record = retained.issues.get(contextId);
       return record ? [record] : [];
     });
-    const nextLinear = [
-      ...composerLinearContexts.filter((record) => referenced.has(record.contextId)),
-      ...restoredLinear,
+    const nextIssues = [
+      ...composerIssueContexts.filter((record) => referenced.has(record.contextId)),
+      ...restoredIssues,
     ];
-    for (const record of composerLinearContexts) {
-      if (!referenced.has(record.contextId)) retained.linear.set(record.contextId, record);
+    for (const record of composerIssueContexts) {
+      if (!referenced.has(record.contextId)) retained.issues.set(record.contextId, record);
     }
-    if (nextLinear.length !== composerLinearContexts.length || restoredLinear.length > 0) {
-      setComposerDraftLinearContexts(composerDraftTarget, nextLinear);
+    if (nextIssues.length !== composerIssueContexts.length || restoredIssues.length > 0) {
+      setComposerDraftIssueContexts(composerDraftTarget, nextIssues);
     }
 
     for (const comment of composerReviewComments) {
@@ -4385,7 +4385,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         reviewComments: composerReviewComments,
         threadContexts: composerThreadContexts,
         environmentContexts: composerEnvironmentContexts,
-        linearContexts: composerLinearContexts,
+        issueContexts: composerIssueContexts,
         selectedPromptEffort,
         selectedModelSelection,
         multipleModelSelections:
@@ -4463,7 +4463,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerReviewComments,
       composerThreadContexts,
       composerEnvironmentContexts,
-      composerLinearContexts,
+      composerIssueContexts,
       focusComposer,
       environmentId,
       primaryEnvironmentId,

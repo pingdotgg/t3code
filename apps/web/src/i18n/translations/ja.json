@@ -7054,15 +7054,6 @@
     ]
   ],
   "85522ef116d12751": "Unknown",
-  "f835d6b3aa355568": ["Linear issue, ", ["identifier"], ": ", ["title"]],
-  "ac206c7c275ce695": [
-    "Sub-issues (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
   "f674228bf2a4ae95": [
     "and ",
     {
@@ -7079,7 +7070,6 @@
     },
     ")"
   ],
-  "73186cd41aeecc56": "Snapshot taken when attached; later edits in Linear are not included.",
   "2a4f4579de5fe8cc": [
     "この環境は ",
     {
@@ -23227,5 +23217,40 @@
   "1b8cfc667adcf52e": "スレッドを最後のメッセージから開く設定をデフォルトに戻す",
   "e49e4b1059a2797c": "スクロール 位置 アンカー ジャンプ 下 末尾 最後のメッセージ 返信 先頭 読む",
   "f2e105ed82b1ed6f": "スキップした項目を読み込んでいます…",
-  "6b499328e2821246": "スキップした項目を読み込む"
+  "6b499328e2821246": "スキップした項目を読み込む",
+  "64c6e97b37989c33": ["Sub-issues and blockers aren't available from ", ["tracker"], "."],
+  "c8720b2f4bdbd308": ["Sub-issues aren't available from ", ["tracker"], "."],
+  "1dd3c4e82e402fb8": ["Blockers aren't available from ", ["tracker"], "."],
+  "e5fd2015280c3ece": ["Sub-issues (", ["count"], ")"],
+  "9e75687ad5ceae5d": ["Blocked by (", ["count"], ")"],
+  "3c108ab0412f14e0": [["tracker"], " issue, ", ["identifier"], ": ", ["title"]],
+  "41bac1a94e190990": [
+    "Snapshot taken when attached; later edits in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " are not included."
+  ],
+  "5c6d2bdababdf950": ["Unknown variables are left empty: ", ["variables"]],
+  "7fdf59c4dd32d594": ["Branch name template for ", ["tracker"]],
+  "4841c359c0d32f00": ["Empty: ", ["tracker"], "'s own branch name"],
+  "ec57cbdf4e7a70fd": ["Empty: ", ["template"]],
+  "f1731333328dc006": "Branch names from issues",
+  "502afcff4f953ecb": [
+    "For example ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "059ca9b9b1bf48b1": [
+    "The branch Start chat and Run pipeline create from an issue. Variables:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d7a973bd7ad555e8": "issue branch name template start chat run pipeline linear jira github"
 }

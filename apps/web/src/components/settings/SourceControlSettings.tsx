@@ -36,6 +36,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 import { GitIcon, JujutsuIcon, type Icon } from "../Icons";
+import { IssueBranchTemplateSettings } from "./IssueBranchTemplateSettings";
 import { IssueListSettingsSection, IssueTrackerSettings } from "./IssueTrackerSettings";
 import { SourceControlHostSettings } from "./SourceControlHostSettings";
 import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
@@ -674,6 +675,7 @@ export function SourceControlSettingsPanel() {
       {environmentId === null ? null : (
         <IssueTrackerSettings key={environmentId} environmentId={environmentId} />
       )}
+      <IssueBranchTemplateSettings environmentId={environmentId} />
 
       <SourceControlWritingSettingsSection />
     </SettingsPageContainer>

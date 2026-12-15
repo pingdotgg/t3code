@@ -92,7 +92,8 @@ import {
   issueTrackerPresentation,
   issueStatePresentation,
 } from "./issuePresentation";
-import { LinearIssueLaunchBar, LinearIssueRelations } from "../linear/LinearIssueDetailExtras";
+import { IssueLaunchBar } from "../issueLaunch/IssueLaunchBar";
+import { IssueRelations, relatedIssueScope } from "../issueLaunch/IssueRelations";
 
 function IssueReactionBar({
   reactions,
@@ -830,7 +831,7 @@ export function IssueDetailPanel({
               issue: { ...reference, host: reference.host ?? detail.host },
             }}
           />
-          <LinearIssueRelations
+          <IssueRelations
             detail={detail}
             onOpenIssue={
               onSelectIssue
@@ -839,15 +840,15 @@ export function IssueDetailPanel({
                       projectId: detail.projectId,
                       tracker: detail.tracker,
                       host: detail.host,
-                      // A sub-issue or blocker can sit in another team.
-                      scope: related.key.replace(/-\d+$/u, ""),
+                      // A sub-issue or blocker can sit in another team; a git host's is in this repo.
+                      scope: relatedIssueScope(detail, related.key),
                       key: related.key,
                       url: related.url,
                     })
                 : undefined
             }
           />
-          <LinearIssueLaunchBar environmentId={environmentId} detail={detail} />
+          <IssueLaunchBar environmentId={environmentId} detail={detail} />
         </div>
 
         <PullRequestSection
