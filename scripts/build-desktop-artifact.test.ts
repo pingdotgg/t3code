@@ -17,6 +17,7 @@ import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import {
   buildDesktopBundles,
+  DESKTOP_STAGE_PACKAGE_IDENTITY,
   BundleNotSelfContainedError,
   BuildCommandFailedError,
   readWorkspaceConfig,
@@ -236,6 +237,17 @@ const makeLinuxPackagedAppFixture = Effect.fn("test.makeLinuxPackagedAppFixture"
 );
 
 it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
+  it("installs beside T3 Code, not into its folder", () => {
+    // electron-builder names the Windows install and updater-cache folders after the package name.
+    assert.deepStrictEqual(DESKTOP_STAGE_PACKAGE_IDENTITY, {
+      name: "biscuit-code",
+      description:
+        "Biscuit Code, an unofficial fork of T3 Code. Not affiliated with T3 Tools, Inc.",
+      homepage: "https://github.com/holisticbiscuit/biscuit-code",
+      author: "holisticbiscuit",
+    });
+  });
+
   it.effect(
     "builds web, server and desktop with the resolved version, restores changed manifests and preserves edits to matching ones",
     () =>

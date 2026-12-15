@@ -73,6 +73,9 @@ function main() {
   if (run("git", ["status", "--porcelain"]) !== "") {
     throw new Error("Commit or stash your changes first: the release builds what is committed.");
   }
+  // Fail before the long build, not after it.
+  run("gh", ["auth", "status"]);
+  run("git", ["push", "--dry-run", "origin", "HEAD:main"]);
 
   for (const file of VERSIONED_PACKAGES) setPackageVersion(file, version);
 
@@ -115,11 +118,18 @@ function main() {
   const newTag = `${TAG_PREFIX}${version}`;
   run("git", ["commit", "-m", `chore(release): v${version}`, "--", ...VERSIONED_PACKAGES]);
   run("git", ["tag", newTag]);
-  run("git", ["push", "origin", "HEAD:main", newTag]);
+  try {
+    run("git", ["push", "--atomic", "origin", "HEAD:main", newTag]);
+  } catch (error) {
+    // Undo locally so a rerun releases this version again instead of finding nothing new.
+    run("git", ["tag", "-d", newTag]);
+    run("git", ["reset", "--keep", "HEAD~1"]);
+    throw error;
+  }
 
   const notes =
     titles.length > 0 ? titles.map((title) => `- ${title}`).join("\n") : "First release.";
-  run("gh", [
+  const publish = [
     "release",
     "create",
     newTag,
@@ -131,7 +141,15 @@ function main() {
     notes,
     "--latest",
     ...assets,
-  ]);
+  ];
+  try {
+    run("gh", publish);
+  } catch (error) {
+    console.error(
+      `Pushed ${newTag}, but publishing failed. Retry with:\n  gh ${publish.map((arg) => JSON.stringify(arg)).join(" ")}`,
+    );
+    throw error;
+  }
   console.log(`Published https://github.com/${REPO}/releases/tag/${newTag}`);
 }
 

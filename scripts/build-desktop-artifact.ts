@@ -65,6 +65,14 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "com.holisticbiscuit.biscuitcode";
+// electron-builder names the Windows install folder and updater cache after `name`, and the
+// installer's publisher after `author`: sharing T3 Code's would install over it.
+export const DESKTOP_STAGE_PACKAGE_IDENTITY = {
+  name: "biscuit-code",
+  description: "Biscuit Code, an unofficial fork of T3 Code. Not affiliated with T3 Tools, Inc.",
+  homepage: "https://github.com/holisticbiscuit/biscuit-code",
+  author: "holisticbiscuit",
+};
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -4192,7 +4200,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: "t3code",
+    name: DESKTOP_STAGE_PACKAGE_IDENTITY.name,
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,
@@ -4200,11 +4208,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     ...(macWebAuthn ? { t3codeWebAuthn: macWebAuthn } : {}),
     private: true,
     packageManager: rootPackageJson.packageManager,
-    description:
-      "T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
+    description: DESKTOP_STAGE_PACKAGE_IDENTITY.description,
     license: "MIT",
-    homepage: "https://t3.codes",
-    author: "T3 Tools",
+    homepage: DESKTOP_STAGE_PACKAGE_IDENTITY.homepage,
+    author: DESKTOP_STAGE_PACKAGE_IDENTITY.author,
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(
       options.platform,
