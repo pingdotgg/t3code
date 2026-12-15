@@ -290,11 +290,14 @@ export function projectSubdirectory(repositoryRoot: string | undefined, workspac
 }
 
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {
-  const trimmed = (repositoryOrRemoteUrl ?? "").trim();
-  // Local paths and Git helper addresses keep both delimiters. SSH remotes keep a literal #.
+  const input = (repositoryOrRemoteUrl ?? "").trim();
+  // Git names the folder after a helper's address, so read that address on its own.
+  const isHelper = isGitRemoteHelperUrl(input);
+  const trimmed = isHelper ? input.slice(input.indexOf("::") + 2) : input;
+  // Local paths and opaque helper addresses keep both delimiters. SSH remotes keep a literal #.
   const keepDelimiters =
     !trimmed.includes("://") &&
-    (isHostPath(trimmed) || isExplicitRelativePath(trimmed) || isGitRemoteHelperUrl(trimmed));
+    (isHelper || isHostPath(trimmed) || isExplicitRelativePath(trimmed));
   const withoutQuery = keepDelimiters
     ? trimmed
     : isScpLikeCloneUrl(trimmed)
