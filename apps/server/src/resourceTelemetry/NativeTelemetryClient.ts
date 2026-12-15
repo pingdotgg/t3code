@@ -261,7 +261,17 @@ interface NativeHistoryRing {
   readonly snapshots: ReadonlyArray<ResourceMonitorSnapshotEvent>;
   readonly entries: number;
   readonly bytes: number;
+  // While gapped, the one in-flight full read every caller shares.
+  readonly reseedRequest?: Deferred.Deferred<
+    ReadonlyArray<ResourceMonitorSnapshotEvent>,
+    NativeTelemetryClientError
+  >;
 }
+
+type HistoryReadRole =
+  | { readonly _tag: "read" | "reseed" }
+  | { readonly _tag: "cached"; readonly snapshots: NativeHistoryRing["snapshots"] }
+  | { readonly _tag: "follow"; readonly deferred: NonNullable<NativeHistoryRing["reseedRequest"]> };
 
 function emptyHistoryRing(
   generation: number,
@@ -1044,6 +1054,42 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
       });
     });
 
+  const awaitHistoryResponse = (
+    deferred: Deferred.Deferred<
+      ReadonlyArray<ResourceMonitorSnapshotEvent>,
+      NativeTelemetryClientError
+    >,
+  ) =>
+    Deferred.await(deferred).pipe(
+      Effect.timeoutOption(HISTORY_REQUEST_TIMEOUT),
+      Effect.flatMap(
+        Option.match({
+          onNone: () =>
+            Effect.fail(
+              new NativeTelemetryRequestTimedOut({
+                operation: "readHistory",
+                timeoutMs: Duration.toMillis(HISTORY_REQUEST_TIMEOUT),
+              }),
+            ),
+          onSome: Effect.succeed,
+        }),
+      ),
+    );
+
+  // A failed shared read must not strand its followers or block the next retry.
+  const releaseReseed = (
+    deferred: Deferred.Deferred<
+      ReadonlyArray<ResourceMonitorSnapshotEvent>,
+      NativeTelemetryClientError
+    >,
+    error: NativeTelemetryClientError,
+  ) =>
+    Ref.update(historyRing, (ring) => {
+      if (ring.reseedRequest !== deferred) return ring;
+      const { reseedRequest: _released, ...released } = ring;
+      return released;
+    }).pipe(Effect.andThen(Deferred.fail(deferred, error)));
+
   const readHistory: NativeTelemetryClient["Service"]["readHistory"] = Effect.fn(
     "NativeTelemetryClient.readHistory",
   )(function* (windowMs) {
@@ -1053,16 +1099,6 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
         reason: Option.getOrElse(current.lastError, () => "sidecar is not running"),
       });
     }
-    const ring = yield* Ref.get(historyRing);
-    const ringIsCurrent = ring.generation === current.restartCount;
-    if (ringIsCurrent && ring.status === "exact") {
-      return sliceHistoryWindow(
-        ring.snapshots,
-        windowMs,
-        DateTime.toEpochMillis(yield* DateTime.now),
-      );
-    }
-    const reseed = ringIsCurrent && ring.status === "gap";
     const requestId = yield* random.uuidV4().pipe(
       Effect.mapError(
         (cause) =>
@@ -1076,6 +1112,27 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
       ReadonlyArray<ResourceMonitorSnapshotEvent>,
       NativeTelemetryClientError
     >();
+    const role = yield* Ref.modify(
+      historyRing,
+      (ring): readonly [HistoryReadRole, NativeHistoryRing] => {
+        if (ring.generation !== current.restartCount || ring.status === "overBudget") {
+          return [{ _tag: "read" }, ring];
+        }
+        if (ring.status === "exact") {
+          return [{ _tag: "cached", snapshots: ring.snapshots }, ring];
+        }
+        if (ring.reseedRequest) {
+          return [{ _tag: "follow", deferred: ring.reseedRequest }, ring];
+        }
+        return [{ _tag: "reseed" }, { ...ring, reseedRequest: deferred }];
+      },
+    );
+    if (role._tag === "cached" || role._tag === "follow") {
+      const snapshots =
+        role._tag === "cached" ? role.snapshots : yield* awaitHistoryResponse(role.deferred);
+      return sliceHistoryWindow(snapshots, windowMs, DateTime.toEpochMillis(yield* DateTime.now));
+    }
+    const reseed = role._tag === "reseed";
     yield* Ref.update(pendingHistories, (pending) => {
       const next = new Map(pending);
       next.set(requestId, { deferred, snapshots: [], reseed });
@@ -1087,21 +1144,12 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
       requestId,
       windowMs: reseed ? HISTORY_RETENTION_MS : Math.max(0, Math.round(windowMs)),
     }).pipe(
-      Effect.andThen(
-        Deferred.await(deferred).pipe(
-          Effect.timeoutOption(HISTORY_REQUEST_TIMEOUT),
-          Effect.flatMap(
-            Option.match({
-              onNone: () =>
-                Effect.fail(
-                  new NativeTelemetryRequestTimedOut({
-                    operation: "readHistory",
-                    timeoutMs: Duration.toMillis(HISTORY_REQUEST_TIMEOUT),
-                  }),
-                ),
-              onSome: Effect.succeed,
-            }),
-          ),
+      Effect.andThen(awaitHistoryResponse(deferred)),
+      Effect.tapError((error) => releaseReseed(deferred, error)),
+      Effect.onInterrupt(() =>
+        releaseReseed(
+          deferred,
+          new NativeTelemetryUnavailable({ reason: "history read was interrupted" }),
         ),
       ),
       Effect.ensuring(

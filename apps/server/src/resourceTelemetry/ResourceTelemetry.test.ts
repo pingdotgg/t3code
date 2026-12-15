@@ -330,10 +330,11 @@ describe("ResourceTelemetry", () => {
       }),
   );
 
-  it.effect("reseeds the history ring with one full sidecar read after a sequence gap", () =>
+  it.effect("reseeds the history ring with one shared sidecar read after a sequence gap", () =>
     Effect.gen(function* () {
       const streamingEnabled = yield* Deferred.make<void>();
       const requestedWindows: Array<unknown> = [];
+      const historyRequest = yield* Deferred.make<string>();
       yield* TestClock.adjust("1 hour");
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const [snap1, snap2, snap3, snap4] = [600_000, 4_000, 2_000, 1_000].map((age, index) =>
@@ -353,13 +354,18 @@ describe("ResourceTelemetry", () => {
             }
             if (parsed.type === "readHistory" && typeof parsed.requestId === "string") {
               requestedWindows.push(parsed.windowMs);
-              yield* emit({
-                version: 3,
-                type: "historyChunk",
-                requestId: parsed.requestId,
-                done: true,
-                snapshots: [snap1!, snap2!, snap3!],
-              });
+              // Hold the first response until both reads are underway; answer any extra at once.
+              if (requestedWindows.length === 1) {
+                yield* Deferred.succeed(historyRequest, parsed.requestId);
+              } else {
+                yield* emit({
+                  version: 3,
+                  type: "historyChunk",
+                  requestId: parsed.requestId,
+                  done: true,
+                  snapshots: [snap1!, snap2!, snap3!],
+                });
+              }
             }
           }),
       );
@@ -383,12 +389,26 @@ describe("ResourceTelemetry", () => {
         yield* emit(snap3!);
         expect([yield* Queue.take(seen), yield* Queue.take(seen)]).toEqual([1, 3]);
 
-        const reseeded = yield* client.readHistory(60_000);
+        const reads = yield* Effect.all(
+          [client.readHistory(60_000), client.readHistory(15 * 60_000)],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.forkChild);
+        const requestId = yield* Deferred.await(historyRequest);
+        yield* Effect.yieldNow;
+        yield* emit({
+          version: 3,
+          type: "historyChunk",
+          requestId,
+          done: true,
+          snapshots: [snap1!, snap2!, snap3!],
+        });
+        const [narrow, wide] = yield* Fiber.join(reads);
         yield* emit(snap4!);
         expect(yield* Queue.take(seen)).toBe(4);
         const cached = yield* client.readHistory(60_000);
 
-        expect(reseeded.map((snapshot) => snapshot.sequence)).toEqual([2, 3]);
+        expect(narrow.map((snapshot) => snapshot.sequence)).toEqual([2, 3]);
+        expect(wide.map((snapshot) => snapshot.sequence)).toEqual([1, 2, 3]);
         expect(cached.map((snapshot) => snapshot.sequence)).toEqual([2, 3, 4]);
         expect(requestedWindows).toEqual([60 * 60_000]);
       }).pipe(Effect.scoped, Effect.provide(layerClient));
