@@ -40,3 +40,8 @@ export const focusedActiveElement = (): Element | null =>
 /** The selection of the window the user is working in, such as text picked in a pop-out. */
 export const focusedSelection = (): Selection | null =>
   (focusedPopout()?.document ?? document).getSelection();
+
+/** An element from this window or a popped-out one, where `instanceof Element` reads false. */
+export function isElementOfAnyWindow(target: EventTarget | null): target is Element {
+  return target !== null && "nodeType" in target && target.nodeType === Node.ELEMENT_NODE;
+}

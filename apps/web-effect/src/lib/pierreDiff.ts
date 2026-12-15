@@ -34,6 +34,7 @@ import { CUT_LINES_CSS, markCutLineNotes } from "./cutLineNotes.ts";
 import { resolveSyntaxThemeName, themeSyntaxChanges } from "./syntaxTheme.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { currentPlatform } from "./keybindings.ts";
+import { isElementOfAnyWindow } from "./ownerWindow.ts";
 import { SourceSelection } from "./sourceSelection.ts";
 
 // apps/web's t3-light: pierre-light with each syntax colour darkened until it reads on the
@@ -1157,11 +1158,12 @@ const READ_ONLY_SOURCE_CSS = `${DIFF_SURFACE_CSS}
 `;
 
 const isEditableElement = (node: EventTarget) =>
-  node instanceof Element &&
-  (node.matches("input, textarea") || (node instanceof HTMLElement && node.isContentEditable));
+  isElementOfAnyWindow(node) &&
+  (node.matches("input, textarea") ||
+    ("isContentEditable" in node && node.isContentEditable === true));
 
 const isSearchElement = (node: EventTarget) =>
-  node instanceof Element && node.matches("[data-search-panel]");
+  isElementOfAnyWindow(node) && node.matches("[data-search-panel]");
 
 /** apps/web's isScopedSelectAllEvent: Cmd/Ctrl+A pressed inside the surface. */
 const isScopedSelectAll = (event: KeyboardEvent, surface: HTMLElement) =>
@@ -1195,7 +1197,7 @@ function keepSourceSelection(node: HTMLElement, selection: SourceSelection, text
     if (event.composedPath().some((target) => isEditableElement(target) || isSearchElement(target)))
       return;
     const shadowRoot =
-      (event.target instanceof Element
+      (isElementOfAnyWindow(event.target)
         ? event.target.closest("diffs-container")?.shadowRoot
         : undefined) ?? root();
     const copied = shadowRoot ? selection.copy(shadowRoot, text()) : undefined;
@@ -1209,11 +1211,11 @@ function keepSourceSelection(node: HTMLElement, selection: SourceSelection, text
     const shadowRoot = root();
     const pre = shadowRoot?.querySelector("pre");
     if (!shadowRoot || !pre || pre.childNodes.length === 0) return;
-    window.getSelection()?.selectAllChildren(pre);
+    pre.ownerDocument.getSelection()?.selectAllChildren(pre);
     selection.sync(shadowRoot, text());
   };
   const press = (event: PointerEvent) => {
-    if (event.target instanceof Element && event.target.closest("[data-search-panel]")) return;
+    if (isElementOfAnyWindow(event.target) && event.target.closest("[data-search-panel]")) return;
     selection.press(event.button !== 0 || event.shiftKey);
   };
   document.addEventListener("selectionchange", sync);
