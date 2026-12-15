@@ -98,6 +98,7 @@ import {
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
   makeProviderFailure,
+  makeProviderFailureTurnItem,
   makeProviderRetryTurnItem,
 } from "@t3tools/provider-core/server/failure";
 import {
@@ -1731,7 +1732,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       failure?: OrchestrationV2ProviderFailure,
     ) {
       const retry = turn.retry;
-      if (retry === undefined) return;
+      const reason = failure ?? retry?.failure;
+      // Runless children have no turn.terminal to carry a direct quota rejection.
+      if (!reason || (!retry && !(state.subagent && reason.class === "usage_limit"))) return;
+      const item = {
+        driver,
+        failure: reason,
+        threadId: turn.input.threadId,
+        runId: turn.input.runId,
+        nodeId: turn.input.rootNodeId,
+        providerThreadId: state.providerThread.id,
+        providerTurnId: turn.providerTurn.id,
+        itemOrdinal: ordinalOf(turn, `terminal-failure:${turn.providerTurn.id}`),
+      };
+      const now = yield* DateTime.now;
       yield* emit({
         type: "turn_item.updated",
         driver,
@@ -1740,20 +1754,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             state.providerThread.nativeMetadata?.modelSelection?.model ??
             turn.input.modelSelection.model,
         }),
-        turnItem: makeProviderRetryTurnItem({
-          driver,
-          threadId: turn.input.threadId,
-          runId: turn.input.runId,
-          nodeId: turn.input.rootNodeId,
-          providerThreadId: state.providerThread.id,
-          providerTurnId: turn.providerTurn.id,
-          itemOrdinal: ordinalOf(turn, `terminal-failure:${turn.providerTurn.id}`),
-          failure: failure ?? retry.failure,
-          retry: retry.retry,
-          status,
-          startedAt: retry.startedAt,
-          updatedAt: yield* DateTime.now,
-        }),
+        turnItem: retry
+          ? makeProviderRetryTurnItem({
+              ...item,
+              retry: retry.retry,
+              status,
+              startedAt: retry.startedAt,
+              updatedAt: now,
+            })
+          : makeProviderFailureTurnItem({ ...item, occurredAt: now }),
       });
     });
 

@@ -353,9 +353,23 @@ const make = Effect.gen(function* () {
     const keys = new Map<ProviderInstanceId, string>();
     for (const snapshot of snapshots)
       keys.set(snapshot.instanceId, yield* accountKey(snapshot.instanceId, snapshot));
-    const latest = Map.groupBy(snapshots.flatMap(usageReports), (snapshot) =>
-      keys.get(snapshot.instanceId)!,
-    );
+    const latest = new Map<string, UsageReport[]>();
+    for (const report of snapshots.flatMap(usageReports)) {
+      const key = keys.get(report.instanceId)!;
+      const { usageLimits } = report;
+      if (report.driver === "opencode" && usageLimits?.windows.length) {
+        // Go and Console share one probe, but use different upstream credentials.
+        for (const [pool, windows] of Map.groupBy(usageLimits.windows, (window) =>
+          window.id.startsWith("go_") ? launchKey(key, "opencode-go/") : key,
+        )) {
+          latest.set(pool, [{ ...report, usageLimits: { ...usageLimits, windows } }]);
+        }
+      } else {
+        const reports = latest.get(key);
+        if (reports) reports.push(report);
+        else latest.set(key, [report]);
+      }
+    }
     for (const [key, reports] of latest) {
       if (reports.length === 1) continue;
       const login = reports
@@ -397,10 +411,24 @@ const make = Effect.gen(function* () {
     // Recover the actual scope from the current login's named allowances.
     for (const provider of reports) {
       const { usageLimits } = provider;
-      if (!usageLimits || Date.parse(usageLimits.checkedAt) <= since) continue;
+      if (!usageLimits) continue;
       for (const window of usageLimits.windows) {
         if (windowLimitsModel(window, null) || window.usedPercent < 100) continue;
         if (modelResets.has(window.id)) continue;
+        // Claude can publish a rejected window before the terminal identifies
+        // the model. Match both the family and reset before using older evidence.
+        if (Date.parse(usageLimits.checkedAt) <= since) {
+          const hold = modelResets
+            .values()
+            .find(
+              (candidate) =>
+                typeof candidate.model === "string" &&
+                candidate.reset === Date.parse(window.resetsAt ?? "") &&
+                windowLimitsModel(window, candidate.model),
+            );
+          if (hold) modelResets.set(window.id, { ...hold, model: { id: window.id } });
+          continue;
+        }
         const next = reconcileQuota(
           { model: { id: window.id }, auth: undefined, at: since, reset: 0 },
           reports,

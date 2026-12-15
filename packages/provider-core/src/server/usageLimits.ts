@@ -61,6 +61,14 @@ const updateTimes = new WeakMap<ServerProviderUsageWindow, string>();
 
 export type UsageReport = ServerProvider & { readonly partial?: boolean };
 
+// A probe can confirm a streamed refill without changing any displayed field.
+export function usageProbeTime(provider: ServerProvider) {
+  const limits = provider.usageLimits;
+  if (!limits) return;
+  const probe = probes.get(limits.windows);
+  return probe === undefined ? limits.checkedAt : probe?.checkedAt;
+}
+
 export function usageReports(provider: ServerProvider): UsageReport[] {
   const limits = provider.usageLimits;
   if (!limits) return [provider];
@@ -155,7 +163,8 @@ export function resolveUsageLimitsAfterProbe(input: {
   if (
     published &&
     probed &&
-    !published.unavailable &&
+    (!published.unavailable ||
+      (published.unavailable.reason === "probeFailed" && probes.has(published.windows))) &&
     !probed.unavailable &&
     !probed.needsUsageAccess &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)

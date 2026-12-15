@@ -67,8 +67,6 @@ export function exhaustedUsageWindow(
           ({ id }) => !id.startsWith("seven_day_") && !(rolling && id === "monthly_spend"),
         );
       }
-      case "opencode":
-        return limits.find((window) => !window.id.startsWith("go_"));
       case "cursor":
         if (
           !windows.some(({ id }) => id === "apiPercentUsed") ||
