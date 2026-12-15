@@ -2,6 +2,7 @@ import {
   AuthOrchestrationOperateScope,
   CommandId,
   MessageId,
+  type OrchestrationV2ThreadShell,
   type ThreadId,
   VOICE_LIVE_INPUT_SAMPLE_RATE,
   VOICE_LIVE_MAX_CHUNK_BYTES,
@@ -10,6 +11,7 @@ import {
   type VoiceLiveEvent,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Fiber from "effect/Fiber";
@@ -23,51 +25,118 @@ import { upstreamWebSocketConstructor } from "../device/DeviceHubProxy.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as LocalVoiceModel from "./LocalVoiceModel.ts";
 
-const INSTRUCTIONS = `You are the voice of a coding app, talking with its user. Answer in one or two short spoken sentences.
-For anything that needs files, code, apps, the computer or the web, call run_task with the user's request in full; never claim to do it yourself. While the task runs, say briefly that you're on it.
-When a task result comes back, tell the user the outcome in a sentence or two.`;
+// The small model picks tools badly, so it routes with a text prefix that code reads instead.
+const INSTRUCTIONS = `You are Cue's voice assistant. Cue runs coding agents that work on the user's project.
 
-// The model calls tools only when it answers in text, so a fresh session reads each reply aloud.
+Reply in exactly one of these three forms:
+- An answer in one or two short spoken sentences. This is the default. Any question you can answer from what you know gets a direct answer: facts, maths, definitions, explanations, jokes, thanks and small talk.
+- TASK: <the request> only when the user tells you to do something to their project: build, fix, change, add, remove, rename, test or run it.
+- STATUS only when the user asks how their agents or chats are going: what is running, finished or waiting on them.
+
+Examples:
+User: What is the capital of France?
+You: Paris.
+User: What is a closure in JavaScript?
+You: A function that remembers the variables around where it was made.
+User: Who painted the Mona Lisa?
+You: Leonardo da Vinci.
+User: What is ten times three?
+You: Thirty.
+User: Thanks, that's all.
+You: Anytime.
+User: Fix the failing tests.
+You: TASK: Fix the failing tests.
+User: Add a dark mode toggle.
+You: TASK: Add a dark mode toggle.
+User: Does the build pass?
+You: TASK: Check whether the build passes.
+User: Start the dev server and see if it loads.
+You: TASK: Start the dev server and see if it loads.
+User: What's running?
+You: STATUS
+User: Is the agent done yet?
+You: STATUS`;
+
+// The model routes only when it answers in text, so a fresh session reads each reply aloud.
 const VOICE_INSTRUCTIONS =
   "You are a text-to-speech voice. Read the user's message aloud exactly as written. Never answer it, add to it or change it.";
 
-const RUN_TASK_TOOL = {
-  type: "function",
-  name: "run_task",
-  description:
-    "Hand a real task to the chat's coding agent: anything involving files, code, apps, the computer or the web. The agent does the work and its answer comes back as the result.",
-  parameters: {
-    type: "object",
-    properties: { task: { type: "string", description: "The full task in the user's words." } },
-    required: ["task"],
-  },
-};
-
-// Long enough to read aloud, short enough to keep the small model on track.
-const MAX_TASK_ANSWER_CHARS = 1_500;
+const TASK_PREFIX = "TASK:";
+const STATUS_REPLY = "STATUS";
 const TASK_TIMEOUT_MS = 15 * 60_000;
+// The home composer sends the new chat and opens it; voice follows once it is on screen.
+const NEW_CHAT_TIMEOUT = "30 seconds";
+const SPOKEN_ANSWER_CHARS = 280;
+
+/** The opening of an agent's markdown reply, as plain sentences worth saying aloud. */
+function speakableAnswer(markdown: string): string {
+  const lines = markdown
+    .replace(/```[\s\S]*?(```|$)/g, "\n")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[`*_~]/g, "")
+    .split("\n")
+    .map((line) => line.replace(/^\s*(#+|[-+>]|\d+[.)])\s+/, "").trim())
+    .filter((line) => line.length > 0 && !/^\|/.test(line));
+  let spoken = "";
+  for (const line of lines) {
+    const sentence = /[.!?:]$/.test(line) ? line : `${line}.`;
+    if (spoken && spoken.length + sentence.length > SPOKEN_ANSWER_CHARS) break;
+    spoken = spoken ? `${spoken} ${sentence}` : sentence;
+  }
+  return spoken.slice(0, SPOKEN_ANSWER_CHARS * 2);
+}
+
+const count = (n: number, one: string, many: string) =>
+  `${n === 1 ? "One" : n} ${n === 1 ? one : many}`;
+
+/** What a "what's running?" question hears: working chats, chats waiting on the user, failures. */
+function describeChats(
+  shells: ReadonlyArray<
+    Pick<
+      OrchestrationV2ThreadShell,
+      "title" | "status" | "pendingRuntimeRequest" | "lineage" | "archivedAt" | "settledAt"
+    >
+  >,
+): string {
+  const chats = shells.filter(
+    (shell) =>
+      shell.lineage.relationshipToParent !== "subagent" &&
+      shell.archivedAt === null &&
+      shell.settledAt === null,
+  );
+  const needYou = chats.filter((shell) => shell.pendingRuntimeRequest !== null);
+  const working = chats.filter(
+    (shell) =>
+      shell.pendingRuntimeRequest === null &&
+      ["preparing", "queued", "starting", "running", "waiting"].includes(shell.status),
+  );
+  const failed = chats.filter((shell) => shell.status === "failed");
+  const titles = (list: typeof chats) =>
+    list
+      .slice(0, 3)
+      .map((shell) => shell.title)
+      .join(", ");
+  const parts = [
+    working.length > 0 &&
+      `${count(working.length, "chat is", "chats are")} working: ${titles(working)}.`,
+    needYou.length > 0 &&
+      `${count(needYou.length, "chat needs", "chats need")} you: ${titles(needYou)}.`,
+    failed.length > 0 && `${count(failed.length, "chat", "chats")} failed: ${titles(failed)}.`,
+  ].filter((part) => typeof part === "string");
+  return parts.length > 0 ? parts.join(" ") : "Nothing is running and nothing needs you.";
+}
 
 const decodeCommand = Schema.decodeUnknownEffect(Schema.fromJsonString(VoiceLiveCommand));
 const RealtimeEvent = Schema.Struct({
   type: Schema.String,
   delta: Schema.optional(Schema.String),
   response: Schema.optional(Schema.Struct({ status: Schema.optional(Schema.String) })),
-  item: Schema.optional(
-    Schema.Struct({
-      type: Schema.optional(Schema.String),
-      name: Schema.optional(Schema.String),
-      call_id: Schema.optional(Schema.String),
-      arguments: Schema.optional(Schema.String),
-    }),
-  ),
 });
 const decodeRealtimeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(RealtimeEvent));
-const TaskArguments = Schema.Struct({ task: Schema.String });
-const decodeTaskArguments = Schema.decodeUnknownOption(Schema.fromJsonString(TaskArguments));
 
 const newUuid = SecureRandom.SecureRandom.pipe(Effect.flatMap((random) => random.uuidV4()));
 
-/** One socket is one conversation about one thread. */
+/** One socket is one conversation, following the chat on screen. */
 const runVoiceLiveSocket = Effect.fn("voiceLive.runSocket")(function* (client: Socket.Socket) {
   const model = yield* LocalVoiceModel.LocalVoiceModel;
   const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -80,8 +149,8 @@ const runVoiceLiveSocket = Effect.fn("voiceLive.runSocket")(function* (client: S
     return yield* sendClient({ type: "error", message: "Start first." });
   const start = yield* decodeCommand(first);
   if (start.type !== "start") return yield* sendClient({ type: "error", message: "Start first." });
-  const threadId: ThreadId = start.threadId;
-  const { thread } = yield* threads.getThreadRecords(threadId, []);
+  let focused: ThreadId | null = start.threadId;
+  let focusWaiter: Deferred.Deferred<ThreadId> | undefined;
 
   const reportProgress = model.progress.pipe(
     Effect.flatMap((download) =>
@@ -98,7 +167,9 @@ const runVoiceLiveSocket = Effect.fn("voiceLive.runSocket")(function* (client: S
   );
   const upstream = yield* openModel;
 
-  const speak = Effect.fn("voiceLive.speak")(function* (text: string) {
+  // `caption` sends the words too, for replies the user has not seen as text yet.
+  const speak = Effect.fn("voiceLive.speak")(function* (text: string, caption: boolean) {
+    if (caption) yield* sendClient({ type: "say", delta: text });
     const voice = yield* openModel;
     const write = yield* voice.writer;
     const send = (event: Record<string, unknown>) => write.write(JSON.stringify(event));
@@ -137,13 +208,28 @@ const runVoiceLiveSocket = Effect.fn("voiceLive.runSocket")(function* (client: S
   const stopSpeaking = Effect.suspend(() =>
     speaking === undefined ? Effect.void : Fiber.interrupt(speaking),
   );
+  const reply = Effect.fnUntraced(function* <E, R>(
+    answer: Effect.Effect<{ readonly text: string; readonly caption: boolean }, E, R>,
+  ) {
+    yield* stopSpeaking;
+    speaking = yield* Effect.forkScoped(
+      answer.pipe(
+        Effect.flatMap(({ text, caption }) =>
+          text ? speak(text, caption).pipe(Effect.ignore) : Effect.void,
+        ),
+        Effect.andThen(sendClient({ type: "reply-done" })),
+      ),
+    );
+  });
   const writeUpstream = yield* upstream.writer;
   const sendUpstream = (event: Record<string, unknown>) =>
     writeUpstream.write(JSON.stringify(event));
 
-  const runTask = Effect.fn("voiceLive.runTask")(function* (callId: string, task: string) {
-    yield* sendClient({ type: "task", task, status: "working" });
-    const answer = yield* Effect.gen(function* () {
+  // The chat that does the work: the one on screen, or a new one the home composer sends.
+  const taskChat = Effect.fn("voiceLive.taskChat")(function* (task: string) {
+    if (focused !== null) {
+      const threadId = focused;
+      const { thread } = yield* threads.getThreadRecords(threadId, []);
       const sent = yield* threads.sendToThread({
         projectId: thread.projectId,
         commandId: CommandId.make(yield* newUuid),
@@ -155,44 +241,69 @@ const runVoiceLiveSocket = Effect.fn("voiceLive.runSocket")(function* (client: S
         createdBy: "user",
         creationSource: "server",
       });
-      const waited = yield* threads.waitForThread({
-        projectId: thread.projectId,
-        threadId,
-        runId: sent.run.id,
-        timeoutMs: TASK_TIMEOUT_MS,
-        untilDelegatedWorkSettled: true,
-      });
+      return { projectId: thread.projectId, threadId, runId: sent.run.id };
+    }
+    const opened = yield* Deferred.make<ThreadId>();
+    focusWaiter = opened;
+    yield* sendClient({ type: "start-thread", task });
+    const threadId = yield* Deferred.await(opened).pipe(
+      Effect.timeoutOrElse({
+        duration: NEW_CHAT_TIMEOUT,
+        orElse: () => Effect.fail("the new chat did not open"),
+      }),
+    );
+    const { thread } = yield* threads.getThreadRecords(threadId, []);
+    return { projectId: thread.projectId, threadId, runId: undefined };
+  });
+
+  const runTask = Effect.fn("voiceLive.runTask")(function* (task: string) {
+    yield* sendClient({ type: "task", task, status: "working" });
+    return yield* Effect.gen(function* () {
+      const chat = yield* taskChat(task);
+      // A new chat's run may land just after it opens.
+      const waited = yield* threads
+        .waitForThread({
+          projectId: chat.projectId,
+          threadId: chat.threadId,
+          ...(chat.runId === undefined ? {} : { runId: chat.runId }),
+          timeoutMs: TASK_TIMEOUT_MS,
+          untilDelegatedWorkSettled: true,
+        })
+        .pipe(
+          Effect.filterOrFail((result) => result.run !== null),
+          Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 20 }),
+        );
       if (waited.timedOut) return "The agent is still working. The result will show in the chat.";
-      const runId = (waited.resultRun ?? waited.run)?.id ?? sent.run.id;
-      const { messages } = yield* threads.getThreadRecords(threadId, ["messages"]);
+      const runId = (waited.resultRun ?? waited.run)?.id;
+      const { messages } = yield* threads.getThreadRecords(chat.threadId, ["messages"]);
       const text = messages
         .filter((message) => message.role === "assistant" && message.runId === runId)
-        .at(-1)
-        ?.text.trim();
-      return text ? text.slice(0, MAX_TASK_ANSWER_CHARS) : "The agent finished without a reply.";
+        .at(-1)?.text;
+      return (text && speakableAnswer(text)) || "The agent finished without a reply.";
     }).pipe(
       Effect.tap(() => sendClient({ type: "task", task, status: "done" })),
       Effect.catchCause((cause) =>
         Effect.logWarning("live voice task failed", { cause }).pipe(
           Effect.andThen(sendClient({ type: "task", task, status: "failed" })),
-          Effect.as("The task could not be started in this chat."),
+          Effect.as("The task could not be started."),
         ),
       ),
     );
-    yield* sendUpstream({
-      type: "conversation.item.create",
-      item: { type: "function_call_output", call_id: callId, output: answer },
-    });
-    yield* sendUpstream({ type: "response.create" });
   });
+
+  const chatStatus = threads.getShellSnapshot({ location: "active" }).pipe(
+    Effect.map((snapshot) => describeChats(snapshot.threads)),
+    Effect.orElseSucceed(() => "I couldn't check your chats just now."),
+  );
 
   let configured = false;
   let replyText = "";
+  let captioned = false;
   const fromUpstream = Effect.fnUntraced(function* (frame: string | Uint8Array) {
     if (typeof frame !== "string") return;
     const event = decodeRealtimeEvent(frame);
     if (event._tag === "None") return;
-    const { type, delta, item, response } = event.value;
+    const { type, delta, response } = event.value;
     switch (type) {
       case "session.created":
         return yield* sendUpstream({
@@ -201,7 +312,6 @@ const runVoiceLiveSocket = Effect.fn("voiceLive.runSocket")(function* (client: S
             type: "realtime",
             output_modalities: ["text"],
             instructions: INSTRUCTIONS,
-            tools: [RUN_TASK_TOOL],
             audio: { input: { format: { rate: VOICE_LIVE_INPUT_SAMPLE_RATE } } },
           },
         });
@@ -209,27 +319,38 @@ const runVoiceLiveSocket = Effect.fn("voiceLive.runSocket")(function* (client: S
         if (configured) return;
         configured = true;
         return yield* sendClient({ type: "ready" });
-      case "response.output_text.delta":
+      case "response.output_text.delta": {
         if (!delta) return;
         replyText += delta;
-        return yield* sendClient({ type: "say", delta });
+        if (captioned) return yield* sendClient({ type: "say", delta });
+        // Routing replies are never shown; hold the start until it cannot be one.
+        const head = replyText.trimStart().toUpperCase();
+        if (
+          [TASK_PREFIX, STATUS_REPLY].some((word) => word.startsWith(head) || head.startsWith(word))
+        )
+          return;
+        captioned = true;
+        return yield* sendClient({ type: "say", delta: replyText.trimStart() });
+      }
       case "response.done": {
         // A reply the user talked over stays unsaid.
         const text = response?.status === "completed" ? replyText.trim() : "";
         replyText = "";
-        yield* stopSpeaking;
-        const done = sendClient({ type: "reply-done" });
-        speaking = yield* Effect.forkScoped(
-          text ? speak(text).pipe(Effect.ignore, Effect.andThen(done)) : done,
-        );
-        return;
-      }
-      case "response.output_item.done": {
-        if (item?.type !== "function_call" || item.name !== "run_task" || !item.call_id) return;
-        const task = decodeTaskArguments(item.arguments ?? "");
-        if (task._tag === "None" || !task.value.task.trim()) return;
-        yield* Effect.forkScoped(runTask(item.call_id, task.value.task.trim()));
-        return;
+        captioned = false;
+        const head = text.toUpperCase();
+        if (head.startsWith(TASK_PREFIX)) {
+          const task = text.slice(TASK_PREFIX.length).trim();
+          return yield* reply(
+            task
+              ? runTask(task).pipe(Effect.map((answer) => ({ text: answer, caption: true })))
+              : Effect.succeed({ text: "", caption: false }),
+          );
+        }
+        if (head.startsWith(STATUS_REPLY))
+          return yield* reply(
+            chatStatus.pipe(Effect.map((answer) => ({ text: answer, caption: true }))),
+          );
+        return yield* reply(Effect.succeed({ text, caption: false }));
       }
       case "error":
         return yield* Effect.logWarning("local voice model error", { event: frame });
@@ -251,6 +372,12 @@ const runVoiceLiveSocket = Effect.fn("voiceLive.runSocket")(function* (client: S
     } else if (command.type === "interrupt") {
       yield* stopSpeaking;
       yield* sendUpstream({ type: "response.cancel" });
+    } else if (command.type === "focus") {
+      focused = command.threadId;
+      if (focused !== null && focusWaiter !== undefined) {
+        yield* Deferred.succeed(focusWaiter, focused);
+        focusWaiter = undefined;
+      }
     }
   });
 

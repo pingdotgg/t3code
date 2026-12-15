@@ -160,6 +160,7 @@ import {
   useRetainedContextPayloads,
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
+import { liveVoiceController } from "../../voiceLive/liveVoice";
 import { LiveVoiceBar, LiveVoiceButton } from "./LiveVoice";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
@@ -2982,6 +2983,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
   }, [submitComposerStable]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets the app-wide live voice conversation send a spoken request as a new chat from this draft
+  useEffect(() => {
+    if (typeof composerDraftTarget !== "string") return;
+    return liveVoiceController.registerDraftSender((text) => {
+      promptRef.current = text;
+      setComposerDraftPrompt(composerDraftTarget, text);
+      submitComposerRef.current();
+    });
+  }, [composerDraftTarget, setComposerDraftPrompt]);
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !speechInput.preparing,
     formRef: composerFormRef,
@@ -4709,7 +4719,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onToggleKeepFullHistory={props.onToggleKeepFullHistory}
     >
       <LiveVoiceButton
-        thread={typeof composerDraftTarget === "string" ? null : composerDraftTarget}
+        environmentId={props.environmentId}
+        threadId={typeof composerDraftTarget === "string" ? null : composerDraftTarget.threadId}
       />
       {speechControls}
       <VoiceInputSetup

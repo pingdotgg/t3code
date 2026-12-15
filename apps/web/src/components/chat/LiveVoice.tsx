@@ -1,8 +1,8 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useGT } from "gt-react";
 import { AudioLinesIcon, SquareIcon } from "lucide-react";
-import { type CSSProperties, useSyncExternalStore } from "react";
+import { type CSSProperties, useEffect, useSyncExternalStore } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -22,15 +22,21 @@ function useLiveVoice() {
   return useSyncExternalStore(liveVoiceController.subscribe, liveVoiceController.getSnapshot);
 }
 
-/** Starts or ends a live voice conversation about this thread. Labs only. */
-export function LiveVoiceButton(props: { readonly thread: ScopedThreadRef | null }) {
+/** Starts or ends a live voice conversation, which follows the chat on screen. Labs only. */
+export function LiveVoiceButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId | null;
+}) {
   const gt = useGT();
   const enabled = useClientSettings((settings) => settings.localLiveVoiceEnabled);
-  const prepared = usePreparedConnection(props.thread?.environmentId ?? null);
+  const prepared = usePreparedConnection(props.environmentId);
   const live = useLiveVoice();
-  const threadId = props.thread?.threadId ?? null;
-  if (!enabled || threadId === null || Option.isNone(prepared)) return null;
-  const active = live?.threadId === threadId && live.phase !== "error";
+  const active = live !== null && live.phase !== "error";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- points the app-wide voice conversation at the chat on screen
+  useEffect(() => {
+    if (active) liveVoiceController.focus(props.environmentId, props.threadId);
+  }, [active, props.environmentId, props.threadId]);
+  if (!enabled || Option.isNone(prepared)) return null;
   const label = active ? gt`End live voice` : gt`Live voice`;
   return (
     <SharedTooltipTrigger
@@ -45,7 +51,7 @@ export function LiveVoiceButton(props: { readonly thread: ScopedThreadRef | null
           onClick={() =>
             active
               ? liveVoiceController.stop()
-              : liveVoiceController.start(prepared.value, threadId)
+              : liveVoiceController.start(prepared.value, props.environmentId, props.threadId)
           }
           className="shrink-0"
         />

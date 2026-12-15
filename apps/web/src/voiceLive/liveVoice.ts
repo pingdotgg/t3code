@@ -2,6 +2,7 @@ import { getEnvironmentVoiceLiveUrl } from "@t3tools/client-runtime/voice-input"
 import {
   VOICE_LIVE_OUTPUT_SAMPLE_RATE,
   VoiceLiveEvent,
+  type EnvironmentId,
   type ThreadId,
   type VoiceLiveCommand,
 } from "@t3tools/contracts";
@@ -26,7 +27,6 @@ export type LiveVoicePhase =
   | "error";
 
 export type LiveVoiceSnapshot = {
-  readonly threadId: ThreadId;
   readonly phase: LiveVoicePhase;
   /** The reply being spoken, as it streams; cleared when the next reply starts. */
   readonly caption: string;
@@ -55,9 +55,16 @@ function rms(frame: Float32Array): number {
 // The same scale as dictation's meter, so a normal voice sits around the middle.
 const meterLevel = (frame: Float32Array) => Math.min(1, rms(frame) * 4);
 
+type LiveVoiceHooks = {
+  readonly onChange: () => void;
+  readonly onLevel: (level: number) => void;
+  /** The home screen sends this as a new chat, which voice then follows. */
+  readonly onStartThread: (task: string) => void;
+};
+
 class LiveVoiceSession {
-  private readonly listeners: () => void;
-  private readonly onLevel: (level: number) => void;
+  private readonly hooks: LiveVoiceHooks;
+  private focused: ThreadId | null;
   private readonly levelTimers = new Set<ReturnType<typeof setTimeout>>();
   private socket: WebSocket | null = null;
   private stream: MediaStream | null = null;
@@ -75,11 +82,10 @@ class LiveVoiceSession {
   private stopped = false;
   snapshot: LiveVoiceSnapshot;
 
-  constructor(threadId: ThreadId, onChange: () => void, onLevel: (level: number) => void) {
-    this.listeners = onChange;
-    this.onLevel = onLevel;
+  constructor(threadId: ThreadId | null, hooks: LiveVoiceHooks) {
+    this.hooks = hooks;
+    this.focused = threadId;
     this.snapshot = {
-      threadId,
       phase: "connecting",
       caption: "",
       task: null,
@@ -103,7 +109,7 @@ class LiveVoiceSession {
       capture.port.onmessage = ({ data }: MessageEvent<Float32Array | number | "stopped">) => {
         if (data instanceof Float32Array) this.handleFrame(data);
         // While a reply plays, the orb follows the reply instead.
-        else if (typeof data === "number" && this.sources.size === 0) this.onLevel(data);
+        else if (typeof data === "number" && this.sources.size === 0) this.hooks.onLevel(data);
       };
       this.input.createMediaStreamSource(this.stream).connect(capture);
       // The processor emits silence, keeping the graph running without playing the microphone.
@@ -138,9 +144,7 @@ class LiveVoiceSession {
     const socket = new WebSocket(url);
     socket.binaryType = "arraybuffer";
     this.socket = socket;
-    socket.addEventListener("open", () =>
-      this.send({ type: "start", threadId: this.snapshot.threadId }),
-    );
+    socket.addEventListener("open", () => this.send({ type: "start", threadId: this.focused }));
     socket.addEventListener("message", (event: MessageEvent<string | ArrayBuffer>) => {
       if (typeof event.data === "string") this.handleEvent(event.data);
       else this.play(event.data);
@@ -148,6 +152,12 @@ class LiveVoiceSession {
     socket.addEventListener("close", () => {
       if (!this.stopped) this.fail(m(msg("Live voice disconnected.")));
     });
+  }
+
+  focus(threadId: ThreadId | null): void {
+    if (threadId === this.focused) return;
+    this.focused = threadId;
+    this.send({ type: "focus", threadId });
   }
 
   private send(command: VoiceLiveCommand | Uint8Array<ArrayBuffer>): void {
@@ -184,6 +194,8 @@ class LiveVoiceSession {
       case "task":
         this.update({ task: event.status === "working" ? event.task : null });
         return;
+      case "start-thread":
+        return this.hooks.onStartThread(event.task);
       case "error":
         return this.fail(event.message);
     }
@@ -207,7 +219,7 @@ class LiveVoiceSession {
       this.quietFrames = 0;
       for (const buffered of this.preRoll) this.send(encodeSpeechPcm16(buffered));
       this.preRoll = [];
-      this.publish();
+      this.update({ caption: "" });
       return;
     }
     this.send(encodeSpeechPcm16(frame));
@@ -237,7 +249,7 @@ class LiveVoiceSession {
     const timer = setTimeout(
       () => {
         this.levelTimers.delete(timer);
-        this.onLevel(level);
+        this.hooks.onLevel(level);
       },
       (startAt - output.currentTime) * 1000,
     );
@@ -247,7 +259,7 @@ class LiveVoiceSession {
     source.addEventListener("ended", () => {
       this.sources.delete(source);
       if (this.sources.size > 0) return;
-      this.onLevel(0);
+      this.hooks.onLevel(0);
       this.publish();
     });
     if (wasSilent) this.publish();
@@ -259,14 +271,14 @@ class LiveVoiceSession {
     for (const timer of this.levelTimers) clearTimeout(timer);
     this.levelTimers.clear();
     this.playUntil = 0;
-    this.onLevel(0);
+    this.hooks.onLevel(0);
   }
 
   private fail(message: string): void {
     if (this.stopped) return;
     this.stop();
     this.snapshot = { ...this.snapshot, phase: "error", error: message, task: null };
-    this.listeners();
+    this.hooks.onChange();
   }
 
   private update(patch: Partial<Pick<LiveVoiceSnapshot, "caption" | "task">>): void {
@@ -288,7 +300,7 @@ class LiveVoiceSession {
               ? "thinking"
               : "listening";
     this.snapshot = { ...this.snapshot, phase };
-    this.listeners();
+    this.hooks.onChange();
   }
 }
 
@@ -299,6 +311,8 @@ function createLiveVoiceController() {
   const listeners = new Set<() => void>();
   // Voice levels arrive 20 times a second, so they skip React and go straight to the orb.
   const levelListeners = new Set<(level: number) => void>();
+  let environmentId: EnvironmentId | null = null;
+  let draftSender: ((text: string) => void) | null = null;
   const notify = () => {
     snapshot = session?.snapshot ?? null;
     for (const listener of listeners) listener();
@@ -320,21 +334,40 @@ function createLiveVoiceController() {
         levelListeners.delete(listener);
       };
     },
-    start: (prepared: PreparedConnection, threadId: ThreadId) => {
+    /** `threadId` is the chat on screen, or null on the home screen. */
+    start: (
+      prepared: PreparedConnection,
+      environment: EnvironmentId,
+      threadId: ThreadId | null,
+    ) => {
       stop();
-      const next = new LiveVoiceSession(
-        threadId,
-        () => {
+      environmentId = environment;
+      const next = new LiveVoiceSession(threadId, {
+        onChange: () => {
           if (session === next) notify();
         },
-        (level) => {
+        onLevel: (level) => {
           if (session !== next) return;
           for (const listener of levelListeners) listener(level);
         },
-      );
+        onStartThread: (task) => {
+          if (session === next) draftSender?.(task);
+        },
+      });
       session = next;
       notify();
       void next.start(prepared);
+    },
+    /** The chat on screen; one on another environment is out of this conversation's reach. */
+    focus: (environment: EnvironmentId, threadId: ThreadId | null) => {
+      session?.focus(environment === environmentId ? threadId : null);
+    },
+    /** The home composer on screen, which sends what voice asks for as a new chat. */
+    registerDraftSender: (send: (text: string) => void) => {
+      draftSender = send;
+      return () => {
+        if (draftSender === send) draftSender = null;
+      };
     },
     stop,
   };
