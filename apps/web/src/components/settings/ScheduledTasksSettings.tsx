@@ -3,7 +3,8 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   AlarmClockIcon,
   ArrowRightIcon,
@@ -82,14 +83,14 @@ import {
   useEnvironmentHttpBaseUrl,
   type EnvironmentPresentation,
 } from "../../state/environments";
-import { useProjects, useQuietThreadShell, useVisibleThreadShells } from "../../state/entities";
+import { useProjects, useQuietThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { usePaginatedBranches, useThreadSearch } from "../../state/queries";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
-import { threadFamilies } from "../../state/threads";
+import { environmentThreadShells, threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -1451,6 +1452,8 @@ function useScheduledTaskThread(environmentId: EnvironmentId, threadId: ThreadId
   return shell ?? family.data?.threads.find((row) => row.id === threadId) ?? null;
 }
 
+const EMPTY_SHELLS = Atom.make<ReadonlyArray<EnvironmentThreadShell>>(Object.freeze([]));
+
 function ScheduledTaskDestination({
   environmentId,
   projectId,
@@ -1481,7 +1484,7 @@ function ScheduledTaskDestination({
       : threadMode === "new_thread"
         ? gt`New thread each run`
         : gt`Started by the first run`;
-  const shells = useVisibleThreadShells(open);
+  const shells = useAtomValue(open ? environmentThreadShells.quietThreadShellsAtom : EMPTY_SHELLS);
   // Mounts older settled threads matching the query, which shells may leave out.
   useThreadSearch(open && projectId ? [environmentId] : [], query, {
     titlesOnly: true,
