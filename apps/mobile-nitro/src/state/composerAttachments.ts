@@ -498,7 +498,9 @@ function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
     shutterLabel: includeVideos
       ? mNow(msg("Tap for a photo or hold to record video with sound"))
       : mNow(msg("Take Photo")),
-    recordingLabel: mNow(msg("Recording")),
+    recordingLabel: mNow(msg("Recording video")),
+    startVideoLabel: mNow(msg("Record video")),
+    stopVideoLabel: mNow(msg("Stop recording video")),
   };
 }
 

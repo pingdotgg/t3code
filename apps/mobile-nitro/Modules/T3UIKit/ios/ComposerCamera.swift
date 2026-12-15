@@ -57,8 +57,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
   private let movie = AVCaptureMovieFileOutput()
   private let movieURL = FileManager.default.temporaryDirectory
     .appendingPathComponent("\(UUID().uuidString).mov")
-  private let shutterLabel: String
-  private let recordingLabel: String
+  private let options: AttachmentPickerOptions
   private let queue = DispatchQueue(label: "t3.composer-camera")
   private let panel = UIView()
   private let cancel = UIButton()
@@ -70,11 +69,10 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
 
   init(options: AttachmentPickerOptions, completion: CheckedContinuation<Capture?, Error>) {
     self.completion = completion
-    shutterLabel = options.shutterLabel
-    recordingLabel = options.recordingLabel
+    self.options = options
     super.init(nibName: nil, bundle: nil)
     modalPresentationStyle = .overFullScreen
-    shutter.accessibilityLabel = shutterLabel
+    shutter.accessibilityLabel = options.shutterLabel
     if options.includeVideos, options.maxVideoBytes > 0 {
       // AVFoundation's size stop is approximate and the MOV still needs its final metadata.
       movie.maxRecordedFileSize = max(1, Int64(options.maxVideoBytes * 0.95))
@@ -195,7 +193,23 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
     return false
   }
 
-  @objc private func shoot() { send(.tap(preview.bounds.size)) }
+  @objc private func shoot() {
+    send(phase == .recording ? .release : .tap(preview.bounds.size))
+  }
+
+  private func videoActions(for phase: Phase) -> [UIAccessibilityCustomAction]? {
+    guard options.includeVideos, options.maxVideoBytes > 0,
+      phase == .ready || phase == .recording
+    else { return nil }
+    let label = phase == .ready ? options.startVideoLabel : options.stopVideoLabel
+    return [
+      UIAccessibilityCustomAction(name: label) { [weak self] _ in
+        guard let self, self.phase == phase else { return false }
+        self.send(phase == .ready ? .hold(AVCaptureDevice.authorizationStatus(for: .audio)) : .release)
+        return true
+      }
+    ]
+  }
 
   @objc private func holdShutter(_ hold: UILongPressGestureRecognizer) {
     switch hold.state {
@@ -217,7 +231,8 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
     guard let next = phase.transition(event) else { return }
     phase = next
     disk.backgroundColor = (next == .recording ? UIColor.systemRed : UIColor.white).cgColor
-    shutter.accessibilityLabel = next == .recording ? recordingLabel : shutterLabel
+    shutter.accessibilityLabel = next == .recording ? options.recordingLabel : options.shutterLabel
+    shutter.accessibilityCustomActions = videoActions(for: next)
     switch next {
     case .starting: break
     case .ready:

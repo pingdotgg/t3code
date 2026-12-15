@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
@@ -174,9 +175,14 @@ internal class ComposerCamera(
       hold()
       true
     }
+    val slop = ViewConfiguration.get(activity).scaledTouchSlop
     shutter.setOnTouchListener { view, event ->
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> dispatch(Event.Press)
+        MotionEvent.ACTION_MOVE -> if (phase == Phase.Pressed &&
+          (event.x < -slop || event.x >= view.width + slop ||
+            event.y < -slop || event.y >= view.height + slop)
+        ) dispatch(Event.ReleaseOutside)
         MotionEvent.ACTION_UP -> when {
           phase.filming -> view.performClick()
           phase != Phase.Pressed -> Unit

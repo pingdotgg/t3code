@@ -184,8 +184,7 @@ function ComposerCamera({ request }: { request: Capture }) {
           requestingMicrophone.current = false;
         });
       }
-      if (!current) return;
-      dispatch("release");
+      if (current) dispatch("release");
       if (!result.granted && !result.canAskAgain && request.resolve(null)) {
         Dialog.alert(
           gt`Microphone access`,
@@ -302,16 +301,27 @@ function ComposerCamera({ request }: { request: Capture }) {
         accessibilityRole="button"
         accessibilityLabel={
           phase === "recording"
-            ? gt`Recording`
+            ? gt`Recording video`
             : canRecord
               ? gt`Tap for a photo or hold to record video with sound`
               : gt`Take Photo`
         }
+        accessibilityActions={
+          canRecord && phase === "ready"
+            ? [{ name: "startVideo", label: gt`Record video` }]
+            : phase === "recording"
+              ? [{ name: "stopVideo", label: gt`Stop recording video` }]
+              : undefined
+        }
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === "startVideo" && canRecord) dispatch("hold");
+          if (nativeEvent.actionName === "stopVideo" && phase === "recording") dispatch("release");
+        }}
         disabled={phase === "starting" || phase === "capturing" || phase === "stopping"}
         delayLongPress={400}
         onLongPress={canRecord ? () => dispatch("hold") : undefined}
         onPressOut={() => dispatch("release")}
-        onPress={() => void shoot()}
+        onPress={() => (phase === "recording" ? dispatch("release") : void shoot())}
         className="size-[80px] items-center justify-center rounded-full border-4 border-white bg-black/25 active:opacity-70 disabled:opacity-50"
       >
         <View

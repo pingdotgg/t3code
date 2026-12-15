@@ -30,6 +30,8 @@ export interface AttachmentPickerOptions {
   readonly maxVideoBytes: number;
   readonly shutterLabel: string;
   readonly recordingLabel: string;
+  readonly startVideoLabel: string;
+  readonly stopVideoLabel: string;
 }
 
 /** A picked file, copied under the cache directory's `composer-attachments/`. */
