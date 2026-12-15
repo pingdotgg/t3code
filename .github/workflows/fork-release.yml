@@ -443,12 +443,6 @@ jobs:
         working-directory: apps/mobile
         run: ./node_modules/.bin/expo prebuild --platform android --clean --no-install
 
-      - name: Cache Gradle dependencies
-        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
-        with:
-          cache-provider: basic
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-
       # Signs with the repository's release keystore when one is set, and
       # otherwise with the React Native template's public debug keystore.
       - name: Build release APK
