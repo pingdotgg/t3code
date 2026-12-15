@@ -5,7 +5,11 @@ import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { StoredHostPressureDismissals, threadHostPressureNote } from "./hostPressure.ts";
+import {
+  kindExplanation,
+  StoredHostPressureDismissals,
+  threadHostPressureNote,
+} from "./hostPressure.ts";
 import { SidebarClock } from "./sidebarClock.ts";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning.ts";
 
@@ -99,5 +103,21 @@ describe("SidebarHostPressureWarning", () => {
     assert.isNull(threadHostPressureNote(pressure(), ThreadId.make("thread-light"), true, m));
     assert.isNull(threadHostPressureNote(pressure({ memory: "elevated" }), heavyThread, true, m));
     assert.isNull(threadHostPressureNote(undefined, heavyThread, true, m));
+  });
+
+  it("explains a macOS memory warning by the local agents' memory, as apps/web", () => {
+    const m = messagesFor("en");
+    assert.strictEqual(
+      kindExplanation(
+        m,
+        "memory",
+        pressure({ macOSMemory: { since: 1, agentBytes: 3 * 1024 ** 3 } }),
+      ),
+      "Local agents and their tools use about 3.00 GB. macOS can include this in T3 Code’s memory total.",
+    );
+    assert.strictEqual(
+      kindExplanation(m, "memory", pressure({ macOSMemory: { since: 1, agentBytes: null } })),
+      "macOS can include local agents and their tools in T3 Code’s memory total.",
+    );
   });
 });

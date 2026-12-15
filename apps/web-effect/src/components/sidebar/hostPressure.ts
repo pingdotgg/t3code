@@ -1,4 +1,7 @@
-import { HostPressureDismissals } from "@t3tools/client-runtime/host-pressure-dismissals";
+import {
+  HostPressureDismissals,
+  macOSMemoryMessage,
+} from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
   EnvironmentId,
   HostPressure,
@@ -124,6 +127,8 @@ export function kindExplanation(
 ): string {
   switch (kind) {
     case "memory":
+      // apps/web: macOS's own warning counts agents in T3 Code's total, so it says how much.
+      if (pressure?.macOSMemory) return m(macOSMemoryMessage(pressure.macOSMemory, formatBytes));
       return m(
         msg`Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.`,
       );

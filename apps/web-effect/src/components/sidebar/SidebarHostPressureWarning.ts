@@ -443,6 +443,11 @@ function machinesDetails(
               .children(
                 [...new Set(entry.kinds.map((kind) => kindTitle(m, kind, null)))].join(" · "),
               ),
+          entry.kinds.includes("memory") &&
+            entry.pressure.macOSMemory &&
+            h.p
+              .class("mt-1 text-2xs text-muted-foreground")
+              .children(kindExplanation(m, "memory", entry.pressure)),
           agentList(h, m, entry, rows),
         ),
     ),
