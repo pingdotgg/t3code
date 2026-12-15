@@ -3,7 +3,7 @@ import {
   groupRowsEqual,
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
-import { msg, plural, part as gtPart } from "gt-react-native";
+import { type M, mSource, msg, plural, part as gtPart } from "gt-react-native";
 import {
   canSnooze,
   effectiveSnoozed,
@@ -69,7 +69,7 @@ import type { ThreadMoveAvailability } from "./threadOrder";
 
 import { relativeTime } from "../../lib/time";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 import {
   applyPendingThreadOrder,
@@ -105,7 +105,7 @@ export function resolveThreadListSnoozePresets(
     readonly now: string;
     readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<SnoozePreset> {
   return input.secondary === "snooze"
     ? resolveSnoozePresets(new Date(input.now), presetOptions(input.presets), resolve)
@@ -140,12 +140,15 @@ function presetOptions(presets: ReadonlyArray<SnoozePresetSetting> | undefined) 
   return presets ? { presets } : {};
 }
 
-export function resolveThreadListSnoozeMenuSelection(input: {
-  readonly event: string;
-  readonly displayedPresets: ReadonlyArray<SnoozePreset>;
-  readonly now: Date;
-  readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
-}):
+export function resolveThreadListSnoozeMenuSelection(
+  input: {
+    readonly event: string;
+    readonly displayedPresets: ReadonlyArray<SnoozePreset>;
+    readonly now: Date;
+    readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
+  },
+  m: M,
+):
   | { readonly _tag: "selected"; readonly preset: SnoozePreset }
   | { readonly _tag: "expired" }
   | { readonly _tag: "not-snooze" } {
@@ -239,7 +242,7 @@ export { resolveThreadListStatus, resolveThreadListRowStatus };
 
 export function threadListShowMoreAccessibilityLabel(
   hiddenCount: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return resolve(
     msg`${plural(
@@ -264,7 +267,7 @@ export function threadListRowAccessibilityLabel(
     readonly hasQueuedMessages: boolean;
     readonly regeneratingTitle: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   // Mirrors the row's meta line: a card shows Woke, else its status, else the time.
   const meta =
@@ -549,7 +552,7 @@ export function buildThreadListRowItems(input: {
   readonly groupHeadings?: ThreadListLayout["groupHeadings"];
   readonly resolve?: MessageResolver;
 }): ThreadListRowItem[] {
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mSource;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const headings = input.groupHeadings ?? [];
   // A Snoozed heading that shows one wake time for its rows replaces their own labels.

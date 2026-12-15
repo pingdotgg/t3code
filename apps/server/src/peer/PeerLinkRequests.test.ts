@@ -24,18 +24,21 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as HandoffTestkit from "./handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -43,17 +46,8 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
-import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
-import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import {
@@ -63,7 +57,6 @@ import {
   servePeer,
   type ServedPeer,
 } from "./PeerLinks.testkit.ts";
-import * as RemoteDelegation from "./RemoteDelegation.ts";
 
 // The laptop's agent asks the user to link the box. The laptop is its real
 // orchestrator and toolkit; the box is its real descriptor and MCP OAuth on a
@@ -124,89 +117,67 @@ const scope: McpInvocationContext.McpInvocationScope = {
   issuedAt: 1,
 };
 
-/** A real orchestrator and links; the wrapper can hold a link in progress. */
-const makeLaptopWith = (
-  wrapLinks?: (links: PeerLinks.PeerLinks["Service"]) => PeerLinks.PeerLinks["Service"],
-) =>
-  Effect.gen(function* () {
-    const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
-    const answering =
-      wrapLinks === undefined
-        ? linking
-        : Context.add(
-            linking,
-            PeerLinks.PeerLinks,
-            wrapLinks(Context.get(linking, PeerLinks.PeerLinks)),
-          );
-    // The orchestrator's own database, apart from the one links are kept in.
-    const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
-    const layerDatabase = Layer.succeedContext(database);
-    const layerOrchestrator = Layer.mergeAll(
-      layerDatabase,
-      ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
-      ProviderReplayHarness.layerWithRegistry(
-        { name: "peer-link-requests" },
-        ProviderAdapterRegistry.layerFromAdapters([adapter]),
-        {
-          databaseLayer: layerDatabase,
-          runEffectWorker: false,
-          continuationRequests: Layer.succeed(
-            ProviderContinuationRequests.ProviderContinuationRequests,
-            { offer: () => Effect.void, take: Effect.never },
-          ),
-        },
-      ),
-    );
-    const layerThreads = ThreadManagement.layer.pipe(
-      Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-      Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
-    );
-    const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
-      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-      Layer.provideMerge(PeerLinkRequests.layer),
-      Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-      Layer.provide(
-        Layer.merge(Layer.mock(RemoteDelegation.RemoteDelegation)({}), HandoffTestkit.layerUnused),
-      ),
-      Layer.provide(Layer.succeedContext(answering)),
-      Layer.provide(NodeCrypto.layer),
-      Layer.provideMerge(layerThreads),
-      Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
-      Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-      Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-      Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-      Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-      Layer.provide(Layer.mock(ThreadLaunch.ThreadLaunchService)({})),
-      Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-      Layer.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-link-requests-" }).pipe(
-          Layer.provide(NodeServices.layer),
+/** A real orchestrator and links. */
+const makeLaptop = Effect.gen(function* () {
+  const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+  // The orchestrator's own database, apart from the one links are kept in.
+  const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+  const layerDatabase = Layer.succeedContext(database);
+  const layerOrchestrator = Layer.mergeAll(
+    layerDatabase,
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "peer-link-requests" },
+      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+      {
+        databaseLayer: layerDatabase,
+        runEffectWorker: false,
+        continuationRequests: Layer.succeed(
+          ProviderContinuationRequests.ProviderContinuationRequests,
+          { offer: () => Effect.void, take: Effect.never },
         ),
+      },
+    ),
+  );
+  const layerThreads = ThreadManagement.layer.pipe(
+    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+  );
+  const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provideMerge(PeerLinkRequests.layer),
+    Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(Layer.succeedContext(linking)),
+    Layer.provide(NodeCrypto.layer),
+    Layer.provideMerge(layerThreads),
+    Layer.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-link-requests-" }).pipe(
+        Layer.provide(NodeServices.layer),
       ),
-      Layer.provide(NodeServices.layer),
-      Layer.fresh,
-    );
-    const here = yield* Layer.build(layerHere);
-    const server = Context.get(here, McpServer.McpServer);
-    return {
-      links: Context.get(linking, PeerLinks.PeerLinks),
-      linksSql: Context.get(linking, SqlClient.SqlClient),
-      requests: Context.get(here, PeerLinkRequests.PeerLinkRequests),
-      threads: Context.get(here, ThreadManagement.ThreadManagementService),
-      orchestrator: Context.get(here, Orchestrator.OrchestratorV2),
-      sink: Context.get(here, EventSink.EventSinkV2),
-      projections: Context.get(here, ProjectionStore.ProjectionStoreV2),
-      sql: Context.get(database, SqlClient.SqlClient),
-      call: (args: Record<string, unknown>, callScope = scope) =>
-        server
-          .callTool({ name: "t3_environment_link", arguments: args })
-          .pipe(
-            Effect.provideService(McpInvocationContext.McpInvocationContext, callScope),
-            Effect.provideService(McpSchema.McpServerClient, mcpClient),
-          ),
-    };
-  });
-const makeLaptop = makeLaptopWith();
+    ),
+    Layer.provide(NodeServices.layer),
+    Layer.fresh,
+  );
+  const here = yield* Layer.build(layerHere);
+  const server = Context.get(here, McpServer.McpServer);
+  return {
+    links: Context.get(linking, PeerLinks.PeerLinks),
+    requests: Context.get(here, PeerLinkRequests.PeerLinkRequests),
+    threads: Context.get(here, ThreadManagement.ThreadManagementService),
+    orchestrator: Context.get(here, Orchestrator.OrchestratorV2),
+    sink: Context.get(here, EventSink.EventSinkV2),
+    projections: Context.get(here, ProjectionStore.ProjectionStoreV2),
+    sql: Context.get(database, SqlClient.SqlClient),
+    call: (args: Record<string, unknown>, callScope = scope) =>
+      server
+        .callTool({ name: "t3_environment_link", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, callScope),
+          Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        ),
+  };
+});
 type Laptop = Effect.Success<typeof makeLaptop>;
 
 /** The laptop's thread, mid-turn when its agent asks, in `runtimeMode`. */
@@ -432,7 +403,7 @@ const errorOf = (result: McpSchema.CallToolResult) => {
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
 
-/** Runs `effect` a year from now, when every link made today has expired. */
+/** Runs `effect` a year from now without advancing TestClock through Scheduler's 5s tick loop. */
 const afterLinksExpire = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock;
@@ -518,7 +489,7 @@ it.effect("a link answer holds only the follow-up that requested it", () =>
   }),
 );
 
-it.live("the agent asks without waiting, and the user links the box after its turn ended", () =>
+it.effect("the agent asks without waiting, and the user links the box after its turn ended", () =>
   withBoth((a, b) =>
     Effect.gen(function* () {
       yield* seedThread(a);
@@ -688,75 +659,75 @@ it.live("the agent asks without waiting, and the user links the box after its tu
   ),
 );
 
-it.live("a declined request links nothing and tells the agent", () =>
-  withBoth((a, b) =>
-    Effect.gen(function* () {
-      yield* seedThread(a);
-      yield* a.call({ url: b.url });
-      const card = yield* pendingCard(a);
-      yield* a.requests.answer({ threadId, turnItemId: card.id, answer: { type: "decline" } });
-      expect(Option.isNone(yield* a.links.get(box.environmentId))).toBe(true);
-      expect(yield* cardOf(a)).toMatchObject({ status: "cancelled", linkStatus: "declined" });
-      const { messages } = yield* outcomeMessages(a);
-      expect(messages).toHaveLength(1);
-      expect(messages[0]).toMatchObject({
-        notification: { outcome: "cancelled", summary: `Declined to link ${b.url}` },
-      });
-      expect(messages[0]!.text).toContain("declined");
-    }),
-  ),
+it.effect("a declined request links nothing and tells the agent", () =>
+  Effect.gen(function* () {
+    const a = yield* makeLaptop;
+    const url = "https://box.example";
+    yield* seedThread(a);
+    yield* a.call({ url });
+    const card = yield* pendingCard(a);
+    yield* a.requests.answer({ threadId, turnItemId: card.id, answer: { type: "decline" } });
+    expect(Option.isNone(yield* a.links.get(box.environmentId))).toBe(true);
+    expect(yield* cardOf(a)).toMatchObject({ status: "cancelled", linkStatus: "declined" });
+    const { messages } = yield* outcomeMessages(a);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      notification: { outcome: "cancelled", summary: `Declined to link ${url}` },
+    });
+    expect(messages[0]!.text).toContain("declined");
+  }),
 );
 
-it.live("stopping the thread closes its open card, which then takes no answer", () =>
-  withBoth((a, b) =>
-    Effect.gen(function* () {
-      yield* seedThread(a);
-      yield* a.call({ url: b.url });
-      const card = yield* pendingCard(a);
-      yield* a.orchestrator.dispatch({
-        type: "thread.stop",
-        commandId: CommandId.make("command:stop:laptop"),
+it.effect("stopping the thread closes its open card, which then takes no answer", () =>
+  Effect.gen(function* () {
+    const a = yield* makeLaptop;
+    const url = "https://box.example";
+    yield* seedThread(a);
+    yield* a.call({ url });
+    const card = yield* pendingCard(a);
+    yield* a.orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("command:stop:laptop"),
+      threadId,
+    });
+    expect(yield* cardOf(a)).toMatchObject({ status: "cancelled", linkStatus: "cancelled" });
+    const late = yield* a.requests
+      .answer({
         threadId,
-      });
-      expect(yield* cardOf(a)).toMatchObject({ status: "cancelled", linkStatus: "cancelled" });
-      const late = yield* a.requests
-        .answer({
-          threadId,
-          turnItemId: card.id,
-          answer: { type: "link", urls: [b.url], access: "auto", pairingCode: "late-code" },
-        })
-        .pipe(Effect.flip);
-      expect(late.reason).toBe("already_answered");
-      expect(Option.isNone(yield* a.links.get(box.environmentId))).toBe(true);
-      // An answer already linking when Stop landed keeps the card closed and wakes nobody.
-      yield* a.orchestrator.dispatch({
-        type: "link_request.record",
-        commandId: CommandId.make("command:late-answer:laptop"),
-        threadId,
-        runId,
-        nodeId: rootNode,
         turnItemId: card.id,
-        url: card.url,
-        reason: card.reason,
-        linkStatus: "declined",
-        wake: {
-          messageId: MessageId.make("message:late-answer"),
-          text: "The user declined.",
-          notification: {
-            source: { kind: "background_task" },
-            outcome: "cancelled",
-            summary: "Declined",
-          },
+        answer: { type: "link", urls: [url], access: "auto", pairingCode: "late-code" },
+      })
+      .pipe(Effect.flip);
+    expect(late.reason).toBe("already_answered");
+    expect(Option.isNone(yield* a.links.get(box.environmentId))).toBe(true);
+    // An answer already linking when Stop landed keeps the card closed and wakes nobody.
+    yield* a.orchestrator.dispatch({
+      type: "link_request.record",
+      commandId: CommandId.make("command:late-answer:laptop"),
+      threadId,
+      runId,
+      nodeId: rootNode,
+      turnItemId: card.id,
+      url: card.url,
+      reason: card.reason,
+      linkStatus: "declined",
+      wake: {
+        messageId: MessageId.make("message:late-answer"),
+        text: "The user declined.",
+        notification: {
+          source: { kind: "background_task" },
+          outcome: "cancelled",
+          summary: "Declined",
         },
-      });
-      expect(yield* cardOf(a)).toMatchObject({ status: "cancelled", linkStatus: "cancelled" });
-      // The user stopped the thread: nothing wakes the agent.
-      expect((yield* outcomeMessages(a)).messages).toHaveLength(0);
-    }),
-  ),
+      },
+    });
+    expect(yield* cardOf(a)).toMatchObject({ status: "cancelled", linkStatus: "cancelled" });
+    // The user stopped the thread: nothing wakes the agent.
+    expect((yield* outcomeMessages(a)).messages).toHaveLength(0);
+  }),
 );
 
-it.live("a steer that restarts the turn leaves its open card answerable", () =>
+it.effect("a steer that restarts the turn leaves its open card answerable", () =>
   withBoth((a, b) =>
     Effect.gen(function* () {
       yield* seedThread(a);
@@ -780,7 +751,7 @@ it.live("a steer that restarts the turn leaves its open card answerable", () =>
   ),
 );
 
-it.live("a code the box refuses fails the request with its reason, and links nothing", () =>
+it.effect("a code the box refuses fails the request with its reason, and links nothing", () =>
   withBoth((a, b) =>
     Effect.gen(function* () {
       yield* seedThread(a);
@@ -809,27 +780,25 @@ it.live("a code the box refuses fails the request with its reason, and links not
   ),
 );
 
-it.live("an agent below full access may not ask, and no card is shown", () =>
-  withBoth((a, b) =>
-    Effect.gen(function* () {
-      yield* seedThread(a, "auto");
-      const refused = yield* a.call({ url: b.url });
-      expect(errorOf(refused)).toMatchObject({ code: "capability_denied" });
-      expect(yield* cardOf(a)).toBeUndefined();
-    }),
-  ),
+it.effect("an agent below full access may not ask, and no card is shown", () =>
+  Effect.gen(function* () {
+    const a = yield* makeLaptop;
+    yield* seedThread(a, "auto");
+    const refused = yield* a.call({ url: "https://box.example" });
+    expect(errorOf(refused)).toMatchObject({ code: "capability_denied" });
+    expect(yield* cardOf(a)).toBeUndefined();
+  }),
 );
 
-it.live("work another environment's link started may not ask, and no card is shown", () =>
-  withBoth((a, b) =>
-    Effect.gen(function* () {
-      yield* seedThread(a, "full-access", { sessionId: "session:desk", label: "T3 Code · Desk" });
-      const refused = yield* a.call({ url: b.url });
-      expect(errorOf(refused)).toMatchObject({ code: "capability_denied" });
-      expect(errorOf(refused).message).toContain("T3 Code · Desk");
-      expect(yield* cardOf(a)).toBeUndefined();
-    }),
-  ),
+it.effect("work another environment's link started may not ask, and no card is shown", () =>
+  Effect.gen(function* () {
+    const a = yield* makeLaptop;
+    yield* seedThread(a, "full-access", { sessionId: "session:desk", label: "T3 Code · Desk" });
+    const refused = yield* a.call({ url: "https://box.example" });
+    expect(errorOf(refused)).toMatchObject({ code: "capability_denied" });
+    expect(errorOf(refused).message).toContain("T3 Code · Desk");
+    expect(yield* cardOf(a)).toBeUndefined();
+  }),
 );
 
 it.live(
@@ -872,7 +841,7 @@ it.live(
     ),
 );
 
-it.live("naming a machine that is already linked returns the link at once, with no card", () =>
+it.effect("naming a machine that is already linked returns the link at once, with no card", () =>
   withBoth((a, b) =>
     Effect.gen(function* () {
       yield* seedThread(a);
@@ -894,7 +863,7 @@ it.live("naming a machine that is already linked returns the link at once, with 
   ),
 );
 
-it.live("a link that expired goes through the card, so the user can link it again", () =>
+it.effect("a link that expired goes through the card, so the user can link it again", () =>
   withBoth((a, b) =>
     Effect.gen(function* () {
       yield* seedThread(a);
@@ -917,7 +886,7 @@ it.live("a link that expired goes through the card, so the user can link it agai
   ),
 );
 
-it.live(
+it.effect(
   "a card for a machine named by id keeps it, and the user may keep a link it already has",
   () =>
     withBoth((a, b) =>
@@ -1001,7 +970,7 @@ const recordCard = (
     return id;
   });
 
-it.live("a link ends older cards that asked for the same machine by hint, id or address", () =>
+it.effect("a link ends older cards that asked for the same machine by hint, id or address", () =>
   withBoth((a, b) =>
     Effect.gen(function* () {
       yield* seedThread(a);

@@ -1,3 +1,7 @@
+import * as Path from "effect/Path";
+import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
+import { ServerConfig } from "../../config.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { recordCodexSteers } from "./CodexSteerReceipts.ts";
 import {
@@ -22,6 +26,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ServerSettingsError,
   ThreadId,
   TurnItemId,
   type ServerProviderModel,
@@ -37,6 +42,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
@@ -66,7 +72,7 @@ import {
   type FakeCodexClientOptions,
 } from "./CodexFakeClient.ts";
 
-const layerAdapterTest = AdapterHarness.testLayer();
+const layerAdapterTest = Layer.merge(AdapterHarness.testLayer(), ServerSettings.layerTest());
 const isProviderAdapterEventStreamError = Schema.is(
   ProviderAdapter.ProviderAdapterEventStreamError,
 );
@@ -646,6 +652,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
+    readonly sampleUsage?: CodexAdapter.CodexAdapterOptions["sampleUsage"];
     readonly promptSuggestions?: Effect.Effect<boolean>;
     readonly backgroundCompaction?: Effect.Effect<boolean>;
     readonly attachmentsDir?: string;
@@ -684,6 +691,12 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     fileSystem: yield* FileSystem.FileSystem,
     idAllocator: yield* IdAllocator.IdAllocatorV2,
     serverConfig,
+    sampleUsage:
+      options.sampleUsage ??
+      (yield* CodexSampleUsage.CodexSampleUsage.pipe(
+        Effect.provide(CodexSampleUsage.layer),
+        Effect.provideService(ServerConfig, serverConfig),
+      )),
     continuationRequests: {
       offer: (request) =>
         Effect.sync(() => {
@@ -1043,6 +1056,159 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           else assert.notProperty(kept, "approved");
         }
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { serverName: "t3-code-direct", offersAlways: false },
+    { serverName: "deploys", offersAlways: true },
+  ])(
+    "offers Always allow for $serverName tool approvals: $offersAlways",
+    ({ serverName, offersAlways }) =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `mcp-persist-${serverName}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                  threadId,
+                  turnId,
+                  serverName,
+                  mode: "form",
+                  message: `Allow the ${serverName} MCP server to run tool "delegate_task"?`,
+                  _meta: { persist: ["session", "always"] },
+                  requestedSchema: { type: "object", properties: {} },
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("Delegate a task.", {
+          runtimePolicy: { runtimeMode: "approval-required" },
+        });
+        const request = yield* turn.awaitRequest();
+        const item = harness.turnItems().findLast((entry) => entry.type === "approval_request");
+        const decisions =
+          item?.type === "approval_request"
+            ? (item.options ?? []).map((option) => option.decision)
+            : [];
+        assert.include(decisions, "acceptForSession");
+        assert.equal(decisions.includes("acceptAlways"), offersAlways);
+        yield* turn.respond({ requestId: request.id, decision: "cancel" });
+        yield* turn.awaitTerminal();
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("remembers a built-in tool across Codex sessions and asks again after revocation", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const responses: unknown[] = [];
+      let toolName = "delegate_task";
+      const open = Effect.fnUntraced(function* (scenario: string) {
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+        });
+        return yield* openCodexHarness({
+          scenario,
+          runtimePolicy: { runtimeMode: "approval-required" },
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                const response = yield* controller.sendServerRequest(
+                  "mcpServer/elicitation/request",
+                  {
+                    threadId,
+                    turnId,
+                    serverName: "t3-code-direct",
+                    mode: "form",
+                    message: `Allow the t3-code-direct MCP server to run tool "${toolName}"?`,
+                    _meta: {
+                      codex_approval_kind: "mcp_tool_call",
+                      tool_name: toolName,
+                      persist: ["session", "always"],
+                    },
+                    requestedSchema: { type: "object", properties: {} },
+                  },
+                );
+                responses.push(response);
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+      });
+
+      const first = yield* open("mcp-approval-first");
+      const original = yield* first.thread.startTurn("Delegate a task.");
+      const request = yield* original.awaitRequest();
+      const item = first.harness.turnItems().findLast((entry) => entry.type === "approval_request");
+      assert.deepEqual(
+        item?.options?.find((option) => option.decision === "acceptAlways"),
+        {
+          decision: "acceptAlways",
+          label: "Always allow in this project",
+          scope: "project",
+        },
+      );
+      yield* original.respond({ requestId: request.id, decision: "acceptAlways" });
+      yield* original.awaitTerminal();
+
+      const saved = {
+        projectId: first.thread.appThread.projectId,
+        instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+        server: "t3-code-direct",
+        tool: "delegate_task",
+      } as const;
+      assert.deepEqual((yield* serverSettings.getSettings).codexMcpToolApprovals, [saved]);
+      const second = yield* open("mcp-approval-second");
+      yield* second.thread.turn("Delegate a task in a new thread.");
+      assert.isEmpty(second.harness.requests());
+      assert.deepEqual(responses, [
+        { action: "accept", content: {} },
+        { action: "accept", content: {} },
+      ]);
+
+      toolName = "t3_thread_wait";
+      const otherTool = yield* second.thread.startTurn("Wait for a thread.");
+      const waitRequest = yield* otherTool.awaitRequest();
+      yield* otherTool.respond({ requestId: waitRequest.id, decision: "cancel" });
+      yield* otherTool.awaitTerminal();
+
+      yield* serverSettings.updateSettings({ revokeCodexMcpToolApprovals: [saved] });
+      toolName = "delegate_task";
+      const afterRevoke = yield* second.thread.startTurn("Delegate again.");
+      const afterRevokeRequest = yield* afterRevoke.awaitRequest();
+      yield* afterRevoke.respond({ requestId: afterRevokeRequest.id, decision: "accept" });
+      yield* afterRevoke.awaitTerminal();
+      assert.isEmpty((yield* serverSettings.getSettings).codexMcpToolApprovals);
+
+      const readOnly = yield* open("mcp-approval-write-failure").pipe(
+        Effect.provideService(ServerSettings.ServerSettingsService, {
+          ...serverSettings,
+          updateSettings: () =>
+            Effect.fail(new ServerSettingsError({ operation: "write-file", settingsPath: "test" })),
+        }),
+      );
+      const unsaved = yield* readOnly.thread.startTurn("Delegate with read-only settings.");
+      const unsavedRequest = yield* unsaved.awaitRequest();
+      yield* unsaved.respond({ requestId: unsavedRequest.id, decision: "acceptAlways" });
+      yield* unsaved.awaitTerminal();
+      assert.deepEqual(responses.at(-1), { action: "accept", content: {} });
+      assert.isTrue(
+        readOnly.harness
+          .turnItems()
+          .some(
+            (entry) => entry.type === "system_notice" && entry.message.includes("delegate_task"),
+          ),
+      );
+      assert.isEmpty((yield* serverSettings.getSettings).codexMcpToolApprovals);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([
@@ -1714,23 +1880,25 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   it.effect("samples a next-prompt suggestion only when enabled for the turn", () =>
     Effect.gen(function* () {
       const enabled = yield* Ref.make(true);
-      const { harness, thread, controller } = yield* openCodexHarness({
-        scenario: "prompt-suggestion",
-        promptSuggestions: Ref.get(enabled),
-        client: {
-          onRequest: (method, params, _ctrl, fallback) =>
-            method === "thread/sample"
-              ? Effect.succeed({
-                  sourceTurnId: (params as { readonly expectedTurnId: string }).expectedTurnId,
-                  responseId: "resp-suggest",
-                  text: "  add tests for subtract\n",
-                  inputTokens: 11448,
-                  cachedInputTokens: 11264,
-                  outputTokens: 16,
-                })
-              : fallback(),
+      const { harness, thread, controller, serverConfig, nativeThreadId } = yield* openCodexHarness(
+        {
+          scenario: "prompt-suggestion",
+          promptSuggestions: Ref.get(enabled),
+          client: {
+            onRequest: (method, params, _ctrl, fallback) =>
+              method === "thread/sample"
+                ? Effect.succeed({
+                    sourceTurnId: (params as { readonly expectedTurnId: string }).expectedTurnId,
+                    responseId: "resp-suggest",
+                    text: "  add tests for subtract\n",
+                    inputTokens: 11448,
+                    cachedInputTokens: 11264,
+                    outputTokens: 16,
+                  })
+                : fallback(),
+          },
         },
-      });
+      );
       const { turn: first } = yield* thread.turn("Add a subtract function.");
       const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
       assert.deepEqual(suggestion, {
@@ -1740,6 +1908,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         runId: first.runId,
         text: "add tests for subtract",
       });
+
+      const fs = yield* FileSystem.FileSystem;
+      const receipt = yield* fs.readFileString(
+        `${CodexSampleUsage.instanceDirectory(yield* Path.Path, serverConfig.stateDir, CodexAdapter.CODEX_DEFAULT_INSTANCE_ID)}/${encodeURIComponent(nativeThreadId())}.jsonl`,
+      );
+      assert.include(receipt, '"response_id":"resp-suggest"');
+      assert.include(receipt, '"cached_input_tokens":11264');
+      assert.notInclude(receipt, "add tests for subtract");
 
       yield* Ref.set(enabled, false);
       yield* thread.turn("Continue the task.");
@@ -1751,6 +1927,56 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         (sampleRequests[0]?.params as { readonly prompt?: string })?.prompt,
         PROMPT_SUGGESTION_INSTRUCTION,
       );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps suggestions when recording usage fails", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "suggestion-usage-failure",
+        promptSuggestions: Effect.succeed(true),
+        sampleUsage: {
+          record: () =>
+            Effect.fail(
+              new CodexSampleUsage.CodexSampleUsageWriteError({
+                stage: "usage.append",
+                cause: "disk unavailable",
+              }),
+            ),
+        },
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/sample" ? Effect.succeed({ text: "Add tests" }) : fallback(),
+        },
+      });
+      yield* thread.turn("Continue the task.");
+      assert.equal((yield* harness.awaitEventOf("prompt_suggestion.updated")).text, "Add tests");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("records sample usage when the sample has no suggestion", () =>
+    Effect.gen(function* () {
+      const recorded = yield* Deferred.make<unknown>();
+      const response = {
+        text: null,
+        responseId: "empty-sample",
+        inputTokens: 100,
+        cachedInputTokens: 80,
+        outputTokens: 5,
+      };
+      const { thread } = yield* openCodexHarness({
+        scenario: "empty-suggestion",
+        promptSuggestions: Effect.succeed(true),
+        sampleUsage: {
+          record: (sample) => Deferred.succeed(recorded, sample.response).pipe(Effect.asVoid),
+        },
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/sample" ? Effect.succeed(response) : fallback(),
+        },
+      });
+      yield* thread.turn("Continue the task.");
+      assert.deepEqual(yield* Deferred.await(recorded), response);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -4611,6 +4837,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
 
   it.effect("captures an MCP app's resource and holds the turn open until it lands", () =>
     Effect.gen(function* () {
+      const allowCapture = yield* Deferred.make<void>();
       const { harness, thread, serverConfig, hasPendingBackgroundWork } = yield* openCodexHarness({
         scenario: "codex-mcp-app-capture",
         client: {
@@ -4646,10 +4873,14 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
               yield* controller.completeTurn({ threadId, turnId, status: "completed" });
             }),
           onRequest: (method, _params, _ctrl, fallback) =>
-            method === "mcpServer/resource/read" ? Effect.succeed(mcpResourceResult) : fallback(),
+            method === "mcpServer/resource/read"
+              ? Deferred.await(allowCapture).pipe(Effect.as(mcpResourceResult))
+              : fallback(),
         },
       });
       yield* thread.turn("Show the weather in Oslo.");
+      assert.isTrue(yield* hasPendingBackgroundWork);
+      yield* Deferred.succeed(allowCapture, undefined);
       const completedEvent = yield* harness.awaitEventOf(
         "turn_item.updated",
         (e) => e.turnItem.type === "dynamic_tool" && e.turnItem.status === "completed",
