@@ -2438,7 +2438,7 @@ it.effect("keeps the conversation title and the transcript tail within the conte
   const test = setup();
   const threadId = ThreadId.make("draft-long-transcript");
   const base = projection(threadId);
-  const longText = `${"x".repeat(20_000)}TRANSCRIPT_TAIL`;
+  const longText = `TRANSCRIPT_HEAD${"x".repeat(20_000)}TRANSCRIPT_TAIL`;
   test.projections.set(threadId, {
     ...base,
     thread: { ...base.thread, title: "Fix issue creation" },
@@ -2468,8 +2468,10 @@ it.effect("keeps the conversation title and the transcript tail within the conte
     });
     assert.equal(test.draftRequests.length, 1);
     const context = test.draftRequests[0]!.context;
-    assert.isAtMost(context.length, 16_000);
+    assert.isAtMost(context.length, 7_000);
     assert.isTrue(context.startsWith("Conversation title: Fix issue creation"));
+    assert.include(context, "TRANSCRIPT_HEAD");
+    assert.include(context, "[...]");
     assert.include(context, "TRANSCRIPT_TAIL");
     assert.include(context, "Additional context:\nExtra user note");
     assert.isTrue(context.endsWith("Additional context:\nExtra user note"));

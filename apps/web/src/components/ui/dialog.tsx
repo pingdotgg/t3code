@@ -254,8 +254,9 @@ function DialogPanel({
   return (
     <ScrollArea scrollFade={scrollFade}>
       <div
+        // Isolate painting from dialog-glass backdrop-filter so focusing a <textarea> inside ScrollArea does not drop the layer in Chromium.
         className={cn(
-          "space-y-4 p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-footer]:not(.border-t))]:pb-1",
+          "isolate space-y-4 p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-footer]:not(.border-t))]:pb-1",
           className,
         )}
         data-slot="dialog-panel"

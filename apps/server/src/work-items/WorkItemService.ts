@@ -1588,6 +1588,7 @@ const make = Effect.gen(function* () {
             .map((message) => `${message.role}: ${message.text}`)
             .join("\n\n");
           const maxContextLength = 16_000;
+          const maxTranscriptLength = 6_000;
           const titleHeader = thread.title.trim()
             ? `Conversation title: ${thread.title.trim()}`.slice(0, maxContextLength)
             : "";
@@ -1601,9 +1602,20 @@ const make = Effect.gen(function* () {
               : "";
           const reservedLength =
             titleHeader.length + userContext.length + (titleHeader ? 2 : 0) + (userContext ? 2 : 0);
-          const transcriptBudget = Math.max(0, maxContextLength - reservedLength);
-          const transcriptTail = transcriptBudget > 0 ? transcript.slice(-transcriptBudget) : "";
-          context = [titleHeader, transcriptTail, userContext].filter(Boolean).join("\n\n").trim();
+          const transcriptBudget = Math.min(
+            maxTranscriptLength,
+            Math.max(0, maxContextLength - reservedLength),
+          );
+          const truncationMarker = "\n\n[...]\n\n";
+          const transcriptSlice =
+            transcriptBudget <= 0
+              ? ""
+              : transcript.length <= transcriptBudget
+                ? transcript
+                : transcriptBudget > truncationMarker.length + 400
+                  ? `${transcript.slice(0, Math.floor((transcriptBudget - truncationMarker.length) * 0.35))}${truncationMarker}${transcript.slice(-(transcriptBudget - truncationMarker.length - Math.floor((transcriptBudget - truncationMarker.length) * 0.35)))}`
+                  : transcript.slice(-transcriptBudget);
+          context = [titleHeader, transcriptSlice, userContext].filter(Boolean).join("\n\n").trim();
         }
         if (!context)
           return yield* new WorkItemError({
