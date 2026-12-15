@@ -1,10 +1,7 @@
 import { CommandId } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import * as Cache from "effect/Cache";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -26,15 +23,6 @@ const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(func
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fs = yield* FileSystem.FileSystem;
-  // A path that fails to resolve may be a worktree still being created, so only successes are kept.
-  const cache = yield* Cache.makeWith((path: string) => fs.realPath(path), {
-    capacity: 2_048,
-    timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.seconds(30) : Duration.zero),
-  });
-  const realPath = (path: string, refresh = false) =>
-    (refresh ? Cache.refresh(cache, path) : Cache.get(cache, path)).pipe(
-      Effect.orElseSucceed(() => null),
-    );
   const opts = { concurrency: 16 };
   return Effect.fn("WorktreeBranchSync.reconcile")(function* (input: {
     readonly cwd: string;
@@ -47,8 +35,11 @@ const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(func
       new Set(paths.map((thread) => thread.worktreePath)),
       // Per-path loop; reconcile owns the span.
       Effect.fnUntraced(function* (worktreePath) {
-        const resolved = worktreePath === input.cwd ? worktreePath : yield* realPath(worktreePath);
-        if (resolved === input.cwd) matchingPaths.add(worktreePath);
+        const realPath =
+          worktreePath === input.cwd
+            ? worktreePath
+            : yield* fs.realPath(worktreePath).pipe(Effect.orElseSucceed(() => null));
+        if (realPath === input.cwd) matchingPaths.add(worktreePath);
       }),
       opts,
     );
@@ -72,12 +63,6 @@ const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(func
     // Status events may queue behind a generated rename or another checkout.
     if ((yield* currentBranch(input.cwd)) !== input.refName) return;
     for (const thread of sharing) {
-      if (
-        thread.worktreePath !== null &&
-        thread.worktreePath !== input.cwd &&
-        (yield* realPath(thread.worktreePath, true)) !== input.cwd
-      )
-        continue;
       yield* threads
         .dispatch({
           type: "thread.metadata.update",

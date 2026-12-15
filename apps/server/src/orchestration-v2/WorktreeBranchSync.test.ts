@@ -6,7 +6,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -25,7 +24,7 @@ it.effect(
       const reconciled = yield* Deferred.make<void>();
       const quiescence = Quiescence.makeController();
       const commands: OrchestrationV2ServerCommand[] = [];
-      const realPathCalls: string[] = [];
+      let linkResolutions = 0;
       const now = yield* DateTime.now;
 
       const databaseLayer = SqlitePersistence.layerMemory;
@@ -64,20 +63,15 @@ it.effect(
         decoratedThreads,
         Layer.succeed(Quiescence.Quiescence, quiescence.tracker),
         FileSystem.layerNoop({
-          realPath: (path) => {
-            realPathCalls.push(path);
-            if (path === "/missing") {
-              return Effect.fail(
-                PlatformError.systemError({
-                  _tag: "NotFound",
-                  module: "FileSystem",
-                  method: "realPath",
-                  pathOrDescriptor: path,
-                }),
-              );
-            }
-            return Effect.succeed(path === "/link/worktree" ? "/worktree" : path);
-          },
+          // The link is retargeted to /worktree after the first event resolves it.
+          realPath: (path) =>
+            Effect.succeed(
+              path === "/link/worktree"
+                ? linkResolutions++ === 0
+                  ? "/elsewhere"
+                  : "/worktree"
+                : path,
+            ),
         }),
       );
 
@@ -103,10 +97,6 @@ it.effect(
           makeThread(ThreadId.make("other"), now, {
             branch: "feature",
             worktreePath: "/other",
-          }),
-          makeThread(ThreadId.make("missing"), now, {
-            branch: "feature",
-            worktreePath: "/missing",
           }),
           makeThread(ThreadId.make("archived"), now, {
             branch: "t3/bfc349ae",
@@ -146,14 +136,6 @@ it.effect(
             ["archived", "union", "t3/bfc349ae", "/worktree"],
           ],
         );
-        // Resolved paths are cached across events; failed ones are retried.
-        assert.deepEqual(realPathCalls.toSorted(), [
-          "/link/worktree",
-          "/link/worktree",
-          "/missing",
-          "/missing",
-          "/other",
-        ]);
       }).pipe(Effect.provide(layer));
     }),
 );
