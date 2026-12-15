@@ -105,6 +105,10 @@ function relativeHeaderPaths(patch: string, workspaceRoot: string | undefined) {
   const segments = workspaceRoot?.split(windows ? /[\\/]+/ : /\/+/);
   while (segments?.at(-1) === "") segments.pop();
   if (!patch || !segments?.some(Boolean)) return patch;
+  // A matching POSIX header must contain the last workspace segment, raw or Git-quoted.
+  const leaf = segments.at(-1) ?? "";
+  if (!windows && !patch.includes(leaf) && !patch.includes(JSON.stringify(leaf).slice(1, -1)))
+    return patch;
   const separator = windows ? String.raw`[\\/]+` : "/+";
   const headerPrefix = (quoted: boolean) => {
     const root = segments
