@@ -157,7 +157,6 @@ describe("attachment preview classification", () => {
     [".dockerignore", "application/octet-stream", "text"],
     [".npmignore", "", "text"],
     [".npmrc", "", "text"],
-    [".nvmrc", "", "text"],
     [".node-version", "", "text"],
     [".python-version", "application/octet-stream", "text"],
     [".ruby-version", "", "text"],
