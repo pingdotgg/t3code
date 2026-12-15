@@ -189,6 +189,14 @@ describe("HtmlRender", () => {
         "<style>@keyframes k{to{display:none;position:absolute;max-height:55vh;overflow:auto}}</style>",
         "<div hidden='until-found' style='position:absolute;max-height:55vh;overflow:auto'></div>",
         "<style>div{display:block}</style><div hidden style='position:absolute;max-height:55vh;overflow:auto'></div>",
+        '<template><style>.menu{display:none}</style></template><div class="menu" style="position:absolute;top:250px;max-height:55vh;overflow:auto"><div style="height:2000px">item</div></div>',
+        '<style type="text/plain">.menu{display:none}</style><div class="menu" style="position:absolute;top:250px;max-height:55vh;overflow:auto"><div style="height:2000px">item</div></div>',
+        `<div 'hidden style="position:absolute;max-height:55vh;overflow:auto"></div>`,
+        "<style>.menu{display:none;d\\69splay:block;position:absolute;max-height:55vh;overflow:auto}</style><div class='menu'></div>",
+        "<style>details{display:none;position:absolute;max-height:55vh;overflow:auto}details:open{display:block}</style><details open></details>",
+        `<style>.menu{display:none;position:absolute;max-height:55vh;overflow:auto}[data-state="a  b"]{display:block}</style><div class="menu" data-state="a  b"></div>`,
+        `<style>ol{display:none;position:absolute;max-height:55vh;overflow:auto}[type="a"]{display:block}</style><ol type="A"></ol>`,
+        `<style>${".a,.b{".repeat(30)}display:none;position:absolute;max-height:55vh;overflow:auto${"}".repeat(30)}</style>`,
       ]) {
         const error = yield* htmlRender.prepare(page, true).pipe(Effect.flip);
         expect(error, page).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
@@ -202,7 +210,7 @@ describe("HtmlRender", () => {
         true,
       );
       yield* htmlRender.prepare(
-        '<style>.menu{position:absolute;display:flex;max-height:55vh;overflow-y:auto}.menu[hidden]{display:none}</style><div class="menu" hidden>item</div>',
+        '<style>.menu{position:absolute;max-height:55vh;overflow-y:auto}</style><div class="menu" style="display:none">item</div>',
         true,
       );
       yield* htmlRender.prepare(

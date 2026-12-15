@@ -125,8 +125,9 @@ const HTML_CSS_SOURCE = new RegExp(
 // A quote opens a value only right after `=`; an unquoted value such as `it's` or `a="b` runs to a space.
 const TAG_STYLE =
   /\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/gi;
+// Preserve quotes and `<` in attribute names so malformed names like `'hidden` never match `hidden`.
 const TAG_ATTRIBUTE =
-  /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]*)))?|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/g;
+  /([^\s/>=]+)(?:\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]*)))?|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/g;
 // A script is not markup, so take any style block or attribute it spells out.
 const SCRIPT_STYLE =
   /<!--[\s\S]*?(?:-->|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi;
@@ -148,75 +149,18 @@ const CSS_DELIMITER = new RegExp(
   String.raw`${CSS_OPAQUE}|\/\*[\s\S]*?(?:\*\/|$)|([{};:()[\],])`,
   "gi",
 );
-const BOUNDED_MAX_HEIGHT_VALUE = /^(\+?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)[sld]?v(?:h|b)$/i;
-const OVERFLOW_KEYWORDS = new Set([
-  "visible",
-  "hidden",
-  "clip",
-  "scroll",
-  "auto",
-  "overlay",
-  "initial",
-  "inherit",
-  "unset",
-  "revert",
-  "revert-layer",
-]);
-const BOUNDED_OVERFLOW = new Set(["auto", "scroll", "hidden", "clip"]);
-const OUT_OF_FLOW_POSITIONS = new Set(["absolute", "fixed"]);
-const CONDITIONAL_AT_RULES = new Set([
-  "media",
-  "supports",
-  "container",
-  "scope",
-  "document",
-  "-moz-document",
-]);
-const INTERACTIVE_PSEUDOS = new Set([
-  "hover",
-  "focus",
-  "focus-within",
-  "focus-visible",
-  "active",
-  "target",
-  "popover-open",
-  "open",
-  "modal",
-  "fullscreen",
-]);
-const LEGACY_PSEUDO_ELEMENTS = new Set(["before", "after", "first-line", "first-letter"]);
-const NARROWING_PSEUDOS = new Set([
-  "first-child",
-  "last-child",
-  "only-child",
-  "first-of-type",
-  "last-of-type",
-  "only-of-type",
-  "empty",
-  "root",
-  "link",
-  "visited",
-  "checked",
-  "disabled",
-  "enabled",
-  "placeholder-shown",
-  "read-only",
-  "read-write",
-  "valid",
-  "invalid",
-  "required",
-  "optional",
-  "nth-child",
-  "nth-last-child",
-  "nth-of-type",
-  "nth-last-of-type",
-  "has",
-  "lang",
-  "dir",
-]);
-const MAX_SPEC = [Infinity, Infinity, Infinity] as const;
+const BOUNDED_MAX_HEIGHT = /^(\+?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)[sld]?vh$/i;
+const OVERFLOW_KEYWORD =
+  /^(?:visible|hidden|clip|scroll|auto|overlay|initial|inherit|unset|revert|revert-layer)$/;
+const BOUNDED_OVERFLOW = /^(?:auto|scroll|hidden|clip)$/;
+const OUT_OF_FLOW = /^(?:absolute|fixed)$/;
+const CONDITIONAL_AT = /^(?:media|supports|container|scope)$/;
+const INTERACTIVE_PSEUDO =
+  /^:(?:hover|focus|focus-within|focus-visible|active|popover-open|modal|fullscreen)$/i;
+const PSEUDO_ELEMENT = /^(?:::|:(?:before|after|first-line|first-letter)$)/i;
+const SIMPLE_SEL_TOKEN =
+  /^(?:([a-z][a-z0-9-]*)|\*|#([a-z0-9_-]+)|\.([a-z0-9_-]+)|\[([a-z0-9_-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]"'=<>`]+)))?\]|(::?[a-z0-9_-]+(?:\([^()]*\))?))/i;
 
-type Specificity = readonly [number, number, number];
 type PropVal = { readonly value: string; readonly important: boolean };
 type ResolvedDecls = {
   readonly display: PropVal | undefined;
@@ -224,36 +168,19 @@ type ResolvedDecls = {
   readonly overflowY: PropVal | undefined;
   readonly boundedMaxHeight: string | undefined;
 };
-type AttrPred = {
-  readonly name: string;
-  readonly op: "=" | "~=" | "|=" | "^=" | "$=" | "*=" | undefined;
-  readonly value: string | undefined;
-  readonly ci: boolean;
-};
 type CompoundSel = {
   readonly tag: string | undefined;
   readonly id: string | undefined;
   readonly classes: ReadonlyArray<string>;
-  readonly attrs: ReadonlyArray<AttrPred>;
-  readonly nots: ReadonlyArray<CompoundSel>;
+  readonly attrs: ReadonlyArray<{ readonly name: string; readonly value: string | undefined }>;
 };
 type ParsedSel = {
-  readonly raw: string;
-  readonly parseable: boolean;
-  readonly exactGrant: boolean;
+  readonly exact: boolean;
   readonly isPseudoElement: boolean;
-  readonly hasCombinator: boolean;
   readonly neverInitial: boolean;
-  readonly spec: Specificity;
   readonly target: CompoundSel | undefined;
 };
-type StyleRule = {
-  readonly selectors: ReadonlyArray<ParsedSel>;
-  readonly decls: ResolvedDecls;
-  readonly conditional: boolean;
-  readonly layered: boolean;
-  readonly order: number;
-};
+type StyleRule = { readonly selectors: ReadonlyArray<ParsedSel>; readonly decls: ResolvedDecls };
 type ElementInfo = {
   readonly tag: string;
   readonly id: string | undefined;
@@ -261,15 +188,6 @@ type ElementInfo = {
   readonly attrs: ReadonlyMap<string, string>;
   readonly hasHiddenAttr: boolean;
   readonly inlineStyle: ResolvedDecls | undefined;
-};
-type CascadeEntry = {
-  readonly value: string;
-  readonly origin: "ua" | "author" | "inline";
-  readonly important: boolean;
-  readonly layered: boolean;
-  readonly spec: Specificity;
-  readonly order: number;
-  readonly breaking: boolean;
 };
 
 const findInCss = (css: string) => {
@@ -321,24 +239,6 @@ const splitCssTopLevel = (source: string, delimiter: string) => {
   return parts;
 };
 
-const findTopLevelColon = (decl: string) => {
-  let depth = 0;
-  for (const match of decl.matchAll(CSS_DELIMITER)) {
-    const token = match[1];
-    if (token === "(" || token === "[") depth += 1;
-    else if (token === ")" || token === "]") depth = Math.max(0, depth - 1);
-    else if (depth === 0 && token === ":") return match.index;
-  }
-  return -1;
-};
-
-const isBoundedMaxHeight = (value: string) => {
-  const match = BOUNDED_MAX_HEIGHT_VALUE.exec(value);
-  if (!match) return false;
-  const amount = Number(match[1]);
-  return Number.isFinite(amount) && amount >= 0 && amount < 100;
-};
-
 const applyDecl = (cur: PropVal | undefined, value: string, important: boolean): PropVal =>
   cur === undefined || important || !cur.important ? { value, important } : cur;
 
@@ -354,7 +254,17 @@ const parseDeclarations = (
   let boundedMaxHeight: string | undefined;
 
   for (const raw of declarations) {
-    const colon = findTopLevelColon(raw);
+    let colon = -1;
+    let depth = 0;
+    for (const match of raw.matchAll(CSS_DELIMITER)) {
+      const token = match[1];
+      if (token === "(" || token === "[") depth += 1;
+      else if (token === ")" || token === "]") depth = Math.max(0, depth - 1);
+      else if (depth === 0 && token === ":") {
+        colon = match.index;
+        break;
+      }
+    }
     if (colon === -1) {
       const found = findInCss(raw);
       if (found !== undefined) return { ok: false, found };
@@ -373,11 +283,15 @@ const parseDeclarations = (
     const valFound = findInCss(rawVal);
 
     if (valFound !== undefined) {
+      const numMatch = BOUNDED_MAX_HEIGHT.exec(val);
+      const amount = numMatch ? Number(numMatch[1]) : Number.NaN;
       if (
         allowExemptions &&
-        (prop === "max-height" || prop === "max-block-size") &&
+        prop === "max-height" &&
         !val.includes("!") &&
-        isBoundedMaxHeight(val)
+        Number.isFinite(amount) &&
+        amount >= 0 &&
+        amount < 100
       ) {
         boundedMaxHeight ??= valFound;
       } else {
@@ -385,9 +299,24 @@ const parseDeclarations = (
       }
     }
 
-    if (val.length === 0 || val.includes("!")) continue;
+    if (!val) continue;
+    if (val.includes("!")) {
+      if (
+        prop.includes("\\") ||
+        prop === "all" ||
+        prop === "display" ||
+        prop === "position" ||
+        prop === "overflow" ||
+        prop === "overflow-y"
+      ) {
+        display = applyDecl(display, "__reset__", true);
+        position = applyDecl(position, "__reset__", true);
+        overflowY = applyDecl(overflowY, "__reset__", true);
+      }
+      continue;
+    }
     const lower = val.toLowerCase().replace(/\s+/g, " ");
-    if (prop === "all") {
+    if (prop.includes("\\") || prop === "all") {
       display = applyDecl(display, "__reset__", important);
       position = applyDecl(position, "__reset__", important);
       overflowY = applyDecl(overflowY, "__reset__", important);
@@ -397,186 +326,76 @@ const parseDeclarations = (
       position = applyDecl(position, lower, important);
     } else if (prop === "overflow") {
       const tokens = lower.split(" ");
-      if (tokens.length === 1 && OVERFLOW_KEYWORDS.has(tokens[0]!)) {
-        overflowY = applyDecl(overflowY, tokens[0]!, important);
-      } else if (
-        tokens.length === 2 &&
-        OVERFLOW_KEYWORDS.has(tokens[0]!) &&
-        OVERFLOW_KEYWORDS.has(tokens[1]!)
-      ) {
-        overflowY = applyDecl(overflowY, tokens[1]!, important);
+      if (tokens.length <= 2 && tokens.every((t) => OVERFLOW_KEYWORD.test(t))) {
+        overflowY = applyDecl(overflowY, tokens[tokens.length - 1]!, important);
       } else if (/\b(?:var|env)\(/i.test(lower)) {
         overflowY = applyDecl(overflowY, "__dynamic__", important);
       }
-    } else if (prop === "overflow-y" || prop === "overflow-block") {
-      if (OVERFLOW_KEYWORDS.has(lower)) overflowY = applyDecl(overflowY, lower, important);
-      else if (/\b(?:var|env)\(/i.test(lower))
+    } else if (prop === "overflow-y") {
+      if (OVERFLOW_KEYWORD.test(lower)) overflowY = applyDecl(overflowY, lower, important);
+      else if (/\b(?:var|env)\(/i.test(lower)) {
         overflowY = applyDecl(overflowY, "__dynamic__", important);
+      }
+    } else if (
+      (prop === "overflow-block" || prop === "overflow-inline") &&
+      !BOUNDED_OVERFLOW.test(lower)
+    ) {
+      overflowY = applyDecl(overflowY, "__reset__", important);
     }
   }
   return { ok: true, resolved: { display, position, overflowY, boundedMaxHeight } };
 };
 
-const cmpSpec = (l: Specificity, r: Specificity) =>
-  l[0] !== r[0] ? l[0] - r[0] : l[1] !== r[1] ? l[1] - r[1] : l[2] - r[2];
-
-const parseCompound = (
-  raw: string,
-  depth = 0,
-): {
-  readonly parseable: boolean;
-  readonly exactGrant: boolean;
-  readonly isPseudoElement: boolean;
-  readonly neverInitial: boolean;
-  readonly spec: Specificity;
-  readonly compound: CompoundSel;
-} => {
+const parseCompound = (raw: string) => {
   const s = raw.trim();
   let tag: string | undefined;
   let id: string | undefined;
   const classes: Array<string> = [];
-  const attrs: Array<AttrPred> = [];
-  const nots: Array<CompoundSel> = [];
+  const attrs: Array<{ readonly name: string; readonly value: string | undefined }> = [];
   let neverInitial = false;
-  let exactGrant = true;
+  let exact = true;
   let isPseudoElement = false;
-  let uncertainSpec = false;
-  let a = 0;
-  let b = 0;
-  let c = 0;
   let i = 0;
 
-  const fail = () => ({
-    parseable: false,
-    exactGrant: false,
-    isPseudoElement,
-    neverInitial,
-    spec: MAX_SPEC,
-    compound: { tag, id, classes, attrs, nots },
-  });
-  if (s.length === 0) return fail();
-  const ident = () => {
-    const start = i;
-    while (i < s.length && /[a-zA-Z0-9_-]/.test(s[i]!)) i += 1;
-    return s.slice(start, i);
-  };
-
   while (i < s.length) {
-    const ch = s[i];
-    if (ch === "*") {
-      i += 1;
-    } else if (ch === "#") {
-      i += 1;
-      const name = ident();
-      if (!name) return fail();
-      if (id !== undefined && id !== name) neverInitial = true;
-      id = name;
-      a += 1;
-    } else if (ch === ".") {
-      i += 1;
-      const name = ident();
-      if (!name) return fail();
-      classes.push(name);
-      b += 1;
-    } else if (ch === "[") {
-      const close = s.indexOf("]", i + 1);
-      if (close === -1) return fail();
-      const m =
-        /^([a-zA-Z0-9_-]+)(?:\s*([~|^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]"'=<>`]+))(?:\s+([iIsS]))?)?$/.exec(
-          s.slice(i + 1, close).trim(),
-        );
-      if (!m) return fail();
-      attrs.push({
-        name: m[1]!.toLowerCase(),
-        op: m[2] as AttrPred["op"],
-        value: m[3] ?? m[4] ?? m[5],
-        ci: m[6]?.toLowerCase() === "i",
-      });
-      b += 1;
-      i = close + 1;
-    } else if (ch === ":") {
-      const dbl = s[i + 1] === ":";
-      i += dbl ? 2 : 1;
-      const pseudo = ident().toLowerCase();
-      if (!pseudo) return fail();
-      let hasArgs = false;
-      let arg = "";
-      if (s[i] === "(") {
-        hasArgs = true;
-        const argStart = i + 1;
-        let pDepth = 1;
-        i += 1;
-        while (i < s.length && pDepth > 0) {
-          const cur = s[i];
-          if (cur === '"' || cur === "'") {
-            const q = cur;
-            i += 1;
-            while (i < s.length && s[i] !== q) i += s[i] === "\\" ? 2 : 1;
-          } else if (cur === "(") pDepth += 1;
-          else if (cur === ")") pDepth -= 1;
-          i += 1;
-        }
-        if (pDepth !== 0) return fail();
-        arg = s.slice(argStart, i - 1);
-      }
-      if (dbl || (!hasArgs && LEGACY_PSEUDO_ELEMENTS.has(pseudo))) {
-        isPseudoElement = true;
-        exactGrant = false;
-        c += 1;
-      } else if (hasArgs) {
-        if (pseudo === "not" && depth < 2) {
-          let maxArg: Specificity = [0, 0, 0];
-          for (const item of splitCssTopLevel(arg, ",")) {
-            const p = parseCompound(item, depth + 1);
-            if (!p.parseable || !p.exactGrant || p.neverInitial) return fail();
-            nots.push(p.compound);
-            if (cmpSpec(p.spec, maxArg) > 0) maxArg = p.spec;
-          }
-          a += maxArg[0];
-          b += maxArg[1];
-          c += maxArg[2];
-        } else if (NARROWING_PSEUDOS.has(pseudo)) {
-          exactGrant = false;
-          uncertainSpec = true;
-        } else {
-          return fail();
-        }
-      } else if (INTERACTIVE_PSEUDOS.has(pseudo)) {
-        neverInitial = true;
-        b += 1;
-      } else if (NARROWING_PSEUDOS.has(pseudo)) {
-        exactGrant = false;
-        b += 1;
-      } else {
-        return fail();
-      }
-    } else if (i === 0 && /[a-zA-Z]/.test(ch!)) {
-      tag = ident().toLowerCase();
-      c += 1;
-    } else {
-      return fail();
+    const m = SIMPLE_SEL_TOKEN.exec(s.slice(i));
+    if (!m || (m[1] !== undefined && i > 0)) {
+      return { exact: false, isPseudoElement, neverInitial };
     }
+    if (m[1] !== undefined) tag = m[1].toLowerCase();
+    else if (m[2] !== undefined) {
+      if (id !== undefined && id !== m[2]) neverInitial = true;
+      id = m[2];
+    } else if (m[3] !== undefined) classes.push(m[3]);
+    else if (m[4] !== undefined)
+      attrs.push({ name: m[4].toLowerCase(), value: m[5] ?? m[6] ?? m[7] });
+    else if (m[8] !== undefined) {
+      if (PSEUDO_ELEMENT.test(m[8])) {
+        isPseudoElement = true;
+        exact = false;
+      } else if (/^:(?:is|where)\(/i.test(m[8])) {
+        return { exact: false, isPseudoElement, neverInitial };
+      } else if (INTERACTIVE_PSEUDO.test(m[8])) {
+        neverInitial = true;
+      } else {
+        exact = false;
+      }
+    }
+    i += m[0].length;
   }
-  return {
-    parseable: true,
-    exactGrant,
-    isPseudoElement,
-    neverInitial,
-    spec: uncertainSpec ? MAX_SPEC : [a, b, c],
-    compound: { tag, id, classes, attrs, nots },
-  };
+  if (!s) return { exact: false, isPseudoElement, neverInitial };
+  return { exact, isPseudoElement, neverInitial, compound: { tag, id, classes, attrs } };
 };
 
 const parseSelector = (raw: string): ParsedSel => {
-  const trimmed = raw.trim().replace(/\s+/g, " ");
+  const trimmed = raw.trim();
   const parts: Array<string> = [];
   let start = 0;
   let depth = 0;
   for (let i = 0; i < trimmed.length; i += 1) {
     const ch = trimmed[i]!;
     if (ch === '"' || ch === "'") {
-      i += 1;
-      while (i < trimmed.length && trimmed[i] !== ch) i += trimmed[i] === "\\" ? 2 : 1;
+      while (++i < trimmed.length && trimmed[i] !== ch) if (trimmed[i] === "\\") i += 1;
     } else if (ch === "(" || ch === "[") depth += 1;
     else if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
     else if (depth === 0 && /[\s>+~]/.test(ch)) {
@@ -586,72 +405,45 @@ const parseSelector = (raw: string): ParsedSel => {
       start = i + 1;
     }
   }
-  const last = trimmed.slice(start).trim();
-  if (last) parts.push(last);
-  if (parts.length === 0) {
-    return {
-      raw: trimmed,
-      parseable: false,
-      exactGrant: false,
-      isPseudoElement: false,
-      hasCombinator: false,
-      neverInitial: false,
-      spec: MAX_SPEC,
-      target: undefined,
-    };
-  }
-  let spec: Specificity = [0, 0, 0];
+  const tail = trimmed.slice(start).trim();
+  if (tail) parts.push(tail);
+
   let neverInitial = false;
   let isPseudoElement = false;
-  let exactGrant = parts.length === 1;
+  let exact = parts.length > 0;
   let target: CompoundSel | undefined;
-  let parseable = true;
   for (let idx = 0; idx < parts.length; idx += 1) {
     const p = parseCompound(parts[idx]!);
     if (p.neverInitial) neverInitial = true;
     if (p.isPseudoElement) isPseudoElement = true;
-    if (!p.exactGrant) exactGrant = false;
-    if (!p.parseable) parseable = false;
-    else {
-      spec = [spec[0] + p.spec[0], spec[1] + p.spec[1], spec[2] + p.spec[2]];
-      if (idx === parts.length - 1) target = p.compound;
+    if (!p.exact) exact = false;
+    if (!p.compound) {
+      target = undefined;
+      exact = false;
+      break;
     }
+    if (idx === parts.length - 1) target = p.compound;
   }
   return {
-    raw: trimmed,
-    parseable,
-    exactGrant: parseable && exactGrant && !isPseudoElement,
+    exact: exact && !isPseudoElement,
     isPseudoElement,
-    hasCombinator: parts.length > 1,
     neverInitial,
-    spec: parseable ? spec : MAX_SPEC,
-    target: parseable ? target : undefined,
+    target,
   };
 };
 
-const matchesAttr = (attr: AttrPred, el: ElementInfo) => {
-  if (!el.attrs.has(attr.name)) return false;
-  if (attr.op === undefined || attr.value === undefined) return true;
-  const raw = el.attrs.get(attr.name)!;
-  const a = attr.ci ? raw.toLowerCase() : raw;
-  const e = attr.ci ? attr.value.toLowerCase() : attr.value;
-  if (attr.op === "=") return a === e;
-  if (attr.op === "~=") return e.length > 0 && a.split(/\s+/).includes(e);
-  if (attr.op === "|=") return a === e || a.startsWith(`${e}-`);
-  if (attr.op === "^=") return e.length > 0 && a.startsWith(e);
-  if (attr.op === "$=") return e.length > 0 && a.endsWith(e);
-  return e.length > 0 && a.includes(e);
-};
-
-const matchesCompound = (c: CompoundSel, el: ElementInfo): boolean =>
+// Compare attribute values case-insensitively so HTML case-insensitive attributes (e.g. `type`) fail closed.
+const matchesCompound = (c: CompoundSel, el: ElementInfo) =>
   (c.tag === undefined || c.tag === el.tag) &&
   (c.id === undefined || c.id === el.id) &&
   c.classes.every((cls) => el.classes.has(cls)) &&
-  c.attrs.every((attr) => matchesAttr(attr, el)) &&
-  !c.nots.some((n) => matchesCompound(n, el));
+  c.attrs.every(
+    (a) =>
+      el.attrs.has(a.name) &&
+      (a.value === undefined || el.attrs.get(a.name)!.toLowerCase() === a.value.toLowerCase()),
+  );
 
-// True when every element matched by `narrower` would also be matched by `broader`.
-const compoundSubsumes = (broader: CompoundSel, narrower: CompoundSel): boolean =>
+const compoundSubsumes = (broader: CompoundSel, narrower: CompoundSel) =>
   (broader.tag === undefined || broader.tag === narrower.tag) &&
   (broader.id === undefined || broader.id === narrower.id) &&
   broader.classes.every((cls) => narrower.classes.includes(cls)) &&
@@ -659,51 +451,36 @@ const compoundSubsumes = (broader: CompoundSel, narrower: CompoundSel): boolean 
     narrower.attrs.some(
       (n) =>
         n.name === a.name &&
-        (a.op === undefined || (n.op === a.op && n.value === a.value && n.ci === a.ci)),
+        (a.value === undefined || n.value?.toLowerCase() === a.value.toLowerCase()),
     ),
-  ) &&
-  !broader.nots.some((n) => compoundSubsumes(n, narrower));
+  );
 
-const parseStylesheet = (
-  css: string,
-  conditional: boolean,
-  orderRef: { next: number },
-  rules: Array<StyleRule>,
-): string | undefined => {
+const parseStylesheet = (css: string, rules: Array<StyleRule>): string | undefined => {
   type Frame = {
-    readonly parentSelectors: ReadonlyArray<string> | null;
+    readonly selectors: ReadonlyArray<string> | null;
     readonly allowExemptions: boolean;
-    readonly conditional: boolean;
-    readonly layered: boolean;
-    readonly order: number;
     readonly decls: Array<string>;
   };
-  const stack: Array<Frame> = [
-    {
-      parentSelectors: null,
-      allowExemptions: true,
-      conditional,
-      layered: false,
-      order: -1,
-      decls: [],
-    },
-  ];
+  const stack: Array<Frame> = [{ selectors: null, allowExemptions: true, decls: [] }];
   let segStart = 0;
   let depth = 0;
 
+  const pushSegment = (seg: string) => {
+    const top = stack[stack.length - 1]!;
+    if (top.selectors !== null) {
+      if (seg.trim()) top.decls.push(seg);
+      return undefined;
+    }
+    return findInCss(seg);
+  };
+
   const flushFrame = (frame: Frame) => {
-    if (frame.parentSelectors === null || frame.decls.length === 0) return undefined;
+    if (frame.selectors === null || frame.decls.length === 0) return undefined;
     const parsed = parseDeclarations(frame.decls, frame.allowExemptions);
     if (!parsed.ok) return parsed.found;
     const d = parsed.resolved;
     if (d.boundedMaxHeight || d.display || d.position || d.overflowY) {
-      rules.push({
-        selectors: frame.parentSelectors.map(parseSelector),
-        decls: d,
-        conditional: frame.conditional,
-        layered: frame.layered,
-        order: frame.order,
-      });
+      rules.push({ selectors: frame.selectors.map(parseSelector), decls: d });
     }
     return undefined;
   };
@@ -715,13 +492,8 @@ const parseStylesheet = (
     else if (token === ")" || token === "]") depth = Math.max(0, depth - 1);
     else if (depth > 0) continue;
     else if (token === ";") {
-      const seg = css.slice(segStart, match.index);
-      const top = stack[stack.length - 1]!;
-      if (top.parentSelectors !== null) top.decls.push(seg);
-      else {
-        const found = findInCss(seg);
-        if (found !== undefined) return found;
-      }
+      const found = pushSegment(css.slice(segStart, match.index));
+      if (found !== undefined) return found;
       segStart = match.index + 1;
     } else if (token === "{") {
       const prelude = css.slice(segStart, match.index);
@@ -731,54 +503,30 @@ const parseStylesheet = (
       const cleaned = stripCssComments(prelude).trim();
       if (cleaned.startsWith("@")) {
         const at = /^@([a-z0-9_-]+)/i.exec(cleaned)?.[1]?.toLowerCase() ?? "";
-        if (CONDITIONAL_AT_RULES.has(at) || at === "layer") {
-          stack.push({
-            parentSelectors: top.parentSelectors,
-            allowExemptions: top.allowExemptions,
-            conditional: top.conditional || at !== "layer",
-            layered: top.layered || at === "layer",
-            order: orderRef.next++,
-            decls: [],
-          });
-        } else {
-          stack.push({
-            parentSelectors: null,
-            allowExemptions: false,
-            conditional: true,
-            layered: top.layered,
-            order: orderRef.next++,
-            decls: [],
-          });
-        }
+        const container = CONDITIONAL_AT.test(at) || at === "layer";
+        stack.push({
+          selectors: container ? top.selectors : null,
+          allowExemptions:
+            container && top.allowExemptions && at !== "layer" && top.selectors === null,
+          decls: [],
+        });
+      } else if (top.selectors !== null) {
+        // Avoid nested selector expansion: disallow exemptions and treat nested overrides as wildcards.
+        stack.push({ selectors: [""], allowExemptions: false, decls: [] });
       } else {
         const local = splitCssTopLevel(cleaned, ",")
           .map((sel) => sel.trim())
           .filter(Boolean);
-        const combined =
-          top.parentSelectors === null
-            ? local
-            : top.parentSelectors.flatMap((p) =>
-                local.map((l) => (l.includes("&") ? l.replaceAll("&", p) : `${p} ${l}`)),
-              );
         stack.push({
-          parentSelectors: combined.length > 0 ? combined : [""],
+          selectors: local.length > 0 ? local : [""],
           allowExemptions: top.allowExemptions,
-          conditional: top.conditional,
-          layered: top.layered,
-          order: orderRef.next++,
           decls: [],
         });
       }
       segStart = match.index + 1;
     } else if (token === "}") {
-      const seg = css.slice(segStart, match.index);
-      const top = stack[stack.length - 1]!;
-      if (top.parentSelectors !== null) {
-        if (seg.trim()) top.decls.push(seg);
-      } else {
-        const found = findInCss(seg);
-        if (found !== undefined) return found;
-      }
+      const found = pushSegment(css.slice(segStart, match.index));
+      if (found !== undefined) return found;
       if (stack.length > 1) {
         const err = flushFrame(stack.pop()!);
         if (err !== undefined) return err;
@@ -787,14 +535,8 @@ const parseStylesheet = (
     }
   }
 
-  const tail = css.slice(segStart);
-  const top = stack[stack.length - 1]!;
-  if (top.parentSelectors !== null) {
-    if (tail.trim()) top.decls.push(tail);
-  } else {
-    const found = findInCss(tail);
-    if (found !== undefined) return found;
-  }
+  const tailErr = pushSegment(css.slice(segStart));
+  if (tailErr !== undefined) return tailErr;
   while (stack.length > 1) {
     const err = flushFrame(stack.pop()!);
     if (err !== undefined) return err;
@@ -816,194 +558,30 @@ const parseTagAttributes = (tagAttrs: string) => {
   return { attrs, styles };
 };
 
-// Fail-closed cascade comparison; ambiguous layer ordering lets a breaking declaration win.
-const candidateBeats = (c: CascadeEntry, cur: CascadeEntry) => {
-  const rank = (e: CascadeEntry) =>
-    e.origin === "inline"
-      ? e.important
-        ? 5
-        : 3
-      : e.origin === "author"
-        ? e.important
-          ? 4
-          : 2
-        : 1;
-  const rDiff = rank(c) - rank(cur);
-  if (rDiff !== 0) return rDiff > 0;
-  if (c.origin !== "author") return c.order >= cur.order;
-  if (c.layered !== cur.layered) return c.important ? c.layered : !c.layered;
-  if (c.layered && cur.layered) return c.breaking || !cur.breaking;
-  const sDiff = cmpSpec(c.spec, cur.spec);
-  return sDiff !== 0 ? sDiff > 0 : c.order >= cur.order;
-};
-
-const resolveProp = (entries: ReadonlyArray<CascadeEntry>) => {
-  let winner: CascadeEntry | undefined;
-  for (const e of entries) if (!winner || candidateBeats(e, winner)) winner = e;
-  return winner?.value;
-};
-
 const isHidden = (v: string) => v === "none";
-const isOutOfFlow = (v: string) => OUT_OF_FLOW_POSITIONS.has(v);
-const isBoundedOverflow = (v: string) => BOUNDED_OVERFLOW.has(v);
+const isOutOfFlow = (v: string) => OUT_OF_FLOW.test(v);
+const isBoundedOverflow = (v: string) => BOUNDED_OVERFLOW.test(v);
 
-const isSelfContained = (d: ResolvedDecls) =>
-  d.display !== undefined &&
-  isHidden(d.display.value) &&
-  d.position !== undefined &&
-  isOutOfFlow(d.position.value) &&
-  d.overflowY !== undefined &&
-  isBoundedOverflow(d.overflowY.value);
-
-const isElementHiddenAndBounded = (
-  el: ElementInfo,
+const hasBreaker = (
   rules: ReadonlyArray<StyleRule>,
-  trigger?: { readonly rule: StyleRule; readonly sel: ParsedSel },
-) => {
-  const props = [
-    { pick: (d: ResolvedDecls) => d.display, safe: isHidden, list: [] as Array<CascadeEntry> },
-    { pick: (d: ResolvedDecls) => d.position, safe: isOutOfFlow, list: [] as Array<CascadeEntry> },
-    {
-      pick: (d: ResolvedDecls) => d.overflowY,
-      safe: isBoundedOverflow,
-      list: [] as Array<CascadeEntry>,
-    },
-  ] as const;
-
-  if (el.hasHiddenAttr) {
-    props[0].list.push({
-      value: "none",
-      origin: "ua",
-      important: false,
-      layered: false,
-      spec: [0, 0, 0],
-      order: -1,
-      breaking: false,
-    });
-  }
-  for (const p of props) {
-    const inline = el.inlineStyle ? p.pick(el.inlineStyle) : undefined;
-    if (inline) {
-      p.list.push({
-        value: inline.value,
-        origin: "inline",
-        important: inline.important,
-        layered: false,
-        spec: [0, 0, 0],
-        order: 0,
-        breaking: !p.safe(inline.value),
-      });
-    }
-  }
-  for (const rule of rules) {
-    for (const sel of rule.selectors) {
-      if (sel.isPseudoElement) continue;
-      const isTrigger = trigger?.rule === rule && trigger.sel === sel;
-      for (const p of props) {
-        const val = p.pick(rule.decls);
-        if (!val) continue;
-        const safe = p.safe(val.value);
-        if (safe) {
-          if (
-            !isTrigger &&
-            (rule.conditional ||
-              !sel.exactGrant ||
-              sel.neverInitial ||
-              !sel.target ||
-              !matchesCompound(sel.target, el))
-          ) {
-            continue;
-          }
-          p.list.push({
-            value: val.value,
-            origin: "author",
-            important: val.important,
-            layered: rule.layered,
-            spec: sel.spec,
-            order: rule.order,
-            breaking: false,
-          });
-        } else if (
-          !sel.neverInitial &&
-          (!sel.parseable || (sel.target && matchesCompound(sel.target, el)))
-        ) {
-          p.list.push({
-            value: val.value,
-            origin: "author",
-            important: val.important,
-            layered: rule.layered,
-            spec: sel.parseable ? sel.spec : MAX_SPEC,
-            order: rule.order,
-            breaking: true,
-          });
-        }
-      }
-    }
-  }
-  return props.every((p) => {
-    const resolved = resolveProp(p.list);
-    return resolved !== undefined && p.safe(resolved);
-  });
-};
-
-const isSelfContainedOverridden = (
-  rule: StyleRule,
-  sel: ParsedSel,
-  rules: ReadonlyArray<StyleRule>,
+  pick: (d: ResolvedDecls) => PropVal | undefined,
+  safe: (v: string) => boolean,
+  matches: (sel: ParsedSel, prop: PropVal) => boolean,
 ) =>
-  (
-    [
-      [rule.decls.display!, (d: ResolvedDecls) => d.display, isHidden],
-      [rule.decls.position!, (d: ResolvedDecls) => d.position, isOutOfFlow],
-      [rule.decls.overflowY!, (d: ResolvedDecls) => d.overflowY, isBoundedOverflow],
-    ] as const
-  ).some(([selfVal, pick, safe]) => {
-    const selfEntry: CascadeEntry = {
-      value: selfVal.value,
-      origin: "author",
-      important: selfVal.important,
-      layered: rule.layered,
-      spec: sel.spec,
-      order: rule.order,
-      breaking: false,
-    };
-    return rules.some((other) => {
-      const prop = pick(other.decls);
-      if (!prop || safe(prop.value)) return false;
-      return other.selectors.some((oSel) => {
-        if (oSel.neverInitial || oSel.isPseudoElement) return false;
-        const applies =
-          !oSel.parseable ||
-          !sel.parseable ||
-          !sel.target ||
-          oSel.raw === sel.raw ||
-          (oSel.target !== undefined &&
-            !oSel.hasCombinator &&
-            compoundSubsumes(oSel.target, sel.target));
-        return (
-          applies &&
-          candidateBeats(
-            {
-              value: prop.value,
-              origin: "author",
-              important: prop.important,
-              layered: other.layered,
-              spec: oSel.parseable ? oSel.spec : MAX_SPEC,
-              order: other.order,
-              breaking: true,
-            },
-            selfEntry,
-          )
-        );
-      });
-    });
+  rules.some((rule) => {
+    const prop = pick(rule.decls);
+    return (
+      prop !== undefined &&
+      !safe(prop.value) &&
+      rule.selectors.some((sel) => !sel.neverInitial && !sel.isPseudoElement && matches(sel, prop))
+    );
   });
 
-// Allow a hidden out-of-flow element with bounded vertical overflow and max-height < 100vh/vb.
+// Allow only a narrowly proven hidden out-of-flow container with bounded vertical overflow and max-height < 100vh/vb.
+// Safety is never granted across separate rules or stylesheets, so inert <template>/<style type=...> cannot hide elements.
 const verifyBoundedViewportHeights = (html: string): string | undefined => {
   const rules: Array<StyleRule> = [];
   const elements: Array<ElementInfo> = [];
-  const orderRef = { next: 0 };
 
   for (const [, scriptTag, script, styleTag, sheet, tagName, tagAttrs] of html.matchAll(
     HTML_CSS_SOURCE,
@@ -1014,12 +592,7 @@ const verifyBoundedViewportHeights = (html: string): string | undefined => {
     } else if (sheet !== undefined) {
       const styleTagFound = findInStyleAttributes(styleTag ?? "");
       if (styleTagFound !== undefined) return styleTagFound;
-      const media =
-        parseTagAttributes(styleTag ?? "")
-          .attrs.get("media")
-          ?.trim()
-          .toLowerCase() ?? "";
-      const err = parseStylesheet(sheet, media.length > 0 && media !== "all", orderRef, rules);
+      const err = parseStylesheet(sheet, rules);
       if (err !== undefined) return err;
     } else if (tagName !== undefined) {
       const { attrs, styles } = parseTagAttributes(tagAttrs ?? "");
@@ -1041,43 +614,106 @@ const verifyBoundedViewportHeights = (html: string): string | undefined => {
     }
   }
 
+  const inlineBroken = (
+    el: ElementInfo,
+    prop: PropVal | undefined,
+    pick: (d: ResolvedDecls) => PropVal | undefined,
+    safe: (v: string) => boolean,
+  ) =>
+    hasBreaker(
+      rules,
+      pick,
+      safe,
+      (sel, bProp) =>
+        (!sel.target || matchesCompound(sel.target, el)) &&
+        (prop === undefined || (bProp.important && !prop.important)),
+    );
+
+  const isLocallyHidden = (el: ElementInfo) => {
+    const inlineDisp = el.inlineStyle?.display;
+    const byInline = inlineDisp !== undefined && isHidden(inlineDisp.value);
+    const byAttr = el.hasHiddenAttr && inlineDisp === undefined;
+    return (
+      (byInline || byAttr) &&
+      !inlineBroken(el, byInline ? inlineDisp : undefined, (d) => d.display, isHidden)
+    );
+  };
+
   for (const el of elements) {
-    const found = el.inlineStyle?.boundedMaxHeight;
-    if (found !== undefined && !isElementHiddenAndBounded(el, rules)) return found;
+    const inline = el.inlineStyle;
+    const found = inline?.boundedMaxHeight;
+    if (!inline || found === undefined) continue;
+    if (
+      !isLocallyHidden(el) ||
+      !inline.position ||
+      !isOutOfFlow(inline.position.value) ||
+      !inline.overflowY ||
+      !isBoundedOverflow(inline.overflowY.value) ||
+      inlineBroken(el, inline.position, (d) => d.position, isOutOfFlow) ||
+      inlineBroken(el, inline.overflowY, (d) => d.overflowY, isBoundedOverflow)
+    ) {
+      return found;
+    }
   }
 
   for (const rule of rules) {
     const found = rule.decls.boundedMaxHeight;
     if (found === undefined) continue;
-    const self = isSelfContained(rule.decls);
+    const selfHidden = rule.decls.display !== undefined && isHidden(rule.decls.display.value);
+    if (
+      (rule.decls.display !== undefined && !selfHidden) ||
+      !rule.decls.position ||
+      !isOutOfFlow(rule.decls.position.value) ||
+      !rule.decls.overflowY ||
+      !isBoundedOverflow(rule.decls.overflowY.value)
+    ) {
+      return found;
+    }
+    const checks = [
+      ...(selfHidden
+        ? [[rule.decls.display!, (d: ResolvedDecls) => d.display, isHidden] as const]
+        : []),
+      [rule.decls.position, (d: ResolvedDecls) => d.position, isOutOfFlow] as const,
+      [rule.decls.overflowY, (d: ResolvedDecls) => d.overflowY, isBoundedOverflow] as const,
+    ];
+
     for (const sel of rule.selectors) {
-      if (sel.isPseudoElement) return found;
-      if (!sel.parseable) {
+      if (!sel.exact || sel.neverInitial || !sel.target) return found;
+      const matched = elements.filter((el) => matchesCompound(sel.target!, el));
+      if (matched.length === 0) {
         if (
-          !self ||
-          isSelfContainedOverridden(rule, sel, rules) ||
-          elements.some(
-            (el) =>
-              el.inlineStyle !== undefined &&
-              ((el.inlineStyle.display && !isHidden(el.inlineStyle.display.value)) ||
-                (el.inlineStyle.position && !isOutOfFlow(el.inlineStyle.position.value)) ||
-                (el.inlineStyle.overflowY && !isBoundedOverflow(el.inlineStyle.overflowY.value))),
+          !selfHidden ||
+          checks.some(([, pick, safe]) =>
+            hasBreaker(
+              rules,
+              pick,
+              safe,
+              (bSel) => !bSel.target || compoundSubsumes(bSel.target, sel.target!),
+            ),
           )
         ) {
           return found;
         }
         continue;
       }
-      if (sel.neverInitial) {
-        if (!self) return found;
-        continue;
+      for (const el of matched) {
+        if (!selfHidden && !isLocallyHidden(el)) return found;
+        const broken = checks.some(([selfProp, pick, safe]) => {
+          const inlineProp = el.inlineStyle ? pick(el.inlineStyle) : undefined;
+          if (inlineProp) {
+            return safe(inlineProp.value)
+              ? inlineBroken(el, inlineProp, pick, safe)
+              : inlineProp.important || !selfProp.important;
+          }
+          return hasBreaker(
+            rules,
+            pick,
+            safe,
+            (bSel) => !bSel.target || matchesCompound(bSel.target, el),
+          );
+        });
+        if (broken) return found;
       }
-      const matched = sel.target ? elements.filter((el) => matchesCompound(sel.target!, el)) : [];
-      if (matched.length === 0) {
-        if (!self || isSelfContainedOverridden(rule, sel, rules)) return found;
-        continue;
-      }
-      if (matched.some((el) => !isElementHiddenAndBounded(el, rules, { rule, sel }))) return found;
     }
   }
   return undefined;
