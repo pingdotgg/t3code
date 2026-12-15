@@ -1073,10 +1073,34 @@ function stripBoldMarkers(text: string): string {
   return stripped + text.slice(from);
 }
 
+const THOUGHT_HEADING = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/;
+const HEADING_LINE = /^ {0,3}\*\*([^*\r\n]+)\*\*[ \t]*\r?$/;
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/;
+
+// Some providers stream every `**Heading**` section of a thought into one item; follow the newest.
+function latestThoughtHeading(markdown: string): string | undefined {
+  let heading = THOUGHT_HEADING.exec(markdown)?.[1];
+  if (heading === undefined) return undefined;
+  let fence = "";
+  for (const line of markdown.split("\n")) {
+    const marker = FENCE_LINE.exec(line);
+    if (marker && !fence) fence = marker[1]!;
+    else if (marker && marker[1]!.startsWith(fence) && !marker[2]!.trim()) fence = "";
+    else if (!fence) heading = HEADING_LINE.exec(line)?.[1] ?? heading;
+  }
+  return heading;
+}
+
+const THOUGHT_FALLBACK_SOURCE_MAX_LENGTH = 8_192;
+
 export function liveThoughtLine(markdown: string): string {
-  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
+  const heading = latestThoughtHeading(markdown);
+  // The fallback shows one sentence, and its cleanup is slow on a whole long thought.
+  const source =
+    heading ??
+    markdown.slice(0, THOUGHT_FALLBACK_SOURCE_MAX_LENGTH).replace(/[\uD800-\uDBFF]$/, "");
   const text = stripBoldMarkers(
-    (heading ?? markdown)
+    source
       .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
       .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
   )
