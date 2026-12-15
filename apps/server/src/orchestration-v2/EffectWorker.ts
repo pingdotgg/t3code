@@ -519,7 +519,7 @@ export const layerExecutor: Layer.Layer<
                 ),
                 Effect.andThen(
                   // Failed interruption or detach must not report the old process stopped.
-                  startRun(effect, effect.request.runId, willRetry),
+                  startRun(effect, effect.request.runId, willRetry, options?.launchSlot),
                 ),
                 Effect.mapError(
                   (cause) =>

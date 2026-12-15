@@ -162,6 +162,8 @@ export const ProviderAdapterEvent = Schema.Union([
     type: Schema.Literal("turn_item.updated"),
     driver: ProviderDriverKind,
     turnItem: OrchestrationV2TurnItem,
+    /** A transient 429 can still be a transport error without proof of exhausted quota. */
+    rateLimited: Schema.optional(Schema.Boolean),
     /** Persist recovered activity independently of a run subscription. */
     sessionScoped: Schema.optional(Schema.Boolean),
   }),

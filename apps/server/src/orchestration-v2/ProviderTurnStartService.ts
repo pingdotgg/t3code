@@ -748,6 +748,7 @@ export const layer: Layer.Layer<
         // A steering restart that cannot start still ends a run whose earlier turns counted.
         if (!written.committed) return "stopped" as const;
         if (status === "starting") return "switched" as const;
+        yield* launches.finish(attempt.id, false);
         yield* turnAnalytics.runSettled({
           runId,
           status,

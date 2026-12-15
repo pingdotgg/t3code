@@ -2031,7 +2031,11 @@ export const layer: Layer.Layer<
           ) {
             for (const { event: stored } of storedEvents) {
               if (stored.type === "turn-item.updated" && stored.payload.type === "error") {
-                yield* launches.observe(input.run.providerInstanceId, stored.payload);
+                yield* launches.observe(
+                  input.run.providerInstanceId,
+                  stored.payload,
+                  event.type === "turn_item.updated" && event.rateLimited === true,
+                );
               }
             }
           }
@@ -2683,6 +2687,7 @@ export const layer: Layer.Layer<
               runId: input.run.id,
               cause,
             }).pipe(
+              Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
               Effect.andThen(Ref.get(latestProviderThread)),
               Effect.flatMap((providerThread) =>

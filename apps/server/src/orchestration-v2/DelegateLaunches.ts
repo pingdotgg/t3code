@@ -2,8 +2,10 @@ import type {
   OrchestrationV2TurnItem,
   ProviderInstanceId,
   RunAttemptId,
+  ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -11,8 +13,11 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 
 // A provider accepts a turn before it sends the first retry. Count recent launches
@@ -36,13 +41,21 @@ type FailureItem = Pick<
   "status" | "retry" | "failure" | "updatedAt"
 >;
 
-function retryAt(item: FailureItem) {
+const pressureCodes = new Set([
+  "serverOverloaded",
+  "429",
+  "api_error_529",
+  "overloaded",
+  "rate_limit",
+]);
+
+function retryAt(item: FailureItem, rateLimited: boolean) {
   if (item.status !== "failed" && !(item.status === "running" && item.retry)) return;
   const { failure } = item;
   if (
+    !rateLimited &&
     failure.class !== "usage_limit" &&
-    failure.code !== "serverOverloaded" &&
-    failure.code !== "429" &&
+    !pressureCodes.has(failure.code ?? "") &&
     !/\b(?:HTTP(?: status)?[: ]+429|429 Too Many Requests|rate limit exceeded)\b/i.test(
       failure.message,
     )
@@ -50,10 +63,11 @@ function retryAt(item: FailureItem) {
     return;
   const at = DateTime.toEpochMillis(item.updatedAt);
   const reset = failure.resetAt == null ? 0 : Date.parse(failure.resetAt);
-  return Math.max(
-    Number.isFinite(reset) ? reset : 0,
-    at + (item.retry?.retryDelayMs ?? (reset > at ? 0 : BACKOFF_MS)),
-  );
+  return {
+    at,
+    reset,
+    until: at + (item.retry?.retryDelayMs ?? (reset > at ? 0 : BACKOFF_MS)),
+  };
 }
 
 function transition(
@@ -98,7 +112,35 @@ interface Job {
   readonly slot: LaunchSlot;
   readonly ready: Deferred.Deferred<void>;
 }
+interface QuotaHold {
+  readonly instanceId: ProviderInstanceId;
+  readonly auth: ServerProvider["auth"] | undefined;
+  readonly at: number;
+  readonly reset: number;
+}
+
+function quotaRecovered(hold: QuotaHold, provider: ServerProvider, now: number) {
+  const { auth, usageLimits } = provider;
+  if (
+    auth.status === "authenticated" &&
+    hold.auth &&
+    ((auth.email && hold.auth.email && auth.email !== hold.auth.email) ||
+      (auth.profileId && hold.auth.profileId && auth.profileId !== hold.auth.profileId) ||
+      (auth.workspaceId && hold.auth.workspaceId && auth.workspaceId !== hold.auth.workspaceId))
+  )
+    return true;
+  return (
+    usageLimits !== undefined &&
+    Date.parse(usageLimits.checkedAt) > hold.at &&
+    !usageLimits.unavailable &&
+    !usageLimits.zeroSpendCap &&
+    usageLimits.windows.length > 0 &&
+    !exhaustedUsageWindow(provider, now)
+  );
+}
+
 interface Account {
+  quota?: QuotaHold;
   pressure: Pressure;
   readonly pending: Map<ThreadId, Set<Job>>;
   readonly launches: Map<RunAttemptId, { launchedAt: number; expires: number }>;
@@ -113,15 +155,22 @@ export class DelegateLaunches extends Context.Service<
       attemptId: RunAttemptId,
       slot: LaunchSlot,
     ) => Effect.Effect<void, never, Scope.Scope>;
-    readonly observe: (instanceId: ProviderInstanceId, item: FailureItem) => Effect.Effect<void>;
+    readonly observe: (
+      instanceId: ProviderInstanceId,
+      item: FailureItem,
+      rateLimited?: boolean,
+    ) => Effect.Effect<void>;
     readonly finish: (attemptId: RunAttemptId, succeeded: boolean) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/DelegateLaunches") {}
 
 const make = Effect.gen(function* () {
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const providers = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+  );
   const accounts = new Map<string, Account>();
-  const starting = new Map<Job, number>();
+  const starting = new Map<Job, { account: Account; expires: number }>();
   const wake = yield* Queue.sliding<void>(1);
   const signal = Queue.offer(wake, undefined).pipe(Effect.asVoid);
   const accountKey = Effect.fn("DelegateLaunches.accountKey")(function* (id: ProviderInstanceId) {
@@ -143,15 +192,38 @@ const make = Effect.gen(function* () {
     return account;
   };
 
+  // A credit redemption or new sign-in can release a quota hold early. The
+  // provider's retry delay remains independent of its quota window.
+  if (providers)
+    yield* providers.streamChanges.pipe(
+      Stream.runForEach((snapshots) =>
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          for (const account of accounts.values()) {
+            const hold = account.quota;
+            if (!hold) continue;
+            const provider = snapshots.find((snapshot) => snapshot.instanceId === hold.instanceId);
+            if (provider && quotaRecovered(hold, provider, now)) {
+              delete account.quota;
+              yield* signal;
+            }
+          }
+        }),
+      ),
+      Effect.forkScoped,
+    );
+
   // There is one wakeup for the earliest eligible launch. Rotate both accounts
   // and parents after each grant, leaving FIFO order within a parent's batch.
   const dispatch = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     let deadline = Infinity;
     // Match the outbox worker's escape for unanswered provider requests.
-    for (const [job, expires] of starting) {
-      if (expires <= now) starting.delete(job);
-      else deadline = Math.min(deadline, expires);
+    for (const [job, { account, expires }] of starting) {
+      if (expires <= now) {
+        starting.delete(job);
+        account.launches.delete(job.attemptId);
+      } else deadline = Math.min(deadline, expires);
     }
     for (const [key, account] of accounts) {
       const { launches, pending } = account;
@@ -160,6 +232,13 @@ const make = Effect.gen(function* () {
           launches.delete(id);
           account.pressure = transition(account.pressure, now, { type: "success", launchedAt });
         } else deadline = Math.min(deadline, expires);
+      }
+      if (account.quota) {
+        if (account.quota.reset > now) {
+          deadline = Math.min(deadline, account.quota.reset);
+          continue;
+        }
+        delete account.quota;
       }
       const pressure = account.pressure;
       const first = pending.entries().next().value;
@@ -185,7 +264,7 @@ const make = Effect.gen(function* () {
       accounts.delete(key);
       accounts.set(key, account);
       const expires = now + OBSERVATION_MS;
-      starting.set(job, expires);
+      starting.set(job, { account, expires });
       launches.set(job.attemptId, { launchedAt: now, expires });
       deadline = Math.min(deadline, expires);
       account.pressure = transition(pressure, now, { type: "launch" });
@@ -224,12 +303,24 @@ const make = Effect.gen(function* () {
       yield* signal;
       yield* Deferred.await(ready);
     }),
-    observe: Effect.fn("DelegateLaunches.observe")(function* (instanceId, item) {
-      const until = retryAt(item);
-      if (until === undefined) return;
+    observe: Effect.fn("DelegateLaunches.observe")(function* (
+      instanceId,
+      item,
+      rateLimited = false,
+    ) {
+      const timing = retryAt(item, rateLimited);
+      if (!timing) return;
+      const { at, reset, until } = timing;
       const key = yield* accountKey(instanceId);
       const now = yield* Clock.currentTimeMillis;
+      const provider =
+        reset > now && providers
+          ? (yield* providers.getProviders).find((snapshot) => snapshot.instanceId === instanceId)
+          : undefined;
       const account = accountFor(key);
+      if (reset > (account.quota?.reset ?? now)) {
+        account.quota = { instanceId, auth: provider?.auth, at, reset };
+      }
       account.pressure = transition(account.pressure, now, {
         type: "limited",
         until,
