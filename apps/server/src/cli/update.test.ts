@@ -634,15 +634,7 @@ it.layer(NodeServices.layer)("t3 update release source", (it) => {
             Effect.flip,
             Effect.provide(
               Layer.mergeAll(
-                makeBootServiceLayer(
-                  Effect.succeed<BootService.BootServiceStatus>({
-                    supported: false,
-                    installed: false,
-                    current: false,
-                    unitPath: path.join(baseDir, "t3code.service"),
-                    logPath: path.join(baseDir, "boot-service.log"),
-                  }),
-                ),
+                emptyBootServiceLayer({ baseDir, logsDir: baseDir }),
                 unusedProcessRunnerLayer,
                 ManagedPolicy.layerTest(
                   input.feedUrl === undefined
