@@ -227,13 +227,17 @@ export function clampCollapsedComposerCursor(
 }
 
 export function collapseExpandedComposerCursor(
-  text: string,
+  prompt:
+    | string
+    | { readonly value: string; readonly segments: ReadonlyArray<ComposerPromptSegment> },
   cursorInput: number,
   literalText = false,
 ): number {
-  if (literalText) return clampCursor(text, cursorInput);
+  const text = typeof prompt === "string" ? prompt : prompt.value;
   const expandedCursor = clampCursor(text, cursorInput);
-  const segments = splitPromptIntoComposerSegments(text);
+  if (literalText) return expandedCursor;
+  const segments =
+    typeof prompt === "string" ? splitPromptIntoComposerSegments(prompt) : prompt.segments;
   if (segments.length === 0) {
     return expandedCursor;
   }

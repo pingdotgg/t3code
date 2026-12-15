@@ -43,7 +43,10 @@ import {
 } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 
-import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
+import {
+  splitPromptIntoComposerSegments,
+  type ComposerPromptSegment,
+} from "~/composer-editor-mentions";
 import { contentColumn, indentWidth, nextOrderedMarkerText } from "~/composer-list-continuation";
 import {
   MARKDOWN_SOURCE_MARK,
@@ -51,7 +54,7 @@ import {
   RICH_TEXT_DELIMITERS,
   type RichTextMark,
 } from "~/composer-rich-text";
-import { collectInlineContextIds } from "~/lib/composerContextReferences";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "~/markdown/wordsHast";
 
@@ -1230,6 +1233,8 @@ export interface RichDocMap {
   readonly runs: ReadonlyArray<Readonly<RichRun>>;
   readonly docLength: number;
   readonly contextIds: ReadonlyArray<string>;
+  /** Tokenized on first read; a doc map outlives many caret moves. */
+  readonly segments: ReadonlyArray<ComposerPromptSegment>;
 }
 
 function readAtomSource(node: ProseMirrorNode): string {
@@ -1901,11 +1906,16 @@ function serializeDoc(doc: ProseMirrorNode): RichDocMap {
     pmBlockStart += block.nodeSize;
   });
 
+  const references = collectComposerContextReferences(acc.value);
+  let segments: ComposerPromptSegment[] | undefined;
   return {
     value: acc.value,
     runs: acc.runs,
     docLength: acc.flat,
-    contextIds: Array.from(new Set(collectInlineContextIds(acc.value))),
+    contextIds: Array.from(new Set(references.map((reference) => reference.contextId))),
+    get segments() {
+      return (segments ??= splitPromptIntoComposerSegments(acc.value, references));
+    },
   };
 }
 
@@ -1946,7 +1956,7 @@ export function skillChipReplacements(
   });
   const map = serializeEditorDoc(doc);
   let end = 0;
-  for (const segment of splitPromptIntoComposerSegments(map.value)) {
+  for (const segment of map.segments) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
     if (segment.type !== "skill" && segment.type !== "model") continue;
