@@ -648,6 +648,12 @@ class Terminal {
       case "f":
         // Rows count from the top of the window: there is no fixed screen height.
         return this.moveTo(count - 1, Math.max(1, numbers[1] || 1) - 1);
+      case "X": {
+        const line = this.lines[this.row]!;
+        const width = Math.min(count, lineWidth(line) - this.col);
+        if (width > 0) this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "");
+        return;
+      }
       case "K":
         this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
         return;
@@ -1369,6 +1375,12 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         const distance = first || 1;
         if (command === "K" && (first === 0 || first === 1 || first === 2)) {
           if (!erase(first)) return undefined;
+        } else if (command === "X" && col < length) {
+          plainParts = undefined;
+          const end = Math.min(length, col + distance);
+          clearBoundary(col);
+          clearBoundary(end);
+          if (!clearRange(col, end)) return undefined;
         } else if (command === "s") savedCol = col;
         else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
