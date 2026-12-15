@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { MoorageWorkThreadTie, ScopedThreadRef } from "@t3tools/contracts";
 import { EllipsisIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -23,13 +23,17 @@ const PRIORITY = { p0: "Urgent", p1: "High priority", p2: "Medium priority", p3:
 
 type Opened = "edit" | "milestone" | "reject" | null;
 
-/** Adds the item to the thread it is shown in, or takes it off. */
-async function changeTie(row: WorkRowView, thread: ScopedThreadRef, tied: boolean) {
-  const problem = tied ? await untieThread(row, thread) : await tieThread(row, thread, "worked_on");
+/** Adds the item to the thread it is shown in, or takes off the tie it has to it. */
+async function changeTie(
+  row: WorkRowView,
+  thread: ScopedThreadRef,
+  tie: MoorageWorkThreadTie | undefined,
+) {
+  const problem = tie ? await untieThread(row, tie) : await tieThread(row, thread, "worked_on");
   if (problem)
     toastManager.add({
       type: "error",
-      title: `${itemName(row)} was not ${tied ? "taken off" : "added to"} this thread`,
+      title: `${itemName(row)} was not ${tie ? "taken off" : "added to"} this thread`,
       description: problem.problem,
     });
 }
@@ -45,7 +49,7 @@ function ItemMenu({
   readonly onOpen: (opened: Exclude<Opened, null>) => void;
 }) {
   const finished = row.state === "done" || row.state === "rejected";
-  const tied = threadRef !== undefined && row.threads?.some(tiedTo(threadRef)) === true;
+  const tie = threadRef && row.threads?.find(tiedTo(threadRef));
   // A Proposed item's Reject is beside Accept.
   const rejects = row.state === "accepted" || row.state === "in_progress";
   return (
@@ -66,8 +70,8 @@ function ItemMenu({
           <MenuItem onClick={() => void confirmDone(row)}>Mark done</MenuItem>
         ) : null}
         {threadRef ? (
-          <MenuItem onClick={() => void changeTie(row, threadRef, tied)}>
-            {tied ? "Take off this thread" : "Add to this thread"}
+          <MenuItem onClick={() => void changeTie(row, threadRef, tie)}>
+            {tie ? "Take off this thread" : "Add to this thread"}
           </MenuItem>
         ) : null}
       </MenuPopup>

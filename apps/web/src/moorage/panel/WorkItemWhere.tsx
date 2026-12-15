@@ -1,5 +1,4 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { MoorageWorkThreadTie } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useMessages } from "gt-react";
@@ -20,7 +19,7 @@ import { workOf, type MilestoneView, type WorkRowView } from "../products/model"
 import { useProducts } from "../products/store";
 import { KIND_ICON, STATUS_LOOK } from "../shared/look";
 import { pretend } from "./pretend";
-import { useOpenTiedThread } from "./threadTies";
+import { useOpenTiedThread, useTiedThreadRef } from "./threadTies";
 import { untieThread, useMayChangeWork } from "./workActions";
 import { itemName, projectItem } from "./workItem";
 
@@ -74,14 +73,14 @@ function PlaceRow({
  * thread's page does, which also tells a deleted one.
  */
 function ThreadPlace({ tie, onTakeOff }: NonNullable<Place["thread"]>) {
-  const ref = scopeThreadRef(tie.environmentId, tie.threadId);
+  const ref = useTiedThreadRef(tie);
   const openThread = useOpenTiedThread();
   const shell = useQuietThreadShell(ref);
   const draft = useComposerDraftStore((store) => store.getDraftThreadByRef(ref));
   const unlisted = shell === null && draft === null;
   const detail = useEnvironmentThread(
-    unlisted ? tie.environmentId : null,
-    unlisted ? tie.threadId : null,
+    unlisted ? ref.environmentId : null,
+    unlisted ? ref.threadId : null,
   );
   const deleted = unlisted && detail.status === "deleted";
   const read = Option.getOrNull(Option.map(detail.data, ({ thread }) => thread.title));
