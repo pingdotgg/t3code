@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
@@ -7,6 +8,8 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Layer from "effect/Layer";
+import { ProviderInstanceId } from "@t3tools/contracts";
 import * as AcpErrors from "effect-acp/errors";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
@@ -23,6 +26,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  resolveAntigravityInstanceDirectories,
 } from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
@@ -598,3 +602,22 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 });
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "Antigravity instance directories",
+  (it) => {
+    // agy prints every skill path under the profile into each prompt, so its name stays short.
+    it.effect("names the profile folder with a short key, like the runtime temp folder", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const directories = yield* resolveAntigravityInstanceDirectories(
+          "/state",
+          ProviderInstanceId.make("antigravity"),
+        );
+        expect(path.basename(directories.profile).length).toBeLessThanOrEqual(
+          path.basename(directories.runtimeTemp).length,
+        );
+      }),
+    );
+  },
+);
