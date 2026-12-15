@@ -7,7 +7,13 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import { AppImageUpdater, autoUpdater, DebUpdater } from "electron-updater";
+import { AppImageUpdater, autoUpdater, DebUpdater, MacUpdater } from "electron-updater";
+
+import {
+  installMacUpdate,
+  prepareMacCheckForUpdates,
+  prepareMacDownloadUpdate,
+} from "./macSelfSignedUpdater.ts";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -261,14 +267,24 @@ export const make = ElectronUpdater.of({
   checkForUpdates: Effect.suspend(() => {
     const channel = autoUpdater.channel;
     return Effect.tryPromise({
-      try: () => autoUpdater.checkForUpdates(),
+      try: async () => {
+        if (autoUpdater instanceof MacUpdater) {
+          await prepareMacCheckForUpdates(autoUpdater);
+        }
+        await autoUpdater.checkForUpdates();
+      },
       catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),
   downloadUpdate: Effect.suspend(() => {
     const channel = autoUpdater.channel;
     return Effect.tryPromise({
-      try: () => autoUpdater.downloadUpdate(),
+      try: async () => {
+        if (autoUpdater instanceof MacUpdater) {
+          await prepareMacDownloadUpdate(autoUpdater);
+        }
+        await autoUpdater.downloadUpdate();
+      },
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),
@@ -279,6 +295,19 @@ export const make = ElectronUpdater.of({
     return Effect.suspend(() => {
       const channel = autoUpdater.channel;
       if (autoUpdater instanceof AppImageUpdater) relaunchWithoutInheritedDescriptors(autoUpdater);
+      if (autoUpdater instanceof MacUpdater) {
+        const updater = autoUpdater;
+        return Effect.tryPromise({
+          try: () => installMacUpdate(updater, isSilent, isForceRunAfter),
+          catch: (cause) =>
+            new ElectronUpdaterQuitAndInstallError({
+              channel,
+              isSilent,
+              isForceRunAfter,
+              cause,
+            }),
+        });
+      }
       if (autoUpdater instanceof DebUpdater) {
         const updater = autoUpdater as unknown as DebUpdaterInternals;
         return Effect.tryPromise({

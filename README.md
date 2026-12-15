@@ -46,7 +46,7 @@
 
 本分支的原生桌面端与服务端面向 macOS 和 Linux，不提供原生 Windows 版本或桌面托管 WSL。Windows 用户可用浏览器连接受支持的主机，也可在 WSL 发行版内自行运行 Linux CLI，再按普通远端连接。iOS 和 iPadOS 可使用上游 App Store 客户端连接 T3 环境，本分支不分发这两种安装包。
 
-- macOS 包采用 ad hoc 签名，未经过 Apple 公证，首次打开可能需要在系统安全设置中明确允许。通过「设置 → 关于」可查找新版安装包，不会自动安装。
+- macOS 正式版采用 ad hoc 签名，未经过 Apple 公证，首次打开可能需要在系统安全设置中明确允许；正式版通过「设置 → 关于」查找新版安装包，不会自动安装。Nightly 预发布在配置自签证书后支持应用内原地自动更新，见 [macOS 自签证书说明](apps/desktop/certs/README.md)。
 - Linux AppImage 和 DEB 支持应用内更新。仍关闭更新功能的旧版需要先手动安装一次新版。
 - Android 使用独立包名 `com.uiliugang.t3code`。通过本仓库的 APK 更新，安装前需要确认；不接收上游 Android OTA 更新。
 
@@ -62,7 +62,7 @@ macOS Apple Silicon 和 Linux x86_64／arm64 桌面应用也可以通过同一�
 curl -fsSL https://raw.githubusercontent.com/uiliugang/t3code/main/scripts/install-desktop.sh | sh
 ```
 
-脚本自动识别系统和架构，校验后安装对应的 DMG 或 AppImage。macOS 默认安装到 `/Applications`，Linux 默认安装到 `~/Applications`，不修改用户数据，也不会启用 macOS 应用内自动更新。指定版本、安装目录及更新方式见[桌面安装说明](docs/user/install.md#install-or-update-with-curl)。
+脚本自动识别系统和架构，校验后安装对应的 DMG 或 AppImage。macOS 默认安装到 `/Applications`，Linux 默认安装到 `~/Applications`，不修改用户数据；对于不含 `app-update.yml` 的 macOS 安装包（例如当前正式版）不会启用应用内自动更新。指定版本、安装目录及更新方式见[桌面安装说明](docs/user/install.md#install-or-update-with-curl)。
 
 #### macOS 提示无法验证应用
 

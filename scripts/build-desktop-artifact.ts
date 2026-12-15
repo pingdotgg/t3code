@@ -166,6 +166,7 @@ interface BuildCliInput {
   readonly skipBuild: Option.Option<boolean>;
   readonly keepStage: Option.Option<boolean>;
   readonly signed: Option.Option<boolean>;
+  readonly selfSigned?: Option.Option<boolean>;
   readonly verbose: Option.Option<boolean>;
   readonly mockUpdates: Option.Option<boolean>;
   readonly mockUpdateServerPort: Option.Option<number>;
@@ -185,6 +186,15 @@ const getDefaultArch = Effect.fn("getDefaultArch")(function* (platform: typeof B
 
   return yield* getDefaultBuildArch(config.archChoices);
 });
+
+export class ConflictingMacSigningModeError extends Schema.TaggedError<
+  ConflictingMacSigningModeError,
+  { readonly brand: unique symbol }
+>()("ConflictingMacSigningModeError", {}) {
+  override get message(): string {
+    return "Cannot enable both --signed (Apple Developer ID) and --self-signed macOS signing.";
+  }
+}
 
 export class MacPasskeySigningConfigurationResolutionError extends Schema.TaggedError<
   MacPasskeySigningConfigurationResolutionError,
@@ -739,6 +749,7 @@ interface ResolvedBuildOptions {
   readonly skipBuild: boolean;
   readonly keepStage: boolean;
   readonly signed: boolean;
+  readonly selfSigned: boolean;
   readonly verbose: boolean;
   readonly mockUpdates: boolean;
   readonly mockUpdateServerPort: number | undefined;
@@ -1334,6 +1345,7 @@ const BuildEnvConfig = Config.all({
   skipBuild: Config.Boolean("T3CODE_DESKTOP_SKIP_BUILD").pipe(Config.withDefault(false)),
   keepStage: Config.Boolean("T3CODE_DESKTOP_KEEP_STAGE").pipe(Config.withDefault(false)),
   signed: Config.Boolean("T3CODE_DESKTOP_SIGNED").pipe(Config.withDefault(false)),
+  selfSigned: Config.Boolean("T3CODE_DESKTOP_MAC_SELF_SIGNED").pipe(Config.withDefault(false)),
   verbose: Config.Boolean("T3CODE_DESKTOP_VERBOSE").pipe(Config.withDefault(false)),
   mockUpdates: Config.Boolean("T3CODE_DESKTOP_MOCK_UPDATES").pipe(Config.withDefault(false)),
   mockUpdateServerPort: Config.String("T3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT").pipe(Config.option),
@@ -1413,6 +1425,10 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
   const skipBuild = resolveBooleanFlag(input.skipBuild, env.skipBuild);
   const keepStage = resolveBooleanFlag(input.keepStage, env.keepStage);
   const signed = resolveBooleanFlag(input.signed, env.signed);
+  const selfSigned = resolveBooleanFlag(input.selfSigned ?? Option.none(), env.selfSigned);
+  if (signed && selfSigned) {
+    return yield* new ConflictingMacSigningModeError();
+  }
   const verbose = resolveBooleanFlag(input.verbose, env.verbose);
 
   const mockUpdates = resolveBooleanFlag(input.mockUpdates, env.mockUpdates);
@@ -1436,6 +1452,7 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     skipBuild,
     keepStage,
     signed,
+    selfSigned,
     verbose,
     mockUpdates,
     mockUpdateServerPort,
@@ -2343,6 +2360,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       }
     | undefined,
   arch?: typeof BuildArch.Type,
+  selfSigned = false,
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
@@ -2355,7 +2373,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     electronFuses: {
       enableNodeCliInspectArguments: false,
       // Nothing signs an unsigned macOS build after the flip, which voids its ad hoc signature.
-      resetAdHocDarwinSignature: platform === "mac" && !signed,
+      resetAdHocDarwinSignature: platform === "mac" && !signed && !selfSigned,
     },
     files: [
       ...DESKTOP_FILE_EXCLUSIONS,
@@ -2402,7 +2420,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
     buildConfig.mac = {
-      target: target === "dmg" ? [target, "zip"] : [target],
+      target: target === "dmg" && !disableUpdateFeed ? [target, "zip"] : [target],
       icon: "icon.icns",
       category: "public.app-category.developer-tools",
       extendInfo: {
@@ -2448,7 +2466,14 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ],
       ...(signed
         ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") }
-        : { identity: "-", hardenedRuntime: false, notarize: false }),
+        : selfSigned
+          ? {
+              sign: path.join(repoRoot, "scripts/sign-macos.ts"),
+              hardenedRuntime: false,
+              notarize: false,
+              timestamp: "none",
+            }
+          : { identity: "-", hardenedRuntime: false, notarize: false }),
       ...(macPasskeySigning
         ? {
             entitlements: macPasskeySigning.entitlementsPath,
@@ -3033,6 +3058,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
           }
         : undefined,
       options.arch,
+      options.selfSigned,
     ),
     dependencies: stageDependencies,
     devDependencies: {
@@ -3075,37 +3101,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     path.join(stageAppDir, "node_modules"),
     path.join(stageProdResourcesDir, "cursor-sdk"),
   );
-  // electron-builder treats empty signing variables as enabled; scrub them before spawning.
-  const buildEnv: NodeJS.ProcessEnv = {
-    ...process.env,
-  };
-  buildEnv.npm_config_user_agent = resolvePackageManagerUserAgent(rootPackageJson.packageManager);
-  for (const [key, value] of Object.entries(buildEnv)) {
-    if (value === "") {
-      delete buildEnv[key];
-    }
-  }
-  if (options.platform === "linux") {
-    // fpm uses system xz through tar; threading cuts compression time on many-core runners.
-    buildEnv.XZ_DEFAULTS = "-T0";
-  }
-  if (!options.signed) {
-    buildEnv.CSC_IDENTITY_AUTO_DISCOVERY = "false";
-    delete buildEnv.CSC_LINK;
-    delete buildEnv.CSC_KEY_PASSWORD;
-    delete buildEnv.APPLE_API_KEY;
-    delete buildEnv.APPLE_API_KEY_ID;
-    delete buildEnv.APPLE_API_ISSUER;
-  }
-
-  if (options.verbose) {
-    const debugNamespaces = [
-      "electron-builder",
-      "electron-builder:*",
-      ...(options.platform === "mac" ? ["electron-osx-sign*", "electron-notarize*"] : []),
-    ];
-    buildEnv.DEBUG = [buildEnv.DEBUG, ...debugNamespaces].filter(Boolean).join(",");
-  }
+  const buildEnv = prepareElectronBuilderEnv(process.env, {
+    platform: options.platform,
+    signed: options.signed,
+    selfSigned: options.selfSigned,
+    verbose: options.verbose,
+    packageManager: rootPackageJson.packageManager,
+  });
 
   yield* Effect.log(
     `[desktop-artifact] Building ${options.platform}/${options.target} (arch=${options.arch}, version=${appVersion})...`,
@@ -3203,6 +3205,71 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   );
 });
 
+const APPLE_NOTARIZATION_ENV_KEYS = [
+  "APPLE_API_KEY",
+  "APPLE_API_KEY_ID",
+  "APPLE_API_ISSUER",
+  "APPLE_ID",
+  "APPLE_APP_SPECIFIC_PASSWORD",
+  "APPLE_TEAM_ID",
+  "APPLE_KEYCHAIN",
+  "APPLE_KEYCHAIN_PROFILE",
+] as const;
+
+export function prepareElectronBuilderEnv(
+  baseEnv: NodeJS.ProcessEnv,
+  options: {
+    readonly platform: typeof BuildPlatform.Type;
+    readonly signed: boolean;
+    readonly selfSigned: boolean;
+    readonly verbose: boolean;
+    readonly packageManager: string;
+  },
+): NodeJS.ProcessEnv {
+  // electron-builder treats empty signing variables as enabled; scrub them before spawning.
+  const buildEnv: NodeJS.ProcessEnv = {
+    ...baseEnv,
+  };
+  buildEnv.npm_config_user_agent = resolvePackageManagerUserAgent(options.packageManager);
+  for (const [key, value] of Object.entries(buildEnv)) {
+    if (value === "") {
+      delete buildEnv[key];
+    }
+  }
+  if (options.platform === "linux") {
+    // fpm uses system xz through tar; threading cuts compression time on many-core runners.
+    buildEnv.XZ_DEFAULTS = "-T0";
+  }
+  if (!options.signed && !options.selfSigned) {
+    buildEnv.CSC_IDENTITY_AUTO_DISCOVERY = "false";
+    delete buildEnv.CSC_LINK;
+    delete buildEnv.CSC_KEY_PASSWORD;
+    delete buildEnv.CSC_NAME;
+    delete buildEnv.CSC_KEYCHAIN;
+    delete buildEnv.T3CODE_DESKTOP_MAC_SELF_SIGNED;
+    for (const key of APPLE_NOTARIZATION_ENV_KEYS) {
+      delete buildEnv[key];
+    }
+  } else if (options.selfSigned) {
+    buildEnv.T3CODE_DESKTOP_MAC_SELF_SIGNED = "true";
+    for (const key of APPLE_NOTARIZATION_ENV_KEYS) {
+      delete buildEnv[key];
+    }
+  } else {
+    delete buildEnv.T3CODE_DESKTOP_MAC_SELF_SIGNED;
+  }
+
+  if (options.verbose) {
+    const debugNamespaces = [
+      "electron-builder",
+      "electron-builder:*",
+      ...(options.platform === "mac" ? ["electron-osx-sign*", "electron-notarize*"] : []),
+    ];
+    buildEnv.DEBUG = [buildEnv.DEBUG, ...debugNamespaces].filter(Boolean).join(",");
+  }
+  return buildEnv;
+}
+
 const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   options: ResolvedBuildOptions,
 ) {
@@ -3283,6 +3350,12 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   signed: Flag.Boolean("signed").pipe(
     Flag.withDescription(
       "Enable macOS signing/notarization discovery (env: T3CODE_DESKTOP_SIGNED).",
+    ),
+    Flag.optional,
+  ),
+  selfSigned: Flag.Boolean("self-signed").pipe(
+    Flag.withDescription(
+      "Sign macOS builds with a self-signed certificate without notarization (env: T3CODE_DESKTOP_MAC_SELF_SIGNED).",
     ),
     Flag.optional,
   ),

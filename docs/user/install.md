@@ -110,10 +110,15 @@ The script installs the desktop app only; use the separate
 ### macOS
 
 The curl installer checks the app's minimum macOS version and bundle signature
-before replacing an existing installation. It does not enable in-app automatic
-updates. These builds use ad hoc signing, not Apple notarization. The installer does not
-remove quarantine attributes or change Gatekeeper settings. If macOS blocks the
-app, follow [the fork's macOS instructions](../../README.md#macos-提示无法验证应用).
+before replacing an existing installation. Stable macOS releases use ad hoc
+signing without Apple notarization and do not enable in-app automatic updates.
+When the fork's self-signed code-signing certificate is configured, Nightly
+builds sign both the desktop app and the standalone macOS CLI with that
+certificate and support in-app in-place updates on macOS after trusting the
+certificate once (see [apps/desktop/certs/README.md](../../apps/desktop/certs/README.md));
+otherwise Nightly builds fall back to ad hoc DMG-only releases. The installer
+does not remove quarantine attributes or change Gatekeeper settings. If macOS
+blocks the app, follow [the fork's macOS instructions](../../README.md#macos-提示无法验证应用).
 
 ### Linux
 
