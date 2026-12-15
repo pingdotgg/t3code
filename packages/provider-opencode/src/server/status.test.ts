@@ -230,6 +230,36 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("treats expired or unauthorized Go keys (401/403) as unsupported without warning", () =>
+  Effect.gen(function* () {
+    for (const status of [401, 403] as const) {
+      const limits = yield* readOpenCodeGoUsageLimits({
+        enabled: true,
+        serverUrl: "",
+        environment: {
+          OPENCODE_AUTH_CONTENT: '{"opencode-go":{"type":"api","key":"expired-key"}}',
+        },
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({ error: { code: "api_key_expired" } }, { status }),
+              ),
+            ),
+          ),
+        ),
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+      NodeAssert.deepEqual(limits.windows, []);
+      NodeAssert.deepEqual(limits.unavailable, { reason: "unsupported" });
+    }
+  }),
+);
+
 const runtimeMock = {
   state: {
     runVersionError: null as Error | null,

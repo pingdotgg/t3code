@@ -24,6 +24,7 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { collectLimitNotices } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -269,6 +270,44 @@ describe("pools", () => {
       ],
     });
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
+  });
+
+  it("excludes unauthenticated providers from limit accounts and warning notices", () => {
+    const signedInAntigravity = provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      instanceId: ProviderInstanceId.make("antigravity"),
+      displayName: "Antigravity",
+      auth: { status: "authenticated" },
+      usageLimits: { checkedAt, windows: [{ ...window, id: "gemini-5h", usedPercent: 12 }] },
+    });
+    const signedOutCodex = provider({
+      driver: ProviderDriverKind.make("codex"),
+      instanceId: ProviderInstanceId.make("codex"),
+      displayName: "Codex",
+      status: "error",
+      auth: { status: "unauthenticated" },
+      usageLimits: {
+        checkedAt,
+        windows: [],
+        unavailable: {
+          reason: "probeFailed",
+          message:
+            "Codex CLI is not signed in. Sign in from Codex's provider settings, or run `codex login`.",
+        },
+      },
+    });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        { ...laptop, serverConfig: { providers: [signedInAntigravity, signedOutCodex] } },
+      ],
+    ]);
+    const accounts = collectLimitAccounts(presentations);
+    expect(accounts.map((account) => account.driver)).toEqual(["antigravity"]);
+    expect(collectLimitNotices(presentations)).toEqual([]);
+    expect(
+      collectProviderUsageLimits(signedOutCodex.instanceId, [signedOutCodex], [], now),
+    ).toBeNull();
   });
 
   it("merges OpenCode Go limits from machines with the same API key", () => {
