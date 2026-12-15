@@ -13,7 +13,7 @@ import { serverEnvironment } from "../state/server.ts";
 import {
   HomeWidgetCache,
   HomeWidgetEdits,
-  homeWidgetEditInput,
+  unsyncedHomeWidgetEdits,
   homeWidgetPayloadWidgets,
   homeWidgetText,
   mergeHomeWidgetCache,
@@ -154,27 +154,32 @@ async function syncHomeWidgetEditsOnce(): Promise<void> {
   }
   const edits = decodeEdits(raw);
   if (edits._tag === "None") return;
+  // One publication for the whole pass; a newer one asks for another pass.
   const entries = new Map(homeWidgetPayloadWidgets(cache).map((entry) => [entry.key, entry]));
+  const live = liveEnvironments;
   const done = new Map<string, number>();
   for (const [key, edit] of Object.entries(edits.value)) {
     const entry = entries.get(key);
     if (entry === undefined) {
       // Widget ids have no slash, so the rest of the key is the environment id.
-      if (liveEnvironments.has(key.slice(0, key.lastIndexOf("/")))) done.set(key, edit.rev);
+      if (live.has(key.slice(0, key.lastIndexOf("/")))) done.set(key, edit.rev);
+      continue;
+    }
+    const unsynced = unsyncedHomeWidgetEdits(entry.elements, edit);
+    // Taps stay until the snapshot shows them, so the widget never steps from an older value.
+    if (unsynced.items.length === 0 && unsynced.counters.length === 0) {
+      done.set(key, edit.rev);
       continue;
     }
     if (entry.widgetId === undefined || entry.environmentId === undefined) continue;
-    const outcome = await runAtomCommand(
+    // Values are absolute, so resending until the snapshot catches up is harmless. A failure,
+    // as when the environment is offline, also keeps them for the next pass.
+    await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.applyHomeWidgetEdits,
-      {
-        environmentId: entry.environmentId,
-        input: { id: entry.widgetId, ...homeWidgetEditInput(edit) },
-      },
+      { environmentId: entry.environmentId, input: { id: entry.widgetId, ...unsynced } },
       { label: serverEnvironment.applyHomeWidgetEdits.label, reportFailure: false },
     );
-    // A failure keeps the taps for the next sync, as when the environment is offline.
-    if (outcome._tag === "Success") done.set(key, edit.rev);
   }
   if (done.size > 0) t3Platform().removeHomeWidgetEdits([...done.keys()], [...done.values()]);
 }

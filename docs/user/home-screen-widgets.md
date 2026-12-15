@@ -19,7 +19,7 @@ Ask for interactive pieces and the agent adds them:
 - **Buttons** open a web page, send a message to the thread that made the widget (handy for "Refresh"), or run one of your scheduled tasks. A button that messages an agent or runs a task opens T3 Code to do it.
 - **Checklists** you can tick off and **counters** with − and + change right on your Home Screen, without opening the app. T3 Code sends the changes to your machine the next time it syncs, so the agent sees them too.
 
-If the agent rewrites a widget before your taps reach it, your taps still apply to any item or counter that is still there with the same name. Taps on ones the agent removed or renamed are skipped.
+If the agent rewrites a widget before your taps reach it, your taps still apply to any item or counter that keeps its name and its place in the widget. Taps on ones the agent removed, renamed or moved are skipped.
 
 ## Keep it up to date
 
