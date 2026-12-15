@@ -258,8 +258,18 @@ function narrowSkillFilter(
   return { includeGroups, excludeNames };
 }
 
-// agy does not expand ~, so a ~/ path stays relative to the config file.
-function resolveSkillsConfigPath(path: Path.Path, rawPath: string, baseDir: string): string {
+// agy >= 1.5.30 expands leading ~, ~/, and (on Windows) ~\ against userHome,
+// leaving arbitrary ~-prefixed names such as ~backup relative to baseDir.
+function resolveSkillsConfigPath(
+  path: Path.Path,
+  rawPath: string,
+  baseDir: string,
+  userHome: string,
+): string {
+  if (rawPath === "~") return path.resolve(userHome);
+  if (rawPath.startsWith("~/") || (path.sep === "\\" && rawPath.startsWith("~\\"))) {
+    return path.resolve(path.join(userHome, rawPath.slice(2)));
+  }
   return path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
 }
 
@@ -422,7 +432,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     const nextVisited = new Set(visitedConfigs);
     nextVisited.add(resolvedConfigPath);
     for (const inherited of parsed.value.inherits ?? []) {
-      const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir);
+      const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir, input.userHome);
       yield* scanSkillsConfig(
         inheritedPath,
         path.dirname(inheritedPath),
@@ -433,7 +443,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       );
     }
     for (const entry of parsed.value.entries ?? []) {
-      const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir);
+      const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir, input.userHome);
       yield* scanDirectory(entryDirectory, scope, "manifest", narrowSkillFilter(filter, entry));
     }
   });

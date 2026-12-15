@@ -342,14 +342,36 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         yield* writeSkill(path.join(explicitRoot, "child"), "---\nname: not-discovered\n---\n");
         yield* fileSystem.writeFileString(path.join(explicitRoot, "SKILL.MD"), "---\n---\n");
 
-        // agy does not expand ~, so a ~/ entry loads nothing.
-        yield* writeSkill(
+        // agy >= 1.5.30 expands ~/ (and ~\ on Windows) against userHome,
+        // while leaving ~-prefixed names like ~backup relative to baseDir.
+        const bareTildePath = yield* writeSkill(
+          path.join(input.userHome, "bare-tilde"),
+          "---\nname: bare-tilde\n---\n",
+        );
+        const tildePath = yield* writeSkill(
           path.join(input.userHome, "tilde-skills", "tilde"),
           "---\nname: tilde\n---\n",
+        );
+        const tildeInheritedPath = yield* writeSkill(
+          path.join(input.userHome, "tilde-inherited", "tilde-inherited"),
+          "---\nname: tilde-inherited\n---\n",
+        );
+        const windowsTildePath = yield* writeSkill(
+          path.join(input.userHome, "win-tilde-skills", "win-tilde"),
+          "---\nname: win-tilde\n---\n",
+        );
+        yield* writeSkill(
+          path.join(input.userHome, "backup-skills", "not-home-backup"),
+          "---\nname: not-home-backup\n---\n",
+        );
+        const literalTildePrefixPath = yield* writeSkill(
+          path.join(input.userHome, ".gemini", "config", "~backup-skills", "literal-tilde-prefix"),
+          "---\nname: literal-tilde-prefix\n---\n",
         );
 
         const globalConfigDir = path.join(input.userHome, ".gemini", "config");
         const inheritedConfigPath = path.join(input.userHome, "shared-skills.json");
+        const tildeInheritedConfigPath = path.join(input.userHome, "tilde-shared-skills.json");
         yield* fileSystem.makeDirectory(globalConfigDir, { recursive: true });
         yield* fileSystem.makeDirectory(path.join(input.cwd, ".agents"), { recursive: true });
         yield* fileSystem.writeFileString(
@@ -360,12 +382,24 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           }),
         );
         yield* fileSystem.writeFileString(
+          tildeInheritedConfigPath,
+          JSON.stringify({
+            entries: [{ path: "~/tilde-inherited" }],
+          }),
+        );
+        yield* fileSystem.writeFileString(
           path.join(globalConfigDir, "skills.json"),
           JSON.stringify({
-            inherits: [{ path: inheritedConfigPath, include_only: ["linter", "lint-.*"] }],
+            inherits: [
+              { path: inheritedConfigPath, include_only: ["linter", "lint-.*"] },
+              { path: "~/tilde-shared-skills.json" },
+            ],
             entries: [
               { path: sharedSkills, exclude: ["experimental-.*"] },
+              { path: "~", include_only: ["bare-tilde"] },
               { path: "~/tilde-skills" },
+              { path: "~\\win-tilde-skills" },
+              { path: "~backup-skills" },
             ],
           }),
         );
@@ -392,6 +426,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         );
 
         assert.deepEqual(yield* discoverAntigravitySkills(input), [
+          { name: "bare-tilde", path: bareTildePath, scope: "user", enabled: true },
           { name: "deploy", path: projectPath, scope: "project", enabled: true },
           {
             name: "experimental-draft",
@@ -400,7 +435,18 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
             enabled: true,
           },
           { name: "linter", path: inheritedPath, scope: "user", enabled: true },
+          {
+            name: "literal-tilde-prefix",
+            path: literalTildePrefixPath,
+            scope: "user",
+            enabled: true,
+          },
           { name: "release", path: releasePath, scope: "project", enabled: true },
+          { name: "tilde", path: tildePath, scope: "user", enabled: true },
+          { name: "tilde-inherited", path: tildeInheritedPath, scope: "user", enabled: true },
+          ...(path.sep === "\\"
+            ? [{ name: "win-tilde", path: windowsTildePath, scope: "user", enabled: true }]
+            : []),
           {
             name: "yagni",
             description: "Keep it simple.",
