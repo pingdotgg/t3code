@@ -1,0 +1,324 @@
+package com.margelo.nitro.app.t3uikit
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewOutlineProvider
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import androidx.activity.ComponentDialog
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import java.io.File
+import kotlin.math.roundToInt
+
+internal class ComposerCamera(
+  private val activity: FragmentActivity,
+  private val options: AttachmentPickerOptions,
+  private val cancelTitle: String,
+  private val photo: File,
+  private val video: File,
+  private val complete: (Result<File?>) -> Unit,
+) : DefaultLifecycleObserver {
+  private enum class Phase {
+    Opening, Ready, Pressed, RequestingMic, TakingPhoto, StartingVideo, Recording, Saving, Finished;
+
+    val filming get() = this == StartingVideo || this == Recording
+  }
+
+  private enum class Event {
+    Streaming, Press, Click, ReleaseOutside, RequestMic, MicGranted, Record, Started, Finish,
+  }
+
+  private fun transition(state: Phase, event: Event): Phase = when (event) {
+    Event.Streaming -> if (state == Phase.Opening) Phase.Ready else state
+    Event.Press -> if (state == Phase.Ready) Phase.Pressed else state
+    Event.Click -> when (state) {
+      Phase.Ready, Phase.Pressed -> Phase.TakingPhoto
+      Phase.StartingVideo, Phase.Recording -> Phase.Saving
+      else -> state
+    }
+    Event.ReleaseOutside -> if (state == Phase.Pressed) Phase.Ready else state
+    Event.RequestMic -> if (state == Phase.Pressed) Phase.RequestingMic else state
+    // The system prompt interrupts the gesture. Wait for another hold after permission is granted.
+    Event.MicGranted -> if (state == Phase.RequestingMic) Phase.Ready else state
+    Event.Record -> if (state == Phase.Pressed) Phase.StartingVideo else state
+    Event.Started -> if (state == Phase.StartingVideo) Phase.Recording else state
+    Event.Finish -> Phase.Finished
+  }
+
+  private var phase = Phase.Opening
+  private val handler = Handler(Looper.getMainLooper())
+  private val main = ContextCompat.getMainExecutor(activity)
+  private val dialog = ComponentDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+  private val preview = PreviewView(activity).apply {
+    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+    scaleType = PreviewView.ScaleType.FILL_CENTER
+  }
+  private val shutter = FrameLayout(activity)
+  private val disk = GradientDrawable().apply { shape = GradientDrawable.OVAL }
+  private val imageCapture = ImageCapture.Builder().build()
+  private val videoCapture = VideoCapture.withOutput(
+    Recorder.Builder()
+      .setQualitySelector(
+        QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)),
+      )
+      .build(),
+  )
+  private var recording: Recording? = null
+  private var permission: ActivityResultLauncher<String>? = null
+
+  fun show() {
+    if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return cancel()
+    try {
+      activity.lifecycle.addObserver(this)
+      dialog.setOnCancelListener { cancel() }
+      dialog.window?.let { WindowCompat.setDecorFitsSystemWindows(it, false) }
+      dialog.setContentView(buildPanel())
+      dialog.show()
+      dialog.window?.setLayout(MATCH_PARENT, MATCH_PARENT)
+      timeout()
+      preview.post { bindCamera() }
+    } catch (error: Exception) {
+      fail(error)
+    }
+  }
+
+  override fun onStop(owner: LifecycleOwner) = cancel()
+
+  fun cancel() = dispatch(Event.Finish, Result.success(null))
+
+  private fun fail(error: Throwable) = dispatch(Event.Finish, Result.failure(error))
+
+  private fun timeout() {
+    handler.postDelayed({ fail(Error("Camera capture timed out.")) }, 15_000)
+  }
+
+  private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).roundToInt()
+
+  private fun buildPanel(): View {
+    val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    root.addView(View(activity).apply {
+      contentDescription = cancelTitle
+      setOnClickListener { cancel() }
+    }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 0.53f))
+
+    val panel = FrameLayout(activity).apply {
+      setBackgroundColor(Color.BLACK)
+      outlineProvider = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+          val radius = dp(32)
+          outline.setRoundRect(0, 0, view.width, view.height + radius, radius.toFloat())
+        }
+      }
+      clipToOutline = true
+    }
+    root.addView(panel, LinearLayout.LayoutParams(MATCH_PARENT, 0, 0.47f))
+    panel.addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    shutter.background = GradientDrawable().apply {
+      shape = GradientDrawable.OVAL
+      setColor(0x40000000)
+      setStroke(dp(4), Color.WHITE)
+    }
+    shutter.addView(
+      View(activity).apply { background = disk },
+      FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER),
+    )
+    val position = FrameLayout.LayoutParams(dp(80), dp(80), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+    position.bottomMargin = dp(32)
+    panel.addView(shutter, position)
+    ViewCompat.setOnApplyWindowInsetsListener(panel) { _, insets ->
+      val bottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+      val margin = maxOf(dp(32), bottom + dp(8))
+      if (position.bottomMargin != margin) {
+        position.bottomMargin = margin
+        shutter.requestLayout()
+      }
+      insets
+    }
+    shutter.setOnClickListener { dispatch(Event.Click) }
+    shutter.setOnLongClickListener {
+      dispatch(Event.Press)
+      hold()
+      true
+    }
+    shutter.setOnTouchListener { view, event ->
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> dispatch(Event.Press)
+        MotionEvent.ACTION_UP -> when {
+          phase.filming -> view.performClick()
+          phase != Phase.Pressed -> Unit
+          event.x >= 0 && event.x < view.width && event.y >= 0 && event.y < view.height -> view.performClick()
+          else -> dispatch(Event.ReleaseOutside)
+        }
+        MotionEvent.ACTION_CANCEL -> if (phase.filming) cancel() else dispatch(Event.ReleaseOutside)
+      }
+      true
+    }
+    render()
+    return root
+  }
+
+  private fun render() {
+    shutter.isEnabled = phase.filming || phase == Phase.Ready || phase == Phase.Pressed
+    shutter.alpha = if (shutter.isEnabled) 1f else 0.5f
+    shutter.contentDescription = if (phase.filming) options.recordingLabel else options.shutterLabel
+    disk.setColor(if (phase.filming) Color.RED else Color.WHITE)
+  }
+
+  private fun bindCamera() {
+    if (phase != Phase.Opening) return
+    val future = try {
+      ProcessCameraProvider.getInstance(activity)
+    } catch (error: Exception) {
+      return fail(error)
+    }
+    future.addListener({
+      if (phase != Phase.Opening) return@addListener
+      try {
+        val provider = future.get()
+        val selector = if (provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
+          CameraSelector.DEFAULT_BACK_CAMERA
+        } else CameraSelector.DEFAULT_FRONT_CAMERA
+        val live = Preview.Builder().build().also { it.surfaceProvider = preview.surfaceProvider }
+        val group = UseCaseGroup.Builder()
+          .addUseCase(live)
+          .addUseCase(imageCapture)
+          .addUseCase(videoCapture)
+        preview.viewPort?.let { group.setViewPort(it) }
+        provider.bindToLifecycle(dialog, selector, group.build())
+        preview.previewStreamState.observe(dialog) {
+          if (it == PreviewView.StreamState.STREAMING) dispatch(Event.Streaming)
+        }
+      } catch (error: Exception) {
+        fail(error)
+      }
+    }, main)
+  }
+
+  private fun dispatch(event: Event, result: Result<File?>? = null) {
+    val next = transition(phase, event)
+    if (next == phase) return
+    phase = next
+    handler.removeCallbacksAndMessages(null)
+    render()
+    try {
+      when (next) {
+        Phase.Opening, Phase.Ready, Phase.Recording -> Unit
+        Phase.Pressed -> handler.postDelayed({ hold() }, 400)
+        Phase.RequestingMic -> {
+          timeout()
+          permission = activity.activityResultRegistry.register(
+            "t3_camera_mic_${video.name}", ActivityResultContracts.RequestPermission(),
+          ) { granted ->
+            permission?.unregister()
+            if (granted) dispatch(Event.MicGranted) else fail(Error("Microphone access was denied."))
+          }
+          permission?.launch(Manifest.permission.RECORD_AUDIO)
+        }
+        Phase.TakingPhoto -> {
+          timeout()
+          takePhoto()
+        }
+        Phase.StartingVideo -> {
+          timeout()
+          try {
+            record()
+          } catch (_: SecurityException) {
+            fail(Error("Microphone access was denied."))
+          }
+        }
+        Phase.Saving -> {
+          timeout()
+          recording?.stop()
+        }
+        Phase.Finished -> {
+          activity.lifecycle.removeObserver(this)
+          permission?.unregister()
+          runCatching { recording?.close() }
+          runCatching { dialog.dismiss() }
+          complete(checkNotNull(result))
+        }
+      }
+    } catch (error: Exception) {
+      fail(error)
+    }
+  }
+
+  private fun takePhoto() {
+    imageCapture.takePicture(
+      ImageCapture.OutputFileOptions.Builder(photo).build(),
+      main,
+      object : ImageCapture.OnImageSavedCallback {
+        override fun onError(exception: ImageCaptureException) = fail(exception)
+        override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+          if (phase == Phase.Finished) photo.delete() else dispatch(Event.Finish, Result.success(photo))
+        }
+      },
+    )
+  }
+
+  private fun hold() {
+    if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) ==
+      PackageManager.PERMISSION_GRANTED
+    ) dispatch(Event.Record) else dispatch(Event.RequestMic)
+  }
+
+  private fun record() {
+    if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) !=
+      PackageManager.PERMISSION_GRANTED
+    ) return fail(Error("Microphone access was denied."))
+    shutter.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    val output = FileOutputOptions.Builder(video)
+      .setFileSizeLimit(options.maxVideoBytes.toLong())
+      .build()
+    val pending = videoCapture.output.prepareRecording(activity, output)
+    recording = pending.withAudioEnabled().start(main) { event ->
+      if (phase == Phase.Finished) {
+        if (event is VideoRecordEvent.Finalize) video.delete()
+      } else if (!event.recordingStats.audioStats.hasAudio()) {
+        fail(Error("Could not record audio."))
+      } else if (event is VideoRecordEvent.Start) {
+        dispatch(Event.Started)
+      } else if (event is VideoRecordEvent.Finalize) {
+        if (!event.hasError() || event.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED) {
+          dispatch(Event.Finish, Result.success(video))
+        } else {
+          fail(event.cause ?: Error("Could not record video."))
+        }
+      }
+    }
+  }
+}
