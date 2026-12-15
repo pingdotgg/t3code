@@ -342,7 +342,8 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         yield* writeSkill(path.join(explicitRoot, "child"), "---\nname: not-discovered\n---\n");
         yield* fileSystem.writeFileString(path.join(explicitRoot, "SKILL.MD"), "---\n---\n");
 
-        // agy does not expand ~, so a ~/ entry loads nothing.
+        // agy loads nothing outside the workspace from a workspace skills.json, so its ~/ entry
+        // does not reach the home folder.
         yield* writeSkill(
           path.join(input.userHome, "tilde-skills", "tilde"),
           "---\nname: tilde\n---\n",
@@ -363,10 +364,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           path.join(globalConfigDir, "skills.json"),
           JSON.stringify({
             inherits: [{ path: inheritedConfigPath, include_only: ["linter", "lint-.*"] }],
-            entries: [
-              { path: sharedSkills, exclude: ["experimental-.*"] },
-              { path: "~/tilde-skills" },
-            ],
+            entries: [{ path: sharedSkills, exclude: ["experimental-.*"] }],
           }),
         );
         yield* fileSystem.writeFileString(
@@ -387,6 +385,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
               { path: "tools/skills/excluded", exclude: ["excluded"] },
               { path: "tools/skills/excluded", include_only: ["public"] },
               { path: "tools/skills/explicit" },
+              { path: "~/tilde-skills" },
             ],
           }),
         );
