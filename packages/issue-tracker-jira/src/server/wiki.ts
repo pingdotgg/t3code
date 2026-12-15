@@ -25,6 +25,11 @@ function language(params: string | undefined): string {
   );
 }
 
+// A stock Data Center knows no `mermaid` code language and shows an error for `{code:mermaid}`,
+// so a diagram's source sits in an unlabelled block and is recognised by how it starts.
+const MERMAID =
+  /^\s*(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|pie|journey|gitGraph|mindmap|timeline)\b/;
+
 const INLINE = new RegExp(
   [
     String.raw`(?<!\\)\{\{(?<code>.+?)\}\}`,
@@ -146,7 +151,7 @@ export function wikiToMarkdown(wiki: string): string {
     const code = match[3] ?? "";
     const ticks = fence(code, 3);
     parts.push(
-      `\n\n${ticks}${match[1] === "code" ? language(match[2]) : ""}\n${code}\n${ticks}\n\n`,
+      `\n\n${ticks}${(match[1] === "code" && language(match[2])) || (MERMAID.test(code) ? "mermaid" : "")}\n${code}\n${ticks}\n\n`,
     );
     at = match.index + match[0].length;
   }
@@ -250,7 +255,7 @@ function toBlock(node: AdfNode, markers = ""): string {
     case "codeBlock": {
       const lang = node.attrs?.["language"];
       const code = (node.content ?? []).map((child) => child.text ?? "").join("");
-      return `{code${typeof lang === "string" && lang ? `:${lang}` : ""}}\n${code}\n{code}`;
+      return `{code${typeof lang === "string" && lang && lang !== "mermaid" ? `:${lang}` : ""}}\n${code}\n{code}`;
     }
     case "blockquote":
       return `{quote}\n${toBlocks(node.content ?? [])}\n{quote}`;
