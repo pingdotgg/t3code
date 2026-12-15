@@ -203,7 +203,7 @@ describe("v2 thread shell lists", () => {
     }
   });
 
-  it("hides a moved thread's copy once its settled continuation is read below the destination's cut", () => {
+  it("hides a moved thread's copy where its settled continuation is on the list's Settled shelf", () => {
     const { registry, threads, snapshotAtom, shellStateAtom, threadFamilyAtom } = makeHarness([
       environmentId,
       remoteEnvironmentId,
@@ -241,16 +241,23 @@ describe("v2 thread shell lists", () => {
         threadFamilyAtom(remoteEnvironmentId, continuationId),
         AsyncResult.success({ snapshotSequence: 1, threads: [thread] }),
       );
-    const listed = () =>
-      registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.id);
+    const listed = (scopedProjectKeys: ReadonlySet<string> | null = null) =>
+      filterVisibleThreadListThreads(registry.get(threads.navigationThreadShellsAtom), {
+        scopedProjectKeys,
+      }).map((thread) => thread.id);
     const dispose = registry.mount(threads.navigationThreadShellsAtom);
     try {
       // The family read has not answered, so the copy stays reachable.
       expect(listed()).toEqual(["thread-left-behind"]);
 
-      // Settled below the cut: the shelf lists it, so the copy leaves Active.
+      // Settled below the cut: the shelf lists it, so the copy leaves Active, but only in lists
+      // whose scope includes the destination's project.
       family(settledContinuation);
       expect(listed()).toEqual([]);
+      expect(listed(new Set([`${environmentId}:${v2ThreadShell.projectId}`]))).toEqual([
+        "thread-left-behind",
+      ]);
+      expect(listed(new Set([`${remoteEnvironmentId}:${v2ThreadShell.projectId}`]))).toEqual([]);
 
       // Settled after the cut, or not settled, it would be in the shell, so the copy stays.
       family({

@@ -196,6 +196,11 @@ export interface EnvironmentThreadShell {
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
   /** A task it delegated to a linked environment is at work while it has no state of its own. */
   readonly remoteWorking?: boolean | undefined;
+  /**
+   * On a moved copy: the `environmentId:projectId` whose Settled shelf lists its continuation,
+   * which shells leave out. Lists scoped to that project show only the continuation.
+   */
+  readonly continuesSettledIn?: string | undefined;
   readonly id: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;

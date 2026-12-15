@@ -40,6 +40,7 @@ export type VisibleThreadListThread = Pick<
 > & {
   readonly projectId: string;
   readonly handoff?: EnvironmentThreadShell["handoff"];
+  readonly continuesSettledIn?: string | undefined;
 };
 
 export interface FilterVisibleThreadListOptions {
@@ -107,7 +108,13 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
       ) &&
       (environmentId === null || thread.environmentId === environmentId) &&
       (scopedProjectKeys === null ||
-        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)) &&
+      // Its continuation is on this list's Settled shelf.
+      !(
+        thread.continuesSettledIn !== undefined &&
+        (environmentId === null || thread.continuesSettledIn.startsWith(`${environmentId}:`)) &&
+        (scopedProjectKeys === null || scopedProjectKeys.has(thread.continuesSettledIn))
+      ),
   );
   // Only a continuation the list shows hides its source; otherwise both would vanish.
   const movedCopies = movedThreadCopyKeys(listed);
