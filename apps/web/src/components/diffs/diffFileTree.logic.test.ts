@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildDiffFileTreeUpdates,
+  collectDirectoryPaths,
   diffFileTreeEntries,
   diffFileTreeModel,
 } from "./diffFileTree.logic";
@@ -41,6 +42,16 @@ describe("buildDiffFileTreeUpdates", () => {
     expect(buildDiffFileTreeUpdates(["src/lib/a.ts", "src/b.ts"], ["src/b.ts"])).toEqual([
       { type: "remove", path: "src/lib/a.ts" },
       { type: "remove", path: "src/lib/", recursive: true },
+    ]);
+  });
+});
+
+describe("collectDirectoryPaths", () => {
+  it("lists each parent directory once, in first-seen order", () => {
+    expect(collectDirectoryPaths(["README.md", "src/lib/a.ts", "src/b.ts", "docs/x.md"])).toEqual([
+      "src/",
+      "src/lib/",
+      "docs/",
     ]);
   });
 });
