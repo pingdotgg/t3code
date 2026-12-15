@@ -9959,8 +9959,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     if ((yield* fileSystem.stat(target)).type !== "Directory") return false;
     let empty = true;
-    for (const name of yield* fileSystem.readDirectory(target)) {
-      if (!(yield* removeLeftoverLinks(path.join(target, name)))) empty = false;
+    for (const { name, type } of yield* fileSystem.readDirectoryEntries(target)) {
+      if (type === "File" || !(yield* removeLeftoverLinks(path.join(target, name)))) empty = false;
     }
     // Only an empty directory goes, so files written since the listing stay.
     return empty && (yield* removeEmptyDirectory(target));

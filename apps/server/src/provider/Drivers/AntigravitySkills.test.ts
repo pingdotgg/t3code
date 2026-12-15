@@ -502,10 +502,10 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         const dirReads = new Map<string, number>();
         const countingFs: FileSystem.FileSystem = {
           ...fileSystem,
-          readDirectory: (target, options) => {
+          readDirectoryEntries: (target) => {
             const resolved = path.resolve(target);
             dirReads.set(resolved, (dirReads.get(resolved) ?? 0) + 1);
-            return fileSystem.readDirectory(target, options);
+            return fileSystem.readDirectoryEntries(target);
           },
         };
 
