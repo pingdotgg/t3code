@@ -227,14 +227,19 @@ function chooseLiveActivityDelivery(input: {
     return null;
   }
   if (input.aggregate === null) {
-    // Registration replay can precede a new thread's first publish; preserve a freshly armed card until state arrives.
+    // An empty replay can beat the first publish. Once the card has shown work,
+    // settling its last row may be the only signal we get to end it.
     const armedAtMs = Option.match(
       input.target.remote_started_at === null
         ? Option.none()
         : DateTime.make(input.target.remote_started_at),
       { onNone: () => null, onSome: (dt) => dt.epochMilliseconds },
     );
-    if (armedAtMs !== null && input.nowMs - armedAtMs < FRESHLY_ARMED_GRACE_MS) {
+    if (
+      input.target.last_live_activity_delivery_at === null &&
+      armedAtMs !== null &&
+      input.nowMs - armedAtMs < FRESHLY_ARMED_GRACE_MS
+    ) {
       return null;
     }
     return {

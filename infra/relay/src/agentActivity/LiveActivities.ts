@@ -293,10 +293,8 @@ const make = Effect.gen(function* () {
             ),
           );
         // Foreground token refresh must retain the original arming time or grace can swallow an owed end event.
-        const armedAt =
-          (current?.activityPushToken === registration.activityPushToken
-            ? current.remoteStartedAt
-            : null) ?? updatedAt;
+        const sameActivity = current?.activityPushToken === registration.activityPushToken;
+        const armedAt = (sameActivity ? current.remoteStartedAt : null) ?? updatedAt;
 
         yield* db
           .update(relayLiveActivities)
@@ -330,8 +328,9 @@ const make = Effect.gen(function* () {
               remoteStartQueuedAt: null,
               remoteStartedAt: armedAt,
               endedAt: null,
+              // Force a repaint on refresh without restarting the grace period for a delivered card.
               lastAggregateJson: null,
-              lastLiveActivityDeliveryAt: null,
+              ...(sameActivity ? {} : { lastLiveActivityDeliveryAt: null }),
               updatedAt,
             },
           });

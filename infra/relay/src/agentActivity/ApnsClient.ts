@@ -23,8 +23,6 @@ const APNS_HTTP_STAGE_TIMEOUT = "10 seconds";
 // Hosts re-publish working threads every few minutes, so a card that stops hearing from one is stale.
 const STALE_AFTER_SECONDS = 10 * 60;
 const DISMISS_AFTER_SECONDS = 5 * 60;
-// Without final content, the card freezes at stale state; dismiss it promptly.
-const CONTENTLESS_DISMISS_AFTER_SECONDS = 15;
 const MAX_LIVE_ACTIVITY_PAYLOAD_BYTES = 4096;
 const MIN_FITTED_TEXT_LENGTH = 8;
 
@@ -172,6 +170,14 @@ function fitsLiveActivityLimit(request: ApnsLiveActivityRequest): boolean {
 function buildLiveActivityRequest(input: MakeLiveActivityRequestInput): ApnsLiveActivityRequest {
   const timestamp = input.nowEpochSeconds;
   if (input.event === "end") {
+    // ActivityKit expects a decodable final state even when the last row was removed.
+    const finalState = input.state ?? {
+      title: "T3 Code",
+      subtitle: "No active agents",
+      activeCount: 0,
+      updatedAt: input.nowIso,
+      activities: [],
+    };
     return {
       token: input.token,
       event: input.event,
@@ -180,10 +186,9 @@ function buildLiveActivityRequest(input: MakeLiveActivityRequestInput): ApnsLive
         aps: {
           timestamp,
           event: "end",
-          ...(input.state ? { "content-state": contentState(input.state) } : {}),
+          "content-state": contentState(finalState),
           ...(input.alert ? liveActivityAlertPayload(input.alert) : {}),
-          "dismissal-date":
-            timestamp + (input.state ? DISMISS_AFTER_SECONDS : CONTENTLESS_DISMISS_AFTER_SECONDS),
+          "dismissal-date": input.state ? timestamp + DISMISS_AFTER_SECONDS : timestamp - 1,
         },
       },
     };
