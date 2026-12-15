@@ -33,6 +33,7 @@ import {
   Suspense,
   useEffect,
   useEffectEvent,
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -40,6 +41,7 @@ import {
 import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import type { PdfViewState } from "./PdfViewer";
+import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
@@ -219,6 +221,8 @@ const showRevision =
 // A page whose load never fires (a stalled subresource) must not pin the previous revision.
 const FILE_DOCUMENT_SWAP_TIMEOUT_MS = 5_000;
 
+const savedScrolls = createPositionMemory<FilePreviewScroll>();
+
 const popoutPosters = new WeakMap<Window, (target: Window, message: unknown) => void>();
 
 /**
@@ -268,8 +272,12 @@ function FileDocument(props: {
   const shownFrame = useRef<HTMLIFrameElement>(null);
   const nextFrame = useRef<HTMLIFrameElement>(null);
   // The page reports its scroll position (see FILE_PREVIEW_SCROLL_SCRIPT); the next revision
-  // scrolls there before it is uncovered.
-  const scroll = useRef<FilePreviewScroll | null>(null);
+  // scrolls there before it is uncovered, and so does the page of a reopened preview.
+  const positionKey = useContext(PreviewPositionKey);
+  const [saved] = useState(() => savedScrolls.get(positionKey) ?? null);
+  const scroll = useRef(saved);
+  // Only the first load returns to the saved position; a later one is the page's own navigation.
+  const reopened = useRef(saved);
   // Two frames let the browser paint the incoming page before it is uncovered.
   const reveal = (revision: FileDocumentRevision) =>
     view.requestAnimationFrame(() =>
@@ -278,7 +286,10 @@ function FileDocument(props: {
   const onFrameMessage = useEffectEvent((event: MessageEvent) => {
     const position = readFilePreviewScroll(event.data);
     if (position !== undefined) {
-      if (event.source === shownFrame.current?.contentWindow) scroll.current = position;
+      if (event.source === shownFrame.current?.contentWindow) {
+        scroll.current = position;
+        savedScrolls.set(positionKey, position);
+      }
     } else if (
       next !== null &&
       event.source === nextFrame.current?.contentWindow &&
@@ -314,20 +325,18 @@ function FileDocument(props: {
             sandbox="allow-scripts allow-forms allow-popups allow-downloads"
             inert={revision === next}
             aria-hidden={revision === next ? true : undefined}
-            onLoad={
-              revision === next
-                ? (event) => {
-                    if (scroll.current === null) {
-                      reveal(revision);
-                      return;
-                    }
-                    const page = event.currentTarget.contentWindow;
-                    if (page !== null) {
-                      postMessageFrom(view, page, filePreviewRestoreScrollMessage(scroll.current));
-                    }
-                  }
-                : undefined
-            }
+            onLoad={(event) => {
+              const position = revision === next ? scroll.current : reopened.current;
+              reopened.current = null;
+              if (position === null) {
+                if (revision === next) reveal(revision);
+                return;
+              }
+              const page = event.currentTarget.contentWindow;
+              if (page !== null) {
+                postMessageFrom(view, page, filePreviewRestoreScrollMessage(position));
+              }
+            }}
           />
         ),
       )}
