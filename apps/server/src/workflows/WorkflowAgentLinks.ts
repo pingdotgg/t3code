@@ -297,9 +297,11 @@ export const make = Effect.gen(function* () {
       if (waited.timedOut) continue;
       // The wait follows restart continuations, so the run it names may be a later one.
       const turnId = waited.runId ?? turn.turnId;
+      // The newest activity carries a turn's error, so a failed turn needs no second read.
       const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
         threadId: turn.threadId,
-        limit: 1,
+        view: "activity",
+        limit: 10,
         runLimit: 50,
       });
       // The read lists only the newest runs; an older turn's status is the one the wait gave.
@@ -322,17 +324,7 @@ export const make = Effect.gen(function* () {
         status === "cancelled" ||
         status === "rolled_back"
       ) {
-        // Only a diagnostic: one short try, so it cannot eat a settle deadline's last seconds.
-        const activity = yield* callPeer(
-          environment,
-          "t3_thread_read",
-          OrchestratorMcpThreadReadResult,
-          { threadId: turn.threadId, view: "activity", limit: 50, runLimit: 1 },
-        ).pipe(
-          Effect.timeoutOption("2 seconds"),
-          Effect.orElseSucceed(() => Option.none()),
-        );
-        const error = Option.getOrUndefined(activity)?.items.findLast(
+        const error = read.items.findLast(
           (item) => item.type === "error" && item.runId === turnId,
         )?.text;
         return {

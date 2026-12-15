@@ -363,7 +363,7 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
   Effect.gen(function* () {
     const stopped = peer({
       t3_thread_wait: [{ ...waited, timedOut: false }],
-      t3_thread_read: [run("interrupted"), run("interrupted")],
+      t3_thread_read: [run("interrupted")],
       t3_thread_interrupt: [{ threadId: "thread-1", runId: "turn-1", status: "interrupted" }],
     });
     const result = yield* Effect.provide(
@@ -421,22 +421,8 @@ it.effect("a turn that failed there reports the turn's error, not only its statu
     assert.equal(result.ending, "failed");
     assert.match(result.detail, /^failed: .*Codex exited with code 1: connection reset/);
 
-    // The error is only a diagnostic: a refused read is not retried and keeps the status.
-    const busy = peer({
-      t3_thread_wait: [{ ...waited, timedOut: false }],
-      t3_thread_read: [
-        run("failed"),
-        new OrchestratorMcpFailure({ code: "orchestration_error", message: "HTTP 429" }),
-      ],
-    });
-    const plain = yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
-      ),
-      busy.layer,
-    );
-    assert.deepStrictEqual(plain, { ending: "failed", detail: "failed", reply: "" });
-    assert.equal(busy.calls.filter((call) => call.tool === "t3_thread_read").length, 2);
+    // The error comes with the status read: ending the step costs no extra call.
+    assert.equal(there.calls.filter((call) => call.tool === "t3_thread_read").length, 1);
   }),
 );
 
