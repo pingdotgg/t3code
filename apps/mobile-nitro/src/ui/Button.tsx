@@ -1,10 +1,12 @@
-import { Text } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "./Icon.tsx";
-import { Pressable } from "./Pressable.tsx";
+import { MenuOverlay } from "./MenuButton.tsx";
 import { type Theme, useTheme } from "./theme.ts";
 
 export type ButtonTone = "primary" | "secondary" | "danger" | "text" | "contrast";
+
+const NOOP_SELECT = () => {};
 
 function toneColors(theme: Theme, tone: ButtonTone) {
   switch (tone) {
@@ -37,10 +39,7 @@ export function Button(props: {
   const background = disabled ? theme.subtleStrong : colors.background;
   const foreground = disabled ? theme.muted : colors.foreground;
   return (
-    <Pressable
-      onPress={() => {
-        if (!disabled) props.onPress();
-      }}
+    <View
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -62,10 +61,20 @@ export function Button(props: {
         fontWeight="medium"
         color={foreground}
         textAlign="center"
+        numberOfLines={1}
+        iosRenderer="core-text"
         layout={{ flexShrink: 1 }}
       >
         {props.label}
       </Text>
-    </Pressable>
+      {disabled ? null : (
+        <MenuOverlay
+          items={[]}
+          onSelect={NOOP_SELECT}
+          onPress={props.onPress}
+          accessibilityTitle={props.label}
+        />
+      )}
+    </View>
   );
 }

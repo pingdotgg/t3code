@@ -37,7 +37,7 @@ import {
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
@@ -555,12 +555,15 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
               />
             </>
           ) : null}
-          <Pressable
-            onPress={clearSelection}
-            layout={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}
-          >
+          <View layout={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}>
             <Icon name="xmark" size={15} color={theme.secondary} />
-          </Pressable>
+            <MenuOverlay
+              items={[]}
+              onSelect={NOOP_SELECT}
+              onPress={clearSelection}
+              accessibilityTitle={m(msg("Clear selection"))}
+            />
+          </View>
         </View>
       )}
       {selectionTitle === null && quotedCount > 0 ? (
@@ -590,6 +593,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     </View>
   );
 }
+
+const NOOP_SELECT = () => {};
 
 function toggled(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
   const next = new Set(set);

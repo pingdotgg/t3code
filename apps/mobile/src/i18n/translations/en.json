@@ -13908,6 +13908,7 @@
     },
     "% used by now"
   ],
+  "b149fb469599d6d0": "Clear selection",
   "675ace56292fd9f2": "Filter by project",
   "291741e84bb0c0fd": "Resize image attachments",
   "602d54948e55dfc7": "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.",
