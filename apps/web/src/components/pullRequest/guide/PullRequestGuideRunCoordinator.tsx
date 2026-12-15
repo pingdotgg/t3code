@@ -169,7 +169,11 @@ function watchGuideRun(
     { immediate: true },
   );
   subscribing = false;
-  const timer = setInterval(() => registry.refresh(atom), RUN_POLL_MS);
+  const timer = setInterval(() => {
+    // Refreshing interrupts an in-flight read, so a read slower than the interval would never land.
+    if (registry.get(atom).waiting) return;
+    registry.refresh(atom);
+  }, RUN_POLL_MS);
   return () => {
     clearInterval(timer);
     unsubscribe();
