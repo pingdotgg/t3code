@@ -122,6 +122,8 @@ export function publishHomeWidgets(
 const decodeEdits = Schema.decodeUnknownOption(Schema.fromJsonString(HomeWidgetEdits));
 let syncing = false;
 let syncAgain = false;
+/** The widget version each key's taps were last sent against, until a newer snapshot arrives. */
+const sentVersions = new Map<string, string>();
 
 /**
  * Sends the phone's toggles and counters to their servers, which skip taps on elements an agent
@@ -165,7 +167,11 @@ async function syncHomeWidgetEditsOnce(): Promise<void> {
       if (live.has(key.slice(0, key.lastIndexOf("/")))) done.set(key, edit.rev);
       continue;
     }
-    const unsynced = unsyncedHomeWidgetEdits(entry.elements, edit);
+    // A snapshot from before our last send can't confirm a tap: one that returns an element to
+    // that older value would look landed. Until the widget's version moves, send every tap.
+    const fresh = sentVersions.get(key) !== entry.updatedAt;
+    if (fresh) sentVersions.delete(key);
+    const unsynced = unsyncedHomeWidgetEdits(entry.elements, edit, fresh);
     // Taps stay until the snapshot shows them, so the widget never steps from an older value.
     if (unsynced.items.length === 0 && unsynced.counters.length === 0) {
       done.set(key, edit.rev);
@@ -174,12 +180,16 @@ async function syncHomeWidgetEditsOnce(): Promise<void> {
     if (entry.widgetId === undefined || entry.environmentId === undefined) continue;
     // Values are absolute, so resending until the snapshot catches up is harmless. A failure,
     // as when the environment is offline, also keeps them for the next pass.
-    await runAtomCommand(
+    const outcome = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.applyHomeWidgetEdits,
       { environmentId: entry.environmentId, input: { id: entry.widgetId, ...unsynced } },
       { label: serverEnvironment.applyHomeWidgetEdits.label, reportFailure: false },
     );
+    // Only a write moves the version; with nothing applied, the snapshot is already current.
+    if (outcome._tag === "Success" && outcome.value.applied > 0) {
+      sentVersions.set(key, entry.updatedAt);
+    }
   }
   if (done.size > 0) t3Platform().removeHomeWidgetEdits([...done.keys()], [...done.values()]);
 }

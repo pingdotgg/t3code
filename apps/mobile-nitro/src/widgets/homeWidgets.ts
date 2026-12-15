@@ -121,23 +121,29 @@ export function homeWidgetEditInput(edit: HomeWidgetEdits[string]) {
 }
 
 /**
- * The taps the snapshot doesn't show yet. A tap on an element an agent moved or renamed is gone,
- * as the server would skip it; one the snapshot already shows has landed.
+ * The taps the server would still apply. A tap on an element an agent moved or renamed is gone,
+ * as the server would skip it. With `exceptShown`, one the snapshot already shows has landed.
  */
 export function unsyncedHomeWidgetEdits(
   elements: ReadonlyArray<HomeWidgetElement>,
   edit: HomeWidgetEdits[string],
+  exceptShown: boolean,
 ) {
   const { items, counters } = homeWidgetEditInput(edit);
   return {
     items: items.filter(({ element, item, text, done }) => {
       const list = elements[element];
-      const shown = list?.type === "list" ? list.items[item] : undefined;
-      return shown?.text === text && shown.done !== done;
+      const shown =
+        list?.type === "list" && list.toggleable === true ? list.items[item] : undefined;
+      return shown?.text === text && !(exceptShown && shown.done === done);
     }),
     counters: counters.filter(({ element, label, value }) => {
       const counter = elements[element];
-      return counter?.type === "counter" && counter.label === label && counter.value !== value;
+      return (
+        counter?.type === "counter" &&
+        counter.label === label &&
+        !(exceptShown && counter.value === value)
+      );
     }),
   };
 }
