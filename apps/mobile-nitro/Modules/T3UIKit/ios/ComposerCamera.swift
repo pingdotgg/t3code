@@ -16,7 +16,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
     case ready, tap(CGSize), photo(Data)
     case hold(AVAuthorizationStatus), permission(Bool), release, prepared, recording
     case stopped, sizeLimit, emptyMovie, movie(URL)
-    case cancelHold, cancel, failure
+    case cancelVideo, cancel, failure
   }
 
   private enum Phase: Equatable {
@@ -37,7 +37,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
       case (.ready, .hold): return .denied
       // The system permission sheet cancels the original touch. Require a fresh hold.
       case (.asking, .permission(let granted)): return granted ? .ready : .denied
-      case (.preparing, .cancelHold), (.startingMovie, .cancelHold), (.recording, .cancelHold):
+      case (.preparing, .cancelVideo), (.startingMovie, .cancelVideo), (.recording, .cancelVideo):
         return .cancelled
       case (.preparing, .release): return .restoringPhoto
       case (.preparing, .prepared): return .startingMovie
@@ -144,9 +144,15 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
     if phase == .ready || phase == .preparing { align() }
   }
 
+  @objc private func sceneWillDeactivate(_ notification: Notification) { send(.cancelVideo) }
+
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     guard phase == .starting else { return }
+    // VoiceOver can start a recording without a touch for UIKit to cancel.
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(sceneWillDeactivate(_:)), name: UIScene.willDeactivateNotification,
+      object: view.window?.windowScene)
     queue.async { [session, output] in
       if Self.configure(session, output) { session.startRunning() }
       let started = session.isRunning
@@ -215,7 +221,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
       guard shutter.bounds.contains(hold.location(in: shutter)) else { return }
       send(.hold(AVCaptureDevice.authorizationStatus(for: .audio)))
     case .ended: send(.release)
-    case .cancelled: send(.cancelHold)
+    case .cancelled: send(.cancelVideo)
     default: break
     }
   }
